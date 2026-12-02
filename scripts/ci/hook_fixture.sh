@@ -208,7 +208,8 @@ extra_assertion() {
   case "$1" in
     PermissionDenied)   echo '.tool_name == "Bash" and .reason == "fixture-denial"' ;;
     StopFailure)        echo '.stop_reason == "fixture-stop"' ;;
-    TaskCompleted)      echo '.status == "completed"' ;;
+    TaskCreated)        echo '(has("teammate_name") | not)' ;;
+    TaskCompleted)      echo '.status == "completed" and (has("teammate_name") | not)' ;;
     SessionStart)       echo '.source == "startup" and .plugin_version == $pv' ;;
     PostToolUse|PostToolUseFailure)
                         echo '.tool_name == "Bash" and .tool_use_id == "toolu_fixture" and .duration_ms == 42' ;;
@@ -333,6 +334,58 @@ if jq -e '.type == "heartbeat" and (has("source") | not) and .schema_version == 
 else
   fail "SessionStart without source degradation path broken: $(cat "$deg_log" 2>/dev/null || echo 'no record')"
 fi
+
+# --- Agent-team (teammate) payloads (#71) -----------------------------------
+# Shape from the hooks reference and the 2.1.290 changelog: agent_id is the
+# in-process teammate's AGENT ID (not its name@team address), plus
+# teammate_name and the deprecated team_name. Hook input has no teammate_id.
+# Asserts: agent_id is logged unchanged, teammate_name lands, team_name is
+# dropped, and no teammate_id key is invented. The pane case (a teammate in its
+# own process) has no agent_id, so teammate_name is the only member key.
+# MAINTAINER WARNING: each assertion below is a hard-coded literal (no single quotes,
+# no external input), spliced into a jq program as in extra_assertion().
+tm_case() {
+  local label="$1" payload="$2" want="$3" dir out rc
+  dir="$BASE_TMP/Teammate-$label"
+  out="$BASE_TMP/teammate-$label.out"
+  mkdir -p "$dir"
+  set +e
+  printf '%s' "$payload" | CLAUDE_PLUGIN_DATA="$dir" bash "$LOG_EVENT" >"$out" 2>&1
+  rc=$?
+  set -e
+  assert_output_silent "teammate-$label" "$out" || true
+  [ "$rc" -eq 0 ] || { fail "teammate-$label: log_event.sh exited $rc, expected 0"; return 0; }
+  if jq -e '(has("teammate_id") | not) and (has("team_name") | not) and ('"$want"')' \
+       "$dir/agent-logs/activity.jsonl" >/dev/null 2>&1; then
+    pass "teammate-$label: teammate record shape correct"
+  else
+    fail "teammate-$label: assertion failed. Line was: $(cat "$dir/agent-logs/activity.jsonl" 2>/dev/null || echo 'no record')"
+  fi
+}
+tm_base="$(jq -n --arg cwd "$REPO_ROOT" '{session_id: "fixture-session", cwd: $cwd,
+  task_id: "7", task_subject: "fixture task", teammate_name: "fixture-mate", team_name: "fixture-team"}')"
+tm_case "completed" \
+  "$(jq -n --argjson b "$tm_base" '$b + {hook_event_name: "TaskCompleted", agent_id: "afixture0teammate1"}')" \
+  '.type == "task_completed" and .agent_id == "afixture0teammate1" and .teammate_name == "fixture-mate" and (has("status") | not)'
+# Both conditional fields at once: a merge that keeps only one of them fails.
+tm_case "completed-status" \
+  "$(jq -n --argjson b "$tm_base" '$b + {hook_event_name: "TaskCompleted", agent_id: "afixture0teammate1", status: "completed"}')" \
+  '.status == "completed" and .teammate_name == "fixture-mate"'
+tm_case "created" \
+  "$(jq -n --argjson b "$tm_base" '$b + {hook_event_name: "TaskCreated", agent_id: "afixture0teammate1"}')" \
+  '.type == "task_created" and .agent_id == "afixture0teammate1" and .teammate_name == "fixture-mate"'
+tm_case "pane" \
+  "$(jq -n --argjson b "$tm_base" '$b + {hook_event_name: "TaskCompleted"}')" \
+  '.type == "task_completed" and (has("agent_id") | not) and .teammate_name == "fixture-mate"'
+# Bounded in code: a non-string name is dropped; NUL and other control
+# characters are removed (no "ignored null byte" on stderr) and the name is
+# capped at 64 code points: "a[31mb" + 58 of the 70 x's come out.
+tm_case "nonstring" \
+  "$(jq -n --argjson b "$tm_base" '$b + {hook_event_name: "TaskCompleted", agent_id: "afixture0teammate1", teammate_name: {x: 1}}')" \
+  '(has("teammate_name") | not) and .agent_id == "afixture0teammate1"'
+tm_case "hostile-name" \
+  "$(jq -n --argjson b "$tm_base" '$b + {hook_event_name: "TaskCreated", teammate_name: ("a\u0000\u001b[31mb\u007f\n" + ("x" * 70))}')" \
+  '.teammate_name == ("a[31mb" + ("x" * 58)) and (.teammate_name | length) == 64'
 
 # --- Allowlist rejection: unknown event writes nothing, exits 0 -------------
 reject_dir="$BASE_TMP/RejectUnknown"
