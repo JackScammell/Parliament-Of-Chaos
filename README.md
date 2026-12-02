@@ -396,6 +396,26 @@ claude plugin install chaos@chaos
 
 For detailed installation steps, verification, and troubleshooting, see the [Installation Guide](docs/installation.md).
 
+### Optional: the Fan-out Pane Mod
+
+`parliament-fanout` is a separate, optional plugin in the same marketplace. It adds a live pane
+to Claude Code showing every subagent the session runs as an animated pixel ghost, with the
+verdicts of Parliament (`chaos:`) fan-out members and the floor rule applied as the run forms,
+plus a burn-up of your 5-hour usage window. Open it with `/fanout`; `/fanout still`,
+`/fanout plain` and `/fanout clear` stop the animation, hide the ghosts and chart, or empty it.
+
+After adding the marketplace as above:
+
+```
+claude plugin install parliament-fanout@chaos
+```
+
+or `/plugin install parliament-fanout@chaos` inside Claude Code. It has its own version (0.1.0).
+It needs a recent Claude Code with plugin function hooks; the minimum version is stated in the
+[mod's requirements](mods/parliament-fanout/README.md#requirements). The usage burn-up also needs
+a subscription (until the first reading the pane says so); the fan-out rows work without one. See
+the [mod's README](mods/parliament-fanout/README.md) for details.
+
 ### Updating
 
 **Important:** Claude Code does NOT automatically update plugins.

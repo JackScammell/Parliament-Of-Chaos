@@ -73,7 +73,7 @@ Parliament-Of-Chaos/
 ├── .github/
 │   └── workflows/gate.yml             # "The Gate" — release-blocking CI (see below)
 ├── scripts/
-│   └── ci/                            # Gate scripts: install_smoke.sh, hook_fixture.sh, conformance.py
+│   └── ci/                            # Gate scripts: install_smoke.sh, smoke_manifest_check.sh, hook_fixture.sh, smoke_manifest_fixture.sh, conformance.py
 ├── src/
 │   └── hooks/                         # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
 ├── reference/                         # NON-EXECUTING Python reference implementation (see reference/README.md)
@@ -86,9 +86,14 @@ Parliament-Of-Chaos/
 
 ### CI — The Gate
 
-Every push, PR, and tag runs `.github/workflows/gate.yml`: a headless install-smoke test,
-a hook fixture-fire contract test, and `conformance.py --strict` (repo invariants). Run all
-three locally before pushing: `bash scripts/ci/install_smoke.sh && bash scripts/ci/hook_fixture.sh && python3 scripts/ci/conformance.py --strict`.
+Every push, PR, and tag runs `.github/workflows/gate.yml`. Its blocking jobs are a headless
+install-smoke test, `mod-check` (on a separately pinned mod-capable CLI, it re-runs the `chaos`
+install smoke test, then runs `claude plugin validate` and `claude plugin test` on
+`mods/parliament-fanout`), a hook fixture-fire contract test (which also runs
+`scripts/ci/smoke_manifest_fixture.sh`), and `conformance.py --strict` (repo invariants); a
+non-blocking install-smoke canary runs on the latest CLI. Run the script-based checks locally
+before pushing: `bash scripts/ci/install_smoke.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && python3 scripts/ci/conformance.py --strict`
+(`install_smoke.sh` needs the `claude` CLI and `jq`; `smoke_manifest_fixture.sh` needs only `jq`).
 
 ### Source-of-truth Files
 

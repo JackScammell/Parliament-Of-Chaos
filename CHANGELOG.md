@@ -5,6 +5,65 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.29.0] - 2026-10-07
+
+**"The Fan-out Pane"**: the marketplace now lists a second plugin, the optional
+`parliament-fanout` mod, so it can be installed from Claude Code's plugin menu.
+
+### Added: `parliament-fanout` mod (`mods/parliament-fanout/`, marketplace entry `parliament-fanout`)
+
+- **A live pane of every subagent the session runs** (Agent tool, workflows, forked skills),
+  each agent drawn as an animated pixel ghost with its current state.
+- **Parliament fan-out verdicts as they form.** For `chaos:` members, the pane tallies each
+  member's verdict and the run's verdict, and applies the floor rule from
+  `.claude/rules/fan-out-policy.md`, never synthesising a verdict from the survivors. A review
+  run that never dispatched `grumpy-security-nag` or `grumpy-code-reviewer` is `INCOMPLETE`
+  ("floor not dispatched"). Any floor member still silent after its one re-dispatch, including
+  `grumpy-privacy-paranoid` when it was dispatched, makes the run `INCOMPLETE` ("floor never
+  reported"). A `grumpy-privacy-paranoid` that was never dispatched is not flagged, because the
+  mod cannot know whether personal data was present.
+- **A filled burn-up of the 5-hour usage window** under the fan-out rows. It needs a
+  subscription; until the first reading arrives the pane says so. The fan-out rows work without one.
+- **Commands:** `/fanout` shows the pane, `/fanout still` stops the animation, `/fanout plain`
+  hides the ghosts and the usage chart, and `/fanout clear` empties the pane. When `NO_MOTION` or
+  `REDUCE_MOTION` is set to a non-empty value the pane starts as `/fanout still`, and when `NO_COLOR` is non-empty it starts
+  as `/fanout plain`; a saved preference overrides either default.
+- **Install** after adding the marketplace as described in Installation:
+  `claude plugin install parliament-fanout@chaos` (or `/plugin install parliament-fanout@chaos`).
+- **A separate plugin with its own version, 0.1.0.** It is versioned independently of `chaos`,
+  and installing or updating one does not install or update the other. It is built from plugin
+  function hooks (`mods/parliament-fanout/hooks/hooks.json` loads `register.tsx`) and needs
+  Claude Code 2.1.290 or later; the minimum is stated, with its reasons, only in
+  [`mods/parliament-fanout/README.md`](mods/parliament-fanout/README.md#requirements).
+
+### Changed
+
+- **The `chaos` plugin itself is unchanged apart from the version bump to 1.29.0.** The
+  version-sync check (`scripts/ci/conformance.py` check 4) now finds the `chaos` marketplace
+  entry by name rather than by position, so a reorder of `plugins[]` cannot point it at a mod.
+- **New blocking Gate job `mod-check`.** It runs on a pinned mod-capable CLI (2.1.292), with
+  job-level read-only permissions and a checkout that does not persist credentials. It
+  install-smokes `chaos` on that CLI, then validates and tests the mod
+  (`claude plugin validate` and `claude plugin test`).
+- **Conformance check 9, `marketplace-entries`.** The marketplace must have exactly one entry
+  per plugin name, including one named `chaos` (at any position). Every other entry's source must
+  be a `./` path that resolves inside the repository to a plugin whose `plugin.json` name and
+  version are non-empty strings matching the entry's.
+- **Conformance check 10, `mod-policy-literals`.** The mod's floor, orchestrator and verdict
+  lists must match the rules files. Defective and control fixtures for checks 9 and 10
+  (`scripts/ci/fixtures/marketplace_probes.json`, `scripts/ci/fixtures/mod_policy_probes.txt`)
+  are replayed by check 8 (`probe-corpus`) on every run, and alone under
+  `conformance.py --self-test`.
+- **BOM coverage extended to `mods/**`.**
+- **`install_smoke.sh` skips mod manifests by shape**, through a new helper
+  `scripts/ci/smoke_manifest_check.sh`, which `scripts/ci/smoke_manifest_fixture.sh` tests in the
+  `hook-fixture` job.
+- **Recorded trade-off: every `chaos` install also carries a copy of `mods/`.** The `chaos`
+  plugin's source is `"./"`, so the whole repository, `mods/` included, is installed with it. The
+  copy is inert: nothing loads it as a plugin, and `install_smoke.sh` skips mod manifests.
+  Moving `chaos` into a subdirectory would change every path in the plugin, so it stays at the
+  root (see `docs/ARCHITECTURE.md`).
+
 ## [1.28.0] - 2026-09-23
 
 **"Proportionate Review"**: severity decides what blocks, and repeated rounds narrow what can block.
@@ -943,6 +1002,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.29.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.28.0...v1.29.0
 [1.28.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.27.0...v1.28.0
 [1.27.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.26.0...v1.27.0
 [1.26.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.25.1...v1.26.0

@@ -19,6 +19,17 @@ layers** living in one repository, and understanding that split resolves most of
 > but not a runtime call path. Keep this in mind when reading the docs: a page under "Layer B"
 > describes real, tested Python that an LLM turn never executes.
 
+> **Also in the repository:** an optional, separately installed Claude Code mod,
+> [`mods/parliament-fanout/`](../mods/parliament-fanout/README.md) (marketplace entry
+> `parliament-fanout@chaos`, version 0.1.0): a live pane of subagent runs with Parliament
+> verdicts tallied. It is TypeScript plugin function hooks, not part of either layer above.
+>
+> **Recorded trade-off: `chaos` installs carry a copy of `mods/`.** The `chaos` marketplace
+> entry's source is `"./"` (the repository root), so every `chaos` install also copies `mods/`.
+> That copy is inert: nothing loads it as a plugin, and `scripts/ci/install_smoke.sh` skips mod
+> manifests by shape. Moving `chaos` into a subdirectory would remove the copy but change every
+> path in the plugin, so the root source is kept deliberately.
+
 ---
 
 ## Layer A — The Claude Code plugin (what runs in-session)

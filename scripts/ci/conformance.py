@@ -44,11 +44,22 @@ Checks (see --list-checks):
                              instructs no binary approve/reject; and (v1.28.0)
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
-  8. probe-corpus          — the detectors behind checks 0 and 7 are replayed
-                             against the committed probe corpus in
+  8. probe-corpus          — the detectors behind checks 0, 7, 9 and 10 are
+                             replayed against the committed probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
                              fixtures is a regression anecdote, not a test
+  9. marketplace-entries   — an entry named `chaos` exists (found by name, as
+                             check 4 and install_smoke.sh find it; its position
+                             is not asserted); every other marketplace entry (a
+                             mod) has a `source` directory inside the repo
+                             carrying .claude-plugin/plugin.json whose name and
+                             version are non-empty strings matching the entry
+ 10. mod-policy-literals   — mods/parliament-fanout/hooks/tally.ts's FLOOR,
+                             CORE_FLOOR, ORCHESTRATORS and VERDICTS literals
+                             match fan-out-policy.md (floor), agent-standards.md
+                             + governance.md (orchestrators) and
+                             output-standards.md (the four tokens, in order)
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -63,6 +74,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 try:
@@ -209,6 +221,12 @@ BOM_SCAN_GLOBS = (
     "scripts/ci/fixtures/*.txt",
     "src/hooks/**/*.sh",
     ".github/workflows/*.yml",
+    # v1.29.0: mods are shipped plugins in their own right (marketplace
+    # plugins[1..]). Their TypeScript hook modules, tests, types and JSON
+    # manifests are loaded by the harness exactly like the assets above.
+    "mods/**/*.json",
+    "mods/**/*.ts",
+    "mods/**/*.tsx",
 )
 
 # Check 7: the B6 verdict vocabulary (output-standards.md, fan-out-policy.md B6).
@@ -406,6 +424,11 @@ def caps_mirror_in_contract(text: str) -> bool:
     heading = FANOUT_HEADING_RE.search(text)
     return bool(heading) and CAPS_MIRROR_MARKER in text[heading.start():]
 
+# Checks 4 and 9: the primary plugin's marketplace entry, found BY NAME. Mods
+# are appended to the same plugins[] array; nothing depends on chaos's position
+# (install_smoke.sh installs `chaos@chaos` by name too).
+PRIMARY_PLUGIN_NAME = "chaos"
+
 # Check 8: the committed probe corpus. A detector with no committed negative
 # fixtures is a regression ANECDOTE, not a regression test — this repo was
 # already burned once by an unprobed detector at a 42% miss rate.
@@ -419,6 +442,9 @@ VERDICT_PROBES = FIXTURES_DIR / "verdict_probes.txt"
 VERDICT_REGION_PROBES = FIXTURES_DIR / "verdict_region_probes.txt"
 CAPS_MIRROR_PROBES = FIXTURES_DIR / "caps_mirror_probes.txt"
 BOM_PROBES = FIXTURES_DIR / "bom_probes.txt"
+# Checks 9 and 10 (v1.29.0): every error branch shown able to fail.
+MARKETPLACE_PROBES = FIXTURES_DIR / "marketplace_probes.json"
+MOD_POLICY_PROBES = FIXTURES_DIR / "mod_policy_probes.txt"
 
 
 # --------------------------------------------------------------------------
@@ -825,8 +851,17 @@ def check_version_sync(root: Path, rep: Report) -> None:
         versions[f"{rel(root, market_path)} metadata.version"] = (
             market.get("metadata") or {}
         ).get("version")
-        plugins = market.get("plugins") or [{}]
-        versions[f"{rel(root, market_path)} plugins[0].version"] = plugins[0].get("version")
+        # Looked up by NAME, not position: mods are appended to the same array
+        # (check 9), and a reorder must not silently point this check at a mod.
+        plugins = market.get("plugins")
+        chaos = [
+            p for p in (plugins if isinstance(plugins, list) else [])
+            if isinstance(p, dict) and p.get("name") == PRIMARY_PLUGIN_NAME
+        ]
+        chaos_version = chaos[0].get("version") if len(chaos) == 1 else None
+        versions[
+            f"{rel(root, market_path)} plugins[name={PRIMARY_PLUGIN_NAME!r}].version"
+        ] = chaos_version
     except (OSError, json.JSONDecodeError) as exc:
         rep.error(rel(root, market_path), f"unreadable: {exc}")
         return
@@ -1202,6 +1237,85 @@ def _read_probe_rows(path: Path) -> list[tuple[int, str, str]]:
     return rows
 
 
+def _replay_marketplace_probes(root: Path, rep: Report) -> None:
+    """Check 9's corpus: materialise each case into a fresh temp tree and run
+    the real check against it. The temp root is passed UNRESOLVED on purpose:
+    on macOS /var is a symlink to /private/var, so a check that forgot to
+    resolve its root fails the controls here."""
+    where = str(MARKETPLACE_PROBES)
+    try:
+        corpus = json.loads((root / MARKETPLACE_PROBES).read_text(encoding="utf-8"))
+        cases = corpus["cases"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        rep.error(where, f"probe corpus missing or malformed — check 9 is unproven: {exc}")
+        return
+    if not cases:
+        rep.error(where, "probe corpus contains no probes")
+        return
+    for case in cases:
+        name = case.get("case", "?")
+        with tempfile.TemporaryDirectory(prefix="conformance-c9-") as tmp:
+            repo = Path(tmp) / "repo"
+            for relpath, content in sorted((case.get("files") or {}).items()):
+                target = repo / relpath
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(
+                    content if isinstance(content, str) else json.dumps(content),
+                    encoding="utf-8",
+                )
+            sub = Report()
+            check_marketplace_entries(repo, sub)
+        got = [msg for sev, _, msg in sub.rows if sev == "ERROR"]
+        want = case.get("expect") or []
+        ok = len(got) == len(want) and all(w in g for w, g in zip(want, got))
+        if not ok:
+            rep.error(
+                where,
+                f"case {name!r}: check 9 drifted — expected errors containing "
+                f"{want or ['(none)']}, got {got or ['(none)']}",
+            )
+
+
+def _replay_mod_policy_probes(root: Path, rep: Report) -> None:
+    """Check 10's corpus: each probe's TypeScript is diffed against the LIVE
+    rule-file sources by policy_literal_drift(), the function check 10 runs."""
+    where = str(MOD_POLICY_PROBES)
+    path = root / MOD_POLICY_PROBES
+    if not path.is_file():
+        rep.error(where, "probe corpus is missing — check 10 is unproven")
+        return
+    policy, errors = authoritative_policy(root)
+    if errors:
+        rep.error(where, f"cannot replay: authoritative sources unreadable ({'; '.join(errors)})")
+        return
+    seen = 0
+    for lineno, expectation, payload in _read_probe_rows(path):
+        if expectation == "CLEAN":
+            want: list[str] = []
+        elif expectation.startswith("DRIFT:"):
+            want = expectation[len("DRIFT:"):].split(",")
+        else:
+            want = ["?"]
+        if any(w not in MOD_POLICY_CONSTANTS for w in want):
+            rep.error(
+                where,
+                f"line {lineno}: expectation must be CLEAN or DRIFT:<{'|'.join(MOD_POLICY_CONSTANTS)}>[,...], "
+                f"found {expectation!r}",
+            )
+            continue
+        seen += 1
+        drift = policy_literal_drift(payload.replace("\\n", "\n"), policy)
+        got = [msg.split(":", 1)[0].split(" ", 1)[0] for msg in drift]
+        if got != want:
+            rep.error(
+                where,
+                f"line {lineno}: check 10 drifted — expected drift in {want or ['(none)']}, "
+                f"detector reported {drift or ['(none)']}",
+            )
+    if seen == 0:
+        rep.error(where, "probe corpus contains no probes")
+
+
 def check_probe_corpus(root: Path, rep: Report) -> None:
     """Assert the verdict and BOM detectors fire on every committed defective
     probe and on no control probe.
@@ -1212,6 +1326,8 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     anecdote; this repo has already shipped one unprobed detector that missed
     42% of the defects it was written to catch.
     """
+    _replay_marketplace_probes(root, rep)
+    _replay_mod_policy_probes(root, rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -1355,6 +1471,260 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 9 — marketplace entries (v1.29.0: second plugin, a mod)
+# --------------------------------------------------------------------------
+
+def _nonempty_str(value: object) -> bool:
+    return isinstance(value, str) and value.strip() != ""
+
+
+def check_marketplace_entries(root: Path, rep: Report) -> None:
+    root = root.resolve()  # containment below compares resolved paths
+    market_path = root / ".claude-plugin" / "marketplace.json"
+    where = rel(root, market_path)
+    try:
+        market = json.loads(market_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        rep.error(where, f"unreadable: {exc}")
+        return
+    plugins = market.get("plugins") if isinstance(market, dict) else None
+    if not isinstance(plugins, list) or not plugins:
+        rep.error(where, "'plugins' must be a non-empty array")
+        return
+    # The chaos entry is found by NAME everywhere (check 4 here; install_smoke.sh
+    # installs `chaos@chaos` by name), so its POSITION is not asserted.
+    if not any(isinstance(p, dict) and p.get("name") == PRIMARY_PLUGIN_NAME for p in plugins):
+        rep.error(where, f"no plugin entry named {PRIMARY_PLUGIN_NAME!r}")
+
+    seen: dict[str, int] = {}
+    for i, entry in enumerate(plugins):
+        label = f"{where} plugins[{i}]"
+        if not isinstance(entry, dict):
+            rep.error(label, "entry is not an object")
+            continue
+        name = entry.get("name")
+        if name in seen:
+            rep.error(label, f"duplicate plugin name {name!r} (also plugins[{seen[name]}])")
+        elif isinstance(name, str):
+            seen[name] = i
+        if name == PRIMARY_PLUGIN_NAME:
+            continue  # the chaos plugin itself: covered by check 4
+
+        source = entry.get("source")
+        if not isinstance(source, str) or not source.startswith("./"):
+            rep.error(label, f"source {source!r} must be a repo-relative path starting './'")
+            continue
+        src_dir = (root / source).resolve()
+        if src_dir != root and root not in src_dir.parents:
+            rep.error(label, f"source {source!r} resolves outside the repository")
+            continue
+        if not src_dir.is_dir():
+            rep.error(label, f"source directory {source!r} does not exist")
+            continue
+        manifest = src_dir / ".claude-plugin" / "plugin.json"
+        if not manifest.is_file():
+            rep.error(label, f"{rel(root, manifest)} is missing")
+            continue
+        try:
+            plugin = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            rep.error(rel(root, manifest), f"unreadable: {exc}")
+            continue
+        if not isinstance(plugin, dict):
+            rep.error(rel(root, manifest), "top level is not an object")
+            continue
+        for field in ("name", "version"):
+            # Both sides must be non-empty strings BEFORE comparing: two
+            # missing values compare equal (None == None) and would pass.
+            bad = [
+                side for side, value in (
+                    (f"entry {field}", entry.get(field)),
+                    (f"{rel(root, manifest)} {field}", plugin.get(field)),
+                ) if not _nonempty_str(value)
+            ]
+            if bad:
+                rep.error(
+                    label,
+                    f"{field} must be a non-empty string on both sides; "
+                    f"missing or empty: {', '.join(bad)}",
+                )
+                continue
+            if plugin.get(field) != entry.get(field):
+                rep.error(
+                    label,
+                    f"{field} {entry.get(field)!r} does not match "
+                    f"{rel(root, manifest)} {field} {plugin.get(field)!r}",
+                )
+
+
+# --------------------------------------------------------------------------
+# Check 10 — the mod's policy literals match their authoritative sources
+# --------------------------------------------------------------------------
+
+def strip_ts_comments(text: str) -> str:
+    """Remove // and /* */ comments from TypeScript, leaving string literals
+    (single, double, template) intact, so a quote inside a comment cannot
+    open a phantom string and a commented-out decoy literal is not parsed."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "'\"`":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            out.append(" ")
+            i = n if j < 0 else j + 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+_TS_STRING_RE = re.compile(r"""'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)\"""")
+_TS_LIST_BODY_RE = re.compile(r"""((?:[^\]'"`]|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")*)\]""")
+
+
+def parse_ts_string_list(text: str, name: str) -> list[str] | None:
+    """The string elements of `const NAME ... = [ ... ]` or
+    `const NAME ... = new Set([ ... ])`, comments tolerated. None when the
+    constant is absent, declared more than once, or not one of those forms."""
+    code = strip_ts_comments(text)
+    decl = re.compile(
+        rf"\b(?:const|let|var)\s+{re.escape(name)}\b[^=;]*=\s*"
+        r"(?:new\s+Set\s*(?:<[^>]*>)?\s*\(\s*)?\["
+    )
+    hits = list(decl.finditer(code))
+    if len(hits) != 1:
+        return None
+    body = _TS_LIST_BODY_RE.match(code, hits[0].end())
+    if not body:
+        return None
+    inner = body.group(1)
+    # Anything left once strings, commas and whitespace are removed is not a
+    # plain literal list (a spread, an identifier): refuse rather than guess.
+    if _TS_STRING_RE.sub("", inner).replace(",", "").strip():
+        return None
+    return [a or b for a, b in _TS_STRING_RE.findall(inner)]
+
+
+MOD_TALLY = Path("mods/parliament-fanout/hooks/tally.ts")
+MOD_POLICY_CONSTANTS = ("FLOOR", "CORE_FLOOR", "ORCHESTRATORS", "VERDICTS")
+
+
+def authoritative_policy(root: Path) -> tuple[dict[str, list[str]], list[str]]:
+    """Read the four policy lists from the rule files that own them.
+    Returns (values keyed by tally.ts constant name, errors)."""
+    rules = root / ".claude" / "rules"
+    values: dict[str, list[str]] = {}
+    errors: list[str] = []
+
+    def read(name: str) -> str:
+        try:
+            return (rules / name).read_text(encoding="utf-8")
+        except OSError as exc:
+            errors.append(f".claude/rules/{name} unreadable: {exc}")
+            return ""
+
+    # fan-out-policy.md: "Floor members are `a` + `b` (+ `c` when PII is present)."
+    m = re.search(r"Floor members are (.*?)\.\s", read("fan-out-policy.md"), re.S)
+    if m:
+        core_part, _, cond_part = m.group(1).partition("(+")
+        core = re.findall(r"`([a-z0-9-]+)`", core_part)
+        if core:
+            values["CORE_FLOOR"] = core
+            values["FLOOR"] = core + re.findall(r"`([a-z0-9-]+)`", cond_part)
+    if "FLOOR" not in values:
+        errors.append(".claude/rules/fan-out-policy.md: 'Floor members are ...' sentence not found")
+
+    # agent-standards.md and governance.md: "Orchestrators (a, b)". Every
+    # occurrence in both files must agree, or the source itself has drifted.
+    found: list[tuple[str, list[str]]] = []
+    for name in ("agent-standards.md", "governance.md"):
+        hits = re.findall(r"[Oo]rchestrators \(([a-z-]+(?:,\s*[a-z-]+)+)\)", read(name))
+        if not hits:
+            errors.append(f".claude/rules/{name}: no 'orchestrators (a, b)' list found")
+        found += [(name, [x.strip() for x in h.split(",")]) for h in hits]
+    distinct = {tuple(sorted(f)) for _, f in found}
+    if len(distinct) > 1:
+        errors.append(
+            "rule files disagree on the orchestrators: "
+            + "; ".join(f"{n} {f}" for n, f in found)
+        )
+    elif distinct:
+        values["ORCHESTRATORS"] = list(next(iter(distinct)))
+
+    # output-standards.md: the bullet list after "The four tokens are ordered
+    # most-severe first", in that order.
+    ost = read("output-standards.md")
+    head = ost.find("The four tokens are ordered most-severe first")
+    if head >= 0:
+        para = ost[head:].split("\n\n", 2)
+        bullets = re.findall(r"^- `([A-Z-]+)` —", para[1] if len(para) > 1 else "", re.M)
+        if bullets:
+            values["VERDICTS"] = bullets
+    if "VERDICTS" not in values:
+        errors.append(".claude/rules/output-standards.md: ordered verdict-token bullet list not found")
+    return values, errors
+
+
+def policy_literal_drift(ts_text: str, policy: dict[str, list[str]]) -> list[str]:
+    """Pure comparison shared by check 10 and its probe corpus (check 8).
+    Each message names the constant and exactly what is extra, missing,
+    duplicated or reordered. VERDICTS is also compared IN ORDER (the mod ranks
+    severity by it); the other three are compared as sets."""
+    drift: list[str] = []
+    for name in MOD_POLICY_CONSTANTS:
+        if name not in policy:
+            continue  # source unreadable; reported by the caller
+        got = parse_ts_string_list(ts_text, name)
+        want = policy[name]
+        if got is None:
+            drift.append(
+                f"{name}: not found as a single `const {name} = [...]` or "
+                "`new Set([...])` string-literal declaration"
+            )
+            continue
+        parts = []
+        extra = sorted(set(got) - set(want))
+        missing = sorted(set(want) - set(got))
+        if extra:
+            parts.append(f"extra {extra}")
+        if missing:
+            parts.append(f"missing {missing}")
+        if len(got) != len(set(got)):
+            parts.append(f"duplicate entries in {got}")
+        if not parts and name == "VERDICTS" and got != want:
+            parts.append(f"order {got} differs from the authoritative {want}")
+        if parts:
+            drift.append(f"{name} drifted from its source: {', '.join(parts)}")
+    return drift
+
+
+def check_mod_policy_literals(root: Path, rep: Report) -> None:
+    """The mod restates four policy facts as TypeScript literals (it cannot
+    read the rule files at runtime). Restated policy drifts silently, so each
+    literal is diffed against the rule file that owns it."""
+    policy, errors = authoritative_policy(root)
+    for msg in errors:
+        rep.error(".claude/rules/", msg)
+    try:
+        text = (root / MOD_TALLY).read_text(encoding="utf-8")
+    except OSError as exc:
+        rep.error(str(MOD_TALLY), f"unreadable: {exc}")
+        return
+    for msg in policy_literal_drift(text, policy):
+        rep.error(str(MOD_TALLY), msg)
+
+
+# --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
 
@@ -1371,7 +1741,9 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0 and 7 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 7, 9 and 10 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
+    ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
