@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { AgentSpawnInput, AgentStatus, On } from 'claude-code'
+import type { AgentInfo, AgentSpawnInput, AgentStatus, On } from 'claude-code'
 
 const PANE = {
   plugin: 'parliament-fanout',
@@ -57,6 +57,11 @@ function spawnOf(subagentType: string): AgentSpawnInput {
     background: true,
     fork: false,
   }
+}
+
+/** An `agent.list` row: the fields the mod reads, with fixed values for the rest of `AgentInfo`. */
+function agentRow(row: Pick<AgentInfo, 'id' | 'type' | 'status' | 'description'>): AgentInfo {
+  return { kind: 'local_agent', taskStatus: 'running', label: row.description, startTime: 0, cwd: '/', tokenCount: 0, tokenSamples: [], hasRow: true, ...row }
 }
 
 async function finish($: Engine, agentId: string, answer: string) {
@@ -156,7 +161,7 @@ test('the poll marks a member queued behind the cap, then working', async ($, on
   let next = 0
   let listed: { id: string; status: AgentStatus }[] = []
   on('agent.spawn', () => ({ model: 'test', agentId: `agent-${++next}` }))
-  on('agent.list', () => ({ value: listed.map(row => ({ ...row, description: '', type: 'chaos:x' })) }))
+  on('agent.list', () => ({ value: listed.map(row => agentRow({ ...row, description: '', type: 'chaos:x' })) }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('ui.status', () => ({ value: undefined }))
@@ -280,7 +285,7 @@ test('the poll adopts a forked loop that no spawn placed', async ($, on) => {
   mock.store(on)
   const row = { id: 'fork-1', type: 'general-purpose', status: 'running' as AgentStatus, description: 'council' }
   on('agent.spawn', () => ({ model: 'test', agentId: 'never' }))
-  on('agent.list', () => ({ value: [row] }))
+  on('agent.list', () => ({ value: [agentRow(row)] }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('ui.status', () => ({ value: undefined }))
@@ -414,7 +419,7 @@ async function clockWorld($: Engine, on: On, spawnId: (n: number) => string = n 
   const statuses: (string | undefined)[] = []
   let next = 0
   on('agent.spawn', () => ({ model: 'test', agentId: spawnId(++next) }))
-  on('agent.list', () => ({ value: state.listed }))
+  on('agent.list', () => ({ value: state.listed.map(agentRow) }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('ui.status', ($, e) => {
@@ -578,7 +583,7 @@ test('the new-run toast says how to stop the motion', async ($, on) => {
   const clock = mock.clock(on)
   on('agent.spawn', () => ({ model: 'test', agentId: 'agent-1' }))
   on('agent.list', () => ({ value: [] }))
-  on('ui.open', () => ({ value: { isPlaced: false } }))
+  on('ui.open', () => ({ value: { isPlaced: false, reason: 'no room' } }))
   on('ui.toast', ($, e) => {
     toasts.push(JSON.stringify(e))
     return { value: undefined }
