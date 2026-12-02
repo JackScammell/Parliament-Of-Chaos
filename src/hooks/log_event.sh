@@ -66,6 +66,18 @@ if [ -f "$LOG_FILE" ]; then
   fi
 fi
 
+# teammate_name (#71), made bounded IN CODE, not by trust in the sender: a
+# non-string is dropped (`strings`), control characters incl. NUL are removed
+# (so bash never warns "ignored null byte" into the session), and the name is
+# capped at 64 code points. Prints nothing when the field is absent or empty.
+# (Not a jq gsub on "[\\u0000-\\u001f\\u007f]": jq 1.7.1's regex engine does
+# not read those escapes, so that class strips plain letters such as a..d
+# and keeps the control characters.)
+read_teammate_name() {
+  printf '%s' "$HOOK_PAYLOAD" | jq -r \
+    '.teammate_name | strings | explode | map(select(. > 31 and . != 127)) | .[0:64] | implode'
+}
+
 # Determine event type and extract event-specific fields as a JSON fragment
 EXTRA_JSON="{}"
 EVENT_TYPE=""
@@ -83,6 +95,10 @@ case "$HOOK_EVENT_NAME" in
   SubagentStart)
     EVENT_TYPE="agent_start" ;;
   TaskCreated)
+    # teammate_name: see the TaskCompleted note below (#71).
+    TEAMMATE_NAME="$(read_teammate_name)"
+    EXTRA_JSON=$(jq -n --arg teammate_name "$TEAMMATE_NAME" \
+      'if $teammate_name == "" then {} else {teammate_name: $teammate_name} end')
     EVENT_TYPE="task_created" ;;
   TaskCompleted)
     # Completion signal for the B4 member-reliability watchdog and the fan-out
@@ -92,14 +108,22 @@ case "$HOOK_EVENT_NAME" in
     # _common.sh, so it lands on the base envelope without extra work here.
     # status is captured best-effort: no Claude Code version is documented to
     # guarantee a .status field on the TaskCompleted payload, so we read it
-    # opportunistically and omit it when absent (the `// empty` guard). This is
-    # a shell-level guard (leave EXTRA_JSON as {} when empty), not the jq-level
-    # conditional-merge the tool_use_id/duration_ms blocks below use — same
-    # omit-when-empty outcome, simpler here since there is only one field.
+    # opportunistically and omit it when absent (jq conditional merge, the
+    # same idiom as the tool_use_id block below).
+    #
+    # Agent teams (#71): from Claude Code v2.1.290 the envelope agent_id names
+    # an in-process teammate by its agent ID, the same ID as its SubagentStart
+    # and tool events, so members stay keyed on agent_id. Hook input has NO
+    # teammate_id field: that name@team address is only in the Agent tool's
+    # result, which this hook never reads. teammate_name (bounded by
+    # read_teammate_name above) is logged when present, so a teammate in its
+    # own pane process (no agent_id there) is still told apart. team_name is not logged:
+    # upstream marks it deprecated.
     TASK_STATUS="$(printf '%s' "$HOOK_PAYLOAD" | jq -r '.status // empty')"
-    if [ -n "$TASK_STATUS" ]; then
-      EXTRA_JSON=$(jq -n --arg status "$TASK_STATUS" '{status: $status}')
-    fi
+    TEAMMATE_NAME="$(read_teammate_name)"
+    EXTRA_JSON=$(jq -n --arg status "$TASK_STATUS" --arg teammate_name "$TEAMMATE_NAME" \
+      '(if $status == "" then {} else {status: $status} end)
+       + (if $teammate_name == "" then {} else {teammate_name: $teammate_name} end)')
     EVENT_TYPE="task_completed" ;;
   SessionStart)
     # Session heartbeat (v1.26.0 "The Gate"): telemetry that observes itself.

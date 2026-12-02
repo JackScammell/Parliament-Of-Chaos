@@ -19,8 +19,11 @@ HOOK_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 #   effort.level — present on hook payloads from Claude Code v2.1.133+; lets
 #     /parliament-metrics --by-effort attribute hook-emitted events without an
 #     OTel span or status-line event. Absent on older versions.
-#   agent_id     — present when the hook fires inside a subagent (v2.1.139+);
-#     enables per-agent token/event attribution. Absent for top-session hooks.
+#   agent_id     — present when the hook fires inside a subagent (v2.1.139+)
+#     or an in-process teammate (v2.1.290+; all its hook events, and the docs
+#     pin it on TaskCreated/TaskCompleted). For a teammate it is the agent ID,
+#     not its name@team address. Enables per-agent token/event attribution.
+#     Absent for top-session hooks.
 # Empty extractions are dropped at envelope-build time (// empty). Consumers
 # MUST tolerate both fields being absent.
 HOOK_EFFORT_LEVEL="$(printf '%s' "$HOOK_PAYLOAD" | jq -r '.effort.level // empty')"
