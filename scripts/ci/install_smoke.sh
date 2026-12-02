@@ -319,6 +319,17 @@ elif [ "$SOURCE_IS_LOCAL" -eq 1 ]; then
   # $VALIDATE_STRICT is unquoted on purpose: empty must expand to no argument.
   if claude plugin validate $VALIDATE_STRICT "$SOURCE" </dev/null; then
     pass "claude plugin validate${VALIDATE_STRICT:+ --strict}"
+    # #66: Claude Code's loaded agents must equal agents/*.md BY NAME. --strict follows
+    # VALIDATE_STRICT on purpose: never drop it to unblock a pin bump; fix the file.
+    agents_rc=0; bash "$SCRIPT_DIR/check_agents_loaded.sh" $VALIDATE_STRICT "$SOURCE" || agents_rc=$?
+    case "$agents_rc" in
+      0) pass "agents loaded = agents/*.md" ;;
+      3) if [ "$REQUIRE_PLUGIN_VALIDATE" = "1" ]; then
+           fail "no 'plugin validate --json' on this CLI: the agent load check needs the pin" \
+                "at 2.1.334 or later (#65). NOT a manifest error."
+         else echo "NOTE: CLI has no 'plugin validate --json'; agent load check skipped." >&2; fi ;;
+      *) fail "agent load check failed (exit $agents_rc; see messages above)" ;;
+    esac
   else
     fail "claude plugin validate${VALIDATE_STRICT:+ --strict} reported problems${VALIDATE_STRICT:+ (in strict mode, warnings also fail)}"
   fi
