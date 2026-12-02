@@ -90,6 +90,8 @@ Before rendering any panel, check that `${CLAUDE_PLUGIN_DATA}/agent-logs/activit
 
 Token attribution by agent and session.
 
+When the panel shows spend computed from `cost-rates.json`, run the rates-age check from `/cost-report` (*Rates file provenance*). Use the same placement and wording as `/cost-report`.
+
 ```
 ## Cost (window: 7d)
 
@@ -227,7 +229,8 @@ Rolling comparisons against the previous equal-length window.
    `task_completed` / `StopFailure` events from `activity.jsonl` into completed / failed /
    non-reporting counts (keyed on `agent_id`), then derive each member's circuit-breaker
    state using the thresholds in `.claude/rules/fan-out-policy.md`.
-5. Render markdown tables (or JSON if `--json`).
+5. For the cost panel, run the rates-age check from `/cost-report` before the first spend figure (same placement and wording).
+6. Render markdown tables (or JSON if `--json`).
 
 ## Data sources
 
