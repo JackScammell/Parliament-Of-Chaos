@@ -72,6 +72,8 @@ Parliament-Of-Chaos/
 │   └── <66 command .md files>         # Command definitions across 15 categories
 ├── .github/
 │   └── workflows/gate.yml             # "The Gate" — release-blocking CI (see below)
+├── mods/
+│   └── parliament-fanout/             # The fan-out mod (its own README, hooks and tests)
 ├── scripts/
 │   └── ci/                            # Gate scripts: install_smoke.sh, plugin_list_parse.sh, plugin_list_fixture.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, smoke_manifest_check.sh, smoke_manifest_fixture.sh, hook_fixture.sh, conformance.py
 ├── src/
@@ -93,7 +95,7 @@ CLI, it re-runs the `chaos` install smoke test, then runs `claude plugin validat
 `scripts/ci/smoke_manifest_fixture.sh` and `scripts/ci/plugin_list_fixture.sh`), and
 `conformance.py --strict` (repo invariants); a non-blocking install-smoke canary runs on the latest
 CLI. Run the script-based checks locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && bash scripts/ci/plugin_list_fixture.sh && python3 scripts/ci/conformance.py --strict`.
-This matches CI (strict validate). `install_smoke.sh` needs the `claude` CLI and `jq`;
+This matches CI (strict validate) for every job except `mod-check`. For the mod, also run `claude plugin validate --strict mods/parliament-fanout` and `claude plugin test mods/parliament-fanout` on the mod's CLI pin (`CLAUDE_MOD_CLI_VERSION` in `gate.yml`). `install_smoke.sh` needs the `claude` CLI and `jq`;
 `smoke_manifest_fixture.sh` needs only `jq`; `plugin_list_fixture.sh` needs only bash, awk and grep. Strict validate alone needs Claude Code 2.1.289 or later.
 The full command needs Claude Code 2.1.326 or later (CI uses 2.1.334). With
 `REQUIRE_PLUGIN_VALIDATE=1`, the agent-load check exits 3 on a CLI whose `plugin validate --json`
