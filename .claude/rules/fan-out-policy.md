@@ -235,11 +235,11 @@ hang-recovery is done **out-of-band**:
   2. Otherwise set `timeout_ms` to the maximum that the Monitor tool's description allows. At
      expiry the harness sends one notice. Re-arm only while a member is still *Working* or
      *Queued*, and only until the reconciliation is written. Otherwise let it lapse.
-  3. If the watchdog lapsed while a member was still *Working* or *Queued* and was not re-armed,
-     write this line in Reviewer Notes:
-     `Watchdog lapsed un-re-armed: hang-recovery was off for part of this run.`
-  The expiry is the harness's limit on the watchdog, not a deadline on members. It never makes a
-  member `Non-reporting`, and the watchdog never replaces the reconcile loop, B2 or B6.
+  3. If the watchdog ends for any reason while a member is still *Working* or *Queued* (a lapse
+     that was not re-armed, a `TaskStop`, or a denied approval), write this line in Reviewer Notes:
+     `Watchdog ended early: hang-recovery was off for part of this run.`
+  A watchdog end is the harness's limit on the watchdog, not a deadline on members. It never makes
+  a member `Non-reporting`, and the watchdog never replaces the reconcile loop, B2 or B6.
 - **Circuit-breaker threshold (authoritative):** a per-member breaker **OPENs** when the member
   is `Failed` or `Non-reporting` on **≥ 2 of its last 3 dispatches**; it **closes** again after
   one clean `Done`. (This is the single source for the threshold — `/parliament-metrics` reports

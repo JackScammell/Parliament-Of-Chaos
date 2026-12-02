@@ -24,7 +24,7 @@ Manage background monitoring agents that provide continuous oversight of your co
 
 These agents have `background: true` in their frontmatter, enabling background execution (one review per agent):
 
-| Agent | Focus Area | Trigger |
+| Agent | Focus Area | Best started after |
 |-------|-----------|---------|
 | `grumpy-code-reviewer` | Code quality, readability | File changes |
 | `grumpy-standards-enforcer` | Coding standards compliance | File changes |
@@ -80,6 +80,7 @@ Each monitor reviews the current changes once, then ends. Use `/parliament-loop`
 ```
 
 ### Status
+`Running` means the agent's one review is still going. `Idle` means it has finished; it does not start again on its own.
 ```markdown
 # Monitor Status
 
