@@ -1,0 +1,160 @@
+{
+  "_comment": [
+    "Marketplace probe corpus for scripts/ci/conformance.py check 9 (marketplace-entries).",
+    "Replayed by check 8 (probe-corpus) on every gate run, and standalone via",
+    "  python3 scripts/ci/conformance.py --self-test",
+    "Each case is materialised into a fresh temporary directory (files: path -> JSON",
+    "value, or a raw string written verbatim) and check_marketplace_entries() is run",
+    "against it. `expect` lists one substring per error the check must emit, in order;",
+    "an empty list is a CONTROL that must produce no errors. Every error branch of",
+    "check 9 has at least one case here, so each is shown able to fail.",
+    "Cases are materialised rather than committed as trees ON PURPOSE: a committed",
+    "'missing plugin.json' case is a file that must not exist, and nested",
+    ".claude-plugin/ directories under fixtures/ would look like real plugins."
+  ],
+  "cases": [
+    {
+      "case": "control: chaos plus one well-formed mod",
+      "expect": [],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "./mods/m", "version": "0.1.0"}]},
+        "mods/m/.claude-plugin/plugin.json": {"name": "m", "version": "0.1.0"}
+      }
+    },
+    {
+      "case": "control: chaos need not be plugins[0] (found by name)",
+      "expect": [],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "m", "source": "./mods/m", "version": "0.1.0"},
+          {"name": "chaos", "source": "./", "version": "1.0.0"}]},
+        "mods/m/.claude-plugin/plugin.json": {"name": "m", "version": "0.1.0"}
+      }
+    },
+    {
+      "case": "no chaos entry at all",
+      "expect": ["no plugin entry named 'chaos'"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "m", "source": "./mods/m", "version": "0.1.0"}]},
+        "mods/m/.claude-plugin/plugin.json": {"name": "m", "version": "0.1.0"}
+      }
+    },
+    {
+      "case": "plugins is empty",
+      "expect": ["'plugins' must be a non-empty array"],
+      "files": {".claude-plugin/marketplace.json": {"plugins": []}}
+    },
+    {
+      "case": "duplicate plugin name",
+      "expect": ["duplicate plugin name 'm' (also plugins[1])"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "./mods/m", "version": "0.1.0"},
+          {"name": "m", "source": "./mods/m", "version": "0.1.0"}]},
+        "mods/m/.claude-plugin/plugin.json": {"name": "m", "version": "0.1.0"}
+      }
+    },
+    {
+      "case": "source not starting with ./",
+      "expect": ["source 'mods/m' must be a repo-relative path starting './'"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "mods/m", "version": "0.1.0"}]},
+        "mods/m/.claude-plugin/plugin.json": {"name": "m", "version": "0.1.0"}
+      }
+    },
+    {
+      "case": "source escaping the repository",
+      "expect": ["source './../outside' resolves outside the repository"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "./../outside", "version": "0.1.0"}]}
+      }
+    },
+    {
+      "case": "source directory missing",
+      "expect": ["source directory './mods/gone' does not exist"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "./mods/gone", "version": "0.1.0"}]}
+      }
+    },
+    {
+      "case": "missing plugin.json",
+      "expect": ["mods/m/.claude-plugin/plugin.json is missing"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "./mods/m", "version": "0.1.0"}]},
+        "mods/m/README.md": "no manifest here\n"
+      }
+    },
+    {
+      "case": "unreadable plugin.json",
+      "expect": ["unreadable"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "./mods/m", "version": "0.1.0"}]},
+        "mods/m/.claude-plugin/plugin.json": "{not json\n"
+      }
+    },
+    {
+      "case": "name mismatch",
+      "expect": ["name 'm' does not match mods/m/.claude-plugin/plugin.json name 'other'"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "./mods/m", "version": "0.1.0"}]},
+        "mods/m/.claude-plugin/plugin.json": {"name": "other", "version": "0.1.0"}
+      }
+    },
+    {
+      "case": "version mismatch",
+      "expect": ["version '0.1.0' does not match mods/m/.claude-plugin/plugin.json version '0.2.0'"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "./mods/m", "version": "0.1.0"}]},
+        "mods/m/.claude-plugin/plugin.json": {"name": "m", "version": "0.2.0"}
+      }
+    },
+    {
+      "case": "version missing on BOTH sides (None == None must not pass)",
+      "expect": ["version must be a non-empty string on both sides; missing or empty: entry version, mods/m/.claude-plugin/plugin.json version"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "./mods/m"}]},
+        "mods/m/.claude-plugin/plugin.json": {"name": "m"}
+      }
+    },
+    {
+      "case": "version empty in plugin.json only",
+      "expect": ["version must be a non-empty string on both sides; missing or empty: mods/m/.claude-plugin/plugin.json version"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": "m", "source": "./mods/m", "version": "0.1.0"}]},
+        "mods/m/.claude-plugin/plugin.json": {"name": "m", "version": ""}
+      }
+    },
+    {
+      "case": "name not a string on the entry",
+      "expect": ["name must be a non-empty string on both sides; missing or empty: entry name"],
+      "files": {
+        ".claude-plugin/marketplace.json": {"plugins": [
+          {"name": "chaos", "source": "./", "version": "1.0.0"},
+          {"name": 7, "source": "./mods/m", "version": "0.1.0"}]},
+        "mods/m/.claude-plugin/plugin.json": {"name": "m", "version": "0.1.0"}
+      }
+    }
+  ]
+}

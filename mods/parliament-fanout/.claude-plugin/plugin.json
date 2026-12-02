@@ -1,0 +1,17 @@
+{
+  "name": "parliament-fanout",
+  "version": "0.1.0",
+  "description": "Live pane of every subagent run (Agent tool, workflows, forked skills): each agent's state, with Parliament members' verdicts and the run's verdict tallied as it forms",
+  "author": {
+    "name": "Jack Scammell",
+    "url": "https://github.com/JackScammell"
+  },
+  "homepage": "https://github.com/JackScammell/Parliament-Of-Chaos",
+  "repository": "https://github.com/JackScammell/Parliament-Of-Chaos",
+  "license": "MIT",
+  "engines": {
+    "claude-code": ">=2.1.290"
+  },
+  "keywords": ["mod", "subagents", "fan-out", "verdicts", "usage", "status-pane", "council"],
+  "types": "./types/index.d.ts"
+}

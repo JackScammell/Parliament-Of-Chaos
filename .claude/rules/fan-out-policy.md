@@ -3,6 +3,9 @@
 This file is the **single source** for the council fan-out policy. `senior-council.md`,
 `parliament-review.md`, and `summon-council.md` **reference** this file — they must not copy
 its rules inline. Amend the policy here and the referencing agents/commands inherit the change.
+The optional `mods/parliament-fanout` mod mirrors the floor, the orchestrators, and the four-token
+vocabulary for display only, and `scripts/ci/conformance.py` check 10 (`mod-policy-literals`)
+fails the build when its copies drift from this file and `output-standards.md`.
 
 ## The fan-out policy loop (reconcile-on-notification — dispatch is DETACHED)
 

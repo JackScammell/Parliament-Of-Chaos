@@ -7,14 +7,15 @@ Step-by-step checklist for releasing a new version of Parliament of Chaos. Follo
 All three of these files must show the **same** version string. If any one is out of sync, `claude /plugin` will show the wrong version.
 
 - [ ] `.claude-plugin/plugin.json` — `"version": "X.Y.Z"`
-- [ ] `.claude-plugin/marketplace.json` — `metadata.version` **and** `plugins[0].version`
+- [ ] `.claude-plugin/marketplace.json` — `metadata.version` **and** the `version` of the plugin entry named `"chaos"` (found by name, not position; the `parliament-fanout` entry carries the mod's own, independent version)
 - [ ] `CHANGELOG.md` — new `## [X.Y.Z] - YYYY-MM-DD` section at top, plus `[X.Y.Z]:` compare link at bottom
+- [ ] `CHANGELOG.md` — set the date in the `## [X.Y.Z] - YYYY-MM-DD` heading to the tag date (a date written when the work started is a placeholder); if that day changes, update the date in the PR before you merge it.
 
 **Verify with:**
 ```bash
 grep -n '"version"' .claude-plugin/plugin.json .claude-plugin/marketplace.json
 ```
-All three values must match.
+The three `chaos` values must match (the mod's entry in `marketplace.json` shows its own version and is checked by conformance check 9 against `mods/parliament-fanout/.claude-plugin/plugin.json`).
 
 ## Pre-Release: Content Checks
 

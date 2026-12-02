@@ -87,6 +87,8 @@ done
 for tool in claude jq; do
   command -v "$tool" >/dev/null 2>&1 || { echo "ERROR: required tool not found: $tool" >&2; exit 2; }
 done
+[ -f "$SCRIPT_DIR/smoke_manifest_check.sh" ] \
+  || { echo "ERROR: helper missing: $SCRIPT_DIR/smoke_manifest_check.sh" >&2; exit 2; }
 
 # Checked before any install, so a bad value fails fast. The switch itself is
 # explained at the "claude plugin validate" section near the end.
@@ -239,21 +241,38 @@ if [ -z "$MANIFESTS" ]; then
        "drifted); relying on the 'enabled' assertion for the duplicate-registration class." >&2
 else
   while IFS= read -r manifest; do
+    # v1.29.0: a MOD manifest (`{ "modules": [...] }`, TypeScript function hooks,
+    # mods/*/hooks/hooks.json) is not a command-hook manifest and has no `.hooks`
+    # key, so the log_event.sh duplicate query below does not apply to it. It
+    # lands under this find because the chaos plugin's source is "./", so its
+    # installed copy carries mods/ too. Skip it by SHAPE, never by path: a
+    # manifest that has neither key still falls through to the jq parse and
+    # FAILS, so the T2 no-vacuous-pass guarantee below is preserved. The mod's
+    # own manifest is validated by the Gate's mod-check job, on a mod-capable CLI.
+    #
     # T2 (testing-tyrant, v1.26.0 review): a jq parse/shape error here must FAIL
     # the check, not silently produce an empty DUPES and a vacuous pass — the
     # check must exercise the invariant, not its own error suppression.
-    if ! DUPES="$(jq -r '
-      .hooks | to_entries[]
-      | [.key, ([.value[].hooks[].command] | map(select(contains("log_event.sh"))) | length)]
-      | select(.[1] > 1) | @tsv' "$manifest")"; then
-      fail "could not parse installed hooks manifest $manifest (jq error) — cannot verify duplicate registration"
-      continue
-    fi
-    if [ -n "$DUPES" ]; then
-      fail "duplicate log_event.sh registration in $manifest:"$'\n'"$DUPES"
-    else
-      pass "no per-event duplicate registration in $manifest"
-    fi
+    #
+    # The per-manifest decision (skip / check / dupes / error) lives in
+    # smoke_manifest_check.sh so it can be tested on single fixture manifests
+    # without a CLI install: scripts/ci/smoke_manifest_fixture.sh (Gate job
+    # hook-fixture). The `|| true` keeps `set -e` from aborting on a non-zero
+    # outcome; the first output line, not the exit code, selects the branch.
+    CHECK_OUTPUT="$(bash "$SCRIPT_DIR/smoke_manifest_check.sh" "$manifest" || true)"
+    OUTCOME="$(printf '%s\n' "$CHECK_OUTPUT" | head -n1)"
+    case "$OUTCOME" in
+      skip)
+        pass "mod (function-hook) manifest, not a command-hook manifest - skipped: $manifest"
+        continue ;;
+      check)
+        pass "no per-event duplicate registration in $manifest" ;;
+      dupes)
+        fail "duplicate log_event.sh registration in $manifest:"$'\n'"$(printf '%s\n' "$CHECK_OUTPUT" | tail -n +2)" ;;
+      *)
+        fail "could not parse installed hooks manifest $manifest (jq error) — cannot verify duplicate registration"
+        continue ;;
+    esac
     # Re-run the static plugin.json check on the installed copy, if adjacent.
     installed_plugin_json="$(dirname "$manifest")/../.claude-plugin/plugin.json"
     if [ -f "$installed_plugin_json" ] \

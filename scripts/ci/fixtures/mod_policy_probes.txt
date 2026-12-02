@@ -1,0 +1,31 @@
+# Mod policy-literal probe corpus for scripts/ci/conformance.py check 10
+# (mod-policy-literals).
+#
+# Replayed by check 8 (probe-corpus) on every gate run, and standalone via
+#   python3 scripts/ci/conformance.py --self-test
+# through policy_literal_drift(), the same function the real check uses, against
+# the LIVE authoritative sources (.claude/rules/fan-out-policy.md,
+# agent-standards.md, governance.md, output-standards.md).
+#
+# Format: `CLEAN <ts>` or `DRIFT:<NAME>[,<NAME>...] <ts>`, with `\n` for
+# newlines. DRIFT lists every constant the check must report, in the order
+# FLOOR, CORE_FLOOR, ORCHESTRATORS, VERDICTS; nothing else may be reported.
+# Lines beginning `#` are comments; the payloads below spell TS comments `//`
+# mid-line only.
+
+# Control: the shapes tally.ts uses, with citation comments interleaved.
+CLEAN // fan-out-policy.md\nexport const VERDICTS: readonly Verdict[] = ['REJECT', 'APPROVE-WITH-NOTES', 'APPROVE', 'NO-FINDINGS']\n/** floor; don't drift */\nconst FLOOR = new Set([\n  'grumpy-security-nag', // core\n  'grumpy-code-reviewer',\n  /* PII only */ 'grumpy-privacy-paranoid',\n])\nexport const CORE_FLOOR = ['grumpy-security-nag', 'grumpy-code-reviewer'] as const\nconst ORCHESTRATORS = new Set<string>(["senior-council", "deliberation-conductor"])
+# Control: a commented-out decoy declaration must be ignored, not counted twice.
+CLEAN // const FLOOR = new Set(['x'])\nconst VERDICTS = ['REJECT', 'APPROVE-WITH-NOTES', 'APPROVE', 'NO-FINDINGS']\nconst FLOOR = new Set(['grumpy-security-nag', 'grumpy-code-reviewer', 'grumpy-privacy-paranoid'])\nconst CORE_FLOOR = ['grumpy-security-nag', 'grumpy-code-reviewer']\nconst ORCHESTRATORS = new Set(['senior-council', 'deliberation-conductor'])
+# Drifted floor set: privacy-paranoid dropped, a non-floor reviewer added.
+DRIFT:FLOOR const VERDICTS = ['REJECT', 'APPROVE-WITH-NOTES', 'APPROVE', 'NO-FINDINGS']\nconst FLOOR = new Set(['grumpy-security-nag', 'grumpy-code-reviewer', 'grumpy-testing-tyrant'])\nconst CORE_FLOOR = ['grumpy-security-nag', 'grumpy-code-reviewer']\nconst ORCHESTRATORS = new Set(['senior-council', 'deliberation-conductor'])
+# Drifted core floor: code-reviewer missing.
+DRIFT:CORE_FLOOR const VERDICTS = ['REJECT', 'APPROVE-WITH-NOTES', 'APPROVE', 'NO-FINDINGS']\nconst FLOOR = new Set(['grumpy-security-nag', 'grumpy-code-reviewer', 'grumpy-privacy-paranoid'])\nconst CORE_FLOOR = ['grumpy-security-nag']\nconst ORCHESTRATORS = new Set(['senior-council', 'deliberation-conductor'])
+# Drifted orchestrators: a third one.
+DRIFT:ORCHESTRATORS const VERDICTS = ['REJECT', 'APPROVE-WITH-NOTES', 'APPROVE', 'NO-FINDINGS']\nconst FLOOR = new Set(['grumpy-security-nag', 'grumpy-code-reviewer', 'grumpy-privacy-paranoid'])\nconst CORE_FLOOR = ['grumpy-security-nag', 'grumpy-code-reviewer']\nconst ORCHESTRATORS = new Set(['senior-council', 'deliberation-conductor', 'task-executor'])
+# A fifth token.
+DRIFT:VERDICTS const VERDICTS = ['REJECT', 'APPROVE-WITH-NOTES', 'APPROVE', 'NO-FINDINGS', 'INCOMPLETE']\nconst FLOOR = new Set(['grumpy-security-nag', 'grumpy-code-reviewer', 'grumpy-privacy-paranoid'])\nconst CORE_FLOOR = ['grumpy-security-nag', 'grumpy-code-reviewer']\nconst ORCHESTRATORS = new Set(['senior-council', 'deliberation-conductor'])
+# Severity order swapped: same four tokens, wrong ranking.
+DRIFT:VERDICTS const VERDICTS = ['APPROVE-WITH-NOTES', 'REJECT', 'APPROVE', 'NO-FINDINGS']\nconst FLOOR = new Set(['grumpy-security-nag', 'grumpy-code-reviewer', 'grumpy-privacy-paranoid'])\nconst CORE_FLOOR = ['grumpy-security-nag', 'grumpy-code-reviewer']\nconst ORCHESTRATORS = new Set(['senior-council', 'deliberation-conductor'])
+# A constant no longer a plain literal (built from a spread) and one deleted.
+DRIFT:FLOOR,ORCHESTRATORS const VERDICTS = ['REJECT', 'APPROVE-WITH-NOTES', 'APPROVE', 'NO-FINDINGS']\nconst FLOOR = new Set([...CORE_FLOOR, 'grumpy-privacy-paranoid'])\nconst CORE_FLOOR = ['grumpy-security-nag', 'grumpy-code-reviewer']
