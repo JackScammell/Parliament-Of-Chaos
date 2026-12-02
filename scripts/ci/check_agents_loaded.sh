@@ -9,10 +9,11 @@
 # · 3 no usable JSON report: no --json, or no .provides (measured: absent on
 #   2.1.323, present on 2.1.326; --json itself exists on 2.1.289).
 # Every line printed from validator output or file-derived names goes through
-# san(), so a crafted file cannot start a line with a `::` workflow command.
+# san(), which prefixes it with "  | ", so no such line can start a workflow
+# command (`::`, `##[`, or a Unicode space then `::`).
 set -euo pipefail
 exec 0</dev/null
-san() { sed 's/^\([[:space:]]*\)::/\1: :/'; }
+san() { LC_ALL=C sed 's/^/  | /'; }
 usage() { echo "Usage: check_agents_loaded.sh [--strict] <plugin-dir>" >&2; }
 STRICT=""; [ "${1:-}" = "--strict" ] && { STRICT="--strict"; shift; }
 [ $# -eq 1 ] && [ -d "$1" ] || { usage; exit 2; }
@@ -42,16 +43,17 @@ want="$(for f in "$DIR"/agents/*.md; do [ -e "$f" ] || continue; b="${f##*/}"; e
 got="$(jq -r '.provides.agents[]' <<<"$OUT" | LC_ALL=C sort)"
 missing="$(LC_ALL=C comm -23 <(echo "$want") <(echo "$got"))"
 extra="$(LC_ALL=C comm -13 <(echo "$want") <(echo "$got"))"
-[ -z "$missing" ] || { echo "FAIL: shipped but not loaded:"$'\n'"$missing" | san >&2; bad=1; }
-[ -z "$extra" ]   || { echo "FAIL: loaded but no agents/<name>.md:"$'\n'"$extra" | san >&2; bad=1; }
+[ -z "$missing" ] || { echo "FAIL: shipped but not loaded:" >&2; printf '%s\n' "$missing" | san >&2; bad=1; }
+[ -z "$extra" ]   || { echo "FAIL: loaded but no agents/<name>.md:" >&2; printf '%s\n' "$extra" | san >&2; bad=1; }
 # name: from the frontmatter only (line 1 `---` to the next `---`), quotes and
 # trailing whitespace stripped, so body text and quoting cannot skew the hint.
+# The hint is advisory: `|| dups=""` stops a read error from ending the run here.
 dups="$(awk 'FNR == 1 { fm = 0; done = 0 }
   done { next }
   /^---[[:space:]]*$/ { if (FNR == 1) fm = 1; else if (fm) done = 1; next }
   fm && /^name:/ { v = $0; sub(/^name:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
     if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2); print v }' \
-  "$DIR"/agents/*.md | LC_ALL=C sort | uniq -d)"
-[ -z "$dups" ] || echo "HINT: duplicate name: in more than one agent file:"$'\n'"$dups" | san >&2
+  "$DIR"/agents/*.md 2>/dev/null | LC_ALL=C sort | uniq -d)" || dups=""
+[ -z "$dups" ] || { echo "HINT: duplicate name: in more than one agent file:" >&2; printf '%s\n' "$dups" | san >&2 || true; }
 [ "$bad" -eq 0 ] && echo "  ok: validate${STRICT:+ $STRICT} passed; $(wc -l <<<"$got" | tr -d ' ') agents loaded = agents/*.md"
 exit "$bad"
