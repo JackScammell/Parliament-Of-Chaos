@@ -88,7 +88,8 @@ Parliament-Of-Chaos/
 
 Every push, PR, and tag runs `.github/workflows/gate.yml`: a headless install-smoke test,
 a hook fixture-fire contract test, and `conformance.py --strict` (repo invariants). Run all
-three locally before pushing: `bash scripts/ci/install_smoke.sh && bash scripts/ci/hook_fixture.sh && python3 scripts/ci/conformance.py --strict`.
+three locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/hook_fixture.sh && python3 scripts/ci/conformance.py --strict`.
+This matches CI (strict validate) and needs Claude Code 2.1.289 or later.
 
 ### Source-of-truth Files
 
