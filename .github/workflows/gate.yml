@@ -58,16 +58,22 @@ env:
   # notice rather than as a red check. If canary failures start being ignored, escalate
   # by bumping the pin (which makes the breakage blocking), not by re-floating the pin.
   #
-  # PIN CHOICE — 2.1.247: the top of the reviewed upstream range. Parliament's adopted
-  # baseline is 2.1.235, but the pin deliberately tracks the newest REVIEWED version so a
-  # release is validated against the CLI its users actually run. The previous 2.1.197 pin
-  # predated 2.1.198 (subagent dispatch became background-by-default) — the exact upstream
-  # behaviour .claude/rules/fan-out-policy.md is written around — so release runs were
-  # validating against a dispatch model this repo documents as historical. Note that
-  # `claude plugin validate` EXISTS from this pin onward, so the feature-detected block at
-  # the bottom of scripts/ci/install_smoke.sh now executes on every run.
+  # PIN CHOICE — 2.1.334: the top of the reviewed upstream range (changelog review to
+  # 2.1.334). The pin deliberately tracks the newest REVIEWED version so a release is
+  # validated against the CLI its users actually run.
+  # The pin is not the supported minimum. Parliament's adopted baseline stays 2.1.235.
+  # CI does not test the baseline.
+  # The earlier 2.1.197 pin predated 2.1.198 (subagent dispatch became
+  # background-by-default) — the exact upstream behaviour .claude/rules/fan-out-policy.md
+  # is written around — so release runs were validating against a dispatch model this
+  # repo documents as historical.
+  # `claude plugin validate` exists from 2.1.221 or earlier. 2.1.289 is the first version
+  # with the full plugin and per-file (agent, command) pass when the folder also holds
+  # marketplace.json. Before that, only the plugin.json schema was checked, through the
+  # marketplace entry. The pinned job runs validate with --strict, so component warnings
+  # fail.
   # Bump this deliberately, not implicitly.
-  CLAUDE_CLI_VERSION: '2.1.247'
+  CLAUDE_CLI_VERSION: '2.1.334'
   # Floats by design; installed ONLY by the non-blocking canary job.
   CLAUDE_CLI_CANARY_VERSION: 'latest'
   # MOD PIN — 2.1.292, deliberately SEPARATE from CLAUDE_CLI_VERSION (v1.29.0).
@@ -100,7 +106,14 @@ jobs:
           # </dev/null on every CLI call: a prompt for input must fail immediately
           # rather than burn the job's timeout-minutes budget (upstream v2.1.246
           # fixed a class where a CLI call could block waiting on stdin).
-          claude --version </dev/null
+          # Assert the version so a stray `claude` earlier on PATH cannot stand in
+          # for the pinned install.
+          INSTALLED="$(claude --version </dev/null)"
+          echo "$INSTALLED"
+          case "$INSTALLED" in
+            "${CLAUDE_CLI_VERSION} "*|"${CLAUDE_CLI_VERSION}") ;;
+            *) echo "::error::installed claude CLI '${INSTALLED}' is not the pin ${CLAUDE_CLI_VERSION}"; exit 1 ;;
+          esac
 
       - name: Tag/manifest version agreement (release runs only)
         if: github.ref_type == 'tag'
@@ -118,15 +131,29 @@ jobs:
 
       - name: Headless install smoke test
         env:
-          # The pin (CLAUDE_CLI_VERSION, >= 2.1.247) is documented to ship
-          # `claude plugin validate`, so this job ASSERTS the subcommand's
-          # presence instead of feature-detecting it. If upstream ever removes or
-          # renames it, this job fails loudly rather than degrading to a skipped
-          # check nobody notices. The canary job deliberately does NOT set this:
-          # on "latest", a missing subcommand is exactly the upstream drift the
-          # canary exists to report as a warning, not a failure.
+          # The pin (CLAUDE_CLI_VERSION, >= 2.1.289, the first version with the
+          # full per-file pass; the subcommand itself exists from 2.1.221 or
+          # earlier) is documented to ship `claude plugin validate`, so this job
+          # ASSERTS the subcommand's presence instead of feature-detecting it.
+          # If upstream ever removes or renames it, this job fails loudly rather
+          # than degrading to a skipped check nobody notices. The canary job
+          # deliberately does NOT set this: on "latest", a missing subcommand is
+          # exactly the upstream drift the canary exists to report as a warning,
+          # not a failure.
+          # REQUIRE_PLUGIN_VALIDATE=1 also runs validate with --strict, so
+          # component warnings fail. Any value other than empty, 0 or 1 fails
+          # the job.
           REQUIRE_PLUGIN_VALIDATE: '1'
         run: bash scripts/ci/install_smoke.sh
+
+      - name: Agent load negative fixture
+        # Measured locally: about 2 s. The bound stops a hung CLI call, not a slow run.
+        timeout-minutes: 3
+        env:
+          # Breaks temp copies of the plugin on purpose; each break must fail the
+          # agent load check (#66) for the named reason. =1: a lost --json fails.
+          REQUIRE_PLUGIN_VALIDATE: '1'
+        run: bash scripts/ci/agents_loaded_fixture.sh
 
   # Early warning, never a veto. Runs the identical smoke test against whatever the CLI
   # publishes today. A failure here means "upstream changed something Parliament may need
@@ -151,9 +178,20 @@ jobs:
           claude --version </dev/null
           bash scripts/ci/install_smoke.sh
 
+      # Its own step, so a smoke failure does not skip it. =1 here: a lost --json on
+      # latest goes red, which on the canary is a warning, not a veto (#66).
+      - name: Agent load negative fixture (CLI latest)
+        id: canary_agents
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          REQUIRE_PLUGIN_VALIDATE: '1'
+        run: bash scripts/ci/agents_loaded_fixture.sh
+
       - name: Annotate canary result
         env:
           CANARY_OUTCOME: ${{ steps.canary.outcome }}
+          CANARY_AGENTS_OUTCOME: ${{ steps.canary_agents.outcome }}
         run: |
           # GitHub annotations are SINGLE-LINE: everything after the first
           # newline is silently dropped into the raw log. `2>&1` here used to
@@ -170,6 +208,9 @@ jobs:
             echo "canary: FAILED on ${INSTALLED} (non-blocking)"
           else
             echo "canary: green on ${INSTALLED}"
+          fi
+          if [ "$CANARY_AGENTS_OUTCOME" = "failure" ]; then
+            echo "::warning title=Upstream CLI agent load fixture failed::The agent load negative fixture FAILED on claude CLI '${CLAUDE_CLI_CANARY_VERSION}' (resolved: ${INSTALLED}). This does NOT block the merge. The latest install or the JSON report shape of 'plugin validate --json' changed: update scripts/ci/check_agents_loaded.sh and scripts/ci/agents_loaded_fixture.sh before the next pin bump."
           fi
 
   # BLOCKING. The second marketplace plugin, mods/parliament-fanout, is a mod: install-smoke

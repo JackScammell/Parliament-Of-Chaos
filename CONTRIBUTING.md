@@ -73,7 +73,7 @@ Parliament-Of-Chaos/
 ├── .github/
 │   └── workflows/gate.yml             # "The Gate" — release-blocking CI (see below)
 ├── scripts/
-│   └── ci/                            # Gate scripts: install_smoke.sh, smoke_manifest_check.sh, hook_fixture.sh, smoke_manifest_fixture.sh, conformance.py
+│   └── ci/                            # Gate scripts: install_smoke.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, smoke_manifest_check.sh, smoke_manifest_fixture.sh, hook_fixture.sh, conformance.py
 ├── src/
 │   └── hooks/                         # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
 ├── reference/                         # NON-EXECUTING Python reference implementation (see reference/README.md)
@@ -87,13 +87,18 @@ Parliament-Of-Chaos/
 ### CI — The Gate
 
 Every push, PR, and tag runs `.github/workflows/gate.yml`. Its blocking jobs are a headless
-install-smoke test, `mod-check` (on a separately pinned mod-capable CLI, it re-runs the `chaos`
-install smoke test, then runs `claude plugin validate` and `claude plugin test` on
-`mods/parliament-fanout`), a hook fixture-fire contract test (which also runs
+install-smoke test, an agent-load negative fixture, `mod-check` (on a separately pinned mod-capable
+CLI, it re-runs the `chaos` install smoke test, then runs `claude plugin validate` and
+`claude plugin test` on `mods/parliament-fanout`), a hook fixture-fire contract test (which also runs
 `scripts/ci/smoke_manifest_fixture.sh`), and `conformance.py --strict` (repo invariants); a
 non-blocking install-smoke canary runs on the latest CLI. Run the script-based checks locally
-before pushing: `bash scripts/ci/install_smoke.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && python3 scripts/ci/conformance.py --strict`
-(`install_smoke.sh` needs the `claude` CLI and `jq`; `smoke_manifest_fixture.sh` needs only `jq`).
+before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && python3 scripts/ci/conformance.py --strict`.
+This matches CI (strict validate). `install_smoke.sh` needs the `claude` CLI and `jq`;
+`smoke_manifest_fixture.sh` needs only `jq`. Strict validate alone needs Claude Code 2.1.289 or later.
+The full command needs Claude Code 2.1.326 or later (CI uses 2.1.334). With
+`REQUIRE_PLUGIN_VALIDATE=1`, the agent-load check exits 3 on a CLI whose `plugin validate --json`
+report has no agent list. Measured: 2.1.323 has no agent list and 2.1.326 has one. 2.1.324 and
+2.1.325 were not measured.
 
 ### Source-of-truth Files
 
@@ -397,6 +402,8 @@ When cutting a release that includes new commands or agents:
 ## Community Guidelines
 
 ### Code of Conduct
+
+This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). In short:
 
 - Be respectful and inclusive
 - Provide constructive feedback
