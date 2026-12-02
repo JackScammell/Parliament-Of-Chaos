@@ -151,6 +151,17 @@ expect path_at                    1      1       0       1.28.0
 expect load_failed                1      0       1       1.28.0
 expect lookalike                  0      0       0       -
 
+# The helper refuses a direct run (exit 2), so it can never be run by mistake
+# in place of install_smoke.sh and report nothing.
+CASES=$((CASES + 1))
+direct_out="$(bash "$SCRIPT_DIR/plugin_list_parse.sh" 2>&1)"; direct_rc=$?
+if [ "$direct_rc" -eq 2 ] && grep -qF 'sourced helper' <<<"$direct_out"; then
+  echo "  ok: direct run of plugin_list_parse.sh -> exit 2"
+else
+  echo "FAIL: direct run of plugin_list_parse.sh -> exit $direct_rc, want 2 with 'sourced helper'" >&2
+  FAILURES=$((FAILURES + 1))
+fi
+
 echo
 if [ "$FAILURES" -gt 0 ]; then
   echo "plugin-list-fixture: FAILED ($FAILURES of $CASES case(s))" >&2
