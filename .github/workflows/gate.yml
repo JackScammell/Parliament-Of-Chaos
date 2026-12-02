@@ -9,7 +9,7 @@
 #   install-smoke-canary : the same smoke test on CLI "latest" — NON-BLOCKING early warning
 #   mod-check            : on the mod's own mod-capable CLI pin, the chaos install smoke test
 #                          (both plugins load on the CLI mod users must run), then
-#                          `claude plugin validate` + `claude plugin test` on the mod
+#                          `claude plugin validate --strict` + `claude plugin test` on the mod
 #                          (mods/parliament-fanout) — BLOCKING
 #   hook-fixture         : fires fixture payloads through src/hooks/log_event.sh, and tests
 #                          install_smoke.sh's per-manifest skip decision (pure bash+jq)
@@ -88,7 +88,7 @@ env:
   # CLAUDE_CLI_VERSION, because mod-check also runs the chaos install smoke test with
   # REQUIRE_PLUGIN_VALIDATE=1, and since #66 that test needs the `plugin validate --json`
   # agent list (2.1.326 or later). Measured on 2.1.334: the smoke test, `plugin validate`
-  # and all 217 mod tests pass. Never set this below 2.1.326 while mod-check runs the
+  # and all mod tests pass. Never set this below 2.1.326 while mod-check runs the
   # strict smoke test. Bump the two pins together, or re-run both jobs green on each.
   CLAUDE_MOD_CLI_VERSION: '2.1.334'
 
@@ -264,7 +264,9 @@ jobs:
           # Both subcommands are ASSERTED, not feature-detected (same reasoning as
           # REQUIRE_PLUGIN_VALIDATE in install-smoke): the pin guarantees them, so an
           # absent subcommand is a loud failure, never a skipped check.
-          claude plugin validate "$MOD_DIR" </dev/null
+          # --strict makes a type warning in the mod's modules or tests fail the job,
+          # as REQUIRE_PLUGIN_VALIDATE does for chaos.
+          claude plugin validate --strict "$MOD_DIR" </dev/null
           claude plugin test "$MOD_DIR" </dev/null
 
   hook-fixture:

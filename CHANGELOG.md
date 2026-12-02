@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New blocking Gate job `mod-check`.** It runs on a pinned mod-capable CLI (2.1.334), with
   job-level read-only permissions and a checkout that does not persist credentials. It
   install-smokes `chaos` on that CLI, then validates and tests the mod
-  (`claude plugin validate` and `claude plugin test`).
+  (`claude plugin validate --strict` and `claude plugin test`).
 - **Conformance check 9, `marketplace-entries`.** The marketplace must have exactly one entry
   per plugin name, including one named `chaos` (at any position). Every other entry's source must
   be a `./` path that resolves inside the repository to a plugin whose `plugin.json` name and
