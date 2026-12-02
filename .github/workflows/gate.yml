@@ -80,17 +80,20 @@ env:
   # MOD PIN — do not set this below 2.1.326 while mod-check runs the strict install smoke test.
   # mod-check runs the chaos install smoke test with REQUIRE_PLUGIN_VALIDATE=1, and since #66
   # that test needs the `plugin validate --json` agent list (2.1.326 or later). Measured on
-  # 2.1.334: the smoke test, `plugin validate` and all mod tests pass. Bump the two pins
-  # together, or re-run both jobs green on each.
-  # Why a separate variable (v1.29.0): mods/parliament-fanout is a mod (hooks/hooks.json
-  # declares `modules`: TypeScript function hooks), so only a mod-capable CLI can check it,
-  # and its floor can differ from CLAUDE_CLI_VERSION's. Today both pins are 2.1.334.
+  # 2.1.334: the smoke test, `plugin validate` and all mod tests pass. Bump CLAUDE_CLI_VERSION
+  # and CLAUDE_MOD_CLI_VERSION together, or re-run both jobs green on each.
+  # Why a separate variable (added in chaos v1.29.0): mods/parliament-fanout is a mod
+  # (hooks/hooks.json declares `modules`: TypeScript function hooks), so only a mod-capable
+  # CLI can check it, and its floor can differ from CLAUDE_CLI_VERSION's. Today both pins
+  # are 2.1.334.
   # Floor history for the MOD, measured by installing each candidate CLI and running both
   # commands on the mod:
   #   2.1.286 — first CLI with `claude plugin test` (2.1.284/2.1.285 refuse it without
   #             CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1, early access)
   #   2.1.290 — first CLI on which `plugin validate` passes AND all mod tests pass
   #             (2.1.286-2.1.289 fail validate and some mod tests: an older module compiler)
+  #   2.1.326 — floor for this pin since #66: mod-check's strict smoke test reads the
+  #             `plugin validate --json` agent list, which 2.1.326 is the first to give
   # The mod states the 2.1.290 floor as engines["claude-code"] in its plugin.json; keep the
   # two the same. The mod was built and tested on 2.1.292.
   CLAUDE_MOD_CLI_VERSION: '2.1.334'

@@ -9,8 +9,7 @@ All three of these files must show the **same** version string. If any one is ou
 - [ ] `.claude-plugin/plugin.json` — `"version": "X.Y.Z"`
 - [ ] `.claude-plugin/marketplace.json` — `metadata.version` **and** the `version` of the plugin entry named `"chaos"` (found by name, not position; the `parliament-fanout` entry carries the mod's own, independent version)
 - [ ] `CHANGELOG.md` — new `## [X.Y.Z] - YYYY-MM-DD` section at top, plus `[X.Y.Z]:` compare link at bottom
-- [ ] Before you tag, set the date in the `## [X.Y.Z] - YYYY-MM-DD` heading to the tag date. A date written
-      when the work started is a placeholder. If the PR merges on a later day, fix the date in that PR first
+- [ ] `CHANGELOG.md` — set the date in the `## [X.Y.Z] - YYYY-MM-DD` heading to the tag date (a date written when the work started is a placeholder); if that day changes, update the date in the PR before you merge it.
 
 **Verify with:**
 ```bash

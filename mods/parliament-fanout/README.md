@@ -134,22 +134,30 @@ exists, so the chart is built from the readings this mod has recorded; they are 
 The mod keeps two entries in its plugin store (`$.store`), and sessions that use the same store
 read them.
 
-- **`prefs`**: the `still` and `plain` choices, as two true-or-false values.
+- **`prefs`**: the `/fanout still` and `/fanout plain` choices, kept as `isStill` and
+  `isPlain` (true or false).
 - **`usage`**: the burn-up's record of the current 5-hour window. It holds:
-  - the usage readings: a time and a percent, kept only when the reading moves;
-  - one mark for each run: its start and end time, the readings then, and its verdict;
-  - each mark's label: the name of the agent that started the run (its type, without
-    `chaos:`), the first 8 characters of its id when the engine does not list it, `main`, or
-    `workflow` and a short run id. Labels are printable ASCII, at most 60 characters;
-  - each mark's session key: the session's start time, as a number in text, so the pane can
-    tell this session's runs from another session's.
+  - the usage readings: a time and a percent. The first reading of a window is always kept;
+    after it, a reading is kept only when the percent moves;
+  - one mark for each run. A mark holds:
+    - an id (the run's start time and run number), and the run number;
+    - a label: the name of the agent that started the run (its type, without `chaos:`), the
+      first 8 characters of its id when the engine does not list it, `main`, or `workflow`
+      and a short run id. Labels are printable ASCII, at most 60 characters;
+    - the start and end times, the readings at those times, and the run's verdict;
+    - `seenAt`: when the run was last seen live;
+    - the session key: the session's start time, written as digits, so the pane can tell
+      this session's runs from another session's.
 
-The `usage` entry has a fixed size: at most 600 readings and 40 marks. Sessions that share the
-store merge their records into it. When the 5-hour window resets, the record of the next window
-replaces it.
+The mod stores no agent descriptions, answers or prompts.
 
-`/fanout clear` and the **Clear** button do not remove either entry. They empty the pane's runs
-only, and the burn-up closes this session's open marks. No command removes the stored entries.
+The `usage` entry holds at most 600 readings and 40 marks. When it reaches a limit, the oldest
+readings or the marks of the earliest runs are dropped. Sessions that share the store merge
+their records into it. When the 5-hour window resets, the record of the next window replaces it.
+
+`/fanout clear` and the **Clear** button write nothing to the store. They empty the pane's runs
+only. At the next sync (a minute at most), the burn-up closes this session's open marks. They
+get no verdict. No command removes the stored entries.
 
 ## Terminal notes
 
