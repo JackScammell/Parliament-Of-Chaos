@@ -22,7 +22,7 @@ Manage background monitoring agents that provide continuous oversight of your co
 
 ## Available Monitoring Agents
 
-These agents have `background: true` in their frontmatter, enabling persistent background execution:
+These agents have `background: true` in their frontmatter, enabling background execution (one review per agent):
 
 | Agent | Focus Area | Trigger |
 |-------|-----------|---------|
@@ -76,7 +76,7 @@ Display currently active background monitoring agents and their last activity.
 | grumpy-security-nag | Running | Security |
 | grumpy-testing-tyrant | Running | Test coverage |
 
-Monitors will review changes as you work. Use Ctrl+F to stop all.
+Each monitor reviews the current changes once, then ends. Use `/parliament-loop` to repeat a review. Use Ctrl+F to stop all.
 ```
 
 ### Status
@@ -99,3 +99,4 @@ Monitors will review changes as you work. Use Ctrl+F to stop all.
 - Ctrl+C or Ctrl+F (two-press within 3s) kills all background agents
 - Requires Claude Code v2.1.49+ for `background: true` agent support
 - **Claude Code v2.1.140+**: when a background monitor is driven on an interval via `/parliament-loop`, `/loop` no longer redundantly wakes for a self-notifying background task — the monitor's own completion signal drives cadence, not the loop tick. Size the loop interval as a staleness ceiling, not an exact polling period. See `/parliament-loop` Notes for the full behaviour.
+- **Not a background shell command.** These monitors are background subagents (the Agent tool), and they cannot run Bash. The background shell time limit that Claude Code 2.1.285 added (unattended sessions only since 2.1.288) does not apply to them. Each agent ends after its review (`maxTurns: 5`).
