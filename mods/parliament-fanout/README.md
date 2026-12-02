@@ -25,8 +25,13 @@ or, inside Claude Code, `/plugin install parliament-fanout@chaos`.
 
 ## Requirements
 
-- **Claude Code 2.1.290 or later.** This is the one place the minimum is stated; other pages
-  link here. It was established by installing and testing each version: 2.1.247 to 2.1.278
+- **Claude Code 2.1.290 or later.** This section explains the minimum, and other pages link
+  here. The mod's `.claude-plugin/plugin.json` states the same minimum as
+  `engines["claude-code"]`. Keep the two the same. Claude Code 2.1.323 and later read that
+  field and refuse to install the mod on a version outside the range. A copy read from a local
+  folder still installs, with a note. Earlier versions ignore the field, and `claude plugin
+  validate` there shows a safe "Unknown field" warning. The minimum was established by
+  installing and testing each version: 2.1.247 to 2.1.278
   have no `claude plugin test`, and 2.1.284 to 2.1.289 cannot load this mod. From 2.1.290 it
   validates and every mod test passes. **On an older version the mod installs and shows as
   "enabled", but it does not run.** CI checks the mod on 2.1.334 (`CLAUDE_MOD_CLI_VERSION` in

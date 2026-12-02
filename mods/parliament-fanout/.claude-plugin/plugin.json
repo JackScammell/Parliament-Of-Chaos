@@ -9,6 +9,9 @@
   "homepage": "https://github.com/JackScammell/Parliament-Of-Chaos",
   "repository": "https://github.com/JackScammell/Parliament-Of-Chaos",
   "license": "MIT",
+  "engines": {
+    "claude-code": ">=2.1.290"
+  },
   "keywords": ["mod", "subagents", "fan-out", "verdicts", "usage", "status-pane", "council"],
   "types": "./types/index.d.ts"
 }

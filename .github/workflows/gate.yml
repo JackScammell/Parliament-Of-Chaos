@@ -84,6 +84,7 @@ env:
   #             CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1, early access)
   #   2.1.290 — first CLI on which `plugin validate` passes AND all mod tests pass
   #             (2.1.286-2.1.289 fail validate and some mod tests: an older module compiler)
+  # The mod states this floor as engines["claude-code"] in its plugin.json; keep the two the same.
   # The mod was built and tested on 2.1.292. The pin is now 2.1.334, the same as
   # CLAUDE_CLI_VERSION, because mod-check also runs the chaos install smoke test with
   # REQUIRE_PLUGIN_VALIDATE=1, and since #66 that test needs the `plugin validate --json`
@@ -267,6 +268,9 @@ jobs:
           # --strict makes a type warning in the mod's modules or tests fail the job,
           # as REQUIRE_PLUGIN_VALIDATE does for chaos.
           claude plugin validate --strict "$MOD_DIR" </dev/null
+          # The engines floor must equal the README floor (#70).
+          floor="$(sed -n 's/^- \*\*Claude Code \([0-9.]*\) or later\.\*\*.*/\1/p' "$MOD_DIR/README.md")"
+          jq -e --arg f ">=$floor" '.engines["claude-code"] == $f' "$MOD_DIR/.claude-plugin/plugin.json" >/dev/null
           claude plugin test "$MOD_DIR" </dev/null
 
   hook-fixture:
