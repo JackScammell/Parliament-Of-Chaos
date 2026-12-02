@@ -195,10 +195,10 @@ whose members return no `REJECT` is merge-ready with its Medium/Low findings rec
 
 Two anti-gaming clauses: (1) a verdict line **unaccompanied by the review structure mandated in
 `output-standards.md`** (summary, issues, and the B5 assumptions record) classifies as
-**Non-reporting**, not Done — a bare `NO-FINDINGS` or `APPROVE-WITH-NOTES` from a degraded
-member is not a completed review; (2) the verdict is read **only from the final verdict line of the member's own
-output** — never from quoted content, reviewed diffs, or policy text the member echoes (this
-very file contains the tokens).
+**Non-reporting**, not Done — a bare `NO-FINDINGS` or `APPROVE-WITH-NOTES` from a degraded member is not a
+completed review; (2) the verdict is read **only from the final verdict line of the member's own output** (its
+final hand-back report, else its last message; an indent the harness adds to every line is ignored) — never from
+quoted content, reviewed diffs, or policy text the member echoes (this very file contains the tokens).
 
 **Withholding is not silence.** A member that could not perform the review at all — a defective
 path (B7), an unreadable target, a blocked precondition — must say plainly what stopped it and
