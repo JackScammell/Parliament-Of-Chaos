@@ -181,27 +181,30 @@ The registry is editable in `${CLAUDE_PLUGIN_DATA}/cost-rates.json` under `expen
 
 ## Rates file provenance
 
-`cost-rates.json` is the user's own file. Parliament ships no prices, because prices change and native `/cost` is authoritative. An optional `provenance` block records where the prices came from and when they were set:
+`cost-rates.json` is the user's own file. Parliament ships no prices, because prices change and native `/cost` is authoritative. An optional top-level `provenance` key records where the prices came from and when they were set. Add it next to the existing keys (`effort_multipliers`, `expensive_commands`, the prices); it does not replace them:
 
 ```json
 {
   "provenance": {
     "source": "Claude pricing page",
-    "set_on": "YYYY-MM-DD"
-  }
+    "set_on": "2026-11-02"
+  },
+  "effort_multipliers": { "...": "..." },
+  "expensive_commands": [ "..." ]
 }
 ```
 
 - `source` is free text: a page name, a URL, or "org contract". It is optional.
 - `set_on` is the day the prices were copied. Use a date only (`YYYY-MM-DD`). A timestamp is not a valid `set_on`.
 - The block is optional. A file without it still works.
-- Update `set_on` and `source` each time you change a price. Do this after every model price change.
+- Update `set_on` and `source` each time you change a price.
 
 **Rates-age check.** Run this check when the output holds a USD figure computed from `cost-rates.json`. Skip it when no USD figure is computed: `budget show`, `budget set` and `budget clear` alone, a suppressed projection (effort `unknown`), and an absent rates file (USD is `n/a`).
 
 1. Get today's date from the session, or from `date -u +%F`.
 2. Read `provenance.set_on`. The age is today minus `set_on`, in whole calendar days.
-3. Pick the case from the table. Show its warning once, above the first USD figure.
+3. Pick the case from the table. Show its warning once, above the first USD figure. Show it before any soft-cap line.
+4. This command has no JSON output mode. A command that renders this check as JSON (such as `/parliament-metrics --json`) puts the warning text in a `rates_warning` string field and omits the field when there is no warning.
 
 | Case | Warning |
 |------|---------|
@@ -232,7 +235,7 @@ Historical spend panels depend on `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jso
       target's declared `effort:` when it differs from the session baseline).
 3. For `last`: call `/telemetry-query --event TaskCompleted --since 7d --json`, sort, limit.
 4. For `budget`: read/write `${CLAUDE_PLUGIN_DATA}/budgets.json`.
-5. Before rendering a USD figure computed from `cost-rates.json`, run the rates-age check (see *Rates file provenance*).
+5. Before rendering a USD figure computed from `cost-rates.json`, run the rates-age check (see *Rates file provenance*). Show the rates-age warning before any soft-cap line.
 6. Render.
 
 ## Notes
