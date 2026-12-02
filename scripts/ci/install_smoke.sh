@@ -286,16 +286,17 @@ fi
 # The Gate's pinned install-smoke job sets REQUIRE_PLUGIN_VALIDATE=1 because its
 # CLAUDE_CLI_VERSION pin (>= 2.1.289, the first version with the full per-file
 # pass; the subcommand itself exists from 2.1.221 or earlier) ships the
-# subcommand. There, absence is a hard failure with an unambiguous message. Locally — and on the non-blocking
-# canary — the default 0 keeps the old skip-with-NOTE behaviour, because a user's
-# CLI may legitimately predate it.
+# subcommand. There, absence is a hard failure with an unambiguous message.
+# Locally — and on the non-blocking canary — the default 0 keeps the old
+# skip-with-NOTE behaviour, because a user's CLI may legitimately predate it.
 #
 # REQUIRE_PLUGIN_VALIDATE=1 also runs validate with --strict, so component
 # warnings fail. Any value other than empty, 0 or 1 fails the job. The value
 # check and VALIDATE_STRICT are set at the top of the script, before any install.
 #
-# If validate starts reporting errors, fix the manifests — do not weaken this
-# back to an unconditional skip.
+# If validate starts reporting errors, or warnings in strict mode, fix the
+# manifests or the agent and command frontmatter — do not drop --strict or
+# weaken this back to an unconditional skip.
 
 HAVE_PLUGIN_VALIDATE=0
 if claude plugin validate --help </dev/null >/dev/null 2>&1; then

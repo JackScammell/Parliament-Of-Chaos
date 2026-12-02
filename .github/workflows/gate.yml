@@ -113,13 +113,14 @@ jobs:
           # full per-file pass; the subcommand itself exists from 2.1.221 or
           # earlier) is documented to ship `claude plugin validate`, so this job
           # ASSERTS the subcommand's presence instead of feature-detecting it.
-          # If upstream ever removes or
-          # renames it, this job fails loudly rather than degrading to a skipped
-          # check nobody notices. The canary job deliberately does NOT set this:
-          # on "latest", a missing subcommand is exactly the upstream drift the
-          # canary exists to report as a warning, not a failure.
+          # If upstream ever removes or renames it, this job fails loudly rather
+          # than degrading to a skipped check nobody notices. The canary job
+          # deliberately does NOT set this: on "latest", a missing subcommand is
+          # exactly the upstream drift the canary exists to report as a warning,
+          # not a failure.
           # REQUIRE_PLUGIN_VALIDATE=1 also runs validate with --strict, so
-          # component warnings fail. Any value other than empty, 0 or 1 fails the job.
+          # component warnings fail. Any value other than empty, 0 or 1 fails
+          # the job.
           REQUIRE_PLUGIN_VALIDATE: '1'
         run: bash scripts/ci/install_smoke.sh
 
