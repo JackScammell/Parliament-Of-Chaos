@@ -124,6 +124,15 @@ jobs:
           REQUIRE_PLUGIN_VALIDATE: '1'
         run: bash scripts/ci/install_smoke.sh
 
+      - name: Agent load negative fixture
+        # Measured locally: about 2 s. The bound stops a hung CLI call, not a slow run.
+        timeout-minutes: 3
+        env:
+          # Breaks temp copies of the plugin on purpose; each break must fail the
+          # agent load check (#66) for the named reason. =1: a lost --json fails.
+          REQUIRE_PLUGIN_VALIDATE: '1'
+        run: bash scripts/ci/agents_loaded_fixture.sh
+
   # Early warning, never a veto. Runs the identical smoke test against whatever the CLI
   # publishes today. A failure here means "upstream changed something Parliament may need
   # to adopt", which is information — not a reason to block an unrelated PR. Deliberately
@@ -147,9 +156,20 @@ jobs:
           claude --version </dev/null
           bash scripts/ci/install_smoke.sh
 
+      # Its own step, so a smoke failure does not skip it. =1 here: a lost --json on
+      # latest goes red, which on the canary is a warning, not a veto (#66).
+      - name: Agent load negative fixture (CLI latest)
+        id: canary_agents
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          REQUIRE_PLUGIN_VALIDATE: '1'
+        run: bash scripts/ci/agents_loaded_fixture.sh
+
       - name: Annotate canary result
         env:
           CANARY_OUTCOME: ${{ steps.canary.outcome }}
+          CANARY_AGENTS_OUTCOME: ${{ steps.canary_agents.outcome }}
         run: |
           # GitHub annotations are SINGLE-LINE: everything after the first
           # newline is silently dropped into the raw log. `2>&1` here used to
@@ -166,6 +186,9 @@ jobs:
             echo "canary: FAILED on ${INSTALLED} (non-blocking)"
           else
             echo "canary: green on ${INSTALLED}"
+          fi
+          if [ "$CANARY_AGENTS_OUTCOME" = "failure" ]; then
+            echo "::warning title=Upstream CLI agent load fixture failed::The agent load negative fixture FAILED on claude CLI '${CLAUDE_CLI_CANARY_VERSION}' (resolved: ${INSTALLED}). This does NOT block the merge. The latest install or the JSON report shape of 'plugin validate --json' changed: update scripts/ci/check_agents_loaded.sh and scripts/ci/agents_loaded_fixture.sh before the next pin bump."
           fi
 
   hook-fixture:
