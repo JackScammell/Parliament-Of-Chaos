@@ -29,7 +29,7 @@ or, inside Claude Code, `/plugin install parliament-fanout@chaos`.
   link here. It was established by installing and testing each version: 2.1.247 to 2.1.278
   have no `claude plugin test`, and 2.1.284 to 2.1.289 cannot load this mod. From 2.1.290 it
   validates and every mod test passes. **On an older version the mod installs and shows as
-  "enabled", but it does not run.** CI checks the mod on 2.1.292 (`CLAUDE_MOD_CLI_VERSION` in
+  "enabled", but it does not run.** CI checks the mod on 2.1.334 (`CLAUDE_MOD_CLI_VERSION` in
   `.github/workflows/gate.yml`).
 - **A subscription, for the burn-up.** The 5-hour reading comes from the session's rate-limit
   windows, which exist only on a subscription. Until there is a reading the pane says: "No

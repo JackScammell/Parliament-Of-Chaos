@@ -76,21 +76,21 @@ env:
   CLAUDE_CLI_VERSION: '2.1.334'
   # Floats by design; installed ONLY by the non-blocking canary job.
   CLAUDE_CLI_CANARY_VERSION: 'latest'
-  # MOD PIN — 2.1.292, deliberately SEPARATE from CLAUDE_CLI_VERSION (v1.29.0).
+  # MOD PIN — 2.1.334, kept as its own variable, SEPARATE from CLAUDE_CLI_VERSION (v1.29.0).
   # mods/parliament-fanout is a mod (hooks/hooks.json declares `modules`: TypeScript
-  # function hooks), and the 2.1.247 pin cannot check one: it has no `claude plugin
-  # test` and its `plugin validate` rejects the mod's modules. Measured floor, by
-  # installing each candidate CLI and running both commands on the mod:
+  # function hooks), so only a mod-capable CLI can check it. Measured floor for the MOD,
+  # by installing each candidate CLI and running both commands on the mod:
   #   2.1.286 — first CLI with `claude plugin test` (2.1.284/2.1.285 refuse it without
   #             CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1, early access)
   #   2.1.290 — first CLI on which `plugin validate` passes AND all mod tests pass
   #             (2.1.286-2.1.289 fail validate and some mod tests: an older module compiler)
-  # Pinned to 2.1.292, the version the mod was built and tested on (top of the
-  # reviewed range, same rationale as CLAUDE_CLI_VERSION); never below 2.1.290.
-  # Bumping CLAUDE_CLI_VERSION does not bump this, and vice versa: the chaos plugin and
-  # the mod are validated against the CLI each was reviewed on. Converge the two pins
-  # only by a deliberate pin bump that re-runs both jobs green.
-  CLAUDE_MOD_CLI_VERSION: '2.1.292'
+  # The mod was built and tested on 2.1.292. The pin is now 2.1.334, the same as
+  # CLAUDE_CLI_VERSION, because mod-check also runs the chaos install smoke test with
+  # REQUIRE_PLUGIN_VALIDATE=1, and since #66 that test needs the `plugin validate --json`
+  # agent list (2.1.326 or later). Measured on 2.1.334: the smoke test, `plugin validate`
+  # and all 217 mod tests pass. Never set this below 2.1.326 while mod-check runs the
+  # strict smoke test. Bump the two pins together, or re-run both jobs green on each.
+  CLAUDE_MOD_CLI_VERSION: '2.1.334'
 
 jobs:
   install-smoke:
@@ -214,7 +214,7 @@ jobs:
           fi
 
   # BLOCKING. The second marketplace plugin, mods/parliament-fanout, is a mod: install-smoke
-  # proves the marketplace still loads with it listed (on the 2.1.247 pin), but only a
+  # proves the marketplace still loads with it listed (on CLAUDE_CLI_VERSION), but only a
   # mod-capable CLI can compile its hook modules and run its tests. Same posture as
   # install-smoke: SHA-pinned checkout, read-only token, no secrets, stdin closed on every
   # CLI call, throwaway CLAUDE_CONFIG_DIR, no phone-home. Stricter in two ways (v1.29.0

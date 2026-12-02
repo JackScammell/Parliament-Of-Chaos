@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `chaos` plugin itself is unchanged apart from the version bump to 1.29.0.** The
   version-sync check (`scripts/ci/conformance.py` check 4) now finds the `chaos` marketplace
   entry by name rather than by position, so a reorder of `plugins[]` cannot point it at a mod.
-- **New blocking Gate job `mod-check`.** It runs on a pinned mod-capable CLI (2.1.292), with
+- **New blocking Gate job `mod-check`.** It runs on a pinned mod-capable CLI (2.1.334), with
   job-level read-only permissions and a checkout that does not persist credentials. It
   install-smokes `chaos` on that CLI, then validates and tests the mod
   (`claude plugin validate` and `claude plugin test`).
