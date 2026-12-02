@@ -349,6 +349,15 @@ export const register: Register = on => {
         description: 'Show the live agent pane (Parliament verdicts tallied): `clear` empties it, `still` stops the animation, `plain` hides the ghosts and the usage chart',
         argumentHint: '[clear|still|plain]',
       })
+    } catch {
+      // A refused /fanout still leaves the prefs, poll and status to run. Say so once, in our words.
+      try {
+        await $.ui.toast('/fanout is not available in this session. The pane still opens by itself for a review run.')
+      } catch {
+        // A toast that fails changes nothing.
+      }
+    }
+    try {
       const kept = (await $.store.get(PREFS_KEY)) as Partial<Prefs> | undefined
       // With nothing stored yet, the viewer's environment decides: a non-empty
       // NO_MOTION or REDUCE_MOTION starts the ghosts still (WCAG 2.2.2, 2.3.3) and

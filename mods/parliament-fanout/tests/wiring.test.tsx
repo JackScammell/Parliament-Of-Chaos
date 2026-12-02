@@ -41,6 +41,8 @@ type RigOptions = {
   holdUsageGet?: (n: number, clock: { sleep: (ms: number) => Promise<void> }) => Promise<void>
   /** The session's `startedAt` as `session.usage` reports it; changeable later on the rig. */
   startedAt?: number
+  /** Whether `command.register` call n (from 1) is refused; none is by default. */
+  refusesRegister?: (n: number) => boolean
 }
 
 /** A hold on each `session.usage` read, set on the rig. */
@@ -68,12 +70,14 @@ async function rig($: Engine, on: On, options: RigOptions = {}) {
   const clock = mock.clock(on, { now: START })
   const store: Record<string, unknown> = { ...(options.entries ?? {}) }
   const writes: { key: string; value: unknown }[] = []
-  const calls = { list: 0, usage: 0, usageGets: 0 }
+  const calls = { list: 0, usage: 0, usageGets: 0, registers: 0, statuses: 0 }
+  const toasts: string[] = []
   const rig = {
     clock,
     store,
     writes,
     calls,
+    toasts,
     listed: [] as Row[],
     /** When set, each `store.get('usage')` waits on this before answering. */
     holdUsageGet: (options.holdUsageGet === undefined ? null : (n: number) => options.holdUsageGet!(n, clock)) as ((n: number) => Promise<void>) | null,
@@ -112,9 +116,19 @@ async function rig($: Engine, on: On, options: RigOptions = {}) {
     return { value: rig.listed.map(r => ({ ...r })) as never }
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.toast', () => ({ value: undefined }))
-  on('ui.status', () => ({ value: undefined }))
-  on('command.register', () => ({ value: { command: 'fanout' } }))
+  on('ui.toast', ($, e) => {
+    toasts.push(JSON.stringify(e))
+    return { value: undefined }
+  })
+  on('ui.status', () => {
+    calls.statuses++
+    return { value: undefined }
+  })
+  on('command.register', () => {
+    const n = ++calls.registers
+    if (options.refusesRegister?.(n) === true) throw new Error('/fanout refused: the plugin other registered it already')
+    return { value: { command: 'fanout' } }
+  })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.measure', ($, e) => ({ changed: e.changed }))
   on('turn.complete', ($, e) => ({ text: e.answer }))
@@ -412,4 +426,29 @@ test('a loop refused a place (the run is full) is never adopted, even once the p
   expect(await after.find({ type: 'Text', text: /fresh-loop/ })).toBeDefined()
   expect(await after.find({ type: 'Text', text: /forked-council/ })).toBeUndefined()
   await after.unmount()
+})
+
+// 6. A refused command
+
+test('a second session start whose command is refused still resets the prefs, the status and the poll', async ($, on) => {
+  const r = await rig($, on, { percentUsed: null, refusesRegister: n => n > 1 })
+  await r.clock.settle()
+  expect(r.toasts).toEqual([])
+  r.store.prefs = { isStill: true, isPlain: false }
+  const statusesBefore = r.calls.statuses
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await r.clock.settle()
+  expect(r.calls.registers).toBe(2)
+  // One toast in the mod's own words, never the engine's error text.
+  expect(r.toasts).toEqual([JSON.stringify({ text: '/fanout is not available in this session. The pane still opens by itself for a review run.' })])
+  // The status line was set again.
+  expect(r.calls.statuses).toBeGreaterThan(statusesBefore)
+  // The poll was started again: idle, ten beats hold two listings.
+  const listFrom = r.calls.list
+  await r.beats(10)
+  expect(r.calls.list - listFrom).toBe(2)
+  // The second start read the kept prefs: already still, so the toggle sets them moving and keeps that.
+  const answer = await $.command.run({ command: 'fanout', args: 'still', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } })
+  expect(answer.text ?? '').toContain('Ghosts move again.')
+  expect(r.writes.filter(w => w.key === 'prefs').at(-1)?.value).toEqual({ isStill: false, isPlain: false })
 })
