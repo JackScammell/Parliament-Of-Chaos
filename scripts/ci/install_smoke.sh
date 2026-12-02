@@ -103,6 +103,16 @@ FAILURES=0
 fail() { echo "FAIL: $*" >&2; FAILURES=$((FAILURES + 1)); }
 pass() { echo "  ok: $*"; }
 
+# #83: the `claude plugin list` reading lives in a sourced helper, so
+# scripts/ci/plugin_list_fixture.sh can test it on canned output without a CLI.
+[ -f "$SCRIPT_DIR/plugin_list_parse.sh" ] \
+  || { echo "ERROR: helper missing: $SCRIPT_DIR/plugin_list_parse.sh" >&2; exit 2; }
+# shellcheck source=scripts/ci/plugin_list_parse.sh
+. "$SCRIPT_DIR/plugin_list_parse.sh"
+for f in plugin_list_block plugin_block_enabled plugin_block_has_failure plugin_block_version; do
+  declare -F "$f" >/dev/null || { echo "ERROR: helper incomplete: $f" >&2; exit 2; }
+done
+
 # --- Resolve source, names, expected version --------------------------------
 SOURCE_IS_LOCAL=0
 if [ -d "$SOURCE" ]; then
@@ -190,43 +200,27 @@ echo "$LIST_OUTPUT"
 echo "----------------------------"
 
 # Scope assertions to our plugin's own entry, so an unrelated plugin's state
-# cannot mask or trigger a failure. Glyph-free (see the philosophy above): the
-# header is the line whose last field is exactly name@marketplace. The block
-# ends at a blank line, an unindented line, or the next plugin header. Field
-# lines ("Version: X", "Read from: /path") hold a colon, so they never count as
-# a header. The end test runs before the start test, so the header line does
-# not end its own block.
+# cannot mask or trigger a failure. The rules for where the block starts and
+# ends are in plugin_list_parse.sh, next to the code.
 # `|| true`: awk exits early, which can SIGPIPE printf under pipefail. An empty
 # block still fails closed at the "not present" check below.
-PLUGIN_BLOCK="$(printf '%s\n' "$LIST_OUTPUT" | awk -v n="${PLUGIN_NAME}@${MARKETPLACE_NAME}" '
-  on && (/^[[:space:]]*$/ || /^[^[:space:]]/ ||
-         ($0 !~ /:/ && $NF ~ /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/)) { exit }
-  !on && $NF == n { on = 1 }
-  on { print }' || true)"
+PLUGIN_BLOCK="$(printf '%s\n' "$LIST_OUTPUT" | plugin_list_block "${PLUGIN_NAME}@${MARKETPLACE_NAME}" || true)"
 
 if [ -z "$PLUGIN_BLOCK" ]; then
   fail "plugin '$PLUGIN_NAME' not present in 'claude plugin list' output"
 else
   pass "plugin '$PLUGIN_NAME' listed"
-  if printf '%s' "$PLUGIN_BLOCK" | grep -qi 'enabled'; then
+  if printf '%s' "$PLUGIN_BLOCK" | plugin_block_enabled; then
     pass "plugin block contains 'enabled'"
   else
     fail "plugin block does not contain 'enabled' — v1.25.0 incident class (plugin did not load)"
   fi
-  # The "Read from:" path line (2.1.334+) is excluded: a path that contains
-  # "fail" is not a failure marker.
-  if printf '%s\n' "$PLUGIN_BLOCK" | grep -vi '^[[:space:]]*Read from:' | grep -qi 'fail'; then
+  if printf '%s\n' "$PLUGIN_BLOCK" | plugin_block_has_failure; then
     fail "plugin block contains a failure marker ('fail...') — plugin did not load cleanly"
   else
     pass "no failure marker in plugin block"
   fi
-  # EXACT match on the "Version:" field value (key case-insensitive, value
-  # trimmed). A substring match could hit the version inside the "Read from:"
-  # cache path, or accept 1.28.01 for 1.28.0.
-  LISTED_VERSION="$(printf '%s\n' "$PLUGIN_BLOCK" | awk '
-    { line = $0; sub(/^[[:space:]]+/, "", line) }
-    tolower(substr(line, 1, 8)) == "version:" {
-      v = substr(line, 9); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit }' || true)"
+  LISTED_VERSION="$(printf '%s\n' "$PLUGIN_BLOCK" | plugin_block_version || true)"
   if [ "$LISTED_VERSION" = "$EXPECTED_VERSION" ]; then
     pass "version $EXPECTED_VERSION visible in plugin block"
   else
