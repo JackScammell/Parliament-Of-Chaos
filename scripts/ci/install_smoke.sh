@@ -176,9 +176,20 @@ echo "---- claude plugin list ----"
 echo "$LIST_OUTPUT"
 echo "----------------------------"
 
-# Scope assertions to the lines around our plugin's entry, so an unrelated
-# plugin's state cannot mask or trigger a failure.
-PLUGIN_BLOCK="$(printf '%s\n' "$LIST_OUTPUT" | grep -iF -B1 -A3 -- "$PLUGIN_NAME" || true)"
+# Scope assertions to our plugin's own entry, so an unrelated plugin's state
+# cannot mask or trigger a failure. Glyph-free (see the philosophy above): the
+# header is the line whose last field is exactly name@marketplace. The block
+# ends at a blank line, an unindented line, or the next plugin header. Field
+# lines ("Version: X", "Read from: /path") hold a colon, so they never count as
+# a header. The end test runs before the start test, so the header line does
+# not end its own block.
+# `|| true`: awk exits early, which can SIGPIPE printf under pipefail. An empty
+# block still fails closed at the "not present" check below.
+PLUGIN_BLOCK="$(printf '%s\n' "$LIST_OUTPUT" | awk -v n="${PLUGIN_NAME}@${MARKETPLACE_NAME}" '
+  on && (/^[[:space:]]*$/ || /^[^[:space:]]/ ||
+         ($0 !~ /:/ && $NF ~ /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/)) { exit }
+  !on && $NF == n { on = 1 }
+  on { print }' || true)"
 
 if [ -z "$PLUGIN_BLOCK" ]; then
   fail "plugin '$PLUGIN_NAME' not present in 'claude plugin list' output"
@@ -189,12 +200,16 @@ else
   else
     fail "plugin block does not contain 'enabled' — v1.25.0 incident class (plugin did not load)"
   fi
-  if printf '%s' "$PLUGIN_BLOCK" | grep -qi 'fail'; then
+  # The "Read from:" path line (2.1.334+) is excluded: a path that contains
+  # "fail" is not a failure marker.
+  if printf '%s\n' "$PLUGIN_BLOCK" | grep -v '^[[:space:]]*Read from:' | grep -qi 'fail'; then
     fail "plugin block contains a failure marker ('fail...') — plugin did not load cleanly"
   else
     pass "no failure marker in plugin block"
   fi
-  if printf '%s' "$PLUGIN_BLOCK" | grep -qF "$EXPECTED_VERSION"; then
+  # Anchored to the "Version:" field: a bare-string match could hit the
+  # version inside the "Read from:" cache path instead.
+  if printf '%s\n' "$PLUGIN_BLOCK" | grep -qiF "Version: $EXPECTED_VERSION"; then
     pass "version $EXPECTED_VERSION visible in plugin block"
   else
     fail "expected version '$EXPECTED_VERSION' not found in plugin block (stale marketplace cache or version desync)"
@@ -251,14 +266,25 @@ fi
 # the subcommand) degrades to a NOTE nobody reads.
 #
 # The Gate's pinned install-smoke job sets REQUIRE_PLUGIN_VALIDATE=1 because its
-# CLAUDE_CLI_VERSION pin (>= 2.1.247) ships the subcommand. There, absence is a
+# CLAUDE_CLI_VERSION pin (>= 2.1.289, the first version with the full per-file
+# pass; the subcommand itself exists from 2.1.221 or earlier) ships the subcommand. There, absence is a
 # hard failure with an unambiguous message. Locally — and on the non-blocking
 # canary — the default 0 keeps the old skip-with-NOTE behaviour, because a user's
 # CLI may legitimately predate it.
 #
+# REQUIRE_PLUGIN_VALIDATE=1 also runs validate with --strict, so component
+# warnings fail. Any value other than empty, 0 or 1 fails the job.
+#
 # If validate starts reporting errors, fix the manifests — do not weaken this
 # back to an unconditional skip.
 REQUIRE_PLUGIN_VALIDATE="${REQUIRE_PLUGIN_VALIDATE:-0}"
+case "$REQUIRE_PLUGIN_VALIDATE" in
+  0|1) ;;
+  *) echo "ERROR: REQUIRE_PLUGIN_VALIDATE must be 0 or 1, not '$REQUIRE_PLUGIN_VALIDATE'" >&2; exit 1 ;;
+esac
+# A scalar, not an array: `set -u` on macOS bash 3.2 fails on an empty array.
+VALIDATE_STRICT=""
+[ "$REQUIRE_PLUGIN_VALIDATE" = "1" ] && VALIDATE_STRICT="--strict"
 
 HAVE_PLUGIN_VALIDATE=0
 if claude plugin validate --help </dev/null >/dev/null 2>&1; then
@@ -278,10 +304,11 @@ if [ "$HAVE_PLUGIN_VALIDATE" -eq 0 ]; then
          "REQUIRE_PLUGIN_VALIDATE=1 and fails instead of skipping.)" >&2
   fi
 elif [ "$SOURCE_IS_LOCAL" -eq 1 ]; then
-  if claude plugin validate "$SOURCE" </dev/null; then
-    pass "claude plugin validate"
+  # $VALIDATE_STRICT is unquoted on purpose: empty must expand to no argument.
+  if claude plugin validate $VALIDATE_STRICT "$SOURCE" </dev/null; then
+    pass "claude plugin validate${VALIDATE_STRICT:+ --strict}"
   else
-    fail "claude plugin validate reported errors"
+    fail "claude plugin validate${VALIDATE_STRICT:+ --strict} reported problems${VALIDATE_STRICT:+ (in strict mode, warnings also fail)}"
   fi
 else
   echo "NOTE: skipping 'claude plugin validate' for a remote source" >&2
