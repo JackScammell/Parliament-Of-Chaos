@@ -86,7 +86,8 @@ EOF
 }
 
 # synthetic: dis_334 with every blank line removed. The block must still end
-# before the first built-in plugin's "enabled".
+# before the first built-in plugin's "enabled". Issue-named regression; same
+# rule as dis_unindented_then_field.
 dis_noblank() { dis_334 | grep -v '^$'; }
 
 # synthetic: as dis_noblank, with the section line indented too. Only the
