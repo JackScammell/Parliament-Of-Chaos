@@ -12,7 +12,8 @@
 #                          `claude plugin validate --strict` + `claude plugin test` on the mod
 #                          (mods/parliament-fanout) — BLOCKING
 #   hook-fixture         : fires fixture payloads through src/hooks/log_event.sh, and tests
-#                          install_smoke.sh's per-manifest skip decision (pure bash+jq)
+#                          install_smoke.sh's per-manifest skip decision and plugin list
+#                          reading (bash, jq, awk, grep)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py, python3 + pyyaml only)
 #
 # What green does NOT mean: see "Not verified by this gate" in scripts/ci/install_smoke.sh
@@ -281,6 +282,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+
+      # install_smoke.sh reads `claude plugin list` through plugin_list_parse.sh; this
+      # pins that reading (block, enabled, failure marker, version) on canned CLI output (#83).
+      - name: Test install_smoke.sh's plugin list reading
+        run: bash scripts/ci/plugin_list_fixture.sh
 
       - name: Fire fixture payloads through log_event.sh
         run: bash scripts/ci/hook_fixture.sh

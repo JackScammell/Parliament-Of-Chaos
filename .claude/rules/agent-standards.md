@@ -124,6 +124,20 @@ deliberate deviations apply.
 
 > **Worktree branching baseline — data-loss correction (supersedes the v2.1.128 note)**: A previous version of this note told contributors to "treat v2.1.128 as the minimum safe version" for workflows that spawn `isolation: worktree` specialists from a local feature branch with unpushed commits. **That guidance is no longer sufficient and acting on it risks silently losing unpushed local commits.** History: on Claude Code < v2.1.128, `EnterWorktree` branched from the remote tracking head, so unpushed local commits could be dropped; v2.1.128 changed it to branch from local HEAD. However, as of **v2.1.133** the worktree base is governed by the `worktree.baseRef` setting, whose default is `fresh` (origin-based). On v2.1.133+ with the default in effect, a worktree-isolated specialist spawned from a local feature branch with unpushed work branches from `origin` again and that work is not visible in the worktree. **The safe configuration is Claude Code ≥ v2.1.133 _with_ an explicit `worktree.baseRef: "head"` setting** — the version floor alone is not enough. Parliament does **not** ship a `worktree.baseRef` setting (it ships no settings file at all as of v1.25.0): settings/permission policy is the user's responsibility (no-policy stance, reaffirmed in the v1.14.0 audit). This note guides the user to set `worktree.baseRef: "head"` themselves before relying on worktree-isolated specialists with unpushed local work; it does not prescribe it.
 
+> **Git limits in a worktree-isolated specialist (Claude Code 2.1.325 and later)**: the harness
+> refuses some git commands in an agent with `isolation: worktree`. Since 2.1.325 it refuses
+> `git bisect run`. Since 2.1.326 it refuses a fixed table of commands that can rewrite what the
+> worktree shares with the user's checkout. The table goes by command name, not by effect: for
+> example, `update-ref` is refused even on the worktree's own branch, except for a few ref
+> prefixes. Other examples are `filter-branch`, `filter-repo` and `reflog expire`. It also refuses
+> any git command run from the user's checkout or from another worktree (as seen in 2.1.334).
+> `git commit`, `git reset` and `git rebase` still work on the worktree's own branch, in that
+> worktree only.
+> The harness does **not** refuse remote rewrites, so an isolated specialist must never push:
+> no `git push --force`, and no `git push --delete`. Put any step that moves, deletes or pushes a
+> shared branch in a main-session command, as `/git-workflow` does. The changelog gives only the
+> versions; when the harness refuses a command, its message names the rule.
+
 ## Background Execution
 
 | Field | Agents | Purpose |
