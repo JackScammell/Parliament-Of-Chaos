@@ -129,6 +129,28 @@ projects to, and the latest runs' spans with the usage each one covered. No usag
 exists, so the chart is built from the readings this mod has recorded; they are stored with
 `$.store` and merged across sessions, and runs from another session are marked as such.
 
+## What the mod stores
+
+The mod keeps two entries in its plugin store (`$.store`), and sessions that use the same store
+read them.
+
+- **`prefs`**: the `still` and `plain` choices, as two true-or-false values.
+- **`usage`**: the burn-up's record of the current 5-hour window. It holds:
+  - the usage readings: a time and a percent, kept only when the reading moves;
+  - one mark for each run: its start and end time, the readings then, and its verdict;
+  - each mark's label: the name of the agent that started the run (its type, without
+    `chaos:`), the first 8 characters of its id when the engine does not list it, `main`, or
+    `workflow` and a short run id. Labels are printable ASCII, at most 60 characters;
+  - each mark's session key: the session's start time, as a number in text, so the pane can
+    tell this session's runs from another session's.
+
+The `usage` entry has a fixed size: at most 600 readings and 40 marks. Sessions that share the
+store merge their records into it. When the 5-hour window resets, the record of the next window
+replaces it.
+
+`/fanout clear` and the **Clear** button do not remove either entry. They empty the pane's runs
+only, and the burn-up closes this session's open marks. No command removes the stored entries.
+
 ## Terminal notes
 
 - **VS Code.** With `terminal.integrated.gpuAcceleration` off, VS Code draws the half-block
