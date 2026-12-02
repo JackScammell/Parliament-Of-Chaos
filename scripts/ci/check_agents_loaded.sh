@@ -9,11 +9,11 @@
 # · 3 no usable JSON report: no --json, or no .provides (measured: absent on
 #   2.1.323, present on 2.1.326; --json itself exists on 2.1.289).
 # Every line printed from validator output or file-derived names goes through
-# san(), which prefixes it with "  | ", so no such line can start a workflow
-# command (`::`, `##[`, or a Unicode space then `::`).
+# san(), which turns each carriage return into a space and prefixes the line
+# with "  | ", so no such line can start a workflow command.
 set -euo pipefail
 exec 0</dev/null
-san() { LC_ALL=C sed 's/^/  | /'; }
+san() { LC_ALL=C tr '\r' ' ' | LC_ALL=C sed 's/^/  | /'; }
 usage() { echo "Usage: check_agents_loaded.sh [--strict] <plugin-dir>" >&2; }
 STRICT=""; [ "${1:-}" = "--strict" ] && { STRICT="--strict"; shift; }
 [ $# -eq 1 ] && [ -d "$1" ] || { usage; exit 2; }
