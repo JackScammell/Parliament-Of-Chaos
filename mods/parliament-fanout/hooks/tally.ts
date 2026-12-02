@@ -486,12 +486,15 @@ export function applyCompletion(runs: readonly Run[], done: Completion): Run[] {
     ...run,
     members: run.members.map(m => {
       if (!m.attempts.some(a => a.agentId === done.agentId)) return m
-      const verdict = isAnswer && isTallied(m) ? parseVerdict(done.answer) : null
-      const status: AttemptStatus = !isAnswer ? 'failed' : isTallied(m) && verdict === null ? 'non-reporting' : 'done'
-      return {
-        ...m,
-        attempts: m.attempts.map(a => (a.agentId === done.agentId ? { ...a, status, verdict, durationMs: done.durationMs } : a)),
+      const parsed = isAnswer && isTallied(m) ? parseVerdict(done.answer) : null
+      const end = (a: Attempt): Attempt => {
+        // B2.4: a member resumed and reporting again keeps the more severe verdict; no verdict never erases one.
+        const verdict = worst([a.verdict, parsed].filter((v): v is Verdict => v !== null))
+        const status: AttemptStatus = verdict !== null ? 'done' : !isAnswer ? 'failed' : isTallied(m) ? 'non-reporting' : 'done'
+        // Known limit: the duration is the latest turn's, not the sum of the turns.
+        return { ...a, status, verdict, durationMs: done.durationMs }
       }
+      return { ...m, attempts: m.attempts.map(a => (a.agentId === done.agentId ? end(a) : a)) }
     }),
   }))
 }

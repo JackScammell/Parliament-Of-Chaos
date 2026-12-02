@@ -564,3 +564,34 @@ describe('floor-review fixes', () => {
     expect(keepsDescription(undefined, 'review')).toBe(false)
   })
 })
+
+describe('a member that reports twice (a resume)', () => {
+  test('REJECT, then a resume that answers APPROVE, keeps REJECT', () => {
+    let runs = complete(floor(), 'code', 'Verdict: APPROVE')
+    runs = complete(runs, 'sec', 'Verdict: REJECT')
+    runs = complete(runs, 'sec', 'Verdict: APPROVE')
+    expect(first(runs).members[0]?.attempts).toHaveLength(1)
+    expect(first(runs).members[0]?.attempts[0]).toMatchObject({ status: 'done', verdict: 'REJECT' })
+    expect(runState(first(runs))).toMatchObject({ kind: 'final', verdict: 'REJECT' })
+    runs = complete(runs, 'sec', 'Verdict: APPROVE')
+    expect(first(runs).members[0]?.attempts[0]).toMatchObject({ status: 'done', verdict: 'REJECT' })
+  })
+
+  test('APPROVE, then a resume that answers REJECT, shows REJECT', () => {
+    let runs = complete(floor(), 'code', 'Verdict: APPROVE')
+    runs = complete(runs, 'sec', 'Verdict: APPROVE')
+    runs = complete(runs, 'sec', 'Verdict: REJECT')
+    expect(first(runs).members[0]?.attempts[0]).toMatchObject({ status: 'done', verdict: 'REJECT' })
+    expect(runState(first(runs))).toMatchObject({ kind: 'final', verdict: 'REJECT' })
+  })
+
+  test('REJECT, then a resume with no verdict or an error, keeps REJECT and done', () => {
+    for (const [answer, reason] of [['no verdict here', 'answer'], ['', 'error']] as const) {
+      let runs = complete(floor(), 'code', 'Verdict: APPROVE')
+      runs = complete(runs, 'sec', 'Verdict: REJECT')
+      runs = complete(runs, 'sec', answer, reason)
+      expect(first(runs).members[0]?.attempts[0]).toMatchObject({ status: 'done', verdict: 'REJECT' })
+      expect(runState(first(runs))).toMatchObject({ kind: 'final', verdict: 'REJECT' })
+    }
+  })
+})
