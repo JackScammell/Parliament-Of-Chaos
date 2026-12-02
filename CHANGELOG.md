@@ -5,10 +5,12 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.29.0] - 2026-10-07
+## [1.29.0] - 2026-12-02
 
 **"The Fan-out Pane"**: the marketplace now lists a second plugin, the optional
-`parliament-fanout` mod, so it can be installed from Claude Code's plugin menu.
+`parliament-fanout` mod, so it can be installed from Claude Code's plugin menu. The `chaos`
+plugin also gets a cost-rates age warning, a team member's name in the activity log, notes on
+newer Claude Code limits, and stronger CI checks.
 
 ### Added: `parliament-fanout` mod (`mods/parliament-fanout/`, marketplace entry `parliament-fanout`)
 
@@ -33,13 +35,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A separate plugin with its own version, 0.1.0.** It is versioned independently of `chaos`,
   and installing or updating one does not install or update the other. It is built from plugin
   function hooks (`mods/parliament-fanout/hooks/hooks.json` loads `register.tsx`) and needs
-  Claude Code 2.1.290 or later; the minimum is stated, with its reasons, only in
-  [`mods/parliament-fanout/README.md`](mods/parliament-fanout/README.md#requirements).
+  Claude Code 2.1.290 or later. The mod's `plugin.json` states that minimum in `engines`, and
+  [`mods/parliament-fanout/README.md`](mods/parliament-fanout/README.md#requirements) gives its
+  reasons. The `mod-check` job fails if the two disagree (#70).
+- **The pane keeps the worst verdict across resumed re-review rounds** (#67), so a later
+  `APPROVE` round does not hide an earlier `REQUEST-CHANGES`.
+- **A refused `/fanout` command no longer disables the pane** (#72). The poll, the saved
+  preferences and the status line still start, and a toast says that the command is unavailable.
+- **The README says what the mod stores** in the plugin store, and that `/fanout clear` does not
+  remove it.
 
-### Changed
+### Changed: CI and marketplace for the mod
 
-- **The `chaos` plugin itself is unchanged apart from the version bump to 1.29.0.** The
-  version-sync check (`scripts/ci/conformance.py` check 4) now finds the `chaos` marketplace
+- **Version-sync check finds `chaos` by name.** Conformance check 4
+  (`scripts/ci/conformance.py`) now finds the `chaos` marketplace
   entry by name rather than by position, so a reorder of `plugins[]` cannot point it at a mod.
 - **New blocking Gate job `mod-check`.** It runs on a pinned mod-capable CLI (2.1.334), with
   job-level read-only permissions and a checkout that does not persist credentials. It
@@ -63,6 +72,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copy is inert: nothing loads it as a plugin, and `install_smoke.sh` skips mod manifests.
   Moving `chaos` into a subdirectory would change every path in the plugin, so it stays at the
   root (see `docs/ARCHITECTURE.md`).
+
+### Added: `chaos`
+
+- **Cost-rates age warning** (#75). The cost-rates file can record where its prices came from
+  and the day they were set. `/cost-report` and the `/parliament-metrics` cost panel warn once,
+  above the first money figure, when that record is missing, has a bad date or is more than 90
+  days old. `/parliament-metrics --json` puts the warning in a `rates_warning` field.
+- **Team member's name in the activity log** (#71). `src/hooks/log_event.sh` records the team
+  member's name as `teammate_name` on `task_created` and `task_completed` events. The hook trims
+  the name: it drops values that are not text, removes control characters and keeps at most 64
+  characters.
+- **The review bot** (`.github/workflows/review-bot.yml`) reviews pull requests to this
+  repository. It is repository tooling and is not part of the installed plugin.
+- **Community files:** `LICENSE` (MIT, as the manifests already declared), `SECURITY.md`,
+  `CODE_OF_CONDUCT.md`, issue forms and a pull request template. The README gets a "Start With
+  These Five" table and a demo GIF.
+
+### Changed: `chaos`
+
+- **Notes on newer Claude Code limits.** The agent rules list the git commands that Claude Code
+  refuses inside a worktree-isolated specialist (#76). The `/parliament-monitor` and
+  `/parliament-loop` notes say that the background shell time limit (Claude Code 2.1.285) does
+  not apply to them, and that a loop ends with its session or after 30 days. `/ci-watch` says
+  how to poll in an unattended session. `fan-out-policy.md` says what to do when a watchdog
+  `Monitor` call ends on its own (#77).
+- **Where the orchestrator reads a verdict** (#68). `fan-out-policy.md` says that the
+  orchestrator reads a member's final hand-back report, or its last message, and how indented
+  lines count.
+- **The `install-smoke` CI pin rises from Claude Code 2.1.247 to 2.1.334, with strict validation**
+  (#65). Warnings in agent and command files now fail the pinned install check. This pin
+  (`CLAUDE_CLI_VERSION`) is separate from the `mod-check` pin, and the two are bumped together.
+- **CI proves that every shipped agent loads, by name** (#66).
+- **CI tests how it reads the `claude plugin list` output** (#83), through the new helper
+  `scripts/ci/plugin_list_parse.sh` and its fixture.
+- **Release checklist:** the tag step says that `v*` tags cannot be moved once pushed, the push
+  step describes the protected-`main` pull request flow, and a new step sets the CHANGELOG date
+  to the tag date.
 
 ## [1.28.0] - 2026-09-23
 
