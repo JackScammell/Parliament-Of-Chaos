@@ -270,7 +270,9 @@ jobs:
           claude plugin validate --strict "$MOD_DIR" </dev/null
           # The engines floor must equal the README floor (#70).
           floor="$(sed -n 's/^- \*\*Claude Code \([0-9.]*\) or later\.\*\*.*/\1/p' "$MOD_DIR/README.md")"
-          jq -e --arg f ">=$floor" '.engines["claude-code"] == $f' "$MOD_DIR/.claude-plugin/plugin.json" >/dev/null
+          [ -n "$floor" ] || { echo "::error::README floor bullet not found in $MOD_DIR/README.md"; exit 1; }
+          range="$(jq -r '.engines["claude-code"] // "(missing)"' "$MOD_DIR/.claude-plugin/plugin.json")"
+          [ "$range" = ">=$floor" ] || { echo "::error::engines claude-code is '$range'; the README floor needs '>=$floor'"; exit 1; }
           claude plugin test "$MOD_DIR" </dev/null
 
   hook-fixture:
