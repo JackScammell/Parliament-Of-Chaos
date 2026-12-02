@@ -159,7 +159,9 @@ jobs:
       - name: Agent load negative fixture (CLI latest)
         id: canary_agents
         continue-on-error: true
-        run: REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/agents_loaded_fixture.sh
+        env:
+          REQUIRE_PLUGIN_VALIDATE: '1'
+        run: bash scripts/ci/agents_loaded_fixture.sh
 
       - name: Annotate canary result
         env:
@@ -183,7 +185,7 @@ jobs:
             echo "canary: green on ${INSTALLED}"
           fi
           if [ "$CANARY_AGENTS_OUTCOME" = "failure" ]; then
-            echo "::warning title=Upstream CLI agent load fixture failed::The agent load negative fixture FAILED on claude CLI '${CLAUDE_CLI_CANARY_VERSION}' (resolved: ${INSTALLED}). This does NOT block the merge. Upstream may have changed the 'plugin validate --json' report: update scripts/ci/agents_loaded_fixture.sh before the next pin bump."
+            echo "::warning title=Upstream CLI agent load fixture failed::The agent load negative fixture FAILED on claude CLI '${CLAUDE_CLI_CANARY_VERSION}' (resolved: ${INSTALLED}). This does NOT block the merge. The latest install or the JSON report shape of 'plugin validate --json' changed: update scripts/ci/check_agents_loaded.sh and scripts/ci/agents_loaded_fixture.sh before the next pin bump."
           fi
 
   hook-fixture:

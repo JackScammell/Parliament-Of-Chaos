@@ -5,7 +5,8 @@
 # Ownership: conformance.py owns the agent COUNT (EXPECTED_TOTAL) and the
 # name == filename-stem rule. This check owns only "Claude Code's own loader
 # agrees with agents/*.md". Do not add a count here.
-# Exit: 0 pass · 1 check failed · 2 usage · 3 no JSON report (CLI too old).
+# Exit: 0 pass · 1 check failed (also: unreadable plugin.json) · 2 usage or no jq
+# · 3 no JSON report (CLI too old).
 set -euo pipefail
 exec 0</dev/null
 usage() { echo "Usage: check_agents_loaded.sh [--strict] <plugin-dir>" >&2; }
@@ -18,11 +19,13 @@ if [ -z "${CLAUDE_CONFIG_DIR:-}" ]; then
   trap '[ -n "${OWN_CFG:-}" ] && rm -rf "$OWN_CFG"' EXIT
 fi
 export CLAUDE_CONFIG_DIR DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-PLUGIN="$(jq -r .name "$DIR/.claude-plugin/plugin.json")"
+PLUGIN="$(jq -er '.name | strings' "$DIR/.claude-plugin/plugin.json" 2>/dev/null)" \
+  || { echo "FAIL: cannot read .name from $DIR/.claude-plugin/plugin.json" >&2; exit 1; }
 rc=0; OUT="$(claude plugin validate $STRICT --json "$DIR" </dev/null 2>/dev/null)" || rc=$?
 jq -e 'type == "object" and has("success")' <<<"$OUT" >/dev/null 2>&1 || exit 3
 bad=0
-if [ "$rc" -ne 0 ] || [ "$(jq -r .success <<<"$OUT")" != "true" ]; then
+# .success is a guard for a future CLI where the exit code and .success disagree.
+if [ "$rc" -ne 0 ] || ! jq -e '.success == true' <<<"$OUT" >/dev/null; then
   echo "FAIL: claude plugin validate${STRICT:+ $STRICT} (exit $rc, success $(jq -r .success <<<"$OUT")):" >&2
   claude plugin validate $STRICT "$DIR" </dev/null >&2 2>&1 || true
   bad=1

@@ -15,12 +15,13 @@ edit() { # edit <case> <file> <perl-expr>; the edit must change the file
 expect() { # expect <case> <rc> <text>...
   local c="$1" want_rc="$2"; shift 2; local rc=0 err
   err="$(bash "$CHECK" --strict "$ROOT/$c" 2>&1)" || rc=$?
-  if [ "$rc" -eq 3 ] && [ "${REQUIRE_PLUGIN_VALIDATE:-0}" != "1" ]; then
-    echo "NOTE: CLI has no 'plugin validate --json'; fixture skipped." >&2; exit 0; fi
+  if [ "$rc" -eq 3 ]; then
+    [ "${REQUIRE_PLUGIN_VALIDATE:-0}" = "1" ] || { echo "NOTE: CLI has no 'plugin validate --json'; fixture skipped." >&2; exit 0; }
+    echo "FAIL: this CLI has no plugin validate --json; needs the #65 pin (2.1.334 or later)" >&2; exit 1; fi
   [ "$rc" -eq "$want_rc" ] || { echo "FAIL: $c: exit $rc, want $want_rc"$'\n'"$err" >&2; FAILS=$((FAILS+1)); return; }
   for t in "$@"; do grep -qF -- "$t" <<<"$err" || { echo "FAIL: $c: no '$t' in output" >&2; FAILS=$((FAILS+1)); return; }; done
   echo "  ok: $c"; }
-copy base;   expect base 0 "33 agents loaded"
+copy base;   expect base 0 "agents loaded = agents/*.md"
 copy dup;    edit dup backend-goblin.md 's/^name: backend-goblin$/name: api-keeper/'
              expect dup 1 "chaos:backend-goblin" "duplicate name"
 copy rename; edit rename api-keeper.md 's/^name: api-keeper$/name: api-keepr/'
