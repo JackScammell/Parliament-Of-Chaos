@@ -130,12 +130,12 @@ deliberate deviations apply.
 > worktree shares with the user's checkout. The table goes by command name, not by effect: for
 > example, `update-ref` is refused even on the worktree's own branch, except for a few ref
 > prefixes. Other examples are `filter-branch`, `filter-repo` and `reflog expire`. It also refuses
-> any git command run from the user's checkout or from another worktree. `git commit`,
+> any git command run from the user's checkout or from another worktree (as seen in 2.1.334). `git commit`,
 > `git reset` and `git rebase` still work on the worktree's own branch, in that worktree only.
 > The harness does **not** refuse remote rewrites, so an isolated specialist must never push:
 > no `git push --force`, and no `git push --delete`. Put any step that moves, deletes or pushes a
-> shared branch in a main-session command, as `/git-workflow` does. The Claude Code changelog
-> holds the current list.
+> shared branch in a main-session command, as `/git-workflow` does. The changelog gives only the
+> versions; the refusal message from the harness gives the current rules.
 
 ## Background Execution
 
