@@ -112,8 +112,8 @@ jobs:
           # The pin (CLAUDE_CLI_VERSION, >= 2.1.289, the first version with the
           # full per-file pass; the subcommand itself exists from 2.1.221 or
           # earlier) is documented to ship `claude plugin validate`, so this job
-          # ASSERTS the subcommand's
-          # presence instead of feature-detecting it. If upstream ever removes or
+          # ASSERTS the subcommand's presence instead of feature-detecting it.
+          # If upstream ever removes or
           # renames it, this job fails loudly rather than degrading to a skipped
           # check nobody notices. The canary job deliberately does NOT set this:
           # on "latest", a missing subcommand is exactly the upstream drift the

@@ -15,9 +15,11 @@
 #             (the RELEASE_INSTRUCTIONS.md "Post-release verification" step)
 #
 # Assertion philosophy (upstream-version-coupling mitigation):
-#   - Substring, case-insensitive checks on words: "enabled", the version
-#     string, absence of "fail". NEVER glyphs ("✔"/"✘") or column layout —
-#     those drift across CLI releases.
+#   - Substring, case-insensitive checks on words: "enabled", absence of
+#     "fail" (the "Read from:" path line excluded). The version is an EXACT
+#     match on the "Version:" field value. The plugin block starts at the line
+#     whose last field is exactly name@marketplace. NEVER glyphs ("✔"/"✘") or
+#     column layout — those drift across CLI releases.
 #   - `claude plugin validate` presence is ASSERTED, not feature-detected, when
 #     the caller knows the pin guarantees it (REQUIRE_PLUGIN_VALIDATE=1, set by
 #     The Gate's pinned install-smoke job). Feature detection survives only for
@@ -85,6 +87,17 @@ done
 for tool in claude jq; do
   command -v "$tool" >/dev/null 2>&1 || { echo "ERROR: required tool not found: $tool" >&2; exit 2; }
 done
+
+# Checked before any install, so a bad value fails fast. The switch itself is
+# explained at the "claude plugin validate" section near the end.
+REQUIRE_PLUGIN_VALIDATE="${REQUIRE_PLUGIN_VALIDATE:-0}"
+case "$REQUIRE_PLUGIN_VALIDATE" in
+  0|1) ;;
+  *) echo "ERROR: REQUIRE_PLUGIN_VALIDATE must be 0 or 1, not '$REQUIRE_PLUGIN_VALIDATE'" >&2; exit 1 ;;
+esac
+# A scalar, not an array: `set -u` on macOS bash 3.2 fails on an empty array.
+VALIDATE_STRICT=""
+[ "$REQUIRE_PLUGIN_VALIDATE" = "1" ] && VALIDATE_STRICT="--strict"
 
 FAILURES=0
 fail() { echo "FAIL: $*" >&2; FAILURES=$((FAILURES + 1)); }
@@ -202,17 +215,22 @@ else
   fi
   # The "Read from:" path line (2.1.334+) is excluded: a path that contains
   # "fail" is not a failure marker.
-  if printf '%s\n' "$PLUGIN_BLOCK" | grep -v '^[[:space:]]*Read from:' | grep -qi 'fail'; then
+  if printf '%s\n' "$PLUGIN_BLOCK" | grep -vi '^[[:space:]]*Read from:' | grep -qi 'fail'; then
     fail "plugin block contains a failure marker ('fail...') — plugin did not load cleanly"
   else
     pass "no failure marker in plugin block"
   fi
-  # Anchored to the "Version:" field: a bare-string match could hit the
-  # version inside the "Read from:" cache path instead.
-  if printf '%s\n' "$PLUGIN_BLOCK" | grep -qiF "Version: $EXPECTED_VERSION"; then
+  # EXACT match on the "Version:" field value (key case-insensitive, value
+  # trimmed). A substring match could hit the version inside the "Read from:"
+  # cache path, or accept 1.28.01 for 1.28.0.
+  LISTED_VERSION="$(printf '%s\n' "$PLUGIN_BLOCK" | awk '
+    { line = $0; sub(/^[[:space:]]+/, "", line) }
+    tolower(substr(line, 1, 8)) == "version:" {
+      v = substr(line, 9); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit }' || true)"
+  if [ "$LISTED_VERSION" = "$EXPECTED_VERSION" ]; then
     pass "version $EXPECTED_VERSION visible in plugin block"
   else
-    fail "expected version '$EXPECTED_VERSION' not found in plugin block (stale marketplace cache or version desync)"
+    fail "expected version '$EXPECTED_VERSION' not found in plugin block (listed: '${LISTED_VERSION}'; stale marketplace cache or version desync)"
   fi
 fi
 
@@ -267,24 +285,17 @@ fi
 #
 # The Gate's pinned install-smoke job sets REQUIRE_PLUGIN_VALIDATE=1 because its
 # CLAUDE_CLI_VERSION pin (>= 2.1.289, the first version with the full per-file
-# pass; the subcommand itself exists from 2.1.221 or earlier) ships the subcommand. There, absence is a
-# hard failure with an unambiguous message. Locally — and on the non-blocking
+# pass; the subcommand itself exists from 2.1.221 or earlier) ships the
+# subcommand. There, absence is a hard failure with an unambiguous message. Locally — and on the non-blocking
 # canary — the default 0 keeps the old skip-with-NOTE behaviour, because a user's
 # CLI may legitimately predate it.
 #
 # REQUIRE_PLUGIN_VALIDATE=1 also runs validate with --strict, so component
-# warnings fail. Any value other than empty, 0 or 1 fails the job.
+# warnings fail. Any value other than empty, 0 or 1 fails the job. The value
+# check and VALIDATE_STRICT are set at the top of the script, before any install.
 #
 # If validate starts reporting errors, fix the manifests — do not weaken this
 # back to an unconditional skip.
-REQUIRE_PLUGIN_VALIDATE="${REQUIRE_PLUGIN_VALIDATE:-0}"
-case "$REQUIRE_PLUGIN_VALIDATE" in
-  0|1) ;;
-  *) echo "ERROR: REQUIRE_PLUGIN_VALIDATE must be 0 or 1, not '$REQUIRE_PLUGIN_VALIDATE'" >&2; exit 1 ;;
-esac
-# A scalar, not an array: `set -u` on macOS bash 3.2 fails on an empty array.
-VALIDATE_STRICT=""
-[ "$REQUIRE_PLUGIN_VALIDATE" = "1" ] && VALIDATE_STRICT="--strict"
 
 HAVE_PLUGIN_VALIDATE=0
 if claude plugin validate --help </dev/null >/dev/null 2>&1; then
