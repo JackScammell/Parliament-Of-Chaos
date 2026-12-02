@@ -25,12 +25,19 @@ or, inside Claude Code, `/plugin install parliament-fanout@chaos`.
 
 ## Requirements
 
-- **Claude Code 2.1.290 or later.** This is the one place the minimum is stated; other pages
-  link here. It was established by installing and testing each version: 2.1.247 to 2.1.278
-  have no `claude plugin test`, and 2.1.284 to 2.1.289 cannot load this mod. From 2.1.290 it
-  validates and every mod test passes. **On an older version the mod installs and shows as
-  "enabled", but it does not run.** CI checks the mod on 2.1.334 (`CLAUDE_MOD_CLI_VERSION` in
-  `.github/workflows/gate.yml`).
+- **Claude Code 2.1.290 or later.** This section explains the minimum, and other pages link
+  here. **On an older version the mod installs and shows as "enabled", but it does not run.**
+
+  The mod's `.claude-plugin/plugin.json` states the same minimum as `engines["claude-code"]`.
+  Keep the two the same: CI reads the version from the first words of the bullet above and
+  fails when they differ. Claude Code 2.1.323 and later read the field and refuse to install
+  the mod on a version outside the range. A copy read from a local folder still installs, with
+  a note. Earlier versions ignore the field, and `claude plugin validate` there shows a safe
+  "Unknown field" warning. The minimum was established by installing and testing each
+  version: 2.1.247 to 2.1.278 have no `claude plugin test`, and 2.1.284 to 2.1.289 cannot load
+  this mod. From 2.1.290 it validates and every mod test passes. CI checks the mod on 2.1.334
+  (`CLAUDE_MOD_CLI_VERSION` in `.github/workflows/gate.yml`).
+
 - **A subscription, for the burn-up.** The 5-hour reading comes from the session's rate-limit
   windows, which exist only on a subscription. Until there is a reading the pane says: "No
   5-hour usage reading yet. It appears after the first API response, and only on a
