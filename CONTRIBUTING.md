@@ -73,7 +73,7 @@ Parliament-Of-Chaos/
 ├── .github/
 │   └── workflows/gate.yml             # "The Gate" — release-blocking CI (see below)
 ├── scripts/
-│   └── ci/                            # Gate scripts: install_smoke.sh, hook_fixture.sh, conformance.py
+│   └── ci/                            # Gate scripts: install_smoke.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, hook_fixture.sh, conformance.py
 ├── src/
 │   └── hooks/                         # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
 ├── reference/                         # NON-EXECUTING Python reference implementation (see reference/README.md)
@@ -90,7 +90,9 @@ Every push, PR, and tag runs `.github/workflows/gate.yml`: a headless install-sm
 an agent-load negative fixture, a hook fixture-fire contract test, and `conformance.py --strict`
 (repo invariants). Run all four locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && python3 scripts/ci/conformance.py --strict`.
 This matches CI (strict validate) and needs Claude Code 2.1.289 or later.
-The agent-load check needs a CLI with `plugin validate --json` (CI uses 2.1.334).
+With `REQUIRE_PLUGIN_VALIDATE=1`, the command fails (the agent-load check exits 3) on a CLI without
+`plugin validate --json` or without an agent list in its report. Measured: 2.1.323 has no agent
+list and 2.1.326 has one. CI uses 2.1.334.
 
 ### Source-of-truth Files
 

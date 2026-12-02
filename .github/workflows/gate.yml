@@ -125,6 +125,8 @@ jobs:
         run: bash scripts/ci/install_smoke.sh
 
       - name: Agent load negative fixture
+        # Measured locally: about 2 s. The bound stops a hung CLI call, not a slow run.
+        timeout-minutes: 3
         env:
           # Breaks temp copies of the plugin on purpose; each break must fail the
           # agent load check (#66) for the named reason. =1: a lost --json fails.
@@ -159,6 +161,7 @@ jobs:
       - name: Agent load negative fixture (CLI latest)
         id: canary_agents
         continue-on-error: true
+        timeout-minutes: 3
         env:
           REQUIRE_PLUGIN_VALIDATE: '1'
         run: bash scripts/ci/agents_loaded_fixture.sh

@@ -325,9 +325,9 @@ elif [ "$SOURCE_IS_LOCAL" -eq 1 ]; then
     case "$agents_rc" in
       0) pass "agents loaded = agents/*.md" ;;
       3) if [ "$REQUIRE_PLUGIN_VALIDATE" = "1" ]; then
-           fail "no 'plugin validate --json' on this CLI: the agent load check needs the pin" \
+           fail "no 'plugin validate --json' agent report on this CLI: the agent load check needs the pin" \
                 "at 2.1.334 or later (#65). NOT a manifest error."
-         else echo "NOTE: CLI has no 'plugin validate --json'; agent load check skipped." >&2; fi ;;
+         else echo "NOTE: CLI has no 'plugin validate --json' agent report; agent load check skipped." >&2; fi ;;
       *) fail "agent load check failed (exit $agents_rc; see messages above)" ;;
     esac
   else
