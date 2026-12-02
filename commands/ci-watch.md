@@ -93,4 +93,5 @@ Watch-mode delta on state change:
 - Provider API rate limits apply. Default interval of `30s` stays well within GitHub's quota for a single repo.
 - If no CI is detected, the command exits with a clear message rather than silently succeeding.
 - Watch mode is safe to Ctrl-C; no background process is left behind.
+- **Unattended runs (guidance).** Process step 5 does not say how each re-fetch runs. In an unattended session (`-p`, Agent SDK, CI), run each re-fetch as its own short foreground command. Do not run the whole watch as one background command: Claude Code stops that at its background time limit (Claude Code 2.1.285 and 2.1.288; the Bash tool's description gives the values). With this polling form, a `--timeout` longer than that limit still works.
 - Pair with `/pre-commit-check` for local-first signal and `/ci-watch` for remote confirmation.
