@@ -94,7 +94,7 @@ CLI, it re-runs the `chaos` install smoke test, then runs `claude plugin validat
 `conformance.py --strict` (repo invariants); a non-blocking install-smoke canary runs on the latest
 CLI. Run the script-based checks locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && bash scripts/ci/plugin_list_fixture.sh && python3 scripts/ci/conformance.py --strict`.
 This matches CI (strict validate). `install_smoke.sh` needs the `claude` CLI and `jq`;
-`smoke_manifest_fixture.sh` needs only `jq`. Strict validate alone needs Claude Code 2.1.289 or later.
+`smoke_manifest_fixture.sh` needs only `jq`; `plugin_list_fixture.sh` needs only bash, awk and grep. Strict validate alone needs Claude Code 2.1.289 or later.
 The full command needs Claude Code 2.1.326 or later (CI uses 2.1.334). With
 `REQUIRE_PLUGIN_VALIDATE=1`, the agent-load check exits 3 on a CLI whose `plugin validate --json`
 report has no agent list. Measured: 2.1.323 has no agent list and 2.1.326 has one. 2.1.324 and
