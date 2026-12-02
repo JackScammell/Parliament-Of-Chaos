@@ -243,9 +243,10 @@ jobs:
           npm install -g "@anthropic-ai/claude-code@${CLAUDE_MOD_CLI_VERSION}"
           claude --version </dev/null
 
-      # The chaos plugin's install smoke on the MOD pin. install-smoke covers chaos on
-      # CLAUDE_CLI_VERSION only, but anyone using the mod must run >= 2.1.290, so chaos
-      # must also load there. Runs before the mod's own steps, which execute mod code.
+      # The chaos plugin's install smoke on the MOD pin, so chaos is proved to load on the
+      # CLI the mod is checked on. While both pins are 2.1.334 this repeats install-smoke;
+      # it matters again if the pins part. CI does not cover 2.1.290 to 2.1.333, which the mod
+      # README supports. Runs before the mod's own steps, which execute mod code.
       # The script makes its own throwaway CLAUDE_CONFIG_DIR and closes stdin itself.
       - name: Headless install smoke test (chaos, on the mod CLI pin)
         env:
