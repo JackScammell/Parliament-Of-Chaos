@@ -12,10 +12,12 @@
 #                          `claude plugin validate --strict` + `claude plugin test` on the mod
 #                          (mods/parliament-fanout), and the mod version check: the mod's
 #                          two versions agree, and a PR that changes the mod raises its
-#                          version (scripts/ci/mod_version_check.sh) — BLOCKING
+#                          version (scripts/ci/mod_version_check.sh), and the engines floor
+#                          equals the README floor (scripts/ci/mod_engines_check.sh) — BLOCKING
 #   hook-fixture         : fires fixture payloads through src/hooks/log_event.sh, and tests
 #                          install_smoke.sh's per-manifest skip decision, plugin list
-#                          reading and the mod version check (bash, git, jq, awk, grep)
+#                          reading, the mod version check and the mod engines floor check
+#                          (bash, git, jq, awk, grep, sed)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py, python3 + pyyaml only)
 #
 # What green does NOT mean: see "Not verified by this gate" in scripts/ci/install_smoke.sh
@@ -274,6 +276,12 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: bash scripts/ci/mod_version_check.sh "$MOD_DIR" ${BASE_REF:+"origin/$BASE_REF"}
 
+      # The mod states its oldest supported Claude Code version twice: in its README and in
+      # engines["claude-code"] (#70). The rules are in scripts/ci/mod_engines_check.sh;
+      # hook-fixture tests them. Needs only jq, so it runs before any mod code.
+      - name: Mod engines floor matches the README floor
+        run: bash scripts/ci/mod_engines_check.sh "$MOD_DIR"
+
       - name: Validate and test the mod
         run: |
           set -euo pipefail
@@ -286,11 +294,6 @@ jobs:
           # --strict makes a type warning in the mod's modules or tests fail the job,
           # as REQUIRE_PLUGIN_VALIDATE does for chaos.
           claude plugin validate --strict "$MOD_DIR" </dev/null
-          # The engines floor must equal the README floor (#70).
-          floor="$(sed -n 's/^- \*\*Claude Code \([0-9.]*\) or later\.\*\*.*/\1/p' "$MOD_DIR/README.md")"
-          [ -n "$floor" ] || { echo "::error::README floor bullet not found in $MOD_DIR/README.md"; exit 1; }
-          range="$(jq -r '.engines["claude-code"] // "(missing)"' "$MOD_DIR/.claude-plugin/plugin.json")"
-          [ "$range" = ">=$floor" ] || { echo "::error::engines claude-code is '$range'; the README floor needs '>=$floor'"; exit 1; }
           claude plugin test "$MOD_DIR" </dev/null
 
   hook-fixture:
@@ -317,6 +320,11 @@ jobs:
       # (agreement, bump, lower version, new mod, unreadable base) on throwaway repos.
       - name: Test the mod version check
         run: bash scripts/ci/mod_version_fixture.sh
+
+      # mod-check runs mod_engines_check.sh on this repo; this pins its pass and fail cases
+      # (match, missing or extra README bullet, missing engines, not a minimum) on throwaway mods.
+      - name: Test the mod engines floor check
+        run: bash scripts/ci/mod_engines_fixture.sh
 
   conformance:
     name: conformance (repo shape)
