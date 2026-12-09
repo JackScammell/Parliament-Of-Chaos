@@ -44,8 +44,9 @@ Checks (see --list-checks):
                              instructs no binary approve/reject; and (v1.28.0)
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
-  8. probe-corpus          — the detectors behind checks 0, 7, 9 and 10 are
-                             replayed against the committed probe corpus in
+  8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9
+                             and 10 are replayed against the committed probe
+                             corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
                              fixtures is a regression anecdote, not a test
@@ -131,6 +132,12 @@ MODEL_PINS = {
     "task-executor": "haiku",
 }
 
+# agent-standards.md "Model Selection": these agents must stay on `inherit`
+# and may never appear in MODEL_PINS. The orchestrators coordinate; the two
+# high-risk builders can damage live data with a mistake. Every grumpy
+# reviewer (`grumpy-` prefix) is also must-inherit; see pin_table_errors().
+MUST_INHERIT = ORCHESTRATORS | {"data-warlock", "migration-monk"}
+
 # Checklist reviewers look for known patterns, so `effort: low` is enough.
 # The other (logic) reviewers follow data flow and edge cases: `medium`.
 CHECKLIST_REVIEWERS = {
@@ -148,11 +155,48 @@ REQUIRED_FM_FIELDS = (
 
 EFFORT_BY_ROLE = {
     "orchestrator": "medium",
-    "reviewer": "medium",  # logic reviewers; checklist reviewers: see below
+    "reviewer": "medium",  # logic reviewers; checklist reviewers: see expected_effort()
     "specialist": "medium",
     "planning": "medium",
     "task-executor": "low",
 }
+
+
+def expected_effort(stem: str, role: str) -> str:
+    """The one place that resolves an agent's expected `effort`.
+
+    EFFORT_BY_ROLE gives the role default; the checklist reviewers are the
+    single exception (`low`). Read effort through this helper, never through
+    EFFORT_BY_ROLE alone, or the five checklist reviewers come out wrong.
+    """
+    return "low" if stem in CHECKLIST_REVIEWERS else EFFORT_BY_ROLE[role]
+
+
+def pin_table_errors(
+    stems: set[str],
+    model_pins: dict[str, str],
+    checklist: set[str],
+) -> list[str]:
+    """Errors in the pin tables themselves, independent of any agent file.
+
+    Pure function so the probe corpus (check 8) replays the same code that
+    check 1 runs. Two defects:
+      - a name that matches no agent (a misspelling would silently fall back
+        to the default and hide a wrong model or effort);
+      - a must-inherit agent (MUST_INHERIT or any grumpy reviewer) in the
+        model pins, which would move a checker or a live-data builder off
+        the session model.
+    """
+    errors: list[str] = []
+    for table, names in (("MODEL_PINS", model_pins), ("CHECKLIST_REVIEWERS", checklist)):
+        for name in sorted(set(names) - stems):
+            errors.append(f"{table} names {name!r}, which is not an agent")
+    for name in sorted(model_pins):
+        if name in MUST_INHERIT or name.startswith("grumpy-"):
+            errors.append(f"MODEL_PINS pins {name!r}, which must stay on 'inherit'")
+    return errors
+
+
 MAXTURNS_BY_ROLE = {
     "orchestrator": 30,
     "planning": 20,
@@ -471,6 +515,8 @@ BOM_PROBES = FIXTURES_DIR / "bom_probes.txt"
 # Checks 9 and 10 (v1.29.0): every error branch shown able to fail.
 MARKETPLACE_PROBES = FIXTURES_DIR / "marketplace_probes.json"
 MOD_POLICY_PROBES = FIXTURES_DIR / "mod_policy_probes.txt"
+# Check 1's pin-table checks (#100): unknown names and must-inherit pins.
+PIN_TABLE_PROBES = FIXTURES_DIR / "pin_table_probes.json"
 
 
 # --------------------------------------------------------------------------
@@ -678,12 +724,11 @@ def check_agents(root: Path, rep: Report) -> None:
         rep.error("agents/", "no agent files found")
         return
 
-    # A misspelt name in the pin tables would silently fall back to the
-    # default and hide a wrong model or effort: every name must be an agent.
+    # The pin tables must name real agents and must not pin a must-inherit
+    # agent (probed by PIN_TABLE_PROBES in check 8).
     stems = {f.stem for f in files}
-    for table, names in (("MODEL_PINS", MODEL_PINS), ("CHECKLIST_REVIEWERS", CHECKLIST_REVIEWERS)):
-        for name in sorted(set(names) - stems):
-            rep.error("scripts/ci/conformance.py", f"{table} names {name!r}, which is not an agent")
+    for msg in pin_table_errors(stems, MODEL_PINS, CHECKLIST_REVIEWERS):
+        rep.error("scripts/ci/conformance.py", msg)
 
     counts: dict[str, int] = {k: 0 for k in EXPECTED_COUNTS}
     for path in files:
@@ -706,7 +751,7 @@ def check_agents(root: Path, rep: Report) -> None:
             rep.error(p, f"frontmatter name {fm.get('name')!r} != filename stem {stem!r}")
 
         # Effort tier by role.
-        want = "low" if stem in CHECKLIST_REVIEWERS else EFFORT_BY_ROLE[role]
+        want = expected_effort(stem, role)
         if "effort" in fm and fm["effort"] != want:
             rep.error(p, f"{role} must have effort: {want}, found {fm['effort']!r}")
 
@@ -1349,6 +1394,38 @@ def _replay_mod_policy_probes(root: Path, rep: Report) -> None:
         rep.error(where, "probe corpus contains no probes")
 
 
+def _replay_pin_table_probes(root: Path, rep: Report) -> None:
+    """Check 1's pin-table corpus: each case's tables are fed to
+    pin_table_errors(), the function check 1 runs, against the LIVE agent
+    names, so a renamed agent cannot make a probe pass by accident."""
+    where = str(PIN_TABLE_PROBES)
+    try:
+        corpus = json.loads((root / PIN_TABLE_PROBES).read_text(encoding="utf-8"))
+        cases = corpus["cases"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        rep.error(where, f"probe corpus missing or malformed — check 1's pin-table checks are unproven: {exc}")
+        return
+    if not cases:
+        rep.error(where, "probe corpus contains no probes")
+        return
+    stems = {f.stem for f in (root / "agents").glob("*.md")}
+    for case in cases:
+        name = case.get("case", "?")
+        got = pin_table_errors(
+            stems,
+            dict(case.get("model_pins") or {}),
+            set(case.get("checklist") or []),
+        )
+        want = case.get("expect") or []
+        ok = len(got) == len(want) and all(w in g for w, g in zip(want, got))
+        if not ok:
+            rep.error(
+                where,
+                f"case {name!r}: check 1 pin-table detector drifted — expected errors containing "
+                f"{want or ['(none)']}, got {got or ['(none)']}",
+            )
+
+
 def check_probe_corpus(root: Path, rep: Report) -> None:
     """Assert the verdict and BOM detectors fire on every committed defective
     probe and on no control probe.
@@ -1361,6 +1438,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     """
     _replay_marketplace_probes(root, rep)
     _replay_mod_policy_probes(root, rep)
+    _replay_pin_table_probes(root, rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -1774,7 +1852,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 7, 9 and 10 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9 and 10 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
 ]

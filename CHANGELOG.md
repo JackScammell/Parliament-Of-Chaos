@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `lockedEffortLevel` and `maxEffortLevel` managed settings. `/list-agents` shows each agent's
   model and effort. `/cost-report` says which agents run on which model.
 - `scripts/ci/conformance.py` enforces the new table per agent (`MODEL_PINS`,
-  `CHECKLIST_REVIEWERS`) and fails on a pin that names no agent.
+  `CHECKLIST_REVIEWERS`) and fails on a pin that names no agent. It also fails when a
+  must-inherit agent (an orchestrator, data-warlock, migration-monk or a reviewer) gets a pin.
+  A new probe file, `scripts/ci/fixtures/pin_table_probes.json`, proves both checks can fail.
 
 ## [1.29.0] - 2026-12-02
 

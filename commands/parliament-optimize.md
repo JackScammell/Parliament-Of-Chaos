@@ -97,7 +97,7 @@ agent. The rule: the strong model checks the work, and a cheaper model does most
   `sonnet` is a cost recommendation]
 
 ## Cost Optimisation Estimate
-- Current tier distribution: N high / N medium / N low
+- Current tier distribution: N medium / N low (the Model Selection table uses no other tier; name any agent on another tier under Model deviations)
 - Model distribution: N inherit / N sonnet / N haiku (sonnet and haiku are cheaper per token than the inherit-tier model; consult current Claude API pricing for figures)
 - Reviewers on `model: inherit`: N of 12 (expected 12)
 ```
