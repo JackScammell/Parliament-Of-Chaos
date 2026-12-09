@@ -276,12 +276,18 @@ jobs:
           [ "$own" = "$listed" ] || { echo "::error::mod plugin.json version is '$own' but marketplace.json lists '$listed'"; exit 1; }
           # The bump check needs a base branch, so it runs on pull requests only.
           [ -n "$BASE_REF" ] || { echo "Not a pull request: bump check skipped."; exit 0; }
+          git rev-parse --verify --quiet "origin/$BASE_REF" >/dev/null \
+            || { echo "::error::base branch origin/$BASE_REF not found"; exit 1; }
           # Three dots: only this branch's own changes, not later commits on the base.
           if git diff --quiet "origin/$BASE_REF...HEAD" -- "$MOD_DIR"; then
             echo "No change under $MOD_DIR."; exit 0
           fi
           before="$(git show "origin/$BASE_REF:$MOD_DIR/.claude-plugin/plugin.json" 2>/dev/null | jq -r '.version' || echo none)"
-          [ "$own" != "$before" ] || { echo "::error::$MOD_DIR changed but its version is still $own. Raise it in the mod plugin.json and in marketplace.json."; exit 1; }
+          if [ "$before" != "none" ]; then
+            higher="$(printf '%s\n%s\n' "$before" "$own" | sort -V | tail -n1)"
+            { [ "$own" != "$before" ] && [ "$higher" = "$own" ]; } \
+              || { echo "::error::$MOD_DIR changed but its version $own is not higher than $before. Raise it in the mod plugin.json and in marketplace.json."; exit 1; }
+          fi
           echo "Mod version $before -> $own."
 
       - name: Validate and test the mod
