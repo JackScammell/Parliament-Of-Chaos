@@ -156,7 +156,8 @@ this is 1.00 / 0.55, about 1.8×. A `cost-rates.json` override changes the ratio
 effort recorded with its past runs, the projection rests on an unmeasured ratio. The local
 evidence below suggests that 0.55× is too low per turn, so the 1.8× in the example can
 over-project. Mark each such part, and the total when it holds one:
-`**Agent effort**: ... (<n> changed since past runs; low confidence, multipliers unmeasured)`.
+`**Agent effort**: <count> at <level>, ... (from each agent's effort: line; <n> changed since past runs;
+low confidence, multipliers unmeasured)`. Name the panel on the `Estimated agents invoked` line, not here.
 A budget or soft-cap line that uses a low-confidence total is also low confidence. Mark it the
 same way.
 Do not drop the projection. A labelled figure is more useful than none.
@@ -218,9 +219,9 @@ Output:
 
 **Command**: /parliament-review --all
 **Orchestrator effort**: high or medium (command line vs agent line; not verified) — projected at high (upper bound for this part only)
-**Agent effort**: 6 at medium, 3 at low (default 9-member panel, no personal data; from each agent's effort: line; 6 changed since past runs; low confidence, multipliers unmeasured)
+**Agent effort**: 6 at medium, 3 at low (from each agent's effort: line; 6 changed since past runs; low confidence, multipliers unmeasured)
 **Managed effort caps**: not detected (/cost-report cannot read maxEffortLevel or lockedEffortLevel; name them if your organisation sets them)
-**Estimated agents invoked**: 9 (the default panel with --all, of 12 grumpy reviewers)
+**Estimated agents invoked**: 9 (the default 9-member panel with --all, no personal data, of 12 grumpy reviewers)
 **Estimated tokens**: 590K–960K (p50: 720K; low confidence)
 **Estimated cost**: $2.66–$4.36 (p50: $3.25; low confidence)
 
