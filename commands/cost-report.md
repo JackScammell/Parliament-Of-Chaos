@@ -227,9 +227,9 @@ An entry name is one of these:
 - a short name: `opus`, `sonnet`, `haiku` or `fable`;
 - `default`, which applies when no other entry matches.
 
-An example file with the published Claude API prices for Opus 5.5, Sonnet 5.5 and Haiku 5.5.
-Parliament does not install this file. Copy it to `${CLAUDE_PLUGIN_DATA}/cost-rates.json`, check
-each price against your own billing page, and keep your other keys:
+The example file below holds the published Claude API prices for Opus 5.5, Sonnet 5.5 and
+Haiku 5.5. Parliament does not install this file. Copy it to `${CLAUDE_PLUGIN_DATA}/cost-rates.json`,
+check each price against your own billing page, and keep your other keys:
 
 ```json
 {
@@ -257,8 +257,9 @@ each price against your own billing page, and keep your other keys:
   no prompt size for each request, so it does not apply the higher rate.
 - To price an older model at its own rate, add an entry for its full name. For example, a
   `claude-opus-4-1` entry prices Opus 4.1 runs, which otherwise get the `opus` entry.
-- A conformance check (check 11) parses this example and fails when an agent's `model:` value
-  other than `inherit` has no entry here.
+- A conformance check (check 11) parses this example. A bad block or a bad price fails the
+  check. An agent's `model:` value other than `inherit` with no entry here warns, and fails
+  under `--strict`. The gate runs `--strict`.
 
 ### Which model each part ran on
 
@@ -280,6 +281,9 @@ A *part* is the main thread or one agent.
   `agent_id`) in the current session. Else `unknown`.
 - Normalise each model name before the lookup: lower case, without a `[1m]` suffix and without
   a trailing date suffix (`-YYYYMMDD`).
+- `scripts/ci/conformance.py` mirrors the normalisation and the lookup below
+  (`normalise_model_name`, `model_price_key` and `MODEL_SHORT_NAMES`). Change both together.
+  The check 11 probe corpus holds one case for each normalisation rule.
 
 ### Price lookup
 
@@ -304,8 +308,9 @@ Look up each model name in this order. Compare keys in lower case.
    `input` × 2. The price page gives these multipliers for every model. Mark the line
    `cache write price estimated`.
 3. A missing `cache_read`: those tokens get USD `n/a`. Do not apply a multiplier, because the
-   ratio is not the same on each model.
-4. A record with only input and output counts: price input at `input` and output at `output`.
+   ratio is not the same on each model. This rule applies only to a record with cache counts.
+4. A record with only input and output counts, and no cache counts at all: price input at
+   `input` and output at `output`. Rule 3 does not apply to it.
    Mark the line `no cache split; cache tokens priced as input`. This can overstate cache reads
    and understate cache writes.
 5. A record with only a total token count: that part's USD is `n/a`. Do not assume a split.
@@ -327,6 +332,9 @@ and before the first USD figure:
 **Prices**: inherit: claude-opus-5-5 (from --session-model), matched by model name to opus; sonnet: sonnet; haiku: haiku
 ```
 
+- Each item has the form `<agent model>: <entry>`. `<agent model>` is the agent's `model:`
+  value. `<entry>` is the model_prices key that prices it, then any mark. So `sonnet: sonnet`
+  means that `sonnet` agents use the `sonnet` entry, by exact match.
 - Show one item for each distinct model name, not for each agent. For `inherit`, show the
   session model and where it came from (`--session-model`, `session record`, or `unknown`).
 - An exact match needs no mark. Name each fallback: `matched by model name to <key>`,
@@ -511,17 +519,22 @@ Historical spend panels depend on `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jso
       and the effort recorded with each past run.
    3. Resolve each part's planned model and its price, as *Model prices* describes. Use
       `--session-model` for `inherit` parts when it is given.
-   4. For each part (main thread and each agent), price each past run's token classes at the
-      **planned** model's prices, not the past model's. A part with no price is `n/a`; never
-      substitute another model's price. Then, for a part at a level in the multiplier table, first divide
-      each past run's cost by m(effort recorded with that run), so a history with mixed levels is
-      normalised run by run. Then take the p50/p95 of the normalised costs and multiply them by
-      m(planned). Leave past runs with no recorded effort unscaled. Label a part as low
-      confidence when its planned effort differs from the effort of its past runs. Label the
-      total, and each soft-cap line, as low confidence when any part has that label.
+   4. Price each past run of each part (main thread and each agent) at the **planned** model's
+      prices, not the past model's. Price each token class as *Token classes* describes. A part
+      with no price is `n/a`; never substitute another model's price. A past run with only a
+      total token count has USD `n/a` (*Token classes*, rule 5). When every past run of a part
+      has only a total, the part's USD is `n/a`, and the estimate shows its tokens only. The
+      total is then a lower bound, as *`n/a` parts and the total* describes.
+   5. Normalise by effort and project. For a part at a level in the multiplier table, first
+      divide each past run's cost by m(effort recorded with that run), so a history with mixed
+      levels is normalised run by run. Then take the p50/p95 of the normalised costs and
+      multiply them by m(planned). Leave past runs with no recorded effort unscaled. Use only
+      the past runs that step 4 priced. Label a part as low confidence when its planned effort
+      differs from the effort of its past runs. Label the total, and each soft-cap line, as low
+      confidence when any part has that label.
       For a part at `unknown`, **skip this step** and suppress that part's projection — never
       substitute a multiplier. If any part is `unknown`, mark the total as a lower bound.
-   5. Compute soft-cap delta and render each effort source for transparency (including the
+   6. Compute soft-cap delta and render each effort source for transparency (including the
       session effort when it differs from the main-thread effort).
 3. For `last`: call `/telemetry-query --event TaskCompleted --since 7d --json`, sort, limit. Price each run at the model named in its usage record, or at the agent's `model:` line today when the record names none (see *Model prices*).
 4. For `budget`: read/write `${CLAUDE_PLUGIN_DATA}/budgets.json`.

@@ -62,11 +62,14 @@ Checks (see --list-checks):
                              + governance.md (orchestrators) and
                              output-standards.md (the four tokens, in order)
  11. model-prices          — the example cost-rates.json block under "Model
-                             prices" in commands/cost-report.md parses, each
+                             prices" in commands/cost-report.md parses, and each
                              model_prices entry has finite input and output
-                             prices >= 0, and (WARN) every agent `model:` value
-                             other than `inherit` has its own entry, by exact
-                             key or by short name; `default` is not cover (#112)
+                             prices >= 0 (ERROR). An agent `model:` value other
+                             than `inherit` with no entry of its own, by exact
+                             key or by short name, warns, and fails under
+                             --strict (the gate runs --strict); `default` is
+                             not cover (#112). The lookup rules mirror the
+                             "Price lookup" rules in cost-report.md
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -206,6 +209,10 @@ def pin_table_errors(
 
 # /cost-report "Model prices" (#112): the short model names that a full model
 # ID is matched to, in lookup order, and the price fields of one entry.
+# commands/cost-report.md owns these rules ("Which model each part ran on" and
+# "Price lookup"). normalise_model_name, model_price_key and MODEL_SHORT_NAMES
+# mirror them; change both together. The probe corpus (check 8) holds one case
+# for each normalisation rule.
 MODEL_SHORT_NAMES = ("opus", "sonnet", "haiku", "fable")
 MODEL_PRICE_REQUIRED = ("input", "output")
 MODEL_PRICE_FIELDS = MODEL_PRICE_REQUIRED + ("cache_write_5m", "cache_write_1h", "cache_read")
@@ -286,6 +293,13 @@ def model_prices_errors(block_text: str, model_values: set[str]) -> tuple[list[s
                 "(by exact key or short name); it would get the default price"
             )
     return errors, warnings
+
+
+def agent_model_values(values: list[object]) -> set[str]:
+    """The agent `model:` values that check 11 prices: strings only, without
+    surrounding white space, and not empty. Pure function so the probe corpus
+    (check 8) replays the same code that check 11 runs."""
+    return {v.strip() for v in values if isinstance(v, str) and v.strip()}
 
 
 def model_prices_block(text: str) -> str:
@@ -1534,8 +1548,11 @@ def _replay_pin_table_probes(root: Path, rep: Report) -> None:
 
 
 def _replay_model_prices_probes(root: Path, rep: Report) -> None:
-    """Check 11's corpus: each case's block text and model values are fed to
-    model_prices_errors(), the function check 11 runs."""
+    """Check 11's corpus. `cases`: each block text and set of model values is
+    fed to model_prices_errors(). `markdown_cases`: each sample markdown is fed
+    to model_prices_block(). `agent_model_cases`: each list of raw `model:`
+    values is fed to agent_model_values(). These are the functions check 11
+    runs."""
     where = str(MODEL_PRICES_PROBES)
     try:
         corpus = json.loads((root / MODEL_PRICES_PROBES).read_text(encoding="utf-8"))
@@ -1562,6 +1579,34 @@ def _replay_model_prices_probes(root: Path, rep: Report) -> None:
                     where,
                     f"case {name!r}: check 11 drifted — expected {kind} containing "
                     f"{want or ['(none)']}, got {got or ['(none)']}",
+                )
+    markdown_cases = corpus.get("markdown_cases")
+    agent_model_cases = corpus.get("agent_model_cases")
+    if not isinstance(markdown_cases, list) or not markdown_cases:
+        rep.error(where, "probe corpus has no markdown_cases — check 11's block extraction is unproven")
+    else:
+        for case in markdown_cases:
+            name = case.get("case", "?")
+            got = model_prices_block(case.get("markdown", ""))
+            want = case.get("expect_block", "")
+            if got != want:
+                rep.error(
+                    where,
+                    f"case {name!r}: check 11 block extraction drifted — expected "
+                    f"{want!r}, got {got!r}",
+                )
+    if not isinstance(agent_model_cases, list) or not agent_model_cases:
+        rep.error(where, "probe corpus has no agent_model_cases — check 11's model gathering is unproven")
+    else:
+        for case in agent_model_cases:
+            name = case.get("case", "?")
+            got = sorted(agent_model_values(case.get("values") or []))
+            want = sorted(case.get("expect") or [])
+            if got != want:
+                rep.error(
+                    where,
+                    f"case {name!r}: check 11 model gathering drifted — expected "
+                    f"{want}, got {got}",
                 )
 
 
@@ -1985,7 +2030,8 @@ COST_REPORT = Path("commands") / "cost-report.md"
 def check_model_prices(root: Path, rep: Report) -> None:
     """The example cost-rates.json under `## Model prices` in /cost-report
     parses, and prices every agent model other than `inherit` by its own
-    entry. A new agent model with no example price fails --strict."""
+    entry. A new agent model with no example price warns, and fails under
+    --strict."""
     path = root / COST_REPORT
     where = str(COST_REPORT)
     try:
@@ -1993,14 +2039,13 @@ def check_model_prices(root: Path, rep: Report) -> None:
     except OSError as exc:
         rep.error(where, f"cannot read: {exc}")
         return
-    models: set[str] = set()
+    values: list[object] = []
     for agent in sorted((root / "agents").glob("*.md")):
         try:
-            value = read_frontmatter(agent).get("model")
+            values.append(read_frontmatter(agent).get("model"))
         except ValueError:
             continue  # check 1 reports a bad frontmatter block
-        if isinstance(value, str) and value.strip():
-            models.add(value.strip())
+    models = agent_model_values(values)
     errors, warnings = model_prices_errors(model_prices_block(text), models)
     for msg in errors:
         rep.error(where, f"Model prices: {msg}")
