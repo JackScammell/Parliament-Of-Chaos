@@ -3,7 +3,7 @@ name: project-oracle
 description: >-
   Project planning interviewer. Guides users through structured Q&A to create
   project definitions with outlines, features and roadmaps.
-model: inherit
+model: sonnet
 color: purple
 permissionMode: default
 memory: project

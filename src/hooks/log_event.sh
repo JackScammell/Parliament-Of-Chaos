@@ -66,17 +66,33 @@ if [ -f "$LOG_FILE" ]; then
   fi
 fi
 
-# teammate_name (#71), made bounded IN CODE, not by trust in the sender: a
-# non-string is dropped (`strings`), control characters incl. NUL are removed
-# (so bash never warns "ignored null byte" into the session), and the name is
-# capped at 64 code points. Prints nothing when the field is absent or empty.
+# Name fields (teammate_name #71, agent_type #94), made bounded IN CODE, not by
+# trust in the sender: a non-string is dropped (`strings`), control characters
+# incl. NUL are removed (so bash never warns "ignored null byte" into the
+# session), and the name is capped at 64 code points. Prints nothing when the
+# field is absent or empty. The key is passed with --arg, never spliced into
+# the jq program; callers pass only literal keys.
 # (Not a jq gsub on "[\\u0000-\\u001f\\u007f]": jq 1.7.1's regex engine does
 # not read those escapes, so that class strips plain letters such as a..d
 # and keeps the control characters.)
-read_teammate_name() {
-  printf '%s' "$HOOK_PAYLOAD" | jq -r \
-    '.teammate_name | strings | explode | map(select(. > 31 and . != 127)) | .[0:64] | implode'
+read_bounded_name() {
+  printf '%s' "$HOOK_PAYLOAD" | jq -r --arg k "$1" \
+    '.[$k] | strings | explode | map(select(. > 31 and . != 127)) | .[0:64] | implode'
 }
+
+# agent_type (#94): the agent name Claude Code sends (for a plugin agent the
+# plugin-prefixed form, e.g. "chaos:grumpy-code-reviewer"). agent_id is a new
+# random ID per run, so this is the only field a usage report can group by.
+# Read here, not in _common.sh, so the two other hooks that load the helper
+# pay nothing for it. The jq process runs only when the payload text holds
+# "agent_type", so a payload without the key starts no extra process. A main
+# session started with --agent can still send the key. A payload that spells
+# the key with \u escapes skips the read and logs no name, which is the same
+# as an absent name.
+HOOK_AGENT_TYPE=""
+case "$HOOK_PAYLOAD" in
+  *'"agent_type"'*) HOOK_AGENT_TYPE="$(read_bounded_name agent_type)" ;;
+esac
 
 # Determine event type and extract event-specific fields as a JSON fragment
 EXTRA_JSON="{}"
@@ -96,7 +112,7 @@ case "$HOOK_EVENT_NAME" in
     EVENT_TYPE="agent_start" ;;
   TaskCreated)
     # teammate_name: see the TaskCompleted note below (#71).
-    TEAMMATE_NAME="$(read_teammate_name)"
+    TEAMMATE_NAME="$(read_bounded_name teammate_name)"
     EXTRA_JSON=$(jq -n --arg teammate_name "$TEAMMATE_NAME" \
       'if $teammate_name == "" then {} else {teammate_name: $teammate_name} end')
     EVENT_TYPE="task_created" ;;
@@ -116,11 +132,11 @@ case "$HOOK_EVENT_NAME" in
     # and tool events, so members stay keyed on agent_id. Hook input has NO
     # teammate_id field: that name@team address is only in the Agent tool's
     # result, which this hook never reads. teammate_name (bounded by
-    # read_teammate_name above) is logged when present, so a teammate in its
+    # read_bounded_name above) is logged when present, so a teammate in its
     # own pane process (no agent_id there) is still told apart. team_name is not logged:
     # upstream marks it deprecated.
     TASK_STATUS="$(printf '%s' "$HOOK_PAYLOAD" | jq -r '.status // empty')"
-    TEAMMATE_NAME="$(read_teammate_name)"
+    TEAMMATE_NAME="$(read_bounded_name teammate_name)"
     EXTRA_JSON=$(jq -n --arg status "$TASK_STATUS" --arg teammate_name "$TEAMMATE_NAME" \
       '(if $status == "" then {} else {status: $status} end)
        + (if $teammate_name == "" then {} else {teammate_name: $teammate_name} end)')
@@ -165,6 +181,8 @@ case "$HOOK_EVENT_NAME" in
   # command output) to disk on every single tool call — a disk-exhaustion and
   # data-exfiltration surface, not just noise. The three fields below are bounded
   # identifiers/metrics by construction. Widen this only with a security review.
+  # The envelope agent_type (#94) does not widen this arm: it is a bounded name
+  # added to every record at envelope-build time, not a tool payload field.
   PostToolUse|PostToolUseFailure)
     # Claude Code v2.1.119+ includes duration_ms on PostToolUse and PostToolUseFailure.
     # Capture for /parliament-metrics latency panel. Falls back to omitting the field
@@ -210,6 +228,10 @@ esac
 # empty (older Claude Code, or a top-session hook for agent_id) so the
 # activity.jsonl schema stays clean. Same conditional-merge idiom as the
 # tool_use_id field above — no new control flow.
+# agent_type (#94) is additive in the same way: bounded in code by
+# read_bounded_name, omitted when empty. It is present inside a subagent, and
+# also in a main session started with --agent — there possibly WITHOUT
+# agent_id. schema_version stays 1 (additive field).
 # -c (compact) is REQUIRED: this is the statement that appends to activity.jsonl,
 # and jq pretty-prints by default. Without -c each record would span multiple
 # lines and break every line-tailing consumer (the fan-out detection loop,
@@ -221,10 +243,12 @@ jq -cn \
   --arg type "$EVENT_TYPE" \
   --arg effort_level "$HOOK_EFFORT_LEVEL" \
   --arg agent_id "$HOOK_AGENT_ID" \
+  --arg agent_type "$HOOK_AGENT_TYPE" \
   --argjson extra "$EXTRA_JSON" \
   '{"schema_version":1,"event":$event,"session":$session,"timestamp":$ts,"type":$type}
    + (if $effort_level == "" then {} else {effort_level: $effort_level} end)
    + (if $agent_id == "" then {} else {agent_id: $agent_id} end)
+   + (if $agent_type == "" then {} else {agent_type: $agent_type} end)
    + $extra' \
   >> "$LOG_FILE" 2>/dev/null || exit 0
 

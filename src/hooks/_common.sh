@@ -24,6 +24,8 @@ HOOK_TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 #     pin it on TaskCreated/TaskCompleted). For a teammate it is the agent ID,
 #     not its name@team address. Enables per-agent token/event attribution.
 #     Absent for top-session hooks.
+#   agent_type   — NOT read here: log_event.sh reads it (#94) with its bounded
+#     name reader, so the other hooks that source this file pay nothing.
 # Empty extractions are dropped at envelope-build time (// empty). Consumers
 # MUST tolerate both fields being absent.
 HOOK_EFFORT_LEVEL="$(printf '%s' "$HOOK_PAYLOAD" | jq -r '.effort.level // empty')"

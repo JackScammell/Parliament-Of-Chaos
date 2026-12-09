@@ -3,7 +3,7 @@ name: ui-ux-guru
 description: >-
   UI/UX design advisor. Reviews interfaces for brand compliance, accessibility
   and usability.
-model: inherit
+model: sonnet
 color: blue
 permissionMode: default
 memory: project

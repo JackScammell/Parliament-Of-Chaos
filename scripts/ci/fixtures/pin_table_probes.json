@@ -1,0 +1,44 @@
+{
+  "_comment": "Probe corpus for scripts/ci/conformance.py check 1 pin tables (#100). Replayed by check 8 against pin_table_errors(), the function check 1 runs, with the live agent names. Each case gives a MODEL_PINS-style map and a CHECKLIST_REVIEWERS-style list; expect lists substrings of the errors, in order.",
+  "cases": [
+    {
+      "case": "control: a valid pin and a valid checklist reviewer",
+      "model_pins": {"backend-goblin": "sonnet"},
+      "checklist": ["grumpy-budget-hawk"],
+      "expect": []
+    },
+    {
+      "case": "misspelt MODEL_PINS name",
+      "model_pins": {"backend-gobln": "sonnet"},
+      "checklist": [],
+      "expect": ["MODEL_PINS names 'backend-gobln', which is not an agent"]
+    },
+    {
+      "case": "misspelt CHECKLIST_REVIEWERS name",
+      "model_pins": {},
+      "checklist": ["grumpy-budget-hawke"],
+      "expect": ["CHECKLIST_REVIEWERS names 'grumpy-budget-hawke', which is not an agent"]
+    },
+    {
+      "case": "live-data builder pinned",
+      "model_pins": {"data-warlock": "sonnet", "migration-monk": "sonnet"},
+      "checklist": [],
+      "expect": [
+        "MODEL_PINS pins 'data-warlock', which must stay on 'inherit'",
+        "MODEL_PINS pins 'migration-monk', which must stay on 'inherit'"
+      ]
+    },
+    {
+      "case": "orchestrator pinned",
+      "model_pins": {"senior-council": "sonnet"},
+      "checklist": [],
+      "expect": ["MODEL_PINS pins 'senior-council', which must stay on 'inherit'"]
+    },
+    {
+      "case": "reviewer pinned",
+      "model_pins": {"grumpy-code-reviewer": "haiku"},
+      "checklist": [],
+      "expect": ["MODEL_PINS pins 'grumpy-code-reviewer', which must stay on 'inherit'"]
+    }
+  ]
+}

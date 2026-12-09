@@ -16,6 +16,11 @@
 #   new-mod          no mod manifest on the base             -> pass
 #   bad-base         base manifest is not valid JSON         -> FAIL
 #   pre-release      version 0.1.1-rc1 (not plain numbers)   -> FAIL
+#   no-entry         marketplace.json has no entry for m     -> FAIL
+#   bad-market       marketplace.json is not valid JSON      -> FAIL
+#   no-market        marketplace.json does not exist         -> FAIL
+#   dup-entry        marketplace.json lists m two times      -> FAIL
+#   no-version       the m entry has no version              -> FAIL
 # ============================================================================
 set -uo pipefail
 
@@ -96,6 +101,25 @@ expect bad-base 1 'cannot read .version from mods/m/.claude-plugin/plugin.json o
 # pre-release: a version that is not a plain dotted number fails.
 new_repo pre-release;  echo x >> mods/m/README.md; set_version 0.1.1-rc1; commit_head
 expect pre-release 1 'version is not a plain dotted number' base
+
+# Marketplace cases: no base ref, so each failure comes from the marketplace step.
+new_repo no-entry
+printf '{"plugins": [{"name": "chaos", "version": "9.9.9"}]}\n' > .claude-plugin/marketplace.json; commit_head
+expect no-entry 1 '::error::no marketplace.json entry for m'
+
+new_repo bad-market;   echo '{not json' > .claude-plugin/marketplace.json; commit_head
+expect bad-market 1 '::error::cannot read .claude-plugin/marketplace.json'
+
+new_repo no-market;    rm .claude-plugin/marketplace.json; commit_head
+expect no-market 1 '::error::cannot read .claude-plugin/marketplace.json'
+
+new_repo dup-entry
+printf '{"plugins": [{"name": "m", "version": "0.1.0"}, {"name": "m", "version": "0.1.0"}]}\n' > .claude-plugin/marketplace.json; commit_head
+expect dup-entry 1 '::error::more than one marketplace.json entry for m'
+
+new_repo no-version
+printf '{"plugins": [{"name": "chaos", "version": "9.9.9"}, {"name": "m", "source": "./mods/m"}]}\n' > .claude-plugin/marketplace.json; commit_head
+expect no-version 1 '::error::marketplace.json entry for m has no version'
 
 echo "mod_version_fixture: $CASES case(s), $FAILURES failure(s)"
 [ "$FAILURES" -eq 0 ]

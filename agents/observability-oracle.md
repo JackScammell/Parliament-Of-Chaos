@@ -3,7 +3,7 @@ name: observability-oracle
 description: >-
   Observability specialist. Designs logging standards, metrics collection,
   distributed tracing and alerting strategies.
-model: inherit
+model: sonnet
 color: magenta
 permissionMode: default
 memory: project
