@@ -106,7 +106,7 @@ env:
   #   2.1.326 — floor for this pin since #66: mod-check's strict smoke test reads the
   #             `plugin validate --json` agent list, which 2.1.326 is the first to give
   # The mod states the 2.1.290 floor as engines["claude-code"] in its plugin.json; keep the
-  # two the same. The mod was built and tested on 2.1.292.
+  # two the same. The mod was built on 2.1.292; the view button (#78) was tested on 2.1.340.
   CLAUDE_MOD_CLI_VERSION: '2.1.340'
 
 jobs:

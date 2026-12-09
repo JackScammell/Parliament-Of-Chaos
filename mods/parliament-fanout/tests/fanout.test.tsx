@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { AgentInfo, AgentSpawnInput, AgentStatus, On } from 'claude-code'
-import { VIEW_NEEDS_VERSION, predatesView, viewFailureMessage } from '../hooks/view'
+import { VIEW_NEEDS_VERSION, VIEW_SINCE, predatesView, viewFailureMessage } from '../hooks/view'
 
 const PANE = {
   plugin: 'parliament-fanout',
@@ -695,6 +695,11 @@ test('unit: the engine release decides the version note before the error wording
   expect(predatesView('3.0.0')).toBe(false)
   expect(predatesView(undefined)).toBeNull()
   expect(predatesView('nightly')).toBeNull()
+  // The check and the toast both come from one constant.
+  expect(VIEW_SINCE).toBe('2.1.300')
+  expect(VIEW_NEEDS_VERSION).toContain(`${VIEW_SINCE} or later`)
+  expect(predatesView('2.0.999')).toBe(true)
+  expect(predatesView('2.1.301')).toBe(false)
   // An old engine gets the upgrade note however it words the error.
   expect(viewFailureMessage(new Error('event missing: view'), '2.1.290')).toBe(VIEW_NEEDS_VERSION)
   // A new engine with a failure for another reason gets that reason.

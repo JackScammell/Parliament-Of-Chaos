@@ -3,8 +3,20 @@ import { printable } from './tally'
 // What a failed view press tells the person. Pure, so the tests can feed it
 // the errors each engine throws.
 
-/** What a press toasts when the engine has no `ui.view` (before Claude Code 2.1.300). */
-export const VIEW_NEEDS_VERSION = "Showing an agent's transcript needs Claude Code 2.1.300 or later."
+/** The first Claude Code release with `ui.view`. The check and the toast both read it. */
+export const VIEW_SINCE = '2.1.300'
+
+/** A release's major, minor and patch numbers; null when it is not spelled as one. */
+function releaseParts(release: string | undefined): [number, number, number] | null {
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(release ?? '')
+  if (parts === null) return null
+  return [Number(parts[1]), Number(parts[2]), Number(parts[3])]
+}
+
+const VIEW_SINCE_PARTS = releaseParts(VIEW_SINCE) as [number, number, number]
+
+/** What a press toasts when the engine has no `ui.view` (before VIEW_SINCE). */
+export const VIEW_NEEDS_VERSION = `Showing an agent's transcript needs Claude Code ${VIEW_SINCE} or later.`
 
 /** A thrown value's message, or the value as text. */
 function errorText(error: unknown): string {
@@ -24,17 +36,16 @@ export function isMissingView(error: unknown): boolean {
 
 /**
  * Whether an engine release (`2.1.290`, `2.1.290-dev`) comes before `ui.view`
- * (2.1.300); null when the release is unknown or not spelled as one.
+ * (VIEW_SINCE); null when the release is unknown or not spelled as one.
  */
 export function predatesView(base: string | undefined): boolean | null {
-  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(base ?? '')
+  const parts = releaseParts(base)
   if (parts === null) return null
-  const major = Number(parts[1])
-  const minor = Number(parts[2])
-  const patch = Number(parts[3])
-  if (major !== 2) return major < 2
-  if (minor !== 1) return minor < 1
-  return patch < 300
+  const [major, minor, patch] = parts
+  const [needMajor, needMinor, needPatch] = VIEW_SINCE_PARTS
+  if (major !== needMajor) return major < needMajor
+  if (minor !== needMinor) return minor < needMinor
+  return patch < needPatch
 }
 
 /**

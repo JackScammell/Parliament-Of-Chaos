@@ -113,7 +113,8 @@ Claude Code cannot show a workflow agent's transcript there. If Claude Code refu
 the tasks list no longer shows the agent), a toast gives its reason. The button needs Claude Code
 2.1.300 or later. On an older version a press shows a toast that says so, and nothing else
 changes. The mod reads the Claude Code version to decide this. It reads the error text only when
-the version does not settle it. If the press fails for another reason, the toast gives that
+the version does not settle it: on 2.1.300 or later, or when the version is unknown or cannot be
+read. If the press fails for another reason, the toast gives that
 reason and does not ask for an upgrade.
 
 A new agent appears, and a finished one updates, a moment after the event rather than at once:
