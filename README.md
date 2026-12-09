@@ -215,13 +215,18 @@ All 66 commands are declared in [`commands/manifest.yaml`](commands/manifest.yam
 | senior-council | Coordinates all agents, runs iterative review cycles until approval |
 | deliberation-conductor | **NEW**: Orchestrates structured debates with parallel execution and convergence detection |
 
-### Planning Agents (3)
+### Planning Agents (2)
 
 | Agent | Role |
 |-------|------|
 | project-oracle | Conducts project scoping via Q&A, creates project outline and roadmap |
 | scope-weaver | Breaks roadmap items into detailed specs and actionable tasks |
-| task-executor | Handles task tracking, safety checks, and documentation (utility for senior-council) |
+
+### Utility Agents (1)
+
+| Agent | Role |
+|-------|------|
+| task-executor | Handles task tracking, safety checks, and documentation for senior-council |
 
 ### Specialist Agents (16)
 
