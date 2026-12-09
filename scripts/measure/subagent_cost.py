@@ -22,8 +22,9 @@ It keeps only runs whose meta `agentType` starts with --agent-prefix (default
     whole cache write after a gap as a read at the read price. In reality the content
     added after the gap is still written, so the real saving is smaller and the real
     cost higher. A cross-run gap is measured from the latest request of any earlier
-    run of the same type; a run that starts while such a run is active (an overlap,
-    normal in a fan-out) already shares the 5-minute cache, so it is not counted;
+    run of the same type. A run is not counted when such a request comes less than
+    5 minutes before its start: an overlapping run (normal in a fan-out) or a
+    back-to-back run already shares the 5-minute cache;
   - peak context per run (p50 and p95);
   - the count of error tool results, and of those that read as a permission denial.
 

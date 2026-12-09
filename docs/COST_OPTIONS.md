@@ -45,6 +45,8 @@ or paths. It does not read `cost-rates.json`.
 | `CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES=1` (environment variable, 2.1.323) | Not in the local records. | Guidance for users |
 | `permissions.denyInsteadOfPrompting` (setting, 2.1.319) | No token change. 0 permission denials in 1,661 reviewer runs. | Guidance for users |
 
+Every figure in this table comes from the single-machine sample described above.
+
 ### `omitClaudeMd` — rejected
 
 - **What it does:** the subagent runs without the user, project and local CLAUDE.md files.
@@ -70,8 +72,12 @@ or paths. It does not read `cost-rates.json`.
   further 18.2% of all cache writes.
 - **Both figures are best-case bounds.** The script counts the whole cache write after a gap as a
   read at 0.1×. In reality, the content added after the gap is still written. So the real saving
-  is smaller, and the real cost is higher. Runs that overlap another run of the same reviewer, as
-  in a fan-out, are excluded: they already share the 5-minute cache.
+  is smaller, and the real cost is higher. A run is excluded when an earlier run of the same
+  reviewer made a request less than 5 minutes before it started. This covers overlapping runs, as
+  in a fan-out, and back-to-back runs: they already share the 5-minute cache.
+- **Pairing rule:** the cross-run figures use the pairing rule from commit 23e0773 (latest
+  earlier request of the same reviewer). The first version of the script paired runs by start
+  order and found 706 pairs. Use the script at 23e0773 or later to compare figures.
 - **Result:** with resume reuse only, the 1-hour cache costs at least 15.5% more. With the
   cross-run bound too, it costs at best 5.0% less. The bias favours the option, so the real
   figures are worse for it. The extra cost on every write is larger than the gain, unless runs

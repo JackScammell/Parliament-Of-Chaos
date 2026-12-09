@@ -41,6 +41,8 @@ CASES=0
 
 pass() { CASES=$((CASES + 1)); echo "ok   $1"; }
 fail() { CASES=$((CASES + 1)); FAILURES=$((FAILURES + 1)); echo "FAIL $1: $2"; }
+SKIPS=0
+skip() { SKIPS=$((SKIPS + 1)); echo "skip $1: $2"; }
 
 # figures
 if python3 -I "$TOOL" --root "$ROOT" --json >"$WORK/out.json" 2>"$WORK/err"; then
@@ -140,7 +142,9 @@ PY
 if run_bounded "$WORK/overlap" "$WORK/ov.json"; then
   pairs="$(json_get "$WORK/ov.json" cache_ttl.cross_run_pairs)"
   share="$(json_get "$WORK/ov.json" cache_ttl.cross_run_rewrite_share)"
-  if [ "$pairs" = "1" ] && [ "$share" = "0.2" ]; then pass overlap
+  # Compare the share as a number, not as text: 0.2 may print as 0.2000 or 2e-01.
+  if [ "$pairs" = "1" ] && python3 -I -c 'import sys; sys.exit(abs(float(sys.argv[1]) - 0.2) > 1e-9)' "$share" 2>/dev/null
+  then pass overlap
   else fail overlap "cross_run_pairs=$pairs share=$share (want 1 and 0.2)"; fi
 else
   fail overlap "script failed"
@@ -160,7 +164,7 @@ if command -v mkfifo >/dev/null 2>&1; then
     fail non-regular "script failed or blocked"
   fi
 else
-  fail non-regular "mkfifo not found"
+  skip non-regular "mkfifo not found, so the FIFO case cannot run"
 fi
 
 # text
@@ -188,5 +192,5 @@ if [ "$rc" -ne 2 ]; then fail no-root "exit $rc (want 2)"
 elif grep -q "$MARKER" "$WORK/noroot.err"; then fail no-root "the error message holds the path"
 else pass no-root; fi
 
-echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed"
+echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
 [ "$FAILURES" -eq 0 ]
