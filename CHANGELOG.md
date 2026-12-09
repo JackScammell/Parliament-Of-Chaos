@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the tests cannot pass in the copy, the command stops and does not fall back to your own files.
   The command links installed dependency folders (`node_modules`, `.venv`, `venv`, `vendor`) into
   the copy, and can install the dependencies in the copy if you agree. It removes a half-built copy
-  by itself, and refuses to delete a folder that it did not make.
+  by itself, and refuses to delete a folder that it did not make. It does not link a virtual
+  environment with an editable install, and a canary check stops the run if the tests load your
+  project from your working folder instead of the copy.
 
 ## [1.29.0] - 2026-12-02
 

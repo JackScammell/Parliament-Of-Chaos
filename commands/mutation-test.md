@@ -79,6 +79,13 @@ Run every git command below from the repository root (`top=$(git rev-parse --sho
    # Link installed dependency folders that git ignores, so that the tests can run in the copy.
    for d in node_modules .venv venv vendor; do
      if [ -d "$top/$d" ] && git -C "$top" check-ignore -q "$d"; then
+       # An editable install in a virtual environment imports your project from $top, not from the copy.
+       if [ "$d" != node_modules ] && [ "$d" != vendor ] &&
+          grep -lsqF "$top" "$top/$d"/lib/python*/site-packages/*.pth \
+            "$top/$d"/lib/python*/site-packages/__editable__* \
+            "$top/$d"/Lib/site-packages/*.pth "$top/$d"/Lib/site-packages/__editable__*; then
+         echo "not linked: $d (editable install of your working folder)"; continue
+       fi
        ln -s "$top/$d" "$tmp/wt/$d"; echo "linked: $d"
      fi
    done
@@ -86,16 +93,24 @@ Run every git command below from the repository root (`top=$(git rev-parse --sho
    - Each shell call starts fresh. Note the literal values of `$top` and `$tmp`, and use them in every later step.
    - Copy all new files, not only the target files. New test files and new helper files must be in the copy, or the score is wrong.
    - The dependency folders are links to the folders in your working folder, not copies. The command does not mutate them. A test run that writes into them (for example a cache) changes them in your working folder too. Name each linked folder in the report.
+   - The script does not link a virtual environment that has an editable install of your project (for example the `uv sync` default, or `pip install -e .`). That install loads your project from your working folder, so the tests would not see the mutations. The baseline run then fails in the copy, and step 4 offers the install route.
    - If the script fails, it removes the copy itself. Stop, and show the error. Never continue in your working folder.
 
 4. **Baseline run**
    - Run the test suite once in `$tmp/wt`, with no mutations.
    - If the tests do not pass there, a likely cause is a file that git ignores and that step 3 did not link, for example build output or a dependency folder with a different name.
      1. Show the failure. Ask the user if the command can install the dependencies in the copy.
-     2. If the user agrees, remove each link from step 3 in `$tmp/wt`. Then run the project's install command for its lock file in `$tmp/wt`, for example `npm ci`, `pnpm install --frozen-lockfile`, `uv sync` or `poetry install`.
+     2. If the user agrees, remove each link from step 3 with `rm -- "$tmp/wt/<folder>"`. Do not use `-r`, and do not add a `/` at the end: `rm -rf "$tmp/wt/node_modules/"` follows the link and deletes your real folder. Then run the project's install command for its lock file in `$tmp/wt`, for example `npm ci`, `pnpm install --frozen-lockfile`, `uv sync` or `poetry install`.
      3. Run the baseline once more. If the tests still fail, or the user does not agree, remove the copy (step 7) and stop.
-   - When the command stops, say: "The tests fail in the temporary copy. A likely cause is files that git ignores, for example installed packages or a virtual environment."
    - Do not fall back to your working folder.
+
+   **Canary check.** A passing baseline does not prove that the tests run the code in the copy. An editable install or a workspace link (for example in `node_modules`) can load your project from your working folder. Then every mutant survives, with no warning. Before step 5, do this check once for each target file:
+     1. Save the file as step 6 says. Then add one line at the top of `$tmp/wt/$f` that fails as soon as the file loads, for example `raise RuntimeError("mutation-test canary")` in Python or `throw new Error("mutation-test canary");` in JavaScript.
+     2. Run the tests for that file in `$tmp/wt`. Put the file back from the saved copy.
+     3. If the tests fail, the copy runs its own code. Continue.
+     4. If the tests still pass, find where the tests load the file from, for example `python -c "import pkg; print(pkg.__file__)"` or `node -p "require.resolve('pkg')"`.
+        - If the path is in your working folder, stop. Say: "The tests in the temporary copy load your project from your working folder, so the mutation score would be wrong." Then offer the install route from the list above.
+        - If no test loads the file, do not mutate it. Name it in the report as "not loaded by any test".
 
 5. **Generate Mutations**
    - Negate conditionals (`if (x > 0)` → `if (x <= 0)`)
@@ -116,6 +131,7 @@ Run every git command below from the repository root (`top=$(git rev-parse --sho
 7. **Remove the copy and check your working folder**
    ```bash
    #!/usr/bin/env bash
+   # Use the literal values. mktemp makes paths with no quote characters.
    top='<literal $top from step 3>'
    tmp='<literal $tmp from step 3>'
    # Refuse to delete anything that is not a folder that step 3 made.
@@ -167,6 +183,7 @@ Tests miss critical auth and payment edge cases. Run `/generate-tests auth.ts pa
 - Never runs `git checkout`, `git restore`, `git stash` or `git reset` in your working folder.
 - If a run stops part way, the temporary copy can remain. Remove it with `git worktree remove --force <path>`, with the path that the report names. Then run `git worktree prune`.
 - The command links `node_modules`, `.venv`, `venv` and `vendor` from your working folder when git ignores them. If the tests need other ignored files, the baseline run in the copy can fail. The command then asks to install the dependencies in the copy, or stops. It does not fall back to your working folder.
+- Limit: a linked dependency folder can load your project from your working folder, not from the copy. Examples are an editable Python install and a JavaScript workspace link. Step 3 does not link a virtual environment with an editable install. The canary check in step 4 catches the other cases, and stops before the mutations.
 - Slow by nature (one test run per mutation) — use `--limit` and `--changed` for practical runtimes
 - A mutation score below 70% suggests significant test quality gaps
 - Pairs with `/generate-tests` to fix surviving mutants
