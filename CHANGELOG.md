@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and your new files. It puts each file back from a saved original, never with `git checkout`,
   `git restore`, `git stash` or `git reset`. It checks that your working folder did not change. If
   the tests cannot pass in the copy, the command stops and does not fall back to your own files.
+  The command links installed dependency folders (`node_modules`, `.venv`, `venv`, `vendor`) into
+  the copy, and can install the dependencies in the copy if you agree. It removes a half-built copy
+  by itself, and refuses to delete a folder that it did not make.
 
 ## [1.29.0] - 2026-12-02
 

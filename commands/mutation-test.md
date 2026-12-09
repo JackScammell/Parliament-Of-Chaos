@@ -31,7 +31,7 @@ Evaluate whether your tests actually catch bugs. Introduces small, systematic mu
 
 ## Process
 
-The command makes every mutation in a temporary copy of the project. It never changes your working folder.
+The command makes every mutation in a temporary copy of the project. It never edits the files in your working folder. It does add a temporary worktree record in your `.git` folder, and removes it in step 7. If a run is interrupted, the copy and that record can remain (see Notes).
 
 **Rule:** never run `git checkout`, `git restore`, `git stash` or `git reset` in your working folder. These commands can delete edits that you have not committed.
 
@@ -48,30 +48,53 @@ Run every git command below from the repository root (`top=$(git rev-parse --sho
    - Record the "before" snapshot of your working folder:
      - `git status --porcelain=v1 -z --untracked-files=all`
      - `git hash-object <file>` for each target file
+   - The snapshot covers tracked files and the new files that git does not ignore. It does not cover files that git ignores, for example caches and build output.
 
 3. **Make the temporary copy**
    ```bash
-   set -e
+   #!/usr/bin/env bash
+   set -euo pipefail
    top=$(git rev-parse --show-toplevel)
    tmp=$(mktemp -d "${TMPDIR:-/tmp}/mutation-test.XXXXXX")
    echo "copy: $tmp/wt"
+   # If any later line fails, remove the half-built copy before the shell exits.
+   trap 'rc=$?; if [ "$rc" -ne 0 ]; then
+           echo "Could not make the copy. Removing $tmp." >&2
+           git -C "$top" worktree remove --force "$tmp/wt" 2>/dev/null || true
+           rm -rf -- "$tmp"; git -C "$top" worktree prune
+         fi' EXIT
    git -C "$top" worktree add --detach "$tmp/wt" HEAD
    # Bring your uncommitted edits to tracked files (staged and unstaged). Skip when the diff is empty.
-   git -C "$top" diff --binary HEAD > "$tmp/edits.patch"
-   if [ -s "$tmp/edits.patch" ]; then git -C "$tmp/wt" apply --binary "$tmp/edits.patch"; fi
+   # Submodule changes are not brought: the copy does not check out submodules.
+   git -C "$top" diff --binary --ignore-submodules=all HEAD > "$tmp/edits.patch"
+   if [ -s "$tmp/edits.patch" ] && ! git -C "$tmp/wt" apply --binary "$tmp/edits.patch"; then
+     echo "Could not apply your uncommitted edits to the copy." >&2; exit 1
+   fi
    # Copy every new file that git does not ignore, at the same relative path.
+   # -P keeps a symbolic link as a link. It does not copy the file that the link points to.
    git -C "$top" ls-files --others --exclude-standard -z |
      while IFS= read -r -d '' f; do
-       mkdir -p "$tmp/wt/$(dirname "$f")" && cp -p "$top/$f" "$tmp/wt/$f" || exit 1
+       mkdir -p "$tmp/wt/$(dirname "$f")" && cp -pP "$top/$f" "$tmp/wt/$f" || exit 1
      done
+   # Link installed dependency folders that git ignores, so that the tests can run in the copy.
+   for d in node_modules .venv venv vendor; do
+     if [ -d "$top/$d" ] && git -C "$top" check-ignore -q "$d"; then
+       ln -s "$top/$d" "$tmp/wt/$d"; echo "linked: $d"
+     fi
+   done
    ```
    - Each shell call starts fresh. Note the literal values of `$top` and `$tmp`, and use them in every later step.
    - Copy all new files, not only the target files. New test files and new helper files must be in the copy, or the score is wrong.
-   - If any step fails, remove the copy (step 7) and stop. Never continue in your working folder.
+   - The dependency folders are links to the folders in your working folder, not copies. The command does not mutate them. A test run that writes into them (for example a cache) changes them in your working folder too. Name each linked folder in the report.
+   - If the script fails, it removes the copy itself. Stop, and show the error. Never continue in your working folder.
 
 4. **Baseline run**
    - Run the test suite once in `$tmp/wt`, with no mutations.
-   - If the tests do not pass there, remove the copy (step 7) and stop. Say: "The tests fail in the temporary copy. A likely cause is files that git ignores, for example installed packages or a virtual environment."
+   - If the tests do not pass there, a likely cause is a file that git ignores and that step 3 did not link, for example build output or a dependency folder with a different name.
+     1. Show the failure. Ask the user if the command can install the dependencies in the copy.
+     2. If the user agrees, remove each link from step 3 in `$tmp/wt`. Then run the project's install command for its lock file in `$tmp/wt`, for example `npm ci`, `pnpm install --frozen-lockfile`, `uv sync` or `poetry install`.
+     3. Run the baseline once more. If the tests still fail, or the user does not agree, remove the copy (step 7) and stop.
+   - When the command stops, say: "The tests fail in the temporary copy. A likely cause is files that git ignores, for example installed packages or a virtual environment."
    - Do not fall back to your working folder.
 
 5. **Generate Mutations**
@@ -92,10 +115,17 @@ Run every git command below from the repository root (`top=$(git rev-parse --sho
 
 7. **Remove the copy and check your working folder**
    ```bash
-   git -C "$top" worktree remove --force "$tmp/wt"
-   rm -rf "$tmp"
+   #!/usr/bin/env bash
+   top='<literal $top from step 3>'
+   tmp='<literal $tmp from step 3>'
+   # Refuse to delete anything that is not a folder that step 3 made.
+   case "$tmp" in /*) ;; *) echo "Refusing to remove '$tmp': not an absolute path." >&2; exit 1 ;; esac
+   case "${tmp##*/}" in mutation-test.??????) ;; *) echo "Refusing to remove '$tmp': not a mutation-test folder." >&2; exit 1 ;; esac
+   if [ -d "$tmp/wt" ]; then git -C "$top" worktree remove --force "$tmp/wt"; fi
+   rm -rf -- "$tmp"
    git -C "$top" worktree prune
    ```
+   - If the check refuses the path, do not remove anything. Tell the user the path, and stop.
    - Record the "after" snapshot with the same two parts as step 2: `git status --porcelain=v1 -z --untracked-files=all` and `git hash-object` of each target file.
    - Compare each part with the "before" snapshot. If a part differs, name the files in the report. Say that the command did not mean to change them.
 
@@ -103,14 +133,15 @@ Run every git command below from the repository root (`top=$(git rev-parse --sho
    - Mutation score: killed / total mutations
    - List surviving mutants with location and type
    - Prioritise by risk: mutations in auth/payment/data code ranked higher
-   - Add one line: "Ran in a temporary copy at `<path>` (now removed); your working folder was not changed." If step 7 found a difference, replace this line with the list of changed files.
+   - Add one line: "Ran in a temporary copy at `<path>` (now removed). Tracked files and new files that git does not ignore did not change in your working folder." If step 7 found a difference, replace this line with the list of changed files.
+   - If step 3 linked dependency folders, add one line that names them: "Linked from your working folder: `<folders>`. The test runs could write to these."
 
 ## Output
 
 ```markdown
 # Mutation Test Report
 
-Ran in a temporary copy at `/tmp/mutation-test.Ab12Cd/wt` (now removed); your working folder was not changed.
+Ran in a temporary copy at `/tmp/mutation-test.Ab12Cd/wt` (now removed). Tracked files and new files that git does not ignore did not change in your working folder.
 
 **Files tested**: 3
 **Mutations generated**: 45
@@ -130,10 +161,12 @@ Tests miss critical auth and payment edge cases. Run `/generate-tests auth.ts pa
 
 ## Notes
 
-- Makes every mutation in a temporary git worktree under your temp folder. The command makes the copy from your current commit, plus your uncommitted edits and the new files that git does not ignore. Your working folder is never changed.
+- Makes every mutation in a temporary git worktree under your temp folder. The command makes the copy from your current commit, plus your uncommitted edits and the new files that git does not ignore. It does not edit the files in your working folder. The worktree adds a record in your `.git` folder until step 7 removes it.
+- The before and after check covers tracked files and new files that git does not ignore. It cannot see changes to files that git ignores, for example a cache in a linked dependency folder.
+- Submodules are not copied. Uncommitted changes inside a submodule are not in the copy.
 - Never runs `git checkout`, `git restore`, `git stash` or `git reset` in your working folder.
 - If a run stops part way, the temporary copy can remain. Remove it with `git worktree remove --force <path>`, with the path that the report names. Then run `git worktree prune`.
-- If the tests need files that git ignores (for example installed packages), the baseline run in the copy can fail. The command then stops and tells you. It does not fall back to your working folder.
+- The command links `node_modules`, `.venv`, `venv` and `vendor` from your working folder when git ignores them. If the tests need other ignored files, the baseline run in the copy can fail. The command then asks to install the dependencies in the copy, or stops. It does not fall back to your working folder.
 - Slow by nature (one test run per mutation) — use `--limit` and `--changed` for practical runtimes
 - A mutation score below 70% suggests significant test quality gaps
 - Pairs with `/generate-tests` to fix surviving mutants
