@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never write, and it read log paths that the hook does not write.
   The report no longer lists turn counts, durations, token cost or approval rates. The
   activity log does not record these, so the report could only show empty or invented values.
+  `/parliament-metrics`, `/cost-report estimate` and the README no longer say that the report
+  gives approval rates or token cost.
 
 ## [1.29.0] - 2026-12-02
 

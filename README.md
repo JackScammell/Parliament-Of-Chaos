@@ -172,7 +172,7 @@ All 66 commands are declared in [`commands/manifest.yaml`](commands/manifest.yam
 | `/incident` | Structured incident triage, hotfix coordination, postmortems |
 | `/infra-review` | Dockerfile, Kubernetes, docker-compose, and CI/CD config audit |
 | `/retro` | Structured retrospective from git history — hotspots, churn, revert patterns |
-| `/agent-usage-stats` | Per-agent frequency, duration, token cost, and approval-rate stats |
+| `/agent-usage-stats` | Per-agent invocation counts, grouped by agent name |
 
 ### Hygiene
 
