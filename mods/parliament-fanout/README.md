@@ -103,13 +103,16 @@ dispatch` when a member was dispatched again although no re-dispatch was owed (i
 live, had already given a verdict, or had already had its re-dispatch), and the agent's description.
 Runs before the current one are listed below, one line each.
 
-**The view button.** Each row has a **view** button after the verdict or status. A press puts
-that agent's transcript in the main view, as a choice from the tasks list does. After a
-re-dispatch, it shows the newest dispatch. Rows in a workflow's run have no button: Claude Code
-cannot show a workflow agent's transcript there. If Claude Code refuses (for example, the tasks
-list no longer shows the agent), a toast gives its reason. The button needs Claude Code 2.1.300
-or later. On an older version a press shows a toast that says so, and nothing else changes. If
-the press fails for another reason, the toast gives that reason and does not ask for an upgrade.
+**The view button.** Each row has a view button after the verdict or status. Its label names
+the agent (for example, **view grumpy-security-nag**), so a screen reader can tell the buttons
+apart. A press puts that agent's transcript in the main view, as a choice from the tasks list
+does. After a re-dispatch, it shows the newest dispatch. Rows in a workflow's run have no button:
+Claude Code cannot show a workflow agent's transcript there. If Claude Code refuses (for example,
+the tasks list no longer shows the agent), a toast gives its reason. The button needs Claude Code
+2.1.300 or later. On an older version a press shows a toast that says so, and nothing else
+changes. The mod reads the Claude Code version to decide this. It reads the error text only when
+the version does not settle it. If the press fails for another reason, the toast gives that
+reason and does not ask for an upgrade.
 
 A new agent appears, and a finished one updates, a moment after the event rather than at once:
 the spawn and completion hooks hand their bookkeeping to a detached queue and return straight

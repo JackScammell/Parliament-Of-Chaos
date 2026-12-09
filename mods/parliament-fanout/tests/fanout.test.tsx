@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { AgentInfo, AgentSpawnInput, AgentStatus, On } from 'claude-code'
-import { VIEW_NEEDS_VERSION, viewFailureMessage } from '../hooks/view'
+import { VIEW_NEEDS_VERSION, predatesView, viewFailureMessage } from '../hooks/view'
 
 const PANE = {
   plugin: 'parliament-fanout',
@@ -672,7 +672,7 @@ test("a row's view button shows that agent's transcript", async ($, on) => {
   await ui.unmount()
 })
 
-test('a view call that throws for another reason toasts that reason, not a version', () => {
+test('unit: viewFailureMessage names the version only for a missing ui.view', () => {
   // What each engine throws when it has no `ui.view`: 2.1.290's call on a missing noun,
   // and the test engine's answer when nothing beneath the plugin answers.
   expect(viewFailureMessage(new TypeError('$.ui.view is not a function'))).toBe(VIEW_NEEDS_VERSION)
@@ -683,6 +683,36 @@ test('a view call that throws for another reason toasts that reason, not a versi
   expect(other).not.toContain('2.1.300')
   expect(viewFailureMessage(new TypeError('cannot read the agent list'))).not.toContain('2.1.300')
   expect(viewFailureMessage('timed out')).toContain('timed out')
+})
+
+test('unit: the engine release decides the version note before the error wording does', () => {
+  expect(predatesView('2.1.290')).toBe(true)
+  expect(predatesView('2.1.299-dev')).toBe(true)
+  expect(predatesView('2.1.300')).toBe(false)
+  expect(predatesView('2.1.340-dev')).toBe(false)
+  expect(predatesView('2.2.0')).toBe(false)
+  expect(predatesView('1.9.999')).toBe(true)
+  expect(predatesView('3.0.0')).toBe(false)
+  expect(predatesView(undefined)).toBeNull()
+  expect(predatesView('nightly')).toBeNull()
+  // An old engine gets the upgrade note however it words the error.
+  expect(viewFailureMessage(new Error('event missing: view'), '2.1.290')).toBe(VIEW_NEEDS_VERSION)
+  // A new engine with a failure for another reason gets that reason.
+  expect(viewFailureMessage(new Error('event missing: view'), '2.1.300')).toContain('event missing: view')
+})
+
+test('each view button names its agent, so screen readers tell the buttons apart', async ($, on) => {
+  // No `ui.view` stub: the label is drawn on every engine, the 2.1.290 floor too.
+  const { clock } = world(on)
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await $.agent.spawn(spawnOf('chaos:grumpy-perf-hawk'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const nag = await ui.find({ type: 'Button', key: 'view-grumpy-security-nag' })
+  const hawk = await ui.find({ type: 'Button', key: 'view-grumpy-perf-hawk' })
+  expect(nag?.props.label).toBe('view grumpy-security-nag')
+  expect(hawk?.props.label).toBe('view grumpy-perf-hawk')
+  await ui.unmount()
 })
 
 test('after a re-dispatch, the view button shows the new dispatch', async ($, on) => {

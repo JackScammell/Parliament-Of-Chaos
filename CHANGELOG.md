@@ -45,7 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`parliament-fanout` 0.2.0: a view button on each row of the fan-out pane (#78).** A press
+- **`parliament-fanout` 0.2.0: a view button on each row of the fan-out pane (#78).** Each
+  button's label names its agent, so a screen reader can tell the buttons apart. A press
   shows that agent's transcript in the main view, as the tasks list does. Rows from a workflow
   run have no button. It needs Claude Code 2.1.300 or later; on an older version a press shows
   a toast and the mod works as before. A press that fails for another reason shows that reason.

@@ -117,11 +117,21 @@ async function clearRuns($: EngineInterface): Promise<void> {
   $.ui.status(undefined)
 }
 
+/** The engine's release (`2.1.300`), or undefined where the engine cannot say. */
+async function engineRelease($: EngineInterface): Promise<string | undefined> {
+  try {
+    return (await $.session.version()).base
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Puts one agent's transcript in the main view (a row's view button), as the
- * tasks list does. A refusal toasts its reason; a call that throws because
- * there is no `$.ui.view` (before Claude Code 2.1.300) toasts the version it
- * needs, and any other throw toasts its own message.
+ * tasks list does. A refusal toasts its reason; a call that throws on an
+ * engine older than Claude Code 2.1.300 (no `$.ui.view`) toasts the version it
+ * needs, and any other throw toasts its own message. The engine's release
+ * decides first; the error's wording is only the fallback.
  * Display only: nothing here changes a run, a member or a verdict.
  */
 async function viewAgent($: EngineInterface, agentId: string): Promise<void> {
@@ -130,7 +140,7 @@ async function viewAgent($: EngineInterface, agentId: string): Promise<void> {
     const shown = await $.ui.view({ agentId })
     if (shown.deny !== undefined) message = `Cannot show that agent's transcript: ${printable(shown.deny)}`
   } catch (error) {
-    message = viewFailureMessage(error)
+    message = viewFailureMessage(error, await engineRelease($))
   }
   if (message === undefined) return
   try {
@@ -673,7 +683,7 @@ export const register: Register = on => {
                 <Text color={statusColor}>{last.status.padEnd(19)}</Text>
               )}
               {canView && (
-                <Button key={`view-${key}`} label="view" plain onPress={() => void viewAgent($, last.agentId).catch(() => {})} />
+                <Button key={`view-${key}`} label={`view ${member.type}`} plain onPress={() => void viewAgent($, last.agentId).catch(() => {})} />
               )}
               <Text wrap="truncate">
                 {seconds(last.durationMs)}
