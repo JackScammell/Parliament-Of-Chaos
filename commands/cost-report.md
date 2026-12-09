@@ -92,7 +92,7 @@ the defaults above when present.
 Dry-run a command without executing it. Walks the command's `Process` block to estimate:
 - Which agents would be invoked
 - Expected round count (for debates)
-- Per-agent average token cost from `/agent-usage-stats --json`
+- Per-agent invocation counts from `/agent-usage-stats --json` (it has no per-agent token cost)
 - Upper and lower bounds based on historical variance
 - The effort baseline used (see *Effort awareness* above)
 
