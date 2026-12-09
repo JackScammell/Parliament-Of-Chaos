@@ -1,12 +1,12 @@
 ---
-description: Show frequency and effectiveness per agent — input to retirement and optimisation decisions
+description: Show how often each agent runs — input to retirement and optimisation decisions
 effort: medium
 argument-hint: "[--since <duration>] [--agent <name>] [--json] [--underused]"
 ---
 
 # Agent Usage Stats
 
-Aggregate the activity log to produce per-agent usage and effectiveness statistics. Answers the question: *which agents are earning their seat at the table, and which should be retired?*
+Aggregate the activity log to count how often each agent runs. The report shows invocation counts only, not quality signals. It answers the question: *which agents are used, and which are candidates for retirement?*
 
 Reads `activity.jsonl` (plus the rotated `activity.jsonl.<epoch>.old` backups) from the plugin data directory and emits a ranked report.
 
@@ -81,8 +81,8 @@ Reads `activity.jsonl` (plus the rotated `activity.jsonl.<epoch>.old` backups) f
 - chaos:migration-monk — 0 invocations (last used 2026-02-12)
 
 ## Recommendations
-- Keep grumpy-i18n-nitpicker on probation — new /i18n-audit driver shipped 2026-04-17; re-evaluate next window.
-- Consider /decision-review adr:0005 (migration-monk scope) — agent dormant 60+ days.
+- Keep chaos:grumpy-i18n-nitpicker on probation — new /i18n-audit driver shipped 2026-04-17; re-evaluate next window.
+- Consider /decision-review adr:0005 (chaos:migration-monk scope) — agent dormant 60+ days.
 ```
 
 ## Notes

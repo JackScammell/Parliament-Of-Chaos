@@ -443,6 +443,13 @@ at_case "exact-64" \
 at_case "main-session" \
   "$(jq -n --argjson b "$at_base" '$b + {agent_type: "chaos:fixture-agent"}')" \
   '.agent_type == "chaos:fixture-agent" and (has("agent_id") | not)'
+# A payload that spells the key with \u escapes ("agent_typ\u0065") does not
+# match the hook's plain-text check, so the hook skips the read. It must still
+# write the record, with no agent_type, and print nothing. Built with printf,
+# not jq, because jq would write the key back as plain text.
+at_case "escaped-key" \
+  "$(printf '{"hook_event_name":"SubagentStart","session_id":"fixture-session","cwd":%s,"agent_id":"afixture0agent1","agent_typ\\u0065":"chaos:fixture-agent"}' "$(jq -n --arg c "$REPO_ROOT" '$c')")" \
+  '(has("agent_type") | not) and .agent_id == "afixture0agent1"'
 
 # --- Allowlist rejection: unknown event writes nothing, exits 0 -------------
 reject_dir="$BASE_TMP/RejectUnknown"
