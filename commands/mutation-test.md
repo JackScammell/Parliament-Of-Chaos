@@ -58,10 +58,16 @@ Run every git command below from the repository root (`top=$(git rev-parse --sho
    tmp=$(mktemp -d "${TMPDIR:-/tmp}/mutation-test.XXXXXX")
    echo "copy: $tmp/wt"
    # If any later line fails, remove the half-built copy before the shell exits.
+   # The trap uses the same path check as step 7, so it never removes an unexpected path.
    trap 'rc=$?; if [ "$rc" -ne 0 ]; then
-           echo "Could not make the copy. Removing $tmp." >&2
-           git -C "$top" worktree remove --force "$tmp/wt" 2>/dev/null || true
-           rm -rf -- "$tmp"; git -C "$top" worktree prune
+           case "${tmp:-}" in
+             /*/mutation-test.??????)
+               echo "Could not make the copy. Removing $tmp." >&2
+               git -C "$top" worktree remove --force "$tmp/wt" 2>/dev/null || true
+               rm -rf -- "$tmp" ;;
+             *) echo "Could not make the copy. Did not remove the unexpected path: ${tmp:-<unset>}" >&2 ;;
+           esac
+           git -C "$top" worktree prune
          fi' EXIT
    git -C "$top" worktree add --detach "$tmp/wt" HEAD
    # Bring your uncommitted edits to tracked files (staged and unstaged). Skip when the diff is empty.
@@ -94,6 +100,7 @@ Run every git command below from the repository root (`top=$(git rev-parse --sho
    - Copy all new files, not only the target files. New test files and new helper files must be in the copy, or the score is wrong.
    - The dependency folders are links to the folders in your working folder, not copies. The command does not mutate them. A test run that writes into them (for example a cache) changes them in your working folder too. Name each linked folder in the report.
    - The script does not link a virtual environment that has an editable install of your project (for example the `uv sync` default, or `pip install -e .`). That install loads your project from your working folder, so the tests would not see the mutations. The baseline run then fails in the copy, and step 4 offers the install route.
+   - The editable-install check is best effort. It finds only an install that records the literal `$top` path. It misses a symbolic-link path, a relative path or a `lib64` layout. Thus the canary check in step 4 is not optional.
    - If the script fails, it removes the copy itself. Stop, and show the error. Never continue in your working folder.
 
 4. **Baseline run**
@@ -105,7 +112,7 @@ Run every git command below from the repository root (`top=$(git rev-parse --sho
    - Do not fall back to your working folder.
 
    **Canary check.** A passing baseline does not prove that the tests run the code in the copy. An editable install or a workspace link (for example in `node_modules`) can load your project from your working folder. Then every mutant survives, with no warning. Before step 5, do this check once for each target file:
-     1. Save the file as step 6 says. Then add one line at the top of `$tmp/wt/$f` that fails as soon as the file loads, for example `raise RuntimeError("mutation-test canary")` in Python or `throw new Error("mutation-test canary");` in JavaScript.
+     1. Save the original file outside the copy: `mkdir -p "$tmp/orig/$(dirname "$f")" && cp -p "$tmp/wt/$f" "$tmp/orig/$f"`. Step 6 uses the same saved copy. Then add one line at the top of `$tmp/wt/$f` that fails as soon as the file loads, for example `raise RuntimeError("mutation-test canary")` in Python or `throw new Error("mutation-test canary");` in JavaScript.
      2. Run the tests for that file in `$tmp/wt`. Put the file back from the saved copy.
      3. If the tests fail, the copy runs its own code. Continue.
      4. If the tests still pass, find where the tests load the file from, for example `python -c "import pkg; print(pkg.__file__)"` or `node -p "require.resolve('pkg')"`.
