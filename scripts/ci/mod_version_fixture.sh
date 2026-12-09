@@ -15,6 +15,7 @@
 #   missing-base     base ref does not exist                 -> FAIL
 #   new-mod          no mod manifest on the base             -> pass
 #   bad-base         base manifest is not valid JSON         -> FAIL
+#   pre-release      version 0.1.1-rc1 (not plain numbers)   -> FAIL
 # ============================================================================
 set -uo pipefail
 
@@ -90,7 +91,11 @@ expect new-mod 0 'new mod' base
 new_repo bad-base
 g checkout -q base && echo '{not json' > mods/m/.claude-plugin/plugin.json && g commit -qam "broken base"
 g checkout -q -B feature base && echo x >> mods/m/README.md && set_version 0.1.1 && commit_head
-expect bad-base 1 'cannot read .version' base
+expect bad-base 1 'cannot read .version from mods/m/.claude-plugin/plugin.json on base' base
+
+# pre-release: a version that is not a plain dotted number fails.
+new_repo pre-release;  echo x >> mods/m/README.md; set_version 0.1.1-rc1; commit_head
+expect pre-release 1 'version is not a plain dotted number' base
 
 echo "mod_version_fixture: $CASES case(s), $FAILURES failure(s)"
 [ "$FAILURES" -eq 0 ]

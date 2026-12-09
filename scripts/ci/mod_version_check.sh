@@ -14,6 +14,10 @@
 #      A mod with no manifest on <base-ref> is new, so it passes with a notice.
 #      A manifest on <base-ref> that cannot be read FAILS: the check must never
 #      stop enforcing the bump without saying so.
+# Versions must be plain dotted numbers (0.1.1): no pre-release tags, which
+# `sort -V` does not order as semver. The mod name must be lower-case letters,
+# digits and hyphens. Both rules also keep PR-controlled text out of the
+# workflow commands that this script prints.
 # Exit 0 = pass, 1 = fail. Tested by scripts/ci/mod_version_fixture.sh.
 # ============================================================================
 set -euo pipefail
@@ -23,10 +27,15 @@ BASE="${2:-}"
 MANIFEST="$MOD_DIR/.claude-plugin/plugin.json"
 
 fail() { echo "::error::$*"; exit 1; }
+VERSION_RE='^[0-9]+(\.[0-9]+)*$'
+check_version() { [[ "$1" =~ $VERSION_RE ]] || fail "$2 version is not a plain dotted number"; }
 
 name="$(jq -er '.name' "$MANIFEST")" || fail "cannot read .name from $MANIFEST"
+[[ "$name" =~ ^[a-z0-9-]+$ ]] || fail "$MANIFEST .name must use only a-z, 0-9 and -"
 own="$(jq -er '.version' "$MANIFEST")" || fail "cannot read .version from $MANIFEST"
+check_version "$own" "$MANIFEST"
 listed="$(jq -r --arg n "$name" '.plugins[] | select(.name == $n) | .version' .claude-plugin/marketplace.json)"
+check_version "$listed" "marketplace.json entry for $name"
 [ "$own" = "$listed" ] || fail "mod $name: plugin.json version is '$own' but marketplace.json lists '$listed'"
 
 if [ -z "$BASE" ]; then
@@ -49,6 +58,7 @@ fi
 
 before="$(git show "$BASE:$MANIFEST" | jq -er '.version')" \
   || fail "cannot read .version from $MANIFEST on $BASE"
+check_version "$before" "$MANIFEST on $BASE"
 
 higher="$(printf '%s\n%s\n' "$before" "$own" | sort -V | tail -n1)"
 if [ "$own" = "$before" ] || [ "$higher" != "$own" ]; then
