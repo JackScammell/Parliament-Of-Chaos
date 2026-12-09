@@ -75,7 +75,7 @@ Parliament-Of-Chaos/
 ├── mods/
 │   └── parliament-fanout/             # The fan-out mod (its own README, hooks and tests)
 ├── scripts/
-│   └── ci/                            # Gate scripts: install_smoke.sh, plugin_list_parse.sh, plugin_list_fixture.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, smoke_manifest_check.sh, smoke_manifest_fixture.sh, hook_fixture.sh, conformance.py
+│   └── ci/                            # Gate scripts: install_smoke.sh, plugin_list_parse.sh, plugin_list_fixture.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, smoke_manifest_check.sh, smoke_manifest_fixture.sh, hook_fixture.sh, mod_version_check.sh, mod_version_fixture.sh, mod_engines_check.sh, mod_engines_fixture.sh, conformance.py
 ├── src/
 │   └── hooks/                         # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
 ├── reference/                         # NON-EXECUTING Python reference implementation (see reference/README.md)
@@ -91,12 +91,12 @@ Parliament-Of-Chaos/
 Every push, PR, and tag runs `.github/workflows/gate.yml`. Its blocking jobs are a headless
 install-smoke test, an agent-load negative fixture, `mod-check` (on a separately pinned mod-capable
 CLI, it re-runs the `chaos` install smoke test, then runs `claude plugin validate` and
-`claude plugin test` on `mods/parliament-fanout`, then the mod version check), a hook fixture-fire contract test (which also runs
-`scripts/ci/smoke_manifest_fixture.sh`, `scripts/ci/plugin_list_fixture.sh`, `scripts/ci/mod_version_fixture.sh` and `scripts/ci/cli_lock_fixture.sh`), and
+`claude plugin test` on `mods/parliament-fanout`, then the mod version and engines floor checks), a hook fixture-fire contract test (which also runs
+`scripts/ci/smoke_manifest_fixture.sh`, `scripts/ci/plugin_list_fixture.sh`, `scripts/ci/mod_version_fixture.sh`, `scripts/ci/mod_engines_fixture.sh` and `scripts/ci/cli_lock_fixture.sh`), and
 `conformance.py --strict` (repo invariants); a non-blocking install-smoke canary runs on the latest
-CLI. The two pinned jobs install the CLI with `npm ci` from the lockfile in `scripts/ci/claude-cli/`, so npm checks its fingerprint; a pin bump regenerates that lockfile (see the comment at `CLAUDE_CLI_VERSION` in `gate.yml`). Run the script-based checks locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && bash scripts/ci/plugin_list_fixture.sh && bash scripts/ci/mod_version_fixture.sh && bash scripts/ci/cli_lock_fixture.sh && python3 scripts/ci/conformance.py --strict`.
+CLI. The two pinned jobs install the CLI with `npm ci` from the lockfile in `scripts/ci/claude-cli/`, so npm checks its fingerprint; a pin bump regenerates that lockfile (see the comment at `CLAUDE_CLI_VERSION` in `gate.yml`). Run the script-based checks locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && bash scripts/ci/plugin_list_fixture.sh && bash scripts/ci/mod_version_fixture.sh && bash scripts/ci/mod_engines_fixture.sh && bash scripts/ci/cli_lock_fixture.sh && python3 scripts/ci/conformance.py --strict`.
 This matches CI (strict validate) for every job except `mod-check`. For the mod, also run `claude plugin validate --strict mods/parliament-fanout` and `claude plugin test mods/parliament-fanout` on the mod's CLI pin (`CLAUDE_MOD_CLI_VERSION` in `gate.yml`). `install_smoke.sh` needs the `claude` CLI and `jq`;
-`smoke_manifest_fixture.sh` needs only `jq`; `mod_version_fixture.sh` needs only `git` and `jq`; `cli_lock_fixture.sh` needs only `jq`; `plugin_list_fixture.sh` needs only bash, awk and grep. Strict validate alone needs Claude Code 2.1.289 or later.
+`smoke_manifest_fixture.sh` needs only `jq`; `mod_version_fixture.sh` needs only `git` and `jq`; `mod_engines_fixture.sh` needs only `jq`, `grep` and `sed`; `cli_lock_fixture.sh` needs only `jq`; `plugin_list_fixture.sh` needs only bash, awk and grep. Strict validate alone needs Claude Code 2.1.289 or later.
 The full command needs Claude Code 2.1.326 or later (CI uses 2.1.340). With
 `REQUIRE_PLUGIN_VALIDATE=1`, the agent-load check exits 3 on a CLI whose `plugin validate --json`
 report has no agent list. Measured: 2.1.323 has no agent list and 2.1.326 has one. 2.1.324 and
@@ -107,6 +107,10 @@ from its entry in `.claude-plugin/marketplace.json`. On a pull request, it also 
 under `mods/parliament-fanout` changes and the mod version does not go up. From Claude Code 2.1.340,
 marketplace users get a plugin's changes only with a new version. To check locally, run
 `bash scripts/ci/mod_version_check.sh mods/parliament-fanout origin/main`.
+
+**The mod engines floor check.** `mod-check` also fails when the minimum Claude Code version in
+the mod's README differs from `engines["claude-code"]` in its `plugin.json`. To check locally, run
+`bash scripts/ci/mod_engines_check.sh mods/parliament-fanout`.
 
 ### Source-of-truth Files
 
