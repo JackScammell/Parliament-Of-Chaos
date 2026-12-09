@@ -5,6 +5,25 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **The agent name in the activity log (#94).** Each `activity.jsonl` record now carries an
+  `agent_type` field when Claude Code sends the agent name (for example
+  `chaos:grumpy-code-reviewer`). The hook removes control characters and caps the name at 64
+  characters, the same as the team member name. When no name is sent, the record has no
+  `agent_type` key. The record format version stays at 1.
+
+### Fixed
+
+- **`/telemetry-query --agent` and `--group-by agent` now use a real field.** They read
+  `agent_type`. A short name such as `grumpy-code-reviewer` also matches the plugin-prefixed
+  name. Records without a name group as `(no agent name)`.
+- **`/agent-usage-stats` now counts agent runs.** It counts one run for each `agent_start`
+  record, grouped by agent name. Before, it counted task records, which plain subagent runs
+  never write, and it read log paths that the hook does not write.
+
 ## [1.29.0] - 2026-12-02
 
 **"The Fan-out Pane"**: the marketplace now lists a second plugin, the optional

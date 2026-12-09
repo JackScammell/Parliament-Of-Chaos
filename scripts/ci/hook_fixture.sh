@@ -10,7 +10,8 @@
 #     bookkeeping against log_event.sh: wiring a new event without updating
 #     BOTH fails this gate)
 #   - envelope fields (schema_version, event, session, timestamp, additive
-#     agent_id / effort_level) and event-specific fields survive the pipeline
+#     agent_id / effort_level / agent_type) and event-specific fields survive
+#     the pipeline
 #   - allowlist rejection: unknown events write NOTHING (exit 0)
 #   - minimal rotation/permission safety: umask 077 effective (dir 700 /
 #     file 600), >10MB log rotates to a .old file before append
@@ -179,6 +180,7 @@ build_payload() {
     session_id: "fixture-session",
     cwd: $cwd,
     agent_id: "fixture-agent",
+    agent_type: "chaos:fixture-agent",
     effort: {level: "medium"}
   }')"
   case "$event" in
@@ -290,6 +292,7 @@ for event in "${EVENTS[@]}"; do
        and .session == "fixture-session"
        and (.timestamp | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T"))
        and .agent_id == "fixture-agent"
+       and .agent_type == "chaos:fixture-agent"
        and .effort_level == "medium"
        and ('"$(extra_assertion "$event")"')' "$log_file" >/dev/null; then
     pass "$event -> type=$etype (envelope + event fields correct)"
@@ -355,7 +358,9 @@ tm_case() {
   set -e
   assert_output_silent "teammate-$label" "$out" || true
   [ "$rc" -eq 0 ] || { fail "teammate-$label: log_event.sh exited $rc, expected 0"; return 0; }
-  if jq -e '(has("teammate_id") | not) and (has("team_name") | not) and ('"$want"')' \
+  # tm_base sends no agent_type, so every teammate case is also an
+  # omit-when-absent case for the agent_type envelope field (#94).
+  if jq -e '(has("teammate_id") | not) and (has("team_name") | not) and (has("agent_type") | not) and ('"$want"')' \
        "$dir/agent-logs/activity.jsonl" >/dev/null 2>&1; then
     pass "teammate-$label: teammate record shape correct"
   else
@@ -386,6 +391,49 @@ tm_case "nonstring" \
 tm_case "hostile-name" \
   "$(jq -n --argjson b "$tm_base" '$b + {hook_event_name: "TaskCreated", teammate_name: ("a\u0000\u001b[31mb\u007f\n" + ("x" * 70))}')" \
   '.teammate_name == ("a[31mb" + ("x" * 58)) and (.teammate_name | length) == 64'
+
+# --- Agent name (agent_type) payloads (#94) ---------------------------------
+# agent_type is the agent name Claude Code sends (for a plugin agent, e.g.
+# "chaos:grumpy-code-reviewer"). It is bounded in code exactly like
+# teammate_name: a non-string or empty value is dropped, control characters
+# are removed, and the name is capped at 64 code points. A main session
+# started with --agent sends agent_type WITHOUT agent_id.
+# MAINTAINER WARNING: each assertion below is a hard-coded literal, spliced
+# into a jq program as in tm_case().
+at_case() {
+  local label="$1" payload="$2" want="$3" dir out rc
+  dir="$BASE_TMP/AgentType-$label"
+  out="$BASE_TMP/agent-type-$label.out"
+  mkdir -p "$dir"
+  set +e
+  printf '%s' "$payload" | CLAUDE_PLUGIN_DATA="$dir" bash "$LOG_EVENT" >"$out" 2>&1
+  rc=$?
+  set -e
+  assert_output_silent "agent-type-$label" "$out" || true
+  [ "$rc" -eq 0 ] || { fail "agent-type-$label: log_event.sh exited $rc, expected 0"; return 0; }
+  if jq -e '.type == "agent_start" and ('"$want"')' \
+       "$dir/agent-logs/activity.jsonl" >/dev/null 2>&1; then
+    pass "agent-type-$label: agent name record shape correct"
+  else
+    fail "agent-type-$label: assertion failed. Line was: $(cat "$dir/agent-logs/activity.jsonl" 2>/dev/null || echo 'no record')"
+  fi
+}
+at_base="$(jq -n --arg cwd "$REPO_ROOT" '{hook_event_name: "SubagentStart", session_id: "fixture-session", cwd: $cwd}')"
+at_case "nonstring" \
+  "$(jq -n --argjson b "$at_base" '$b + {agent_id: "afixture0agent1", agent_type: {x: 1}}')" \
+  '(has("agent_type") | not) and .agent_id == "afixture0agent1"'
+at_case "empty" \
+  "$(jq -n --argjson b "$at_base" '$b + {agent_id: "afixture0agent1", agent_type: ""}')" \
+  '(has("agent_type") | not) and .agent_id == "afixture0agent1"'
+at_case "absent" \
+  "$(jq -n --argjson b "$at_base" '$b + {agent_id: "afixture0agent1"}')" \
+  '(has("agent_type") | not) and .agent_id == "afixture0agent1"'
+at_case "hostile" \
+  "$(jq -n --argjson b "$at_base" '$b + {agent_id: "afixture0agent1", agent_type: ("a\u0000\u001b[31mb\u007f\n" + ("x" * 70))}')" \
+  '.agent_type == ("a[31mb" + ("x" * 58)) and (.agent_type | length) == 64'
+at_case "main-session" \
+  "$(jq -n --argjson b "$at_base" '$b + {agent_type: "chaos:fixture-agent"}')" \
+  '.agent_type == "chaos:fixture-agent" and (has("agent_id") | not)'
 
 # --- Allowlist rejection: unknown event writes nothing, exits 0 -------------
 reject_dir="$BASE_TMP/RejectUnknown"

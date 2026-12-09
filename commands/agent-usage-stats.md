@@ -8,7 +8,7 @@ argument-hint: "[--since <duration>] [--agent <name>] [--json] [--underused]"
 
 Aggregate the activity log to produce per-agent usage and effectiveness statistics. Answers the question: *which agents are earning their seat at the table, and which should be retired?*
 
-Reads `activity.jsonl` (plus rotated `activity.jsonl.old`) from the plugin data directory and emits a ranked report.
+Reads `activity.jsonl` (plus the rotated `activity.jsonl.<epoch>.old` backups) from the plugin data directory and emits a ranked report.
 
 ## Usage
 
@@ -28,21 +28,23 @@ Reads `activity.jsonl` (plus rotated `activity.jsonl.old`) from the plugin data 
 ## Options
 
 - `--since <duration>`: `Nd` (days), `Nw` (weeks), `Nmo` (months), or ISO date. Defaults to `30d`.
-- `--agent <name>`: Restrict to one agent; shows detailed per-invocation breakdown.
+- `--agent <name>`: Restrict to one agent; shows detailed per-invocation breakdown. Same match rule as `/telemetry-query --agent`: a name with a colon matches the full `agent_type` value; a name without a colon matches the full value or the part after the last colon.
 - `--underused`: Filter to agents invoked fewer than 3 times in the window (retirement candidates).
 - `--json`: Structured output.
 
 ## Data sources
 
-- `${CLAUDE_PLUGIN_DATA}/activity.jsonl` (primary)
-- `${CLAUDE_PLUGIN_DATA}/activity.jsonl.old` (rotated previous window, if present)
+- `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jsonl` (primary — the path `log_event.sh` writes)
+- `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jsonl.<epoch>.old` (timestamped rotation backups, read when the window reaches back into them)
+- If `CLAUDE_PLUGIN_DATA` is not set (older Claude Code), the same files under `.project-files/.telemetry/agent-logs/`
 - Debate transcripts under `${CLAUDE_PLUGIN_DATA}/debates/` for per-agent vote and convergence contribution (optional — skipped if absent)
 
 ## Process
 
 1. **Load events** — stream both log files, parse as NDJSON, filter by timestamp.
 2. **Aggregate per agent**:
-   - `invocations` — count of `TaskCreated` / `TaskCompleted` events
+   - `invocations` — count of `agent_start` records (event `SubagentStart`), grouped by the full `agent_type` value (#94). Do not count `TaskCreated` / `TaskCompleted`: those are agent-team task events keyed by `teammate_name`, and plain subagent runs never write them.
+   - Unnamed `agent_start` records (no `agent_type`): show them as one `(no agent name)` row with their count, plus one line that says they predate the field or come from an older Claude Code. Never derive a name from `agent_id` — it is a new random ID for each run.
    - `avg_turns` — mean `maxTurns`-bounded actual turn count
    - `avg_duration_s` — mean wall-clock seconds
    - `token_cost` — summed token usage if present
