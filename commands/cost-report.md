@@ -147,14 +147,18 @@ cases have no usable recorded effort. Project their tokens unscaled and label th
 - Runs on Opus 4.7, Opus 4.8 or Fable 5 before Claude Code 2.1.267. These ran at the model
   default, not at the declared effort.
 
-An example: the 7 logic reviewers moved from `low` to `medium` in #100. Their history is at
-`low`, so their projection is past tokens × 1.00 / 0.55, about 1.8×.
+An example: the 7 logic reviewers moved from `low` to `medium` in #100. Six of them are in the
+default 9-member panel; `grumpy-privacy-paranoid` joins only on personal data. Their history is
+at `low`, so their projection is past tokens × m(medium) / m(low). At the default multipliers
+this is 1.00 / 0.55, about 1.8×. A `cost-rates.json` override changes the ratio.
 
 **Label a changed effort as low confidence.** When a part's planned effort differs from the
 effort recorded with its past runs, the projection rests on an unmeasured ratio. The local
 evidence below suggests that 0.55× is too low per turn, so the 1.8× in the example can
 over-project. Mark each such part, and the total when it holds one:
-`**Agent effort**: ... (7 changed since past runs; low confidence, multipliers unmeasured)`.
+`**Agent effort**: ... (<n> changed since past runs; low confidence, multipliers unmeasured)`.
+A budget or soft-cap line that uses a low-confidence total is also low confidence. Mark it the
+same way.
 Do not drop the projection. A labelled figure is more useful than none.
 
 **Local evidence (no paid runs).** One maintainer's Claude Code subagent transcripts hold 2,773
@@ -214,7 +218,7 @@ Output:
 
 **Command**: /parliament-review --all
 **Orchestrator effort**: high or medium (command line vs agent line; not verified) — projected at high (upper bound for this part only)
-**Agent effort**: 6 at medium, 3 at low (from each agent's effort: line; 6 changed since past runs; low confidence, multipliers unmeasured)
+**Agent effort**: 6 at medium, 3 at low (default 9-member panel, no personal data; from each agent's effort: line; 6 changed since past runs; low confidence, multipliers unmeasured)
 **Managed effort caps**: not detected (/cost-report cannot read maxEffortLevel or lockedEffortLevel; name them if your organisation sets them)
 **Estimated agents invoked**: 9 (the default panel with --all, of 12 grumpy reviewers)
 **Estimated tokens**: 590K–960K (p50: 720K; low confidence)
@@ -223,7 +227,7 @@ Output:
 ## Budget check
 - Current daily budget: $10.00
 - Spent today: $3.40 (34%)
-- Projected after this run: $5.50 (55%) — OK
+- Projected after this run: $5.50 (55%; low confidence) — OK
 
 ## Suggested alternatives (cheaper)
 - /summon-grumpy-reviewer grumpy-code-reviewer    — est. $0.40
@@ -348,7 +352,8 @@ Historical spend panels depend on `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jso
       each past run's cost by m(effort recorded with that run), so a history with mixed levels is
       normalised run by run. Then take the p50/p95 of the normalised costs and multiply them by
       m(planned). Leave past runs with no recorded effort unscaled. Label a part as low
-      confidence when its planned effort differs from the effort of its past runs.
+      confidence when its planned effort differs from the effort of its past runs. Label the
+      total, and each soft-cap line, as low confidence when any part has that label.
       For a part at `unknown`, **skip this step** and suppress that part's projection — never
       substitute a multiplier. If any part is `unknown`, mark the total as a lower bound.
    4. Compute soft-cap delta and render each effort source for transparency (including the
