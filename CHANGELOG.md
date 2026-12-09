@@ -5,6 +5,17 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`/mutation-test` now makes every mutation in a temporary copy of the project** (#89). Before,
+  it changed the files in your own working folder, although its text said it used an isolated copy.
+  The command now makes a temporary git worktree from your current commit, your uncommitted edits
+  and your new files. It puts each file back from a saved original, never with `git checkout`,
+  `git restore`, `git stash` or `git reset`. It checks that your working folder did not change. If
+  the tests cannot pass in the copy, the command stops and does not fall back to your own files.
+
 ## [1.29.0] - 2026-12-02
 
 **"The Fan-out Pane"**: the marketplace now lists a second plugin, the optional
