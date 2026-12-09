@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`/mutation-test` now makes every mutation in a temporary copy of the project** (#89). Before,
+  it changed the files in your own working folder, although its text said it used an isolated copy.
+  The command now makes a temporary git worktree from your current commit, your uncommitted edits
+  and your new files. It puts each file back from a saved original, never with `git checkout`,
+  `git restore`, `git stash` or `git reset`. It checks that your working folder did not change. If
+  the tests cannot pass in the copy, the command stops and does not fall back to your own files.
+  The command links installed dependency folders (`node_modules`, `.venv`, `venv`, `vendor`) into
+  the copy, and can install the dependencies in the copy if you agree. It removes a half-built copy
+  by itself, and refuses to delete a folder that it did not make. It does not link a virtual
+  environment with an editable install, and a canary check stops the run if the tests load your
+  project from your working folder instead of the copy.
+
 ### Changed: agent models and effort (#100)
 
 - **The cost moves from the builders to the reviewers.** All 12 grumpy reviewers now run on the
