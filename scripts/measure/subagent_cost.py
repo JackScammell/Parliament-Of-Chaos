@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""Measure where the cost of Parliament reviewer runs goes, from local Claude Code transcripts.
+
+Read-only. Standard library only. Issue #74.
+
+The plugin's own activity log has no token counts (#73), so this script reads the
+Claude Code subagent transcripts instead:
+
+    <root>/<project>/<session>/subagents/agent-<id>.jsonl       (one run)
+    <root>/<project>/<session>/subagents/agent-<id>.meta.json   (agentType, request shape)
+
+It keeps only runs whose meta `agentType` starts with --agent-prefix (default
+`chaos:grumpy-`), removes duplicate assistant records by `requestId`, and reports:
+
+  - the billed-weight share by token class (input, 5-minute cache write,
+    1-hour cache write, cache read, output);
+  - the `omitClaudeMd` saving bounds (CLAUDE.md files only; CLAUDE.md plus the
+    auto-memory index);
+  - the re-write share after 5-60 minute gaps, inside a run and across runs of the
+    same agent type, and the `experimental.cacheTtl: "1h"` counterfactual. Both
+    counterfactual figures are BEST-CASE bounds for the 1-hour cache: they count the
+    whole cache write after a gap as a read at the read price. In reality the content
+    added after the gap is still written, so the real saving is smaller and the real
+    cost higher. A cross-run gap is measured from the latest request of any earlier
+    run of the same type. A run is not counted when such a request comes less than
+    5 minutes before its start: an overlapping run (normal in a fan-out) or a
+    back-to-back run already shares the 5-minute cache;
+  - peak context per run (p50 and p95);
+  - the count of error tool results, and of those that read as a permission denial.
+
+"Billed weight" is each token class times its price ratio to plain input
+(--weights). The script does not read or write cost-rates.json: per-model prices
+are a separate change (#112).
+
+PRIVACY: the script prints counts and ratios only. It never prints transcript
+text, file content, prompts, agent ids or paths.
+"""
+
+from __future__ import annotations
+
+import argparse
+import bisect
+import json
+import math
+import os
+import re
+import statistics
+import sys
+from datetime import datetime
+
+DEFAULT_WEIGHTS = {"in": 1.0, "w5m": 1.25, "w1h": 2.0, "read": 0.1, "out": 5.0}
+CLASSES = ("in", "w5m", "w1h", "read", "out")
+CLAUDE_MD_TYPES = {"User", "Project", "Local"}
+AUTOMEM_TYPES = {"AutoMem"}
+CHARS_PER_TOKEN = 4
+GAP_MIN_S = 5 * 60
+GAP_MAX_S = 60 * 60
+# An error tool result counts as a permission denial when its text matches this pattern.
+DENIAL_RE = re.compile(
+    r"permission (?:to use .{0,80} )?(?:was )?denied|denied by (?:the )?user|"
+    r"user (?:rejected|denied)|requires approval|not allowed to use",
+    re.IGNORECASE,
+)
+
+
+def parse_weights(text: str) -> dict:
+    weights = dict(DEFAULT_WEIGHTS)
+    for part in text.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        key, sep, value = part.partition("=")
+        key = key.strip()
+        if not sep or key not in weights:
+            raise argparse.ArgumentTypeError(
+                f"bad weight '{part}': use {','.join(k + '=N' for k in CLASSES)}"
+            )
+        try:
+            num = float(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"bad weight value in '{part}'") from None
+        if num < 0 or math.isnan(num) or math.isinf(num):
+            raise argparse.ArgumentTypeError(f"weight must be a finite number >= 0: '{part}'")
+        weights[key] = num
+    return weights
+
+
+def parse_ts(value) -> float | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def num(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def usage_tokens(usage: dict) -> dict:
+    cc = usage.get("cache_creation")
+    if isinstance(cc, dict):
+        w5m = num(cc.get("ephemeral_5m_input_tokens"))
+        w1h = num(cc.get("ephemeral_1h_input_tokens"))
+    else:
+        # Older records give only the total: treat it as a 5-minute write.
+        w5m, w1h = num(usage.get("cache_creation_input_tokens")), 0
+    return {
+        "in": num(usage.get("input_tokens")),
+        "w5m": w5m,
+        "w1h": w1h,
+        "read": num(usage.get("cache_read_input_tokens")),
+        "out": num(usage.get("output_tokens")),
+    }
+
+
+def tool_result_texts(content):
+    """Yield (is_error, text) for each tool_result block in a user message content list."""
+    if not isinstance(content, list):
+        return
+    for block in content:
+        if not isinstance(block, dict) or block.get("type") != "tool_result":
+            continue
+        is_error = block.get("is_error") is True
+        inner = block.get("content")
+        if isinstance(inner, str):
+            yield is_error, inner
+        elif isinstance(inner, list):
+            yield is_error, " ".join(
+                b.get("text", "") for b in inner if isinstance(b, dict) and isinstance(b.get("text"), str)
+            )
+
+
+def read_run(path: str, stats: dict):
+    """Read one transcript. Return a run dict, or None when the file is unreadable."""
+    requests = {}  # requestId -> {"ts", "tok", "handback", "order"}
+    order = 0
+    claude_md_chars = 0
+    automem_chars = 0
+    denials = 0
+    tool_errors = 0
+    try:
+        handle = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        stats["unreadable_files"] += 1
+        return None
+    with handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                stats["malformed_lines"] += 1
+                continue
+            if not isinstance(rec, dict):
+                stats["malformed_lines"] += 1
+                continue
+            kind = rec.get("type")
+            if kind == "assistant":
+                msg = rec.get("message")
+                if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
+                    continue
+                rid = rec.get("requestId") or msg.get("id") or f"_line{order}"
+                content = msg.get("content") if isinstance(msg.get("content"), list) else []
+                handback = any(
+                    isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SubagentHandback"
+                    for c in content
+                )
+                if rid in requests:
+                    stats["duplicate_records"] += 1
+                    req = requests[rid]
+                    req["tok"] = usage_tokens(msg["usage"])  # the last record carries the final usage
+                    req["handback"] = req["handback"] or handback
+                else:
+                    requests[rid] = {
+                        "ts": parse_ts(rec.get("timestamp")),
+                        "tok": usage_tokens(msg["usage"]),
+                        "handback": handback,
+                        "order": order,
+                    }
+                    order += 1
+            elif kind == "attachment":
+                att = rec.get("attachment")
+                if isinstance(att, dict) and att.get("type") == "instructions":
+                    for f in att.get("files") or []:
+                        if not isinstance(f, dict) or not isinstance(f.get("content"), str):
+                            continue
+                        if f.get("type") in CLAUDE_MD_TYPES:
+                            claude_md_chars += len(f["content"])
+                        elif f.get("type") in AUTOMEM_TYPES:
+                            automem_chars += len(f["content"])
+            elif kind == "user":
+                msg = rec.get("message")
+                if isinstance(msg, dict):
+                    for is_error, text in tool_result_texts(msg.get("content")):
+                        # Only an error result can be a harness denial. Text in a normal
+                        # result is file or command output, often the reviewed code itself.
+                        if is_error:
+                            tool_errors += 1
+                            if DENIAL_RE.search(text):
+                                denials += 1
+    reqs = sorted(requests.values(), key=lambda r: r["order"])
+    return {
+        "requests": reqs,
+        "claude_md_chars": claude_md_chars,
+        "automem_chars": automem_chars,
+        "denials": denials,
+        "tool_errors": tool_errors,
+    }
+
+
+def weight_of(tok: dict, w: dict) -> float:
+    return sum(tok[c] * w[c] for c in CLASSES)
+
+
+def pct(values, q):
+    """Nearest-rank percentile (q in 0..100)."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = max(1, math.ceil(q / 100 * len(ordered)))
+    return ordered[rank - 1]
+
+
+def r4(x):
+    return None if x is None else round(x, 4)
+
+
+def find_runs(root: str):
+    """Yield (meta_path, jsonl_path) for each subagent run under root, in a stable order."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        if os.path.basename(dirpath) != "subagents":
+            continue
+        for name in sorted(filenames):
+            if name.startswith("agent-") and name.endswith(".meta.json"):
+                base = name[: -len(".meta.json")]
+                yield os.path.join(dirpath, name), os.path.join(dirpath, base + ".jsonl")
+
+
+def measure(root: str, prefix: str, w: dict) -> dict:
+    stats = {"unreadable_files": 0, "malformed_lines": 0, "duplicate_records": 0}
+    runs = []
+    shapes = {"background": 0, "non_interactive": 0}
+    for meta_path, jsonl_path in find_runs(root):
+        # Open regular files only: a FIFO or device named like a transcript would block open().
+        if not os.path.isfile(meta_path):
+            stats["unreadable_files"] += 1
+            continue
+        try:
+            with open(meta_path, encoding="utf-8") as fh:
+                meta = json.load(fh)
+        except (OSError, ValueError):
+            stats["unreadable_files"] += 1
+            continue
+        if not isinstance(meta, dict):
+            stats["unreadable_files"] += 1
+            continue
+        agent_type = meta.get("agentType")
+        if not isinstance(agent_type, str) or not agent_type.startswith(prefix):
+            continue
+        if not os.path.isfile(jsonl_path):
+            stats["unreadable_files"] += 1
+            continue
+        run = read_run(jsonl_path, stats)
+        if run is None or not run["requests"]:
+            continue
+        run["agent_type"] = agent_type
+        if meta.get("requestShape") == "background":
+            shapes["background"] += 1
+        if meta.get("requestNonInteractive") is True:
+            shapes["non_interactive"] += 1
+        runs.append(run)
+
+    totals = {c: 0 for c in CLASSES}
+    total_weight = 0.0
+    first_writes = []
+    peaks = []
+    omit_md = []
+    omit_md_mem = []
+    gaps_total = 0
+    gaps_5_60 = 0
+    gaps_5_60_after_handback = 0
+    gaps_over_60 = 0
+    resume_rewrite_tokens = 0
+    denials = 0
+    tool_errors = 0
+
+    for run in runs:
+        reqs = run["requests"]
+        run_weight = 0.0
+        for i, req in enumerate(reqs):
+            tok = req["tok"]
+            for c in CLASSES:
+                totals[c] += tok[c]
+            run_weight += weight_of(tok, w)
+            if i > 0:
+                prev = reqs[i - 1]
+                if req["ts"] is not None and prev["ts"] is not None:
+                    gap = req["ts"] - prev["ts"]
+                    gaps_total += 1
+                    if GAP_MIN_S < gap <= GAP_MAX_S:
+                        gaps_5_60 += 1
+                        if prev["handback"]:
+                            gaps_5_60_after_handback += 1
+                        resume_rewrite_tokens += tok["w5m"] + tok["w1h"]
+                    elif gap > GAP_MAX_S:
+                        gaps_over_60 += 1
+        total_weight += run_weight
+        first = reqs[0]["tok"]
+        first_writes.append(first["w5m"] + first["w1h"])
+        peaks.append(max(r["tok"]["in"] + r["tok"]["w5m"] + r["tok"]["w1h"] + r["tok"]["read"] for r in reqs))
+        denials += run["denials"]
+        tool_errors += run["tool_errors"]
+        if run_weight > 0:
+            factor = w["w5m"] + w["read"] * (len(reqs) - 1)
+            md_tokens = run["claude_md_chars"] / CHARS_PER_TOKEN
+            mem_tokens = run["automem_chars"] / CHARS_PER_TOKEN
+            omit_md.append(md_tokens * factor / run_weight)
+            omit_md_mem.append((md_tokens + mem_tokens) * factor / run_weight)
+
+    # Cross-run reuse: a run starts 5-60 minutes after the latest earlier request of any
+    # other run of the same agent type. Best case: its whole first write is shared.
+    # A run with such a request less than 5 minutes before its start (an overlapping or
+    # back-to-back run) already reuses the 5-minute cache, so it is not counted.
+    cross_rewrite_tokens = 0
+    cross_runs = 0
+    by_type = {}  # agent type -> sorted [(request ts, run index)]
+    for idx, run in enumerate(runs):
+        for r in run["requests"]:
+            if r["ts"] is not None:
+                by_type.setdefault(run["agent_type"], []).append((r["ts"], idx))
+    for stamps in by_type.values():
+        stamps.sort()
+    for idx, run in enumerate(runs):
+        start = run["requests"][0]["ts"]
+        if start is None:
+            continue
+        stamps = by_type[run["agent_type"]]
+        pos = bisect.bisect_left(stamps, (start, -1)) - 1
+        while pos >= 0 and stamps[pos][1] == idx:
+            pos -= 1
+        if pos < 0:
+            continue
+        if GAP_MIN_S < start - stamps[pos][0] <= GAP_MAX_S:
+            cross_runs += 1
+            first = run["requests"][0]["tok"]
+            cross_rewrite_tokens += first["w5m"] + first["w1h"]
+
+    all_writes = totals["w5m"] + totals["w1h"]
+    current_write_cost = totals["w5m"] * w["w5m"] + totals["w1h"] * w["w1h"]
+
+    def ttl_delta(avoided):
+        if total_weight <= 0:
+            return None
+        avoided = min(avoided, all_writes)
+        new_write_cost = (all_writes - avoided) * w["w1h"] + avoided * w["read"]
+        return (new_write_cost - current_write_cost) / total_weight
+
+    shares = {}
+    for c in CLASSES:
+        shares[c] = r4(totals[c] * w[c] / total_weight) if total_weight > 0 else None
+
+    return {
+        "runs": len(runs),
+        "requests": sum(len(r["requests"]) for r in runs),
+        "weights": w,
+        "tokens": totals,
+        "billed_weight": round(total_weight, 2),
+        "weight_share": shares,
+        "first_request_write": {"p50": pct(first_writes, 50), "p95": pct(first_writes, 95)},
+        "omit_claude_md": {
+            "claude_md_only_mean": r4(statistics.fmean(omit_md)) if omit_md else None,
+            "with_automem_mean": r4(statistics.fmean(omit_md_mem)) if omit_md_mem else None,
+        },
+        "cache_ttl": {
+            "gaps": gaps_total,
+            "gaps_5_to_60m": gaps_5_60,
+            "gaps_5_to_60m_after_handback": gaps_5_60_after_handback,
+            "gaps_over_60m": gaps_over_60,
+            "resume_rewrite_share": r4(resume_rewrite_tokens / all_writes) if all_writes else None,
+            "cross_run_pairs": cross_runs,
+            "cross_run_rewrite_share": r4(cross_rewrite_tokens / all_writes) if all_writes else None,
+            "ttl_1h_delta_resume_only": r4(ttl_delta(resume_rewrite_tokens)),
+            "ttl_1h_delta_with_cross_run": r4(ttl_delta(resume_rewrite_tokens + cross_rewrite_tokens)),
+        },
+        "peak_context": {"p50": pct(peaks, 50), "p95": pct(peaks, 95)},
+        "request_shape": shapes,
+        "tool_errors": tool_errors,
+        "denial_matches": denials,
+        "skipped": stats,
+    }
+
+
+def fmt_pct(x):
+    return "n/a" if x is None else f"{x * 100:+.1f}%" if x < 0 else f"{x * 100:.1f}%"
+
+
+def render_text(res: dict) -> str:
+    s = res["weight_share"]
+    ttl = res["cache_ttl"]
+    lines = [
+        f"Runs: {res['runs']}  Requests: {res['requests']}  Billed weight: {res['billed_weight']}",
+        "Weight share: input {} | cache write 5m {} | cache write 1h {} | cache read {} | output {}".format(
+            *(fmt_pct(s[c]) for c in CLASSES)
+        ),
+        f"First-request write: p50 {res['first_request_write']['p50']}  p95 {res['first_request_write']['p95']}",
+        "omitClaudeMd saving (mean per run): CLAUDE.md only {} | with auto-memory {}".format(
+            fmt_pct(res["omit_claude_md"]["claude_md_only_mean"]),
+            fmt_pct(res["omit_claude_md"]["with_automem_mean"]),
+        ),
+        "Gaps: {} total, {} of 5-60 min ({} after a hand-back), {} over 60 min".format(
+            ttl["gaps"], ttl["gaps_5_to_60m"], ttl["gaps_5_to_60m_after_handback"], ttl["gaps_over_60m"]
+        ),
+        "Re-write share of all writes (best case): resume {} | cross-run {} ({} pairs)".format(
+            fmt_pct(ttl["resume_rewrite_share"]), fmt_pct(ttl["cross_run_rewrite_share"]), ttl["cross_run_pairs"]
+        ),
+        "cacheTtl 1h change in billed weight (best case): resume only {} | with cross-run {}".format(
+            fmt_pct(ttl["ttl_1h_delta_resume_only"]), fmt_pct(ttl["ttl_1h_delta_with_cross_run"])
+        ),
+        f"Peak context: p50 {res['peak_context']['p50']}  p95 {res['peak_context']['p95']}",
+        "Request shape: {} background, {} non-interactive".format(
+            res["request_shape"]["background"], res["request_shape"]["non_interactive"]
+        ),
+        f"Error tool results: {res['tool_errors']}; of them, permission denials: {res['denial_matches']}",
+        "Skipped: {unreadable_files} unreadable files, {malformed_lines} malformed lines; "
+        "{duplicate_records} duplicate records merged".format(**res["skipped"]),
+    ]
+    return "\n".join(lines)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--root", default=os.path.expanduser("~/.claude/projects"),
+                    help="Claude Code projects folder (default: ~/.claude/projects)")
+    ap.add_argument("--agent-prefix", default="chaos:grumpy-",
+                    help="keep runs whose agentType starts with this (default: chaos:grumpy-)")
+    ap.add_argument("--weights", type=parse_weights, default=dict(DEFAULT_WEIGHTS),
+                    help="price ratios to plain input (default: in=1,w5m=1.25,w1h=2,read=0.1,out=5)")
+    ap.add_argument("--json", action="store_true", help="print JSON instead of text")
+    args = ap.parse_args(argv)
+    if not os.path.isdir(args.root):
+        print("ERROR: --root is not a folder", file=sys.stderr)
+        return 2
+    res = measure(args.root, args.agent_prefix, args.weights)
+    if args.json:
+        print(json.dumps(res, indent=2, sort_keys=True))
+    else:
+        print(render_text(res))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

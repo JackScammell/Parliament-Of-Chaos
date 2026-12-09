@@ -37,6 +37,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The canary job stays on "latest" with no lockfile, on purpose.** Its purpose is to try the
   newest release, so a fixed fingerprint would defeat it.
 
+### Added: cost options measured (#74)
+
+- **Four new Claude Code cost options are measured for reviewer runs.** `docs/COST_OPTIONS.md`
+  gives the before-and-after figures from one machine's local records, and the decision for each
+  option. The figures live on that page only. No paid runs were made.
+- **The plugin adopts none of them.** `omitClaudeMd`, `experimental.cacheTtl` and
+  `autoCompactWindow` are rejected, with the reason and what data would reopen each one.
+  `.claude/rules/agent-standards.md` lists them as options the agents do not set.
+- **Two user settings get guidance:** `CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES=1` and
+  `permissions.denyInsteadOfPrompting`. The page gives the exact setting and the trade.
+- **New read-only script `scripts/measure/subagent_cost.py`.** It reads your local subagent
+  transcripts and prints counts only. The Gate tests it on a synthetic fixture in the
+  `hook-fixture` job.
+- The `/cost-report` note on the 1-hour subagent cache now gives the measured result and links
+  to the page.
+
 ### Changed: cost report effort (#73)
 
 - **Effort is applied per agent.** `/cost-report estimate` no longer scales a whole command by

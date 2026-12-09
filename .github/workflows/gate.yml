@@ -17,8 +17,8 @@
 #   hook-fixture         : fires fixture payloads through src/hooks/log_event.sh, and tests
 #                          install_smoke.sh's per-manifest skip decision, plugin list
 #                          reading, the mod version check, the mod engines floor check, the
-#                          CLI lockfile check and the locked CLI install script
-#                          (bash, git, jq, awk, grep, sed)
+#                          CLI lockfile check, the locked CLI install script and the
+#                          subagent cost script (bash, git, jq, awk, grep, sed, python3)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py, python3 + pyyaml only)
 #
 # The two pinned jobs (install-smoke, mod-check) install the CLI with `npm ci` from the
@@ -422,6 +422,11 @@ jobs:
       # must stop the setup script; a match must run it. No npm, no network.
       - name: Test the locked CLI install script
         run: bash scripts/ci/cli_install_fixture.sh
+
+      # scripts/measure/subagent_cost.py measures reviewer cost from local transcripts (#74);
+      # this pins its figures, its exclusions and that it prints no transcript text.
+      - name: Test the subagent cost measurement script
+        run: bash scripts/ci/subagent_cost_fixture.sh
 
   conformance:
     name: conformance (repo shape)

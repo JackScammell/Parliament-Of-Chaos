@@ -1,0 +1,6 @@
+{
+ "agentType": "chaos:grumpy-x",
+ "description": "FIXTURE-PRIVATE-MARKER",
+ "requestShape": "background",
+ "requestNonInteractive": true
+}
