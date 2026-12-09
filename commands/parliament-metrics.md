@@ -238,7 +238,7 @@ Rolling comparisons against the previous equal-length window.
 ## Data sources
 
 - `/telemetry-query` output (primary)
-- `/agent-usage-stats --json` for reviewer approval rates
+- `/agent-usage-stats --json` for per-agent invocation counts (it has no approval rates)
 - `${CLAUDE_PLUGIN_DATA}/monitors/` state files for SLO status (optional — falls back to "no monitors configured")
 - `activity.jsonl` `SubagentStart` / `task_completed` / `StopFailure` events for the member-reliability sub-view (per-member counts + circuit-breaker state)
 - `.claude/rules/fan-out-policy.md` for the member-reliability detection semantics and circuit-breaker thresholds

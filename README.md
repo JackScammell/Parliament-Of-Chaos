@@ -172,7 +172,7 @@ All 66 commands are declared in [`commands/manifest.yaml`](commands/manifest.yam
 | `/incident` | Structured incident triage, hotfix coordination, postmortems |
 | `/infra-review` | Dockerfile, Kubernetes, docker-compose, and CI/CD config audit |
 | `/retro` | Structured retrospective from git history — hotspots, churn, revert patterns |
-| `/agent-usage-stats` | Per-agent frequency, duration, token cost, and approval-rate stats |
+| `/agent-usage-stats` | Per-agent invocation counts, grouped by agent name |
 
 ### Hygiene
 
@@ -428,7 +428,8 @@ After adding the marketplace as above:
 claude plugin install parliament-fanout@chaos
 ```
 
-or `/plugin install parliament-fanout@chaos` inside Claude Code. It has its own version (0.1.0).
+or `/plugin install parliament-fanout@chaos` inside Claude Code. It has its own version, stated in the
+[mod's README](mods/parliament-fanout/README.md).
 It needs a recent Claude Code with plugin function hooks; the minimum version is stated in the
 [mod's requirements](mods/parliament-fanout/README.md#requirements). The usage burn-up also needs
 a subscription (until the first reading the pane says so); the fan-out rows work without one. See
