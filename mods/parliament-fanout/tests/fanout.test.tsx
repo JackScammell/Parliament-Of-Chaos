@@ -21,7 +21,7 @@ const PANE = {
  * mocked so the pane's bookkeeping, which `agent.spawn` and `turn.complete` leave on
  * a detached queue raced against a timeout, runs when the test lets it (`afterBookkeeping`).
  */
-function world(on: On, opens: { rows?: number }[] = []) {
+function world(on: On, opens: { rows?: number }[] = [], toasts: string[] = []) {
   const clock = mock.clock(on)
   let next = 0
   const statuses: (string | undefined)[] = []
@@ -31,7 +31,10 @@ function world(on: On, opens: { rows?: number }[] = []) {
     opens.push(e)
     return { value: { isPlaced: true } }
   })
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', ($, e) => {
+    toasts.push(JSON.stringify(e))
+    return { value: undefined }
+  })
   on('ui.status', ($, e) => {
     statuses.push(e.text)
     return { value: undefined }
@@ -638,5 +641,92 @@ test('after a spawn returns, the pane shows the agent once the bookkeeping queue
   await afterBookkeeping(clock)
   expect(await ui.find({ type: 'Text', text: /grumpy-security-nag\s+floor/ })).toBeDefined()
   expect(statuses[statuses.length - 1]).toBe('fan-out 0/1')
+  await ui.unmount()
+})
+
+/** The engine beneath the mod, recording each `ui.view` ask and each toast; `answer` decides what the view says back. */
+function viewWorld(on: On, answer: () => { deny?: string }) {
+  const toasts: string[] = []
+  const { clock } = world(on, [], toasts)
+  const asked: (string | undefined)[] = []
+  on('ui.view', ($, e) => {
+    asked.push(e.agentId)
+    return { value: answer() }
+  })
+  return { asked, toasts, clock }
+}
+
+test("a row's view button shows that agent's transcript", async ($, on) => {
+  const { asked, toasts, clock } = viewWorld(on, () => ({}))
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'view-grumpy-security-nag' })
+  await afterBookkeeping(clock)
+  expect(asked).toEqual(['agent-1'])
+  expect(toasts).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('after a re-dispatch, the view button shows the new dispatch', async ($, on) => {
+  const { asked, clock } = viewWorld(on, () => ({}))
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  // No verdict line: the member is owed its one re-dispatch.
+  await finish($, 'agent-1', 'I ran out of time.')
+  await afterBookkeeping(clock)
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /dispatch 2/ })).toBeDefined()
+  await ui.press({ key: 'view-grumpy-security-nag' })
+  await afterBookkeeping(clock)
+  expect(asked).toEqual(['agent-2'])
+  await ui.unmount()
+})
+
+test('a refused view toasts the reason and the pane still draws', async ($, on) => {
+  const { toasts, clock } = viewWorld(on, () => ({ deny: 'no agent holds the id' }))
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'view-grumpy-security-nag' })
+  await afterBookkeeping(clock)
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toContain('no agent holds the id')
+  expect(await ui.find({ type: 'Text', text: /grumpy-security-nag\s+floor/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a view call that throws toasts the version it needs, and the press settles', async ($, on) => {
+  // A call that fails, as `$.ui.view` does on an engine older than 2.1.300.
+  const { toasts, clock } = viewWorld(on, () => {
+    throw new Error('ui.view is not a function')
+  })
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await expect(ui.press({ key: 'view-grumpy-security-nag' })).resolves.toBeDefined()
+  await afterBookkeeping(clock)
+  expect(toasts.some(t => t.includes('2.1.300 or later'))).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /grumpy-security-nag\s+floor/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test("a workflow run's rows have no view button; a main-loop run's rows have one", async ($, on) => {
+  const { clock } = world(on)
+  await $.agent.spawn({ ...spawnOf('general-purpose'), workflow: { runId: 'wf_abc123def', agentIndex: 1 } })
+  await afterBookkeeping(clock)
+  let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /workflow abc123de/ })).toBeDefined()
+  // A workflow agent's member key is its own id.
+  expect(await ui.find({ type: 'Button', key: 'view-agent-1' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'clear' })).toBeDefined()
+  await ui.unmount()
+
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'view-grumpy-security-nag' })).toBeDefined()
   await ui.unmount()
 })

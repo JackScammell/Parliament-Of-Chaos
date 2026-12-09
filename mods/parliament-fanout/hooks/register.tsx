@@ -116,6 +116,28 @@ async function clearRuns($: EngineInterface): Promise<void> {
 }
 
 /**
+ * Puts one agent's transcript in the main view (a row's view button), as the
+ * tasks list does. A refusal toasts its reason; a call that throws (no
+ * `$.ui.view` before Claude Code 2.1.300) toasts the version it needs.
+ * Display only: nothing here changes a run, a member or a verdict.
+ */
+async function viewAgent($: EngineInterface, agentId: string): Promise<void> {
+  let message: string | undefined
+  try {
+    const shown = await $.ui.view({ agentId })
+    if (shown.deny !== undefined) message = `Cannot show that agent's transcript: ${printable(shown.deny)}`
+  } catch {
+    message = "Showing an agent's transcript needs Claude Code 2.1.300 or later."
+  }
+  if (message === undefined) return
+  try {
+    await $.ui.toast(message)
+  } catch {
+    // A toast that fails changes nothing.
+  }
+}
+
+/**
  * Blits the next ghost frame. One at a time: a timer tick that lands while a
  * slow blit is still out is skipped, not queued, so frames never pile up and
  * deaths never speed along.
@@ -594,6 +616,9 @@ export const register: Register = on => {
     const name = Math.min(Math.max(...run.members.map(m => m.type.length), 12), 36)
     const earlier = list.slice(0, -1).reverse()
     const warnings = warningsFor(run)
+    // A workflow's agents carry ids the tasks list never names, so `$.ui.view`
+    // could never show one: their rows get no view button.
+    const canView = !(run.parentId ?? '').startsWith('workflow:')
     // The pane's one row budget, the same `wantedRowsFor` asks for: every row
     // but the chart's, which takes what is left.
     const budget = paneRows({ members: run.members.length, ghostRows, warnings, earlier: earlier.length, words, columns })
@@ -624,6 +649,7 @@ export const register: Register = on => {
         {ghosts}
 
         {run.members.map(member => {
+          // The latest attempt: after a re-dispatch, the button opens the new dispatch.
           const last = latest(member)
           const verdict = memberVerdict(member)
           const retry = member.attempts.length > 1 ? ` (dispatch ${member.attempts.length})` : ''
@@ -642,6 +668,9 @@ export const register: Register = on => {
                 <Text color={VERDICT_COLOR[verdict]}>{verdict.padEnd(19)}</Text>
               ) : (
                 <Text color={statusColor}>{last.status.padEnd(19)}</Text>
+              )}
+              {canView && (
+                <Button key={`view-${key}`} label="view" plain onPress={() => void viewAgent($, last.agentId).catch(() => {})} />
               )}
               <Text wrap="truncate">
                 {seconds(last.durationMs)}

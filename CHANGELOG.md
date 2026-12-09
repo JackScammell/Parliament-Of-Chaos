@@ -5,6 +5,15 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added: `parliament-fanout` 0.2.0
+
+- **A view button on each row of the fan-out pane** (#78). A press shows that agent's
+  transcript in the main view, as the tasks list does. Rows from a workflow run have no
+  button. It needs Claude Code 2.1.300 or later; on an older version a press shows a toast and
+  the mod works as before. The mod's minimum version stays 2.1.290.
+
 ## [1.29.0] - 2026-12-02
 
 **"The Fan-out Pane"**: the marketplace now lists a second plugin, the optional

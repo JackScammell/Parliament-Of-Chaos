@@ -9,7 +9,7 @@ and under the runs it draws a burn-up of your 5-hour usage window.
 The pane is a display. It never changes, delays, or refuses anything: every hook passes its
 event on unchanged, and the orchestrator's tally remains the record.
 
-It is a separate plugin from `chaos`, with its own version (0.1.2). Installing or updating one
+It is a separate plugin from `chaos`, with its own version (0.2.0). Installing or updating one
 does not install or update the other.
 
 ## Install
@@ -96,6 +96,13 @@ status, until there is one), the duration, `(dispatch N)` after a re-dispatch, `
 dispatch` when a member was dispatched again although no re-dispatch was owed (it was still
 live, had already given a verdict, or had already had its re-dispatch), and the agent's description.
 Runs before the current one are listed below, one line each.
+
+**The view button.** Each row has a **view** button after the verdict or status. A press puts
+that agent's transcript in the main view, as a choice from the tasks list does. After a
+re-dispatch, it shows the newest dispatch. Rows in a workflow's run have no button: Claude Code
+cannot show a workflow agent's transcript there. If Claude Code refuses (for example, the tasks
+list no longer shows the agent), a toast gives its reason. The button needs Claude Code 2.1.300
+or later. On an older version a press shows a toast that says so, and nothing else changes.
 
 A new agent appears, and a finished one updates, a moment after the event rather than at once:
 the spawn and completion hooks hand their bookkeeping to a detached queue and return straight
