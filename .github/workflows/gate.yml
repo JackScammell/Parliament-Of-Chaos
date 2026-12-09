@@ -278,7 +278,7 @@ jobs:
 
       # The mod states its oldest supported Claude Code version twice: in its README and in
       # engines["claude-code"] (#70). The rules are in scripts/ci/mod_engines_check.sh;
-      # hook-fixture tests them. Needs only jq, so it runs before any mod code.
+      # hook-fixture tests them. Needs only jq, grep and sed, so it runs before any mod code.
       - name: Mod engines floor matches the README floor
         run: bash scripts/ci/mod_engines_check.sh "$MOD_DIR"
 

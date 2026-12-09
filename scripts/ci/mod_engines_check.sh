@@ -28,11 +28,13 @@ VERSION_RE='^[0-9]+(\.[0-9]+)*$'
 [ -f "$README" ] || fail "$README not found"
 
 # The README contract: the pattern is the same one the inline gate.yml check used.
+# One BRE holds the pattern, so the count and the capture always match the same lines.
+BULLET_RE='^- \*\*Claude Code \([0-9.]*\) or later\.\*\*'
 # Count the bullet lines first: an empty capture still counts as one bullet.
-count="$(grep -c '^- \*\*Claude Code [0-9.]* or later\.\*\*' "$README" || true)"
+count="$(grep -c "$BULLET_RE" "$README" || true)"
 [ "$count" -gt 0 ] || fail "README floor bullet not found in $README"
 [ "$count" -eq 1 ] || fail "more than one README floor bullet in $README"
-floor="$(sed -n 's/^- \*\*Claude Code \([0-9.]*\) or later\.\*\*.*/\1/p' "$README")"
+floor="$(sed -n "s/${BULLET_RE}.*/\\1/p" "$README")"
 [[ "$floor" =~ $VERSION_RE ]] || fail "README floor in $README is not a plain dotted number"
 
 { [ -f "$MANIFEST" ] && jq -e . "$MANIFEST" >/dev/null 2>&1; } || fail "cannot read $MANIFEST"
