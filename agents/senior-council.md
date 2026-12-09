@@ -7,7 +7,7 @@ model: inherit
 color: pink
 permissionMode: default
 memory: project
-effort: high
+effort: medium
 maxTurns: 30
 tools:
   - Task(backend-goblin)

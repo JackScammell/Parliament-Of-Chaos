@@ -3,7 +3,7 @@ name: test-prophet
 description: >-
   Testing strategist. Plans and reviews test suites, identifies coverage gaps,
   and provides example tests.
-model: inherit
+model: sonnet
 color: yellow
 permissionMode: default
 memory: project
