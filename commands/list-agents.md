@@ -10,7 +10,7 @@ Display all Parliament of Chaos agents grouped by category.
 ## Process
 
 1. Read all `agents/*.md` files
-2. Extract name and description from YAML frontmatter
+2. Extract `name`, `description`, `model` and `effort` from YAML frontmatter
 3. Group by category:
    - **Orchestrators**: senior-council, deliberation-conductor
    - **Planning**: project-oracle, scope-weaver
@@ -22,22 +22,24 @@ Display all Parliament of Chaos agents grouped by category.
 
 ```
 ## Orchestrators (2)
-| Agent | Description |
+| Agent | Model | Effort | Description |
 
 ## Planning Agents (2)
-| Agent | Description |
+| Agent | Model | Effort | Description |
 
 ## Utility (1)
-| Agent | Description |
+| Agent | Model | Effort | Description |
 
 ## Specialists (16)
-| Agent | Description |
+| Agent | Model | Effort | Description |
 
 ## Grumpy Reviewers (12)
-| Agent | Description |
+| Agent | Model | Effort | Description |
 ```
 
 List agents alphabetically within each category. The five subtotals sum to the 33-agent fleet.
+Show the `model` and `effort` values exactly as the frontmatter gives them (`inherit` means the
+session model). Do not copy them from a table in this file: the agent files are the source.
 
 ## Notes
 

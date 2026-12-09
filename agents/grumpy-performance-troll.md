@@ -3,12 +3,12 @@ name: grumpy-performance-troll
 description: >-
   Performance critic. Analyses code for performance and resource efficiency,
   identifies bottlenecks and recommends optimisations.
-model: sonnet
+model: inherit
 color: red
 permissionMode: default
 memory: user
 background: true
-effort: low
+effort: medium
 maxTurns: 5
 disallowedTools:
   - Edit

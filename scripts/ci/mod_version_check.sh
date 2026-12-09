@@ -18,6 +18,8 @@
 # `sort -V` does not order as semver. The mod name must be lower-case letters,
 # digits and hyphens. Both rules also keep PR-controlled text out of the
 # workflow commands that this script prints.
+# A marketplace.json that cannot be read, or that has no entry, two or more
+# entries, or an entry with no version for the mod, fails with its own message.
 # Exit 0 = pass, 1 = fail. Tested by scripts/ci/mod_version_fixture.sh.
 # ============================================================================
 set -euo pipefail
@@ -25,6 +27,7 @@ set -euo pipefail
 MOD_DIR="${1:?usage: mod_version_check.sh <mod-dir> [<base-ref>]}"
 BASE="${2:-}"
 MANIFEST="$MOD_DIR/.claude-plugin/plugin.json"
+MARKET=.claude-plugin/marketplace.json
 
 fail() { echo "::error::$*"; exit 1; }
 VERSION_RE='^[0-9]+(\.[0-9]+)*$'
@@ -34,7 +37,13 @@ name="$(jq -er '.name' "$MANIFEST")" || fail "cannot read .name from $MANIFEST"
 [[ "$name" =~ ^[a-z0-9-]+$ ]] || fail "$MANIFEST .name must use only a-z, 0-9 and -"
 own="$(jq -er '.version' "$MANIFEST")" || fail "cannot read .version from $MANIFEST"
 check_version "$own" "$MANIFEST"
-listed="$(jq -r --arg n "$name" '.plugins[] | select(.name == $n) | .version' .claude-plugin/marketplace.json)"
+# jq -e exits 0 for the number 0, so a missing entry reaches the count test.
+count="$(jq -e --arg n "$name" '[.plugins[] | select(.name == $n)] | length' "$MARKET")" \
+  || fail "cannot read $MARKET"
+[ "$count" -ge 1 ] || fail "no marketplace.json entry for $name"
+[ "$count" -eq 1 ] || fail "more than one marketplace.json entry for $name"
+listed="$(jq -er --arg n "$name" '.plugins[] | select(.name == $n) | .version' "$MARKET")" \
+  || fail "marketplace.json entry for $name has no version"
 check_version "$listed" "marketplace.json entry for $name"
 [ "$own" = "$listed" ] || fail "mod $name: plugin.json version is '$own' but marketplace.json lists '$listed'"
 

@@ -12,10 +12,12 @@
 #                          `claude plugin validate --strict` + `claude plugin test` on the mod
 #                          (mods/parliament-fanout), and the mod version check: the mod's
 #                          two versions agree, and a PR that changes the mod raises its
-#                          version (scripts/ci/mod_version_check.sh) — BLOCKING
+#                          version (scripts/ci/mod_version_check.sh), and the engines floor
+#                          equals the README floor (scripts/ci/mod_engines_check.sh) — BLOCKING
 #   hook-fixture         : fires fixture payloads through src/hooks/log_event.sh, and tests
 #                          install_smoke.sh's per-manifest skip decision, plugin list
-#                          reading and the mod version check (bash, git, jq, awk, grep)
+#                          reading, the mod version check and the mod engines floor check
+#                          (bash, git, jq, awk, grep, sed)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py, python3 + pyyaml only)
 #
 # What green does NOT mean: see "Not verified by this gate" in scripts/ci/install_smoke.sh
@@ -35,6 +37,9 @@ on:
 # still floats on "latest". The unpinned-CLI trade-off is only acceptable because
 # the worst case is a corrupted (and, post-inversion, non-blocking) gate verdict,
 # not exfiltration. If secrets are ever needed, pin the canary first — or drop it.
+# Each job also re-states `contents: read` and checks out with persist-credentials: false
+# (#99), so a change to the block below does not widen any job, and no step can read the
+# token back from .git/config.
 permissions:
   contents: read
 
@@ -105,8 +110,12 @@ jobs:
     name: install-smoke (headless plugin load, pinned CLI)
     runs-on: ubuntu-latest
     timeout-minutes: 6
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
 
       - name: Install Claude Code CLI (pinned)
         run: |
@@ -172,8 +181,12 @@ jobs:
     name: install-smoke canary (CLI latest, non-blocking)
     runs-on: ubuntu-latest
     timeout-minutes: 6
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
 
       # continue-on-error is set at STEP level, not job level, so the job still finishes
       # green and the annotation step below always runs: a swallowed failure with no
@@ -225,11 +238,11 @@ jobs:
   # proves the marketplace still loads with it listed (on CLAUDE_CLI_VERSION), but only a
   # mod-capable CLI can compile its hook modules and run its tests. Same posture as
   # install-smoke: SHA-pinned checkout, read-only token, no secrets, stdin closed on every
-  # CLI call, throwaway CLAUDE_CONFIG_DIR, no phone-home. Stricter in two ways (v1.29.0
-  # security review), because `claude plugin test` EXECUTES the mod's code: the token is
-  # re-scoped to read-only at job level (does not rely on the workflow-level block
-  # surviving future edits), and the checkout does not persist the token into .git/config,
-  # so nothing the mod's tests run can read it back.
+  # CLI call, throwaway CLAUDE_CONFIG_DIR, no phone-home. Like every job here (#99; first
+  # added to this job in the v1.29.0 security review), the token is re-scoped to read-only
+  # at job level (does not rely on the workflow-level block surviving future edits), and the
+  # checkout does not persist the token into .git/config. It matters most here, because
+  # `claude plugin test` EXECUTES the mod's code: nothing the mod's tests run can read it back.
   mod-check:
     name: mod-check (chaos smoke + validate + test mods/parliament-fanout, pinned mod CLI)
     runs-on: ubuntu-latest
@@ -274,6 +287,12 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: bash scripts/ci/mod_version_check.sh "$MOD_DIR" ${BASE_REF:+"origin/$BASE_REF"}
 
+      # The mod states its oldest supported Claude Code version twice: in its README and in
+      # engines["claude-code"] (#70). The rules are in scripts/ci/mod_engines_check.sh;
+      # hook-fixture tests them. Needs only jq, grep and sed, so it runs before any mod code.
+      - name: Mod engines floor matches the README floor
+        run: bash scripts/ci/mod_engines_check.sh "$MOD_DIR"
+
       - name: Validate and test the mod
         run: |
           set -euo pipefail
@@ -286,19 +305,18 @@ jobs:
           # --strict makes a type warning in the mod's modules or tests fail the job,
           # as REQUIRE_PLUGIN_VALIDATE does for chaos.
           claude plugin validate --strict "$MOD_DIR" </dev/null
-          # The engines floor must equal the README floor (#70).
-          floor="$(sed -n 's/^- \*\*Claude Code \([0-9.]*\) or later\.\*\*.*/\1/p' "$MOD_DIR/README.md")"
-          [ -n "$floor" ] || { echo "::error::README floor bullet not found in $MOD_DIR/README.md"; exit 1; }
-          range="$(jq -r '.engines["claude-code"] // "(missing)"' "$MOD_DIR/.claude-plugin/plugin.json")"
-          [ "$range" = ">=$floor" ] || { echo "::error::engines claude-code is '$range'; the README floor needs '>=$floor'"; exit 1; }
           claude plugin test "$MOD_DIR" </dev/null
 
   hook-fixture:
     name: hook-fixture (log_event.sh contract)
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
 
       # install_smoke.sh reads `claude plugin list` through plugin_list_parse.sh; this
       # pins that reading (block, enabled, failure marker, version) on canned CLI output (#83).
@@ -318,12 +336,21 @@ jobs:
       - name: Test the mod version check
         run: bash scripts/ci/mod_version_fixture.sh
 
+      # mod-check runs mod_engines_check.sh on this repo; this pins its pass and fail cases
+      # (match, missing or extra README bullet, missing engines, not a minimum) on throwaway mods.
+      - name: Test the mod engines floor check
+        run: bash scripts/ci/mod_engines_fixture.sh
+
   conformance:
     name: conformance (repo shape)
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
 
       - name: Ensure PyYAML
         run: |
