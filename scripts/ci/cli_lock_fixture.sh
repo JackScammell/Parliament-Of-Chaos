@@ -29,6 +29,9 @@
 #   no-record        install-cjs.sha256 missing                 -> FAIL
 #   record-drift     install-cjs.sha256 for another version     -> FAIL
 #   bad-record-hash  install-cjs.sha256 hash not 64 hex         -> FAIL
+#   extra-package    a package that is not claude-code(-*)      -> FAIL
+#   dup-record       install-cjs.sha256 with a second, wrong    -> pass
+#                    version and sha256 line (first match counts)
 # ============================================================================
 set -uo pipefail
 
@@ -130,6 +133,10 @@ d="$(new_case record-drift)"; sed 's/^version .*/version 0.0.1/' "$REAL/install-
                               expect record-drift "$d" 1 "records install.cjs for '0.0.1'"
 d="$(new_case bad-record-hash)"; sed 's/^sha256 .*/sha256 abc/' "$REAL/install-cjs.sha256" > "$d/install-cjs.sha256"
                               expect bad-record-hash "$d" 1 "no valid sha256 line (got 'abc')"
+d="$(new_case extra-package)"; edit "$d/package-lock.json" '.packages["node_modules/left-pad"] = .packages[$k]' --arg k "$K_X64"
+                              expect extra-package "$d" 1 "entry 'node_modules/left-pad' that is not $MAIN"
+d="$(new_case dup-record)";   printf 'version 0.0.1\nsha256 abc\n' >> "$d/install-cjs.sha256"
+                              expect dup-record "$d" 0 'with sha512 integrity'
 
 echo "cli lock fixture: $CASES case(s), $FAILURES failure(s)"
 [ "$FAILURES" -eq 0 ]

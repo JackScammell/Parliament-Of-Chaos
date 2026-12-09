@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# ============================================================================
+# Parliament of Chaos — test for scripts/ci/cli_locked_install.sh (#84)
+#
+# Pure bash + jq; no real npm, node or claude CLI, and no network. Each case
+# copies cli_locked_install.sh, cli_lock_check.sh and the real lock folder to
+# a throwaway directory. Stub `npm`, `node` and `claude` commands go first on
+# PATH: the npm stub writes a stub install.cjs where npm ci puts the package,
+# and the node stub only records that it ran. Each case asserts the exit code,
+# a piece of the output, and whether the setup script ran:
+#   match            install.cjs hash = the record           -> pass, node runs,
+#                                                               bin folder on GITHUB_PATH
+#   mismatch         install.cjs hash differs from the record -> FAIL, node does not run
+#   no-install-cjs   npm ci gives no install.cjs              -> FAIL, node does not run
+#   extra-require    install.cjs requires ./helper.cjs        -> FAIL, node does not run
+#   empty-record     the record has no sha256 line (the lock  -> FAIL, node does not run
+#                    check is stubbed out, so this proves the
+#                    install script's own guard)
+#   assert-ok        the locked claude reports the pin        -> pass
+#   assert-version   the locked claude reports another version -> FAIL
+#   assert-shadow    another claude comes first on PATH       -> FAIL
+# ============================================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REAL="$SCRIPT_DIR/claude-cli"
+MAIN="@anthropic-ai/claude-code"
+
+command -v jq >/dev/null 2>&1 || { echo "ERROR: required tool not found: jq" >&2; exit 2; }
+
+PIN="$(jq -r --arg m "$MAIN" '.dependencies[$m]' "$REAL/package.json")"
+case "$PIN" in
+  [0-9]*.[0-9]*.[0-9]*) ;;
+  *) echo "ERROR: cannot read the pin from $REAL/package.json (got '$PIN')" >&2; exit 2 ;;
+esac
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+FAILURES=0
+CASES=0
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+# The stub install.cjs. Its hash goes in the record of the cases that must pass.
+GOOD_CJS="$WORK/good-install.cjs"
+printf "const name = require('./package.json').name\nconst fs = require('fs')\n" > "$GOOD_CJS"
+GOOD_HASH="$(sha256_of "$GOOD_CJS")"
+
+# new_case <case>: a fresh copy of the two scripts and the lock folder, a stub
+# bin folder, and a record that holds GOOD_HASH for the pin. Prints its path.
+new_case() {
+  local dir="$WORK/$1"
+  mkdir -p "$dir/ci/claude-cli" "$dir/stubs" "$dir/runner"
+  cp "$SCRIPT_DIR/cli_locked_install.sh" "$SCRIPT_DIR/cli_lock_check.sh" "$dir/ci/"
+  cp "$REAL/package.json" "$REAL/package-lock.json" "$dir/ci/claude-cli/"
+  printf 'version %s\nsha256 %s\n' "$PIN" "$GOOD_HASH" > "$dir/ci/claude-cli/install-cjs.sha256"
+  : > "$dir/github_path"
+  # npm stub: `npm ci --prefix <dir> ...` writes $STUB_CJS (if set) as the
+  # package's install.cjs, like a real npm ci would.
+  cat > "$dir/stubs/npm" <<'STUB'
+#!/usr/bin/env bash
+prefix=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in --prefix) prefix="$2"; shift ;; esac
+  shift
+done
+pkg="$prefix/node_modules/@anthropic-ai/claude-code"
+mkdir -p "$pkg"
+[ -n "${STUB_CJS:-}" ] && cp "$STUB_CJS" "$pkg/install.cjs"
+exit 0
+STUB
+  # node stub: records that the setup script ran.
+  cat > "$dir/stubs/node" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$NODE_LOG"
+STUB
+  chmod +x "$dir/stubs/npm" "$dir/stubs/node"
+  printf '%s\n' "$dir"
+}
+
+# run_install <dir> <stub-cjs or empty>: prints the output; returns the exit code.
+run_install() {
+  local dir="$1" cjs="$2"
+  PATH="$dir/stubs:$PATH" RUNNER_TEMP="$dir/runner" GITHUB_PATH="$dir/github_path" \
+    NODE_LOG="$dir/node.log" STUB_CJS="$cjs" \
+    bash "$dir/ci/cli_locked_install.sh" install "$PIN" 2>&1
+}
+
+# expect_install <case> <dir> <stub-cjs> <want-exit> <want-text> <want-node: ran|not-run>
+expect_install() {
+  local name="$1" dir="$2" cjs="$3" want="$4" text="$5" node="$6" out rc ran=not-run
+  CASES=$((CASES + 1))
+  out="$(run_install "$dir" "$cjs")"
+  rc=$?
+  [ -s "$dir/node.log" ] && ran=ran
+  if [ "$rc" -eq "$want" ] && [[ "$out" == *"$text"* ]] && [ "$ran" = "$node" ]; then
+    echo "  ok: $name (exit $rc, node $ran)"
+  else
+    echo "FAIL: $name -> exit $rc (want $want), node $ran (want $node), want '$text'; output: $out" >&2
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+
+# expect_assert <case> <dir> <path-prefix> <want-exit> <want-text>
+expect_assert() {
+  local name="$1" dir="$2" prefix="$3" want="$4" text="$5" out rc
+  CASES=$((CASES + 1))
+  out="$(PATH="$prefix:$PATH" RUNNER_TEMP="$dir/runner" \
+    bash "$dir/ci/cli_locked_install.sh" assert "$PIN" 2>&1)"
+  rc=$?
+  if [ "$rc" -eq "$want" ] && [[ "$out" == *"$text"* ]]; then
+    echo "  ok: $name (exit $rc)"
+  else
+    echo "FAIL: $name -> exit $rc, want $want with '$text'; output: $out" >&2
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+
+# make_claude <bin-dir> <version>: a stub `claude --version`.
+make_claude() {
+  mkdir -p "$1"
+  printf '#!/usr/bin/env bash\necho "%s (Claude Code)"\n' "$2" > "$1/claude"
+  chmod +x "$1/claude"
+}
+
+d="$(new_case match)"
+expect_install match "$d" "$GOOD_CJS" 0 "matches the reviewed hash ($GOOD_HASH)" ran
+CASES=$((CASES + 1))
+if [ "$(cat "$d/github_path")" = "$d/runner/claude-cli/node_modules/.bin" ] \
+   && grep -qx 'install.cjs' "$d/node.log"; then
+  echo "  ok: match-path (bin folder on GITHUB_PATH, node ran install.cjs)"
+else
+  echo "FAIL: match-path -> GITHUB_PATH '$(cat "$d/github_path")', node log '$(cat "$d/node.log" 2>/dev/null)'" >&2
+  FAILURES=$((FAILURES + 1))
+fi
+
+BAD_CJS="$WORK/bad-install.cjs"
+{ cat "$GOOD_CJS"; echo "// changed"; } > "$BAD_CJS"
+d="$(new_case mismatch)"
+expect_install mismatch "$d" "$BAD_CJS" 1 "not the reviewed $GOOD_HASH" not-run
+
+d="$(new_case no-install-cjs)"
+expect_install no-install-cjs "$d" "" 1 "::error::npm ci gave no install.cjs" not-run
+
+REQ_CJS="$WORK/req-install.cjs"
+{ cat "$GOOD_CJS"; echo "const h = require('./helper.cjs')"; } > "$REQ_CJS"
+d="$(new_case extra-require)"
+printf 'version %s\nsha256 %s\n' "$PIN" "$(sha256_of "$REQ_CJS")" > "$d/ci/claude-cli/install-cjs.sha256"
+expect_install extra-require "$d" "$REQ_CJS" 1 "loads other package files (require('./helper.cjs')" not-run
+
+d="$(new_case empty-record)"
+printf 'version %s\n' "$PIN" > "$d/ci/claude-cli/install-cjs.sha256"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$d/ci/cli_lock_check.sh"
+expect_install empty-record "$d" "$GOOD_CJS" 1 "install-cjs.sha256 has no sha256 line" not-run
+
+d="$(new_case assert)"
+make_claude "$d/runner/claude-cli/node_modules/.bin" "$PIN"
+expect_assert assert-ok "$d" "$d/runner/claude-cli/node_modules/.bin" 0 "$PIN (Claude Code)"
+make_claude "$d/runner/claude-cli/node_modules/.bin" "0.0.1"
+expect_assert assert-version "$d" "$d/runner/claude-cli/node_modules/.bin" 1 "is not the pin $PIN"
+make_claude "$d/other" "$PIN"
+expect_assert assert-shadow "$d" "$d/other:$d/runner/claude-cli/node_modules/.bin" 1 "not the locked install"
+
+echo "cli install fixture: $CASES case(s), $FAILURES failure(s)"
+[ "$FAILURES" -eq 0 ]

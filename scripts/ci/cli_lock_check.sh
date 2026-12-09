@@ -21,8 +21,12 @@
 #     sha512 integrity. An absent platform entry other than linux-x64 is fine;
 #   - any checked entry has a "resolved" URL outside the npm registry
 #     (https://registry.npmjs.org/);
+#   - the lockfile has any package entry other than the main package and its
+#     platform packages (@anthropic-ai/claude-code-*);
 #   - install-cjs.sha256 (the reviewed hash of the setup script) is missing,
-#     records another version, or has no 64-hex sha256 line.
+#     records another version, or has no 64-hex sha256 line. Only the first
+#     "version" line and the first "sha256" line count. This script does not
+#     compare the hash: cli_locked_install.sh does that after npm ci.
 # Exit 2: bad usage or jq not found.
 # ============================================================================
 set -uo pipefail
@@ -97,14 +101,21 @@ else
     check_entry "$other" 0
   done < <(jq -r --arg p "node_modules/$MAIN-" \
     '.packages | keys[] | select(startswith($p)) | ltrimstr("node_modules/")' "$LOCK")
+  # No other package may be in the lockfile: npm ci would install it unchecked.
+  while IFS= read -r extra; do
+    [ -n "$extra" ] || continue
+    err "$LOCK has an entry '$extra' that is not $MAIN or one of its platform packages"
+  done < <(jq -r --arg m "node_modules/$MAIN" --arg p "node_modules/$MAIN-" \
+    '.packages | keys[] | select(. != "" and . != $m and (startswith($p) | not))' "$LOCK")
 fi
 
 # The reviewed install.cjs hash must be for this pin, so a pin bump forces a new review.
 if [ ! -f "$RECORD" ]; then
   err "$RECORD is missing (the reviewed install.cjs hash)"
 else
-  rver="$(awk '$1 == "version" {print $2}' "$RECORD")"
-  rhash="$(awk '$1 == "sha256" {print $2}' "$RECORD")"
+  # First match only, so a repeated line cannot give a multi-line value.
+  rver="$(awk '$1 == "version" {print $2; exit}' "$RECORD")"
+  rhash="$(awk '$1 == "sha256" {print $2; exit}' "$RECORD")"
   [ "$rver" = "$WANT" ] || err "$RECORD records install.cjs for '${rver:-none}'; the Gate pin is '$WANT' (read the new install.cjs, then record its hash)"
   [[ "$rhash" =~ ^[0-9a-f]{64}$ ]] || err "$RECORD has no valid sha256 line (got '${rhash:-none}')"
 fi

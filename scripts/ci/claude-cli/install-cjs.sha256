@@ -2,6 +2,11 @@
 # cli_locked_install.sh runs install.cjs only when its sha256 matches this line.
 # At 2.1.340 it makes no network calls and downloads nothing: it copies the
 # binary from the platform package, which the lockfile already checked.
+# The hash covers install.cjs only, not other files that it loads. At 2.1.340
+# it loads only Node built-ins and ./package.json (which the lockfile checks).
+# cli_locked_install.sh refuses an install.cjs that has a literal relative
+# require of any other file, but a pin bump must still read every file that
+# the new install.cjs loads.
 # A pin bump: read the new install.cjs, then set both lines below.
 # cli_lock_check.sh fails while "version" differs from the pin.
 version 2.1.340

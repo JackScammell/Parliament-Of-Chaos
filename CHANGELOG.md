@@ -18,11 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   download. At 2.1.340 it downloads nothing; it copies the binary from the checked platform
   package. The program does not work without it, so it cannot be turned off. The workflow runs
   it only when its sha256 matches the reviewed hash in `scripts/ci/claude-cli/install-cjs.sha256`,
-  so a pin bump that changes the setup script fails until someone reads it again.
+  so a pin bump that changes the setup script fails until someone reads it again. The hash
+  covers `install.cjs` only. The workflow also refuses an `install.cjs` that loads another file
+  of its package by a relative path, and the pin-bump notes say to read every file it loads.
 - **The lockfile must match the pin.** `scripts/ci/cli_lock_check.sh` fails the job when the
   lockfile and the pin in `gate.yml` disagree, when a package comes from a host other than the
-  npm registry, or when the reviewed setup-script hash is for another version. `hook-fixture`
-  tests it (`scripts/ci/cli_lock_fixture.sh`). A new assert step in each pinned job checks that
+  npm registry, when the lockfile holds any other package, or when the reviewed setup-script
+  hash is for another version. `hook-fixture` tests it (`scripts/ci/cli_lock_fixture.sh`), and
+  tests the install script's hash gate and assert step with stub commands
+  (`scripts/ci/cli_install_fixture.sh`). A new assert step in each pinned job checks that
   `claude` is the locked install at the pinned version. Both pinned jobs call one script,
   `scripts/ci/cli_locked_install.sh`, and cache the npm download, keyed on the lockfile.
 - **The canary job stays on "latest" with no lockfile, on purpose.** Its purpose is to try the

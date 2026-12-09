@@ -17,6 +17,11 @@
 #   3. The sha256 of the installed install.cjs (the package setup script) must
 #      equal the reviewed hash in install-cjs.sha256. A pin bump with a new
 #      install.cjs fails here until someone reads it and records the new hash.
+#      This script makes the hash comparison, after npm ci; cli_lock_check.sh
+#      checks only the record's version and format. The hash covers
+#      install.cjs only. At 2.1.340 install.cjs loads only Node built-ins and
+#      ./package.json, so this script also refuses an install.cjs that loads
+#      any other file of its own package by a literal relative require.
 #   4. node install.cjs (it copies the binary from the checked platform
 #      package), then the bin folder goes on GITHUB_PATH.
 # assert:
@@ -60,10 +65,30 @@ case "$MODE" in
 
     # The setup script runs with full runner rights, so run only the reviewed one.
     PKG_DIR="$CLI_DIR/node_modules/$MAIN"
-    WANT_HASH="$(awk '$1 == "sha256" {print $2}' "$LOCK_DIR/install-cjs.sha256")"
+    FIX="see the PIN BUMP comment at CLAUDE_CLI_VERSION in .github/workflows/gate.yml"
+    if [ ! -f "$PKG_DIR/install.cjs" ]; then
+      echo "::error::npm ci gave no install.cjs in $MAIN $PIN ($PKG_DIR). The package layout changed; read the new package and decide again how to check its setup ($FIX)."
+      exit 1
+    fi
+    # The hash covers install.cjs only, so a helper file that it loads is not
+    # covered. Refuse any literal relative require other than ./package.json.
+    # This is a tripwire for the pin-bump reader, not a proof: a computed
+    # require(name) does not match it.
+    EXTRA_REQ="$(grep -oE "require\(['\"]\.\.?/[^'\"]*['\"]\)" "$PKG_DIR/install.cjs" \
+      | grep -vE "^require\(['\"]\./package\.json['\"]\)$" || true)"
+    if [ -n "$EXTRA_REQ" ]; then
+      echo "::error::install.cjs in $MAIN $PIN loads other package files ($(echo "$EXTRA_REQ" | tr '\n' ' ')). The reviewed hash does not cover them; read them and decide again how to check them ($FIX)."
+      exit 1
+    fi
+    # First match only, so a repeated line cannot give a multi-line value.
+    WANT_HASH="$(awk '$1 == "sha256" {print $2; exit}' "$LOCK_DIR/install-cjs.sha256")"
+    if [ -z "$WANT_HASH" ]; then
+      echo "::error::$LOCK_DIR/install-cjs.sha256 has no sha256 line ($FIX)."
+      exit 1
+    fi
     GOT_HASH="$(sha256_of "$PKG_DIR/install.cjs")"
     if [ "$GOT_HASH" != "$WANT_HASH" ]; then
-      echo "::error::install.cjs in $MAIN $PIN has sha256 $GOT_HASH, not the reviewed $WANT_HASH. Read the new install.cjs; if it downloads nothing, record its hash in scripts/ci/claude-cli/install-cjs.sha256 (see the PIN BUMP comment in .github/workflows/gate.yml)."
+      echo "::error::install.cjs in $MAIN $PIN has sha256 $GOT_HASH, not the reviewed $WANT_HASH. Read the new install.cjs; if it downloads nothing, record its hash in scripts/ci/claude-cli/install-cjs.sha256 ($FIX)."
       exit 1
     fi
     echo "install.cjs sha256 matches the reviewed hash ($GOT_HASH)"
