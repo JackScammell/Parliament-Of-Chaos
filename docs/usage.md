@@ -583,7 +583,7 @@ Inventory pass runs because the question references the project. Likely panel: `
 
 #### Cost Profile
 
-`/ask-council` runs one synthesis pass at the council's `effort: high` plus 2–5 specialists at `effort: medium`. Expect roughly 2–3× the cost of `/summon-specialist`, and well under `/summon-council implement` (which adds the full default-panel (9 of 12 grumps) iteration loop) or `/debate-topic` (which adds multi-round convergence and voting).
+`/ask-council` runs one synthesis pass at the council's `effort: medium` plus 2–5 specialists at `effort: medium` (most on `sonnet`). Expect roughly 2–3× the cost of `/summon-specialist`, and well under `/summon-council implement` (which adds the full default-panel (9 of 12 grumps) iteration loop) or `/debate-topic` (which adds multi-round convergence and voting).
 
 #### Notes
 
@@ -895,7 +895,7 @@ Manage background monitoring agents for continuous code oversight.
 **Default monitors**: grumpy-code-reviewer, grumpy-security-nag, grumpy-testing-tyrant.
 **Full set**: All 12 grumpy reviewers.
 
-All monitoring agents are read-only and use `effort: low` with `maxTurns: 5` for minimal overhead.
+All monitoring agents are read-only and use `maxTurns: 5`. The 3 default monitors are logic reviewers and use `effort: medium`; the checklist reviewers use `effort: low`.
 
 ---
 

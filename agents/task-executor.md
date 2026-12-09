@@ -3,11 +3,11 @@ name: task-executor
 description: >-
   Task tracking utility. Handles safety checks, task loading, progress tracking
   and documentation. Used by senior-council during task implementation.
-model: inherit
+model: haiku
 color: green
 permissionMode: default
 memory: project
-effort: medium
+effort: low
 maxTurns: 20
 tools:
   - Read

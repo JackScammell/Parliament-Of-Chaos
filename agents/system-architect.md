@@ -3,7 +3,7 @@ name: system-architect
 description: >-
   Architecture advisor. Designs and evaluates system architecture, domain
   boundaries, scalability and maintainability.
-model: inherit
+model: sonnet
 color: orange
 permissionMode: default
 memory: project
