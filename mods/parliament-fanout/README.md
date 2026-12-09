@@ -35,9 +35,11 @@ or, inside Claude Code, `/plugin install parliament-fanout@chaos`.
   a note. Earlier versions ignore the field, and `claude plugin validate` there shows a safe
   "Unknown field" warning. The minimum was established by installing and testing each
   version: 2.1.247 to 2.1.278 have no `claude plugin test`, and 2.1.284 to 2.1.289 cannot load
-  this mod. From 2.1.290 it validates and every mod test passes, except three tests of the
-  view button: they stub the `ui.view` event, which the test engine has only from 2.1.300. CI
-  checks the mod on 2.1.340 (`CLAUDE_MOD_CLI_VERSION` in `.github/workflows/gate.yml`).
+  this mod. From 2.1.290 the mod loads and runs, and it validates. Every mod test passes there,
+  except three tests of the view button. Those tests stub the `ui.view` event, and the test
+  engine has that event only from 2.1.300. The limit is in the tests, not the mod: on 2.1.290
+  the view button shows a note that it needs 2.1.300. CI checks the mod on 2.1.340
+  (`CLAUDE_MOD_CLI_VERSION` in `.github/workflows/gate.yml`).
 
 - **A subscription, for the burn-up.** The 5-hour reading comes from the session's rate-limit
   windows, which exist only on a subscription. Until there is a reading the pane says: "No
