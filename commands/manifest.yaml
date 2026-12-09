@@ -428,7 +428,7 @@ commands:
     skill_surface: true
     effort: medium
     category: operations
-    notes: Aggregates activity.jsonl into per-agent frequency and effectiveness.
+    notes: Aggregates activity.jsonl into per-agent invocation counts.
 
   # --- Observability & Cost additions (Tier 3 — v1.12.0) ---
   - name: telemetry-query

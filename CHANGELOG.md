@@ -43,6 +43,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   must-inherit agent (an orchestrator, data-warlock, migration-monk or a reviewer) gets a pin.
   A new probe file, `scripts/ci/fixtures/pin_table_probes.json`, proves both checks can fail.
 
+### Added
+
+- **The agent name in the activity log (#94).** Each `activity.jsonl` record now carries an
+  `agent_type` field when Claude Code sends the agent name (for example
+  `chaos:grumpy-code-reviewer`). The hook removes control characters and caps the name at 64
+  characters, the same as the team member name. When no name is sent, the record has no
+  `agent_type` key. The record format version stays at 1.
+
+### Fixed
+
+- **`/telemetry-query --agent` and `--group-by agent` now use a real field.** They read
+  `agent_type`. A short name such as `grumpy-code-reviewer` also matches the plugin-prefixed
+  name. Records without a name group as `(no agent name)`.
+- **`/agent-usage-stats` now counts agent runs.** It counts one run for each `agent_start`
+  record, grouped by agent name. Before, it counted task records, which plain subagent runs
+  never write, and it read log paths that the hook does not write.
+  The report no longer lists turn counts, durations, token cost or approval rates. The
+  activity log does not record these, so the report could only show empty or invented values.
+  `/parliament-metrics`, `/cost-report estimate` and the README no longer say that the report
+  gives approval rates or token cost.
+
 ## [1.29.0] - 2026-12-02
 
 **"The Fan-out Pane"**: the marketplace now lists a second plugin, the optional
