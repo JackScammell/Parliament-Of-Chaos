@@ -66,8 +66,9 @@ agent. Examples: `/parliament-review`, `/summon-council` and `/implement-task-li
 no local record proves which line wins. When `--effort` is absent and the two lines differ:
 
 - Show both: `**Orchestrator effort**: high or medium (command line vs agent line; not verified)`.
-- Project the orchestrator at the higher level. The estimate is then an upper bound, so a budget
-  warning errs on the safe side.
+- Project the orchestrator at the higher level. Only the orchestrator part is then an upper
+  bound. The agent parts still come from the p50/p95 of history, so the total is not an upper
+  bound. Label the orchestrator line `upper bound` and never label the total that way.
 
 When the two lines match, or the fork names no `agent:`, use the command's line. *Measure the
 multipliers* below describes the check that settles this rule.
@@ -91,7 +92,10 @@ Parliament agent. Local records prove this order: the grumpy reviewers declared 
 before #100, and 1,661 of their runs ran at `low` in sessions at `medium`.
 
 A managed `maxEffortLevel` (v2.1.267) or `lockedEffortLevel` (v2.1.340) setting can cap or
-override every level above. When the user names such a setting, apply it before the multipliers.
+override every level above. `/cost-report` cannot read managed settings. When the user names such
+a setting, apply it before the multipliers. When the user names none, show this line in the
+output: `**Managed effort caps**: not detected (/cost-report cannot read maxEffortLevel or
+lockedEffortLevel; name them if your organisation sets them)`.
 
 ### Unknown effort
 
@@ -144,7 +148,14 @@ cases have no usable recorded effort. Project their tokens unscaled and label th
   default, not at the declared effort.
 
 An example: the 7 logic reviewers moved from `low` to `medium` in #100. Their history is at
-`low`, so their projection is past tokens × 1.00 / 0.55.
+`low`, so their projection is past tokens × 1.00 / 0.55, about 1.8×.
+
+**Label a changed effort as low confidence.** When a part's planned effort differs from the
+effort recorded with its past runs, the projection rests on an unmeasured ratio. The local
+evidence below suggests that 0.55× is too low per turn, so the 1.8× in the example can
+over-project. Mark each such part, and the total when it holds one:
+`**Agent effort**: ... (7 changed since past runs; low confidence, multipliers unmeasured)`.
+Do not drop the projection. A labelled figure is more useful than none.
 
 **Local evidence (no paid runs).** One maintainer's Claude Code subagent transcripts hold 2,773
 subagent runs (Claude Code 2.1.319 to 2.1.340). The Opus 5.5 runs at one effort level per run
@@ -201,12 +212,13 @@ Output:
 ```
 # Cost Estimate
 
-**Command**: /parliament-review
-**Orchestrator effort**: high or medium (command line vs agent line; not verified) — projected at high
-**Agent effort**: 6 at medium, 3 at low (from each agent's effort: line)
-**Estimated agents invoked**: 9 (all grumpy reviewers)
-**Estimated tokens**: 590K–960K (p50: 720K)
-**Estimated cost**: $2.66–$4.36 (p50: $3.25)
+**Command**: /parliament-review --all
+**Orchestrator effort**: high or medium (command line vs agent line; not verified) — projected at high (upper bound for this part only)
+**Agent effort**: 6 at medium, 3 at low (from each agent's effort: line; 6 changed since past runs; low confidence, multipliers unmeasured)
+**Managed effort caps**: not detected (/cost-report cannot read maxEffortLevel or lockedEffortLevel; name them if your organisation sets them)
+**Estimated agents invoked**: 9 (the default panel with --all, of 12 grumpy reviewers)
+**Estimated tokens**: 590K–960K (p50: 720K; low confidence)
+**Estimated cost**: $2.66–$4.36 (p50: $3.25; low confidence)
 
 ## Budget check
 - Current daily budget: $10.00
@@ -335,7 +347,8 @@ Historical spend panels depend on `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jso
    3. For each part (main thread and each agent) at a level in the multiplier table, first divide
       each past run's cost by m(effort recorded with that run), so a history with mixed levels is
       normalised run by run. Then take the p50/p95 of the normalised costs and multiply them by
-      m(planned). Leave past runs with no recorded effort unscaled.
+      m(planned). Leave past runs with no recorded effort unscaled. Label a part as low
+      confidence when its planned effort differs from the effort of its past runs.
       For a part at `unknown`, **skip this step** and suppress that part's projection — never
       substitute a multiplier. If any part is `unknown`, mark the total as a lower bound.
    4. Compute soft-cap delta and render each effort source for transparency (including the
