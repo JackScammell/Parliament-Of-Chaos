@@ -52,13 +52,12 @@ session that produced each event. `/parliament-metrics` uses three sources, in o
 
 When `${CLAUDE_EFFORT}` is set in the running session (v2.1.120), it is used as the
 default for newly emitted main-thread events that do not yet carry an explicit attribute.
-A subagent event (one with an `agent_id`) never takes this default: each agent runs at the
-`effort:` line in its own file, not at the session effort, so a subagent event without an
-attribute goes to `unknown` (#73). This
-means `/parliament-metrics --by-effort` works uniformly across event ages without
+This means `/parliament-metrics --by-effort` works uniformly across event ages without
 requiring users to pass `--mode` flags. Older events without effort data fall under
 `unknown` and are reported separately so partial historical data does not skew the
-breakdown.
+breakdown. A subagent event (one with an `agent_id`) never takes this default: each agent
+runs at the `effort:` line in its own file, not at the session effort, so a subagent event
+without an attribute goes to `unknown` (#73).
 
 ## Trigger attribution (Claude Code v2.1.126+)
 

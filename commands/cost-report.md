@@ -99,7 +99,7 @@ If a resolved level is not in the multiplier table below, report that part as `u
 (`**Main-thread effort**: unknown (source: ${CLAUDE_EFFORT}=<value>; no multiplier — projection
 suppressed)`). Apply the rule per part:
 
-- An `unknown` main thread suppresses the main-thread projection.
+- An `unknown` main thread suppresses the main-thread projection. Mark the total as a lower bound.
 - An `unknown` agent suppresses only that agent's projection. Mark the total as a lower bound:
   `**Estimated tokens**: at least 480K (1 agent at unknown effort not projected)`.
 
@@ -123,11 +123,15 @@ panels still render; only the effort-scaled projection is withheld.
 `${CLAUDE_PLUGIN_DATA}/cost-rates.json` under `effort_multipliers` override them.
 
 **Apply a ratio, not a raw multiplier.** History already holds the effect of the effort that
-each past run used. So the projected tokens for one agent (or for the main thread) are:
+each past run used. So normalise each past run by its own recorded effort, then project.
+For one agent (or for the main thread):
 
 ```
-projected = past tokens × m(planned effort) / m(effort recorded with the past runs)
+normalised run = run tokens / m(effort recorded with that run)
+projected      = p50 / p95 of the normalised runs × m(planned effort)
 ```
+
+Normalise run by run before the p50/p95, so a history with mixed levels stays correct.
 
 `m` is the multiplier from the table. Never multiply history by `m(planned effort)` alone,
 because the effort then counts twice: once in the past run and again in the estimate. Two
@@ -199,7 +203,7 @@ Output:
 
 **Command**: /parliament-review
 **Orchestrator effort**: high or medium (command line vs agent line; not verified) — projected at high
-**Agent effort**: 7 at medium, 2 at low (from each agent's effort: line)
+**Agent effort**: 6 at medium, 3 at low (from each agent's effort: line)
 **Estimated agents invoked**: 9 (all grumpy reviewers)
 **Estimated tokens**: 590K–960K (p50: 720K)
 **Estimated cost**: $2.66–$4.36 (p50: $3.25)
@@ -327,9 +331,11 @@ Historical spend panels depend on `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jso
    1. Resolve the main-thread effort and each agent's effort, in the orders documented under
       *Effort awareness*. For a forked command whose lines differ, keep both levels.
    2. Statically analyse the target command's `Process` block, look up historical per-agent cost
-      and the effort recorded with it.
-   3. For each part (main thread and each agent) at a level in the multiplier table, scale its
-      p50/p95 bounds by m(planned) / m(recorded). Project parts with no recorded effort unscaled.
+      and the effort recorded with each past run.
+   3. For each part (main thread and each agent) at a level in the multiplier table, first divide
+      each past run's cost by m(effort recorded with that run), so a history with mixed levels is
+      normalised run by run. Then take the p50/p95 of the normalised costs and multiply them by
+      m(planned). Leave past runs with no recorded effort unscaled.
       For a part at `unknown`, **skip this step** and suppress that part's projection — never
       substitute a multiplier. If any part is `unknown`, mark the total as a lower bound.
    4. Compute soft-cap delta and render each effort source for transparency (including the
