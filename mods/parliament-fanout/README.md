@@ -36,9 +36,11 @@ or, inside Claude Code, `/plugin install parliament-fanout@chaos`.
   "Unknown field" warning. The minimum was established by installing and testing each
   version: 2.1.247 to 2.1.278 have no `claude plugin test`, and 2.1.284 to 2.1.289 cannot load
   this mod. From 2.1.290 the mod loads and runs, and it validates. Every mod test passes there,
-  except the three view-button tests that stub the `ui.view` event: "a row's view button
+  except the five view-button tests that stub the `ui.view` event: "a row's view button
   shows that agent's transcript", "after a re-dispatch, the view button shows the new
-  dispatch" and "a refused view toasts the reason and the pane still draws". The test engine
+  dispatch", "a refused view toasts the reason and the pane still draws", "a view call that
+  fails for another reason toasts that reason, not the version" and "on an engine older than
+  2.1.300, any failed view call toasts the version note". The test engine
   has that event only from 2.1.300, and it has no way to skip a test. The limit is in the
   tests, not the mod: on 2.1.290 the view button shows a note that it needs 2.1.300. These
   results on 2.1.290 were measured by hand. CI checks the mod on 2.1.340 only
