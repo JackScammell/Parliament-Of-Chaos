@@ -699,10 +699,10 @@ test('a refused view toasts the reason and the pane still draws', async ($, on) 
 })
 
 test('a view call that throws toasts the version it needs, and the press settles', async ($, on) => {
-  // A call that fails, as `$.ui.view` does on an engine older than 2.1.300.
-  const { toasts, clock } = viewWorld(on, () => {
-    throw new Error('ui.view is not a function')
-  })
+  // No `ui.view` hook: the call fails, as it does on Claude Code older than 2.1.300.
+  // With no stub, this test also runs on the 2.1.290 floor, whose test engine has no `ui.view` event.
+  const toasts: string[] = []
+  const { clock } = world(on, [], toasts)
   await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
   await afterBookkeeping(clock)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
