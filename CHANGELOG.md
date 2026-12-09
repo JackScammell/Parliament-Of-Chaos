@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security: the CI checks that the Claude Code download is genuine (#84)
+
+- **The pinned CI jobs check the download's fingerprint.** `install-smoke` and `mod-check` now
+  install Claude Code with `npm ci` from a committed lockfile in `scripts/ci/claude-cli/`. npm
+  refuses the install if the main package or a platform package does not match its sha512
+  fingerprint. Before, the jobs only read the version number that the program reports.
+- **The setup script runs as its own command, after the check.** The install skips package
+  scripts. The workflow then runs the package's `install.cjs`, which is part of the checked
+  download. At 2.1.340 it downloads nothing; it copies the binary from the checked platform
+  package. The program does not work without it, so it cannot be turned off. The workflow runs
+  it only when its sha256 matches the reviewed hash in `scripts/ci/claude-cli/install-cjs.sha256`,
+  so a pin bump that changes the setup script fails until someone reads it again. The hash
+  covers `install.cjs` only; the pin-bump notes at `CLAUDE_CLI_VERSION` in `gate.yml` say
+  what else a pin bump must read.
+- **The lockfile must match the pin.** `scripts/ci/cli_lock_check.sh` fails the job when the
+  lockfile and the pin in `gate.yml` disagree, when a package comes from a host other than the
+  npm registry, when the lockfile holds any other package, or when the reviewed setup-script
+  hash is for another version. The lockfile must hold an entry for every platform package that
+  the main package lists, because `npm ci` refuses a lockfile without one. A platform package
+  that npm does not publish at the pin (at 2.1.340, `win32-arm64`) gets a hand-written
+  placeholder entry that the Linux runner never downloads. After the install, the workflow
+  checks that the downloaded package lists the same platform packages as the lockfile.
+  `hook-fixture` tests it (`scripts/ci/cli_lock_fixture.sh`), and tests the install script's
+  hash gate and assert step with stub commands
+  (`scripts/ci/cli_install_fixture.sh`). A new assert step in each pinned job checks that
+  `claude` is the locked install at the pinned version. Both pinned jobs call one script,
+  `scripts/ci/cli_locked_install.sh`, and cache the npm download, keyed on the lockfile.
+- **The canary job stays on "latest" with no lockfile, on purpose.** Its purpose is to try the
+  newest release, so a fixed fingerprint would defeat it.
+
 ### Changed: cost report effort (#73)
 
 - **Effort is applied per agent.** `/cost-report estimate` no longer scales a whole command by

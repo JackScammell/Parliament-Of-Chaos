@@ -47,6 +47,9 @@ htmlcov/
 .env
 src/hooks/.env
 
+# CI-only Claude Code lock folder (#84): a local `npm ci` there must never be committed
+scripts/ci/claude-cli/node_modules/
+
 # Temporary files
 *.log
 *.tmp
