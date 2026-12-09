@@ -21,9 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `model_prices` works as before, and the line says that one price applies to every model.
 - **The docs give an example file** with the published Opus 5.5, Sonnet 5.5 and Haiku 5.5
   prices, their source and the copy date. Parliament still installs no price file.
-- **New conformance check 11 (`model-prices`).** It parses the documented example and fails
-  under `--strict` when an agent model other than `inherit` has no entry. Check 8 replays a new
-  probe corpus for it.
+- **New conformance check 11 (`model-prices`).** It parses the documented example. A bad block
+  or a bad price fails the check. An agent model other than `inherit` with no entry warns, and
+  fails under `--strict`. The gate runs `--strict`. Check 8 replays a new probe corpus for it.
 
 ### Security: the CI checks that the Claude Code download is genuine (#84)
 
