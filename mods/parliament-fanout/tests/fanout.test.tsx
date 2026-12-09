@@ -760,6 +760,35 @@ test('a view call that throws toasts the version it needs, and the press settles
   await ui.unmount()
 })
 
+test('a view call that fails for another reason toasts that reason, not the version', async ($, on) => {
+  // An answer with no value makes the call fail inside the try (`shown` is undefined).
+  // A stub that throws does not do this: the engine skips a hook that throws.
+  const { toasts, clock } = viewWorld(on, () => undefined as never)
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await expect(ui.press({ key: 'view-grumpy-security-nag' })).resolves.toBeDefined()
+  await afterBookkeeping(clock)
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toContain("Cannot show that agent's transcript")
+  expect(toasts[0]).not.toContain('2.1.300')
+  await ui.unmount()
+})
+
+test('on an engine older than 2.1.300, any failed view call toasts the version note', async ($, on) => {
+  // The engine's release decides first, whatever the error says.
+  on('session.version', () => ({ value: { base: '2.1.290' } as never }))
+  const { toasts, clock } = viewWorld(on, () => undefined as never)
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'view-grumpy-security-nag' })
+  await afterBookkeeping(clock)
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toContain(VIEW_NEEDS_VERSION)
+  await ui.unmount()
+})
+
 test("a workflow run's rows have no view button; a main-loop run's rows have one", async ($, on) => {
   const { clock } = world(on)
   await $.agent.spawn({ ...spawnOf('general-purpose'), workflow: { runId: 'wf_abc123def', agentIndex: 1 } })
