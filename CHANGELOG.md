@@ -29,13 +29,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the main package lists, because `npm ci` refuses a lockfile without one. A platform package
   that npm does not publish at the pin (at 2.1.340, `win32-arm64`) gets a hand-written
   placeholder entry that the Linux runner never downloads. After the install, the workflow
-  checks that the downloaded package lists the same platform packages as the lockfile. `hook-fixture` tests it (`scripts/ci/cli_lock_fixture.sh`), and
-  tests the install script's hash gate and assert step with stub commands
+  checks that the downloaded package lists the same platform packages as the lockfile.
+  `hook-fixture` tests it (`scripts/ci/cli_lock_fixture.sh`), and tests the install script's
+  hash gate and assert step with stub commands
   (`scripts/ci/cli_install_fixture.sh`). A new assert step in each pinned job checks that
   `claude` is the locked install at the pinned version. Both pinned jobs call one script,
   `scripts/ci/cli_locked_install.sh`, and cache the npm download, keyed on the lockfile.
 - **The canary job stays on "latest" with no lockfile, on purpose.** Its purpose is to try the
   newest release, so a fixed fingerprint would defeat it.
+
+### Changed: cost report effort (#73)
+
+- **Effort is applied per agent.** `/cost-report estimate` no longer scales a whole command by
+  the session effort. Each agent runs at the `effort:` line in its own file, and local records
+  prove it.
+- **History is not scaled twice.** A projection now divides each past run by the effort
+  recorded with that run, then scales the p50/p95 to the planned effort. Past runs with no
+  recorded effort are projected unscaled and labelled.
+- **A command's own `effort:` now comes before the session effort** for the main thread.
+  `agent-standards.md` already had this order; now both files agree. Forked commands such as
+  `/parliament-review` show both levels as not verified and project at the higher one. Only
+  that part is an upper bound, not the total.
+- **Projections for agents whose effort changed are labelled low confidence.** The ratio
+  between their past and planned effort is not measured.
+- **The estimate says that it cannot detect managed effort caps** unless you name them.
+- **The effort multipliers are marked as unmeasured.** The report shows the local evidence and
+  its limits, and a method to measure the multipliers later. The numbers do not change.
+- `/parliament-metrics --by-effort` no longer gives subagent events the session effort. A
+  subagent event with no effort goes to `unknown`.
+- The per-model price table moves to #112.
 
 ### Fixed
 
