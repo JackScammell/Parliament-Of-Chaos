@@ -25,7 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The lockfile must match the pin.** `scripts/ci/cli_lock_check.sh` fails the job when the
   lockfile and the pin in `gate.yml` disagree, when a package comes from a host other than the
   npm registry, when the lockfile holds any other package, or when the reviewed setup-script
-  hash is for another version. `hook-fixture` tests it (`scripts/ci/cli_lock_fixture.sh`), and
+  hash is for another version. The lockfile must hold an entry for every platform package that
+  the main package lists, because `npm ci` refuses a lockfile without one. A platform package
+  that npm does not publish at the pin (at 2.1.340, `win32-arm64`) gets a hand-written
+  placeholder entry that the Linux runner never downloads. After the install, the workflow
+  checks that the downloaded package lists the same platform packages as the lockfile. `hook-fixture` tests it (`scripts/ci/cli_lock_fixture.sh`), and
   tests the install script's hash gate and assert step with stub commands
   (`scripts/ci/cli_install_fixture.sh`). A new assert step in each pinned job checks that
   `claude` is the locked install at the pinned version. Both pinned jobs call one script,

@@ -13,6 +13,8 @@
 #                                                               node ran install.cjs
 #   mismatch         install.cjs hash differs from the record -> FAIL, node does not run
 #   no-install-cjs   npm ci gives no install.cjs              -> FAIL, node does not run
+#   optdeps-differ   the installed package.json lists other    -> FAIL, node does not run
+#                    optionalDependencies than the lockfile
 #   extra-require    install.cjs requires ./helper.cjs        -> FAIL, node does not run
 #   empty-record     the record has no sha256 line (the lock  -> FAIL, node does not run
 #                    check is stubbed out, so this proves the
@@ -63,7 +65,9 @@ new_case() {
   printf 'version %s\nsha256 %s\n' "$PIN" "$GOOD_HASH" > "$dir/ci/claude-cli/install-cjs.sha256"
   : > "$dir/github_path"
   # npm stub: `npm ci --prefix <dir> ...` writes $STUB_CJS (if set) as the
-  # package's install.cjs, like a real npm ci would.
+  # package's install.cjs, like a real npm ci would. It also writes the
+  # package.json with the lockfile's optionalDependencies, less the key in
+  # $STUB_DROP_OPT (if set).
   cat > "$dir/stubs/npm" <<'STUB'
 #!/usr/bin/env bash
 prefix=""
@@ -74,6 +78,9 @@ done
 pkg="$prefix/node_modules/@anthropic-ai/claude-code"
 mkdir -p "$pkg"
 [ -n "${STUB_CJS:-}" ] && cp "$STUB_CJS" "$pkg/install.cjs"
+jq --arg k "node_modules/@anthropic-ai/claude-code" --arg d "${STUB_DROP_OPT:-}" \
+  '{name: "@anthropic-ai/claude-code", optionalDependencies: (.packages[$k].optionalDependencies | del(.[$d]))}' \
+  "$prefix/package-lock.json" > "$pkg/package.json"
 exit 0
 STUB
   # node stub: records that the setup script ran.
@@ -89,7 +96,7 @@ STUB
 run_install() {
   local dir="$1" cjs="$2"
   PATH="$dir/stubs:$PATH" RUNNER_TEMP="$dir/runner" GITHUB_PATH="$dir/github_path" \
-    NODE_LOG="$dir/node.log" STUB_CJS="$cjs" \
+    NODE_LOG="$dir/node.log" STUB_CJS="$cjs" STUB_DROP_OPT="${STUB_DROP_OPT:-}" \
     bash "$dir/ci/cli_locked_install.sh" install "$PIN" 2>&1
 }
 
@@ -148,6 +155,9 @@ expect_install mismatch "$d" "$BAD_CJS" 1 "not the reviewed $GOOD_HASH" not-run
 
 d="$(new_case no-install-cjs)"
 expect_install no-install-cjs "$d" "" 1 "::error::npm ci gave no install.cjs" not-run
+
+d="$(new_case optdeps-differ)"
+STUB_DROP_OPT="$MAIN-win32-arm64" expect_install optdeps-differ "$d" "$GOOD_CJS" 1 "but the lockfile lists" not-run
 
 REQ_CJS="$WORK/req-install.cjs"
 { cat "$GOOD_CJS"; echo "const h = require('./helper.cjs')"; } > "$REQ_CJS"

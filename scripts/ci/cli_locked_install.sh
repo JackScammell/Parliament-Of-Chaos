@@ -14,7 +14,10 @@
 #      sha512 integrity, registry URLs, and the install.cjs record version).
 #   2. npm ci from the lock folder into $RUNNER_TEMP/claude-cli, with
 #      --ignore-scripts. npm refuses any file whose sha512 does not match.
-#   3. The sha256 of the installed install.cjs (the package setup script) must
+#   3. The installed package.json (its tarball passed the sha512 check) must
+#      list the same optionalDependencies (platform packages) as the
+#      lockfile's main entry, so the lockfile cannot leave one out.
+#   4. The sha256 of the installed install.cjs (the package setup script) must
 #      equal the reviewed hash in install-cjs.sha256. A pin bump with a new
 #      install.cjs fails here until someone reads it and records the new hash.
 #      This script makes the hash comparison, after npm ci; cli_lock_check.sh
@@ -22,7 +25,7 @@
 #      install.cjs only. At 2.1.340 install.cjs loads only Node built-ins and
 #      ./package.json, so this script also refuses an install.cjs that loads
 #      any other file of its own package by a literal relative require.
-#   4. node install.cjs (it copies the binary from the checked platform
+#   5. node install.cjs (it copies the binary from the checked platform
 #      package), then the bin folder goes on GITHUB_PATH.
 # assert:
 #   `claude` on PATH is the locked install, and `claude --version` is <pin>.
@@ -66,6 +69,14 @@ case "$MODE" in
     # The setup script runs with full runner rights, so run only the reviewed one.
     PKG_DIR="$CLI_DIR/node_modules/$MAIN"
     FIX="see the PIN BUMP comment at CLAUDE_CLI_VERSION in .github/workflows/gate.yml"
+    # The lockfile's platform list comes from registry metadata; the installed
+    # package.json comes from the sha512-checked tarball. They must agree.
+    LOCK_OPT="$(jq -cS --arg k "node_modules/$MAIN" '.packages[$k].optionalDependencies // {}' "$LOCK_DIR/package-lock.json")"
+    PKG_OPT="$(jq -cS '.optionalDependencies // {}' "$PKG_DIR/package.json" 2>/dev/null || echo "(unreadable)")"
+    if [ "$PKG_OPT" != "$LOCK_OPT" ]; then
+      echo "::error::$MAIN $PIN lists optionalDependencies $PKG_OPT, but the lockfile lists $LOCK_OPT. Regenerate the lockfile ($FIX)."
+      exit 1
+    fi
     if [ ! -f "$PKG_DIR/install.cjs" ]; then
       echo "::error::npm ci gave no install.cjs in $MAIN $PIN ($PKG_DIR). The package layout changed; read the new package and decide again how to check its setup ($FIX)."
       exit 1

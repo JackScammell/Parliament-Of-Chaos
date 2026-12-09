@@ -90,7 +90,12 @@ env:
   # A PIN BUMP (#84) is one PR with all of these:
   #   1. CLAUDE_CLI_VERSION and CLAUDE_MOD_CLI_VERSION (while they agree);
   #   2. the exact version in scripts/ci/claude-cli/package.json, then a new lockfile:
-  #      (cd scripts/ci/claude-cli && npm install --package-lock-only --ignore-scripts);
+  #      (cd scripts/ci/claude-cli && npm install --package-lock-only --ignore-scripts).
+  #      npm leaves out a platform package that the registry does not publish at the pin
+  #      (`npm view <name>@<pin>` gives E404; at 2.1.340, claude-code-win32-arm64), but
+  #      `npm ci` then refuses the lockfile. Add a placeholder entry for each one by hand:
+  #      {"version": "<pin>", "optional": true, "os": [...], "cpu": [...]}, with no
+  #      "resolved" and no "integrity". cli_lock_check.sh lists the rules;
   #   3. a new read of the package's install.cjs (the setup script), then its version and
   #      sha256 in scripts/ci/claude-cli/install-cjs.sha256. At 2.1.340 it makes no network
   #      calls and downloads nothing: it copies the binary from the platform package, which
