@@ -171,10 +171,18 @@ export function labelOf(agents: readonly AgentInfo[], parentId: string | undefin
   return label.replace(/[^\x20-\x7e]/g, '?')
 }
 
+/** The prefix of a workflow run's parent id; `workflowParent` writes it and `isWorkflowParent` reads it. */
+const WORKFLOW_PREFIX = 'workflow:'
+
 /** A workflow run's own parent: `workflow:<runId>`, labelled with the id's first few characters. */
 export function workflowParent(runId: string): { parentId: string; parentLabel: string } {
   const id = printable(runId, 64)
   const short = id.replace(/^wf_/, '').slice(0, 8)
 
-  return { parentId: `workflow:${id}`, parentLabel: short === '' ? 'workflow' : `workflow ${short}` }
+  return { parentId: `${WORKFLOW_PREFIX}${id}`, parentLabel: short === '' ? 'workflow' : `workflow ${short}` }
+}
+
+/** Whether a run's parent id is one `workflowParent` wrote: the run belongs to a workflow. */
+export function isWorkflowParent(parentId: string | null | undefined): boolean {
+  return (parentId ?? '').startsWith(WORKFLOW_PREFIX)
 }

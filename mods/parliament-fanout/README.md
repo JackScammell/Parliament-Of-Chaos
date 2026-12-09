@@ -36,9 +36,12 @@ or, inside Claude Code, `/plugin install parliament-fanout@chaos`.
   "Unknown field" warning. The minimum was established by installing and testing each
   version: 2.1.247 to 2.1.278 have no `claude plugin test`, and 2.1.284 to 2.1.289 cannot load
   this mod. From 2.1.290 the mod loads and runs, and it validates. Every mod test passes there,
-  except three tests of the view button. Those tests stub the `ui.view` event, and the test
-  engine has that event only from 2.1.300. The limit is in the tests, not the mod: on 2.1.290
-  the view button shows a note that it needs 2.1.300. CI checks the mod on 2.1.340
+  except the three view-button tests that stub the `ui.view` event: "a row's view button
+  shows that agent's transcript", "after a re-dispatch, the view button shows the new
+  dispatch" and "a refused view toasts the reason and the pane still draws". The test engine
+  has that event only from 2.1.300, and it has no way to skip a test. The limit is in the
+  tests, not the mod: on 2.1.290 the view button shows a note that it needs 2.1.300. These
+  results on 2.1.290 were measured by hand. CI checks the mod on 2.1.340 only
   (`CLAUDE_MOD_CLI_VERSION` in `.github/workflows/gate.yml`).
 
 - **A subscription, for the burn-up.** The 5-hour reading comes from the session's rate-limit
@@ -105,7 +108,8 @@ that agent's transcript in the main view, as a choice from the tasks list does. 
 re-dispatch, it shows the newest dispatch. Rows in a workflow's run have no button: Claude Code
 cannot show a workflow agent's transcript there. If Claude Code refuses (for example, the tasks
 list no longer shows the agent), a toast gives its reason. The button needs Claude Code 2.1.300
-or later. On an older version a press shows a toast that says so, and nothing else changes.
+or later. On an older version a press shows a toast that says so, and nothing else changes. If
+the press fails for another reason, the toast gives that reason and does not ask for an upgrade.
 
 A new agent appears, and a finished one updates, a moment after the event rather than at once:
 the spawn and completion hooks hand their bookkeeping to a detached queue and return straight

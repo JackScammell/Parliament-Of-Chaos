@@ -17,6 +17,7 @@ import {
   noteRefused,
   noteSpawned,
   queueDisplay,
+  isWorkflowParent,
   readyToAdopt,
   withRunIds,
   workflowParent,
@@ -69,6 +70,7 @@ import {
   queueSync,
   sessionKey,
 } from './usage'
+import { viewFailureMessage } from './view'
 
 // Observe only: every hook passes its event on unchanged and never refuses,
 // and the mod's own work runs after the event has gone on, inside try/catch.
@@ -117,8 +119,9 @@ async function clearRuns($: EngineInterface): Promise<void> {
 
 /**
  * Puts one agent's transcript in the main view (a row's view button), as the
- * tasks list does. A refusal toasts its reason; a call that throws (no
- * `$.ui.view` before Claude Code 2.1.300) toasts the version it needs.
+ * tasks list does. A refusal toasts its reason; a call that throws because
+ * there is no `$.ui.view` (before Claude Code 2.1.300) toasts the version it
+ * needs, and any other throw toasts its own message.
  * Display only: nothing here changes a run, a member or a verdict.
  */
 async function viewAgent($: EngineInterface, agentId: string): Promise<void> {
@@ -126,8 +129,8 @@ async function viewAgent($: EngineInterface, agentId: string): Promise<void> {
   try {
     const shown = await $.ui.view({ agentId })
     if (shown.deny !== undefined) message = `Cannot show that agent's transcript: ${printable(shown.deny)}`
-  } catch {
-    message = "Showing an agent's transcript needs Claude Code 2.1.300 or later."
+  } catch (error) {
+    message = viewFailureMessage(error)
   }
   if (message === undefined) return
   try {
@@ -618,7 +621,7 @@ export const register: Register = on => {
     const warnings = warningsFor(run)
     // A workflow's agents carry ids the tasks list never names, so `$.ui.view`
     // could never show one: their rows get no view button.
-    const canView = !(run.parentId ?? '').startsWith('workflow:')
+    const canView = !isWorkflowParent(run.parentId)
     // The pane's one row budget, the same `wantedRowsFor` asks for: every row
     // but the chart's, which takes what is left.
     const budget = paneRows({ members: run.members.length, ghostRows, warnings, earlier: earlier.length, words, columns })

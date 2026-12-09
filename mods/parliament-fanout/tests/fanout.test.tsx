@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { AgentInfo, AgentSpawnInput, AgentStatus, On } from 'claude-code'
+import { VIEW_NEEDS_VERSION, viewFailureMessage } from '../hooks/view'
 
 const PANE = {
   plugin: 'parliament-fanout',
@@ -646,6 +647,9 @@ test('after a spawn returns, the pane shows the agent once the bookkeeping queue
 
 /** The engine beneath the mod, recording each `ui.view` ask and each toast; `answer` decides what the view says back. */
 function viewWorld(on: On, answer: () => { deny?: string }) {
+  // Stubs `ui.view`, an event the test engine has only from Claude Code 2.1.300:
+  // the tests that call this fail on the 2.1.290 floor, and the kit has no way to skip them.
+
   const toasts: string[] = []
   const { clock } = world(on, [], toasts)
   const asked: (string | undefined)[] = []
@@ -666,6 +670,19 @@ test("a row's view button shows that agent's transcript", async ($, on) => {
   expect(asked).toEqual(['agent-1'])
   expect(toasts).toHaveLength(0)
   await ui.unmount()
+})
+
+test('a view call that throws for another reason toasts that reason, not a version', () => {
+  // What each engine throws when it has no `ui.view`: 2.1.290's call on a missing noun,
+  // and the test engine's answer when nothing beneath the plugin answers.
+  expect(viewFailureMessage(new TypeError('$.ui.view is not a function'))).toBe(VIEW_NEEDS_VERSION)
+  expect(viewFailureMessage(new Error('no implementation for ui.view'))).toBe(VIEW_NEEDS_VERSION)
+  // A failure for another reason says what it is: an upgrade would not help.
+  const other = viewFailureMessage(new Error('the transcript file is gone'))
+  expect(other).toContain('the transcript file is gone')
+  expect(other).not.toContain('2.1.300')
+  expect(viewFailureMessage(new TypeError('cannot read the agent list'))).not.toContain('2.1.300')
+  expect(viewFailureMessage('timed out')).toContain('timed out')
 })
 
 test('after a re-dispatch, the view button shows the new dispatch', async ($, on) => {
