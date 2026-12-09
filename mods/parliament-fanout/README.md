@@ -212,3 +212,7 @@ build when they drift.
 Bump the version in `.claude-plugin/plugin.json` and in the mod's entry in
 `.claude-plugin/marketplace.json` (at the repository root) together, whenever anything under
 `mods/parliament-fanout` changes. The mod's version is independent of the `chaos` plugin's.
+
+CI enforces this in the `mod-check` job (`scripts/ci/mod_version_check.sh`). On every run, the two
+versions must agree. On a pull request only, a change under `mods/parliament-fanout` must also
+raise the version. From Claude Code 2.1.340, users get a mod change only with a new version.

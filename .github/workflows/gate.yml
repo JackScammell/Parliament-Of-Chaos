@@ -10,10 +10,12 @@
 #   mod-check            : on the mod's own mod-capable CLI pin, the chaos install smoke test
 #                          (both plugins load on the CLI mod users must run), then
 #                          `claude plugin validate --strict` + `claude plugin test` on the mod
-#                          (mods/parliament-fanout) — BLOCKING
+#                          (mods/parliament-fanout), and the mod version check: the mod's
+#                          two versions agree, and a PR that changes the mod raises its
+#                          version (scripts/ci/mod_version_check.sh) — BLOCKING
 #   hook-fixture         : fires fixture payloads through src/hooks/log_event.sh, and tests
-#                          install_smoke.sh's per-manifest skip decision and plugin list
-#                          reading (bash, jq, awk, grep)
+#                          install_smoke.sh's per-manifest skip decision, plugin list
+#                          reading and the mod version check (bash, git, jq, awk, grep)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py, python3 + pyyaml only)
 #
 # What green does NOT mean: see "Not verified by this gate" in scripts/ci/install_smoke.sh
@@ -265,30 +267,12 @@ jobs:
 
       # From Claude Code 2.1.340, users of a third-party marketplace get a plugin's changes
       # only after its version goes up. The mod has its own version, separate from chaos,
-      # so a mod change with no mod version bump would never reach users.
+      # so a mod change with no mod version bump would never reach users. The rules are in
+      # scripts/ci/mod_version_check.sh; hook-fixture tests them.
       - name: Mod version agreement and bump check
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: |
-          set -euo pipefail
-          own="$(jq -r '.version' "$MOD_DIR/.claude-plugin/plugin.json")"
-          listed="$(jq -r '.plugins[] | select(.name == "parliament-fanout") | .version' .claude-plugin/marketplace.json)"
-          [ "$own" = "$listed" ] || { echo "::error::mod plugin.json version is '$own' but marketplace.json lists '$listed'"; exit 1; }
-          # The bump check needs a base branch, so it runs on pull requests only.
-          [ -n "$BASE_REF" ] || { echo "Not a pull request: bump check skipped."; exit 0; }
-          git rev-parse --verify --quiet "origin/$BASE_REF" >/dev/null \
-            || { echo "::error::base branch origin/$BASE_REF not found"; exit 1; }
-          # Three dots: only this branch's own changes, not later commits on the base.
-          if git diff --quiet "origin/$BASE_REF...HEAD" -- "$MOD_DIR"; then
-            echo "No change under $MOD_DIR."; exit 0
-          fi
-          before="$(git show "origin/$BASE_REF:$MOD_DIR/.claude-plugin/plugin.json" 2>/dev/null | jq -r '.version' || echo none)"
-          if [ "$before" != "none" ]; then
-            higher="$(printf '%s\n%s\n' "$before" "$own" | sort -V | tail -n1)"
-            { [ "$own" != "$before" ] && [ "$higher" = "$own" ]; } \
-              || { echo "::error::$MOD_DIR changed but its version $own is not higher than $before. Raise it in the mod plugin.json and in marketplace.json."; exit 1; }
-          fi
-          echo "Mod version $before -> $own."
+        run: bash scripts/ci/mod_version_check.sh "$MOD_DIR" ${BASE_REF:+"origin/$BASE_REF"}
 
       - name: Validate and test the mod
         run: |
@@ -328,6 +312,11 @@ jobs:
       # that decision (skip / check / fail) on single fixture manifests, no CLI needed.
       - name: Test install_smoke.sh's per-manifest decision
         run: bash scripts/ci/smoke_manifest_fixture.sh
+
+      # mod-check runs mod_version_check.sh on this repo; this pins its pass and fail cases
+      # (agreement, bump, lower version, new mod, unreadable base) on throwaway repos.
+      - name: Test the mod version check
+        run: bash scripts/ci/mod_version_fixture.sh
 
   conformance:
     name: conformance (repo shape)
