@@ -25,7 +25,8 @@ cannot be moved or deleted once published.
 
 - Hooks run with your user's permissions and only shell out to tools already on your
   `PATH`. They do not download or execute remote code.
-- The CI gate runs with a read-only token and no secrets. See the comment at the top of
-  `.github/workflows/gate.yml`.
+- The CI gate runs with a read-only token and no secrets. Each gate job states its own
+  read-only access, and no checkout keeps the token on disk. See the comment at the top
+  of `.github/workflows/gate.yml`.
 - Agents and commands are prompt files. They ask Claude Code to act; they cannot bypass
   the permission mode you run Claude Code in.

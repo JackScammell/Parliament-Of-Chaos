@@ -35,6 +35,9 @@ on:
 # still floats on "latest". The unpinned-CLI trade-off is only acceptable because
 # the worst case is a corrupted (and, post-inversion, non-blocking) gate verdict,
 # not exfiltration. If secrets are ever needed, pin the canary first — or drop it.
+# Each job also re-states `contents: read` and checks out with persist-credentials: false
+# (#99), so a change to the block below does not widen any job, and no step can read the
+# token back from .git/config.
 permissions:
   contents: read
 
@@ -105,8 +108,12 @@ jobs:
     name: install-smoke (headless plugin load, pinned CLI)
     runs-on: ubuntu-latest
     timeout-minutes: 6
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
 
       - name: Install Claude Code CLI (pinned)
         run: |
@@ -172,8 +179,12 @@ jobs:
     name: install-smoke canary (CLI latest, non-blocking)
     runs-on: ubuntu-latest
     timeout-minutes: 6
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
 
       # continue-on-error is set at STEP level, not job level, so the job still finishes
       # green and the annotation step below always runs: a swallowed failure with no
@@ -225,11 +236,11 @@ jobs:
   # proves the marketplace still loads with it listed (on CLAUDE_CLI_VERSION), but only a
   # mod-capable CLI can compile its hook modules and run its tests. Same posture as
   # install-smoke: SHA-pinned checkout, read-only token, no secrets, stdin closed on every
-  # CLI call, throwaway CLAUDE_CONFIG_DIR, no phone-home. Stricter in two ways (v1.29.0
-  # security review), because `claude plugin test` EXECUTES the mod's code: the token is
-  # re-scoped to read-only at job level (does not rely on the workflow-level block
-  # surviving future edits), and the checkout does not persist the token into .git/config,
-  # so nothing the mod's tests run can read it back.
+  # CLI call, throwaway CLAUDE_CONFIG_DIR, no phone-home. Like every job here (#99; first
+  # added to this job in the v1.29.0 security review), the token is re-scoped to read-only
+  # at job level (does not rely on the workflow-level block surviving future edits), and the
+  # checkout does not persist the token into .git/config. It matters most here, because
+  # `claude plugin test` EXECUTES the mod's code: nothing the mod's tests run can read it back.
   mod-check:
     name: mod-check (chaos smoke + validate + test mods/parliament-fanout, pinned mod CLI)
     runs-on: ubuntu-latest
@@ -297,8 +308,12 @@ jobs:
     name: hook-fixture (log_event.sh contract)
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
 
       # install_smoke.sh reads `claude plugin list` through plugin_list_parse.sh; this
       # pins that reading (block, enabled, failure marker, version) on canned CLI output (#83).
@@ -322,8 +337,12 @@ jobs:
     name: conformance (repo shape)
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
 
       - name: Ensure PyYAML
         run: |
