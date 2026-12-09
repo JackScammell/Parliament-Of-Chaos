@@ -431,6 +431,15 @@ at_case "absent" \
 at_case "hostile" \
   "$(jq -n --argjson b "$at_base" '$b + {agent_id: "afixture0agent1", agent_type: ("a\u0000\u001b[31mb\u007f\n" + ("x" * 70))}')" \
   '.agent_type == ("a[31mb" + ("x" * 58)) and (.agent_type | length) == 64'
+# The cap counts code points, not bytes. "é" is 2 bytes in UTF-8, so a
+# byte-based cap would keep only 6 + 29 characters and fail this case.
+at_case "multibyte-65" \
+  "$(jq -n --argjson b "$at_base" '$b + {agent_id: "afixture0agent1", agent_type: ("chaos:" + ("é" * 59))}')" \
+  '.agent_type == ("chaos:" + ("é" * 58)) and (.agent_type | length) == 64'
+# A name of exactly 64 code points, with a colon, is kept whole.
+at_case "exact-64" \
+  "$(jq -n --argjson b "$at_base" '$b + {agent_id: "afixture0agent1", agent_type: ("chaos:" + ("y" * 58))}')" \
+  '.agent_type == ("chaos:" + ("y" * 58)) and (.agent_type | length) == 64'
 at_case "main-session" \
   "$(jq -n --argjson b "$at_base" '$b + {agent_type: "chaos:fixture-agent"}')" \
   '.agent_type == "chaos:fixture-agent" and (has("agent_id") | not)'

@@ -84,8 +84,14 @@ read_bounded_name() {
 # plugin-prefixed form, e.g. "chaos:grumpy-code-reviewer"). agent_id is a new
 # random ID per run, so this is the only field a usage report can group by.
 # Read here, not in _common.sh, so the two other hooks that load the helper
-# pay nothing for it.
-HOOK_AGENT_TYPE="$(read_bounded_name agent_type)"
+# pay nothing for it. The jq process runs only when the payload text holds
+# "agent_type", so main-session events (most PostToolUse records) start no
+# extra process. A payload that spells the key with \u escapes skips the read
+# and logs no name, which is the same as an absent name.
+HOOK_AGENT_TYPE=""
+case "$HOOK_PAYLOAD" in
+  *'"agent_type"'*) HOOK_AGENT_TYPE="$(read_bounded_name agent_type)" ;;
+esac
 
 # Determine event type and extract event-specific fields as a JSON fragment
 EXTRA_JSON="{}"
