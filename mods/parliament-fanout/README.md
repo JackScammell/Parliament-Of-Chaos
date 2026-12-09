@@ -9,7 +9,7 @@ and under the runs it draws a burn-up of your 5-hour usage window.
 The pane is a display. It never changes, delays, or refuses anything: every hook passes its
 event on unchanged, and the orchestrator's tally remains the record.
 
-It is a separate plugin from `chaos`, with its own version (0.1.1). Installing or updating one
+It is a separate plugin from `chaos`, with its own version (0.1.2). Installing or updating one
 does not install or update the other.
 
 ## Install
@@ -215,4 +215,7 @@ Bump the version in `.claude-plugin/plugin.json` and in the mod's entry in
 
 CI enforces this in the `mod-check` job (`scripts/ci/mod_version_check.sh`). On every run, the two
 versions must agree. On a pull request only, a change under `mods/parliament-fanout` must also
-raise the version. From Claude Code 2.1.340, users get a mod change only with a new version.
+raise the version. A mod that has no `.claude-plugin/plugin.json` on the base branch is new,
+so it passes the bump check with a notice. A `plugin.json` on the base branch whose version
+cannot be read fails the check, so the check never stops enforcing the bump without saying so.
+From Claude Code 2.1.340, users get a mod change only with a new version.
