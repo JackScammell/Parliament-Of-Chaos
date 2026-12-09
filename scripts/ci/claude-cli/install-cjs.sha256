@@ -1,0 +1,8 @@
+# The reviewed install.cjs (setup script) of @anthropic-ai/claude-code (#84).
+# cli_locked_install.sh runs install.cjs only when its sha256 matches this line.
+# At 2.1.340 it makes no network calls and downloads nothing: it copies the
+# binary from the platform package, which the lockfile already checked.
+# A pin bump: read the new install.cjs, then set both lines below.
+# cli_lock_check.sh fails while "version" differs from the pin.
+version 2.1.340
+sha256 49e8406d5d752708458b0a5c39991784102bf9aeb6488782f2b0dffe07f944eb

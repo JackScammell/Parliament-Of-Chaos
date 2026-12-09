@@ -4,7 +4,7 @@
 #
 # Pure bash + jq; no npm, no network, no claude CLI. Each case copies the real
 # lock folder (scripts/ci/claude-cli) to a throwaway directory, makes one
-# change, runs the check against the version in the real package.json, and
+# change (package.json, package-lock.json, install-cjs.sha256), runs the check against the version in the real package.json, and
 # asserts the exit code and a piece of the output:
 #   good             the committed lock folder                  -> pass
 #   musl-present     linux-x64-musl entry kept (npm writes it)  -> pass
@@ -21,6 +21,14 @@
 #   bad-lock         package-lock.json is not JSON              -> FAIL
 #   old-lockfile     lockfileVersion 2                          -> FAIL
 #   wrong-pin        the check is run with another pin          -> FAIL
+#                    (the hint must point at the gate.yml pin-bump steps)
+#   foreign-url      main entry resolved from another host      -> FAIL
+#   lookalike-url    registry.npmjs.org.<other> host            -> FAIL
+#   no-url           runner platform entry without resolved     -> FAIL
+#   platform-url     another platform entry from another host   -> FAIL
+#   no-record        install-cjs.sha256 missing                 -> FAIL
+#   record-drift     install-cjs.sha256 for another version     -> FAIL
+#   bad-record-hash  install-cjs.sha256 hash not 64 hex         -> FAIL
 # ============================================================================
 set -uo pipefail
 
@@ -49,7 +57,7 @@ CASES=0
 new_case() {
   local dir="$WORK/$1"
   mkdir -p "$dir"
-  cp "$REAL/package.json" "$REAL/package-lock.json" "$dir/"
+  cp "$REAL/package.json" "$REAL/package-lock.json" "$REAL/install-cjs.sha256" "$dir/"
   printf '%s\n' "$dir"
 }
 
@@ -80,7 +88,7 @@ K_MAIN="node_modules/$MAIN"
 K_X64="node_modules/$MAIN-linux-x64"
 K_ARM="node_modules/$MAIN-linux-arm64"
 
-d="$(new_case good)";         expect good "$d" 0 'with sha512 integrity'
+d="$(new_case good)";         expect good "$d" 0 'with sha512 integrity from the npm registry'
 d="$(new_case musl-present)"; expect musl-present "$d" 0 'with sha512 integrity'
 d="$(new_case other-absent)"; edit "$d/package-lock.json" 'del(.packages[$k])' --arg k "$K_ARM"
                               expect other-absent "$d" 0 'with sha512 integrity'
@@ -107,6 +115,21 @@ d="$(new_case bad-lock)";     echo '{ not json' > "$d/package-lock.json"
 d="$(new_case old-lockfile)"; edit "$d/package-lock.json" '.lockfileVersion = 2'
                               expect old-lockfile "$d" 1 "lockfileVersion '2'"
 d="$(new_case wrong-pin)";    expect wrong-pin "$d" 1 "the Gate pin is '0.0.1'" 0.0.1
+                              expect wrong-pin-hint "$d" 1 "PIN BUMP steps at CLAUDE_CLI_VERSION in .github/workflows/gate.yml" 0.0.1
+d="$(new_case foreign-url)";  edit "$d/package-lock.json" '.packages[$k].resolved = "https://evil.example/claude-code.tgz"' --arg k "$K_MAIN"
+                              expect foreign-url "$d" 1 "entry $MAIN resolves to 'https://evil.example/claude-code.tgz'"
+d="$(new_case lookalike-url)"; edit "$d/package-lock.json" '.packages[$k].resolved = "https://registry.npmjs.org.evil.example/x.tgz"' --arg k "$K_MAIN"
+                              expect lookalike-url "$d" 1 "not the npm registry"
+d="$(new_case no-url)";       edit "$d/package-lock.json" 'del(.packages[$k].resolved)' --arg k "$K_X64"
+                              expect no-url "$d" 1 "entry $MAIN-linux-x64 resolves to 'none'"
+d="$(new_case platform-url)"; edit "$d/package-lock.json" '.packages[$k].resolved = "http://registry.npmjs.org/x.tgz"' --arg k "$K_ARM"
+                              expect platform-url "$d" 1 "entry $MAIN-linux-arm64 resolves to 'http://registry.npmjs.org/x.tgz'"
+d="$(new_case no-record)";    rm "$d/install-cjs.sha256"
+                              expect no-record "$d" 1 "install-cjs.sha256 is missing"
+d="$(new_case record-drift)"; sed 's/^version .*/version 0.0.1/' "$REAL/install-cjs.sha256" > "$d/install-cjs.sha256"
+                              expect record-drift "$d" 1 "records install.cjs for '0.0.1'"
+d="$(new_case bad-record-hash)"; sed 's/^sha256 .*/sha256 abc/' "$REAL/install-cjs.sha256" > "$d/install-cjs.sha256"
+                              expect bad-record-hash "$d" 1 "no valid sha256 line (got 'abc')"
 
 echo "cli lock fixture: $CASES case(s), $FAILURES failure(s)"
 [ "$FAILURES" -eq 0 ]

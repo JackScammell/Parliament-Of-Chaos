@@ -18,7 +18,11 @@
 #   - the linux-x64 platform entry (the CI runner's) is missing, has a
 #     different version or has no sha512 integrity;
 #   - any other platform entry that is present has a different version or no
-#     sha512 integrity. An absent platform entry other than linux-x64 is fine.
+#     sha512 integrity. An absent platform entry other than linux-x64 is fine;
+#   - any checked entry has a "resolved" URL outside the npm registry
+#     (https://registry.npmjs.org/);
+#   - install-cjs.sha256 (the reviewed hash of the setup script) is missing,
+#     records another version, or has no 64-hex sha256 line.
 # Exit 2: bad usage or jq not found.
 # ============================================================================
 set -uo pipefail
@@ -33,6 +37,8 @@ DIR="$1"
 WANT="$2"
 PKG="$DIR/package.json"
 LOCK="$DIR/package-lock.json"
+RECORD="$DIR/install-cjs.sha256"
+REGISTRY="https://registry.npmjs.org/"
 MAIN="@anthropic-ai/claude-code"
 RUNNER_PLATFORM="$MAIN-linux-x64"
 ERRORS=0
@@ -42,8 +48,9 @@ err() {
   ERRORS=$((ERRORS + 1))
 }
 
-# The regenerate command, printed with every failure so the fix is obvious.
-HINT="regenerate with: (cd $DIR && npm install --package-lock-only --ignore-scripts), after setting the exact version in package.json"
+# The fix, printed with every failure so it is obvious. A pin bump changes more than
+# the lockfile, so point at the full list too.
+HINT="follow the PIN BUMP steps at CLAUDE_CLI_VERSION in .github/workflows/gate.yml: both pins (CLAUDE_CLI_VERSION and CLAUDE_MOD_CLI_VERSION) must agree; set the exact version in package.json, regenerate with (cd $DIR && npm install --package-lock-only --ignore-scripts), and record the reviewed install.cjs hash in $RECORD"
 
 if ! jq -e . "$PKG" >/dev/null 2>&1; then
   err "$PKG is missing or is not valid JSON"
@@ -61,7 +68,7 @@ else
 
   # check_entry <package-name> <required: 1|0>
   check_entry() {
-    local name="$1" required="$2" key="node_modules/$1" present ver integ
+    local name="$1" required="$2" key="node_modules/$1" present ver integ res
     present="$(jq -r --arg k "$key" '.packages | has($k)' "$LOCK")"
     if [ "$present" != "true" ]; then
       [ "$required" = "1" ] && err "$LOCK has no entry for $name"
@@ -73,6 +80,11 @@ else
     case "$integ" in
       sha512-?*) ;;
       *) err "$LOCK entry $name has no sha512 integrity (got '${integ:-none}')" ;;
+    esac
+    res="$(jq -r --arg k "$key" '.packages[$k].resolved // ""' "$LOCK")"
+    case "$res" in
+      "$REGISTRY"?*) ;;
+      *) err "$LOCK entry $name resolves to '${res:-none}', not the npm registry $REGISTRY" ;;
     esac
   }
 
@@ -87,8 +99,18 @@ else
     '.packages | keys[] | select(startswith($p)) | ltrimstr("node_modules/")' "$LOCK")
 fi
 
+# The reviewed install.cjs hash must be for this pin, so a pin bump forces a new review.
+if [ ! -f "$RECORD" ]; then
+  err "$RECORD is missing (the reviewed install.cjs hash)"
+else
+  rver="$(awk '$1 == "version" {print $2}' "$RECORD")"
+  rhash="$(awk '$1 == "sha256" {print $2}' "$RECORD")"
+  [ "$rver" = "$WANT" ] || err "$RECORD records install.cjs for '${rver:-none}'; the Gate pin is '$WANT' (read the new install.cjs, then record its hash)"
+  [[ "$rhash" =~ ^[0-9a-f]{64}$ ]] || err "$RECORD has no valid sha256 line (got '${rhash:-none}')"
+fi
+
 if [ "$ERRORS" -gt 0 ]; then
   echo "cli lock check: $ERRORS problem(s) in $DIR; $HINT" >&2
   exit 1
 fi
-echo "cli lock check: $DIR locks $MAIN $WANT with sha512 integrity (main + platform packages)"
+echo "cli lock check: $DIR locks $MAIN $WANT with sha512 integrity from the npm registry (main + platform packages) and a reviewed install.cjs record"

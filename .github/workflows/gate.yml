@@ -22,7 +22,8 @@
 #
 # The two pinned jobs (install-smoke, mod-check) install the CLI with `npm ci` from the
 # committed lockfile in scripts/ci/claude-cli (#84), so npm checks the sha512 fingerprint of
-# the main package and the platform package before anything runs. The canary does not.
+# the main package and the platform package before anything runs, and the setup script runs
+# only if its hash is the reviewed one (scripts/ci/cli_locked_install.sh). The canary does not.
 #
 # What green does NOT mean: see "Not verified by this gate" in scripts/ci/install_smoke.sh
 # and the v1.26.0 design notes — session-fired hooks and prompt/agent semantics are out of scope.
@@ -89,11 +90,13 @@ env:
   #   1. CLAUDE_CLI_VERSION and CLAUDE_MOD_CLI_VERSION (while they agree);
   #   2. the exact version in scripts/ci/claude-cli/package.json, then a new lockfile:
   #      (cd scripts/ci/claude-cli && npm install --package-lock-only --ignore-scripts);
-  #   3. a new read of the package's install.cjs (the setup script). At 2.1.340 it makes no
-  #      network calls and downloads nothing: it copies the binary from the platform
-  #      package, which the lockfile already checked. If a new version downloads anything,
-  #      stop and decide again how to check it.
-  # scripts/ci/cli_lock_check.sh fails the job when 1 and 2 disagree.
+  #   3. a new read of the package's install.cjs (the setup script), then its version and
+  #      sha256 in scripts/ci/claude-cli/install-cjs.sha256. At 2.1.340 it makes no network
+  #      calls and downloads nothing: it copies the binary from the platform package, which
+  #      the lockfile already checked. If a new version downloads anything, stop and decide
+  #      again how to check it.
+  # scripts/ci/cli_lock_check.sh fails the job when 1, 2 and the version in 3 disagree, and
+  # scripts/ci/cli_locked_install.sh refuses to run an install.cjs whose hash is not in 3.
   CLAUDE_CLI_VERSION: '2.1.340'
   # Floats by design; installed ONLY by the non-blocking canary job, with no lockfile (#84).
   CLAUDE_CLI_CANARY_VERSION: 'latest'
@@ -133,50 +136,28 @@ jobs:
         with:
           persist-credentials: false
 
+      # Safe to cache: npm ci checks every file against the lockfile's sha512 fingerprint,
+      # so a stale or altered cache entry fails the install. Keyed on the lockfile (#84).
+      - name: Cache the npm download of the locked CLI
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 — SHA-pinned (security review)
+        with:
+          path: ~/.npm
+          key: claude-cli-npm-${{ runner.os }}-${{ hashFiles('scripts/ci/claude-cli/package-lock.json') }}
+
+      # #84: scripts/ci/cli_locked_install.sh checks the lock folder for this pin, runs
+      # `npm ci --ignore-scripts` (npm checks the sha512 of the main and platform packages),
+      # runs install.cjs only if its sha256 is the reviewed one, and puts the CLI on PATH.
       - name: Install Claude Code CLI (pinned)
         env:
           PIN: ${{ env.CLAUDE_CLI_VERSION }}
-        run: |
-          set -euo pipefail
-          # #84: install from the committed lockfile, so npm checks the sha512 fingerprint
-          # of the main package and the platform package. First make sure the lockfile is
-          # the one for this pin.
-          bash scripts/ci/cli_lock_check.sh scripts/ci/claude-cli "${PIN}"
-          # Install outside the checkout: install_smoke.sh uses the repo root as a local
-          # marketplace, so a node_modules inside it would become part of the plugin.
-          CLI_DIR="$RUNNER_TEMP/claude-cli"
-          mkdir -p "$CLI_DIR"
-          cp scripts/ci/claude-cli/package.json scripts/ci/claude-cli/package-lock.json "$CLI_DIR/"
-          # --ignore-scripts: no package script runs during the download and check.
-          npm ci --prefix "$CLI_DIR" --ignore-scripts --no-audit --no-fund
-          # The setup script, as its own command, after the check. It is part of the
-          # checked main package. At the pin it copies the binary from the checked platform
-          # package and downloads nothing. Without it `claude` is a stub that exits 1.
-          (cd "$CLI_DIR/node_modules/@anthropic-ai/claude-code" && node install.cjs)
-          echo "$CLI_DIR/node_modules/.bin" >> "$GITHUB_PATH"
+        run: bash scripts/ci/cli_locked_install.sh install "${PIN}"
 
       # Its own step, with no `if:`: it runs on PR, main and tag runs, after GITHUB_PATH applies.
+      # It proves `claude` on PATH is the locked install and reports the pin.
       - name: Assert the locked Claude Code CLI (pinned)
         env:
           PIN: ${{ env.CLAUDE_CLI_VERSION }}
-        run: |
-          # </dev/null on every CLI call: a prompt for input must fail immediately
-          # rather than burn the job's timeout-minutes budget (upstream v2.1.246
-          # fixed a class where a CLI call could block waiting on stdin).
-          # GITHUB_PATH entries come first on PATH, so `claude` must be the locked install;
-          # this proves that no other `claude` on PATH stands in for it.
-          WANT_BIN="$RUNNER_TEMP/claude-cli/node_modules/.bin/claude"
-          FOUND_BIN="$(command -v claude || true)"
-          if [ "$FOUND_BIN" != "$WANT_BIN" ]; then
-            echo "::error::claude on PATH is '${FOUND_BIN:-none}', not the locked install $WANT_BIN"
-            exit 1
-          fi
-          INSTALLED="$(claude --version </dev/null)"
-          echo "$INSTALLED"
-          case "$INSTALLED" in
-            "${PIN} "*|"${PIN}") ;;
-            *) echo "::error::installed claude CLI '${INSTALLED}' is not the pin ${PIN}"; exit 1 ;;
-          esac
+        run: bash scripts/ci/cli_locked_install.sh assert "${PIN}"
 
       - name: Tag/manifest version agreement (release runs only)
         if: github.ref_type == 'tag'
@@ -310,49 +291,28 @@ jobs:
           # Full history, so the mod version check can find the base branch.
           fetch-depth: 0
 
+      # Safe to cache: npm ci checks every file against the lockfile's sha512 fingerprint,
+      # so a stale or altered cache entry fails the install. Keyed on the lockfile (#84).
+      - name: Cache the npm download of the locked CLI
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 — SHA-pinned (security review)
+        with:
+          path: ~/.npm
+          key: claude-cli-npm-${{ runner.os }}-${{ hashFiles('scripts/ci/claude-cli/package-lock.json') }}
+
+      # #84: scripts/ci/cli_locked_install.sh checks the lock folder for this pin, runs
+      # `npm ci --ignore-scripts` (npm checks the sha512 of the main and platform packages),
+      # runs install.cjs only if its sha256 is the reviewed one, and puts the CLI on PATH.
       - name: Install Claude Code CLI (pinned, mod-capable)
         env:
           PIN: ${{ env.CLAUDE_MOD_CLI_VERSION }}
-        run: |
-          set -euo pipefail
-          # #84: install from the committed lockfile, so npm checks the sha512 fingerprint
-          # of the main package and the platform package. First make sure the lockfile is
-          # the one for this pin.
-          bash scripts/ci/cli_lock_check.sh scripts/ci/claude-cli "${PIN}"
-          # Install outside the checkout: install_smoke.sh uses the repo root as a local
-          # marketplace, so a node_modules inside it would become part of the plugin.
-          CLI_DIR="$RUNNER_TEMP/claude-cli"
-          mkdir -p "$CLI_DIR"
-          cp scripts/ci/claude-cli/package.json scripts/ci/claude-cli/package-lock.json "$CLI_DIR/"
-          # --ignore-scripts: no package script runs during the download and check.
-          npm ci --prefix "$CLI_DIR" --ignore-scripts --no-audit --no-fund
-          # The setup script, as its own command, after the check. It is part of the
-          # checked main package. At the pin it copies the binary from the checked platform
-          # package and downloads nothing. Without it `claude` is a stub that exits 1.
-          (cd "$CLI_DIR/node_modules/@anthropic-ai/claude-code" && node install.cjs)
-          echo "$CLI_DIR/node_modules/.bin" >> "$GITHUB_PATH"
+        run: bash scripts/ci/cli_locked_install.sh install "${PIN}"
 
+      # Its own step, with no `if:`: it runs on PR, main and tag runs, after GITHUB_PATH applies.
+      # It proves `claude` on PATH is the locked install and reports the pin.
       - name: Assert the locked Claude Code CLI (pinned, mod-capable)
         env:
           PIN: ${{ env.CLAUDE_MOD_CLI_VERSION }}
-        run: |
-          # </dev/null on every CLI call: a prompt for input must fail immediately
-          # rather than burn the job's timeout-minutes budget (upstream v2.1.246
-          # fixed a class where a CLI call could block waiting on stdin).
-          # GITHUB_PATH entries come first on PATH, so `claude` must be the locked install;
-          # this proves that no other `claude` on PATH stands in for it.
-          WANT_BIN="$RUNNER_TEMP/claude-cli/node_modules/.bin/claude"
-          FOUND_BIN="$(command -v claude || true)"
-          if [ "$FOUND_BIN" != "$WANT_BIN" ]; then
-            echo "::error::claude on PATH is '${FOUND_BIN:-none}', not the locked install $WANT_BIN"
-            exit 1
-          fi
-          INSTALLED="$(claude --version </dev/null)"
-          echo "$INSTALLED"
-          case "$INSTALLED" in
-            "${PIN} "*|"${PIN}") ;;
-            *) echo "::error::installed claude CLI '${INSTALLED}' is not the pin ${PIN}"; exit 1 ;;
-          esac
+        run: bash scripts/ci/cli_locked_install.sh assert "${PIN}"
 
       # The chaos plugin's install smoke on the MOD pin, so chaos is proved to load on the
       # CLI the mod is checked on. While both pins are 2.1.340 this repeats install-smoke;
