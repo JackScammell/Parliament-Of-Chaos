@@ -113,7 +113,7 @@ Run every git command below from the repository root (`top=$(git rev-parse --sho
 
    **Canary check.** A passing baseline does not prove that the tests run the code in the copy. An editable install or a workspace link (for example in `node_modules`) can load your project from your working folder. Then every mutant survives, with no warning. Before step 5, do this check once for each target file:
      1. Save the original file outside the copy: `mkdir -p "$tmp/orig/$(dirname "$f")" && cp -p "$tmp/wt/$f" "$tmp/orig/$f"`. Step 6 uses the same saved copy. Then add one line at the top of `$tmp/wt/$f` that fails as soon as the file loads, for example `raise RuntimeError("mutation-test canary")` in Python or `throw new Error("mutation-test canary");` in JavaScript.
-     2. Run the tests for that file in `$tmp/wt`. Put the file back from the saved copy.
+     2. Run the tests for that file in `$tmp/wt`. Put the file back from the saved copy: `cp -p "$tmp/orig/$f" "$tmp/wt/$f"`. Put it back before you stop for any reason, also when the test run fails or is interrupted. Otherwise the canary line stays in the copy and a later run gives a wrong score.
      3. If the tests fail, the copy runs its own code. Continue.
      4. If the tests still pass, find where the tests load the file from, for example `python -c "import pkg; print(pkg.__file__)"` or `node -p "require.resolve('pkg')"`.
         - If the path is in your working folder, stop. Say: "The tests in the temporary copy load your project from your working folder, so the mutation score would be wrong." Then offer the install route from the list above.
