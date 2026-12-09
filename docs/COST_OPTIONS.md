@@ -14,8 +14,8 @@ The plugin's own activity log has no token counts (found in #73). So `/parliamen
 transcripts instead, with `scripts/measure/subagent_cost.py`. Nobody made a paid run for this page.
 
 - **Data:** a single-machine sample. It is one maintainer's local records, 1,661 grumpy reviewer
-  runs and 8,741 model requests, on Claude Code 2.1.3xx, measured on 9 December 2026. Other
-  machines, projects and workflows can give different figures.
+  runs and 8,741 model requests, on Claude Code 2.1.319 to 2.1.340, measured on 9 December
+  2026. Other machines, projects and workflows can give different figures.
 - **Where the figures live:** this page only. Other files link here and do not copy the numbers,
   so a new measurement changes one page.
 - **Unit:** "billed weight". Each token class is multiplied by its price ratio to plain input:
@@ -75,9 +75,10 @@ Every figure in this table comes from the single-machine sample described above.
   is smaller, and the real cost is higher. A run is excluded when an earlier run of the same
   reviewer made a request less than 5 minutes before it started. This covers overlapping runs, as
   in a fan-out, and back-to-back runs: they already share the 5-minute cache.
-- **Pairing rule:** the cross-run figures use the pairing rule from commit 23e0773 (latest
-  earlier request of the same reviewer). The first version of the script paired runs by start
-  order and found 706 pairs. Use the script at 23e0773 or later to compare figures.
+- **Pairing rule:** the cross-run figures pair each run with the latest earlier request of the
+  same reviewer. This is the rule in the script as merged by PR #115. An earlier draft of the
+  script paired runs by start order and found 706 pairs. To compare figures, use a script that
+  pairs by the latest earlier request.
 - **Result:** with resume reuse only, the 1-hour cache costs at least 15.5% more. With the
   cross-run bound too, it costs at best 5.0% less. The bias favours the option, so the real
   figures are worse for it. The extra cost on every write is larger than the gain, unless runs
