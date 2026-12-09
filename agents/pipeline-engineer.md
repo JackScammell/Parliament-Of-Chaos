@@ -3,7 +3,7 @@ name: pipeline-engineer
 description: >-
   CI/CD and deployment advisor. Reviews and optimises build, test and
   deployment pipelines.
-model: inherit
+model: sonnet
 color: green
 permissionMode: default
 memory: project

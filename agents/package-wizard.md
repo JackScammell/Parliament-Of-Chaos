@@ -3,7 +3,7 @@ name: package-wizard
 description: >-
   Dependency health specialist. Audits and optimises project dependencies for
   security, updates and minimal bloat.
-model: inherit
+model: sonnet
 color: orange
 permissionMode: default
 memory: project

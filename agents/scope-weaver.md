@@ -3,7 +3,7 @@ name: scope-weaver
 description: >-
   Roadmap item scoping specialist. Breaks down roadmap items into detailed
   specifications and actionable task lists.
-model: inherit
+model: sonnet
 color: teal
 permissionMode: default
 memory: project

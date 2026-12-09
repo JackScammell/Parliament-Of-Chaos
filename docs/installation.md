@@ -84,9 +84,11 @@ agents/                   # 33 agent definitions
   senior-council.md
   deliberation-conductor.md
 
-  # Planning Agents (3)
+  # Planning Agents (2)
   project-oracle.md
   scope-weaver.md
+
+  # Utility Agents (1)
   task-executor.md
 
   # Specialists (16)

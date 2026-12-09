@@ -3,7 +3,7 @@ name: backend-goblin
 description: >-
   Backend performance specialist. Reviews and optimises server-side code,
   database interactions and infrastructure for speed.
-model: inherit
+model: sonnet
 color: green
 permissionMode: default
 memory: project
