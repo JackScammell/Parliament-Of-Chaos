@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { AgentInfo, AgentSpawnInput, AgentStatus, On } from 'claude-code'
+import { VIEW_NEEDS_VERSION, VIEW_SINCE, predatesView, viewFailureMessage } from '../hooks/view'
 
 const PANE = {
   plugin: 'parliament-fanout',
@@ -21,7 +22,7 @@ const PANE = {
  * mocked so the pane's bookkeeping, which `agent.spawn` and `turn.complete` leave on
  * a detached queue raced against a timeout, runs when the test lets it (`afterBookkeeping`).
  */
-function world(on: On, opens: { rows?: number }[] = []) {
+function world(on: On, opens: { rows?: number }[] = [], toasts: string[] = []) {
   const clock = mock.clock(on)
   let next = 0
   const statuses: (string | undefined)[] = []
@@ -31,7 +32,10 @@ function world(on: On, opens: { rows?: number }[] = []) {
     opens.push(e)
     return { value: { isPlaced: true } }
   })
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', ($, e) => {
+    toasts.push(JSON.stringify(e))
+    return { value: undefined }
+  })
   on('ui.status', ($, e) => {
     statuses.push(e.text)
     return { value: undefined }
@@ -638,5 +642,172 @@ test('after a spawn returns, the pane shows the agent once the bookkeeping queue
   await afterBookkeeping(clock)
   expect(await ui.find({ type: 'Text', text: /grumpy-security-nag\s+floor/ })).toBeDefined()
   expect(statuses[statuses.length - 1]).toBe('fan-out 0/1')
+  await ui.unmount()
+})
+
+/** The engine beneath the mod, recording each `ui.view` ask and each toast; `answer` decides what the view says back. */
+function viewWorld(on: On, answer: () => { deny?: string }) {
+  // Stubs `ui.view`, an event the test engine has only from Claude Code 2.1.300:
+  // the tests that call this fail on the 2.1.290 floor, and the kit has no way to skip them.
+
+  const toasts: string[] = []
+  const { clock } = world(on, [], toasts)
+  const asked: (string | undefined)[] = []
+  on('ui.view', ($, e) => {
+    asked.push(e.agentId)
+    return { value: answer() }
+  })
+  return { asked, toasts, clock }
+}
+
+test("a row's view button shows that agent's transcript", async ($, on) => {
+  const { asked, toasts, clock } = viewWorld(on, () => ({}))
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'view-grumpy-security-nag' })
+  await afterBookkeeping(clock)
+  expect(asked).toEqual(['agent-1'])
+  expect(toasts).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('unit: viewFailureMessage names the version only for a missing ui.view', () => {
+  // What each engine throws when it has no `ui.view`: 2.1.290's call on a missing noun,
+  // and the test engine's answer when nothing beneath the plugin answers.
+  expect(viewFailureMessage(new TypeError('$.ui.view is not a function'))).toBe(VIEW_NEEDS_VERSION)
+  expect(viewFailureMessage(new Error('no implementation for ui.view'))).toBe(VIEW_NEEDS_VERSION)
+  // A failure for another reason says what it is: an upgrade would not help.
+  const other = viewFailureMessage(new Error('the transcript file is gone'))
+  expect(other).toContain('the transcript file is gone')
+  expect(other).not.toContain('2.1.300')
+  expect(viewFailureMessage(new TypeError('cannot read the agent list'))).not.toContain('2.1.300')
+  expect(viewFailureMessage('timed out')).toContain('timed out')
+})
+
+test('unit: the engine release decides the version note before the error wording does', () => {
+  expect(predatesView('2.1.290')).toBe(true)
+  expect(predatesView('2.1.299-dev')).toBe(true)
+  expect(predatesView('2.1.300')).toBe(false)
+  expect(predatesView('2.1.340-dev')).toBe(false)
+  expect(predatesView('2.2.0')).toBe(false)
+  expect(predatesView('1.9.999')).toBe(true)
+  expect(predatesView('3.0.0')).toBe(false)
+  expect(predatesView(undefined)).toBeNull()
+  expect(predatesView('nightly')).toBeNull()
+  // The check and the toast both come from one constant.
+  expect(VIEW_SINCE).toBe('2.1.300')
+  expect(VIEW_NEEDS_VERSION).toContain(`${VIEW_SINCE} or later`)
+  expect(predatesView('2.0.999')).toBe(true)
+  expect(predatesView('2.1.301')).toBe(false)
+  // An old engine gets the upgrade note however it words the error.
+  expect(viewFailureMessage(new Error('event missing: view'), '2.1.290')).toBe(VIEW_NEEDS_VERSION)
+  // A new engine with a failure for another reason gets that reason.
+  expect(viewFailureMessage(new Error('event missing: view'), '2.1.300')).toContain('event missing: view')
+})
+
+test('each view button names its agent, so screen readers tell the buttons apart', async ($, on) => {
+  // No `ui.view` stub: the label is drawn on every engine, the 2.1.290 floor too.
+  const { clock } = world(on)
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await $.agent.spawn(spawnOf('chaos:grumpy-perf-hawk'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const nag = await ui.find({ type: 'Button', key: 'view-grumpy-security-nag' })
+  const hawk = await ui.find({ type: 'Button', key: 'view-grumpy-perf-hawk' })
+  expect(nag?.props.label).toBe('view grumpy-security-nag')
+  expect(hawk?.props.label).toBe('view grumpy-perf-hawk')
+  await ui.unmount()
+})
+
+test('after a re-dispatch, the view button shows the new dispatch', async ($, on) => {
+  const { asked, clock } = viewWorld(on, () => ({}))
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  // No verdict line: the member is owed its one re-dispatch.
+  await finish($, 'agent-1', 'I ran out of time.')
+  await afterBookkeeping(clock)
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /dispatch 2/ })).toBeDefined()
+  await ui.press({ key: 'view-grumpy-security-nag' })
+  await afterBookkeeping(clock)
+  expect(asked).toEqual(['agent-2'])
+  await ui.unmount()
+})
+
+test('a refused view toasts the reason and the pane still draws', async ($, on) => {
+  const { toasts, clock } = viewWorld(on, () => ({ deny: 'no agent holds the id' }))
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'view-grumpy-security-nag' })
+  await afterBookkeeping(clock)
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toContain('no agent holds the id')
+  expect(await ui.find({ type: 'Text', text: /grumpy-security-nag\s+floor/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a view call that throws toasts the version it needs, and the press settles', async ($, on) => {
+  // No `ui.view` hook: the call fails, as it does on Claude Code older than 2.1.300.
+  // With no stub, this test also runs on the 2.1.290 floor, whose test engine has no `ui.view` event.
+  const toasts: string[] = []
+  const { clock } = world(on, [], toasts)
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await expect(ui.press({ key: 'view-grumpy-security-nag' })).resolves.toBeDefined()
+  await afterBookkeeping(clock)
+  expect(toasts.some(t => t.includes('2.1.300 or later'))).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /grumpy-security-nag\s+floor/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a view call that fails for another reason toasts that reason, not the version', async ($, on) => {
+  // An answer with no value makes the call fail inside the try (`shown` is undefined).
+  // A stub that throws does not do this: the engine skips a hook that throws.
+  const { toasts, clock } = viewWorld(on, () => undefined as never)
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await expect(ui.press({ key: 'view-grumpy-security-nag' })).resolves.toBeDefined()
+  await afterBookkeeping(clock)
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toContain("Cannot show that agent's transcript")
+  expect(toasts[0]).not.toContain('2.1.300')
+  await ui.unmount()
+})
+
+test('on an engine older than 2.1.300, any failed view call toasts the version note', async ($, on) => {
+  // The engine's release decides first, whatever the error says.
+  on('session.version', () => ({ value: { base: '2.1.290' } as never }))
+  const { toasts, clock } = viewWorld(on, () => undefined as never)
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'view-grumpy-security-nag' })
+  await afterBookkeeping(clock)
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toContain(VIEW_NEEDS_VERSION)
+  await ui.unmount()
+})
+
+test("a workflow run's rows have no view button; a main-loop run's rows have one", async ($, on) => {
+  const { clock } = world(on)
+  await $.agent.spawn({ ...spawnOf('general-purpose'), workflow: { runId: 'wf_abc123def', agentIndex: 1 } })
+  await afterBookkeeping(clock)
+  let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /workflow abc123de/ })).toBeDefined()
+  // A workflow agent's member key is its own id.
+  expect(await ui.find({ type: 'Button', key: 'view-agent-1' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'clear' })).toBeDefined()
+  await ui.unmount()
+
+  await $.agent.spawn(spawnOf('chaos:grumpy-security-nag'))
+  await afterBookkeeping(clock)
+  ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'view-grumpy-security-nag' })).toBeDefined()
   await ui.unmount()
 })

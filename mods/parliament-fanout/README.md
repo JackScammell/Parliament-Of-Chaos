@@ -9,7 +9,7 @@ and under the runs it draws a burn-up of your 5-hour usage window.
 The pane is a display. It never changes, delays, or refuses anything: every hook passes its
 event on unchanged, and the orchestrator's tally remains the record.
 
-It is a separate plugin from `chaos`, with its own version (0.1.2). Installing or updating one
+It is a separate plugin from `chaos`, with its own version (0.2.0). Installing or updating one
 does not install or update the other.
 
 ## Install
@@ -35,7 +35,15 @@ or, inside Claude Code, `/plugin install parliament-fanout@chaos`.
   a note. Earlier versions ignore the field, and `claude plugin validate` there shows a safe
   "Unknown field" warning. The minimum was established by installing and testing each
   version: 2.1.247 to 2.1.278 have no `claude plugin test`, and 2.1.284 to 2.1.289 cannot load
-  this mod. From 2.1.290 it validates and every mod test passes. CI checks the mod on 2.1.340
+  this mod. From 2.1.290 the mod loads and runs, and it validates. Every mod test passes there,
+  except the five view-button tests that stub the `ui.view` event: "a row's view button
+  shows that agent's transcript", "after a re-dispatch, the view button shows the new
+  dispatch", "a refused view toasts the reason and the pane still draws", "a view call that
+  fails for another reason toasts that reason, not the version" and "on an engine older than
+  2.1.300, any failed view call toasts the version note". The test engine
+  has that event only from 2.1.300, and it has no way to skip a test. The limit is in the
+  tests, not the mod: on 2.1.290 the view button shows a note that it needs 2.1.300. These
+  results on 2.1.290 were measured by hand. CI checks the mod on 2.1.340 only
   (`CLAUDE_MOD_CLI_VERSION` in `.github/workflows/gate.yml`).
 
 - **A subscription, for the burn-up.** The 5-hour reading comes from the session's rate-limit
@@ -96,6 +104,18 @@ status, until there is one), the duration, `(dispatch N)` after a re-dispatch, `
 dispatch` when a member was dispatched again although no re-dispatch was owed (it was still
 live, had already given a verdict, or had already had its re-dispatch), and the agent's description.
 Runs before the current one are listed below, one line each.
+
+**The view button.** Each row has a view button after the verdict or status. Its label names
+the agent (for example, **view grumpy-security-nag**), so a screen reader can tell the buttons
+apart. A press puts that agent's transcript in the main view, as a choice from the tasks list
+does. After a re-dispatch, it shows the newest dispatch. Rows in a workflow's run have no button:
+Claude Code cannot show a workflow agent's transcript there. If Claude Code refuses (for example,
+the tasks list no longer shows the agent), a toast gives its reason. The button needs Claude Code
+2.1.300 or later. On an older version a press shows a toast that says so, and nothing else
+changes. The mod reads the Claude Code version to decide this. It reads the error text only when
+the version does not settle it: on 2.1.300 or later, or when the version is unknown or cannot be
+read. If the press fails for another reason, the toast gives that
+reason and does not ask for an upgrade.
 
 A new agent appears, and a finished one updates, a moment after the event rather than at once:
 the spawn and completion hooks hand their bookkeeping to a detached queue and return straight

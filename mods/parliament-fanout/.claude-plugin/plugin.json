@@ -1,6 +1,6 @@
 {
   "name": "parliament-fanout",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Live pane of every subagent run (Agent tool, workflows, forked skills): each agent's state, with Parliament members' verdicts and the run's verdict tallied as it forms",
   "author": {
     "name": "Jack Scammell",

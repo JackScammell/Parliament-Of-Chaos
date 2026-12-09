@@ -98,11 +98,15 @@ env:
   #   2.1.286 — first CLI with `claude plugin test` (2.1.284/2.1.285 refuse it without
   #             CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1, early access)
   #   2.1.290 — first CLI on which `plugin validate` passes AND all mod tests pass
-  #             (2.1.286-2.1.289 fail validate and some mod tests: an older module compiler)
+  #             (2.1.286-2.1.289 fail validate and some mod tests: an older module compiler).
+  #             Since #78, five view-button tests fail there: they stub `ui.view`, which
+  #             the test engine has only from 2.1.300, and the test kit cannot skip a test.
+  #             The mod itself still runs on 2.1.290. CI does not run 2.1.290: these
+  #             results were measured by hand (the mod README names the five tests).
   #   2.1.326 — floor for this pin since #66: mod-check's strict smoke test reads the
   #             `plugin validate --json` agent list, which 2.1.326 is the first to give
   # The mod states the 2.1.290 floor as engines["claude-code"] in its plugin.json; keep the
-  # two the same. The mod was built and tested on 2.1.292.
+  # two the same. The mod was built on 2.1.292; the view button (#78) was tested on 2.1.340.
   CLAUDE_MOD_CLI_VERSION: '2.1.340'
 
 jobs:
