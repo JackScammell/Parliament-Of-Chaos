@@ -29,8 +29,8 @@ It keeps only runs whose meta `agentType` starts with --agent-prefix (default
   - the count of error tool results, and of those that read as a permission denial.
 
 "Billed weight" is each token class times its price ratio to plain input
-(--weights). The script does not read or write cost-rates.json: per-model prices
-are a separate change (#112).
+(--weights). The script does not read or write cost-rates.json. For USD per
+model, see the `model_prices` block in /cost-report (#112).
 
 PRIVACY: the script prints counts and ratios only. It never prints transcript
 text, file content, prompts, agent ids or paths.

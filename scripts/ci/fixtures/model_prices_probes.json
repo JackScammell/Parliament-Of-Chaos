@@ -1,0 +1,167 @@
+{
+  "_comment": "Probe corpus for scripts/ci/conformance.py check 11 (#112). Replayed by check 8 against model_prices_errors(), the function check 11 runs. Each case gives the text of a ```json block and a set of agent model: values; expect_errors and expect_warnings list substrings of the messages, in order.",
+  "cases": [
+    {
+      "case": "control: the shape of the documented example, live model values",
+      "block": "{\"provenance\": {\"source\": \"Claude API pricing page\", \"set_on\": \"2026-12-09\"}, \"model_prices\": {\"opus\": {\"input\": 4, \"output\": 20, \"cache_write_5m\": 5, \"cache_write_1h\": 8, \"cache_read\": 0.2}, \"sonnet\": {\"input\": 2, \"output\": 10}, \"haiku\": {\"input\": 0.1, \"output\": 0.5}, \"default\": {\"input\": 4, \"output\": 20}}}",
+      "models": [
+        "inherit",
+        "sonnet",
+        "haiku"
+      ],
+      "expect_errors": [],
+      "expect_warnings": []
+    },
+    {
+      "case": "control: a full model ID is covered by its short name",
+      "block": "{\"provenance\": {\"source\": \"Claude API pricing page\", \"set_on\": \"2026-12-09\"}, \"model_prices\": {\"opus\": {\"input\": 4, \"output\": 20, \"cache_write_5m\": 5, \"cache_write_1h\": 8, \"cache_read\": 0.2}, \"sonnet\": {\"input\": 2, \"output\": 10}, \"haiku\": {\"input\": 0.1, \"output\": 0.5}, \"default\": {\"input\": 4, \"output\": 20}}}",
+      "models": [
+        "claude-opus-5-5[1m]",
+        "claude-sonnet-5-5-20261101"
+      ],
+      "expect_errors": [],
+      "expect_warnings": []
+    },
+    {
+      "case": "no json block text",
+      "block": "",
+      "models": [
+        "inherit",
+        "sonnet",
+        "haiku"
+      ],
+      "expect_errors": [
+        "no ```json example block found"
+      ],
+      "expect_warnings": []
+    },
+    {
+      "case": "bad JSON",
+      "block": "{\"model_prices\": {\"opus\": {\"input\": 4,}}}",
+      "models": [
+        "inherit",
+        "sonnet",
+        "haiku"
+      ],
+      "expect_errors": [
+        "does not parse as JSON"
+      ],
+      "expect_warnings": []
+    },
+    {
+      "case": "no model_prices object",
+      "block": "{\"provenance\": {}}",
+      "models": [],
+      "expect_errors": [
+        "has no model_prices object"
+      ],
+      "expect_warnings": []
+    },
+    {
+      "case": "entry not an object",
+      "block": "{\"provenance\": {\"source\": \"Claude API pricing page\", \"set_on\": \"2026-12-09\"}, \"model_prices\": {\"opus\": {\"input\": 4, \"output\": 20, \"cache_write_5m\": 5, \"cache_write_1h\": 8, \"cache_read\": 0.2}, \"sonnet\": 2, \"haiku\": {\"input\": 0.1, \"output\": 0.5}, \"default\": {\"input\": 4, \"output\": 20}}}",
+      "models": [],
+      "expect_errors": [
+        "model_prices['sonnet'] is not an object"
+      ],
+      "expect_warnings": []
+    },
+    {
+      "case": "entry with no output price",
+      "block": "{\"provenance\": {\"source\": \"Claude API pricing page\", \"set_on\": \"2026-12-09\"}, \"model_prices\": {\"opus\": {\"input\": 4, \"output\": 20, \"cache_write_5m\": 5, \"cache_write_1h\": 8, \"cache_read\": 0.2}, \"sonnet\": {\"input\": 2}, \"haiku\": {\"input\": 0.1, \"output\": 0.5}, \"default\": {\"input\": 4, \"output\": 20}}}",
+      "models": [
+        "inherit",
+        "sonnet",
+        "haiku"
+      ],
+      "expect_errors": [
+        "model_prices['sonnet'] has no 'output' price"
+      ],
+      "expect_warnings": []
+    },
+    {
+      "case": "negative price",
+      "block": "{\"provenance\": {\"source\": \"Claude API pricing page\", \"set_on\": \"2026-12-09\"}, \"model_prices\": {\"opus\": {\"input\": 4, \"output\": 20, \"cache_write_5m\": 5, \"cache_write_1h\": 8, \"cache_read\": 0.2}, \"sonnet\": {\"input\": 2, \"output\": 10}, \"haiku\": {\"input\": -0.1, \"output\": 0.5}, \"default\": {\"input\": 4, \"output\": 20}}}",
+      "models": [
+        "inherit",
+        "sonnet",
+        "haiku"
+      ],
+      "expect_errors": [
+        "model_prices['haiku'].input is not a finite number >= 0"
+      ],
+      "expect_warnings": []
+    },
+    {
+      "case": "price is not a number",
+      "block": "{\"provenance\": {\"source\": \"Claude API pricing page\", \"set_on\": \"2026-12-09\"}, \"model_prices\": {\"opus\": {\"input\": 4, \"output\": 20, \"cache_write_5m\": 5, \"cache_write_1h\": 8, \"cache_read\": \"0.20\"}, \"sonnet\": {\"input\": 2, \"output\": 10}, \"haiku\": {\"input\": 0.1, \"output\": 0.5}, \"default\": {\"input\": 4, \"output\": 20}}}",
+      "models": [
+        "inherit",
+        "sonnet",
+        "haiku"
+      ],
+      "expect_errors": [
+        "model_prices['opus'].cache_read is not a finite number >= 0"
+      ],
+      "expect_warnings": []
+    },
+    {
+      "case": "price is a boolean",
+      "block": "{\"provenance\": {\"source\": \"Claude API pricing page\", \"set_on\": \"2026-12-09\"}, \"model_prices\": {\"opus\": {\"input\": 4, \"output\": true, \"cache_write_5m\": 5, \"cache_write_1h\": 8, \"cache_read\": 0.2}, \"sonnet\": {\"input\": 2, \"output\": 10}, \"haiku\": {\"input\": 0.1, \"output\": 0.5}, \"default\": {\"input\": 4, \"output\": 20}}}",
+      "models": [
+        "inherit",
+        "sonnet",
+        "haiku"
+      ],
+      "expect_errors": [
+        "model_prices['opus'].output is not a finite number >= 0"
+      ],
+      "expect_warnings": []
+    },
+    {
+      "case": "price is not finite",
+      "block": "{\"model_prices\": {\"opus\": {\"input\": NaN, \"output\": 20}}}",
+      "models": [],
+      "expect_errors": [
+        "model_prices['opus'].input is not a finite number >= 0"
+      ],
+      "expect_warnings": []
+    },
+    {
+      "case": "uncovered model value: default is not cover",
+      "block": "{\"provenance\": {\"source\": \"Claude API pricing page\", \"set_on\": \"2026-12-09\"}, \"model_prices\": {\"opus\": {\"input\": 4, \"output\": 20, \"cache_write_5m\": 5, \"cache_write_1h\": 8, \"cache_read\": 0.2}, \"sonnet\": {\"input\": 2, \"output\": 10}, \"haiku\": {\"input\": 0.1, \"output\": 0.5}, \"default\": {\"input\": 4, \"output\": 20}}}",
+      "models": [
+        "inherit",
+        "fable"
+      ],
+      "expect_errors": [],
+      "expect_warnings": [
+        "agent model 'fable' has no model_prices entry"
+      ]
+    },
+    {
+      "case": "a model value named default is not covered by the default entry",
+      "block": "{\"provenance\": {\"source\": \"Claude API pricing page\", \"set_on\": \"2026-12-09\"}, \"model_prices\": {\"opus\": {\"input\": 4, \"output\": 20, \"cache_write_5m\": 5, \"cache_write_1h\": 8, \"cache_read\": 0.2}, \"sonnet\": {\"input\": 2, \"output\": 10}, \"haiku\": {\"input\": 0.1, \"output\": 0.5}, \"default\": {\"input\": 4, \"output\": 20}}}",
+      "models": [
+        "default"
+      ],
+      "expect_errors": [],
+      "expect_warnings": [
+        "agent model 'default' has no model_prices entry"
+      ]
+    },
+    {
+      "case": "removed haiku key",
+      "block": "{\"provenance\": {\"source\": \"Claude API pricing page\", \"set_on\": \"2026-12-09\"}, \"model_prices\": {\"opus\": {\"input\": 4, \"output\": 20, \"cache_write_5m\": 5, \"cache_write_1h\": 8, \"cache_read\": 0.2}, \"sonnet\": {\"input\": 2, \"output\": 10}, \"default\": {\"input\": 4, \"output\": 20}}}",
+      "models": [
+        "inherit",
+        "sonnet",
+        "haiku"
+      ],
+      "expect_errors": [],
+      "expect_warnings": [
+        "agent model 'haiku' has no model_prices entry"
+      ]
+    }
+  ]
+}

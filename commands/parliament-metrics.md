@@ -94,11 +94,14 @@ Token attribution by agent and session.
 
 When the panel shows spend computed from `cost-rates.json`, run the rates-age check from `/cost-report` (*Rates file provenance*). Use the same placement and wording as `/cost-report`. Under `--json`, put the warning text in a `rates_warning` string field of the cost panel, and omit the field when there is no warning.
 
+**Model prices (#112).** Spend uses the rules in `/cost-report` (*Model prices*): each run is priced at the model named in its OTel usage record, or at the agent's `model:` line today when the record names none. Use the same lookup, the same `n/a` and "at least $X" rules, and the same `**Prices**` line, after the rates-age warning and before the first USD figure. Under `--json`, add a `prices` array to the cost panel, with one `{"model": "<name>", "entry": "<key or null>", "match": "exact|name|default|none"}` object for each distinct model name. Without a `model_prices` block, spend uses one price for every model, the `Prices` line says so, and `prices` is an empty array.
+
 ```
 ## Cost (window: 7d)
 
 **Total tokens**: 4.82M (input: 3.14M, output: 1.68M)
 **Rates may be out of date.** ...   ← only when the rates-age check warns; above the first USD figure
+**Prices**: claude-opus-5-5, matched by model name to opus; sonnet: sonnet; haiku: haiku
 **Estimated spend**: $18.40
 
 ### Top 10 agents by token cost
@@ -232,7 +235,7 @@ Rolling comparisons against the previous equal-length window.
    `task_completed` / `StopFailure` events from `activity.jsonl` into completed / failed /
    non-reporting counts (keyed on `agent_id`), then derive each member's circuit-breaker
    state using the thresholds in `.claude/rules/fan-out-policy.md`.
-5. For the cost panel, run the rates-age check from `/cost-report` before the first spend figure (same placement and wording). Under `--json`, emit the warning as the cost panel's `rates_warning` string field instead.
+5. For the cost panel, run the rates-age check from `/cost-report` before the first spend figure (same placement and wording). Under `--json`, emit the warning as the cost panel's `rates_warning` string field instead. Then price each run at its own model and show the `Prices` line (or the `prices` array under `--json`), as `/cost-report` *Model prices* describes.
 6. Render markdown tables (or JSON if `--json`).
 
 ## Data sources
@@ -245,7 +248,7 @@ Rolling comparisons against the previous equal-length window.
 
 ## Notes
 
-- Cost figures use a configurable price table (`${CLAUDE_PLUGIN_DATA}/cost-rates.json`) — if missing, tokens are shown but spend is marked `n/a`.
+- Cost figures use a configurable price table (`${CLAUDE_PLUGIN_DATA}/cost-rates.json`) — if missing, tokens are shown but spend is marked `n/a`. Its optional `model_prices` block gives a price for each model (see `/cost-report`, *Model prices*).
 - The command is read-only. It never mutates telemetry.
 - Pair with `/cost-report` for the forward-looking budget view; `/parliament-metrics` is the retrospective view.
 - Exit is always 0 — this is a reporting command, not a gate. Use `/cost-report --strict` for budget enforcement.

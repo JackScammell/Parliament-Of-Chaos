@@ -44,8 +44,8 @@ Checks (see --list-checks):
                              instructs no binary approve/reject; and (v1.28.0)
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
-  8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9
-                             and 10 are replayed against the committed probe
+  8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
+                             10 and 11 are replayed against the committed probe
                              corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
@@ -61,6 +61,12 @@ Checks (see --list-checks):
                              match fan-out-policy.md (floor), agent-standards.md
                              + governance.md (orchestrators) and
                              output-standards.md (the four tokens, in order)
+ 11. model-prices          — the example cost-rates.json block under "Model
+                             prices" in commands/cost-report.md parses, each
+                             model_prices entry has finite input and output
+                             prices >= 0, and (WARN) every agent `model:` value
+                             other than `inherit` has its own entry, by exact
+                             key or by short name; `default` is not cover (#112)
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -72,6 +78,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -195,6 +202,103 @@ def pin_table_errors(
         if name in MUST_INHERIT or name.startswith("grumpy-"):
             errors.append(f"MODEL_PINS pins {name!r}, which must stay on 'inherit'")
     return errors
+
+
+# /cost-report "Model prices" (#112): the short model names that a full model
+# ID is matched to, in lookup order, and the price fields of one entry.
+MODEL_SHORT_NAMES = ("opus", "sonnet", "haiku", "fable")
+MODEL_PRICE_REQUIRED = ("input", "output")
+MODEL_PRICE_FIELDS = MODEL_PRICE_REQUIRED + ("cache_write_5m", "cache_write_1h", "cache_read")
+
+
+def normalise_model_name(name: str) -> str:
+    """Lower case, without a `[1m]` suffix or a trailing `-YYYYMMDD` date."""
+    out = name.strip().lower()
+    out = re.sub(r"\[1m\]$", "", out)
+    return re.sub(r"-\d{8}$", "", out)
+
+
+def model_price_key(model: str, keys: set[str]) -> str | None:
+    """The model_prices key that prices `model`, without `default`.
+
+    Exact key first, then the first short name that the model name contains.
+    Keys are compared in lower case. `default` is never returned here: the
+    caller decides whether a fallback to it is allowed.
+    """
+    name = normalise_model_name(model)
+    lower = {k.lower() for k in keys}
+    if name in lower:
+        return name
+    for short in MODEL_SHORT_NAMES:
+        if short in name and short in lower:
+            return short
+    return None
+
+
+def model_prices_errors(block_text: str, model_values: set[str]) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for the documented cost-rates.json example block.
+
+    Pure function so the probe corpus (check 8) replays the same code that
+    check 11 runs. Errors: no block text, the block does not parse, no
+    `model_prices` object, an entry that is not an object, an entry without
+    `input` or `output`, a price that is not a finite number >= 0.
+    Warning: a `model:` value other than `inherit` that no key covers, by
+    exact key or by short name. `default` is not cover: the rule exists to
+    catch a model that would silently get the default price.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+    if not block_text.strip():
+        return ["no ```json example block found"], warnings
+    try:
+        data = json.loads(block_text)
+    except json.JSONDecodeError as exc:
+        return [f"example block does not parse as JSON: {exc}"], warnings
+    prices = data.get("model_prices") if isinstance(data, dict) else None
+    if not isinstance(prices, dict) or not prices:
+        return ["example block has no model_prices object"], warnings
+    for key in sorted(prices):
+        entry = prices[key]
+        if not isinstance(entry, dict):
+            errors.append(f"model_prices[{key!r}] is not an object")
+            continue
+        for field in MODEL_PRICE_REQUIRED:
+            if field not in entry:
+                errors.append(f"model_prices[{key!r}] has no {field!r} price")
+        for field in MODEL_PRICE_FIELDS:
+            if field not in entry:
+                continue
+            value = entry[field]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0
+            ):
+                errors.append(f"model_prices[{key!r}].{field} is not a finite number >= 0")
+    keys = {k for k in prices if k.lower() != "default"}
+    for value in sorted(model_values):
+        if value.strip().lower() == "inherit":
+            continue
+        if model_price_key(value, keys) is None:
+            warnings.append(
+                f"agent model {value!r} has no model_prices entry in the example "
+                "(by exact key or short name); it would get the default price"
+            )
+    return errors, warnings
+
+
+def model_prices_block(text: str) -> str:
+    """The first ```json block under the `## Model prices` heading, or ''."""
+    match = re.search(r"^## Model prices[ \t]*$", text, re.M)
+    if not match:
+        return ""
+    section = text[match.end():]
+    nxt = re.search(r"^## ", section, re.M)
+    if nxt:
+        section = section[: nxt.start()]
+    block = re.search(r"^```json[ \t]*\n(.*?)^```[ \t]*$", section, re.M | re.S)
+    return block.group(1) if block else ""
 
 
 MAXTURNS_BY_ROLE = {
@@ -518,6 +622,8 @@ MARKETPLACE_PROBES = FIXTURES_DIR / "marketplace_probes.json"
 MOD_POLICY_PROBES = FIXTURES_DIR / "mod_policy_probes.txt"
 # Check 1's pin-table checks (#100): unknown names and must-inherit pins.
 PIN_TABLE_PROBES = FIXTURES_DIR / "pin_table_probes.json"
+# Check 11 (#112): the documented model_prices example block.
+MODEL_PRICES_PROBES = FIXTURES_DIR / "model_prices_probes.json"
 
 
 # --------------------------------------------------------------------------
@@ -1427,6 +1533,38 @@ def _replay_pin_table_probes(root: Path, rep: Report) -> None:
             )
 
 
+def _replay_model_prices_probes(root: Path, rep: Report) -> None:
+    """Check 11's corpus: each case's block text and model values are fed to
+    model_prices_errors(), the function check 11 runs."""
+    where = str(MODEL_PRICES_PROBES)
+    try:
+        corpus = json.loads((root / MODEL_PRICES_PROBES).read_text(encoding="utf-8"))
+        cases = corpus["cases"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        rep.error(where, f"probe corpus missing or malformed — check 11 is unproven: {exc}")
+        return
+    if not cases:
+        rep.error(where, "probe corpus contains no probes")
+        return
+    for case in cases:
+        name = case.get("case", "?")
+        block = case.get("block", "")
+        if not isinstance(block, str):
+            block = json.dumps(block)
+        got_e, got_w = model_prices_errors(block, set(case.get("models") or []))
+        for kind, got, want in (
+            ("errors", got_e, case.get("expect_errors") or []),
+            ("warnings", got_w, case.get("expect_warnings") or []),
+        ):
+            ok = len(got) == len(want) and all(w in g for w, g in zip(want, got))
+            if not ok:
+                rep.error(
+                    where,
+                    f"case {name!r}: check 11 drifted — expected {kind} containing "
+                    f"{want or ['(none)']}, got {got or ['(none)']}",
+                )
+
+
 def check_probe_corpus(root: Path, rep: Report) -> None:
     """Assert the verdict and BOM detectors fire on every committed defective
     probe and on no control probe.
@@ -1440,6 +1578,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_marketplace_probes(root, rep)
     _replay_mod_policy_probes(root, rep)
     _replay_pin_table_probes(root, rep)
+    _replay_model_prices_probes(root, rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -1837,6 +1976,39 @@ def check_mod_policy_literals(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 11 — the documented model_prices example (#112)
+# --------------------------------------------------------------------------
+
+COST_REPORT = Path("commands") / "cost-report.md"
+
+
+def check_model_prices(root: Path, rep: Report) -> None:
+    """The example cost-rates.json under `## Model prices` in /cost-report
+    parses, and prices every agent model other than `inherit` by its own
+    entry. A new agent model with no example price fails --strict."""
+    path = root / COST_REPORT
+    where = str(COST_REPORT)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        rep.error(where, f"cannot read: {exc}")
+        return
+    models: set[str] = set()
+    for agent in sorted((root / "agents").glob("*.md")):
+        try:
+            value = read_frontmatter(agent).get("model")
+        except ValueError:
+            continue  # check 1 reports a bad frontmatter block
+        if isinstance(value, str) and value.strip():
+            models.add(value.strip())
+    errors, warnings = model_prices_errors(model_prices_block(text), models)
+    for msg in errors:
+        rep.error(where, f"Model prices: {msg}")
+    for msg in warnings:
+        rep.warn(where, f"Model prices: {msg}")
+
+
+# --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
 
@@ -1853,9 +2025,10 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9 and 10 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10 and 11 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
+    ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
