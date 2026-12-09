@@ -27,7 +27,7 @@ Addresses the Tier 3 gap flagged by `grumpy-budget-hawk` in the toolset-gaps deb
 /cost-report                                           # Summary of last 7 days
 /cost-report estimate /parliament-review               # Dry-run: estimated tokens and $
 /cost-report estimate /debate-topic "migrate to X" --mode deep
-/cost-report estimate /parliament-review --effort high # Override session effort for the estimate
+/cost-report estimate /parliament-review --effort high # Override the main-thread effort (agents keep their own)
 /cost-report last --n 5                                # Last 5 runs detailed
 /cost-report budget set --scope daily --usd 10         # Set a soft cap
 /cost-report budget show
@@ -35,43 +35,85 @@ Addresses the Tier 3 gap flagged by `grumpy-budget-hawk` in the toolset-gaps deb
 
 ## Effort awareness (Claude Code v2.1.120+)
 
-Since Claude Code v2.1.120, skills receive the current session effort via the
-`${CLAUDE_EFFORT}` environment variable. `/cost-report estimate` now reads it as the
-default effort baseline so estimates reflect the session that the user is actually in:
+A Parliament command does not run at one effort level. The command's own work (the **main
+thread**) runs at one level, and each agent that the command starts runs at the level in its
+own file. `/cost-report estimate` therefore resolves the effort in two parts and applies it per
+agent. It never scales a whole command by the session effort (#73).
+
+### Main-thread effort
+
+The main thread is the target command's own work, before and between the agents it starts.
 
 | Resolution order | Source |
 |------------------|--------|
 | 1 | `--effort <level>` flag on the `estimate` invocation (explicit override) |
-| 2 | `${CLAUDE_EFFORT}` from the running session (Claude Code v2.1.120+) |
-| 3 | Target command's `effort:` frontmatter — reached **only** when `${CLAUDE_EFFORT}` is *absent* (pre-v2.1.120 harness) |
-| 4 | `medium` — **only** when `${CLAUDE_EFFORT}` is absent *and* the target declares no `effort:` |
+| 2 | The target command's `effort:` frontmatter |
+| 3 | `${CLAUDE_EFFORT}` from the running session (Claude Code v2.1.120+) |
+| 4 | `medium` |
 
-**Why the session outranks the target's frontmatter.** Every Parliament slash command carries an
-explicit `effort:` (mandated by `.claude/rules/agent-standards.md`, enforced by conformance
-check 3), so a frontmatter-first order would terminate at that step for *every* valid target —
-making both the `${CLAUDE_EFFORT}` step and the `unknown` handling below structurally
-unreachable. The session value is also the live dial the user just turned with `/effort`,
-whereas frontmatter is a static authoring default; an estimator's job is to project *this* run
-in *this* session. When the two disagree, use the session value and name the target's declared
-level alongside it: `**Effort baseline**: low (source: ${CLAUDE_EFFORT}; target declares high)`.
+**Why the target's frontmatter comes before the session.** Claude Code applies a command's
+`effort:` line when the command runs ("`effort` frontmatter support for skills and slash
+commands to override the model effort level when invoked"). Version 2.1.267 fixed the same
+line on Opus 4.7, Opus 4.8 and Fable 5, where Claude Code ignored it before. So the session
+effort reaches the main thread only when the target names no `effort:`. Name the session level
+next to the result when the two differ: `**Main-thread effort**: high (source: target effort:;
+session is medium)`.
 
-Steps 3–4 are scoped strictly to an **absent** `${CLAUDE_EFFORT}`. If the variable is *present*
-but carries a value not in the multiplier table below, report the effort baseline as `unknown`
-(`**Effort baseline**: unknown (source: ${CLAUDE_EFFORT}=<value>; no multiplier — projection
-suppressed)`) and omit the token/USD projection rather than silently assuming `medium` — and
-rather than silently falling through to the target's frontmatter, which is the same defect
-wearing a different source label. A fallback on an unrecognised (probably *higher*) tier
-under-projects the run at exactly the moment cost visibility matters most; an absent estimate
-beats a confidently wrong one. This matches `/parliament-metrics --by-effort`, which already has
-an explicit `unknown` bucket. Budget and soft-cap panels still render; only the effort-scaled
-projection is withheld.
+**Forked commands.** A command with `context: fork` and an `agent:` line runs as a separate
+agent. Examples: `/parliament-review`, `/summon-council` and `/implement-task-list` declare
+`effort: high` and run as `senior-council` (`effort: medium`); `/debate-topic` declares
+`effort: high` and runs as `deliberation-conductor` (`effort: medium`). No changelog entry and
+no local record proves which line wins. When `--effort` is absent and the two lines differ:
 
-The chosen value is reflected in the estimate output (`**Effort baseline**: high
-(source: ${CLAUDE_EFFORT})`) so the user can see which level the projection used. No
-plumbing or `--mode` re-flag is required for the common case where the user has already
-selected an effort via `/effort` for the session.
+- Show both: `**Orchestrator effort**: high or medium (command line vs agent line; not verified)`.
+- Project the orchestrator at the higher level. Only the orchestrator part is then an upper
+  bound. The agent parts still come from the p50/p95 of history, so the total is not an upper
+  bound. Label the orchestrator line `upper bound` and never label the total that way.
 
-Effort multipliers applied to the historical p50/p95 token bounds:
+When the two lines match, or the fork names no `agent:`, use the command's line. *Measure the
+multipliers* below describes the check that settles this rule.
+
+`${CLAUDE_EFFORT}` inside `/cost-report` can show the effort of `/cost-report` itself
+(`effort: medium`), not the session effort. This is not verified.
+
+### Agent effort
+
+Each agent that the target starts runs at its own level. `--effort` changes only the
+main-thread effort, not agent effort.
+
+| Resolution order | Source |
+|------------------|--------|
+| 1 | The agent's `effort:` frontmatter |
+| 2 | `CLAUDE_CODE_SUBAGENT_EFFORT` (v2.1.316: applies only "when nothing else names one") |
+| 3 | The saved effort or default of the agent's model (v2.1.317) |
+
+Every Parliament agent declares `effort:` (conformance enforces it), so step 1 applies to every
+Parliament agent. Local records prove this order: the grumpy reviewers declared `effort: low`
+before #100, and 1,661 of their runs ran at `low` in sessions at `medium`.
+
+A managed `maxEffortLevel` (v2.1.267) or `lockedEffortLevel` (v2.1.340) setting can cap or
+override every level above. `/cost-report` cannot read managed settings. When the user names such
+a setting, apply it before the multipliers. When the user names none, show this line in the
+output: `**Managed effort caps**: not detected (/cost-report cannot read maxEffortLevel or
+lockedEffortLevel; name them if your organisation sets them)`.
+
+### Unknown effort
+
+If a resolved level is not in the multiplier table below, report that part as `unknown`
+(`**Main-thread effort**: unknown (source: ${CLAUDE_EFFORT}=<value>; no multiplier — projection
+suppressed)`). Apply the rule per part:
+
+- An `unknown` main thread suppresses the main-thread projection. Mark the total as a lower bound.
+- An `unknown` agent suppresses only that agent's projection. Mark the total as a lower bound:
+  `**Estimated tokens**: at least 480K (1 agent at unknown effort not projected)`.
+
+Never substitute `medium` and never fall through to another source. A fallback on an
+unrecognised (probably *higher*) tier under-projects the run at exactly the moment cost
+visibility matters most; an absent estimate beats a confidently wrong one. This matches
+`/parliament-metrics --by-effort`, which has an explicit `unknown` bucket. Budget and soft-cap
+panels still render; only the effort-scaled projection is withheld.
+
+### Effort multipliers (unmeasured defaults)
 
 | Effort | Multiplier (vs `medium` baseline) |
 |--------|-----------------------------------|
@@ -79,11 +121,85 @@ Effort multipliers applied to the historical p50/p95 token bounds:
 | `medium`| 1.00× (baseline) |
 | `high`  | 1.55× |
 | `xhigh` | 2.10× (reserved tier — used only when an agent or command explicitly opts in; requires thinking enabled, and the harness errors when it is off, v2.1.243) |
-| `max`   | 2.75× (heuristic, as with every row here — the highest documented tier in `.claude/rules/agent-standards.md`; reachable via `${CLAUDE_EFFORT}` on a session set to `max`) |
+| `max`   | 2.75× (the highest documented tier in `.claude/rules/agent-standards.md`; reachable via `--effort max` or an agent's `effort:` line) |
 
-Multipliers are heuristic and refined as telemetry accumulates per effort level; they are
-stored in `${CLAUDE_PLUGIN_DATA}/cost-rates.json` under `effort_multipliers` and override
-the defaults above when present.
+**No measurement supports these numbers.** They are defaults. Values in
+`${CLAUDE_PLUGIN_DATA}/cost-rates.json` under `effort_multipliers` override them.
+
+**Apply a ratio, not a raw multiplier.** History already holds the effect of the effort that
+each past run used. So normalise each past run by its own recorded effort, then project.
+For one agent (or for the main thread):
+
+```
+normalised run = run tokens / m(effort recorded with that run)
+projected      = p50 / p95 of the normalised runs × m(planned effort)
+```
+
+Normalise run by run before the p50/p95, so a history with mixed levels stays correct.
+
+`m` is the multiplier from the table. Never multiply history by `m(planned effort)` alone,
+because the effort then counts twice: once in the past run and again in the estimate. Two
+cases have no usable recorded effort. Project their tokens unscaled and label the line
+`effort of past runs not recorded`:
+
+- Activity written before Claude Code 2.1.133, which has no `effort_level`. This is not
+  `unknown` and is not hidden, so users with only old history still get a projection.
+- Runs on Opus 4.7, Opus 4.8 or Fable 5 before Claude Code 2.1.267. These ran at the model
+  default, not at the declared effort.
+
+An example: the 7 logic reviewers moved from `low` to `medium` in #100. Six of them are in the
+default 9-member panel; `grumpy-privacy-paranoid` joins only on personal data. Their history is
+at `low`, so their projection is past tokens × m(medium) / m(low). At the default multipliers
+this is 1.00 / 0.55, about 1.8×. A `cost-rates.json` override changes the ratio.
+
+**Label a changed effort as low confidence.** When a part's planned effort differs from the
+effort recorded with its past runs, the projection rests on an unmeasured ratio. The local
+evidence below suggests that 0.55× is too low per turn, so the 1.8× in the example can
+over-project. Mark each such part, and the total when it holds one:
+`**Agent effort**: <count> at <level>, ... (from each agent's effort: line; <n> changed since past runs;
+low confidence, multipliers unmeasured)`. Name the panel on the `Estimated agents invoked` line, not here.
+A budget or soft-cap line that uses a low-confidence total is also low confidence. Mark it the
+same way.
+Do not drop the projection. A labelled figure is more useful than none.
+
+**Local evidence (no paid runs).** One maintainer's Claude Code subagent transcripts hold 2,773
+subagent runs (Claude Code 2.1.319 to 2.1.340). The Opus 5.5 runs at one effort level per run
+give these medians:
+
+| Effort | Runs | Thinking tokens / turn | Output tokens / turn | Turns / run | Total tokens / run |
+|--------|------|------------------------|----------------------|-------------|--------------------|
+| `low`    | 1,295 | 106 (0.65×) | 569 (0.90×) | 4  | 256K  |
+| `medium` | 347   | 162 (1.00×) | 631 (1.00×) | 14 | 1.05M |
+| `high`   | 595   | 251 (1.55×) | 863 (1.37×) | 22 | 2.21M |
+
+- Per turn, the `high` thinking figure matches 1.55×. The `low` figure (0.55×) looks too low per
+  turn: 0.65× for thinking and 0.90× for output.
+- Per run, the totals differ by 4× to 9×. The number of turns causes most of this difference,
+  and the task sets the number of turns, not the effort. The `low` runs are almost all checklist
+  reviews; the `high` runs are larger general tasks.
+- No Parliament agent ran at two effort levels on one model, so no comparison controls for the
+  task. The data cannot prove or replace a run-level multiplier. The table stays as it is until
+  someone measures it.
+- Plugin `activity.jsonl` records `effort_level` but no token counts, so it cannot measure cost.
+
+### Measure the multipliers
+
+This is a method, not a feature. Parliament never runs it automatically. A paid run is the
+maintainer's choice.
+
+1. Use local Claude Code transcripts (each assistant record has `effort`, `model`, `usage` and
+   `output_tokens_details.thinking_tokens`), or OTel `token.usage` with the `effort` attribute.
+   Remove duplicate records by `requestId`.
+2. Compare one agent, on one model, at two effort levels, on the same input. For example, run
+   one PR review twice. Leave `CLAUDE_CODE_SUBAGENT_EFFORT` unset and change only the agent's
+   `effort:` line between the runs.
+3. Measure billed-weight tokens per run: input, cache write, cache read and output, each at its
+   price weight. Output tokens alone are not the cost.
+4. Ignore subagent `effort_level` written before Claude Code 2.1.333 when a model fallback
+   occurred. Before that fix, a subagent could report the main conversation's effort.
+5. Write the ratios to `cost-rates.json` under `effort_multipliers`, and update `provenance`.
+6. To settle the forked-command rule, run one forked command whose `effort:` differs from its
+   agent's line. Read the `effort` field in the forked transcript. One run is enough.
 
 ## Sub-commands
 
@@ -94,23 +210,25 @@ Dry-run a command without executing it. Walks the command's `Process` block to e
 - Expected round count (for debates)
 - Per-agent invocation counts from `/agent-usage-stats --json` (it has no per-agent token cost)
 - Upper and lower bounds based on historical variance
-- The effort baseline used (see *Effort awareness* above)
+- The main-thread effort and each agent's effort (see *Effort awareness* above)
 
 Output:
 
 ```
 # Cost Estimate
 
-**Command**: /parliament-review
-**Effort baseline**: high (source: ${CLAUDE_EFFORT})
-**Estimated agents invoked**: 9 (all grumpy reviewers)
-**Estimated tokens**: 590K–960K (p50: 720K)
-**Estimated cost**: $2.66–$4.36 (p50: $3.25)
+**Command**: /parliament-review --all
+**Orchestrator effort**: high or medium (command line vs agent line; not verified) — projected at high (upper bound for this part only)
+**Agent effort**: 6 at medium, 3 at low (from each agent's effort: line; 6 changed since past runs; low confidence, multipliers unmeasured)
+**Managed effort caps**: not detected (/cost-report cannot read maxEffortLevel or lockedEffortLevel; name them if your organisation sets them)
+**Estimated agents invoked**: 9 (the default 9-member panel with --all, no personal data, of 12 grumpy reviewers)
+**Estimated tokens**: 590K–960K (p50: 720K; low confidence)
+**Estimated cost**: $2.66–$4.36 (p50: $3.25; low confidence)
 
 ## Budget check
 - Current daily budget: $10.00
 - Spent today: $3.40 (34%)
-- Projected after this run: $5.50 (55%) — OK
+- Projected after this run: $5.50 (55%; low confidence) — OK
 
 ## Suggested alternatives (cheaper)
 - /summon-grumpy-reviewer grumpy-code-reviewer    — est. $0.40
@@ -199,7 +317,7 @@ The registry is editable in `${CLAUDE_PLUGIN_DATA}/cost-rates.json` under `expen
 - The block is optional. A file without it still works.
 - Update `set_on` and `source` each time you change a price.
 
-**Rates-age check.** Run this check when the output holds a USD figure computed from `cost-rates.json`. Skip it when no USD figure is computed: `budget show`, `budget set` and `budget clear` alone, a suppressed projection (effort `unknown`), and an absent rates file (USD is `n/a`).
+**Rates-age check.** Run this check when the output holds a USD figure computed from `cost-rates.json`. Skip it when no USD figure is computed: `budget show`, `budget set` and `budget clear` alone, a projection with every part suppressed (effort `unknown`), and an absent rates file (USD is `n/a`).
 
 1. Get today's date from the session, or from `date -u +%F`.
 2. Read `provenance.set_on`. The age is today minus `set_on`, in whole calendar days.
@@ -227,13 +345,20 @@ Historical spend panels depend on `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jso
 
 1. Parse sub-command.
 2. For `estimate`:
-   1. Resolve effort baseline using the four-step order documented under *Effort awareness*.
-   2. Statically analyse the target command's `Process` block, look up historical per-agent cost.
-   3. If the baseline resolved to a level in the multiplier table, apply that multiplier to the
-      p50/p95 bounds. If it resolved to `unknown`, **skip this step** and suppress the
-      token/USD projection entirely (see *Effort awareness*) — never substitute a multiplier.
-   4. Compute soft-cap delta and render the baseline source for transparency (including the
-      target's declared `effort:` when it differs from the session baseline).
+   1. Resolve the main-thread effort and each agent's effort, in the orders documented under
+      *Effort awareness*. For a forked command whose lines differ, keep both levels.
+   2. Statically analyse the target command's `Process` block, look up historical per-agent cost
+      and the effort recorded with each past run.
+   3. For each part (main thread and each agent) at a level in the multiplier table, first divide
+      each past run's cost by m(effort recorded with that run), so a history with mixed levels is
+      normalised run by run. Then take the p50/p95 of the normalised costs and multiply them by
+      m(planned). Leave past runs with no recorded effort unscaled. Label a part as low
+      confidence when its planned effort differs from the effort of its past runs. Label the
+      total, and each soft-cap line, as low confidence when any part has that label.
+      For a part at `unknown`, **skip this step** and suppress that part's projection — never
+      substitute a multiplier. If any part is `unknown`, mark the total as a lower bound.
+   4. Compute soft-cap delta and render each effort source for transparency (including the
+      session effort when it differs from the main-thread effort).
 3. For `last`: call `/telemetry-query --event TaskCompleted --since 7d --json`, sort, limit.
 4. For `budget`: read/write `${CLAUDE_PLUGIN_DATA}/budgets.json`.
 5. Before rendering a USD figure computed from `cost-rates.json`, run the rates-age check (see *Rates file provenance*). Show the rates-age warning before any soft-cap line.
@@ -241,11 +366,11 @@ Historical spend panels depend on `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jso
 
 ## Notes
 
-- Estimates are heuristic; they use the p50/p95 from recent telemetry when available, and fall back to static defaults for commands with no history.
+- Estimates are heuristic, and the effort multipliers are unmeasured (see *Effort multipliers*); estimates use the p50/p95 from recent telemetry when available, and fall back to static defaults for commands with no history.
 - Cost figures require `${CLAUDE_PLUGIN_DATA}/cost-rates.json`. If absent, tokens are shown but USD is `n/a`.
 - **Every USD figure here is a Parliament-derived estimate, and two known biases push it away from what you are actually billed.** (a) Parliament reads only its own `cost-rates.json`; it does **not** read the upstream managed `modelPricing` configuration, so on a managed org the two diverge and Parliament's is the wrong one — and because the `budgets.json` soft caps are USD-denominated, a cost guardrail can fire (or fail to fire) on rates the user is not billed at. (b) The v2.1.239 US-only-inference **1.1× premium** is the same defect class: a second systematic bias baked into the same derived figure. Native `/cost` (and the org's billing surface) is authoritative; set `cost-rates.json` to the org's contracted rates if you rely on the USD column.
 - **`subagentPromptCacheTtl` is a genuinely council-shaped lever** — a 9–18-member fan-out shares one large identical dispatch prefix, and the default 5-minute subagent cache TTL is shorter than a `/parliament-review` panel's span, so late-finishing members and every B2 re-dispatch miss the cache entirely. Two preconditions before it helps: it is gated to API-key / cloud-provider users, and an extended TTL raises the cache-**write** multiplier — so it is a **trade**, not a saving, and only pays off when reuse actually spans the window. Described, not prescribed: Parliament ships no settings file (standing no-policy stance, reaffirmed in the v1.14.0 audit); set it yourself if you measure a win.
-- **Agents do not all run on one model.** Each agent's `model:` line sets its model (see the Model Selection table in `.claude/rules/agent-standards.md`). The 12 grumpy reviewers, both orchestrators, `data-warlock` and `migration-monk` use `inherit`, so they cost the session model's rate. The other specialists and both planners use `sonnet`, and `task-executor` uses `haiku`. A review-heavy command such as `/parliament-review` therefore costs about the session-model rate, while builder work costs less. Telemetry recorded before this split reflects the old models. A per-model rate table in `cost-rates.json` is tracked separately (#73).
+- **Agents do not all run on one model.** Each agent's `model:` line sets its model (see the Model Selection table in `.claude/rules/agent-standards.md`). The 12 grumpy reviewers, both orchestrators, `data-warlock` and `migration-monk` use `inherit`, so they cost the session model's rate. The other specialists and both planners use `sonnet`, and `task-executor` uses `haiku`. A review-heavy command such as `/parliament-review` therefore costs about the session-model rate, while builder work costs less. Telemetry recorded before this split reflects the old models. A per-model rate table in `cost-rates.json` is tracked separately (#112).
 - This command never edits the cost-rates file — use `config-curator` or hand-edit for rate changes. Update the `provenance` block in the same edit.
 - Budget caps are per-scope soft limits. A "hard cap" variant was rejected in the toolset-gaps debate — it would break governance (convenience cannot override security or correctness work).
 - Pair with `/parliament-metrics --focus cost` for the retrospective dashboard view.
