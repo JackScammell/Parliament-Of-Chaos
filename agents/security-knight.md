@@ -3,7 +3,7 @@ name: security-knight
 description: >-
   Security guardian. Assesses authentication, authorization, data protection
   and overall security posture.
-model: inherit
+model: sonnet
 color: purple
 permissionMode: default
 memory: project

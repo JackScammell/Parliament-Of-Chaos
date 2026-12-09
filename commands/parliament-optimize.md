@@ -27,25 +27,35 @@ For each agent, verify:
 
 | Field | Orchestrators | Specialists | Reviewers | Planning | Utility (task-executor) |
 |-------|--------------|-------------|-----------|----------|-------------------------|
-| effort | high | medium | low | medium | medium |
+| effort | medium | medium | see below | medium | low |
 | maxTurns | 30 | 15 | 5 | 20 | 20 |
 | memory | project | project | user | project | project |
 | disallowedTools | — | varies | required | — | required |
 | isolation | — | worktree (impl) | — | — | — |
 | background | — | — | true | — | — |
-| model | inherit | inherit | see below | inherit | inherit |
+| model | inherit | see below | inherit | sonnet | haiku |
 
-### Model-tier check (grumpy reviewers)
+### Model and effort check (per agent)
 
-Per the Model Selection standard in `.claude/rules/agent-standards.md`, grumpy reviewers split
-into two model tiers:
+The Model Selection table in `.claude/rules/agent-standards.md` sets `model` and `effort` per
+agent. The rule: the strong model checks the work, and a cheaper model does most of the work.
 
-- **Floor reviewers** — `grumpy-security-nag`, `grumpy-code-reviewer` — must stay `model: inherit`
-  (security/correctness keeps the strongest model). Flag as **non-compliant** if downgraded.
-- **Advisory reviewers** — all other `grumpy-*` — are candidates for the advisory-tier
-  `model: sonnet` downgrade. Any advisory reviewer still on `model: inherit` is a **downgrade
-  candidate** (a recommendation, not a defect). `sonnet` is required over `haiku` because
-  `effort: low` errors on Haiku 4.5 but is supported on Sonnet 5.
+- **Specialists** — `data-warlock` and `migration-monk` must stay `model: inherit` (their
+  mistakes can damage live data). The other 14 specialists use `model: sonnet`.
+- **Reviewers** — all 12 `grumpy-*` reviewers must stay `model: inherit`. Flag a reviewer on
+  `sonnet` or `haiku` as **non-compliant**: a cheap reviewer that checks a cheap builder
+  removes the reason for the split.
+- **Reviewer effort** — the 7 logic reviewers (security-nag, code-reviewer, testing-tyrant,
+  architecture-skeptic, privacy-paranoid, performance-troll, maintainability-curmudgeon) use
+  `effort: medium`. The 5 checklist reviewers (standards-enforcer, documentation-pedant,
+  i18n-nitpicker, accessibility-auditor, budget-hawk) use `effort: low`.
+- **`effort` on a pinned model** — `effort` is valid on every pinned model. The `haiku` alias
+  gives Haiku 5.5, which accepts `low` to `max`. (Haiku 4.5 rejected `effort`; the alias no
+  longer gives it.)
+- **Organization effort caps** — Claude Code 2.1.340 added the `lockedEffortLevel` managed
+  setting and a warning for a misspelt `maxEffortLevel`. If the user's managed settings set
+  either one, say so in the report: it can override the per-agent `effort:` lines. Parliament
+  never sets them (guide-don't-ship).
 
 ## Output
 
@@ -63,7 +73,7 @@ into two model tiers:
 ### Orchestrators (2)
 | Agent | effort | maxTurns | memory | Status |
 |-------|--------|----------|--------|--------|
-| senior-council | high | 30 | project | OK |
+| senior-council | medium | 30 | project | OK |
 
 ### Specialists (16)
 [table with status per agent]
@@ -80,16 +90,16 @@ into two model tiers:
 ## Recommendations
 - [list of specific changes needed, if any]
 
-### Model downgrade candidates (advisory reviewers)
-- [any grumpy reviewer OTHER than the floor (grumpy-security-nag, grumpy-code-reviewer) still
-  on `model: inherit` → recommend downgrade to `model: sonnet`, keeping `effort: low`]
-- [note: this is a recommendation only; the floor reviewers are explicitly excluded and must
-  stay `inherit`]
+### Model deviations
+- [any agent whose `model:` or `effort:` differs from the Model Selection table → name the
+  agent, the current value and the table value]
+- [a reviewer below `inherit` is non-compliant; a builder on `inherit` that the table pins to
+  `sonnet` is a cost recommendation]
 
 ## Cost Optimisation Estimate
 - Current tier distribution: N high / N medium / N low
-- Estimated token savings from effort tiers: ~40-60% on reviewer tasks
-- Advisory reviewers on `model: sonnet`: N of 5 (sonnet is materially cheaper per token than the inherit-tier model while keeping `effort` valid — see agent-standards.md; consult current Claude API pricing for figures)
+- Model distribution: N inherit / N sonnet / N haiku (sonnet and haiku are cheaper per token than the inherit-tier model; consult current Claude API pricing for figures)
+- Reviewers on `model: inherit`: N of 12 (expected 12)
 ```
 
 ## Notes
@@ -97,6 +107,5 @@ into two model tiers:
 - This command is advisory only — it reads and reports but never modifies agent files
 - Run after adding new agents to verify they follow the standards in `.claude/rules/agent-standards.md`
 - Fleet shape (2 orchestrators + 16 specialists + 12 grumpy reviewers + 2 planning + 1 utility = 33) is machine-checked by `scripts/ci/conformance.py`; if the counts above ever disagree with it, `.claude/rules/agent-standards.md` wins and both must be corrected
-- The advisory-reviewer `model: sonnet` downgrade is surfaced as a **recommendation**, never
-  applied automatically; the floor (grumpy-security-nag, grumpy-code-reviewer) is always excluded
+- Model and effort changes are surfaced as **recommendations**, never applied automatically
 - Use `/summon-specialist config-curator` if you want to apply recommended changes

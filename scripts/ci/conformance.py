@@ -104,14 +104,40 @@ EXPECTED_COUNTS = {
 }
 EXPECTED_TOTAL = 33
 
-# agent-standards.md "Model Selection": the five ADVISORY reviewers are pinned
-# to sonnet (measured cost deviation); everything else — including the floor
-# reviewers grumpy-security-nag / grumpy-code-reviewer — must stay `inherit`.
-SONNET_ADVISORY = {
-    "grumpy-performance-troll",
-    "grumpy-accessibility-auditor",
+# agent-standards.md "Model Selection" (#100): the cost sits on the reviewers,
+# not on the builders. Agents listed here are pinned; every other agent
+# (orchestrators, data-warlock, migration-monk and all 12 grumpy reviewers)
+# must stay `inherit` so the session model (Opus) checks the work.
+MODEL_PINS = {
+    # Builders and advisers (specialists without live-data risk).
+    "backend-goblin": "sonnet",
+    "test-prophet": "sonnet",
+    "api-keeper": "sonnet",
+    "ui-ux-guru": "sonnet",
+    "refactor-ranger": "sonnet",
+    "resilience-tamer": "sonnet",
+    "pipeline-engineer": "sonnet",
+    "config-curator": "sonnet",
+    "observability-oracle": "sonnet",
+    "package-wizard": "sonnet",
+    "dependency-detective": "sonnet",
+    "doc-bard": "sonnet",
+    "security-knight": "sonnet",
+    "system-architect": "sonnet",
+    # Planners.
+    "project-oracle": "sonnet",
+    "scope-weaver": "sonnet",
+    # Tracking. Haiku 5.5 (the current `haiku` alias) accepts `effort`.
+    "task-executor": "haiku",
+}
+
+# Checklist reviewers look for known patterns, so `effort: low` is enough.
+# The other (logic) reviewers follow data flow and edge cases: `medium`.
+CHECKLIST_REVIEWERS = {
+    "grumpy-standards-enforcer",
     "grumpy-documentation-pedant",
     "grumpy-i18n-nitpicker",
+    "grumpy-accessibility-auditor",
     "grumpy-budget-hawk",
 }
 
@@ -121,11 +147,11 @@ REQUIRED_FM_FIELDS = (
 )
 
 EFFORT_BY_ROLE = {
-    "orchestrator": "high",
-    "reviewer": "low",
+    "orchestrator": "medium",
+    "reviewer": "medium",  # logic reviewers; checklist reviewers: see below
     "specialist": "medium",
     "planning": "medium",
-    "task-executor": "medium",
+    "task-executor": "low",
 }
 MAXTURNS_BY_ROLE = {
     "orchestrator": 30,
@@ -652,6 +678,13 @@ def check_agents(root: Path, rep: Report) -> None:
         rep.error("agents/", "no agent files found")
         return
 
+    # A misspelt name in the pin tables would silently fall back to the
+    # default and hide a wrong model or effort: every name must be an agent.
+    stems = {f.stem for f in files}
+    for table, names in (("MODEL_PINS", MODEL_PINS), ("CHECKLIST_REVIEWERS", CHECKLIST_REVIEWERS)):
+        for name in sorted(set(names) - stems):
+            rep.error("scripts/ci/conformance.py", f"{table} names {name!r}, which is not an agent")
+
     counts: dict[str, int] = {k: 0 for k in EXPECTED_COUNTS}
     for path in files:
         p = rel(root, path)
@@ -673,7 +706,7 @@ def check_agents(root: Path, rep: Report) -> None:
             rep.error(p, f"frontmatter name {fm.get('name')!r} != filename stem {stem!r}")
 
         # Effort tier by role.
-        want = EFFORT_BY_ROLE[role]
+        want = "low" if stem in CHECKLIST_REVIEWERS else EFFORT_BY_ROLE[role]
         if "effort" in fm and fm["effort"] != want:
             rep.error(p, f"{role} must have effort: {want}, found {fm['effort']!r}")
 
@@ -687,14 +720,14 @@ def check_agents(root: Path, rep: Report) -> None:
         if fm.get("memory") != want_mem:
             rep.error(p, f"{role} must have memory: {want_mem}, found {fm.get('memory')!r}")
 
-        # Model pins: exactly the five advisory reviewers are sonnet; the
-        # floor reviewers and everyone else must stay on inherit.
-        want_model = "sonnet" if stem in SONNET_ADVISORY else "inherit"
+        # Model pins (#100): MODEL_PINS lists every pinned agent; all the
+        # others (orchestrators, high-risk builders, reviewers) inherit.
+        want_model = MODEL_PINS.get(stem, "inherit")
         if "model" in fm and fm["model"] != want_model:
             rep.error(
                 p,
                 f"model must be {want_model!r} "
-                f"({'advisory-tier cost pin' if stem in SONNET_ADVISORY else 'fleet default / floor'}), "
+                f"({'cost pin' if stem in MODEL_PINS else 'fleet default / reviewer'}), "
                 f"found {fm['model']!r}",
             )
 

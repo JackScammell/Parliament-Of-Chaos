@@ -307,8 +307,9 @@ Then use `/roadmap-item-scope` to expand items into specs and tasks, and `/imple
 
 ## Features
 
-### Agent Effort Tiers (v1.4.0)
-- **Cost-Optimised Reasoning**: Orchestrators use `effort: high`, specialists use `effort: medium`, reviewers use `effort: low` — estimated 40-60% token savings on review tasks
+### Agent Models and Effort Tiers
+- **Strong reviewers, cheaper builders**: all 12 grumpy reviewers, both orchestrators, `data-warlock` and `migration-monk` run on the session model (`model: inherit`, normally Opus). The other 14 specialists and both planners run on `sonnet`; `task-executor` runs on `haiku`
+- **Effort where it finds bugs**: the 7 logic reviewers (security, code, testing, architecture, privacy, performance, maintainability) use `effort: medium`; the 5 checklist reviewers (standards, documentation, i18n, accessibility, budget) and `task-executor` use `effort: low`; every other agent uses `effort: medium`. The full table is in `.claude/rules/agent-standards.md` (Model Selection)
 - **Turn Limits**: `maxTurns` per agent role prevents runaway sessions (orchestrators 30, specialists 15, reviewers 5)
 - **Persistent Memory**: All agents have scoped memory (`memory: project` for specialists, `memory: user` for reviewers) for cross-session knowledge
 
@@ -320,7 +321,7 @@ Then use `/roadmap-item-scope` to expand items into specs and tasks, and `/imple
 ### Background Monitoring (v1.4.0)
 - **Continuous Oversight**: All 12 grumpy reviewers have `background: true` for persistent monitoring
 - **Managed via `/parliament-monitor`**: Start, stop, and check status of background agents
-- **Low Overhead**: Reviewers use `effort: low` and `maxTurns: 5` for minimal resource consumption
+- **Low Overhead**: Reviewers use `maxTurns: 5`; checklist reviewers also use `effort: low`
 
 ### Hook System
 - **10 Hook Events**: Notification, Stop, StopFailure, TaskCompleted, SubagentStart, PostCompact, InstructionsLoaded, TeammateIdle, PreToolUse, PostToolUse

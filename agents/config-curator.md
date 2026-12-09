@@ -3,7 +3,7 @@ name: config-curator
 description: >-
   Configuration management expert. Designs environment configs, secrets handling
   and feature flag strategies.
-model: inherit
+model: sonnet
 color: blue
 permissionMode: default
 memory: project

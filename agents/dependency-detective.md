@@ -3,7 +3,7 @@ name: dependency-detective
 description: >-
   Dependency analysis expert. Investigates upgrade paths, vulnerability chains
   and license compliance across the dependency tree.
-model: inherit
+model: sonnet
 color: yellow
 permissionMode: default
 memory: project

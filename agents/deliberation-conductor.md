@@ -8,7 +8,7 @@ model: inherit
 color: purple
 permissionMode: default
 memory: project
-effort: high
+effort: medium
 maxTurns: 30
 hooks:
   Stop:

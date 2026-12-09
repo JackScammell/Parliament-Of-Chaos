@@ -3,7 +3,7 @@ name: resilience-tamer
 description: >-
   Fault tolerance specialist. Assesses and improves system resilience for
   external dependencies, distributed systems and failure scenarios.
-model: inherit
+model: sonnet
 color: orange
 permissionMode: default
 memory: project

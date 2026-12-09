@@ -25,9 +25,12 @@ Effort levels control reasoning depth and token cost. Assign based on agent role
 | Tier | Effort | Agents | Rationale |
 |------|--------|--------|-----------|
 | **Reserved** | `effort: xhigh` | _(none currently)_ | Opus 4.7 tier sitting between `high` and `max` (Claude Code v2.1.111). Reserved for future deliberation-conductor deep-mode runs if measurements justify the extra cost. Do not adopt without before/after benchmarks. Requires thinking enabled (v2.1.243) — errors when off. |
-| **High** | `effort: high` | Orchestrators (senior-council, deliberation-conductor) | Complex multi-agent coordination requiring deep reasoning |
-| **Medium** | `effort: medium` | Specialists (16), Planning agents (2), and task-executor | Domain analysis, implementation, and scoping work |
-| **Low** | `effort: low` | Grumpy reviewers (12) | Read-only critique with focused, concise output |
+| **Medium** | `effort: medium` | Orchestrators (senior-council, deliberation-conductor), specialists (16), planning agents (2), and the 7 logic reviewers (security-nag, code-reviewer, testing-tyrant, architecture-skeptic, privacy-paranoid, performance-troll, maintainability-curmudgeon) | Logic reviewers follow data flow and edge cases, so more effort finds more bugs. Orchestrators coordinate; the reviewers carry the deep checks |
+| **Low** | `effort: low` | The 5 checklist reviewers (standards-enforcer, documentation-pedant, i18n-nitpicker, accessibility-auditor, budget-hawk) and task-executor | Checklist reviewers look for known patterns; task-executor only tracks task state |
+
+> **Why effort moved toward the reviewers (#100)**: the cost now sits on the reviewers, not on
+> the builders. Orchestrators dropped from `high` to `medium` and the logic reviewers rose from
+> `low` to `medium`. `scripts/ci/conformance.py` enforces this table per agent.
 
 ## maxTurns Guidelines
 
@@ -84,36 +87,51 @@ Effort levels control reasoning depth and token cost. Assign based on agent role
 
 ## Model Selection
 
-The fleet default is `model: inherit` (subagents run on the parent session's model). Two
-deliberate deviations apply.
+The rule (#100): put the strong model on the agents that check the work, and a cheaper model
+on most agents that do the work. `inherit` runs the agent on the session model (normally Opus).
 
-| Tier | Agents | `model` | Rationale |
-|------|--------|---------|-----------|
-| **Advisory reviewers** | grumpy-performance-troll, grumpy-accessibility-auditor, grumpy-documentation-pedant, grumpy-i18n-nitpicker, grumpy-budget-hawk | `sonnet` | Measured cost deviation — see note below |
-| **Floor reviewers** | grumpy-security-nag, grumpy-code-reviewer | `inherit` | Security/correctness floor stays on the strongest available model |
-| **All other agents** | remaining reviewers, specialists, orchestrators, planning | `inherit` | Default — no deviation |
+| Group | Agents | `model` | `effort` |
+|-------|--------|---------|----------|
+| **Coordinators** | senior-council, deliberation-conductor | `inherit` | `medium` |
+| **High-risk builders** | data-warlock, migration-monk | `inherit` | `medium` |
+| **Other builders and advisers** | backend-goblin, test-prophet, api-keeper, ui-ux-guru, refactor-ranger, resilience-tamer, pipeline-engineer, config-curator, observability-oracle, package-wizard, dependency-detective, doc-bard, security-knight, system-architect | `sonnet` | `medium` |
+| **Logic reviewers** | grumpy-security-nag, grumpy-code-reviewer, grumpy-testing-tyrant, grumpy-architecture-skeptic, grumpy-privacy-paranoid, grumpy-performance-troll, grumpy-maintainability-curmudgeon | `inherit` | `medium` |
+| **Checklist reviewers** | grumpy-standards-enforcer, grumpy-documentation-pedant, grumpy-i18n-nitpicker, grumpy-accessibility-auditor, grumpy-budget-hawk | `inherit` | `low` |
+| **Planners** | project-oracle, scope-weaver | `sonnet` | `medium` |
+| **Tracking** | task-executor | `haiku` | `low` |
 
-> **Advisory-tier `sonnet` pin (measured cost deviation)**: The five **advisory** grumpy
-> reviewers (performance, accessibility, documentation, i18n, budget) are pinned to
-> `model: sonnet` rather than the `model: inherit` default. This is a deliberate, measured cost
-> deviation, not a standards violation. The **floor** reviewers (`grumpy-security-nag`,
-> `grumpy-code-reviewer`) and every other reviewer stay `inherit` so security and correctness
-> keep the strongest model — a guarantee that holds only while the *session* model is the
-> strongest available, since `ANTHROPIC_DEFAULT_MODEL` (v2.1.236) persistently re-bases what
-> `inherit` resolves to for new sessions, so a cheap default silently demotes the two floor
-> reviewers while the five sonnet-pinned advisory ones do not move, inverting the intended cost
-> gradient (guide-don't-ship: Parliament sets no such default). `sonnet` is chosen over `haiku` specifically because these reviewers
-> carry `effort: low`, and the `effort` parameter **errors on Haiku 4.5** but is fully supported
-> on **Sonnet 5** — sonnet keeps `effort` valid while remaining materially cheaper per token
-> than the inherit-tier model (consult current Claude API pricing for exact figures; absolute
-> prices are deliberately not recorded here because they drift). The deviation is **reversible in one frontmatter line**, and
-> review quality under the downgrade is to be measured after the fact via
-> `/parliament-metrics --by-effort`. `/parliament-optimize` flags any reviewer still on
-> `inherit` as a downgrade candidate, respecting the floor exclusion. The pin is
-> also materially de-risked since v2.1.247: a first-call model 404 now falls back to the session
-> chain instead of killing the subagent outright, which matters on Bedrock/Vertex/Foundry where
-> the id spelling differs — and blast radius stays low regardless, because all five are non-floor
-> (a death is drop-with-notice, never `INCOMPLETE`).
+Reasons:
+
+- All 12 reviewers stay on `inherit`. An Opus reviewer that checks work from a cheaper builder
+  model gives the strong model the most value.
+- data-warlock and migration-monk stay on `inherit` because their mistakes can damage live data.
+- The move of most builders to `sonnet` pays for the extra reviewer effort.
+- `scripts/ci/conformance.py` (`MODEL_PINS`) enforces this table. To change a pin, change the
+  agent file, this table and `MODEL_PINS` in the same PR.
+
+> **`effort` on the pinned models**: the `haiku` alias gives Haiku 5.5, and the `sonnet` alias
+> gives a current Sonnet (Sonnet 5.5 on Anthropic's API; Sonnet 5 on Bedrock Mantle). All of these
+> models accept `effort` (`low` to `max`; Haiku 5.5 defaults to `medium`), so every pin keeps a
+> valid `effort` line. Claude Code's own model catalog lists the same effort options for
+> Haiku 5.5. (An earlier version of this file said that `effort` errors on Haiku. That was true
+> of Haiku 4.5, which the alias no longer gives.)
+
+> **`inherit` follows the session model**: the reviewer guarantee holds only while the *session*
+> model is the strongest available. `ANTHROPIC_DEFAULT_MODEL` (v2.1.236) re-bases what `inherit`
+> resolves to for new sessions. A cheap default therefore demotes all 12 reviewers, while the
+> `sonnet` builders do not move, which turns the intended cost gradient upside down
+> (guide-don't-ship: Parliament sets no such default). Claude Code 2.1.339 made Claude less likely
+> to choose a costlier model than the session's when it launches a subagent. That change agrees
+> with this table: no agent asks for a model above the session model. A pin is reversible in one
+> frontmatter line. Since v2.1.247 a first-call model 404 falls back to the session chain instead
+> of killing the subagent, which matters on Bedrock/Vertex/Foundry where the id spelling differs.
+
+> **Organization effort caps (guide-don't-ship)**: Claude Code 2.1.340 added the
+> `lockedEffortLevel` managed setting, which lets an admin lock the effort level for an
+> organization. It also warns about a misspelt `maxEffortLevel` in managed settings, which it
+> ignored before. Either setting can override the per-agent `effort:` lines above. Parliament
+> ships no settings file, so it does not set them. `/parliament-optimize` names them when it
+> reports effort.
 
 ## Isolation
 
@@ -273,7 +291,7 @@ model: inherit
 color: [color]
 permissionMode: default
 memory: project
-effort: high
+effort: medium
 maxTurns: 30
 tools:
   - Task(agent-name)
@@ -283,7 +301,7 @@ tools:
 ```yaml
 name: agent-name
 description: Brief role description
-model: inherit
+model: sonnet  # inherit only for live-data risk (data-warlock, migration-monk)
 color: [color]
 permissionMode: default
 memory: project
@@ -300,7 +318,7 @@ disallowedTools:
 ```yaml
 name: agent-name
 description: Brief role description
-model: inherit
+model: sonnet
 color: [color]
 permissionMode: default
 memory: project
@@ -325,7 +343,7 @@ color: [color]
 permissionMode: default
 memory: user
 background: true
-effort: low
+effort: medium  # logic reviewer; checklist reviewers use low
 maxTurns: 5
 disallowedTools:
   - Edit
@@ -341,7 +359,7 @@ disallowedTools:
 ```yaml
 name: agent-name
 description: Brief role description
-model: inherit
+model: sonnet
 color: [color]
 permissionMode: default
 memory: project

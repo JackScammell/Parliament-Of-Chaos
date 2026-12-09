@@ -3,7 +3,7 @@ name: refactor-ranger
 description: >-
   Code refactoring specialist. Identifies code smells, applies refactoring
   patterns and plans incremental improvements.
-model: inherit
+model: sonnet
 color: green
 permissionMode: default
 memory: project

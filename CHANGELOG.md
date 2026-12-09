@@ -5,6 +5,28 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed: agent models and effort (#100)
+
+- **The cost moves from the builders to the reviewers.** All 12 grumpy reviewers now run on the
+  session model (`model: inherit`). The 5 reviewers that were on `sonnet` (performance,
+  accessibility, documentation, i18n, budget) move back to `inherit`.
+- **14 specialists and both planners move to `sonnet`.** `data-warlock` and `migration-monk`
+  stay on `inherit`, because their mistakes can damage live data. `task-executor` moves to
+  `haiku` at `effort: low`.
+- **Effort follows the work.** The 7 logic reviewers (security, code, testing, architecture,
+  privacy, performance, maintainability) go from `effort: low` to `medium`. The 5 checklist
+  reviewers stay at `low`. Both orchestrators go from `high` to `medium`.
+- **Out-of-date Haiku claim corrected.** `agent-standards.md` and `/parliament-optimize` said
+  that `effort` errors on Haiku. That was true of Haiku 4.5. The `haiku` alias now gives
+  Haiku 5.5, which accepts `effort`.
+- `/parliament-optimize` checks each agent against the new table and names the 2.1.340
+  `lockedEffortLevel` and `maxEffortLevel` managed settings. `/list-agents` shows each agent's
+  model and effort. `/cost-report` says which agents run on which model.
+- `scripts/ci/conformance.py` enforces the new table per agent (`MODEL_PINS`,
+  `CHECKLIST_REVIEWERS`) and fails on a pin that names no agent.
+
 ## [1.29.0] - 2026-12-02
 
 **"The Fan-out Pane"**: the marketplace now lists a second plugin, the optional

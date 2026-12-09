@@ -3,7 +3,7 @@ name: api-keeper
 description: >-
   API design specialist. Ensures endpoints are consistent, well-structured and
   aligned with REST and project conventions.
-model: inherit
+model: sonnet
 color: purple
 permissionMode: default
 memory: project
