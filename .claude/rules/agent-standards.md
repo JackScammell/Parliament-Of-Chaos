@@ -281,6 +281,15 @@ HOOK_DATA_DIR="${CLAUDE_PLUGIN_DATA:-$HOOK_PROJECT_DIR/.project-files/.telemetry
 
 The fallback writes to `.project-files/.telemetry/` (not the `.project-files/` root) to maintain separation from user planning data.
 
+## Options the agents do not set (#74)
+
+These agent frontmatter keys were measured on local reviewer records and rejected. Do not add
+them without new data. `docs/COST_OPTIONS.md` has the figures and what would reopen each one.
+
+- `omitClaudeMd` — saves 0.3% of a reviewer run (6.4% at most). Reviewers then lose project rules and accepted risks.
+- `experimental.cacheTtl` — a 1-hour cache costs between 3.5% less and 15.5% more per run, because every write costs 2×.
+- `autoCompactWindow` — reviewers peak at 155K tokens (p95), so a lower window only adds a summary request and drops detail.
+
 ## Frontmatter Template
 
 ### Orchestrator

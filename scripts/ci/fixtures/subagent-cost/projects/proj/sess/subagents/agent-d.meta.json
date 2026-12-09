@@ -1,0 +1,5 @@
+{
+ "agentType": "chaos:system-architect",
+ "requestShape": "background",
+ "requestNonInteractive": true
+}

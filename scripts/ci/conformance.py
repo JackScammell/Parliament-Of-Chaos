@@ -289,6 +289,7 @@ BOM_SCAN_GLOBS = (
     "scripts/ci/**/*.py",
     "scripts/ci/**/*.sh",
     "scripts/ci/fixtures/*.txt",
+    "scripts/measure/**/*.py",
     "src/hooks/**/*.sh",
     ".github/workflows/*.yml",
     # v1.29.0: mods are shipped plugins in their own right (marketplace

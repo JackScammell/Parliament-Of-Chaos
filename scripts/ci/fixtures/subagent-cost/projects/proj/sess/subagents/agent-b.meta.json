@@ -1,0 +1,5 @@
+{
+ "agentType": "chaos:grumpy-x",
+ "requestShape": "background",
+ "requestNonInteractive": true
+}

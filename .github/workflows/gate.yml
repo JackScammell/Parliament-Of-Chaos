@@ -16,8 +16,8 @@
 #                          equals the README floor (scripts/ci/mod_engines_check.sh) — BLOCKING
 #   hook-fixture         : fires fixture payloads through src/hooks/log_event.sh, and tests
 #                          install_smoke.sh's per-manifest skip decision, plugin list
-#                          reading, the mod version check and the mod engines floor check
-#                          (bash, git, jq, awk, grep, sed)
+#                          reading, the mod version check, the mod engines floor check
+#                          and the subagent cost script (bash, git, jq, awk, grep, sed, python3)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py, python3 + pyyaml only)
 #
 # What green does NOT mean: see "Not verified by this gate" in scripts/ci/install_smoke.sh
@@ -340,6 +340,11 @@ jobs:
       # (match, missing or extra README bullet, missing engines, not a minimum) on throwaway mods.
       - name: Test the mod engines floor check
         run: bash scripts/ci/mod_engines_fixture.sh
+
+      # scripts/measure/subagent_cost.py measures reviewer cost from local transcripts (#74);
+      # this pins its figures, its exclusions and that it prints no transcript text.
+      - name: Test the subagent cost measurement script
+        run: bash scripts/ci/subagent_cost_fixture.sh
 
   conformance:
     name: conformance (repo shape)
