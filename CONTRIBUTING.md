@@ -95,7 +95,17 @@ CLI, it re-runs the `chaos` install smoke test, then runs `claude plugin validat
 `claude plugin test` on `mods/parliament-fanout`, then the mod version and engines floor checks), a hook fixture-fire contract test (which also runs
 `scripts/ci/smoke_manifest_fixture.sh`, `scripts/ci/plugin_list_fixture.sh`, `scripts/ci/mod_version_fixture.sh`, `scripts/ci/mod_engines_fixture.sh`, `scripts/ci/cli_lock_fixture.sh` and `scripts/ci/cli_install_fixture.sh`), and
 `conformance.py --strict` (repo invariants); a non-blocking install-smoke canary runs on the latest
-CLI. The two pinned jobs install the CLI with `npm ci` from the lockfile in `scripts/ci/claude-cli/`, so npm checks its fingerprint, and `scripts/ci/cli_locked_install.sh` runs the package setup script only if its hash matches `install-cjs.sha256`; a pin bump regenerates that lockfile and records a new reviewed hash (see the comment at `CLAUDE_CLI_VERSION` in `gate.yml`). Run the script-based checks locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && bash scripts/ci/plugin_list_fixture.sh && bash scripts/ci/mod_version_fixture.sh && bash scripts/ci/mod_engines_fixture.sh && bash scripts/ci/cli_lock_fixture.sh && bash scripts/ci/cli_install_fixture.sh && python3 scripts/ci/conformance.py --strict`.
+CLI.
+
+The two pinned jobs install the CLI with `npm ci` from the lockfile in `scripts/ci/claude-cli/`, so npm
+checks its fingerprint. Then `scripts/ci/cli_locked_install.sh` runs the package setup script only if
+its hash matches `install-cjs.sha256`. A pin bump regenerates that lockfile and records a new reviewed
+hash (see the comment at `CLAUDE_CLI_VERSION` in `gate.yml`). `cli_locked_install.sh` is for CI only:
+it needs `npm`, `node` and `jq`, and it stops with an error if `RUNNER_TEMP` is not set (`install` also
+needs `GITHUB_PATH`). GitHub Actions sets both.
+To test the lock locally, run `cli_lock_fixture.sh` and `cli_install_fixture.sh` (below).
+
+Run the script-based checks locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && bash scripts/ci/plugin_list_fixture.sh && bash scripts/ci/mod_version_fixture.sh && bash scripts/ci/mod_engines_fixture.sh && bash scripts/ci/cli_lock_fixture.sh && bash scripts/ci/cli_install_fixture.sh && python3 scripts/ci/conformance.py --strict`.
 This matches CI (strict validate) for every job except `mod-check`. For the mod, also run `claude plugin validate --strict mods/parliament-fanout` and `claude plugin test mods/parliament-fanout` on the mod's CLI pin (`CLAUDE_MOD_CLI_VERSION` in `gate.yml`). `install_smoke.sh` needs the `claude` CLI and `jq`;
 `smoke_manifest_fixture.sh` needs only `jq`; `mod_version_fixture.sh` needs only `git` and `jq`; `mod_engines_fixture.sh` needs only `jq`, `grep` and `sed`; `cli_lock_fixture.sh` and `cli_install_fixture.sh` need only `jq`; `plugin_list_fixture.sh` needs only bash, awk and grep. Strict validate alone needs Claude Code 2.1.289 or later.
 The full command needs Claude Code 2.1.326 or later (CI uses 2.1.340). With

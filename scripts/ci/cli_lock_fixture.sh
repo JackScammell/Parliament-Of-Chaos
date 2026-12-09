@@ -3,9 +3,12 @@
 # Parliament of Chaos — test for scripts/ci/cli_lock_check.sh (#84)
 #
 # Pure bash + jq; no npm, no network, no claude CLI. Each case copies the real
-# lock folder (scripts/ci/claude-cli) to a throwaway directory, makes one
-# change (package.json, package-lock.json, install-cjs.sha256), runs the check against the version in the real package.json, and
-# asserts the exit code and a piece of the output:
+# lock folder (scripts/ci/claude-cli) to a throwaway directory. A placeholder-*
+# case (except placeholder-runner) first adds the synthetic placeholder below.
+# Most cases then change package.json, package-lock.json or install-cjs.sha256.
+# The good, musl-present and placeholder-ok cases change nothing more. Each
+# case runs the check against the version in the real package.json (wrong-pin
+# uses another version), and asserts the exit code and a piece of the output:
 #   good             the committed lock folder                  -> pass
 #   musl-present     linux-x64-musl entry kept (npm writes it)  -> pass
 #   other-absent     a non-runner platform entry removed        -> FAIL
