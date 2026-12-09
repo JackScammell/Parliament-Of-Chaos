@@ -451,7 +451,7 @@ commands:
     skill_surface: true
     effort: medium
     category: observability
-    notes: Dry-run estimates + soft caps + last-N retrospective. v1.15.0 adopts ${CLAUDE_EFFORT} as default effort baseline.
+    notes: Dry-run estimates + soft caps + last-N retrospective. Uses per-agent effort; ${CLAUDE_EFFORT} only for the main thread (#73).
 
   # --- Ops & Lifecycle additions (Tier 4 — v1.13.0) ---
   - name: session-snapshot

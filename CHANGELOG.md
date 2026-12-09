@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: cost report effort (#73)
+
+- **Effort is applied per agent.** `/cost-report estimate` no longer scales a whole command by
+  the session effort. Each agent runs at the `effort:` line in its own file, and local records
+  prove it.
+- **History is not scaled twice.** A projection now uses the ratio of the planned effort to the
+  effort recorded with the past runs. Past runs with no recorded effort are projected unscaled
+  and labelled.
+- **A command's own `effort:` now comes before the session effort** for the main thread.
+  `agent-standards.md` already had this order; now both files agree. Forked commands such as
+  `/parliament-review` show both levels as not verified and project at the higher one.
+- **The effort multipliers are marked as unmeasured.** The report shows the local evidence and
+  its limits, and a method to measure the multipliers later. The numbers do not change.
+- `/parliament-metrics --by-effort` no longer gives subagent events the session effort. A
+  subagent event with no effort goes to `unknown`.
+- The per-model price table moves to #112.
+
 ### Changed: agent models and effort (#100)
 
 - **The cost moves from the builders to the reviewers.** All 12 grumpy reviewers now run on the

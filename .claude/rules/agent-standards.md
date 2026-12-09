@@ -230,8 +230,8 @@ As of Claude Code v2.1.120, every skill / slash command receives the *current se
 effort tier via the `${CLAUDE_EFFORT}` environment variable. Parliament commands use it
 as the default baseline for cost projections and effort-aware reporting:
 
-- `/cost-report estimate` — uses `${CLAUDE_EFFORT}` as the third-priority source (after the explicit `--effort` flag and the target command's frontmatter `effort:`).
-- `/parliament-metrics --by-effort` — partitions cost / latency rows by effort tier; events without an attribute fall back to `${CLAUDE_EFFORT}` for newly emitted records.
+- `/cost-report estimate` — uses `${CLAUDE_EFFORT}` for the main thread only, after the `--effort` flag and the target command's frontmatter `effort:`. Each agent that the target starts runs at its own `effort:` line, not at the session effort. Forked commands (`context: fork` + `agent:`) follow the rule in `/cost-report` (#73).
+- `/parliament-metrics --by-effort` — partitions cost / latency rows by effort tier; main-thread events without an attribute fall back to `${CLAUDE_EFFORT}` for newly emitted records. A subagent event (one with an `agent_id`) without an attribute never takes `${CLAUDE_EFFORT}`; it goes to `unknown`.
 
 Authors of new commands that vary in token cost by depth should prefer reading
 `${CLAUDE_EFFORT}` directly over re-introducing `--mode fast/consensus/deep` plumbing.
