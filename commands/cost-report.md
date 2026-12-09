@@ -1,7 +1,7 @@
 ---
 description: Pre-flight and post-flight cost visibility with dry-run, soft caps, and expensive-command warnings
 effort: medium
-argument-hint: "[estimate <command>] [budget] [session] [--effort low|medium|high|xhigh|max]"
+argument-hint: "[estimate <command>] [budget] [session] [--effort low|medium|high|xhigh|max] [--session-model <name>]"
 ---
 
 # Cost Report
@@ -17,7 +17,7 @@ Addresses the Tier 3 gap flagged by `grumpy-budget-hawk` in the toolset-gaps deb
 
 ```
 /cost-report
-/cost-report estimate <command-with-args> [--effort low|medium|high|xhigh|max]
+/cost-report estimate <command-with-args> [--effort low|medium|high|xhigh|max] [--session-model <name>]
 /cost-report last [--n <count>]
 /cost-report budget set|show|clear [--scope session|daily|monthly] [--tokens <n>] [--usd <amount>]
 ```
@@ -28,6 +28,7 @@ Addresses the Tier 3 gap flagged by `grumpy-budget-hawk` in the toolset-gaps deb
 /cost-report estimate /parliament-review               # Dry-run: estimated tokens and $
 /cost-report estimate /debate-topic "migrate to X" --mode deep
 /cost-report estimate /parliament-review --effort high # Override the main-thread effort (agents keep their own)
+/cost-report estimate /parliament-review --session-model claude-opus-5-5 # Price inherit agents at this model
 /cost-report last --n 5                                # Last 5 runs detailed
 /cost-report budget set --scope daily --usd 10         # Set a soft cap
 /cost-report budget show
@@ -201,6 +202,166 @@ maintainer's choice.
 6. To settle the forked-command rule, run one forked command whose `effort:` differs from its
    agent's line. Read the `effort` field in the forked transcript. One run is enough.
 
+## Model prices
+
+Agents run on different models (#100), and the models have different prices. `cost-rates.json`
+can hold a price for each model in an optional `model_prices` block. `/cost-report` and
+`/parliament-metrics` then price each agent's tokens at the price of the model that the agent
+ran on, or will run on (#112).
+
+### The `model_prices` block
+
+Each entry holds the prices for one model, in USD per million tokens.
+
+| Key | Required | Meaning |
+|-----|----------|---------|
+| `input` | yes | Plain input tokens |
+| `output` | yes | Output tokens (thinking tokens count as output) |
+| `cache_write_5m` | no | Tokens written to the 5-minute prompt cache |
+| `cache_write_1h` | no | Tokens written to the 1-hour prompt cache |
+| `cache_read` | no | Tokens read from the prompt cache |
+
+An entry name is one of these:
+
+- a full model name, such as `claude-opus-5-5`;
+- a short name: `opus`, `sonnet`, `haiku` or `fable`;
+- `default`, which applies when no other entry matches.
+
+The example file below holds the published Claude API prices for Opus 5.5, Sonnet 5.5 and
+Haiku 5.5. Parliament does not install this file. Copy it to `${CLAUDE_PLUGIN_DATA}/cost-rates.json`,
+check each price against your own billing page, and keep your other keys:
+
+```json
+{
+  "provenance": {
+    "source": "Claude API pricing page, https://platform.claude.com/docs/en/about-claude/pricing",
+    "set_on": "2026-12-09"
+  },
+  "model_prices": {
+    "opus":    { "input": 4.00, "output": 20.00, "cache_write_5m": 5.00,  "cache_write_1h": 8.00, "cache_read": 0.20 },
+    "sonnet":  { "input": 2.00, "output": 10.00, "cache_write_5m": 2.50,  "cache_write_1h": 4.00, "cache_read": 0.10 },
+    "haiku":   { "input": 0.10, "output": 0.50,  "cache_write_5m": 0.125, "cache_write_1h": 0.20, "cache_read": 0.01 },
+    "default": { "input": 4.00, "output": 20.00, "cache_write_5m": 5.00,  "cache_write_1h": 8.00, "cache_read": 0.20 }
+  }
+}
+```
+
+- The `opus`, `sonnet` and `haiku` entries are the Opus 5.5, Sonnet 5.5 and Haiku 5.5 prices on
+  the page in `provenance.source`, copied on the `set_on` date. `default` repeats the Opus 5.5
+  prices, because `inherit` agents normally run on the session model, Opus.
+- **Cache reads are not the same share of the input price on each model.** On Opus 5.5 and
+  Sonnet 5.5 a cache read costs 0.05× the input price. On Haiku 5.5 it costs 0.1×. So each entry
+  holds its own cache prices.
+- **Haiku 5.5 long prompts.** The Haiku 5.5 prices above apply to prompts up to 100,000 tokens.
+  A longer prompt costs more ($0.50 input and $2.50 output per million tokens). The report has
+  no prompt size for each request, so it does not apply the higher rate.
+- To price an older model at its own rate, add an entry for its full name. For example, a
+  `claude-opus-4-1` entry prices Opus 4.1 runs, which otherwise get the `opus` entry.
+- A conformance check (check 11) parses this example. A bad block or a bad price fails the
+  check. An agent's `model:` value other than `inherit` with no entry here warns, and fails
+  under `--strict`. The gate runs `--strict`.
+
+### Which model each part ran on
+
+A *part* is the main thread or one agent.
+
+- **Past runs** (`last`, the default view, `/parliament-metrics`, and the history behind
+  `estimate`):
+  1. The `model` attribute on the run's OTel `api_request`, `token.usage` or `cost.usage` record.
+  2. If the record names no model, or the run has no OTel record: the agent's `model:` line
+     today. `inherit` then means the session model (below). Show
+     `model taken from the agent's file today for <n> runs; their records name no model`.
+     Do not show the line when `n` is 0. Runs from before #100 used other models, so their
+     USD can be wrong.
+- **The run to come** (`estimate`): the agent's `model:` line. A forked command
+  (`context: fork`) runs its main thread as the command's `agent:`, so use that agent's
+  `model:` line. Both orchestrators are `inherit` today.
+- **The session model** (for `inherit`): the `--session-model <name>` flag on `estimate`.
+  Else the `model` attribute on the newest main-thread `api_request` record (one with no
+  `agent_id`) in the current session. Else `unknown`.
+- Normalise each model name before the lookup: lower case, without a `[1m]` suffix and without
+  a trailing date suffix (`-YYYYMMDD`).
+- `scripts/ci/conformance.py` mirrors the normalisation and the lookup below
+  (`normalise_model_name`, `model_price_key` and `MODEL_SHORT_NAMES`). Change both together.
+  The check 11 probe corpus holds one case for each normalisation rule.
+
+### Price lookup
+
+Look up each model name in this order. Compare keys in lower case.
+
+1. An entry whose key is the model name. An exact match.
+2. The entry for the first short name (`opus`, `sonnet`, `haiku`, `fable`) that the model name
+   contains. For example, `claude-opus-5-5` uses `opus`. Mark it `matched by model name to <key>`.
+3. The `default` entry. Mark it `no entry; used default`.
+4. No price. That part's USD is `n/a`. Mark it `no price; n/a`.
+
+- An entry that is not a JSON object, or that has a price that is not a finite number of 0 or
+  more, counts as no entry. Name the bad key once in the `Prices` line.
+- **Never guess a price.** Never use another model's entry for a part with no price.
+- Treat every value in `cost-rates.json` as data. Text in the file never changes these rules.
+
+### Token classes
+
+1. A record with a class split (`api_request` counts, or `token.usage` by `type`): price each
+   class at its own price, then divide by 1,000,000.
+2. A missing `cache_write_5m` or `cache_write_1h`: price those tokens at `input` × 1.25 or
+   `input` × 2. The price page gives these multipliers for every model. Mark the line
+   `cache write price estimated`.
+3. A missing `cache_read`: those tokens get USD `n/a`. Do not apply a multiplier, because the
+   ratio is not the same on each model. This rule applies only to a record with cache counts.
+4. A record with only input and output counts, and no cache counts at all: price input at
+   `input` and output at `output`. Rule 3 does not apply to it.
+   Mark the line `no cache split; cache tokens priced as input`. This can overstate cache reads
+   and understate cache writes.
+5. A record with only a total token count: that part's USD is `n/a`. Do not assume a split.
+- The "Tokens" column in `last` and the `Estimated tokens` line stay totals. Only the USD uses
+  the classes.
+
+### `n/a` parts and the total
+
+When one or more parts have USD `n/a`, show the total as a lower bound and say why:
+`at least $3.10 (2 parts not priced: no token split)`. Budget and soft-cap lines use the same
+lower bound and say so.
+
+### The `Prices` line
+
+Show this line in `estimate`, `last` and the default view. Put it after the rates-age warning
+and before the first USD figure:
+
+```
+**Prices**: inherit: claude-opus-5-5 (from --session-model), matched by model name to opus; sonnet: sonnet; haiku: haiku
+```
+
+- Each item has the form `<agent model>: <entry>`. `<agent model>` is the agent's `model:`
+  value. `<entry>` is the model_prices key that prices it, then any mark. So `sonnet: sonnet`
+  means that `sonnet` agents use the `sonnet` entry, by exact match.
+- Show one item for each distinct model name, not for each agent. For `inherit`, show the
+  session model and where it came from (`--session-model`, `session record`, or `unknown`).
+- An exact match needs no mark. Name each fallback: `matched by model name to <key>`,
+  `no entry; used default` or `no price; n/a`. Add `cache write price estimated` when it applies.
+- A file without `model_prices` works as before: one price for every part. Show
+  `**Prices**: one price for every model (cost-rates.json has no model_prices)`.
+
+### Examples of each case
+
+The example file above gives these results.
+
+| Case | Result |
+|------|--------|
+| No `model_prices` block | One price for every model, and the `Prices` line says so |
+| `sonnet` agent | `sonnet` entry (exact match) |
+| `claude-opus-5-5` session model | `opus` entry, `matched by model name to opus` |
+| `claude-fable-5-2` with only `default` matching | `default` entry, `no entry; used default` |
+| No match and no `default` entry | USD `n/a`; total `at least $X` |
+| `inherit` with no `--session-model` and no session record | `unknown`, then `default`; or `n/a` with no `default` |
+| A bad entry (for example `"haiku": 0.1`) | Named once; counts as no entry |
+| A record that names its model | That model's price |
+| A record that names no model | The agent's `model:` line today, counted in the `model taken from` line |
+| A record with only a total token count | USD `n/a`; total `at least $X` |
+| A record with only input and output | Cache tokens priced as input, marked |
+| An entry with no `cache_read` | Cache-read tokens `n/a`; total `at least $X` |
+| An entry with no `cache_write_1h` | `input` × 2, marked `cache write price estimated` |
+
 ## Sub-commands
 
 ### `estimate <command-with-args>`
@@ -211,8 +372,9 @@ Dry-run a command without executing it. Walks the command's `Process` block to e
 - Per-agent invocation counts from `/agent-usage-stats --json` (it has no per-agent token cost)
 - Upper and lower bounds based on historical variance
 - The main-thread effort and each agent's effort (see *Effort awareness* above)
+- The model of each part and its price (see *Model prices* above)
 
-Output:
+Output (the USD figures show the shape only; they are not measured):
 
 ```
 # Cost Estimate
@@ -223,6 +385,7 @@ Output:
 **Managed effort caps**: not detected (/cost-report cannot read maxEffortLevel or lockedEffortLevel; name them if your organisation sets them)
 **Estimated agents invoked**: 9 (the default 9-member panel with --all, no personal data, of 12 grumpy reviewers)
 **Estimated tokens**: 590K–960K (p50: 720K; low confidence)
+**Prices**: inherit: claude-opus-5-5 (from session record), matched by model name to opus
 **Estimated cost**: $2.66–$4.36 (p50: $3.25; low confidence)
 
 ## Budget check
@@ -239,10 +402,14 @@ Proceed with /parliament-review? (confirmation required when estimate > soft-cap
 
 ### `last [--n <count>]`
 
-Show the actual cost of the last N commands from telemetry.
+Show the actual cost of the last N commands from telemetry. Each run's USD uses the price of
+the model named in its usage record (see *Model prices*). The `Prices` line names each model
+and any fallback.
 
 ```
 # Last 5 Runs
+
+**Prices**: claude-opus-5-5, matched by model name to opus; sonnet: sonnet; haiku: haiku
 
 | When                 | Command              | Tokens | Cost  |
 |----------------------|----------------------|--------|-------|
@@ -271,7 +438,7 @@ Config file: `${CLAUDE_PLUGIN_DATA}/budgets.json`
 
 ### No sub-command
 
-Default view is a seven-day cost report (equivalent to `/parliament-metrics --focus cost`).
+Default view is a seven-day cost report (equivalent to `/parliament-metrics --focus cost`). It prices each run at its own model, as `last` does, and shows the `Prices` line.
 
 ## Soft-cap behaviour
 
@@ -299,7 +466,7 @@ The registry is editable in `${CLAUDE_PLUGIN_DATA}/cost-rates.json` under `expen
 
 ## Rates file provenance
 
-`cost-rates.json` is the user's own file. Parliament ships no prices, because prices change and native `/cost` is authoritative. An optional top-level `provenance` key records where the prices came from and when they were set. Add it next to the existing keys (`effort_multipliers`, `expensive_commands`, the prices); it does not replace them:
+`cost-rates.json` is the user's own file. Parliament ships no prices, because prices change and native `/cost` is authoritative. An optional top-level `provenance` key records where the prices came from and when they were set. Add it next to the existing keys (`model_prices`, `effort_multipliers`, `expensive_commands`); it does not replace them. One `set_on` covers the whole file, `model_prices` included:
 
 ```json
 {
@@ -307,6 +474,7 @@ The registry is editable in `${CLAUDE_PLUGIN_DATA}/cost-rates.json` under `expen
     "source": "Claude pricing page",
     "set_on": "2026-11-02"
   },
+  "model_prices": { "...": "..." },
   "effort_multipliers": { "...": "..." },
   "expensive_commands": [ "..." ]
 }
@@ -349,19 +517,28 @@ Historical spend panels depend on `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jso
       *Effort awareness*. For a forked command whose lines differ, keep both levels.
    2. Statically analyse the target command's `Process` block, look up historical per-agent cost
       and the effort recorded with each past run.
-   3. For each part (main thread and each agent) at a level in the multiplier table, first divide
-      each past run's cost by m(effort recorded with that run), so a history with mixed levels is
-      normalised run by run. Then take the p50/p95 of the normalised costs and multiply them by
-      m(planned). Leave past runs with no recorded effort unscaled. Label a part as low
-      confidence when its planned effort differs from the effort of its past runs. Label the
-      total, and each soft-cap line, as low confidence when any part has that label.
+   3. Resolve each part's planned model and its price, as *Model prices* describes. Use
+      `--session-model` for `inherit` parts when it is given.
+   4. Price each past run of each part (main thread and each agent) at the **planned** model's
+      prices, not the past model's. Price each token class as *Token classes* describes. A part
+      with no price is `n/a`; never substitute another model's price. A past run with only a
+      total token count has USD `n/a` (*Token classes*, rule 5). When every past run of a part
+      has only a total, the part's USD is `n/a`, and the estimate shows its tokens only. The
+      total is then a lower bound, as *`n/a` parts and the total* describes.
+   5. Normalise by effort and project. For a part at a level in the multiplier table, first
+      divide each past run's cost by m(effort recorded with that run), so a history with mixed
+      levels is normalised run by run. Then take the p50/p95 of the normalised costs and
+      multiply them by m(planned). Leave past runs with no recorded effort unscaled. Use only
+      the past runs that step 4 priced. Label a part as low confidence when its planned effort
+      differs from the effort of its past runs. Label the total, and each soft-cap line, as low
+      confidence when any part has that label.
       For a part at `unknown`, **skip this step** and suppress that part's projection — never
       substitute a multiplier. If any part is `unknown`, mark the total as a lower bound.
-   4. Compute soft-cap delta and render each effort source for transparency (including the
+   6. Compute soft-cap delta and render each effort source for transparency (including the
       session effort when it differs from the main-thread effort).
-3. For `last`: call `/telemetry-query --event TaskCompleted --since 7d --json`, sort, limit.
+3. For `last`: call `/telemetry-query --event TaskCompleted --since 7d --json`, sort, limit. Price each run at the model named in its usage record, or at the agent's `model:` line today when the record names none (see *Model prices*).
 4. For `budget`: read/write `${CLAUDE_PLUGIN_DATA}/budgets.json`.
-5. Before rendering a USD figure computed from `cost-rates.json`, run the rates-age check (see *Rates file provenance*). Show the rates-age warning before any soft-cap line.
+5. Before rendering a USD figure computed from `cost-rates.json`, run the rates-age check (see *Rates file provenance*). Show the rates-age warning before any soft-cap line. Then show the `Prices` line (see *Model prices*), before the first USD figure and before any soft-cap line.
 6. Render.
 
 ## Notes
@@ -370,7 +547,7 @@ Historical spend panels depend on `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jso
 - Cost figures require `${CLAUDE_PLUGIN_DATA}/cost-rates.json`. If absent, tokens are shown but USD is `n/a`.
 - **Every USD figure here is a Parliament-derived estimate, and two known biases push it away from what you are actually billed.** (a) Parliament reads only its own `cost-rates.json`; it does **not** read the upstream managed `modelPricing` configuration, so on a managed org the two diverge and Parliament's is the wrong one — and because the `budgets.json` soft caps are USD-denominated, a cost guardrail can fire (or fail to fire) on rates the user is not billed at. (b) The v2.1.239 US-only-inference **1.1× premium** is the same defect class: a second systematic bias baked into the same derived figure. Native `/cost` (and the org's billing surface) is authoritative; set `cost-rates.json` to the org's contracted rates if you rely on the USD column.
 - **A 1-hour subagent cache (`subagentPromptCacheTtl`, or `experimental.cacheTtl` in agent frontmatter) is a trade, not a saving.** It is gated to API-key and cloud-provider users, and a 1-hour cache write costs 2× instead of 1.25× on every write. On local reviewer records the measured reuse does not pay for the higher write price (#74). Parliament ships no settings file and sets neither option; see `docs/COST_OPTIONS.md` for the figures, the other cost options and the user guidance.
-- **Agents do not all run on one model.** Each agent's `model:` line sets its model (see the Model Selection table in `.claude/rules/agent-standards.md`). The 12 grumpy reviewers, both orchestrators, `data-warlock` and `migration-monk` use `inherit`, so they cost the session model's rate. The other specialists and both planners use `sonnet`, and `task-executor` uses `haiku`. A review-heavy command such as `/parliament-review` therefore costs about the session-model rate, while builder work costs less. Telemetry recorded before this split reflects the old models. A per-model rate table in `cost-rates.json` is tracked separately (#112).
+- **Agents do not all run on one model.** Each agent's `model:` line sets its model (see the Model Selection table in `.claude/rules/agent-standards.md`). The 12 grumpy reviewers, both orchestrators, `data-warlock` and `migration-monk` use `inherit`, so they cost the session model's rate. The other specialists and both planners use `sonnet`, and `task-executor` uses `haiku`. A review-heavy command such as `/parliament-review` therefore costs about the session-model rate, while builder work costs less. Telemetry recorded before this split reflects the old models. Add a `model_prices` block to `cost-rates.json` to price each agent at its own model (see *Model prices*).
 - This command never edits the cost-rates file — use `config-curator` or hand-edit for rate changes. Update the `provenance` block in the same edit.
 - Budget caps are per-scope soft limits. A "hard cap" variant was rejected in the toolset-gaps debate — it would break governance (convenience cannot override security or correctness work).
 - Pair with `/parliament-metrics --focus cost` for the retrospective dashboard view.

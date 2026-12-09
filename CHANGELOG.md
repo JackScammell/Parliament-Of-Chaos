@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: a price for each model in the cost report (#112)
+
+- **`cost-rates.json` can hold a price for each model.** A new optional `model_prices` block
+  holds input, output and cache prices in USD per million tokens. An entry name is a full model
+  name, a short name (`opus`, `sonnet`, `haiku`, `fable`) or `default`. `/cost-report` and
+  `/parliament-metrics` price each agent at its own model: the model in the run's usage record,
+  or the agent's `model:` line for an estimate. `/cost-report estimate` takes a new
+  `--session-model <name>` flag for `inherit` agents.
+- **The report says which price it used.** A new `Prices` line names each model and each
+  fallback (matched by model name, the `default` entry, or no price). A part with no price shows
+  `n/a`, and the total shows as "at least $X". The report never guesses a price. A file without
+  `model_prices` works as before, and the line says that one price applies to every model.
+- **The docs give an example file** with the published Opus 5.5, Sonnet 5.5 and Haiku 5.5
+  prices, their source and the copy date. Parliament still installs no price file.
+- **New conformance check 11 (`model-prices`).** It parses the documented example. A bad block
+  or a bad price fails the check. An agent model other than `inherit` with no entry warns, and
+  fails under `--strict`. The gate runs `--strict`. Check 8 replays a new probe corpus for it.
+
 ### Security: the CI checks that the Claude Code download is genuine (#84)
 
 - **The pinned CI jobs check the download's fingerprint.** `install-smoke` and `mod-check` now
