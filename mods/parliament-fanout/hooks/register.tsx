@@ -9,6 +9,7 @@ import {
   cancelPoll,
   droppedAgents,
   endBeat,
+  isWorkflowParent,
   keepLabel,
   keepPoll,
   knownLabel,
@@ -69,6 +70,7 @@ import {
   queueSync,
   sessionKey,
 } from './usage'
+import { viewFailureMessage } from './view'
 
 // Observe only: every hook passes its event on unchanged and never refuses,
 // and the mod's own work runs after the event has gone on, inside try/catch.
@@ -113,6 +115,39 @@ async function clearRuns($: EngineInterface): Promise<void> {
     await update($, runs, () => [])
   })
   $.ui.status(undefined)
+}
+
+/** The engine's release (`2.1.300`), or undefined where the engine cannot say. */
+async function engineRelease($: EngineInterface): Promise<string | undefined> {
+  try {
+    return (await $.session.version()).base
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Puts one agent's transcript in the main view (a row's view button), as the
+ * tasks list does. A refusal toasts its reason; a call that throws on an
+ * engine older than Claude Code 2.1.300 (no `$.ui.view`) toasts the version it
+ * needs, and any other throw toasts its own message. The engine's release
+ * decides first; the error's wording is only the fallback.
+ * Display only: nothing here changes a run, a member or a verdict.
+ */
+async function viewAgent($: EngineInterface, agentId: string): Promise<void> {
+  let message: string | undefined
+  try {
+    const shown = await $.ui.view({ agentId })
+    if (shown.deny !== undefined) message = `Cannot show that agent's transcript: ${printable(shown.deny)}`
+  } catch (error) {
+    message = viewFailureMessage(error, await engineRelease($))
+  }
+  if (message === undefined) return
+  try {
+    await $.ui.toast(message)
+  } catch {
+    // A toast that fails changes nothing.
+  }
 }
 
 /**
@@ -594,6 +629,9 @@ export const register: Register = on => {
     const name = Math.min(Math.max(...run.members.map(m => m.type.length), 12), 36)
     const earlier = list.slice(0, -1).reverse()
     const warnings = warningsFor(run)
+    // A workflow's agents carry ids the tasks list never names, so `$.ui.view`
+    // could never show one: their rows get no view button.
+    const canView = !isWorkflowParent(run.parentId)
     // The pane's one row budget, the same `wantedRowsFor` asks for: every row
     // but the chart's, which takes what is left.
     const budget = paneRows({ members: run.members.length, ghostRows, warnings, earlier: earlier.length, words, columns })
@@ -624,6 +662,7 @@ export const register: Register = on => {
         {ghosts}
 
         {run.members.map(member => {
+          // The latest attempt: after a re-dispatch, the button opens the new dispatch.
           const last = latest(member)
           const verdict = memberVerdict(member)
           const retry = member.attempts.length > 1 ? ` (dispatch ${member.attempts.length})` : ''
@@ -642,6 +681,9 @@ export const register: Register = on => {
                 <Text color={VERDICT_COLOR[verdict]}>{verdict.padEnd(19)}</Text>
               ) : (
                 <Text color={statusColor}>{last.status.padEnd(19)}</Text>
+              )}
+              {canView && (
+                <Button key={`view-${key}`} label={`view ${member.type}`} plain onPress={() => void viewAgent($, last.agentId).catch(() => {})} />
               )}
               <Text wrap="truncate">
                 {seconds(last.durationMs)}

@@ -1,0 +1,9 @@
+{
+  "name": "parliament-ci-claude-cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "CI only: the pinned Claude Code CLI, installed with npm ci so npm checks each file against the lockfile fingerprint. See .github/workflows/gate.yml.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.340"
+  }
+}
