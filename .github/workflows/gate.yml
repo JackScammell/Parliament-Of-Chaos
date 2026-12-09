@@ -10,10 +10,12 @@
 #   mod-check            : on the mod's own mod-capable CLI pin, the chaos install smoke test
 #                          (both plugins load on the CLI mod users must run), then
 #                          `claude plugin validate --strict` + `claude plugin test` on the mod
-#                          (mods/parliament-fanout) — BLOCKING
+#                          (mods/parliament-fanout), and the mod version check: the mod's
+#                          two versions agree, and a PR that changes the mod raises its
+#                          version (scripts/ci/mod_version_check.sh) — BLOCKING
 #   hook-fixture         : fires fixture payloads through src/hooks/log_event.sh, and tests
-#                          install_smoke.sh's per-manifest skip decision and plugin list
-#                          reading (bash, jq, awk, grep)
+#                          install_smoke.sh's per-manifest skip decision, plugin list
+#                          reading and the mod version check (bash, git, jq, awk, grep)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py, python3 + pyyaml only)
 #
 # What green does NOT mean: see "Not verified by this gate" in scripts/ci/install_smoke.sh
@@ -59,8 +61,8 @@ env:
   # notice rather than as a red check. If canary failures start being ignored, escalate
   # by bumping the pin (which makes the breakage blocking), not by re-floating the pin.
   #
-  # PIN CHOICE — 2.1.334: the top of the reviewed upstream range (changelog review to
-  # 2.1.334). The pin deliberately tracks the newest REVIEWED version so a release is
+  # PIN CHOICE — 2.1.340: the top of the reviewed upstream range (changelog review to
+  # 2.1.340). The pin deliberately tracks the newest REVIEWED version so a release is
   # validated against the CLI its users actually run.
   # The pin is not the supported minimum. Parliament's adopted baseline stays 2.1.235.
   # CI does not test the baseline.
@@ -74,18 +76,18 @@ env:
   # marketplace entry. The pinned job runs validate with --strict, so component warnings
   # fail.
   # Bump this deliberately, not implicitly.
-  CLAUDE_CLI_VERSION: '2.1.334'
+  CLAUDE_CLI_VERSION: '2.1.340'
   # Floats by design; installed ONLY by the non-blocking canary job.
   CLAUDE_CLI_CANARY_VERSION: 'latest'
   # MOD PIN — do not set this below 2.1.326 while mod-check runs the strict install smoke test.
   # mod-check runs the chaos install smoke test with REQUIRE_PLUGIN_VALIDATE=1, and since #66
   # that test needs the `plugin validate --json` agent list (2.1.326 or later). Measured on
-  # 2.1.334: the smoke test, `plugin validate` and all mod tests pass. Bump CLAUDE_CLI_VERSION
+  # 2.1.340: the smoke test, `plugin validate` and all mod tests pass. Bump CLAUDE_CLI_VERSION
   # and CLAUDE_MOD_CLI_VERSION together, or re-run both jobs green on each.
   # Why a separate variable (added in chaos v1.29.0): mods/parliament-fanout is a mod
   # (hooks/hooks.json declares `modules`: TypeScript function hooks), so only a mod-capable
   # CLI can check it, and its floor can differ from CLAUDE_CLI_VERSION's. Today both pins
-  # are 2.1.334.
+  # are 2.1.340.
   # Floor history for the MOD, measured by installing each candidate CLI and running both
   # commands on the mod:
   #   2.1.286 — first CLI with `claude plugin test` (2.1.284/2.1.285 refuse it without
@@ -96,7 +98,7 @@ env:
   #             `plugin validate --json` agent list, which 2.1.326 is the first to give
   # The mod states the 2.1.290 floor as engines["claude-code"] in its plugin.json; keep the
   # two the same. The mod was built and tested on 2.1.292.
-  CLAUDE_MOD_CLI_VERSION: '2.1.334'
+  CLAUDE_MOD_CLI_VERSION: '2.1.340'
 
 jobs:
   install-smoke:
@@ -243,6 +245,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
         with:
           persist-credentials: false
+          # Full history, so the mod version check can find the base branch.
+          fetch-depth: 0
 
       - name: Install Claude Code CLI (pinned, mod-capable)
         run: |
@@ -250,8 +254,8 @@ jobs:
           claude --version </dev/null
 
       # The chaos plugin's install smoke on the MOD pin, so chaos is proved to load on the
-      # CLI the mod is checked on. While both pins are 2.1.334 this repeats install-smoke;
-      # it matters again if the pins part. CI does not cover 2.1.290 to 2.1.333, which the mod
+      # CLI the mod is checked on. While both pins are 2.1.340 this repeats install-smoke;
+      # it matters again if the pins part. CI does not cover 2.1.290 to 2.1.339, which the mod
       # README supports. Runs before the mod's own steps, which execute mod code.
       # The script makes its own throwaway CLAUDE_CONFIG_DIR and closes stdin itself.
       - name: Headless install smoke test (chaos, on the mod CLI pin)
@@ -260,6 +264,15 @@ jobs:
           # so absence is a failure here too, exactly as in install-smoke.
           REQUIRE_PLUGIN_VALIDATE: '1'
         run: bash scripts/ci/install_smoke.sh
+
+      # From Claude Code 2.1.340, users of a third-party marketplace get a plugin's changes
+      # only after its version goes up. The mod has its own version, separate from chaos,
+      # so a mod change with no mod version bump would never reach users. The rules are in
+      # scripts/ci/mod_version_check.sh; hook-fixture tests them.
+      - name: Mod version agreement and bump check
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: bash scripts/ci/mod_version_check.sh "$MOD_DIR" ${BASE_REF:+"origin/$BASE_REF"}
 
       - name: Validate and test the mod
         run: |
@@ -299,6 +312,11 @@ jobs:
       # that decision (skip / check / fail) on single fixture manifests, no CLI needed.
       - name: Test install_smoke.sh's per-manifest decision
         run: bash scripts/ci/smoke_manifest_fixture.sh
+
+      # mod-check runs mod_version_check.sh on this repo; this pins its pass and fail cases
+      # (agreement, bump, lower version, new mod, unreadable base) on throwaway repos.
+      - name: Test the mod version check
+        run: bash scripts/ci/mod_version_fixture.sh
 
   conformance:
     name: conformance (repo shape)

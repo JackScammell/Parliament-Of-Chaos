@@ -42,6 +42,8 @@ This is a migration helper for **maintainers of the plugin**. End users do not r
 | `CHANGELOG.md` | `## [X.Y.Z] - YYYY-MM-DD` entry at the top of file (below the header) |
 | `RELEASE_INSTRUCTIONS.md` (optional) | Referenced version strings |
 | `README.md` (optional) | Referenced version in install snippets |
+| `mods/parliament-fanout/.claude-plugin/plugin.json` | The mod's own `"version"`. It is separate from the chaos version |
+| `.claude-plugin/marketplace.json` (`parliament-fanout` entry) | The mod's `"version"`. It must equal the mod's `plugin.json` |
 
 The command maintains the authoritative list in `${CLAUDE_PLUGIN_DATA}/version-sync-paths.json` — editable when the set of version-bearing files changes.
 
@@ -53,6 +55,7 @@ The command maintains the authoritative list in `${CLAUDE_PLUGIN_DATA}/version-s
    - `plugin.json`: replace `"version":` value
    - `marketplace.json`: replace both `"version":` values
    - `CHANGELOG.md`: insert `## [X.Y.Z] - YYYY-MM-DD` stub, or verify one already exists (with `--no-changelog`), **and** add the matching `[X.Y.Z]:` compare link at the bottom of the file (RELEASE_INSTRUCTIONS.md mandates it; it was missed for 8 consecutive releases before v1.24.0)
+3a. **Mod version** — the `parliament-fanout` mod has its own version. From Claude Code 2.1.340, users of a third-party marketplace get a plugin's changes only after its version goes up. If any file under `mods/parliament-fanout/` changed since the last release tag, propose a mod version bump. Write the new mod version to the mod's `plugin.json` and to its `marketplace.json` entry. If the mod did not change, leave its version as it is. The `mod-check` job in `gate.yml` fails a pull request that changes the mod without a bump, or where the two mod versions differ.
 3b. **Validate (pre-release gate, Claude Code v2.1.221+)** — run `claude plugin validate .` and surface every warning/error before proposing the diff. Treat validation failure as a hard stop; warnings are surfaced to the user. This same gate belongs in CI via `/pre-commit-check --strict`.
 4. **Preview diff** — render a unified diff across all target files.
 5. **Apply** (unless `--check`) — write files atomically; stage them for the caller to commit.

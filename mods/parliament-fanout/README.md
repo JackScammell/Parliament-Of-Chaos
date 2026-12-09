@@ -9,7 +9,7 @@ and under the runs it draws a burn-up of your 5-hour usage window.
 The pane is a display. It never changes, delays, or refuses anything: every hook passes its
 event on unchanged, and the orchestrator's tally remains the record.
 
-It is a separate plugin from `chaos`, with its own version (0.1.0). Installing or updating one
+It is a separate plugin from `chaos`, with its own version (0.1.1). Installing or updating one
 does not install or update the other.
 
 ## Install
@@ -35,7 +35,7 @@ or, inside Claude Code, `/plugin install parliament-fanout@chaos`.
   a note. Earlier versions ignore the field, and `claude plugin validate` there shows a safe
   "Unknown field" warning. The minimum was established by installing and testing each
   version: 2.1.247 to 2.1.278 have no `claude plugin test`, and 2.1.284 to 2.1.289 cannot load
-  this mod. From 2.1.290 it validates and every mod test passes. CI checks the mod on 2.1.334
+  this mod. From 2.1.290 it validates and every mod test passes. CI checks the mod on 2.1.340
   (`CLAUDE_MOD_CLI_VERSION` in `.github/workflows/gate.yml`).
 
 - **A subscription, for the burn-up.** The 5-hour reading comes from the session's rate-limit
@@ -212,3 +212,7 @@ build when they drift.
 Bump the version in `.claude-plugin/plugin.json` and in the mod's entry in
 `.claude-plugin/marketplace.json` (at the repository root) together, whenever anything under
 `mods/parliament-fanout` changes. The mod's version is independent of the `chaos` plugin's.
+
+CI enforces this in the `mod-check` job (`scripts/ci/mod_version_check.sh`). On every run, the two
+versions must agree. On a pull request only, a change under `mods/parliament-fanout` must also
+raise the version. From Claude Code 2.1.340, users get a mod change only with a new version.
