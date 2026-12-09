@@ -17,7 +17,13 @@ It keeps only runs whose meta `agentType` starts with --agent-prefix (default
   - the `omitClaudeMd` saving bounds (CLAUDE.md files only; CLAUDE.md plus the
     auto-memory index);
   - the re-write share after 5-60 minute gaps, inside a run and across runs of the
-    same agent type, and the `experimental.cacheTtl: "1h"` counterfactual bounds;
+    same agent type, and the `experimental.cacheTtl: "1h"` counterfactual. Both
+    counterfactual figures are BEST-CASE bounds for the 1-hour cache: they count the
+    whole cache write after a gap as a read at the read price. In reality the content
+    added after the gap is still written, so the real saving is smaller and the real
+    cost higher. A cross-run gap is measured from the latest request of any earlier
+    run of the same type; a run that starts while such a run is active (an overlap,
+    normal in a fan-out) already shares the 5-minute cache, so it is not counted;
   - peak context per run (p50 and p95);
   - the count of error tool results, and of those that read as a permission denial.
 
@@ -32,6 +38,7 @@ text, file content, prompts, agent ids or paths.
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import math
 import os
@@ -238,6 +245,10 @@ def measure(root: str, prefix: str, w: dict) -> dict:
     runs = []
     shapes = {"background": 0, "non_interactive": 0}
     for meta_path, jsonl_path in find_runs(root):
+        # Open regular files only: a FIFO or device named like a transcript would block open().
+        if not os.path.isfile(meta_path):
+            stats["unreadable_files"] += 1
+            continue
         try:
             with open(meta_path, encoding="utf-8") as fh:
                 meta = json.load(fh)
@@ -250,7 +261,7 @@ def measure(root: str, prefix: str, w: dict) -> dict:
         agent_type = meta.get("agentType")
         if not isinstance(agent_type, str) or not agent_type.startswith(prefix):
             continue
-        if not os.path.exists(jsonl_path):
+        if not os.path.isfile(jsonl_path):
             stats["unreadable_files"] += 1
             continue
         run = read_run(jsonl_path, stats)
@@ -310,23 +321,33 @@ def measure(root: str, prefix: str, w: dict) -> dict:
             omit_md.append(md_tokens * factor / run_weight)
             omit_md_mem.append((md_tokens + mem_tokens) * factor / run_weight)
 
-    # Cross-run reuse: the next run of the same agent type starts 5-60 minutes after the
-    # last request of the one before. Upper bound: its whole first write is shared.
+    # Cross-run reuse: a run starts 5-60 minutes after the latest earlier request of any
+    # other run of the same agent type. Best case: its whole first write is shared.
+    # A run with such a request less than 5 minutes before its start (an overlapping or
+    # back-to-back run) already reuses the 5-minute cache, so it is not counted.
     cross_rewrite_tokens = 0
     cross_runs = 0
-    by_type = {}
-    for run in runs:
+    by_type = {}  # agent type -> sorted [(request ts, run index)]
+    for idx, run in enumerate(runs):
+        for r in run["requests"]:
+            if r["ts"] is not None:
+                by_type.setdefault(run["agent_type"], []).append((r["ts"], idx))
+    for stamps in by_type.values():
+        stamps.sort()
+    for idx, run in enumerate(runs):
         start = run["requests"][0]["ts"]
-        end = max((r["ts"] for r in run["requests"] if r["ts"] is not None), default=None)
-        if start is not None and end is not None:
-            by_type.setdefault(run["agent_type"], []).append((start, end, run))
-    for items in by_type.values():
-        items.sort(key=lambda t: t[0])
-        for (_, prev_end, _), (start, _, run) in zip(items, items[1:]):
-            if GAP_MIN_S < start - prev_end <= GAP_MAX_S:
-                cross_runs += 1
-                first = run["requests"][0]["tok"]
-                cross_rewrite_tokens += first["w5m"] + first["w1h"]
+        if start is None:
+            continue
+        stamps = by_type[run["agent_type"]]
+        pos = bisect.bisect_left(stamps, (start, -1)) - 1
+        while pos >= 0 and stamps[pos][1] == idx:
+            pos -= 1
+        if pos < 0:
+            continue
+        if GAP_MIN_S < start - stamps[pos][0] <= GAP_MAX_S:
+            cross_runs += 1
+            first = run["requests"][0]["tok"]
+            cross_rewrite_tokens += first["w5m"] + first["w1h"]
 
     all_writes = totals["w5m"] + totals["w1h"]
     current_write_cost = totals["w5m"] * w["w5m"] + totals["w1h"] * w["w1h"]
@@ -393,10 +414,10 @@ def render_text(res: dict) -> str:
         "Gaps: {} total, {} of 5-60 min ({} after a hand-back), {} over 60 min".format(
             ttl["gaps"], ttl["gaps_5_to_60m"], ttl["gaps_5_to_60m_after_handback"], ttl["gaps_over_60m"]
         ),
-        "Re-write share of all writes: resume {} | cross-run upper bound {} ({} pairs)".format(
+        "Re-write share of all writes (best case): resume {} | cross-run {} ({} pairs)".format(
             fmt_pct(ttl["resume_rewrite_share"]), fmt_pct(ttl["cross_run_rewrite_share"]), ttl["cross_run_pairs"]
         ),
-        "cacheTtl 1h change in billed weight: resume only {} | with cross-run {}".format(
+        "cacheTtl 1h change in billed weight (best case): resume only {} | with cross-run {}".format(
             fmt_pct(ttl["ttl_1h_delta_resume_only"]), fmt_pct(ttl["ttl_1h_delta_with_cross_run"])
         ),
         f"Peak context: p50 {res['peak_context']['p50']}  p95 {res['peak_context']['p95']}",

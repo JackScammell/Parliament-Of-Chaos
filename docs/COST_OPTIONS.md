@@ -13,15 +13,18 @@ The plugin's own activity log has no token counts (found in #73). So `/parliamen
 --by-effort` cannot measure these options. The figures come from the Claude Code subagent
 transcripts instead, with `scripts/measure/subagent_cost.py`. Nobody made a paid run for this page.
 
-- **Data:** one maintainer's local records, 1,661 grumpy reviewer runs and 8,741 model requests,
-  on Claude Code 2.1.3xx.
+- **Data:** a single-machine sample. It is one maintainer's local records, 1,661 grumpy reviewer
+  runs and 8,741 model requests, on Claude Code 2.1.3xx, measured on 9 December 2026. Other
+  machines, projects and workflows can give different figures.
+- **Where the figures live:** this page only. Other files link here and do not copy the numbers,
+  so a new measurement changes one page.
 - **Unit:** "billed weight". Each token class is multiplied by its price ratio to plain input:
   cache write 5 minutes 1.25×, cache write 1 hour 2×, cache read 0.1×, output 5×. The ratios are
   the same for each model, so the shares do not need a price table.
 - **Where the cost of a reviewer run goes today:** cache writes 74%, cache reads 16%, output 10%,
   plain input below 0.1%. The first request of a run writes about 41K tokens (median).
 
-Repeat the measurement on your own records:
+Repeat the measurement on your own records. Run the commands from the repository root:
 
 ```bash
 python3 -I scripts/measure/subagent_cost.py            # text summary
@@ -37,7 +40,7 @@ or paths. It does not read `cost-rates.json`.
 | Option | Before → after (local data) | Decision |
 |--------|-----------------------------|----------|
 | `omitClaudeMd` (agent frontmatter, 2.1.271) | 0.3% less per reviewer run. At most 6.4% less, if it also dropped the auto-memory index. | Rejected |
-| `experimental.cacheTtl: "1h"` (agent frontmatter, 2.1.248) | Between 3.5% less and 15.5% more per reviewer run. | Rejected |
+| `experimental.cacheTtl: "1h"` (agent frontmatter, 2.1.248) | Best case: 5.0% less per reviewer run, only if runs of the same reviewer share their whole prefix. With resume reuse only: at least 15.5% more. | Rejected |
 | `autoCompactWindow` (agent frontmatter, 2.1.296) | No saving: reviewer context peaks at 74K tokens (median) and 155K (p95). | Rejected |
 | `CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES=1` (environment variable, 2.1.323) | Not in the local records. | Guidance for users |
 | `permissions.denyInsteadOfPrompting` (setting, 2.1.319) | No token change. 0 permission denials in 1,661 reviewer runs. | Guidance for users |
@@ -62,12 +65,17 @@ or paths. It does not read `cost-rates.json`.
   on every write.
 - **Measured:** 473 of 7,080 gaps between requests inside a run are 5–60 minutes long. 434 of
   them come after a hand-back, where the caller resumed the reviewer later. The cache writes after
-  those gaps are 25.7% of all cache writes; a 1-hour cache turns them into reads. Across runs,
-  706 pairs of runs of the same reviewer start 5–60 minutes apart. If each later run shared its
-  whole first write (an optimistic upper bound), a further 16.9% of writes become reads.
-- **Result:** with resume reuse only, the 1-hour cache costs 15.5% more. With the cross-run upper
-  bound too, it costs 3.5% less. The extra cost on every write is larger than the gain, unless
-  runs of the same reviewer really share their whole prefix.
+  those gaps are 25.7% of all cache writes. Across runs, 754 runs of a reviewer start 5–60 minutes
+  after the latest request of an earlier run of the same reviewer. Their first writes are a
+  further 18.2% of all cache writes.
+- **Both figures are best-case bounds.** The script counts the whole cache write after a gap as a
+  read at 0.1×. In reality, the content added after the gap is still written. So the real saving
+  is smaller, and the real cost is higher. Runs that overlap another run of the same reviewer, as
+  in a fan-out, are excluded: they already share the 5-minute cache.
+- **Result:** with resume reuse only, the 1-hour cache costs at least 15.5% more. With the
+  cross-run bound too, it costs at best 5.0% less. The bias favours the option, so the real
+  figures are worse for it. The extra cost on every write is larger than the gain, unless runs
+  of the same reviewer really share their whole prefix.
 - **Reopen when:** records show runs of the same reviewer that share most of their prefix 5–60
   minutes apart, or a workflow resumes reviewers much more often than today.
 
