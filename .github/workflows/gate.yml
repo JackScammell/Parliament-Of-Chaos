@@ -120,9 +120,14 @@ env:
   # (hooks/hooks.json declares `modules`: TypeScript function hooks), so only a mod-capable
   # CLI can check it, and its floor can differ from CLAUDE_CLI_VERSION's. Today both pins
   # are 2.1.340.
-  # Both pinned jobs install from the ONE lockfile in scripts/ci/claude-cli (#84). If this pin
-  # ever differs from CLAUDE_CLI_VERSION, mod-check's lock check fails. The fix is a second
-  # lock folder for the mod pin. Do not loosen the lock check.
+  # Both pinned jobs install from the ONE lockfile in scripts/ci/claude-cli (#84), so the two
+  # pins are coupled: if this pin ever differs from CLAUDE_CLI_VERSION, mod-check's lock check
+  # fails. A mod-only pin bump is a structural change, not only a variable edit. Do not loosen
+  # the lock check. Instead:
+  #   a. copy scripts/ci/claude-cli to a second lock folder and follow the PIN BUMP steps there;
+  #   b. give cli_locked_install.sh a way to take that folder (today LOCK_DIR is fixed), and
+  #      pass it in both mod-check steps;
+  #   c. point mod-check's npm cache key at the second package-lock.json.
   # Floor history for the MOD, measured by installing each candidate CLI and running both
   # commands on the mod:
   #   2.1.286 — first CLI with `claude plugin test` (2.1.284/2.1.285 refuse it without

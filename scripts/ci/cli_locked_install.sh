@@ -21,10 +21,9 @@
 #      equal the reviewed hash in install-cjs.sha256. A pin bump with a new
 #      install.cjs fails here until someone reads it and records the new hash.
 #      This script makes the hash comparison, after npm ci; cli_lock_check.sh
-#      checks only the record's version and format. The hash covers
-#      install.cjs only. At 2.1.340 install.cjs loads only Node built-ins and
-#      ./package.json, so this script also refuses an install.cjs that loads
-#      any other file of its own package by a literal relative require.
+#      checks only the record's version and format. It also refuses an
+#      install.cjs with a literal relative require of another file (a
+#      tripwire; its limits are in the PIN BUMP steps in gate.yml, step 3).
 #   5. node install.cjs (it copies the binary from the checked platform
 #      package), then the bin folder goes on GITHUB_PATH.
 # assert:
@@ -81,11 +80,8 @@ case "$MODE" in
       echo "::error::npm ci gave no install.cjs in $MAIN $PIN ($PKG_DIR). The package layout changed; read the new package and decide again how to check its setup ($FIX)."
       exit 1
     fi
-    # The hash covers install.cjs only, so a helper file that it loads is not
-    # covered. Refuse any literal relative require other than ./package.json.
-    # This is a tripwire for the pin-bump reader, not a proof: it does not
-    # catch import(), require.resolve, path.join(__dirname, ...) or a computed
-    # require(name). The pin-bump manual read is the real control.
+    # Tripwire: refuse any literal relative require other than ./package.json.
+    # What it misses: see the PIN BUMP steps in gate.yml, step 3.
     EXTRA_REQ="$(grep -oE "require\(['\"]\.\.?/[^'\"]*['\"]\)" "$PKG_DIR/install.cjs" \
       | grep -vE "^require\(['\"]\./package\.json['\"]\)$" || true)"
     if [ -n "$EXTRA_REQ" ]; then

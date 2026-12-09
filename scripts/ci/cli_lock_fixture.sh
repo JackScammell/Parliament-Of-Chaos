@@ -10,8 +10,13 @@
 #   musl-present     linux-x64-musl entry kept (npm writes it)  -> pass
 #   other-absent     a non-runner platform entry removed        -> FAIL
 #                    (npm ci refuses it: "Missing: ... from lock file")
-#   placeholder-gone the committed win32-arm64 placeholder      -> FAIL
-#                    removed (the lock that failed npm ci in CI)
+#   The placeholder-* cases add a synthetic placeholder (claude-code-
+#   fixture-placeholder, os sunos, cpu ppc64) to their throwaway copy, so they
+#   do not depend on which platform packages the registry leaves unpublished
+#   at the pin. A pin bump does not need to edit them.
+#   placeholder-ok   the synthetic placeholder as added         -> pass
+#   placeholder-gone the placeholder entry removed, still listed -> FAIL
+#                    (the lock that failed npm ci in CI)
 #   placeholder-runner linux-x64 entry without resolved and     -> FAIL
 #                    integrity (the runner's package needs both)
 #   placeholder-os   placeholder without os/cpu lists           -> FAIL
@@ -69,10 +74,6 @@ esac
 # The real lockfile must have a musl entry, or the musl-present case proves nothing.
 jq -e --arg k "node_modules/$MAIN-linux-x64-musl" '.packages | has($k)' "$REAL/package-lock.json" >/dev/null \
   || { echo "ERROR: $REAL/package-lock.json has no linux-x64-musl entry; update this fixture" >&2; exit 2; }
-# The placeholder cases edit the win32-arm64 placeholder (unpublished at 2.1.340).
-# After a pin bump that publishes it, point K_PH at another placeholder or a copy.
-jq -e --arg k "node_modules/$MAIN-win32-arm64" '.packages[$k] | has("integrity") | not' "$REAL/package-lock.json" >/dev/null \
-  || { echo "ERROR: $REAL/package-lock.json has no win32-arm64 placeholder; update this fixture" >&2; exit 2; }
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -84,6 +85,17 @@ new_case() {
   local dir="$WORK/$1"
   mkdir -p "$dir"
   cp "$REAL/package.json" "$REAL/package-lock.json" "$REAL/install-cjs.sha256" "$dir/"
+  printf '%s\n' "$dir"
+}
+
+# new_ph_case <case>: new_case plus the synthetic placeholder PH (see the header).
+new_ph_case() {
+  local dir
+  dir="$(new_case "$1")"
+  edit "$dir/package-lock.json" \
+    '.packages[$m].optionalDependencies[$n] = $p
+     | .packages["node_modules/" + $n] = {version: $p, optional: true, os: ["sunos"], cpu: ["ppc64"]}' \
+    --arg m "node_modules/$MAIN" --arg n "$PH" --arg p "$PIN"
   printf '%s\n' "$dir"
 }
 
@@ -113,26 +125,28 @@ expect() {
 K_MAIN="node_modules/$MAIN"
 K_X64="node_modules/$MAIN-linux-x64"
 K_ARM="node_modules/$MAIN-linux-arm64"
-K_PH="node_modules/$MAIN-win32-arm64"
+PH="$MAIN-fixture-placeholder"
+K_PH="node_modules/$PH"
 
 d="$(new_case good)";         expect good "$d" 0 'with sha512 integrity from the npm registry'
 d="$(new_case musl-present)"; expect musl-present "$d" 0 'with sha512 integrity'
 d="$(new_case other-absent)"; edit "$d/package-lock.json" 'del(.packages[$k])' --arg k "$K_ARM"
                               expect other-absent "$d" 1 "no entry for $MAIN-linux-arm64 (npm ci refuses"
-d="$(new_case placeholder-gone)"; edit "$d/package-lock.json" 'del(.packages[$k])' --arg k "$K_PH"
-                              expect placeholder-gone "$d" 1 "no entry for $MAIN-win32-arm64"
+d="$(new_ph_case placeholder-ok)"; expect placeholder-ok "$d" 0 "$PH is a placeholder"
+d="$(new_ph_case placeholder-gone)"; edit "$d/package-lock.json" 'del(.packages[$k])' --arg k "$K_PH"
+                              expect placeholder-gone "$d" 1 "no entry for $PH"
 d="$(new_case placeholder-runner)"; edit "$d/package-lock.json" 'del(.packages[$k].resolved, .packages[$k].integrity)' --arg k "$K_X64"
                               expect placeholder-runner "$d" 1 "entry $MAIN-linux-x64 has no sha512 integrity"
-d="$(new_case placeholder-os)"; edit "$d/package-lock.json" 'del(.packages[$k].os)' --arg k "$K_PH"
-                              expect placeholder-os "$d" 1 "placeholder $MAIN-win32-arm64 has no non-empty"
-d="$(new_case placeholder-match)"; edit "$d/package-lock.json" '.packages[$k].os = ["win32","linux"] | .packages[$k].cpu = ["x64"]' --arg k "$K_PH"
+d="$(new_ph_case placeholder-os)"; edit "$d/package-lock.json" 'del(.packages[$k].os)' --arg k "$K_PH"
+                              expect placeholder-os "$d" 1 "placeholder $PH has no non-empty"
+d="$(new_ph_case placeholder-match)"; edit "$d/package-lock.json" '.packages[$k].os = ["win32","linux"] | .packages[$k].cpu = ["x64"]' --arg k "$K_PH"
                               expect placeholder-match "$d" 1 "match the runner (linux + x64)"
-d="$(new_case placeholder-negated)"; edit "$d/package-lock.json" '.packages[$k].os = ["!win32"]' --arg k "$K_PH"
-                              expect placeholder-negated "$d" 1 "placeholder $MAIN-win32-arm64 uses a negated"
-d="$(new_case placeholder-req)"; edit "$d/package-lock.json" 'del(.packages[$k].optional)' --arg k "$K_PH"
-                              expect placeholder-req "$d" 1 "placeholder $MAIN-win32-arm64 is not"
-d="$(new_case placeholder-drift)"; edit "$d/package-lock.json" '.packages[$k].version = "0.0.1"' --arg k "$K_PH"
-                              expect placeholder-drift "$d" 1 "locks placeholder $MAIN-win32-arm64 at '0.0.1'"
+d="$(new_ph_case placeholder-negated)"; edit "$d/package-lock.json" '.packages[$k].os = ["!win32"]' --arg k "$K_PH"
+                              expect placeholder-negated "$d" 1 "placeholder $PH uses a negated"
+d="$(new_ph_case placeholder-req)"; edit "$d/package-lock.json" 'del(.packages[$k].optional)' --arg k "$K_PH"
+                              expect placeholder-req "$d" 1 "placeholder $PH is not"
+d="$(new_ph_case placeholder-drift)"; edit "$d/package-lock.json" '.packages[$k].version = "0.0.1"' --arg k "$K_PH"
+                              expect placeholder-drift "$d" 1 "locks placeholder $PH at '0.0.1'"
 d="$(new_case no-optdeps)";   edit "$d/package-lock.json" 'del(.packages[$k].optionalDependencies)' --arg k "$K_MAIN"
                               expect no-optdeps "$d" 1 "entry $MAIN has no optionalDependencies"
 d="$(new_case optdeps-no-runner)"; edit "$d/package-lock.json" 'del(.packages[$k].optionalDependencies[$r])' --arg k "$K_MAIN" --arg r "$MAIN-linux-x64"
