@@ -5,6 +5,25 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security: the CI checks that the Claude Code download is genuine (#84)
+
+- **The pinned CI jobs check the download's fingerprint.** `install-smoke` and `mod-check` now
+  install Claude Code with `npm ci` from a committed lockfile in `scripts/ci/claude-cli/`. npm
+  refuses the install if the main package or a platform package does not match its sha512
+  fingerprint. Before, the jobs only read the version number that the program reports.
+- **The setup script runs as its own command, after the check.** The install skips package
+  scripts. The workflow then runs the package's `install.cjs`, which is part of the checked
+  download. At 2.1.340 it downloads nothing; it copies the binary from the checked platform
+  package. The program does not work without it, so it cannot be turned off.
+- **The lockfile must match the pin.** `scripts/ci/cli_lock_check.sh` fails the job when the
+  lockfile and the pin in `gate.yml` disagree, and `hook-fixture` tests it
+  (`scripts/ci/cli_lock_fixture.sh`). A new assert step in each pinned job checks that `claude`
+  is the locked install at the pinned version.
+- **The canary job stays on "latest" with no lockfile, on purpose.** Its purpose is to try the
+  newest release, so a fixed fingerprint would defeat it.
+
 ## [1.29.0] - 2026-12-02
 
 **"The Fan-out Pane"**: the marketplace now lists a second plugin, the optional

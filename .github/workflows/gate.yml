@@ -15,8 +15,13 @@
 #                          version (scripts/ci/mod_version_check.sh) — BLOCKING
 #   hook-fixture         : fires fixture payloads through src/hooks/log_event.sh, and tests
 #                          install_smoke.sh's per-manifest skip decision, plugin list
-#                          reading and the mod version check (bash, git, jq, awk, grep)
+#                          reading, the mod version check and the CLI lockfile check
+#                          (bash, git, jq, awk, grep)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py, python3 + pyyaml only)
+#
+# The two pinned jobs (install-smoke, mod-check) install the CLI with `npm ci` from the
+# committed lockfile in scripts/ci/claude-cli (#84), so npm checks the sha512 fingerprint of
+# the main package and the platform package before anything runs. The canary does not.
 #
 # What green does NOT mean: see "Not verified by this gate" in scripts/ci/install_smoke.sh
 # and the v1.26.0 design notes — session-fired hooks and prompt/agent semantics are out of scope.
@@ -79,8 +84,17 @@ env:
   # marketplace entry. The pinned job runs validate with --strict, so component warnings
   # fail.
   # Bump this deliberately, not implicitly.
+  # A PIN BUMP (#84) is one PR with all of these:
+  #   1. CLAUDE_CLI_VERSION and CLAUDE_MOD_CLI_VERSION (while they agree);
+  #   2. the exact version in scripts/ci/claude-cli/package.json, then a new lockfile:
+  #      (cd scripts/ci/claude-cli && npm install --package-lock-only --ignore-scripts);
+  #   3. a new read of the package's install.cjs (the setup script). At 2.1.340 it makes no
+  #      network calls and downloads nothing: it copies the binary from the platform
+  #      package, which the lockfile already checked. If a new version downloads anything,
+  #      stop and decide again how to check it.
+  # scripts/ci/cli_lock_check.sh fails the job when 1 and 2 disagree.
   CLAUDE_CLI_VERSION: '2.1.340'
-  # Floats by design; installed ONLY by the non-blocking canary job.
+  # Floats by design; installed ONLY by the non-blocking canary job, with no lockfile (#84).
   CLAUDE_CLI_CANARY_VERSION: 'latest'
   # MOD PIN — do not set this below 2.1.326 while mod-check runs the strict install smoke test.
   # mod-check runs the chaos install smoke test with REQUIRE_PLUGIN_VALIDATE=1, and since #66
@@ -91,6 +105,9 @@ env:
   # (hooks/hooks.json declares `modules`: TypeScript function hooks), so only a mod-capable
   # CLI can check it, and its floor can differ from CLAUDE_CLI_VERSION's. Today both pins
   # are 2.1.340.
+  # Both pinned jobs install from the ONE lockfile in scripts/ci/claude-cli (#84). If this pin
+  # ever differs from CLAUDE_CLI_VERSION, mod-check's lock check fails. The fix is a second
+  # lock folder for the mod pin. Do not loosen the lock check.
   # Floor history for the MOD, measured by installing each candidate CLI and running both
   # commands on the mod:
   #   2.1.286 — first CLI with `claude plugin test` (2.1.284/2.1.285 refuse it without
@@ -116,18 +133,48 @@ jobs:
           persist-credentials: false
 
       - name: Install Claude Code CLI (pinned)
+        env:
+          PIN: ${{ env.CLAUDE_CLI_VERSION }}
         run: |
-          npm install -g "@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}"
+          set -euo pipefail
+          # #84: install from the committed lockfile, so npm checks the sha512 fingerprint
+          # of the main package and the platform package. First make sure the lockfile is
+          # the one for this pin.
+          bash scripts/ci/cli_lock_check.sh scripts/ci/claude-cli "${PIN}"
+          # Install outside the checkout: install_smoke.sh uses the repo root as a local
+          # marketplace, so a node_modules inside it would become part of the plugin.
+          CLI_DIR="$RUNNER_TEMP/claude-cli"
+          mkdir -p "$CLI_DIR"
+          cp scripts/ci/claude-cli/package.json scripts/ci/claude-cli/package-lock.json "$CLI_DIR/"
+          # --ignore-scripts: no package script runs during the download and check.
+          npm ci --prefix "$CLI_DIR" --ignore-scripts --no-audit --no-fund
+          # The setup script, as its own command, after the check. It is part of the
+          # checked main package. At the pin it copies the binary from the checked platform
+          # package and downloads nothing. Without it `claude` is a stub that exits 1.
+          (cd "$CLI_DIR/node_modules/@anthropic-ai/claude-code" && node install.cjs)
+          echo "$CLI_DIR/node_modules/.bin" >> "$GITHUB_PATH"
+
+      # Its own step, with no `if:`: it runs on PR, main and tag runs, after GITHUB_PATH applies.
+      - name: Assert the locked Claude Code CLI (pinned)
+        env:
+          PIN: ${{ env.CLAUDE_CLI_VERSION }}
+        run: |
           # </dev/null on every CLI call: a prompt for input must fail immediately
           # rather than burn the job's timeout-minutes budget (upstream v2.1.246
           # fixed a class where a CLI call could block waiting on stdin).
-          # Assert the version so a stray `claude` earlier on PATH cannot stand in
-          # for the pinned install.
+          # GITHUB_PATH entries come first on PATH, so `claude` must be the locked install;
+          # this proves that no other `claude` on PATH stands in for it.
+          WANT_BIN="$RUNNER_TEMP/claude-cli/node_modules/.bin/claude"
+          FOUND_BIN="$(command -v claude || true)"
+          if [ "$FOUND_BIN" != "$WANT_BIN" ]; then
+            echo "::error::claude on PATH is '${FOUND_BIN:-none}', not the locked install $WANT_BIN"
+            exit 1
+          fi
           INSTALLED="$(claude --version </dev/null)"
           echo "$INSTALLED"
           case "$INSTALLED" in
-            "${CLAUDE_CLI_VERSION} "*|"${CLAUDE_CLI_VERSION}") ;;
-            *) echo "::error::installed claude CLI '${INSTALLED}' is not the pin ${CLAUDE_CLI_VERSION}"; exit 1 ;;
+            "${PIN} "*|"${PIN}") ;;
+            *) echo "::error::installed claude CLI '${INSTALLED}' is not the pin ${PIN}"; exit 1 ;;
           esac
 
       - name: Tag/manifest version agreement (release runs only)
@@ -186,6 +233,9 @@ jobs:
         with:
           persist-credentials: false
 
+      # No lockfile here, on purpose (#84): the canary exists to try whatever npm publishes
+      # as "latest", so a fixed fingerprint would defeat it. It stays safe only while the
+      # workflow has no secrets and a read-only token (see SECURITY PRECONDITION above).
       # continue-on-error is set at STEP level, not job level, so the job still finishes
       # green and the annotation step below always runs: a swallowed failure with no
       # annotation would be a canary nobody can hear.
@@ -260,9 +310,48 @@ jobs:
           fetch-depth: 0
 
       - name: Install Claude Code CLI (pinned, mod-capable)
+        env:
+          PIN: ${{ env.CLAUDE_MOD_CLI_VERSION }}
         run: |
-          npm install -g "@anthropic-ai/claude-code@${CLAUDE_MOD_CLI_VERSION}"
-          claude --version </dev/null
+          set -euo pipefail
+          # #84: install from the committed lockfile, so npm checks the sha512 fingerprint
+          # of the main package and the platform package. First make sure the lockfile is
+          # the one for this pin.
+          bash scripts/ci/cli_lock_check.sh scripts/ci/claude-cli "${PIN}"
+          # Install outside the checkout: install_smoke.sh uses the repo root as a local
+          # marketplace, so a node_modules inside it would become part of the plugin.
+          CLI_DIR="$RUNNER_TEMP/claude-cli"
+          mkdir -p "$CLI_DIR"
+          cp scripts/ci/claude-cli/package.json scripts/ci/claude-cli/package-lock.json "$CLI_DIR/"
+          # --ignore-scripts: no package script runs during the download and check.
+          npm ci --prefix "$CLI_DIR" --ignore-scripts --no-audit --no-fund
+          # The setup script, as its own command, after the check. It is part of the
+          # checked main package. At the pin it copies the binary from the checked platform
+          # package and downloads nothing. Without it `claude` is a stub that exits 1.
+          (cd "$CLI_DIR/node_modules/@anthropic-ai/claude-code" && node install.cjs)
+          echo "$CLI_DIR/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Assert the locked Claude Code CLI (pinned, mod-capable)
+        env:
+          PIN: ${{ env.CLAUDE_MOD_CLI_VERSION }}
+        run: |
+          # </dev/null on every CLI call: a prompt for input must fail immediately
+          # rather than burn the job's timeout-minutes budget (upstream v2.1.246
+          # fixed a class where a CLI call could block waiting on stdin).
+          # GITHUB_PATH entries come first on PATH, so `claude` must be the locked install;
+          # this proves that no other `claude` on PATH stands in for it.
+          WANT_BIN="$RUNNER_TEMP/claude-cli/node_modules/.bin/claude"
+          FOUND_BIN="$(command -v claude || true)"
+          if [ "$FOUND_BIN" != "$WANT_BIN" ]; then
+            echo "::error::claude on PATH is '${FOUND_BIN:-none}', not the locked install $WANT_BIN"
+            exit 1
+          fi
+          INSTALLED="$(claude --version </dev/null)"
+          echo "$INSTALLED"
+          case "$INSTALLED" in
+            "${PIN} "*|"${PIN}") ;;
+            *) echo "::error::installed claude CLI '${INSTALLED}' is not the pin ${PIN}"; exit 1 ;;
+          esac
 
       # The chaos plugin's install smoke on the MOD pin, so chaos is proved to load on the
       # CLI the mod is checked on. While both pins are 2.1.340 this repeats install-smoke;
@@ -332,6 +421,12 @@ jobs:
       # (agreement, bump, lower version, new mod, unreadable base) on throwaway repos.
       - name: Test the mod version check
         run: bash scripts/ci/mod_version_fixture.sh
+
+      # install-smoke and mod-check run cli_lock_check.sh before `npm ci`; this pins its pass
+      # and fail cases (version drift, missing or weak integrity, missing runner platform)
+      # on throwaway copies of scripts/ci/claude-cli (#84). No npm, no network.
+      - name: Test the CLI lockfile check
+        run: bash scripts/ci/cli_lock_fixture.sh
 
   conformance:
     name: conformance (repo shape)
