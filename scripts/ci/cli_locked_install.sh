@@ -72,8 +72,9 @@ case "$MODE" in
     fi
     # The hash covers install.cjs only, so a helper file that it loads is not
     # covered. Refuse any literal relative require other than ./package.json.
-    # This is a tripwire for the pin-bump reader, not a proof: a computed
-    # require(name) does not match it.
+    # This is a tripwire for the pin-bump reader, not a proof: it does not
+    # catch import(), require.resolve, path.join(__dirname, ...) or a computed
+    # require(name). The pin-bump manual read is the real control.
     EXTRA_REQ="$(grep -oE "require\(['\"]\.\.?/[^'\"]*['\"]\)" "$PKG_DIR/install.cjs" \
       | grep -vE "^require\(['\"]\./package\.json['\"]\)$" || true)"
     if [ -n "$EXTRA_REQ" ]; then

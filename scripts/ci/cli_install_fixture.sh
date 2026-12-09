@@ -8,8 +8,9 @@
 # PATH: the npm stub writes a stub install.cjs where npm ci puts the package,
 # and the node stub only records that it ran. Each case asserts the exit code,
 # a piece of the output, and whether the setup script ran:
-#   match            install.cjs hash = the record           -> pass, node runs,
-#                                                               bin folder on GITHUB_PATH
+#   match            install.cjs hash = the record           -> pass, node runs
+#   match-path       (second check on the match case)        -> bin folder on GITHUB_PATH,
+#                                                               node ran install.cjs
 #   mismatch         install.cjs hash differs from the record -> FAIL, node does not run
 #   no-install-cjs   npm ci gives no install.cjs              -> FAIL, node does not run
 #   extra-require    install.cjs requires ./helper.cjs        -> FAIL, node does not run
@@ -156,6 +157,8 @@ expect_install extra-require "$d" "$REQ_CJS" 1 "loads other package files (requi
 
 d="$(new_case empty-record)"
 printf 'version %s\n' "$PIN" > "$d/ci/claude-cli/install-cjs.sha256"
+# Intentional stub: the lock check also rejects an empty record, so a no-op
+# lock check lets this case reach the install script's own guard.
 printf '#!/usr/bin/env bash\nexit 0\n' > "$d/ci/cli_lock_check.sh"
 expect_install empty-record "$d" "$GOOD_CJS" 1 "install-cjs.sha256 has no sha256 line" not-run
 

@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it only when its sha256 matches the reviewed hash in `scripts/ci/claude-cli/install-cjs.sha256`,
   so a pin bump that changes the setup script fails until someone reads it again. The hash
   covers `install.cjs` only. The workflow also refuses an `install.cjs` that loads another file
-  of its package by a relative path, and the pin-bump notes say to read every file it loads.
+  of its package by a plain literal relative `require`. It does not catch `import()`,
+  `require.resolve` or computed names, so the pin-bump notes say to read every file it loads.
 - **The lockfile must match the pin.** `scripts/ci/cli_lock_check.sh` fails the job when the
   lockfile and the pin in `gate.yml` disagree, when a package comes from a host other than the
   npm registry, when the lockfile holds any other package, or when the reviewed setup-script
