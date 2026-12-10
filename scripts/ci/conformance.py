@@ -78,7 +78,9 @@ Checks (see --list-checks):
                              (or its RESERVED_KEYS); no removed key
                              (review.pass, stop.on_repeat); merge.allowed is a
                              boolean, and false in the template; merge.when
-                             values are plain_approve or known_limits; round,
+                             values are plain_approve or known_limits;
+                             merge.method and plan.open_questions are values
+                             from the ENUM_KEYS literal of quest.js; round,
                              minute and batch values are positive whole
                              numbers; review.max_mutations is 15 or less
 
@@ -1635,7 +1637,7 @@ def _replay_charter_probes(root: Path, rep: Report) -> None:
     if not path.is_file():
         rep.error(where, "probe corpus is missing — check 12 is unproven")
         return
-    keys, reserved, err = charter_key_lists(root)
+    keys, reserved, enums, err = charter_key_lists(root)
     if err:
         rep.error(where, f"cannot replay: {err}")
         return
@@ -1652,7 +1654,7 @@ def _replay_charter_probes(root: Path, rep: Report) -> None:
             continue
         seen += 1
         found = charter_errors(
-            yaml_text.replace("\\n", "\n"), keys, reserved, template=(kind == "template")
+            yaml_text.replace("\\n", "\n"), keys, reserved, template=(kind == "template"), enums=enums
         )
         got = sorted({code for code, _ in found})
         if got != sorted(set(want)):
@@ -2130,33 +2132,67 @@ CHARTER_MERGE_WHEN = ("plain_approve", "known_limits")
 CHARTER_ERROR_CODES = frozenset({
     "yaml", "not-mapping", "version", "unknown-key", "removed-key",
     "allowed-type", "template-allowed", "merge-when", "positive-int",
-    "mutations-ceiling",
+    "mutations-ceiling", "enum",
 })
+_ENUM_KEYS_RE = re.compile(r"\bconst\s+ENUM_KEYS\s*=\s*\{([^{}]*)\}")
+_ENUM_ENTRY_RE = re.compile(r"'([\w.]+)'\s*:\s*\[([^\]]*)\]")
 
 
-def charter_key_lists(root: Path) -> tuple[list[str], list[str], str]:
-    """CHARTER_KEYS and RESERVED_KEYS from quest.js, read from the text above
-    the "quest main" marker (the pure part, which the harness also loads).
-    Returns (keys, reserved, error)."""
+def charter_enum_keys(head: str) -> dict[str, list[str]] | None:
+    """The ENUM_KEYS object literal of quest.js: key -> allowed values. None
+    when the literal is absent or holds anything other than `'key': [...]`
+    entries of string literals."""
+    code = strip_ts_comments(head)
+    hits = _ENUM_KEYS_RE.findall(code)
+    if len(hits) != 1:
+        return None
+    body = hits[0]
+    entries = _ENUM_ENTRY_RE.findall(body)
+    if not entries or _ENUM_ENTRY_RE.sub("", body).replace(",", "").strip():
+        return None
+    out: dict[str, list[str]] = {}
+    for key, inner in entries:
+        if _TS_STRING_RE.sub("", inner).replace(",", "").strip():
+            return None
+        out[key] = [a or b for a, b in _TS_STRING_RE.findall(inner)]
+    return out
+
+
+def charter_key_lists(
+    root: Path,
+) -> tuple[list[str], list[str], dict[str, list[str]], str]:
+    """CHARTER_KEYS, RESERVED_KEYS and ENUM_KEYS from quest.js, read from the
+    text above the "quest main" marker (the pure part, which the harness also
+    loads). Returns (keys, reserved, enums, error)."""
     try:
         text = (root / QUEST_SCRIPT).read_text(encoding="utf-8")
     except OSError as exc:
-        return [], [], f"{QUEST_SCRIPT} unreadable: {exc}"
+        return [], [], {}, f"{QUEST_SCRIPT} unreadable: {exc}"
     head, found, _ = text.partition(QUEST_MAIN_MARKER)
     if not found:
-        return [], [], f"{QUEST_SCRIPT}: marker line {QUEST_MAIN_MARKER!r} not found"
+        return [], [], {}, f"{QUEST_SCRIPT}: marker line {QUEST_MAIN_MARKER!r} not found"
     keys = parse_ts_string_list(head, "CHARTER_KEYS")
     reserved = parse_ts_string_list(head, "RESERVED_KEYS")
     if not keys or reserved is None:
-        return [], [], (
+        return [], [], {}, (
             f"{QUEST_SCRIPT}: CHARTER_KEYS and RESERVED_KEYS must each be one "
             "`const NAME = [...]` list of string literals"
         )
-    return keys, reserved, ""
+    enums = charter_enum_keys(head)
+    if not enums:
+        return [], [], {}, (
+            f"{QUEST_SCRIPT}: ENUM_KEYS must be one `const ENUM_KEYS = {{ 'key': [...] }}` "
+            "object of string-literal lists"
+        )
+    return keys, reserved, enums, ""
 
 
 def charter_errors(
-    yaml_text: str, keys: list[str], reserved: list[str], template: bool = False
+    yaml_text: str,
+    keys: list[str],
+    reserved: list[str],
+    template: bool = False,
+    enums: dict[str, list[str]] | None = None,
 ) -> list[tuple[str, str]]:
     """Pure check shared by check 12 and its probe corpus (check 8). Returns
     (code, message) pairs; the code is one of CHARTER_ERROR_CODES."""
@@ -2208,6 +2244,9 @@ def charter_errors(
         bad = [w for w in when if w not in CHARTER_MERGE_WHEN] if isinstance(when, list) else [when]
         if bad:
             out.append(("merge-when", f"merge.when values must be in {list(CHARTER_MERGE_WHEN)}, found {bad!r}"))
+    for key, allowed_values in sorted((enums or {}).items()):
+        if key in values and values[key] not in allowed_values:
+            out.append(("enum", f"{key} must be one of {allowed_values}, found {values[key]!r}"))
     for key in CHARTER_POSITIVE_INT + ("merge.max_bot_rounds",):
         if key not in values:
             continue
@@ -2225,7 +2264,7 @@ def check_charter(root: Path, rep: Report) -> None:
     """The charter files /chaos:quest and /chaos:setup-charter ship parse, use
     only known keys and keep the safety values: a template that turned merges
     on, or an example with a key the script ignores, would mislead users."""
-    keys, reserved, err = charter_key_lists(root)
+    keys, reserved, enums, err = charter_key_lists(root)
     if err:
         rep.error(str(QUEST_SCRIPT), err)
         return
@@ -2253,7 +2292,7 @@ def check_charter(root: Path, rep: Report) -> None:
         else:
             sources.append((f"{SETUP_CHARTER} (template)", blocks[0], True))
     for where, text, is_template in sources:
-        for _, msg in charter_errors(text, keys, reserved, template=is_template):
+        for _, msg in charter_errors(text, keys, reserved, template=is_template, enums=enums):
             rep.error(where, msg)
 
 
