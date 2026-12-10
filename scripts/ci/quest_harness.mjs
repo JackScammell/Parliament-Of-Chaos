@@ -214,6 +214,8 @@ const cases_ = [
     check('fallback: no plugin root -> names the role file', /agents\/grumpy-security-nag\.md of the Parliament of Chaos plugin/.test(both.find(/\(fallback\)$/).prompt))
     const two = await run(ONE, {}, [[/r1: grumpy-security-nag$/, null]])
     check('fallback: counted per agent across stages', /Reviewer grumpy-security-nag fell back to general-purpose 2x\.$/.test(two.q(1).line), two.q(1).line)
+    const bf = await run(ONE, {}, [[/bot wait \d+$/, bot(k => (k < 3 ? 'REJECT' : 'APPROVE'), k => (k < 3 ? [BF(`Problem ${k}`, 'medium')] : []))], [/bot-fix r1: grumpy-security-nag$/, null]])
+    check('fallback: a bot-fix fallback records the bot round', JSON.stringify(bf.q(1).fallbacks.map(f => f.stage + f.round)) === '["bot-fix1","bot-fix2"]', bf.q(1).fallbacks)
   }],
   ['round 3 dispatches only angles not done, plus the floor', async () => {
     const rej = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Problem ${'abcdef'[k]}`, where: { file: 'x.js', line: 1 } }] })
