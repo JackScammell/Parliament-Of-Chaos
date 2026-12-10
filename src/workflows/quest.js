@@ -539,7 +539,7 @@ function timeline(marks) {
 // ---- quest log (#131) ----
 // The log holds numbers and fixed codes only. Every rule matches the whole value (RegExp.test
 // with no m flag, so $ does not take a trailing newline) and only ASCII digits. quest_log.py
-// keeps a copy of the four rules; scripts/ci/fixtures/quest_log_rules.json tests both copies.
+// keeps a copy of the four rules and the loop-reason rule; scripts/ci/fixtures/quest_log_rules.json tests both copies.
 const LOG_CODE = /^[a-z][a-z0-9-]{0,40}$/
 const LOG_TOKEN = /^[A-Z][A-Z-]{0,39}$/
 const LOG_KEY = /^[a-z][a-z0-9-]{0,60}$/
@@ -565,6 +565,11 @@ function logAgent(text) {
   const s = String(text)
   return LOG_AGENT.test(s) ? s : null
 }
+// A loop reason: a code, and any stage-prefixed "<stage>-not-converged" becomes "not-converged".
+function logReason(text) {
+  const c = logCode(text)
+  return c !== null && c.endsWith('-not-converged') ? 'not-converged' : c
+}
 function logInt(v) {
   return Number.isInteger(v) && v >= 0 ? v : null
 }
@@ -574,7 +579,7 @@ function questStats(q) {
   for (const l of q.loops || []) {
     const key = l.stage === 'bot-fix' ? 'bot_fix' : l.stage
     if (!loops[key]) continue
-    const reason = /-not-converged$/.test(String(l.reason)) ? 'not-converged' : logCode(l.reason)
+    const reason = logReason(l.reason)
     loops[key].push({ bot_round: logInt(l.bot_round) || 0, rounds: logInt(l.rounds) || 0, reason })
   }
   const verdicts = []
@@ -591,10 +596,12 @@ function questStats(q) {
     const a = logAgent(f.agent)
     if (a) fallbacks[a] = (fallbacks[a] || 0) + 1
   }
-  const stageSeconds = {}
+  let stageSeconds = {}
   try {
-    for (const s of timeline(q.marks).stages) stageSeconds[s.stage] = Math.max(0, secs(s.end) - secs(s.start))
-  } catch (e) { for (const k of Object.keys(stageSeconds)) delete stageSeconds[k] }
+    const m = {}
+    for (const s of timeline(q.marks).stages) m[s.stage] = Math.max(0, secs(s.end) - secs(s.start))
+    stageSeconds = m
+  } catch (e) { /* malformed marks: no stage times */ }
   const outcome = LOG_OUTCOMES.includes(q.outcome) ? q.outcome : 'error'
   let stop = q.stopReason === null || q.stopReason === undefined ? null : logCode(q.stopReason)
   if (outcome === 'error') stop = logCode(`error-${/^[a-z][a-z-]{0,30}$/.test(String(q.stage)) ? q.stage : 'start'}`)

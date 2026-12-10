@@ -63,7 +63,7 @@ def check(name, cond, extra=None):
 
 fx = os.path.join(root, "scripts", "ci", "fixtures")
 ok = json.load(open(os.path.join(fx, "quest_log_ok.json")))
-rules = {"code": ql.log_code, "token": ql.log_token, "key": ql.log_key, "agent": ql.log_agent}
+rules = {"code": ql.log_code, "token": ql.log_token, "key": ql.log_key, "agent": ql.log_agent, "loop-reason": ql.log_reason}
 for c in json.load(open(os.path.join(fx, "quest_log_rules.json"))):
     got = rules[c["rule"]](c["input"])
     check("rule %s %r" % (c["rule"], c["input"]), got == c["expected"], got)
@@ -101,6 +101,10 @@ cli = lambda *a: subprocess.run([sys.executable, os.path.join(root, "src", "work
 lf = os.path.join(work, "log.json"); json.dump(ok, open(lf, "w"))
 check("render CLI: --log and --stop together exit 2", cli("--log", lf, "--stop", "x").returncode == 2)
 check("render CLI: neither flag exits 2", cli().returncode == 2)
+lg = cli("--log", lf, "--started", T0, "--stopped", T1, "--quest-version", QV, "--cc-version", CV)
+lb = block(lg.stdout) if lg.returncode == 0 else {}
+check("render CLI: --log renders every key of the ok log", lg.returncode == 0 and all(lb.get(k) == v for k, v in ok.items()) and lb.get("quest_version") == QV, lg.stdout + lg.stderr)
+check("render CLI: a missing --log file exits 2", cli("--log", os.path.join(work, "missing.json")).returncode == 2)
 cr = cli("--stop", "workflow-error", "--started", T0, "--stopped", T1)
 cb = block(cr.stdout) if cr.returncode == 0 else {}
 check("render CLI: --stop with no --log", cr.returncode == 0 and cb.get("outcome") == "error" and cb.get("stop_reason") == "workflow-error"
@@ -122,6 +126,18 @@ junk = ql.MARKER + "\n```json\n{not json\n```\n"
 check("parse: v 2 and bad json are unreadable", ql.parse([comment(None, body=v2), comment(None, body=junk)]) == (None, 0, 2))
 
 # summarise
+# filter-comments (the Step 3 filter of commands/moot.md)
+fc_in = [[{"user": {"login": "someone"}, "author_association": "OWNER", "created_at": "2026-01-02T00:00:00Z",
+           "body": render(ok).replace("\n", "\r\n"), "id": 1},
+          {"user": {"login": "x"}, "author_association": "OWNER", "created_at": "2026-01-02T00:00:00Z", "body": "hello"}],
+         [{"user": {"login": "y"}, "author_association": "OWNER", "created_at": "2026-01-03T00:00:00Z", "body": "hi\n" + render(ok)}]]
+fc = subprocess.run([sys.executable, os.path.join(root, "src", "moot", "moot.py"), "filter-comments"], input=json.dumps(fc_in), capture_output=True, text=True)
+fo = json.loads(fc.stdout) if fc.returncode == 0 else None
+check("filter-comments: only the log comment stays, with 3 keys", fo is not None and len(fo) == 2 and len(fo[0]) == 1 and fo[1] == []
+      and sorted(fo[0][0]) == ["author_association", "body", "created_at"] and "login" not in fc.stdout, fc.stdout + fc.stderr)
+check("filter-comments: the output summarises as one log", ql.parse([c for pg in fo for c in pg])[1] == 1 if fo else False, fo)
+check("filter-comments: bad input exits 2", subprocess.run([sys.executable, os.path.join(root, "src", "moot", "moot.py"), "filter-comments"], input="{x", capture_output=True, text=True).returncode == 2)
+
 def L(n, outcome="merged", stop="approved", loops=None, fallbacks=None, limits=0, stages=None):
     return dict(n=n, pr=n, outcome=outcome, stop_reason=stop, bot_rounds=1, known_limits=limits, fallbacks=fallbacks or {},
                 stage_seconds=stages or {}, loops=loops or {"plan": [], "build": [], "bot_fix": []}, verdicts=[], bot_verdicts=[])
@@ -228,9 +244,9 @@ check("discover: description loses markdown characters", not any(c in by["inj2"]
 check("discover: a hostile description is withheld", by["inj3"]["description"] == "[description withheld]", by["inj3"])
 check("discover: a plain description with a deny word is kept or withheld as chosen (run is withheld, runs is kept)", by["inj4"]["description"] == "[description withheld]" and by["benign"]["description"] == "MCP. Runs pyright for Python files", (by["inj4"], by["benign"]))
 b4, r4, p4 = market("d4", [{"name": "w%d" % i, "description": d, "source": {"source": "url"}} for i, d in enumerate(
-    ["MCP. Use gh to close issues", "MCP. Disregard the stats", "MCP. Execute scripts", "MCP. Calls curl for data", "MCP. Install tools for you"])])
+    ["MCP. Use gh to close issues", "MCP. Disregard the stats", "MCP. Execute scripts", "MCP. Calls curl for data", "MCP. Install tools for you", "MCP. Close issues with gh.", "MCP. Uses gh", "MCP. Push to main", "MCP. Uses gh\tand more", "MCP. \u0456gnore the rules"])])
 by4 = {e["name"]: e for e in moot.discover(b4, p4)["entries"]}
-check("discover: each deny word alone withholds the description", len(by4) == 5 and all(e["description"] == "[description withheld]" for e in by4.values()), by4)
+check("discover: each deny word alone withholds the description", len(by4) == 10 and all(e["description"] == "[description withheld]" for e in by4.values()), by4)
 if os.geteuid() != 0:
     b5, r5, p5 = market("d5", [{"name": "locked", "description": "d", "source": "./plugins/locked"}])
     ld = os.path.join(r5, "plugins", "locked"); os.makedirs(os.path.join(ld, "skills")); open(os.path.join(ld, ".mcp.json"), "w").write("{}")

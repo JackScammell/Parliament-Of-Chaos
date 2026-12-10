@@ -128,5 +128,25 @@
   "rule": "agent",
   "input": "evil-agent",
   "expected": null
+ },
+ {
+  "rule": "loop-reason",
+  "input": "build-not-converged",
+  "expected": "not-converged"
+ },
+ {
+  "rule": "loop-reason",
+  "input": "plan-not-converged: 3 open",
+  "expected": "not-converged"
+ },
+ {
+  "rule": "loop-reason",
+  "input": "budget",
+  "expected": "budget"
+ },
+ {
+  "rule": "loop-reason",
+  "input": null,
+  "expected": null
  }
 ]

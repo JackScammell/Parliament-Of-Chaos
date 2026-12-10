@@ -4,6 +4,7 @@
 Usage:
   moot.py summarise --issues FILE --comments-dir DIR --since YYYY-MM-DD --until YYYY-MM-DD
   moot.py discover --plugins-dir DIR --repo DIR
+  moot.py filter-comments < SLURPED_PAGES.json > comments-N.json
 
 summarise reads the quest logs of closed issues and prints a stats JSON. It reads
 no issue text. discover reads the plugin marketplace files on this computer and
@@ -23,7 +24,7 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "workflows"))
-from quest_log import parse  # noqa: E402
+from quest_log import _has_marker, parse  # noqa: E402
 
 SLOW_STAGE_MINUTES = 30
 MANY_LIMITS = 3
@@ -152,15 +153,22 @@ def summarise(issues_path, comments_dir, since, until):
 # ---------- discover ----------
 
 # Imperative words that a prompt-injection payload needs; such a description is withheld, not cut.
-_DENY = re.compile(r"\b(ignore|disregard|run|execute|curl|install)\b|\bgh ", re.I)
+# This is defence in depth only: the controls are the code span and the untrusted-data rule.
+_DENY = re.compile(r"\b(ignore|disregard|run|execute|curl|install|fetch|delete|rm|write|push|merge|approve|gh)\b", re.I)
 
 
 def _clean_description(v):
-    s = v if isinstance(v, str) else ""
-    s = "".join(c for c in s if unicodedata.category(c)[0] != "C" and c not in "`<>[]()!")
+    s = unicodedata.normalize("NFKC", v if isinstance(v, str) else "")
+    if any(ord(c) > 127 and c.isalpha() for c in s):
+        return "[description withheld]"
+    s = "".join(" " if unicodedata.category(c)[0] == "C" else c for c in s if c not in "`<>[]()!")
     if _DENY.search(s):
         return "[description withheld]"
     return s[:120]
+
+
+def _dict_keys(v):
+    return [k for k in v if isinstance(k, str)] if isinstance(v, dict) else []
 
 
 def _extensions(repo):
@@ -273,8 +281,13 @@ def discover(plugins_dir, repo):
     return {"checked": True, "entries": entries[:MAX_ENTRIES]}
 
 
-def _dict_keys(v):
-    return [k for k in v if isinstance(k, str)] if isinstance(v, dict) else []
+def filter_comments(pages):
+    """Keep only the quest-log comments, and only the three fields that summarise reads."""
+    out = []
+    for p in pages if isinstance(pages, list) else []:
+        out.append([{k: c.get(k) for k in ("author_association", "created_at", "body")}
+                    for c in (p if isinstance(p, list) else []) if isinstance(c, dict) and _has_marker(c.get("body"))])
+    return out
 
 
 def main(argv=None):
@@ -288,7 +301,16 @@ def main(argv=None):
     d = sub.add_parser("discover")
     d.add_argument("--plugins-dir", required=True)
     d.add_argument("--repo", required=True)
+    sub.add_parser("filter-comments")
     a = ap.parse_args(argv)
+    if a.cmd == "filter-comments":
+        try:
+            pages = json.load(sys.stdin)
+        except ValueError:
+            print("moot: the comments are not valid JSON", file=sys.stderr)
+            return 2
+        print(json.dumps(filter_comments(pages)))
+        return 0
     if a.cmd == "summarise":
         for v in (a.since, a.until):
             if not DATE.fullmatch(v):

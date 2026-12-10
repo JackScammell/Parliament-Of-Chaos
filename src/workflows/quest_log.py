@@ -4,14 +4,14 @@
 Usage:
   quest_log.py render (--log FILE | --stop CODE) --started T --stopped T
                       --quest-version V --cc-version V
-  quest_log.py parse --comments FILE
 
 render prints the comment that quest posts on an issue when a run stops: the
-marker line, a short table and one fenced json block. parse reads a flat JSON
-list of issue comments and returns the newest valid log.
+marker line, a short table and one fenced json block. The parse() function reads
+a flat JSON list of issue comments and returns the newest valid log; moot.py
+imports it.
 
 The log holds numbers, ISO times, version strings and fixed codes only. Every
-value is checked again here with the four rules (log_code, log_token, log_key,
+value is checked again here with the rules (log_code, log_token, log_key,
 log_agent) that quest.js also applies, so free text cannot reach the comment.
 scripts/ci/fixtures/quest_log_rules.json tests both copies. Every rule matches
 the whole value with re.fullmatch and writes [0-9], never \\d.
@@ -43,6 +43,12 @@ def log_code(text):
         return None
     head = str(text).split(":")[0]
     return head if CODE.fullmatch(head) else "other"
+
+
+def log_reason(text):
+    """A loop reason: a code, and any "<stage>-not-converged" becomes "not-converged"."""
+    c = _stop(text)
+    return "not-converged" if c is not None and c.endswith("-not-converged") else c
 
 
 def log_token(text):
@@ -87,7 +93,7 @@ def clean_log(raw):
     for stage in ("plan", "build", "bot_fix"):
         loops[stage] = [
             {"bot_round": _int(e.get("bot_round")) or 0, "rounds": _int(e.get("rounds")) or 0,
-             "reason": _stop(e.get("reason"))}
+             "reason": log_reason(e.get("reason"))}
             for e in _list(_dict(raw.get("loops")).get(stage)) if isinstance(e, dict)
         ]
     verdicts = []
@@ -235,8 +241,6 @@ def main(argv=None):
     r.add_argument("--stop")
     for f in ("started", "stopped", "quest-version", "cc-version"):
         r.add_argument("--" + f, default=None)
-    p = sub.add_parser("parse")
-    p.add_argument("--comments", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "render":
         if (a.log is None) == (a.stop is None):
@@ -253,14 +257,6 @@ def main(argv=None):
             raw = {"outcome": "error", "stop_reason": a.stop}
         sys.stdout.write(render(raw, a.started, a.stopped, a.quest_version, a.cc_version))
         return 0
-    try:
-        with open(a.comments, encoding="utf-8") as fh:
-            comments = json.load(fh)
-    except (OSError, ValueError) as e:
-        print("parse cannot read --comments: {}".format(type(e).__name__), file=sys.stderr)
-        return 2
-    log, valid, bad = parse(comments)
-    print(json.dumps({"log": log, "valid": valid, "unreadable": bad}))
     return 0
 
 

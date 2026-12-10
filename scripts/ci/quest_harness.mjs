@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, limitKey, logCode, logToken, logKey, logAgent, questStats }`)()
+const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, limitKey, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -106,7 +106,7 @@ check('loopDecision: no results does not pass', !LD([]).pass)
 
 // ---------- quest log (#131): the four rules and questStats ----------
 const FX = n => JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/${n}`, import.meta.url)), 'utf8'))
-const LOGRULE = { code: P.logCode, token: P.logToken, key: P.logKey, agent: P.logAgent }
+const LOGRULE = { code: P.logCode, token: P.logToken, key: P.logKey, agent: P.logAgent, 'loop-reason': P.logReason }
 for (const c of FX('quest_log_rules.json')) check(`log rule ${c.rule} ${JSON.stringify(c.input)}`, LOGRULE[c.rule](c.input) === c.expected, LOGRULE[c.rule](c.input))
 const MK = (s, e) => ({ stage: 'x', start: `2026-01-01T${s}Z`, end: `2026-01-01T${e}Z` })
 const fakeQ = () => ({
@@ -442,6 +442,7 @@ const cases_ = [
     const r = await run(ONE, {}, [], { main: mainLow(41) })
     const bl = r.q(1).log.loops.build
     check('budget Stop: the build loop is logged with reason budget and rounds 1', r.q(1).result === 'budget' && bl.length === 1 && bl[0].reason === 'budget' && bl[0].rounds === 1, r.q(1).log.loops)
+    check('log (budget): outcome stopped, stop reason budget', r.q(1).log.outcome === 'stopped' && r.q(1).log.stop_reason === 'budget', r.q(1).log)
   }],
   ['bot notes recorded as limits -> reply + rerun, round 2 known-limits; merge rules', async () => {
     const rules = [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]]
@@ -1096,7 +1097,7 @@ const cases_ = [
   }],
   ['log: an agent error gives outcome error and error-<stage>, with no message', async () => {
     const r = await run(ONE, {}, [[/plan: planner$/, () => { throw new Error('boom in /Users/x/wt') }]])
-    check('log (error): outcome, code and no path', r.q(1).log.outcome === 'error' && /^error-[a-z]+$/.test(r.q(1).log.stop_reason) && !JSON.stringify(r.q(1).log).includes('/Users/'), r.q(1).log)
+    check('log (error): outcome, code and no path', r.q(1).log.outcome === 'error' && r.q(1).log.stop_reason === 'error-plan' && !JSON.stringify(r.q(1).log).includes('/Users/'), r.q(1).log)
   }],
   ['result: builder for each quest, with the calls', async () => {
     const r = await run(ONE, {}, ALL_FIX)
