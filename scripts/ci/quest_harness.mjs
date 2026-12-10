@@ -1,0 +1,311 @@
+#!/usr/bin/env node
+// Parliament of Chaos — test harness for src/workflows/quest.js (/chaos:quest).
+//
+// Runs the workflow script with fake agent(), parallel(), pipeline(), log() and phase(),
+// and calls its pure helpers (resolveCharter, loopDecision, matchesLimit) directly.
+// The fake agent answers by label; each case overrides some labels and checks the calls.
+// Date.now(), Math.random() and argless new Date() throw while the script runs.
+//
+// Usage: node scripts/ci/quest_harness.mjs [--template <charter-template.json>]
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+const SCRIPT = fileURLToPath(new URL('../../src/workflows/quest.js', import.meta.url))
+const MARKER = '// ---- quest main ----'
+const text = readFileSync(SCRIPT, 'utf8')
+let failures = 0
+let cases = 0
+function check(name, cond, extra) {
+  cases++
+  if (cond) return
+  failures++
+  console.log(`FAIL ${name}${extra === undefined ? '' : `: ${JSON.stringify(extra).slice(0, 400)}`}`)
+}
+
+// ---------- meta is a pure literal ----------
+const metaMatch = text.match(/^export const meta = (\{[\s\S]*?\n\})\n/)
+check('meta: found at the top of the file', !!metaMatch)
+if (metaMatch) {
+  const lit = metaMatch[1]
+  const stripped = lit.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '""')
+  const rest = stripped.replace(/[A-Za-z_$][\w$]*\s*:/g, '').replace(/\b(true|false|null)\b/g, '').replace(/-?\d+(\.\d+)?/g, '')
+  check('meta: pure literal (no identifiers, calls, spreads or template strings)', !/[`(]|\.\.\.|[A-Za-z_$]/.test(rest), rest.trim().slice(0, 80))
+}
+check('script: has the quest main marker', text.includes(MARKER))
+
+// ---------- pure helpers ----------
+const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
+const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit }`)()
+
+const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
+const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
+check('matchesLimit: lines 5 apart match', P.matchesLimit(F('Null check missing', 'a.js', 15), E('KL-1', 'Null check missing', 'a.js', 10)))
+check('matchesLimit: lines 6 apart do not match', !P.matchesLimit(F('Null check missing', 'a.js', 16), E('KL-1', 'Null check missing', 'a.js', 10)))
+check('matchesLimit: higher severity does not match', !P.matchesLimit(F('Null check missing', 'a.js', 10, 'high'), E('KL-1', 'Null check missing', 'a.js', 10, 'medium')))
+check('matchesLimit: other file does not match', !P.matchesLimit(F('Null check missing', 'b.js', 10), E('KL-1', 'Null check missing', 'a.js', 10)))
+check('matchesLimit: plan findings use the section', P.matchesLimit({ what: 'Vague', severity: 'low', where: { section: 'Estimate' } }, { what: 'Vague', severity: 'low', section: 'Estimate' }))
+
+const R = (angle, verdict, findings = [], floor = false) => ({ angle, floor, result: verdict === null ? null : { verdict, findings } })
+const LD = (results, limits = [], round = 2, cap = 6) => P.loopDecision({ round, cap, results, limits })
+const kl1 = E('KL-1', 'Null check missing', 'a.js', 10)
+const repeat = F('Null check missing', 'a.js', 11)
+check('loopDecision: all approve passes', LD([R('a', 'APPROVE'), R('b', 'NO-FINDINGS')]).reason === 'all-approve')
+check('loopDecision: a note with no known limit runs another round', !LD([R('a', 'APPROVE-WITH-NOTES', [repeat])]).pass)
+check('loopDecision: an entry from this round does not count', !LD([R('a', 'APPROVE-WITH-NOTES', [repeat])], [E('KL-1', 'Null check missing', 'a.js', 10, 'low', 2)]).pass)
+check('loopDecision: REJECT with only earlier known limits passes', LD([R('a', 'REJECT', [repeat]), R('b', 'APPROVE')], [kl1]).reason === 'known-limits-only')
+check('loopDecision: a repeat plus a new finding does not pass', !LD([R('a', 'REJECT', [repeat, F('Other thing', 'a.js', 40)])], [kl1]).pass)
+check('loopDecision: a repeat at a higher severity does not pass', !LD([R('a', 'REJECT', [F('Null check missing', 'a.js', 10, 'high')])], [kl1]).pass)
+check('loopDecision: repeat_of with an unknown id is ignored', !LD([R('a', 'REJECT', [F('New words', 'a.js', 90, 'low', { repeat_of: 'KL-9' })])], [kl1]).pass)
+check('loopDecision: repeat_of with another file is ignored', !LD([R('a', 'REJECT', [F('New words', 'b.js', 10, 'low', { repeat_of: 'KL-1' })])], [kl1]).pass)
+check('loopDecision: a valid repeat_of is accepted', LD([R('a', 'REJECT', [F('New words', 'a.js', 90, 'low', { repeat_of: 'KL-1' })])], [kl1]).pass)
+check('loopDecision: REJECT with no findings does not pass', !LD([R('a', 'REJECT', [])]).pass)
+check('loopDecision: a null result does not pass', !LD([R('a', null), R('b', 'APPROVE')]).pass)
+check('loopDecision: null plus known-limit repeats does not pass', !LD([R('a', null), R('b', 'REJECT', [repeat])], [kl1]).pass)
+const rr = LD([R('a', 'APPROVE'), R('b', 'REJECT', [repeat]), R('fl', 'APPROVE', [], true)])
+check('loopDecision: rerun = not done + floor', rr.rerun_angles.join() === 'b,fl', rr.rerun_angles)
+check('loopDecision: stop at the cap', LD([R('a', 'REJECT', [repeat])], [], 6, 6).stop)
+
+// ---------- charter ----------
+const RC = raw => P.resolveCharter(raw)
+const empty = RC({})
+check('charter: {} gives every default', JSON.stringify(empty.charter) === JSON.stringify(P.DEFAULTS) && !empty.warnings.length)
+check('charter: {} keeps merge.allowed false', empty.charter.merge.allowed === false)
+check('charter: "true" is not true', RC({ merge: { allowed: 'true' } }).charter.merge.allowed === false)
+check('charter: max_mutations 40 -> 15', RC({ review: { max_mutations: 40 } }).charter.review.max_mutations === 15)
+const foo = RC({ foo: 1 })
+check('charter: unknown key gives one warning', foo.warnings.length === 1, foo.warnings)
+check('charter: reserved key gives no warning', RC({ trial: { scroll: 'x' }, lexicon: {}, dungeon_master: {} }).warnings.length === 0)
+check('charter: review.pass gives one warning', RC({ review: { pass: 'plain' } }).warnings.length === 1)
+check('charter: stop.on_repeat gives one warning', RC({ stop: { on_repeat: true } }).warnings.length === 1)
+const when = RC({ merge: { when: ['notes_only', 'known_limits'] } })
+check('charter: bad merge.when value dropped with a warning', when.charter.merge.when.join() === 'known_limits' && when.warnings.length === 1)
+const zero = RC({ loops: { max_rounds: 0 } })
+check('charter: max_rounds 0 -> 6 with a warning', zero.charter.loops.max_rounds === 6 && zero.warnings.length === 1)
+const ti = process.argv.indexOf('--template')
+if (ti > 0) {
+  const tpl = RC(JSON.parse(readFileSync(process.argv[ti + 1], 'utf8')))
+  check('setup-charter template: no warnings', tpl.warnings.length === 0, tpl.warnings)
+  check('setup-charter template: merge.allowed false', tpl.charter.merge.allowed === false)
+} else console.log('NOTE setup-charter template case skipped (no --template file given)')
+
+// ---------- the workflow, with fake agents ----------
+const body = text.replace('export const meta', 'const meta')
+const AsyncFunction = (async () => {}).constructor
+const main = new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'log', 'phase', 'budget', 'workflow', body)
+
+const ok = { ok: true }
+const DEFAULT = [
+  [/plan: planner$/, { files: ['src/a.js'], open_questions: 0 }],
+  [/capture$/, { files: ['src/a.js'], parts_found: 1, parts_expected: 1, open_questions_unanswered: 0, limits: [] }],
+  [/plan: post$/, { urls: ['https://example.invalid/c/1'], rev: 1 }],
+  [/: panel$/, { agents: [], personal_data: false }],
+  [/ r\d+: diff$/, { files: ['src/a.js'] }],
+  [/ fix r\d+$/, { head: 'h2', outcomes: [], files_touched: [] }],
+  [/worktree$/, { path: '/tmp/wt', head: 'h1', ahead: 0, behind: 0, diverged: false }],
+  [/build: implement$/, { ok: true, head_sha: 'h1' }],
+  [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: 'h1' }],
+  [/rebuild$/, { limits: [], dropped: [], max_id: 0 }],
+  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'h1' })],
+  [/triage$/, { items: [] }],
+  [/: push/, { head: 'h3', pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
+  [/(: reply|hand over)$/, ok],
+  [/after: merge$/, { merged: true }],
+  [/ r\d+: /, { verdict: 'APPROVE', findings: [] }],
+]
+
+async function run(issues, charter = {}, rules = [], extra = {}) {
+  const calls = []
+  const counts = new Map()
+  const respond = (label, prompt) => {
+    for (const [re, v] of rules.concat(DEFAULT)) {
+      const m = label.match(re)
+      if (!m) continue
+      const k = (counts.get(re) || 0) + 1
+      counts.set(re, k)
+      return typeof v === 'function' ? v(prompt, k, m) : JSON.parse(JSON.stringify(v))
+    }
+    throw new Error(`no fake answer for label ${label}`)
+  }
+  const agent = async (prompt, opts) => { calls.push({ label: opts.label, prompt, opts }); return respond(opts.label, prompt) }
+  const parallel = thunks => Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null)))
+  const pipeline = (items, ...stages) => Promise.all(items.map(async (it, i) => { let r = it; for (const s of stages) r = await s(r, it, i); return r }))
+  const args = Object.assign({
+    version: 1, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
+    plugin_root: '/tmp/plugin', charter_raw: charter, sequential: false,
+    issues: issues.map(i => Object.assign({ title: `Issue ${i.n}`, url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, i)),
+  }, extra)
+  const RealDate = Date
+  const realRandom = Math.random
+  globalThis.Date = class extends RealDate {
+    constructor(...a) { if (!a.length) throw new Error('argless new Date() in the script'); super(...a) }
+    static now() { throw new Error('Date.now() in the script') }
+  }
+  Math.random = () => { throw new Error('Math.random() in the script') }
+  try {
+    const res = await main(args, agent, parallel, pipeline, () => {}, () => {}, { total: null }, null)
+    return { res, calls, q: n => res.quests.find(x => x.n === n), has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
+  } finally { globalThis.Date = RealDate; Math.random = realRandom }
+}
+
+const ONE = [{ n: 1 }]
+const MERGE = { merge: { allowed: true } }
+const MERGE_KL = { merge: { allowed: true, when: ['plain_approve', 'known_limits'] } }
+const fixAll = action => (p, k) => ({ head: 'h2', files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'not-a-problem', reason: 'r' })) })
+const triageAll = action => p => ({ items: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'known-limit', reason: 'r' })) })
+const bot = (verdict, findings, round) => (p, k) => ({ found: true, round: round || k, verdict: typeof verdict === 'function' ? verdict(k) : verdict, findings: typeof findings === 'function' ? findings(k) : findings, files: ['src/a.js'], head: 'h1' })
+const BF = (what = 'Name is unclear', sev = 'low') => ({ severity: sev, what, where: { file: 'src/a.js', line: 12 }, comment_id: 'c1' })
+
+const cases_ = [
+  ['happy path, merge not allowed: no merge call, one hand-over, no triage', async () => {
+    const r = await run(ONE)
+    check('happy: handed over', r.q(1).result === 'handed-over', r.q(1))
+    check('happy: no merge call', !r.has(/after: merge/))
+    check('happy: one hand-over call', r.count(/hand over/) === 1)
+    check('bot APPROVE: no triage call', !r.has(/triage/))
+  }],
+  ['happy path, merge allowed: one merge call', async () => {
+    const r = await run(ONE, MERGE)
+    check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge/) === 1, r.q(1))
+    check('happy merge: result line', r.q(1).line === '#1 → PR #100 merged after 1 bot rounds', r.q(1).line)
+  }],
+  ['plan: fixable note -> fixer, round 2 approves', async () => {
+    const r = await run(ONE, {}, [[/plan r1: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }]])
+    check('note: one plan fixer call', r.count(/plan fix r1$/) === 1)
+    check('note: round 2 runs, no round 3', r.has(/plan r2: correctness$/) && !r.has(/plan r3: /))
+  }],
+  ['plan: note recorded as a known limit -> round 2 repeat passes known-limits-only', async () => {
+    const note = { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Estimate is vague', where: { section: 'Estimate' } }] }
+    const r = await run(ONE, {}, [[/plan r[12]: correctness$/, note], [/plan fix r1$/, fixAll('limit')]])
+    check('kl-only: round 2 ran', r.has(/plan r2: correctness$/))
+    check('kl-only: no round 3 and no round-2 fixer', !r.has(/plan r3: /) && !r.has(/plan fix r2/))
+    check('kl-only: post header names the known limits', /reviewers approve; 1 known limits/.test(r.find(/plan: post/).prompt))
+  }],
+  ['build: critical finding returned as limit -> critical-unfixed, no push', async () => {
+    const r = await run(ONE, {}, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'critical', what: 'SQL injection', where: { file: 'src/a.js', line: 3 } }] }], [/build fix r1$/, fixAll('limit')]])
+    check('critical: stopped', r.q(1).result === 'critical-unfixed', r.q(1))
+    check('critical: no ship or push call', !r.has(/ ship$/) && !r.has(/push/))
+  }],
+  ['null reviewer: one re-dispatch, then counts as changes', async () => {
+    const r = await run(ONE, {}, [[/plan r1: risk/, null]])
+    check('null: re-dispatched once', r.count(/plan r1: risk/) === 2 && r.has(/plan r1: risk \(retry\)$/))
+    check('null: another round runs', r.has(/plan r2: risk$/))
+  }],
+  ['round 3 dispatches only angles not done, plus the floor', async () => {
+    const rej = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Problem ${'abcdef'[k]}`, where: { file: 'x.js', line: 1 } }] })
+    const r = await run(ONE, {}, [[/plan: panel$/, { agents: ['grumpy-testing-tyrant', 'grumpy-budget-hawk'] }],
+      [/plan r[12]: correctness$/, rej], [/plan r[12]: grumpy-testing-tyrant$/, rej]])
+    check('round 3 council: only correctness', r.has(/plan r3: correctness$/) && !r.has(/plan r3: risk$/) && !r.has(/plan r3: scope$/))
+    check('round 3 parliament: tyrant + floor, not budget-hawk', r.has(/plan r3: grumpy-testing-tyrant$/) && r.has(/plan r3: grumpy-security-nag$/) && r.has(/plan r3: grumpy-code-reviewer$/) && !r.has(/plan r3: grumpy-budget-hawk$/))
+  }],
+  ['plan never approves -> plan-not-converged, no post or build', async () => {
+    const r = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]])
+    check('not converged: result', r.q(1).result === 'plan-not-converged', r.q(1))
+    check('not converged: 6 rounds', r.has(/plan r6: correctness$/) && !r.has(/plan r7/))
+    check('not converged: no post, worktree or implement', !r.has(/plan: post/) && !r.has(/worktree/) && !r.has(/implement/))
+  }],
+  ['bot notes recorded as limits -> reply + rerun, round 2 known-limits; merge rules', async () => {
+    const rules = [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]]
+    const r = await run(ONE, MERGE_KL, rules)
+    check('bot kl: no fix call', !r.has(/bot fix/))
+    check('bot kl: round 1 push call posts the rerun comment', /exactly "\/council"/.test(r.find(/bot r1: push/).prompt))
+    check('bot kl: round 2 replies, merges', r.has(/bot r2: reply$/) && r.q(1).result === 'merged', r.q(1))
+    const r2 = await run(ONE, MERGE, rules)
+    check('bot kl: no merge without known_limits in merge.when', !r2.has(/after: merge/) && r2.q(1).stop_reason === 'known-limits')
+    const r3 = await run(ONE, { merge: { allowed: true, when: ['known_limits'], max_bot_rounds: 1 } }, rules)
+    check('bot kl: no merge above max_bot_rounds', !r3.has(/after: merge/))
+    const r4 = await run(ONE, {}, [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', k => (k === 2 ? [BF(), BF('Fresh problem here')] : [BF()]))], [/triage$/, triageAll('limit')]])
+    check('bot kl: a repeat plus a new finding is triaged, not a stop', r4.has(/bot r2: triage$/) && r4.has(/bot r3: reply$/), r4.calls.map(c => c.label))
+  }],
+  ['bot REJECT with known limits only -> no merge, one hand-over', async () => {
+    const r = await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('REJECT', [BF()])], [/triage$/, triageAll('limit')]])
+    check('reject kl: stop reason known-limits', r.q(1).stop_reason === 'known-limits', r.q(1))
+    check('reject kl: no merge, one hand-over', !r.has(/after: merge/) && r.count(/hand over/) === 1)
+    check('reject kl: line says bot REJECT', /bot REJECT: needs a person/.test(r.q(1).line), r.q(1).line)
+  }],
+  ['a fixed finding that returns twice -> one more fix, then fix-not-working', async () => {
+    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF('Off by one in loop', 'medium')])]])
+    check('fix-not-working: two fix calls', r.count(/bot fix r\d+$/) === 2, r.calls.map(c => c.label))
+    check('fix-not-working: result', r.q(1).result === 'fix-not-working', r.q(1))
+  }],
+  ['merge.max_bot_rounds 2, APPROVE in round 3 -> hand-over requests review', async () => {
+    const r = await run(ONE, { merge: { allowed: true, max_bot_rounds: 2 }, after: { request_review: ['example-reviewer'] } }, [[/bot wait \d+$/, bot('APPROVE', [], 3)]])
+    check('max_bot_rounds: no merge', !r.has(/after: merge/))
+    check('max_bot_rounds: hand-over requests the reviewer', /--add-reviewer example-reviewer/.test(r.find(/hand over/).prompt))
+  }],
+  ['build High recorded as not-a-problem -> no merge, names KL-1', async () => {
+    const r = await run(ONE, MERGE, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'high', what: 'Race on save', where: { file: 'src/a.js', line: 9 } }] }], [/build fix r1$/, fixAll('limit')]])
+    const ship = r.find(/ ship$/).prompt
+    check('high: ship prompt holds the block with KL-1 in full', /chaos:quest known-limits/.test(ship) && /- KL-1 \(build round 1, high\)/.test(ship) && !/<details>/.test(ship))
+    check('high: no merge, hand-over names KL-1', !r.has(/after: merge/) && /high known limit KL-1: needs a person/.test(r.q(1).line), r.q(1).line)
+  }],
+  ['protected files -> no merge', async () => {
+    for (const f of ['.github/charter.yml', '.github/CODEOWNERS']) {
+      const r = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: 1, verdict: 'APPROVE', findings: [], files: [f], head: 'h1' })]])
+      check(`protected ${f}: no merge`, !r.has(/after: merge/) && /touches protected files/.test(r.q(1).line))
+    }
+  }],
+  ['bot wait found false -> bot-timeout', async () => {
+    const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: false }]])
+    check('timeout: result', r.q(1).result === 'bot-timeout', r.q(1))
+    check('timeout: no triage, fix or merge', !r.has(/triage|bot fix|after: merge/))
+  }],
+  ['first wait already at round 4 -> bot-cap without a fix', async () => {
+    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF()], 4)]])
+    check('bot-cap: stop reason', r.q(1).stop_reason === 'bot-cap', r.q(1))
+    check('bot-cap: no triage or fix', !r.has(/triage|bot fix/))
+    check('bot-cap: line lists the open finding', /bot round limit \(4\) reached with 1 open finding \(src\/a\.js:12\)/.test(r.q(1).line), r.q(1).line)
+  }],
+  ['resumed quest with a PR: rebuild first, feeds triage; dropped entry', async () => {
+    const r = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [
+      [/bot: rebuild$/, { limits: [{ id: 'KL-3', severity: 'low', what: 'Old thing', file: 'src/z.js', line: 5 }], dropped: ['KL-2'], max_id: 3 }],
+      [/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), [BF('New thing')])], [/triage$/, triageAll('limit')]])
+    check('resume: first call is the rebuild', r.calls[0].label === '#1 bot: rebuild', r.calls[0].label)
+    check('resume: triage prompt holds KL-3', /KL-3/.test(r.find(/triage/).prompt))
+    check('resume: new id after the highest seen, KL-2 dropped', r.q(1).known_limits.join() === 'KL-3,KL-4' && r.q(1).dropped_limits.join() === 'KL-2', r.q(1))
+    check('resume: no planner or implementer', !r.has(/planner|implement/))
+  }],
+  ['start stages: branch without PR, merged PR', async () => {
+    const r = await run([{ n: 1, branch: 'issue-1-x' }, { n: 2, pr: 9, pr_state: 'MERGED' }])
+    check('branch only: no implementer, review runs', !r.has(/#1 build: implement/) && r.has(/#1 build r1: correctness/))
+    check('merged: no agent call', !r.calls.some(c => c.label.startsWith('#2 ')) && r.q(2).line === '#2 → already merged: PR #9')
+  }],
+  ['open questions -> needs-answers, no build', async () => {
+    const r = await run(ONE, {}, [[/planner$/, { files: ['a'], open_questions: 2 }]])
+    check('needs-answers (plan): result', r.q(1).result === 'needs-answers' && r.has(/plan: post/) && !r.has(/worktree|implement/), r.q(1))
+    check('needs-answers (plan): line', /needs answers: plan posted with 2 open questions/.test(r.q(1).line), r.q(1).line)
+    const c = await run([{ n: 1, plan_comment_ids: [5] }], {}, [[/capture$/, { files: ['a'], parts_found: 1, parts_expected: 1, open_questions_unanswered: 1 }]])
+    check('needs-answers (capture): no build', c.q(1).result === 'needs-answers' && c.has(/capture$/) && !c.has(/planner|implement/))
+  }],
+  ['no trusted plan comment -> the plan stage runs', async () => {
+    const r = await run(ONE)
+    check('untrusted marker: planner runs, no capture', r.has(/#1 plan: planner/) && !r.has(/capture/))
+  }],
+  ['batch: one implementer fails, the others finish; ship null -> ship-failed', async () => {
+    const files = { 1: ['a.js'], 2: ['b.js'], 3: ['c.js'] }
+    const r = await run([{ n: 1 }, { n: 2 }, { n: 3 }], {}, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: files[m[1]], open_questions: 0 })], [/#2 build: implement$/, { ok: false }]])
+    check('batch: #2 build-failed, #1 and #3 finish', r.q(2).result === 'build-failed' && r.q(1).result === 'handed-over' && r.q(3).result === 'handed-over', r.res.quests.map(q => q.result))
+    const s = await run(ONE, {}, [[/ ship/, null]])
+    check('ship null: ship-failed after one re-dispatch', s.q(1).result === 'ship-failed' && s.count(/ ship/) === 2, s.q(1))
+  }],
+  ['shared planned file -> in order; separate files -> in parallel', async () => {
+    const shared = await run([{ n: 1 }, { n: 2 }])
+    check('shared: #2 builds after #1 ends', shared.idx(/#2 worktree/) > shared.idx(/#1 after: hand over/))
+    check('shared: #2 line says overlaps #1', /overlaps #1: rebase after #1 merges/.test(shared.q(2).line), shared.q(2).line)
+    let release
+    let secondStarted = false
+    const gate = new Promise(res => { release = res })
+    const t = setTimeout(() => release(), 2000)
+    const sep = await run([{ n: 1 }, { n: 2 }], {}, [
+      [/#(\d) plan: planner$/, (p, k, m) => ({ files: [`f${m[1]}.js`], open_questions: 0 })],
+      [/#1 build: implement$/, async () => { await gate; return { ok: true, head_sha: 'h1' } }],
+      [/#2 build: implement$/, () => { secondStarted = true; release(); return { ok: true, head_sha: 'h1' } }]])
+    clearTimeout(t)
+    check('separate: #2 build started before #1 build was released', secondStarted && sep.idx(/#2 build: implement/) < sep.idx(/#1 build r1: diff/))
+  }],
+]
+
+for (const [name, fn] of cases_) {
+  try { await fn() } catch (e) { failures++; cases++; console.log(`FAIL ${name}: threw ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`) }
+}
+console.log(`quest harness: ${cases - failures}/${cases} checks passed`)
+process.exit(failures ? 1 : 0)
