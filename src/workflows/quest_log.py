@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Render and read the quest log of /chaos:quest (#131).
+
+Usage:
+  quest_log.py render (--log FILE | --stop CODE) --started T --stopped T
+                      --quest-version V --cc-version V
+  quest_log.py parse --comments FILE
+
+render prints the comment that quest posts on an issue when a run stops: the
+marker line, a short table and one fenced json block. parse reads a flat JSON
+list of issue comments and returns the newest valid log.
+
+The log holds numbers, ISO times, version strings and fixed codes only. Every
+value is checked again here with the four rules (log_code, log_token, log_key,
+log_agent) that quest.js also applies, so free text cannot reach the comment.
+scripts/ci/fixtures/quest_log_rules.json tests both copies. Every rule matches
+the whole value with re.fullmatch and writes [0-9], never \\d.
+Standard library only, Python 3.8 or later.
+"""
+
+import argparse
+import json
+import re
+import sys
+from datetime import datetime
+
+MARKER = "<!-- chaos:quest-log v1 -->"
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+OUTCOMES = ("merged", "already-merged", "handed-over", "stopped", "error")
+VERDICT_MAX = 60
+CODE = re.compile(r"[a-z][a-z0-9-]{0,40}")
+TOKEN = re.compile(r"[A-Z][A-Z-]{0,39}")
+KEY = re.compile(r"[a-z][a-z0-9-]{0,60}")
+AGENT = re.compile(r"grumpy-[a-z-]+")
+STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+BLOCK = re.compile(r"```json\n(.*?)\n```", re.S)
+
+
+def log_code(text):
+    """The text before the first colon when it fits the rule, else "other". None stays None."""
+    if text is None:
+        return None
+    head = str(text).split(":")[0]
+    return head if CODE.fullmatch(head) else "other"
+
+
+def log_token(text):
+    s = str(text)
+    return s if TOKEN.fullmatch(s) else "OTHER"
+
+
+def log_key(text):
+    s = str(text)
+    return s if KEY.fullmatch(s) else None
+
+
+def log_agent(text):
+    s = str(text)
+    return s if AGENT.fullmatch(s) else None
+
+
+def _int(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+
+def _dict(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _list(v):
+    return v if isinstance(v, list) else []
+
+
+def _text(pattern, v):
+    return v if isinstance(v, str) and pattern.fullmatch(v) else None
+
+
+def _stop(v):
+    return None if v is None else log_code(v if isinstance(v, str) else "other")
+
+
+def clean_log(raw):
+    """The allow-list: keep the known keys and rewrite or drop each value with its rule."""
+    raw = _dict(raw)
+    loops = {}
+    for stage in ("plan", "build", "bot_fix"):
+        loops[stage] = [
+            {"bot_round": _int(e.get("bot_round")) or 0, "rounds": _int(e.get("rounds")) or 0,
+             "reason": _stop(e.get("reason"))}
+            for e in _list(_dict(raw.get("loops")).get(stage)) if isinstance(e, dict)
+        ]
+    verdicts = []
+    for e in _list(raw.get("verdicts")):
+        if not isinstance(e, dict):
+            continue
+        votes = {}
+        for k, v in _dict(e.get("verdicts")).items():
+            key = log_key(k)
+            if key:
+                votes[key] = log_token(v)
+        verdicts.append({"stage": _stop(e.get("stage")), "bot_round": _int(e.get("bot_round")) or 0,
+                         "round": _int(e.get("round")) or 0, "verdicts": votes})
+    fallbacks = {}
+    for k, v in _dict(raw.get("fallbacks")).items():
+        agent = log_agent(k)
+        if agent and _int(v) is not None:
+            fallbacks[agent] = v
+    seconds = {}
+    for k, v in _dict(raw.get("stage_seconds")).items():
+        key = log_key(k)
+        if key and _int(v) is not None:
+            seconds[key] = v
+    outcome = raw.get("outcome")
+    return {
+        "n": _int(raw.get("n")),
+        "pr": _int(raw.get("pr")),
+        "outcome": outcome if outcome in OUTCOMES else "error",
+        "stop_reason": _stop(raw.get("stop_reason")),
+        "loops": loops,
+        "bot_rounds": _int(raw.get("bot_rounds")) or 0,
+        "verdicts": verdicts[-VERDICT_MAX:],
+        "bot_verdicts": [{"round": _int(e.get("round")) or 0, "verdict": log_token(e.get("verdict"))}
+                         for e in _list(raw.get("bot_verdicts")) if isinstance(e, dict)],
+        "fallbacks": fallbacks,
+        "known_limits": _int(raw.get("known_limits")) or 0,
+        "stage_seconds": seconds,
+    }
+
+
+def _seconds(a, b):
+    try:
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        return max(0, int((datetime.strptime(b, fmt) - datetime.strptime(a, fmt)).total_seconds()))
+    except (TypeError, ValueError):
+        return None
+
+
+def build(raw, started, stopped, quest_version, cc_version):
+    """The whole object of a comment: meta keys first, then the allow-listed log."""
+    started, stopped = _text(STAMP, started), _text(STAMP, stopped)
+    out = {
+        "v": 1,
+        "quest_version": _text(VERSION, quest_version),
+        "cc_version": _text(VERSION, cc_version),
+        "started_at": started,
+        "stopped_at": stopped,
+        "run_seconds": _seconds(started, stopped) if started and stopped else None,
+    }
+    out.update(clean_log(raw))
+    return out
+
+
+def _minutes(sec):
+    return "{}m".format(round(sec / 60))
+
+
+def table(o):
+    loops = o["loops"]
+
+    def rounds(stage):
+        e = loops[stage]
+        return ", ".join("{} ({})".format(x["rounds"], x["reason"]) for x in e) or "none"
+
+    run = "unknown" if o["run_seconds"] is None else _minutes(o["run_seconds"])
+    stages = ", ".join("{} {}".format(k, _minutes(v)) for k, v in o["stage_seconds"].items()) or "none"
+    falls = ", ".join("{} x{}".format(k, v) for k, v in o["fallbacks"].items()) or "none"
+    rows = [
+        ("Outcome", o["outcome"]),
+        ("Stop reason", o["stop_reason"] or "none"),
+        ("PR", "none" if o["pr"] is None else "#{}".format(o["pr"])),
+        ("Run time", run),
+        ("Time per stage", stages),
+        ("Rounds: plan", rounds("plan")),
+        ("Rounds: build", rounds("build")),
+        ("Rounds: bot-fix", rounds("bot_fix")),
+        ("Bot rounds", str(o["bot_rounds"])),
+        ("Fallbacks", falls),
+        ("Known limits", str(o["known_limits"])),
+    ]
+    return "\n".join(["| Item | Value |", "|---|---|"] + ["| {} | {} |".format(k, v) for k, v in rows])
+
+
+def render(raw, started, stopped, quest_version, cc_version):
+    o = build(raw, started, stopped, quest_version, cc_version)
+    return "{}\n**Quest log**\n\n{}\n\n```json\n{}\n```\n".format(
+        MARKER, table(o), json.dumps(o, indent=2))
+
+
+def parse_log(body):
+    """The checked log of one comment body, or None when the comment is not a readable log."""
+    if not isinstance(body, str) or body.split("\n", 1)[0].rstrip("\r") != MARKER:
+        return None
+    m = BLOCK.search(body)
+    if not m:
+        return None
+    try:
+        raw = json.loads(m.group(1))
+    except ValueError:
+        return None
+    if not isinstance(raw, dict) or type(raw.get("v")) is not int or raw["v"] != 1:
+        return None
+    return build(raw, raw.get("started_at"), raw.get("stopped_at"), raw.get("quest_version"), raw.get("cc_version"))
+
+
+def parse(comments):
+    """(newest valid log or None, count of valid logs, count of unreadable logs)."""
+    best, best_at, valid, bad = None, "", 0, 0
+    for c in _list(comments):
+        if not isinstance(c, dict) or c.get("author_association") not in TRUSTED:
+            continue
+        body = c.get("body")
+        if not isinstance(body, str) or body.split("\n", 1)[0].rstrip("\r") != MARKER:
+            continue
+        log = parse_log(body)
+        if log is None:
+            bad += 1
+            continue
+        valid += 1
+        at = c.get("created_at") if isinstance(c.get("created_at"), str) else ""
+        if best is None or at >= best_at:
+            best, best_at = log, at
+    return best, valid, bad
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="quest_log.py")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("render")
+    r.add_argument("--log")
+    r.add_argument("--stop")
+    for f in ("started", "stopped", "quest-version", "cc-version"):
+        r.add_argument("--" + f, default=None)
+    p = sub.add_parser("parse")
+    p.add_argument("--comments", required=True)
+    a = ap.parse_args(argv)
+    if a.cmd == "render":
+        if (a.log is None) == (a.stop is None):
+            print("render needs exactly one of --log and --stop", file=sys.stderr)
+            return 2
+        if a.log is not None:
+            try:
+                with open(a.log, encoding="utf-8") as fh:
+                    raw = json.load(fh)
+            except (OSError, ValueError) as e:
+                print("render cannot read --log: {}".format(type(e).__name__), file=sys.stderr)
+                return 2
+        else:
+            raw = {"outcome": "error", "stop_reason": a.stop}
+        sys.stdout.write(render(raw, a.started, a.stopped, a.quest_version, a.cc_version))
+        return 0
+    try:
+        with open(a.comments, encoding="utf-8") as fh:
+            comments = json.load(fh)
+    except (OSError, ValueError) as e:
+        print("parse cannot read --comments: {}".format(type(e).__name__), file=sys.stderr)
+        return 2
+    log, valid, bad = parse(comments)
+    print(json.dumps({"log": log, "valid": valid, "unreadable": bad}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

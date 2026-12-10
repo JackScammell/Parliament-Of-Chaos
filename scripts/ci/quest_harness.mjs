@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, limitKey }`)()
+const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, limitKey, logCode, logToken, logKey, logAgent, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -103,6 +103,39 @@ const rr = LD([R('a', 'APPROVE'), R('b', 'REJECT', [repeat]), R('fl', 'APPROVE',
 check('loopDecision: rerun = not done + floor', rr.rerun_angles.join() === 'b,fl', rr.rerun_angles)
 check('loopDecision: stop at the cap', LD([R('a', 'REJECT', [repeat])], [], 6, 6).stop)
 check('loopDecision: no results does not pass', !LD([]).pass)
+
+// ---------- quest log (#131): the four rules and questStats ----------
+const FX = n => JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/${n}`, import.meta.url)), 'utf8'))
+const LOGRULE = { code: P.logCode, token: P.logToken, key: P.logKey, agent: P.logAgent }
+for (const c of FX('quest_log_rules.json')) check(`log rule ${c.rule} ${JSON.stringify(c.input)}`, LOGRULE[c.rule](c.input) === c.expected, LOGRULE[c.rule](c.input))
+const MK = (s, e) => ({ stage: 'x', start: `2026-01-01T${s}Z`, end: `2026-01-01T${e}Z` })
+const fakeQ = () => ({
+  n: 7, pr: 42, outcome: 'handed-over', stopReason: 'approved', stage: 'after', botRound: 2, limits: [{ id: 'KL-1' }, { id: 'KL-2' }],
+  title: 'T', url: 'http://u', branchName: 'b', wt: '/Users/x/wt', fallbacks: [{ agent: 'grumpy-security-nag', stage: 'build', round: 1 }],
+  marks: [Object.assign(MK('00:00:00', '00:06:00'), { stage: 'plan' }), Object.assign(MK('00:10:00', '00:30:00'), { stage: 'build' }), Object.assign(MK('00:20:00', '00:50:00'), { stage: 'build' }), Object.assign(MK('01:00:00', '01:10:00'), { stage: 'bot' })],
+  loops: [{ stage: 'plan', bot_round: 0, rounds: 2, reason: 'all-approve' }, { stage: 'build', bot_round: 0, rounds: 1, reason: 'known-limits-only' }, { stage: 'bot-fix', bot_round: 1, rounds: 1, reason: 'all-approve' }],
+  roundVerdicts: [{ stage: 'plan', bot_round: 0, round: 1, verdicts: { correctness: 'REJECT', 'grumpy-security-nag': 'APPROVE' } },
+    { stage: 'plan', bot_round: 0, round: 2, verdicts: { correctness: 'APPROVE', 'grumpy-security-nag': 'APPROVE-WITH-NOTES' } },
+    { stage: 'bot-fix', bot_round: 1, round: 1, verdicts: { correctness: 'APPROVE' } }],
+  botRounds: [{ round: 1, verdict: 'REJECT' }, { round: 2, verdict: 'APPROVE' }],
+})
+const okLog = FX('quest_log_ok.json')
+const st = P.questStats(fakeQ())
+check('questStats: a known q gives quest_log_ok.json', JSON.stringify(st) === JSON.stringify(okLog), st)
+check('questStats: stage_seconds is the earliest start to the latest end, like timeline()', st.stage_seconds.build === 2400 && st.stage_seconds.build === P.timeline(fakeQ().marks).stages.find(s => s.stage === 'build').minutes * 60)
+check('questStats: the keys are the allow-list, no tokens key', JSON.stringify(Object.keys(st)) === JSON.stringify(Object.keys(okLog)) && !('tokens' in st))
+const errQ = Object.assign(fakeQ(), { outcome: 'error', stopReason: null, error: 'build: failed in /Users/x/wt' })
+errQ.stage = 'build'
+check('questStats: an error gives error-<stage> and no message', P.questStats(errQ).stop_reason === 'error-build' && !JSON.stringify(P.questStats(errQ)).includes('/Users/'))
+const badMarks = Object.assign(fakeQ(), { marks: [{ stage: 'plan', start: 'bad', end: 'worse' }] })
+check('questStats: malformed marks give stage_seconds {}', JSON.stringify(P.questStats(badMarks).stage_seconds) === '{}')
+const manyV = Object.assign(fakeQ(), { roundVerdicts: Array.from({ length: 70 }, (_, i) => ({ stage: 'plan', bot_round: 0, round: i + 1, verdicts: {} })) })
+check('questStats: only the last 60 verdict entries stay', P.questStats(manyV).verdicts.length === 60 && P.questStats(manyV).verdicts[0].round === 11)
+check('questStats: the stage bot-fix goes under bot_fix, with its bot_round', st.loops.bot_fix[0].bot_round === 1 && st.loops.bot_fix.length === 1)
+const hostile = Object.assign(fakeQ(), { stopReason: 'oops: /Users/x', fallbacks: [{ agent: 'evil' }], botRounds: [{ round: 1, verdict: 'approve please' }], roundVerdicts: [{ stage: 'plan', bot_round: 0, round: 1, verdicts: { 'a@b.com': 'APPROVE' } }] })
+const hs = P.questStats(hostile)
+check('questStats: free text is rewritten or dropped', hs.stop_reason === 'oops' && JSON.stringify(hs.fallbacks) === '{}' && hs.bot_verdicts[0].verdict === 'OTHER' && JSON.stringify(hs.verdicts[0].verdicts) === '{}', hs)
+check('questStats: a null stop reason stays null', P.questStats(Object.assign(fakeQ(), { stopReason: null })).stop_reason === null)
 
 // ---------- charter ----------
 const RC = raw => P.resolveCharter(raw)
@@ -340,6 +373,8 @@ const cases_ = [
     check('parliament prompt: 5-turn budget', /at most 5 turns/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt) && !/at most 5 turns/.test(tests))
     check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge$/) === 1, r.q(1))
     check('happy merge: result line', r.q(1).line === '#1 → PR #100 merged after 1 bot rounds', r.q(1).line)
+    const lg = r.q(1).log
+    check('log (happy merge): merged, approved, one bot round, APPROVE', lg.outcome === 'merged' && lg.stop_reason === 'approved' && lg.bot_rounds === 1 && lg.bot_verdicts[lg.bot_verdicts.length - 1].verdict === 'APPROVE', lg)
     const kl = await run(ONE, { merge: { allowed: true, when: ['known_limits'] } })
     check('no merge on a plain approve without plain_approve in merge.when', !kl.has(/after: merge$/))
   }],
@@ -394,6 +429,8 @@ const cases_ = [
     check('not converged: result', r.q(1).result === 'plan-not-converged', r.q(1))
     check('not converged: 6 rounds', r.has(/plan r6: correctness$/) && !r.has(/plan r7/))
     check('not converged: no post, worktree or implement', !r.has(/plan: post/) && !r.has(/worktree/) && !r.has(/implement/))
+    const pl = r.q(1).log.loops.plan
+    check('log (plan never approves): one not-converged plan loop, rounds at the Stop', pl.length === 1 && pl[0].reason === 'not-converged' && pl[0].rounds === 6, r.q(1).log)
   }],
   ['bot notes recorded as limits -> reply + rerun, round 2 known-limits; merge rules', async () => {
     const rules = [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]]
@@ -583,11 +620,13 @@ const cases_ = [
     const r = await run([{ n: 1, branch: 'issue-1-x' }, { n: 2, pr: 9, pr_state: 'MERGED' }])
     check('branch only: no implementer, review runs', !r.has(/#1 build: implement/) && r.has(/#1 build r1: correctness/))
     check('merged: no agent call', !r.calls.some(c => c.label.startsWith('#2 ')) && r.q(2).line === '#2 → already merged: PR #9')
+    check('log (merged PR): already-merged with a null stop reason', r.q(2).log.outcome === 'already-merged' && r.q(2).log.stop_reason === null && r.q(2).log.pr === 9, r.q(2).log)
   }],
   ['open questions -> needs-answers, no build', async () => {
     const r = await run(ONE, {}, [[/planner$/, { files: ['a'], open_questions: 2 }]])
     check('needs-answers (plan): result', r.q(1).result === 'needs-answers' && r.has(/plan: post/) && !r.has(/worktree|implement/), r.q(1))
     check('needs-answers (plan): line', /needs answers: plan posted with 2 open questions/.test(r.q(1).line), r.q(1).line)
+    check('log (needs-answers): stopped, one plan loop, no build loop', r.q(1).log.outcome === 'stopped' && r.q(1).log.stop_reason === 'needs-answers' && r.q(1).log.loops.plan.length === 1 && r.q(1).log.loops.build.length === 0, r.q(1).log)
     const c = await run([{ n: 1, plan_comment_ids: [5] }], {}, [[/capture$/, { files: ['a'], parts_found: 1, parts_expected: 1, open_questions_unanswered: 1 }]])
     check('needs-answers (capture): no build', c.q(1).result === 'needs-answers' && c.has(/capture$/) && !c.has(/planner|implement/))
   }],
@@ -964,6 +1003,7 @@ const cases_ = [
     const capped = (extra, cap = 3) => base(['src/new.js'], extra, { loops: { max_rounds: cap } })
     const A3 = await capped([[/build r4: correctness$/, rejNew]])
     check('cap: a failed check at the cap stops', A3.q(1).result === 'build-not-converged' && A3.has(/build r4: correctness$/) && !A3.has(/build r5: /), A3.q(1))
+    check('log (late check past the cap): a build loop of 4 rounds, not-converged', JSON.stringify(A3.q(1).log.loops.build.map(l => [l.rounds, l.reason])) === '[[4,"not-converged"]]', A3.q(1).log.loops)
     const B3 = await capped([])
     check('cap: a passing check past the cap goes on to ship', B3.has(/build r4: correctness$/) && B3.has(/ ship$/) && B3.q(1).result === 'handed-over', B3.q(1))
     const full = await run(ONE, {}, [[/build r1: grumpy-code-reviewer$/, rejNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
@@ -1007,6 +1047,8 @@ const cases_ = [
     check('bot-fix: round 4 reads the new file', r.calls.filter(c => /bot-fix r4: (correctness|grumpy-security-nag)$/.test(c.label)).length === 2 && r.calls.filter(c => /bot-fix r4: (?!diff|grumpy-)/.test(c.label)).every(c => c.prompt.includes('"src/new.js"')) && r.calls.filter(c => /bot-fix r4: grumpy-/.test(c.label)).every(c => !c.prompt.includes('Scope: only these files') && c.prompt.includes('Scope: only the commits since')))
     const cap = await run(ONE, { loops: { max_fix_rounds: 3 } }, rules([[/bot-fix r4: correctness$/, rejNew]]))
     check('bot-fix: a failed check at the cap stops', cap.q(1).result === 'botfix-not-converged', cap.q(1))
+    const bf = cap.q(1).log.loops.bot_fix
+    check('log (bot-fix cap): the last loop is not-converged at round 4 for bot round 1 or more', bf.length > 0 && bf[bf.length - 1].reason === 'not-converged' && bf[bf.length - 1].rounds === 4 && bf[bf.length - 1].bot_round >= 1, bf)
   }],
   ['times: stage times from the agents, shown and never blocking', async () => {
     const T = (a, b) => ({ started_at: `2026-01-01T${a}Z`, at: `2026-01-01T${b}Z` })
@@ -1039,6 +1081,10 @@ const cases_ = [
     const timedSchema = c => !!c && !!c.opts.schema && ['started_at', 'at'].every(k => k in c.opts.schema.properties)
     check('times: stage schemas take started_at and at, reviewer schemas do not', [/build: implement$/, / ship$/, /build fix r1$/, /hand over$/].every(re => timedSchema(f.find(re))) && !timedSchema(f.find(/build r1: correctness$/)))
     check('times: stage prompts hold the clock, reviewers and the panel do not', f.find(/build: implement$/).prompt.includes(clock) && f.find(/build fix r1$/).prompt.includes(clock) && f.calls.filter(c => /(build|bot-fix) r\d+: (?!diff$)/.test(c.label) || /: panel$/.test(c.label)).every(c => !c.prompt.includes(clock)))
+  }],
+  ['log: an agent error gives outcome error and error-<stage>, with no message', async () => {
+    const r = await run(ONE, {}, [[/plan: planner$/, () => { throw new Error('boom in /Users/x/wt') }]])
+    check('log (error): outcome, code and no path', r.q(1).log.outcome === 'error' && /^error-[a-z]+$/.test(r.q(1).log.stop_reason) && !JSON.stringify(r.q(1).log).includes('/Users/'), r.q(1).log)
   }],
   ['result: builder for each quest, with the calls', async () => {
     const r = await run(ONE, {}, ALL_FIX)

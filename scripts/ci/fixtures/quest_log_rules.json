@@ -1,0 +1,132 @@
+[
+ {
+  "rule": "code",
+  "input": "closed-pr: needs a person",
+  "expected": "closed-pr"
+ },
+ {
+  "rule": "code",
+  "input": null,
+  "expected": null
+ },
+ {
+  "rule": "code",
+  "input": "approved",
+  "expected": "approved"
+ },
+ {
+  "rule": "code",
+  "input": "Bad Reason!",
+  "expected": "other"
+ },
+ {
+  "rule": "code",
+  "input": "/Users/x: y",
+  "expected": "other"
+ },
+ {
+  "rule": "code",
+  "input": "closed-pr\n",
+  "expected": "other"
+ },
+ {
+  "rule": "code",
+  "input": "",
+  "expected": "other"
+ },
+ {
+  "rule": "code",
+  "input": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "expected": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ },
+ {
+  "rule": "code",
+  "input": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "expected": "other"
+ },
+ {
+  "rule": "token",
+  "input": "APPROVE",
+  "expected": "APPROVE"
+ },
+ {
+  "rule": "token",
+  "input": "APPROVE-WITH-NOTES",
+  "expected": "APPROVE-WITH-NOTES"
+ },
+ {
+  "rule": "token",
+  "input": "approve please",
+  "expected": "OTHER"
+ },
+ {
+  "rule": "token",
+  "input": "APPROVE\n",
+  "expected": "OTHER"
+ },
+ {
+  "rule": "token",
+  "input": "ABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+  "expected": "ABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+ },
+ {
+  "rule": "token",
+  "input": "ABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+  "expected": "OTHER"
+ },
+ {
+  "rule": "key",
+  "input": "correctness",
+  "expected": "correctness"
+ },
+ {
+  "rule": "key",
+  "input": "a@b.com",
+  "expected": null
+ },
+ {
+  "rule": "key",
+  "input": "/Users/x",
+  "expected": null
+ },
+ {
+  "rule": "key",
+  "input": "Foo",
+  "expected": null
+ },
+ {
+  "rule": "key",
+  "input": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "expected": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ },
+ {
+  "rule": "key",
+  "input": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "expected": null
+ },
+ {
+  "rule": "key",
+  "input": "correctness\n",
+  "expected": null
+ },
+ {
+  "rule": "agent",
+  "input": "grumpy-security-nag",
+  "expected": "grumpy-security-nag"
+ },
+ {
+  "rule": "agent",
+  "input": "grumpy-",
+  "expected": null
+ },
+ {
+  "rule": "agent",
+  "input": "grumpy-Foo",
+  "expected": null
+ },
+ {
+  "rule": "agent",
+  "input": "evil-agent",
+  "expected": null
+ }
+]
