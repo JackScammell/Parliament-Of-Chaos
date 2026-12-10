@@ -126,10 +126,11 @@ The trial questions (`/chaos:trial`). Ask them only when they apply; 11–14,
 18. Full: "Does the tester need a note, for example how to sign in with a test
     account? Made-up accounts only." → `trial.tester_notes`
 19. Full: "Where should screenshots go: `release` (a `chaos-trial`
-    pre-release, shown in the pull request) or `local`?" Recommended: release.
-    On a public repository, add: "Anyone can see these screenshots." On a
-    private repository, say: "This repository gets local screenshots." (spike
-    P1 has not passed). → `trial.screenshots`
+    pre-release, shown in the pull request) or `local`?" Recommended: release
+    on a public repository; local on a private one. On a public repository,
+    add: "Anyone can see these screenshots." On a private repository, say:
+    "Pictures on a private repository are not tested yet, so this repository
+    gets local screenshots." → `trial.screenshots`
 
 Later commands add their questions to this list and their keys to the template
 below, under the reserved keys `lexicon` and `dungeon_master`

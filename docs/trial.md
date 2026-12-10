@@ -83,7 +83,8 @@ as a prompt rule only, before the implementer and every fixer runs a check
 before it runs it; a refused `stop` does not run, and `down` stops only the
 recorded process group. A `run` command is one
 shell string, so the guard scans exactly the text that runs. It is fail-closed: it
-scans everything, then refuses every host that is not local, in one message.
+scans everything, then refuses every host that it finds and that is not local, in
+one message (known limit 18 lists what it cannot find).
 
 **Local hosts:** `localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, `.`,
 `(local)`, `(localdb)` (after a `\instance` suffix is removed), and each
@@ -295,3 +296,8 @@ of the process), and it is safe to run twice.
 17. In `/chaos:trial`, the verdict and the comment text follow the written
     rules in `commands/trial.md`, not the tested functions in `quest.js`. The
     scripts still enforce the guard, the swap and the scan.
+18. The guard finds a host only in a form it knows: a URL with a scheme, a
+    connection string, a database-tool host flag or a host key such as
+    `DB_HOST`. A host with no scheme in a free command (`curl staging:8080/x`,
+    `nc db 5432`, `ssh prod`) is not found. The guard stops mistakes; it is not
+    a network block.

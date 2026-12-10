@@ -90,6 +90,8 @@ WORKDIR="$(cd "$WORKDIR" && pwd)"
 # A value above the maximum gives the maximum.
 CHECK_SECONDS="$(int_arg check_seconds 540)"; [ "$CHECK_SECONDS" -le 580 ] || CHECK_SECONDS=580
 READY_SECONDS="$(int_arg ready_seconds 120)"; [ "$READY_SECONDS" -le 300 ] || READY_SECONDS=300
+# Test hook: the CI fixture reads the limits that apply after the caps.
+[ "${TRIAL_PRINT_LIMITS:-}" = 1 ] && echo "TRIAL limits check=$CHECK_SECONDS ready=$READY_SECONDS" >&2
 # seed + ready must finish inside one 600 s Bash call (the `up` call), with room
 # for the start-survival wait and the stop of a failed start.
 UP_BUDGET=560
@@ -240,15 +242,20 @@ scan_line() { # line ctx source-base keyed(0|1)
       classify "$piece" "$d" "$ctx" "$src"
     done < <(printf '%s\n' "$h" | tr ',' '\n')
   done < <(printf '%s\n' "$line" | sed -E 's#,([A-Za-z][A-Za-z0-9+.-]*://)# \1#g' | grep -oE '[A-Za-z][A-Za-z0-9+.:-]*://[^][:space:]"'"'"'<>;)(]*(\[[^]]*\][^[:space:]"'"'"'<>;)(]*)?')
-  # Pattern 2: connection-string keys (Server=, Data Source=, Host=, ...)
-  if printf '%s' "$line" | grep -q ';' || printf '%s' "$line" | grep -qiE '(server|data source)[[:space:]]*='; then
+  # Pattern 2: connection-string keys (Server=, Data Source=, Host=, ...). A libpq
+  # keyword string ("host=db dbname=x") has no ';': a quoted host key, or a host key
+  # on a database-tool line, also starts the scan.
+  if printf '%s' "$line" | grep -q ';' || printf '%s' "$line" | grep -qiE '(server|data source)[[:space:]]*=' \
+    || printf '%s' "$line" | grep -qiE '["'"'"'][[:space:]]*(host|hostaddr|address|addr|hostname)[[:space:]]*=' \
+    || { printf '%s' "$line" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)" \
+      && printf '%s' "$line" | grep -qiE '(^|[[:space:]"'"'"'])(host|hostaddr)[[:space:]]*='; }; then
     while IFS= read -r tok; do
       [ -n "$tok" ] || continue
       h="${tok#*=}"; h="${h#"${h%%[![:space:]]*}"}"
       case "$(lower "$h")" in tcp:*) h="${h#???:}" ;; esac
       case "$h" in *://*) continue ;; esac
       found=1; classify "$h" 1 "$ctx" "$src"
-    done < <(printf '%s\n' "$line" | grep -oiE '(^|[;"'"'"'=[:space:]])(server|data source|host|address|addr|hostname)[[:space:]]*=[[:space:]]*[^;,\\[:space:]"'"'"']+' | sed -E 's/^[;"'"'"'=[:space:]]//')
+    done < <(printf '%s\n' "$line" | grep -oiE '(^|[;"'"'"'=[:space:]])(server|data source|hostaddr|host|address|addr|hostname)[[:space:]]*=[[:space:]]*[^;,\\[:space:]"'"'"']+' | sed -E 's/^[;"'"'"'=[:space:]]//')
   fi
   # Pattern 4: host flags of database tools
   if printf '%s' "$line" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)"; then

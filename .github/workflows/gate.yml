@@ -431,7 +431,8 @@ jobs:
       - name: Test the subagent cost measurement script
         run: bash scripts/ci/subagent_cost_fixture.sh
 
-      # #120: src/trial/trial.sh refuses every non-local host, runs the checks and starts and
+      # #120: src/trial/trial.sh refuses the non-local hosts it can find (URLs, connection
+      # strings, database-tool host flags, host keys), runs the checks and starts and
       # stops the app in its own process group; this pins the guard table, the app and check
       # time rules and the screenshot scan, with stub docker, podman, getent and tesseract.
       - name: Test the /chaos:trial script

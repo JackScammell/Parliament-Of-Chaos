@@ -96,6 +96,9 @@ p1 empty port|data-store|DATABASE_URL=postgres://prod.example.test:/db|
 p1 empty port no path|unknown|API=https://prod.example.test:|
 p1 host after an IPv6 host|data-store|DATABASE_URL=postgres://u:p@[::1]:5432,prod.example.test:5432/app|
 p4 tcp: prefix|data-store||prepare=sqlcmd -S tcp:sql.example.test,1433 -Q 'select 1'
+p2 libpq keyword string|data-store||seed=psql "host=db.example.test dbname=x" -f seed.sql
+p2 libpq hostaddr|data-store||check=psql "hostaddr=203.0.113.5 dbname=x" -c 'select 1'
+p2 libpq unquoted|data-store||prepare=psql host=db.example.test dbname=x -c 'select 1'
 EOF
 new_case; arg allow_hosts=db; echo 203.0.113.9 > "$STUB/getent.db"
 expect "guard: resolver answer outside loopback" 3 guard; has "guard: resolver rule" "(allow-not-local)"; rm -f "$STUB/getent.db"
@@ -247,15 +250,22 @@ new_case; sleep 62 & SPID=$!; PIDS="$PIDS $SPID"; printf '%s\t%s\n' "$SPID" "Thu
 expect "down: another start time" 0 down
 if alive "$SPID"; then ok; else bad "down: another start time kills nothing"; fi
 kill "$SPID" 2>/dev/null
-# The watchdog counts from the app start, just after T0. Alive at 11 s (its time
-# minus 4; up alone takes at least 5 s), dead by 22 s (its time plus 7).
+# The watchdog counts from the app start, which lies between T0 (before `up`) and
+# T1 (after `up`). Alive at T0+11 s (its time minus 4), dead by T1+22 s (its time
+# plus 7). If `up` itself takes 11 s or more (a loaded runner), the alive check
+# is skipped, so it gives no false FAIL.
 new_case; arg "start=sleep 63"; arg "ready=true"; arg watchdog_seconds=15
 T0=$(date +%s)
 expect "up: with a short watchdog" 0 up
+T1=$(date +%s)
 APP_PID="$(cut -f1 "$C/t/app.pid")"
-while [ $(( $(date +%s) - T0 )) -lt 11 ]; do sleep 0.25; done
-if alive "$APP_PID"; then ok; else bad "watchdog: not before its time"; fi
-while alive "$APP_PID" && [ $(( $(date +%s) - T0 )) -lt 22 ]; do sleep 0.5; done
+if [ $(( T1 - T0 )) -ge 11 ]; then
+  echo "NOTE watchdog: up took 11 s or more; the 'not before its time' check is skipped"
+else
+  while [ $(( $(date +%s) - T0 )) -lt 11 ]; do sleep 0.25; done
+  if alive "$APP_PID"; then ok; else bad "watchdog: not before its time"; fi
+fi
+while alive "$APP_PID" && [ $(( $(date +%s) - T1 )) -lt 22 ]; do sleep 0.5; done
 if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 7 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
 
 new_case; arg check=true; arg check=false; arg "check=sleep 30 & wait"; arg check_seconds=2
@@ -277,6 +287,13 @@ expect "seed: the min rule never gives zero" 0 up; expect "seed: down" 0 down
 # limit below zero, and the seed would time out at once.
 new_case; arg "seed=sleep 2"; arg check_seconds=99999; arg ready_seconds=99999; arg "start=sleep 68"; arg "ready=true"
 expect "caps: large check_seconds and ready_seconds are capped" 0 up; expect "caps: down" 0 down
+# The cap values themselves: each key alone, so a missing cap on one key fails.
+new_case; arg check_seconds=99999; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "caps: check_seconds alone" 0 guard; has "caps: check_seconds is 580" "TRIAL limits check=580 ready=120"
+new_case; arg ready_seconds=99999; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "caps: ready_seconds alone" 0 guard; has "caps: ready_seconds is 300" "TRIAL limits check=540 ready=300"
+new_case; arg check_seconds=580; arg ready_seconds=300; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "caps: values at the cap" 0 guard; has "caps: values at the cap stay" "TRIAL limits check=580 ready=300"
 
 # ---------- scan ----------
 png() { # file [tEXt text]
