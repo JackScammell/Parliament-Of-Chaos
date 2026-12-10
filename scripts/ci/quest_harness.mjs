@@ -106,7 +106,7 @@ check('charter: good bot.workflow kept, no warning', goodWf.charter.bot.workflow
 const badRr = BC({ rerun_comment: '/council"; x' }), goodRr = BC({ rerun_comment: '/review' })
 check('charter: bad bot.rerun_comment -> default and one warning', badRr.charter.bot.rerun_comment === '/council' && badRr.warnings.length === 1 && /bot\.rerun_comment/.test(badRr.warnings[0]), badRr.warnings)
 check('charter: good bot.rerun_comment kept, no warning', goodRr.charter.bot.rerun_comment === '/review' && !goodRr.warnings.length, goodRr.warnings)
-const nw = BC({ workflow: '-Rx/y' }), nw2 = BC({ workflow: '../x.yml' })
+const nw = BC({ workflow: '-Rx/y' }), nw2 = BC({ workflow: 'a/../x.yml' })
 check('charter: bot.workflow starting with a dash or holding .. -> default and one warning each', [nw, nw2].every(r => r.charter.bot.workflow === 'review-bot.yml' && r.warnings.length === 1 && /bot\.workflow/.test(r.warnings[0])), [nw.warnings, nw2.warnings])
 const odd = [BC({ author: 42 }), BC({ workflow: '' }), BC({ rerun_comment: '/Council' }), BC({ rerun_comment: null })]
 check('charter: bot.* non-string, empty or uppercase -> default and exactly one warning naming the key', odd.every((r, i) => r.warnings.length === 1 && r.warnings[0].includes(['bot.author', 'bot.workflow', 'bot.rerun_comment', 'bot.rerun_comment'][i])) && odd[0].charter.bot.author === 'github-actions[bot]' && odd[3].charter.bot.rerun_comment === '/council', odd.map(r => r.warnings))
@@ -229,12 +229,12 @@ const COMMON = ['only when every matching run has status completed', 'Ignore run
 const LP = '2026-01-01T00:00:00Z'
 const hasAll = (t, a) => a.every(x => t.includes(x))
 const hasNone = (t, a) => a.every(x => !t.includes(x))
-const w1 = BW(0, null), w2 = BW(0, LP), w3 = BW(2, null), w4 = BW(2, LP), w5 = BW(2, 'x; rm -rf /')
+const w1 = BW(0, null), w2 = BW(0, LP), w3 = BW(2, null), w4 = BW(2, LP), w5 = BW(2, 'x; rm -rf /'), w5b = BW(2, 'x; rm -rf / 2026-01-01T00:00:00Z'), w5c = BW(2, '2026-01-01T00:00:00Z; x')
 check('botWaitRules 1: first wait, no post', hasAll(w1, [`commit_id is ${HW}`, `pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w1, ['above 0', 'created after the PR was opened', 'created at or after 20']), w1)
 check('botWaitRules 2: first wait after a push (resumed run)', hasAll(w2, [`created at or after ${LP} minus 60 seconds`, ...COMMON]) && hasNone(w2, ['above 0', 'run for head', 'pull_request run with headSha']), w2)
 check('botWaitRules 3: round 2, no post: only runs from this wait count', hasNone(w3, ['created after the PR was opened']) && hasAll(w3, ['created at or after the time you started this wait minus 60 seconds', 'the number of reviews by github-actions[bot] on this PR is above 2', `pull_request run with headSha ${HW}`, ...COMMON]), w3)
 check('botWaitRules 4: round 2, post time set', hasAll(w4, ['the number of reviews by github-actions[bot] on this PR is above 2', `created at or after ${LP} minus 60 seconds`, ...COMMON]) && hasNone(w4, ['pull_request run with headSha']), w4)
-check('botWaitRules 5: a bad post time is not printed', hasAll(w5, [`pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w5, ['created at or after 20', 'rm -rf']), w5)
+check('botWaitRules 5: a bad post time is not printed', hasAll(w5, [`pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w5, ['created at or after 20', 'rm -rf']) && [w5b, w5c].every(w => hasNone(w, ['rm -rf', '; x', 'created at or after 20'])), [w5, w5b, w5c])
 const w6 = BW(0, null, null)
 check('botWaitRules 6: no head falls back to the PR head', hasAll(w6, ['commit_id is the PR head', 'pull_request run with headSha the PR head', ...COMMON]) && hasNone(w6, ['undefined', 'null']), w6)
 const w7 = BW(0, '2026-01-01T00:00:00.123Z')

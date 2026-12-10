@@ -1327,7 +1327,7 @@ ${tb}4. Post a PR comment with exactly "${C.bot.rerun_comment}".
 ${POSTING_RULE}
 Known limits block:
 ${limitsMarkdown(q, true)}
-Return head (the new head, the full 40-character SHA), pushed, on_remote, push_rejected and posted_at (the time of the rerun comment).`,
+Return head (the new head, the full 40-character SHA), pushed, on_remote, push_rejected and posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z).`,
     { label: L(q, `bot r${q.botRound}: push`), phase: 'Bot', schema: S.push, agentType: 'general-purpose' })
     if (!p) throw new Stop('bot-failed')
     if (p.push_rejected || (toFix.length && p.on_remote === false)) throw new Stop('push-failed')
@@ -1349,7 +1349,7 @@ Push branch ${q.branchName} from ${q.wt} with git push origin ${q.branchName} (n
 ${tb}Then post a PR comment on #${q.pr} with exactly "${C.bot.rerun_comment}". ${POSTING_RULE}
 Known limits block:
 ${limitsMarkdown(q, true)}
-Return head (the full 40-character SHA), pushed, on_remote, push_rejected and posted_at.`,
+Return head (the full 40-character SHA), pushed, on_remote, push_rejected and posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z).`,
   { label: L(q, 'bot: push unpushed'), phase: 'Bot', schema: S.push, agentType: 'general-purpose' })
   if (!p) throw new Stop('bot-failed')
   if (p.push_rejected || p.on_remote === false) throw new Stop('push-failed')
@@ -1415,7 +1415,7 @@ Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (the full 40-characte
 Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
 1. Check that the head SHA is still ${q.head} (else return head_changed true) and that the PR is mergeable.
 2. Wait for the required checks with gh pr checks ${q.pr} --watch. If any fail, return their names in checks_failed and stop.
-3. If the PR is behind or conflicts: merge origin/${q.base} in ${q.wt}, run the checks, push (never --force), post "${C.bot.rerun_comment}", and return behind true, head (the full 40-character SHA) and posted_at.
+3. If the PR is behind or conflicts: merge origin/${q.base} in ${q.wt}, run the checks, push (never --force), post "${C.bot.rerun_comment}", and return behind true, head (the full 40-character SHA) and posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z).
 4. Else ${step4}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.${delPics ? `\n5. After a merge, run bash ${PICTURES_SH} delete ${q.pr} once; a failure is not a stop.` : ''}${putBlock ? `\n${POSTING_RULE}\nTrial block:\n${trialMarkdown(q.trial, C)}` : ''}`,
     { label: L(q, 'after: merge'), phase: 'After', schema: S.merge, agentType: 'general-purpose' })
     if (!m) throw new Stop('merge-failed')
