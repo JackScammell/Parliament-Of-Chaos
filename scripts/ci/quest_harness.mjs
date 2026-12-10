@@ -276,6 +276,9 @@ check('botWaitRules 5b: an offset or space-separated time takes the wait-start f
 const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: LP, bot: { ...BOTD, wait_minutes: 17, max_rounds: 3, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
 check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for up to 17 minutes', 'is below 3']) && hasNone(wa, ['github-actions[bot]', '/council', 'for up to 60 minutes', 'below 4']), wa)
 
+const wb = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: null, bot: { ...BOTD, author: 'my-app[bot]' } })
+check('botWaitRules 9b: custom author in the pull_request clause', wb.includes('submitted_at of the newest review by my-app[bot] on this PR') && !wb.includes('github-actions[bot]'), wb)
+
 const ti = process.argv.indexOf('--template')
 if (ti > 0) {
   const tpl = RC(JSON.parse(readFileSync(process.argv[ti + 1], 'utf8')))

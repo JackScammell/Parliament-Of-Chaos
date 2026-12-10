@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.34.1] - 2026-12-10
 
 ### Fixed
+
 - **/chaos:quest: the bot wait finds a `/council` round (#132).** The wait now watches for the bot
   review, not the bot run, so a `/council` round no longer waits about 10 extra minutes after the
   bot posts its review. If every bot run ends with no review, the wait ends 5 minutes after the
