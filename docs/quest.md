@@ -360,8 +360,8 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `pr.labels` | `[]` | Labels to add. |
 | `issue.skill` | `""` | A skill that raises issues, for later commands. |
 | `bot.enabled` | `true` | `false` skips the Bot stage (stop reason `no-bot`). |
-| `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only; any other value gives a warning and the default. |
-| `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. Letters, digits and hyphens, with an optional `[bot]` ending; any other value gives a warning and the default. |
+| `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
+| `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
 | `bot.round_regex` | `Review bot` | A bot review body matches this. |
 | `bot.verdict_regex` | `\*\*Verdict:\*\*\s*([A-Z-]+)` | Reads the verdict token. If the bot puts a mark before the token, use `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)`. |
 | `bot.approve_token` | `APPROVE` | The approve verdict. |
