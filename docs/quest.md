@@ -195,7 +195,10 @@ screenshots.
 In the bot loop, after each bot review, in this order:
 
 1. No review within `bot.wait_minutes` → `bot-timeout`. Run the command again
-   to continue from the open pull request.
+   to continue from the open pull request. The quest watches for the bot
+   review, not the bot run, because a `/council` run carries the default-branch
+   commit. If every bot run ends with no review, the wait ends 5 minutes after
+   the last run, or at `bot.wait_minutes`.
 2. Bot approve → `approved`. Go to After.
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
@@ -353,14 +356,14 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `pr.labels` | `[]` | Labels to add. |
 | `issue.skill` | `""` | A skill that raises issues, for later commands. |
 | `bot.enabled` | `true` | `false` skips the Bot stage (stop reason `no-bot`). |
-| `bot.workflow` | `review-bot.yml` | The bot's workflow file. |
-| `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. |
+| `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only; any other value gives a warning and the default. |
+| `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. Letters, digits and hyphens, with an optional `[bot]` ending; any other value gives a warning and the default. |
 | `bot.round_regex` | `Review bot` | A bot review body matches this. |
 | `bot.verdict_regex` | `\*\*Verdict:\*\*\s*([A-Z-]+)` | Reads the verdict token. If the bot puts a mark before the token, use `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)`. |
 | `bot.approve_token` | `APPROVE` | The approve verdict. |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
-| `bot.rerun_comment` | `/council` | The comment that starts the bot again. |
+| `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters and hyphens; any other value gives a warning and the default. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
 | `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. |

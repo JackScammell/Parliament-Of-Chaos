@@ -5,6 +5,11 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.33.1] - 2026-12-10
+
+### Fixed
+- **/chaos:quest: the bot wait finds a `/council` round (#132).** The wait now watches for the bot review, not the bot run, so a `/council` round no longer waits the full `bot.wait_minutes`. If every bot run ends with no review, the wait ends 5 minutes after the last run. A `bot.author`, `bot.workflow` or `bot.rerun_comment` value that does not match its pattern now gives a warning and the default.
+
 ## [1.33.0] - 2026-12-10
 
 **"The Trial"**: agents now run a change and check the result before review. Parliament runs
@@ -1375,6 +1380,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.33.1]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.33.0...v1.33.1
 [1.33.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.31.0...v1.32.0
 [1.31.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.30.0...v1.31.0
