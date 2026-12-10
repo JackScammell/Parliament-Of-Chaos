@@ -1,0 +1,51 @@
+# Charter probe corpus for scripts/ci/conformance.py check 12 (charter, #118).
+#
+# Replayed by check 8 (probe-corpus) on every gate run, and standalone via
+#   python3 scripts/ci/conformance.py --self-test
+# through charter_errors(), the same function the real check uses, with the
+# LIVE CHARTER_KEYS and RESERVED_KEYS lists of src/workflows/quest.js.
+#
+# Format: `<EXPECTATION> <kind> <yaml>`, with `\n` for newlines.
+#   EXPECTATION  CLEAN, or a comma-separated list of the error codes the check
+#                must report (every code, nothing else; order does not matter)
+#   kind         charter (an example or a repository charter) or template (the
+#                setup-charter template, where merge.allowed must be false)
+# Lines beginning `#` are comments.
+
+# Controls.
+CLEAN charter version: 1\nmerge:\n  allowed: true\n  when: [plain_approve, known_limits]\n  max_bot_rounds: 2\n  method: squash
+CLEAN charter
+CLEAN charter merge:\n  max_bot_rounds: null\nbot:\n  wait_minutes: 30\n  max_rounds: 3
+CLEAN charter trial:\n  anything: goes\nlexicon: {}\ndungeon_master: 1
+CLEAN charter review:\n  max_mutations: 15\nloops:\n  max_rounds: 1\n  max_fix_rounds: 1\nbatch:\n  max_issues: 3
+CLEAN template version: 1\nmerge:\n  allowed: false\n  when: [plain_approve]
+
+# The template turns merges on, or leaves the setting out.
+template-allowed template version: 1\nmerge:\n  allowed: true
+template-allowed template version: 1\nbot:\n  enabled: true
+# merge.allowed must be a real boolean: a quoted "true" is text.
+allowed-type charter merge:\n  allowed: "true"
+allowed-type template merge:\n  allowed: yes please
+# Unknown keys, at both levels.
+unknown-key charter foo: 1
+unknown-key charter merge:\n  allowed: false\n  auto: true
+# Removed rev 2 keys.
+removed-key charter review:\n  pass: unanimous
+removed-key charter stop:\n  on_repeat: true
+removed-key,unknown-key charter review:\n  pass: x\n  colour: red
+# merge.when values.
+merge-when charter merge:\n  when: [plain_approve, always]
+merge-when charter merge:\n  when: plain_approve
+# Round, minute and batch values.
+positive-int charter loops:\n  max_rounds: 0
+positive-int charter bot:\n  wait_minutes: -5
+positive-int charter bot:\n  max_rounds: "4"
+positive-int charter batch:\n  max_issues: true
+positive-int charter merge:\n  max_bot_rounds: 0
+positive-int charter loops:\n  max_fix_rounds: 2.5\nreview:\n  max_mutations: 0
+mutations-ceiling charter review:\n  max_mutations: 16
+# Shape.
+not-mapping charter - a\n- list
+not-mapping charter merge: true
+version charter version: 2
+yaml charter merge: [unclosed

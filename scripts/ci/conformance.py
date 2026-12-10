@@ -45,7 +45,7 @@ Checks (see --list-checks):
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10 and 11 are replayed against the committed probe
+                             10, 11 and 12 are replayed against the committed probe
                              corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
@@ -70,6 +70,17 @@ Checks (see --list-checks):
                              --strict (the gate runs --strict); `default` is
                              not cover (#112). The lookup rules mirror the
                              "Price lookup" rules in cost-report.md
+ 12. charter               — (#118) the example charters in
+                             docs/examples/charter/, this repo's
+                             .github/charter.yml and the template block in
+                             commands/setup-charter.md parse; every key is in
+                             the CHARTER_KEYS literal of src/workflows/quest.js
+                             (or its RESERVED_KEYS); no removed key
+                             (review.pass, stop.on_repeat); merge.allowed is a
+                             boolean, and false in the template; merge.when
+                             values are plain_approve or known_limits; round,
+                             minute and batch values are positive whole
+                             numbers; review.max_mutations is 15 or less
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -416,6 +427,10 @@ BOM_SCAN_GLOBS = (
     "mods/**/*.json",
     "mods/**/*.ts",
     "mods/**/*.tsx",
+    # #118: the quest workflow script is loaded by the Workflow tool, and the
+    # example charters are copied into user repositories.
+    "src/workflows/**/*.js",
+    "docs/examples/charter/*.yml",
 )
 
 # Check 7: the B6 verdict vocabulary (output-standards.md, fan-out-policy.md B6).
@@ -638,6 +653,8 @@ MOD_POLICY_PROBES = FIXTURES_DIR / "mod_policy_probes.txt"
 PIN_TABLE_PROBES = FIXTURES_DIR / "pin_table_probes.json"
 # Check 11 (#112): the documented model_prices example block.
 MODEL_PRICES_PROBES = FIXTURES_DIR / "model_prices_probes.json"
+# Check 12 (#118): bad and good charters.
+CHARTER_PROBES = FIXTURES_DIR / "charter_probes.txt"
 
 
 # --------------------------------------------------------------------------
@@ -1610,6 +1627,44 @@ def _replay_model_prices_probes(root: Path, rep: Report) -> None:
                 )
 
 
+def _replay_charter_probes(root: Path, rep: Report) -> None:
+    """Check 12's corpus: each probe's YAML is fed to charter_errors(), the
+    function check 12 runs, with the LIVE key lists from quest.js."""
+    where = str(CHARTER_PROBES)
+    path = root / CHARTER_PROBES
+    if not path.is_file():
+        rep.error(where, "probe corpus is missing — check 12 is unproven")
+        return
+    keys, reserved, err = charter_key_lists(root)
+    if err:
+        rep.error(where, f"cannot replay: {err}")
+        return
+    seen = 0
+    for lineno, expectation, payload in _read_probe_rows(path):
+        want = [] if expectation == "CLEAN" else expectation.split(",")
+        kind, _, yaml_text = payload.partition(" ")
+        if kind not in ("charter", "template") or any(w not in CHARTER_ERROR_CODES for w in want):
+            rep.error(
+                where,
+                f"line {lineno}: row must be `CLEAN|<code>[,<code>...] charter|template <yaml>` "
+                f"with codes from {sorted(CHARTER_ERROR_CODES)}, found {expectation!r} {kind!r}",
+            )
+            continue
+        seen += 1
+        found = charter_errors(
+            yaml_text.replace("\\n", "\n"), keys, reserved, template=(kind == "template")
+        )
+        got = sorted({code for code, _ in found})
+        if got != sorted(set(want)):
+            rep.error(
+                where,
+                f"line {lineno}: check 12 drifted — expected {sorted(set(want)) or ['(none)']}, "
+                f"detector reported {[m for _, m in found] or ['(none)']}",
+            )
+    if seen == 0:
+        rep.error(where, "probe corpus contains no probes")
+
+
 def check_probe_corpus(root: Path, rep: Report) -> None:
     """Assert the verdict and BOM detectors fire on every committed defective
     probe and on no control probe.
@@ -1624,6 +1679,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_mod_policy_probes(root, rep)
     _replay_pin_table_probes(root, rep)
     _replay_model_prices_probes(root, rep)
+    _replay_charter_probes(root, rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -2054,6 +2110,154 @@ def check_model_prices(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 12 — the charter files for /chaos:quest (#118)
+# --------------------------------------------------------------------------
+
+QUEST_SCRIPT = Path("src") / "workflows" / "quest.js"
+QUEST_MAIN_MARKER = "// ---- quest main ----"
+SETUP_CHARTER = Path("commands") / "setup-charter.md"
+CHARTER_TEMPLATE_RE = re.compile(r"<!-- chaos:charter-template -->\s*```ya?ml\n(.*?)\n```", re.S)
+CHARTER_EXAMPLES = Path("docs") / "examples" / "charter"
+REPO_CHARTER = Path(".github") / "charter.yml"
+CHARTER_REMOVED = ("review.pass", "stop.on_repeat")
+CHARTER_POSITIVE_INT = (
+    "loops.max_rounds", "loops.max_fix_rounds", "review.max_mutations",
+    "bot.wait_minutes", "bot.max_rounds", "batch.max_issues",
+)
+CHARTER_MAX_MUTATIONS = 15
+CHARTER_MERGE_WHEN = ("plain_approve", "known_limits")
+# Every code charter_errors() can report; the probe corpus names them.
+CHARTER_ERROR_CODES = frozenset({
+    "yaml", "not-mapping", "version", "unknown-key", "removed-key",
+    "allowed-type", "template-allowed", "merge-when", "positive-int",
+    "mutations-ceiling",
+})
+
+
+def charter_key_lists(root: Path) -> tuple[list[str], list[str], str]:
+    """CHARTER_KEYS and RESERVED_KEYS from quest.js, read from the text above
+    the "quest main" marker (the pure part, which the harness also loads).
+    Returns (keys, reserved, error)."""
+    try:
+        text = (root / QUEST_SCRIPT).read_text(encoding="utf-8")
+    except OSError as exc:
+        return [], [], f"{QUEST_SCRIPT} unreadable: {exc}"
+    head, found, _ = text.partition(QUEST_MAIN_MARKER)
+    if not found:
+        return [], [], f"{QUEST_SCRIPT}: marker line {QUEST_MAIN_MARKER!r} not found"
+    keys = parse_ts_string_list(head, "CHARTER_KEYS")
+    reserved = parse_ts_string_list(head, "RESERVED_KEYS")
+    if not keys or reserved is None:
+        return [], [], (
+            f"{QUEST_SCRIPT}: CHARTER_KEYS and RESERVED_KEYS must each be one "
+            "`const NAME = [...]` list of string literals"
+        )
+    return keys, reserved, ""
+
+
+def charter_errors(
+    yaml_text: str, keys: list[str], reserved: list[str], template: bool = False
+) -> list[tuple[str, str]]:
+    """Pure check shared by check 12 and its probe corpus (check 8). Returns
+    (code, message) pairs; the code is one of CHARTER_ERROR_CODES."""
+    try:
+        raw = yaml.safe_load(yaml_text)
+    except yaml.YAMLError as exc:
+        return [("yaml", f"not valid YAML: {exc}")]
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        return [("not-mapping", "the charter is not a mapping")]
+    out: list[tuple[str, str]] = []
+    values: dict[str, object] = {}
+    for top in sorted(raw, key=str):
+        val = raw[top]
+        if top in reserved:
+            continue
+        if top == "version":
+            if "version" not in keys:
+                out.append(("unknown-key", "unknown key 'version'"))
+            elif val != 1 or isinstance(val, bool):
+                out.append(("version", f"version must be 1, found {val!r}"))
+            continue
+        if not isinstance(val, dict):
+            if any(k.startswith(f"{top}.") for k in keys):
+                out.append(("not-mapping", f"{top!r} must be a mapping"))
+            else:
+                out.append(("unknown-key", f"unknown key {top!r}"))
+            continue
+        for sub in sorted(val, key=str):
+            key = f"{top}.{sub}"
+            if key in CHARTER_REMOVED:
+                out.append(("removed-key", f"{key} was removed: the loop rule is fixed and has no setting"))
+            elif key not in keys:
+                out.append(("unknown-key", f"unknown key {key!r} (not in CHARTER_KEYS of {QUEST_SCRIPT})"))
+            else:
+                values[key] = val[sub]
+
+    if "merge.allowed" in values:
+        allowed = values["merge.allowed"]
+        if not isinstance(allowed, bool):
+            out.append(("allowed-type", f"merge.allowed must be true or false, found {allowed!r}"))
+        elif template and allowed:
+            out.append(("template-allowed", "merge.allowed must be false in the setup-charter template"))
+    elif template:
+        out.append(("template-allowed", "the setup-charter template must set merge.allowed: false"))
+    if "merge.when" in values:
+        when = values["merge.when"]
+        bad = [w for w in when if w not in CHARTER_MERGE_WHEN] if isinstance(when, list) else [when]
+        if bad:
+            out.append(("merge-when", f"merge.when values must be in {list(CHARTER_MERGE_WHEN)}, found {bad!r}"))
+    for key in CHARTER_POSITIVE_INT + ("merge.max_bot_rounds",):
+        if key not in values:
+            continue
+        v = values[key]
+        if key == "merge.max_bot_rounds" and v is None:
+            continue
+        if isinstance(v, bool) or not isinstance(v, int) or v <= 0:
+            out.append(("positive-int", f"{key} must be a positive whole number, found {v!r}"))
+        elif key == "review.max_mutations" and v > CHARTER_MAX_MUTATIONS:
+            out.append(("mutations-ceiling", f"review.max_mutations {v} is above the ceiling of {CHARTER_MAX_MUTATIONS}"))
+    return out
+
+
+def check_charter(root: Path, rep: Report) -> None:
+    """The charter files /chaos:quest and /chaos:setup-charter ship parse, use
+    only known keys and keep the safety values: a template that turned merges
+    on, or an example with a key the script ignores, would mislead users."""
+    keys, reserved, err = charter_key_lists(root)
+    if err:
+        rep.error(str(QUEST_SCRIPT), err)
+        return
+    sources: list[tuple[str, str, bool]] = []
+    examples = sorted((root / CHARTER_EXAMPLES).glob("*.yml"))
+    if not examples:
+        rep.error(str(CHARTER_EXAMPLES), "no example charters (*.yml) found")
+    for path in examples + [root / REPO_CHARTER]:
+        try:
+            sources.append((rel(root, path), path.read_text(encoding="utf-8"), False))
+        except OSError as exc:
+            rep.error(rel(root, path), f"unreadable: {exc}")
+    try:
+        md = (root / SETUP_CHARTER).read_text(encoding="utf-8")
+    except OSError as exc:
+        rep.error(str(SETUP_CHARTER), f"unreadable: {exc}")
+        md = None
+    if md is not None:
+        blocks = CHARTER_TEMPLATE_RE.findall(md)
+        if len(blocks) != 1:
+            rep.error(
+                str(SETUP_CHARTER),
+                f"expected one fenced YAML block after <!-- chaos:charter-template -->, found {len(blocks)}",
+            )
+        else:
+            sources.append((f"{SETUP_CHARTER} (template)", blocks[0], True))
+    for where, text, is_template in sources:
+        for _, msg in charter_errors(text, keys, reserved, template=is_template):
+            rep.error(where, msg)
+
+
+# --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
 
@@ -2070,10 +2274,11 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10 and 11 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11 and 12 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
+    ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
