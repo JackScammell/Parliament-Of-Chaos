@@ -1,0 +1,555 @@
+#!/usr/bin/env bash
+# ============================================================================
+# Parliament of Chaos — /chaos:trial fixed script (#120)
+#
+# Starts and stops the app, runs the checks and guards every setting first.
+# Bash only (plus grep, sed, awk, tr, ps, curl); runs on macOS bash 3.2.
+#
+# Use:  bash trial.sh <command> <trial-dir> [args]
+#   guard [--new-run]   check the settings; --new-run also starts runs/<k>/ empty
+#   prepare             run trial.prepare
+#   check <i>           run check command i (1-based)
+#   up                  seed, start and wait for ready (with a watchdog)
+#   run <id> -- <cmd>   guard <cmd>, then run it; output to out/<id>.txt
+#   scan <id>           secret scan of shots/S<id>.png before an upload
+#   status              TRIAL status <pass|fail> checks=<p>/<t> shots=<n>
+#   down                stop the app this folder started (safe twice)
+#
+# Input: <trial-dir>/trial.args, `key=value` lines (a list repeats its key).
+# Exit: 0 pass, 1 fail, 2 usage error, 3 refused. The last line is always
+#   TRIAL <command> <pass|fail|refused|error> <reason> [hosts=<h1>,<h2>]
+# A reason holds key names, relative paths and printable hosts, never a value.
+# Reference: docs/trial.md.
+# ============================================================================
+set -o pipefail
+umask 077
+
+SELF="${BASH_SOURCE[0]}"
+SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd)"
+SELF="$SCRIPT_DIR/$(basename "$SELF")"
+SCAN_PATTERNS="$SCRIPT_DIR/picture-scan.txt"
+CMD="${1:-}"
+TDIR="${2:-}"
+TAB="$(printf '\t')"
+
+finish() { # status reason [extra]; prints the last line and exits
+  local st="$1" reason="$2" extra="${3:-}" code
+  case "$st" in pass) code=0 ;; fail) code=1 ;; error) code=2 ;; refused) code=3 ;; *) code=2 ;; esac
+  echo "TRIAL ${CMD:-none} $st $reason${extra:+ $extra}"
+  exit "$code"
+}
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
+
+case "$CMD" in guard|prepare|check|up|run|scan|status|down) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
+[ -n "$TDIR" ] && [ -d "$TDIR" ] || finish error no-trial-dir
+TDIR="$(cd "$TDIR" && pwd)"
+ARGS="$TDIR/trial.args"
+[ -f "$ARGS" ] || finish error no-trial-args
+
+# ---------- trial.args ----------
+KNOWN_KEYS=" workdir mode surface prepare seed start stop ready ready_seconds check_seconds max_minutes url env_files pass_env allow_hosts outside_hosts deny_hosts user_paths browser screenshots tester_notes max_steps check watchdog_seconds run "
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in ''|'#'*) continue ;; esac
+  key="${line%%=*}"
+  [ "$key" != "$line" ] || finish error "args-line-without-key"
+  case "$KNOWN_KEYS" in *" $key "*) ;; *) finish error "unknown-args-key:$(printf '%s' "$key" | tr -cd 'A-Za-z0-9_.-' | cut -c1-40)" ;; esac
+done < "$ARGS"
+arg_list() { grep -E "^$1=" "$ARGS" | sed "s/^$1=//"; }
+arg_get() { arg_list "$1" | head -n 1; }
+int_arg() { # key default
+  local v; v="$(arg_get "$1")"
+  case "$v" in ''|*[!0-9]*) echo "$2" ;; *) [ "$v" -gt 0 ] && echo "$v" || echo "$2" ;; esac
+}
+
+WORKDIR="$(arg_get workdir)"
+[ -n "$WORKDIR" ] && [ -d "$WORKDIR" ] || finish error no-workdir
+WORKDIR="$(cd "$WORKDIR" && pwd)"
+CHECK_SECONDS="$(int_arg check_seconds 540)"; [ "$CHECK_SECONDS" -le 580 ] || CHECK_SECONDS=540
+READY_SECONDS="$(int_arg ready_seconds 120)"; [ "$READY_SECONDS" -le 300 ] || READY_SECONDS=120
+MAX_MINUTES="$(int_arg max_minutes 30)"
+WATCHDOG_SECONDS="$(int_arg watchdog_seconds $((MAX_MINUTES * 60)))"
+RUN_K="$(arg_get run)"; case "$RUN_K" in ''|*[!0-9]*) RUN_K=1 ;; esac
+RUN_DIR="$TDIR/runs/$RUN_K"
+PRE_DIR="$TDIR/preflight"
+URL="$(arg_get url)"
+READY="$(arg_get ready)"
+ALLOW="$(arg_list allow_hosts | tr '[:upper:]' '[:lower:]')"
+OUTSIDE="$(arg_list outside_hosts | tr '[:upper:]' '[:lower:]')"
+DENY="$(arg_list deny_hosts | tr '[:upper:]' '[:lower:]')"
+
+new_run_dir() { rm -rf "$RUN_DIR"; mkdir -p "$RUN_DIR/checks" "$RUN_DIR/out" "$RUN_DIR/cli" "$RUN_DIR/shots"; chmod 700 "$RUN_DIR"; }
+ensure_run_dir() { [ -d "$RUN_DIR" ] || new_run_dir; mkdir -p "$RUN_DIR/checks" "$RUN_DIR/out" "$RUN_DIR/cli" "$RUN_DIR/shots"; }
+
+# ---------- clean environment ----------
+CLEAN_ENV=()
+add_env() { local n="$1"; case "$n" in ''|*[!A-Za-z0-9_]*) return ;; esac; if [ -n "${!n+x}" ]; then CLEAN_ENV[${#CLEAN_ENV[@]}]="$n=${!n}"; fi; }
+build_env() {
+  local n
+  CLEAN_ENV=()
+  for n in PATH HOME USER LOGNAME LANG LC_ALL TMPDIR TERM SHELL; do add_env "$n"; done
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*)
+    for n in SYSTEMROOT SystemRoot WINDIR windir COMSPEC ComSpec PATHEXT TEMP TMP USERPROFILE APPDATA LOCALAPPDATA PROGRAMDATA ProgramData PROGRAMFILES ProgramFiles; do add_env "$n"; done ;;
+  esac
+  while IFS= read -r n; do add_env "$n"; done < <(arg_list pass_env)
+}
+build_env
+PASSED_NAMES() { local e; for e in "${CLEAN_ENV[@]}"; do echo "${e%%=*}"; done; }
+
+# Runs a command in workdir, in the clean environment, in its own process group,
+# with a time limit: TERM the group, wait 10 s, KILL. Sets RL_STATUS and RL_SECONDS.
+run_limited() { # secs log cmd
+  local secs="$1" log="$2" cmd="$3" start pid rc waited
+  start=$(date +%s)
+  set -m
+  (cd "$WORKDIR" && exec env -i "${CLEAN_ENV[@]}" bash -c "$cmd") >"$log" 2>&1 </dev/null &
+  pid=$!
+  set +m
+  RL_STATUS=""
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ $(( $(date +%s) - start )) -ge "$secs" ]; then
+      kill -TERM -- "-$pid" 2>/dev/null
+      waited=0
+      while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 10 ]; do sleep 1; waited=$((waited + 1)); done
+      kill -KILL -- "-$pid" 2>/dev/null
+      RL_STATUS=timeout
+      break
+    fi
+    sleep 1
+  done
+  wait "$pid" 2>/dev/null; rc=$?
+  RL_SECONDS=$(( $(date +%s) - start ))
+  [ -n "$RL_STATUS" ] || { [ "$rc" -eq 0 ] && RL_STATUS=pass || RL_STATUS=fail; }
+}
+row_check() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$RUN_DIR/checks.tsv"; }
+
+# ---------- the guard ----------
+ROWS=""      # file of host<TAB>rule<TAB>source rows
+add_row() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$ROWS"; }
+
+scan_hit() { # text -> category of the first picture-scan.txt pattern it matches
+  local text="$1" cat re
+  [ -f "$SCAN_PATTERNS" ] || { echo "no-patterns"; return; }
+  while IFS="$TAB" read -r cat re; do
+    case "$cat" in ''|'#'*) continue ;; esac
+    [ -n "$re" ] || continue
+    if [ "$cat" = email ]; then
+      if printf '%s\n' "$text" | grep -oE -- "$re" | grep -viE '@([A-Za-z0-9-]+\.)*(example\.(com|org|net)|[A-Za-z0-9-]+\.(test|example|invalid|localhost))$' | grep -q .; then echo email; return; fi
+    elif printf '%s\n' "$text" | grep -qE -- "$re"; then echo "$cat"; return; fi
+  done < "$SCAN_PATTERNS"
+}
+printable() { # host -> the host, or <hidden>
+  local h="$1"
+  if printf '%s' "$h" | grep -qE '^([A-Za-z0-9._-]{1,253}|\[[0-9A-Fa-f:.]+\])$' && [ -z "$(scan_hit "$h")" ]; then echo "$h"; else echo "<hidden>"; fi
+}
+in_list() { # needle list
+  local x
+  while IFS= read -r x; do [ -n "$x" ] && [ "$x" = "$1" ] && return 0; done <<EOF
+$2
+EOF
+  return 1
+}
+is_local() { # host (lower case)
+  local h="${1%%\\*}"
+  h="${h#[}"; h="${h%]}"
+  case "$h" in localhost|::1|0:0:0:0:0:0:0:1|.|'(local)'|'(localdb)'|0.0.0.0) return 0 ;; esac
+  printf '%s' "$h" | grep -qE '^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' && return 0
+  in_list "$h" "$ALLOW"
+}
+deny_hit() { # text -> the first deny entry it holds (substring, any case)
+  local t d; t="$(lower "$1")"
+  while IFS= read -r d; do [ -n "$d" ] || continue; case "$t" in *"$d"*) echo "$d"; return 0 ;; esac; done <<EOF
+$DENY
+EOF
+  return 1
+}
+DS_SCHEMES='(^|:)(postgres|postgresql|mysql|mariadb|sqlserver|mssql|mongodb|mongodb\+srv|redis|rediss|amqp|amqps)$'
+ds_name() { upper "$1" | grep -qE 'DB|DATABASE|SQL|MONGO|REDIS|(^|[^A-Z])PG'; }
+
+classify() { # host ds(0|1) ctx(config|test) source
+  local h="$1" ds="$2" ctx="$3" src="$4" lh
+  [ -n "$h" ] || return
+  lh="$(lower "$h")"
+  case "$h" in *'${'*|*'$'*) add_row "<hidden>" placeholder "$src"; return ;; esac
+  if printf '%s' "$h" | grep -qE '%[^%]+%'; then add_row "<hidden>" placeholder "$src"; return; fi
+  deny_hit "$lh" >/dev/null && return  # the line's deny row is already there
+  is_local "$lh" && return
+  if in_list "$lh" "$OUTSIDE"; then
+    if [ "$ctx" = test ]; then add_row "$(printable "$h")" outside-host-in-test "$src"
+    elif [ "$ds" = 1 ]; then add_row "$(printable "$h")" outside-host-as-data-store "$src"; fi
+    return
+  fi
+  if [ "$ds" = 1 ]; then add_row "$(printable "$h")" data-store "$src"; else add_row "$(printable "$h")" unknown "$src"; fi
+}
+host_of_value() { # a bare value -> host (cut at whitespace, /, :port)
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v#\"}"; v="${v#\'}"
+  v="${v%%[[:space:]]*}"; v="${v%%[\"\',]*}"
+  case "$v" in '['*) v="${v%%]*}]" ;; *::*) ;; *) v="${v%%[/?#]*}"; v="${v%%:*}" ;; esac
+  printf '%s' "$v"
+}
+
+# One line of text from one source. ctx: config (outside hosts may pass) or test.
+scan_line() { # line ctx source-base keyed(0|1)
+  local line="$1" ctx="$2" base="$3" keyed="$4" src key="" val tok scheme rest h d found=0 ds=0 kv
+  case "$line" in *'"$schema"'*) return ;; esac
+  kv="$(printf '%s\n' "$line" | sed -nE 's/^[[:space:]]*(export[[:space:]]+|-[[:space:]]+)?"?([A-Za-z_][A-Za-z0-9_.-]*)"?[[:space:]]*(=|:[[:space:]]|:$)(.*)$/\2/p' | head -n 1)"
+  if [ -n "$kv" ]; then key="$kv"; val="$(printf '%s\n' "$line" | sed -nE 's/^[[:space:]]*(export[[:space:]]+|-[[:space:]]+)?"?[A-Za-z_][A-Za-z0-9_.-]*"?[[:space:]]*(=|:[[:space:]]|:$)(.*)$/\3/p' | head -n 1)"; fi
+  if [ "$keyed" = 1 ] && [ -n "$key" ]; then src="$base:$key"; else src="$base"; fi
+  ds_name "$key $base" && ds=1
+  d="$(deny_hit "$line")" && add_row "$(printable "$d")" deny "$src"
+  # Pattern 1: scheme://[user[:pass]@]host[:port]
+  while IFS= read -r tok; do
+    [ -n "$tok" ] || continue
+    scheme="$(lower "${tok%%://*}")"; rest="${tok#*://}"
+    h="$rest"; case "$h" in *@*) h="${h##*@}" ;; esac
+    h="${h%%[/?#]*}"
+    case "$h" in '['*) h="${h%%]*}]" ;; *) h="${h%%:*}" ;; esac
+    found=1
+    if [ "$ds" = 1 ] || printf '%s' "$scheme" | grep -qE "$DS_SCHEMES|(^|:)jdbc:"; then classify "$h" 1 "$ctx" "$src"; else classify "$h" 0 "$ctx" "$src"; fi
+  done < <(printf '%s\n' "$line" | grep -oE '[A-Za-z][A-Za-z0-9+.:-]*://[^][:space:]"'"'"'<>;,)(]*(\[[^]]*\][^[:space:]"'"'"'<>;,)(]*)?')
+  # Pattern 2: connection-string keys (Server=, Data Source=, Host=, ...)
+  if printf '%s' "$line" | grep -q ';' || printf '%s' "$line" | grep -qiE '(server|data source)[[:space:]]*='; then
+    while IFS= read -r tok; do
+      [ -n "$tok" ] || continue
+      h="${tok#*=}"; h="${h#"${h%%[![:space:]]*}"}"
+      case "$(lower "$h")" in tcp:*) h="${h#???:}" ;; esac
+      case "$h" in *://*) continue ;; esac
+      found=1; classify "$h" 1 "$ctx" "$src"
+    done < <(printf '%s\n' "$line" | grep -oiE '(^|[;"'"'"'=[:space:]])(server|data source|host|address|addr|hostname)[[:space:]]*=[[:space:]]*[^;,\\[:space:]"'"'"']+' | sed -E 's/^[;"'"'"'=[:space:]]//')
+  fi
+  # Pattern 4: host flags of database tools
+  if printf '%s' "$line" | grep -qE '(^|[^A-Za-z0-9_-])(psql|mysql|mariadb|sqlcmd|redis-cli|mongosh|pg_dump|pg_restore)([[:space:]]|$)'; then
+    while IFS= read -r tok; do
+      [ -n "$tok" ] || continue
+      h="$(printf '%s' "$tok" | sed -E 's/^[[:space:]]*(-h|-S|--host)[=[:space:]]*//')"
+      case "$h" in /*|'') continue ;; esac
+      found=1; classify "$(host_of_value "$h")" 1 "$ctx" "$src"
+    done < <(printf '%s\n' "$line" | grep -oE '(^|[[:space:]])(-h[[:space:]]*|-S[[:space:]]+|--host[=[:space:]])[^[:space:]"'"'"';|&]+')
+  fi
+  [ "$found" = 1 ] && return
+  # Patterns 3 and 5: host keys as key=value, key: value, "key": "value"
+  if [ -n "$key" ]; then
+    case "$(upper "$key")" in
+      SERVER|HOST|ADDRESS|ADDR|HOSTNAME|*HOST|*HOSTNAME|*SERVER|*ADDR|*ADDRESS|*ENDPOINT)
+        h="$(host_of_value "$val")"
+        [ -n "$h" ] && classify "$h" "$ds" "$ctx" "$src" ;;
+    esac
+  fi
+  # Inline env assignments in commands: NAME=value cmd
+  if [ "$keyed" = 0 ]; then
+    while IFS= read -r tok; do
+      [ -n "$tok" ] || continue
+      key="${tok%%=*}"; key="${key##*[[:space:]]}"
+      case "$(upper "$key")" in
+        *HOST|*HOSTNAME|*SERVER|*ADDR|*ADDRESS|*ENDPOINT)
+          h="$(host_of_value "${tok#*=}")"; ds=0; ds_name "$key" && ds=1
+          [ -n "$h" ] && classify "$h" "$ds" "$ctx" "$src:$key" ;;
+      esac
+    done < <(printf '%s\n' "$line" | grep -oE '(^|[[:space:]])[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*')
+  fi
+}
+scan_file() { # path ctx source-base
+  local f="$1" ctx="$2" base="$3" line
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *[![:space:]]*) ;; *) continue ;; esac
+    case "${line#"${line%%[![:space:]]*}"}" in '#'*|'//'*|'<!--'*) continue ;; esac
+    scan_line "$line" "$ctx" "$base" 1
+  done < "$f"
+}
+scan_text() { # text ctx source
+  local line
+  while IFS= read -r line; do [ -n "$line" ] && scan_line "$line" "$2" "$3" 0; done <<EOF
+$1
+EOF
+}
+relpath() { local p="$1"; case "$p" in "$WORKDIR"/*) echo "${p#"$WORKDIR"/}" ;; *) echo "$(basename "$p")" ;; esac; }
+
+guard_config_files() {
+  local d f id sec
+  for d in "$WORKDIR/" "$WORKDIR"/*/; do
+    [ -d "$d" ] || continue
+    case "$(basename "$d")" in node_modules|.git|bin|obj) continue ;; esac
+    for f in "$d".env "$d".env.* "$d"appsettings*.json "$d"Properties/launchSettings.json "$d"config/database.yml \
+             "$d"docker-compose*.yml "$d"docker-compose*.yaml "$d"compose*.yml "$d"compose*.yaml \
+             "$d"web.config "$d"Web.config "$d"App.config "$d"app.config "$d"local.settings.json; do
+      [ -f "$f" ] || continue
+      case "$f" in *.example|*.sample|*.template) continue ;; esac
+      scan_file "$f" config "$(relpath "$f")"
+    done
+    if [ -f "$d"package.json ]; then
+      awk '/"scripts"[[:space:]]*:/{on=1} on{print} on&&/}/{exit}' "$d"package.json > "$ROWS.pkg"
+      scan_file "$ROWS.pkg" config "$(relpath "$d"package.json)"
+    fi
+    for f in "$d"*.csproj; do
+      [ -f "$f" ] || continue
+      for id in $(grep -oE '<UserSecretsId>[A-Za-z0-9._-]+</UserSecretsId>' "$f" | sed -E 's/<[^>]+>//g'); do
+        for sec in "$HOME/.microsoft/usersecrets/$id/secrets.json" "${APPDATA:-/nonexistent}/Microsoft/UserSecrets/$id/secrets.json"; do
+          [ -f "$sec" ] && scan_file "$sec" config "usersecrets:$id"
+        done
+      done
+    done
+  done
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in /*) ;; *) f="$WORKDIR/$f" ;; esac
+    if [ -f "$f" ]; then scan_file "$f" config "$(relpath "$f")"; else add_row - missing-env-file "charter:trial.env_files"; fi
+  done < <(arg_list env_files)
+}
+guard_variables() {
+  local n v
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    if in_list "$n" "$(arg_list pass_env)" || printf '%s' "$n" | grep -qiE 'URL|URI|HOST|SERVER|DSN|CONN|DATABASE|DB_|REDIS|MONGO|AMQP|SMTP|ENDPOINT'; then
+      v="${!n}"
+      case "$n" in PATH|HOME|USER|LOGNAME|LANG|LC_ALL|TMPDIR|TERM|SHELL) continue ;; esac
+      scan_line "$n=$v" config "env:$n" 0
+    fi
+  done < <(PASSED_NAMES)
+}
+guard_commands() { # extra: run-id and command (test context)
+  local k i c
+  for k in prepare seed start stop; do c="$(arg_get "$k")"; [ -n "$c" ] && scan_text "$c" config "charter:trial.$k"; done
+  for k in ready url; do c="$(arg_get "$k")"; [ -n "$c" ] && scan_text "$c" test "charter:trial.$k"; done
+  i=0
+  while IFS= read -r c; do i=$((i + 1)); [ -n "$c" ] && scan_text "$c" config "charter:checks.commands.$i"; done < <(arg_list check)
+  [ -f "$TDIR/scroll.json" ] && scan_file "$TDIR/scroll.json" test "scroll.json"
+}
+guard_allow() {
+  local h ans
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    case "$h" in localhost|::1) continue ;; esac
+    if printf '%s' "$h" | grep -qE '^[0-9.]+$|:'; then
+      printf '%s' "$h" | grep -qE '^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$|^::1$' || add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"
+      continue
+    fi
+    if command -v getent >/dev/null 2>&1; then ans="$(getent hosts "$h" 2>/dev/null | awk '{print $1}')"
+    elif command -v dscacheutil >/dev/null 2>&1; then ans="$(dscacheutil -q host -a name "$h" 2>/dev/null | awk '/^ip(v6)?_address:/{print $2}')"
+    else add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"; continue; fi
+    while IFS= read -r a; do
+      [ -n "$a" ] || continue
+      printf '%s' "$a" | grep -qE '^127\.|^::1$' || { add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"; break; }
+    done <<EOF
+$ans
+EOF
+  done <<EOF
+$ALLOW
+EOF
+}
+engine_ok() { # endpoint
+  local e; e="$(lower "$1")"
+  case "$e" in unix://*|npipe://*|'') return 0 ;; esac
+  local h="${e#*://}"; h="${h##*@}"; h="${h%%[/?#]*}"; case "$h" in '['*) h="${h%%]*}]" ;; *) h="${h%%:*}" ;; esac
+  in_list "$h" "$OUTSIDE" && return 1
+  is_local "$h"
+}
+guard_engines() {
+  local out
+  if command -v docker >/dev/null 2>&1; then
+    if [ -n "${DOCKER_HOST:-}" ]; then out="$DOCKER_HOST"
+    else out="$(docker context ls --format '{{if .Current}}{{.DockerEndpoint}}{{end}}' 2>/dev/null)" || { add_row - remote-engine engine:docker; out=""; }
+    fi
+    while IFS= read -r e; do [ -n "$e" ] || continue; engine_ok "$e" || add_row "$(printable "$(host_of_value "${e#*://}" | sed 's/.*@//')")" remote-engine engine:docker; done <<EOF
+$out
+EOF
+  fi
+  if command -v podman >/dev/null 2>&1; then
+    if [ -n "${CONTAINER_HOST:-}" ]; then out="$CONTAINER_HOST"
+    else out="$(podman system connection list --format '{{if .Default}}{{.URI}}{{end}}' 2>/dev/null)" || { add_row - remote-engine engine:podman; out=""; }
+    fi
+    while IFS= read -r e; do [ -n "$e" ] || continue; engine_ok "$e" || add_row "$(printable "$(host_of_value "${e#*://}" | sed 's/.*@//')")" remote-engine engine:podman; done <<EOF
+$out
+EOF
+  fi
+}
+answers() { # url -> 0 when something answers there
+  local code
+  code="$(curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null)"
+  [ -n "$code" ] && [ "$code" != 000 ]
+}
+
+# guard <out-file> [run-id command]. Exit status 3 when it refused.
+run_guard() {
+  local out="$1" rid="${2:-}" rcmd="${3:-}" f
+  ROWS="$(mktemp "${TMPDIR:-/tmp}/trial-guard.XXXXXX")" || finish error mktemp
+  guard_config_files
+  guard_variables
+  guard_commands
+  guard_allow
+  guard_engines
+  if [ -n "$rid" ]; then
+    scan_text "$rcmd" test "run:$rid"
+    for f in $(printf '%s\n' "$rcmd" | grep -oE 'cli/[A-Za-z0-9._-]+'); do
+      [ -f "$RUN_DIR/$f" ] && scan_file "$RUN_DIR/$f" test "$f"
+    done
+  fi
+  awk '!seen[$0]++' "$ROWS" > "$ROWS.u"
+  mkdir -p "$(dirname "$out")"
+  cat "$ROWS.u" >> "$out"
+  GUARD_ROWS="$(cat "$ROWS.u")"
+  rm -f "$ROWS" "$ROWS.u" "$ROWS.pkg"
+  [ -z "$GUARD_ROWS" ]
+}
+refused() { # finish with the hosts of GUARD_ROWS
+  local hosts n
+  hosts="$(printf '%s\n' "$GUARD_ROWS" | awk -F'\t' '$1!="-" && !s[$1]++{printf "%s%s", (n++?",":""), $1}')"
+  n="$(printf '%s\n' "$GUARD_ROWS" | grep -c .)"
+  printf '%s\n' "$GUARD_ROWS" | awk -F'\t' '{print "  refused: " $1 " (" $2 ") from " $3}'
+  finish refused "rows=$n" "${hosts:+hosts=$hosts}"
+}
+guard_in_run() { ensure_run_dir; run_guard "$RUN_DIR/guard.tsv" "$@" || refused; }
+
+# ---------- the app ----------
+pid_start() { ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//'; }
+do_down() {
+  local pg st now waited c
+  c="$(arg_get stop)"
+  if [ -n "$c" ] && [ -f "$TDIR/app.pid" ]; then ensure_run_dir; run_limited 60 "$RUN_DIR/checks/stop.log" "$c"; fi
+  if [ -f "$TDIR/app.pid" ]; then
+    pg="$(cut -f1 "$TDIR/app.pid")"; st="$(cut -f2- "$TDIR/app.pid")"
+    case "$pg" in ''|*[!0-9]*) pg="" ;; esac
+    now=""; [ -n "$pg" ] && now="$(pid_start "$pg")"
+    if [ -n "$pg" ] && [ -n "$st" ] && [ "$now" = "$st" ]; then
+      kill -TERM -- "-$pg" 2>/dev/null
+      waited=0
+      while kill -0 "$pg" 2>/dev/null && [ "$waited" -lt 10 ]; do sleep 1; waited=$((waited + 1)); done
+      kill -KILL -- "-$pg" 2>/dev/null
+    fi
+    rm -f "$TDIR/app.pid"
+  fi
+  if [ -f "$TDIR/watchdog.pid" ]; then
+    if [ -z "${TRIAL_WATCHDOG:-}" ]; then
+      pg="$(cut -f1 "$TDIR/watchdog.pid")"; st="$(cut -f2- "$TDIR/watchdog.pid")"
+      case "$pg" in ''|*[!0-9]*) ;; *) [ "$(pid_start "$pg")" = "$st" ] && kill -TERM -- "-$pg" 2>/dev/null ;; esac
+    fi
+    rm -f "$TDIR/watchdog.pid"
+  fi
+}
+up_fail() { # reason
+  [ -f "$RUN_DIR/app.log" ] && tail -n 20 "$RUN_DIR/app.log" > "$RUN_DIR/checks/up.log"
+  row_check up fail "$(( $(date +%s) - UP_START ))"
+  do_down
+  finish fail "$1"
+}
+do_up() {
+  local start seed limit pid rc t c
+  UP_START=$(date +%s)
+  ensure_run_dir
+  do_down   # a left-over app from this folder
+  run_guard "$RUN_DIR/guard.tsv" || refused
+  for c in "$URL" "$READY"; do
+    case "$c" in http://*|https://*)
+      if answers "$c"; then printf '%s\t%s\t%s\n' "-" port-in-use "charter:trial.url" >> "$RUN_DIR/guard.tsv"; GUARD_ROWS="$(printf -- '-\tport-in-use\tcharter:trial.url')"; refused; fi ;;
+    esac
+  done
+  seed="$(arg_get seed)"
+  if [ -n "$seed" ]; then
+    limit=$((560 - READY_SECONDS)); [ "$CHECK_SECONDS" -lt "$limit" ] && limit="$CHECK_SECONDS"
+    run_limited "$limit" "$RUN_DIR/checks/seed.log" "$seed"
+    row_check seed "$RL_STATUS" "$RL_SECONDS"
+    [ "$RL_STATUS" = pass ] || finish fail "seed-$RL_STATUS"
+  fi
+  start="$(arg_get start)"
+  [ -n "$start" ] || finish error no-start
+  set -m
+  (cd "$WORKDIR" && exec env -i "${CLEAN_ENV[@]}" bash -c "$start") >>"$RUN_DIR/app.log" 2>&1 </dev/null &
+  pid=$!
+  set +m
+  printf '%s\t%s\n' "$pid" "$(pid_start "$pid")" > "$TDIR/app.pid"
+  set -m
+  (TRIAL_WATCHDOG=1 nohup bash -c 'sleep "$1"; bash "$2" down "$3"' _ "$WATCHDOG_SECONDS" "$SELF" "$TDIR") >/dev/null 2>&1 </dev/null &
+  t=$!
+  set +m
+  printf '%s\t%s\n' "$t" "$(pid_start "$t")" > "$TDIR/watchdog.pid"
+  t=0
+  while [ "$t" -lt 5 ] && kill -0 "$pid" 2>/dev/null; do sleep 1; t=$((t + 1)); done
+  if ! kill -0 "$pid" 2>/dev/null; then
+    wait "$pid" 2>/dev/null; rc=$?
+    [ "$rc" -eq 0 ] || up_fail start-failed
+    [ -n "$(arg_get stop)" ] || up_fail detached-without-stop
+  fi
+  t=$(date +%s)
+  while :; do
+    case "$READY" in
+      http://*|https://*) code="$(curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' "$READY" 2>/dev/null)"; case "$code" in 2??|3??) break ;; esac ;;
+      '') up_fail no-ready ;;
+      *) (cd "$WORKDIR" && env -i "${CLEAN_ENV[@]}" bash -c "$READY") >/dev/null 2>&1 </dev/null && break ;;
+    esac
+    [ $(( $(date +%s) - t )) -ge "$READY_SECONDS" ] && up_fail not-ready
+    sleep 2
+  done
+  row_check up pass "$(( $(date +%s) - UP_START ))"
+  finish pass ready
+}
+
+# ---------- the screenshot scan ----------
+do_scan() {
+  local id="$1" png txt res host url_line text
+  case "$id" in ''|*[!A-Za-z0-9_-]*) finish error bad-step-id ;; esac
+  png="$RUN_DIR/shots/S$id.png"; txt="$RUN_DIR/shots/S$id.txt"; res="$RUN_DIR/shots/S$id.scan"
+  held() { echo "held $1" > "$res"; finish refused "held-$1"; }
+  [ -d "$RUN_DIR/shots" ] || finish error no-shots
+  [ -f "$png" ] && [ ! -L "$png" ] || held no-file
+  [ -f "$txt" ] && [ ! -L "$txt" ] || held no-text
+  [ "$(head -c 8 "$png" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] || held not-png
+  [ "$(wc -c < "$png" | tr -d ' ')" -le 5242880 ] || held too-large
+  url_line="$(grep -m1 -E '^url:' "$txt" | sed -E 's/^url:[[:space:]]*//')"
+  [ -n "$url_line" ] || held no-url
+  host="${url_line#*://}"; host="${host##*@}"; host="${host%%[/?#]*}"; case "$host" in '['*) host="${host%%]*}]" ;; *) host="${host%%:*}" ;; esac
+  case "$url_line" in about:blank) ;; *) is_local "$(lower "$host")" || held url-host ;; esac
+  text="$(cat "$txt"; LC_ALL=C tr -c '[:print:]' '\n' < "$png" | grep -E '.{6,}')"
+  if command -v tesseract >/dev/null 2>&1; then text="$text
+$(tesseract "$png" stdout 2>/dev/null)"; fi
+  local cat; cat="$(scan_hit "$text")"
+  [ -n "$cat" ] && held "$cat"
+  deny_hit "$text" >/dev/null && held deny
+  printf '%s\n' "$text" | grep -qE '[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]*@' && held url-credentials
+  printf '%s\n' "$text" | grep -qiE "(postgres|postgresql|mysql|mariadb|sqlserver|mssql|mongodb|mongodb\+srv|redis|rediss|amqp|amqps|jdbc:[a-z]+)://" && held data-store
+  printf '%s\n' "$text" | grep -qiE '(^|[;"'"'"'=[:space:]])(server|data source)[[:space:]]*=[^;]+;|(^|[;"'"'"'[:space:]])(host|address|addr|hostname)[[:space:]]*=[^;]+;' && held connection-string
+  printf '%s\n' "$text" | grep -qE '(^|[^A-Za-z0-9_-])(psql|mysql|mariadb|sqlcmd|redis-cli|mongosh|pg_dump|pg_restore)[[:space:]].*(-h|-S|--host)' && held data-store
+  echo pass > "$res"
+  finish pass clean
+}
+
+# ---------- commands ----------
+case "$CMD" in
+  guard)
+    if [ "${3:-}" = "--new-run" ]; then new_run_dir; run_guard "$RUN_DIR/guard.tsv" || refused
+    else rm -f "$PRE_DIR/guard.tsv"; mkdir -p "$PRE_DIR"; run_guard "$PRE_DIR/guard.tsv" || refused; fi
+    finish pass local-only ;;
+  prepare)
+    guard_in_run
+    c="$(arg_get prepare)"; [ -n "$c" ] || finish pass no-prepare
+    run_limited "$CHECK_SECONDS" "$RUN_DIR/checks/prepare.log" "$c"
+    row_check prepare "$RL_STATUS" "$RL_SECONDS"
+    [ "$RL_STATUS" = pass ] && finish pass prepare || finish fail "prepare-$RL_STATUS" ;;
+  check)
+    i="${3:-}"; case "$i" in ''|*[!0-9]*) finish error bad-check-index ;; esac
+    c="$(arg_list check | sed -n "${i}p")"; [ -n "$c" ] || finish error no-such-check
+    guard_in_run
+    run_limited "$CHECK_SECONDS" "$RUN_DIR/checks/$i.log" "$c"
+    row_check "$i" "$RL_STATUS" "$RL_SECONDS"
+    [ "$RL_STATUS" = pass ] && finish pass "check-$i" || finish fail "check-$i-$RL_STATUS" ;;
+  up) do_up ;;
+  run)
+    id="${3:-}"; case "$id" in ''|*[!A-Za-z0-9_-]*) finish error bad-step-id ;; esac
+    [ "${4:-}" = "--" ] && [ -n "${5:-}" ] || finish error usage
+    shift 4; c="$*"
+    guard_in_run "$id" "$c"
+    run_limited "$CHECK_SECONDS" "$RUN_DIR/out/$id.txt" "$c"
+    [ "$RL_STATUS" = pass ] && finish pass "run-$id" || finish fail "run-$id-$RL_STATUS" ;;
+  scan) do_scan "${3:-}" ;;
+  status)
+    total="$(arg_list check | grep -c .)"
+    passed=0; bad=0
+    if [ -f "$RUN_DIR/checks.tsv" ]; then
+      passed="$(awk -F'\t' '{s[$1]=$2} END{n=0; for (k in s) if (k ~ /^[0-9]+$/ && s[k]=="pass") n++; print n}' "$RUN_DIR/checks.tsv")"
+      bad="$(awk -F'\t' '{s[$1]=$2} END{n=0; for (k in s) if (s[k]!="pass") n++; print n}' "$RUN_DIR/checks.tsv")"
+    fi
+    shots=0; for f in "$RUN_DIR"/shots/S*.png; do [ -f "$f" ] && shots=$((shots + 1)); done
+    if [ "$passed" -eq "$total" ] && [ "$bad" -eq 0 ]; then st=pass; else st=fail; fi
+    echo "TRIAL status $st checks=$passed/$total shots=$shots"
+    [ "$st" = pass ] && exit 0 || exit 1 ;;
+  down) do_down; finish pass down ;;
+esac
