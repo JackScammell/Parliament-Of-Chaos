@@ -110,7 +110,11 @@ pull request branch cannot give itself merge rights.
    3. If the base-branch charter does not set `merge.allowed: true`, set
       `charter_raw.merge.allowed = false`.
 
-   A local file cannot turn a merge on or loosen when a merge happens.
+   A local file cannot turn a merge on or loosen when a merge happens. All
+   other keys, such as `bot.enabled`, `bot.max_rounds` and `review.*`, come
+   from the local file on purpose: they change how the quest works, not when
+   it merges. The script cannot tell which keys came from which file, so only
+   these three sub-steps keep the merge rules from the base branch.
    Print `pr.skill`, `merge.allowed` and `after.request_review` and ask the
    person to confirm. Any answer other than yes ends the command.
 8. If the number of issues is more than `batch.max_issues`, stop: "This run has
@@ -280,7 +284,10 @@ The script returns
    The entries come from workflow output. Validate each entry before you put
    its values in a command: `agent` matches `^grumpy-[a-z-]+$`, `stage` is one
    of `plan`, `build` or `bot-fix`, and `round` matches `^[0-9]+$`. Skip an
-   entry that fails, and say so in one line. Then run for each valid entry:
+   entry that fails, and say so in one line. Never run the command below for
+   an entry that fails: the checked values are the only text that goes into
+   it, and only in place of `<agent>`, `<stage>` and `<round>`. Then run for
+   each valid entry:
 
    ```bash
    umask 077

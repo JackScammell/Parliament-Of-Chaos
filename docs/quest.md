@@ -180,7 +180,8 @@ In the bot loop, after each bot review, in this order:
 Just before a merge, an agent reads the pull request head and its file list
 again, and the script decides again with that list. The file list from the
 last bot wait can be out of date after a fix push or a merge of the base
-branch. If the head moved, the quest hands over. A short SHA from an earlier
+branch. The merge check must return the full 40-character SHA, else the quest
+hands over. If the head moved, the quest hands over. A short SHA from an earlier
 agent matches when it has 7 or more characters and the full SHA starts with it.
 If the pull request changes 3000 files or more, the quest hands over, because
 the GitHub file list stops at 3000 files. The merge agent then checks that the
@@ -193,13 +194,30 @@ confirm. So with `merge.max_bot_rounds: 2`, a pull request that is behind, or
 that has new notes, after round 2 does not merge: the quest hands over.
 
 Every other case hands over: the quest requests `after.request_review` and marks
-a draft ready when `after.mark_ready` is true.
+a draft ready when `after.mark_ready` is true. When the script blocks a merge
+for a reason, the result line ends with that reason:
+
+| Result line text | Meaning |
+|---|---|
+| `high known limit <id>: needs a person` | A Known limits entry is `high` or `critical`. |
+| `touches protected files: needs a person` | The file list, from the bot wait or the merge check, has a protected path. |
+| `bot <verdict>: needs a person` | The stop was `known-limits`, but the last bot verdict asks for changes. |
+| `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
+| `PR file list unknown: needs a person` | The bot wait or the merge check gave no file list. |
+| `PR head is not a full SHA: needs a person` | The merge check did not return a 40-character SHA. |
+| `head changed before the merge: needs a person` | The head from the merge check, or at the merge, is not the head that the bot reviewed. |
+| `PR file list may be incomplete: needs a person` | The merge check gave no changed-file count, or a count of 3000 or more. |
+| `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
+| `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above. |
+
+These hand-overs keep the stop reason of the bot loop (for example
+`approved`). Only `checks failed` changes it, to `checks-failed`.
 
 Other stop reasons that the script reports (the `stop_reason` of the quest):
 
 | Reason | Meaning |
 |---|---|
-| `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `build-failed` also means that the implementer reported a failure. |
+| `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
 | `ship-failed` | The pull request was not opened. Run the command again to continue from the pushed branch. |
 | `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. |
 | `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. |
@@ -212,9 +230,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
 | `budget` | The run reached the agent limit. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
-
-With `bot.enabled: false`, the quest hands over after Ship (stop reason
-`no-bot`, line "no review bot").
+| `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
 The command itself skips an issue before the script starts, with
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `already-running`, a
 closed issue, or an issue folder that is not private. Each result line ends with
@@ -262,7 +278,9 @@ collaborator) and run the command again. The capture stage reads the answers.
 With `--charter <path>`, a local file gives the other keys, but the `merge` keys,
 the bot verdict keys (`bot.author`, `bot.round_regex`, `bot.verdict_regex`,
 `bot.approve_token`, `bot.notes_tokens`) and `bot.fix_policy` still come from
-the base branch.
+the base branch. All other keys, such as `bot.enabled` and `bot.max_rounds`,
+come from the local file on purpose. The command applies this rule before the
+script starts; the script gets one merged charter and cannot check it.
 Unknown keys give a warning and are ignored. The keys `trial`, `lexicon` and
 `dungeon_master` are reserved for later commands. The removed keys
 `review.pass` and `stop.on_repeat` give a warning: the loop rule is fixed.
