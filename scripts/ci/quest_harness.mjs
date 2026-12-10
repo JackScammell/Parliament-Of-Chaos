@@ -617,6 +617,9 @@ const cases_ = [
     check('late scroll: the scribe runs once before the round-1 trial, then the tester', late.count(/build: scribe$/) === 1 && late.idx(/build: scribe$/) > late.idx(/build r1: diff$/) && late.idx(/build: scribe$/) < late.idx(/trial 2: tester$/), late.calls.map(c => c.label))
     const noCheck = await run(ONE, Object.assign({ trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) }, MERGE))
     check('user_paths with no checks: skipped no-user-paths, merge allowed', !noCheck.has(/trial \d+:/) && noCheck.q(1).result === 'merged', noCheck.q(1))
+    const bfx = await run(ONE, Object.assign({}, FC, MERGE), [[/build r1: diff$/, { files: ['src/app/page.js'] }], [/bot wait \d+$/, (p, k) => Object.assign(bot(k < 2 ? 'REJECT' : 'APPROVE', k < 2 ? [BF('Problem', 'medium')] : [])(p, k), { files: ['src/app/page.js', 'src/b.js'] })], [/bot-fix r1: diff$/, { files: ['src/b.js'] }]])
+    const bfxRound = bfx.calls.slice(bfx.idx(/bot-fix r1: diff$/), bfx.idx(/bot r1: push$/)).map(c => c.label)
+    check('user_paths: a bot-fix outside user_paths still runs the tester (whole-PR files)', bfx.idx(/bot-fix r1: diff$/) >= 0 && bfxRound.some(l => /trial \d+: tester$/.test(l)) && !bfxRound.some(l => /trial \d+: runner$/.test(l)), bfx.calls.map(c => c.label))
   }],
   ['trial: scroll [] with and without a reason; scribe null; tester null', async () => {
     const FC = { checks: { commands: ['npm test'] }, trial: FULL_T }

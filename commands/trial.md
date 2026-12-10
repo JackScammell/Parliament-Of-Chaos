@@ -148,9 +148,9 @@ end, also after an error. Then print one line:
 `/chaos:trial → checks 3/3 pass; scroll 6 of 7 steps pass (S4 fails); report: <folder>`
 
 Decide the result with the rules of `docs/trial.md` ("How a result counts"):
-a check that fails or times out, a step that fails or is blocked, an app that
-is not ready, or a report that does not match the scroll or the status line
-is a failure. Steps blocked with `app-down` count once, as "app not ready".
+a check, `prepare` or `seed` that fails or times out, a step that fails or is
+blocked, an app that is not ready, or a report that does not match the scroll
+or the status line is a failure. Steps blocked with `app-down` count once, as "app not ready".
 
 With `--post` and a PR:
 

@@ -168,11 +168,11 @@ screenshots.
 - **In the loop.** After the diff of each round and before the reviewers, the
   trial runs again when the head moved, when the last trial failed and a fix
   round ran since, or when the last result was empty. Its result is one more
-  voice in the loop rule, on the floor. A failed check, a failed or blocked
-  step, an app that is not ready or a report that does not match the run is a
-  `high` finding with `source: trial` and a fixed section (`trial:check:<i>`,
-  `trial:<step id>`, `trial:up`, `trial:scroll`, `trial:report`). The fixer
-  gets it like any finding. A finding that cannot be fixed becomes a Known
+  voice in the loop rule, on the floor. A failed check, a failed `prepare` or
+  `seed`, a failed or blocked step, an app that is not ready or a report that
+  does not match the run is a `high` finding with `source: trial` and a fixed
+  section (`trial:check:<i>`, `trial:prepare`, `trial:<step id>`, `trial:up`,
+  `trial:scroll`, `trial:report`). The fixer gets it like any finding. A finding that cannot be fixed becomes a Known
   limit that blocks the merge.
 - **Evidence.** The reviewers get the check results and the step results. The
   pull request body gets a `## Trial` block between

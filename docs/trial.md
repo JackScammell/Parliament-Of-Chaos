@@ -156,6 +156,7 @@ is not local, with the key name.
 | Checks pass, and the scroll has no steps with a reason | Pass ("no user-visible step") |
 | The scroll has no steps and no reason | Fail (`trial:scroll`) |
 | A check fails or times out | Fail (`trial:check:<i>`) |
+| The `prepare` or `seed` command fails or times out | Fail (`trial:prepare`) |
 | A step fails (after one retry) | Fail (`trial:<id>`) |
 | A step is blocked (`no-browser`, `not-isolated`, `external-redirect`, `sign-in`, `refused`, `tool-error`) | Fail (`trial:<id>`) |
 | The app is not ready | Fail (`trial:up`); its `app-down` steps add nothing |
