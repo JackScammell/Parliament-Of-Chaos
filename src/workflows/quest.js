@@ -842,8 +842,9 @@ Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
     if (m.merged) { q.outcome = 'merged'; return }
     if (m.checks_failed && m.checks_failed.length) { await handOver(q, `checks failed: ${m.checks_failed.join(', ')}`); throw new Stop('checks-failed', { checks: m.checks_failed }) }
     if (m.behind) {
-      // Only a full SHA from the merge agent replaces the known head.
-      q.head = (typeof m.head === 'string' && FULL_SHA.test(m.head)) ? m.head : q.head
+      // The behind merge pushed a new head. Without a full SHA for it, bot wait 2 cannot look for the right head.
+      if (typeof m.head !== 'string' || !FULL_SHA.test(m.head)) return handOver(q, 'behind merge head is not a full SHA: needs a person')
+      q.head = m.head
       q.pushedHead = q.head
       q.lastPost = m.posted_at || q.lastPost
       reason = await botStage(q)
