@@ -212,6 +212,13 @@ commands:
     effort: medium
     category: developer-workflow
     notes: "Detects repo facts, asks the rest one question at a time, opens a PR with .github/charter.yml for /quest; never merges it."
+  - name: trial
+    status: experimental
+    owner: test-prophet
+    skill_surface: true
+    effort: medium
+    category: developer-workflow
+    notes: "Runs every repo check, then a scribe writes a test scroll from the issue and plan and a tester follows it in the running app; local hosts and made-up data only (src/trial/trial.sh guard)."
 
   # --- Operations ---
   - name: parliament-optimize

@@ -82,7 +82,17 @@ Checks (see --list-checks):
                              merge.method and plan.open_questions are values
                              from the ENUM_KEYS literal of quest.js; round,
                              minute and batch values are positive whole
-                             numbers; review.max_mutations is 15 or less
+                             numbers; review.max_mutations is 15 or less.
+                             (#120) trial.mode, trial.surface, trial.browser
+                             and trial.screenshots take ENUM_KEYS values
+                             (code trial-enum); the trial seconds, minutes
+                             and steps are positive whole numbers; the
+                             template keeps trial.mode checks, screenshots
+                             release and empty host lists (template-trial);
+                             the guard rules that refusalAdvice() in quest.js
+                             advises on are the rules that commands/trial.md
+                             Step 6 and docs/trial.md "The announced refusal"
+                             name, so the three advice texts cannot drift
  13. contracts             — (#127) .claude/rules/build-contract.md and
                              review-contract.md: each machine block parses
                              (read with src/workflows/quest_contracts.py) and
@@ -438,6 +448,10 @@ BOM_SCAN_GLOBS = (
     "scripts/ci/fixtures/*.txt",
     "scripts/measure/**/*.py",
     "src/hooks/**/*.sh",
+    # #120: the /chaos:trial scripts, agent instructions and scan patterns.
+    "src/trial/*.sh",
+    "src/trial/*.md",
+    "src/trial/*.txt",
     ".github/workflows/*.yml",
     # v1.29.0: mods are shipped plugins in their own right (marketplace
     # plugins[1..]). Their TypeScript hook modules, tests, types and JSON
@@ -2150,14 +2164,18 @@ CHARTER_REMOVED = ("review.pass", "stop.on_repeat")
 CHARTER_POSITIVE_INT = (
     "loops.max_rounds", "loops.max_fix_rounds", "review.max_mutations",
     "bot.wait_minutes", "bot.max_rounds", "batch.max_issues",
+    "trial.ready_seconds", "trial.check_seconds", "trial.max_minutes", "trial.max_steps",
 )
+# The setup-charter template keeps the safe trial values (#120).
+CHARTER_TEMPLATE_TRIAL = {"trial.mode": "checks", "trial.screenshots": "release"}
+CHARTER_TRIAL_HOST_LISTS = ("trial.allow_hosts", "trial.outside_hosts", "trial.deny_hosts")
 CHARTER_MAX_MUTATIONS = 15
 CHARTER_MERGE_WHEN = ("plain_approve", "known_limits")
 # Every code charter_errors() can report; the probe corpus names them.
 CHARTER_ERROR_CODES = frozenset({
     "yaml", "not-mapping", "version", "unknown-key", "removed-key",
     "allowed-type", "template-allowed", "merge-when", "positive-int",
-    "mutations-ceiling", "enum",
+    "mutations-ceiling", "enum", "trial-enum", "template-trial",
 })
 _ENUM_KEYS_RE = re.compile(r"\bconst\s+ENUM_KEYS\s*=\s*\{([^{}]*)\}")
 _ENUM_ENTRY_RE = re.compile(r"'([\w.]+)'\s*:\s*\[([^\]]*)\]")
@@ -2272,7 +2290,15 @@ def charter_errors(
             out.append(("merge-when", f"merge.when values must be in {list(CHARTER_MERGE_WHEN)}, found {bad!r}"))
     for key, allowed_values in sorted(enums.items()):
         if key in values and values[key] not in allowed_values:
-            out.append(("enum", f"{key} must be one of {allowed_values}, found {values[key]!r}"))
+            code = "trial-enum" if key.startswith("trial.") else "enum"
+            out.append((code, f"{key} must be one of {allowed_values}, found {values[key]!r}"))
+    if template and isinstance(raw.get("trial"), dict):
+        for key, want in CHARTER_TEMPLATE_TRIAL.items():
+            if key in values and values[key] != want:
+                out.append(("template-trial", f"{key} must be {want!r} in the setup-charter template, found {values[key]!r}"))
+        for key in CHARTER_TRIAL_HOST_LISTS:
+            if values.get(key) not in (None, []):
+                out.append(("template-trial", f"{key} must be an empty list in the setup-charter template: it ships no host names"))
     for key in CHARTER_POSITIVE_INT + ("merge.max_bot_rounds",):
         if key not in values:
             continue
@@ -2320,6 +2346,52 @@ def check_charter(root: Path, rep: Report) -> None:
     for where, text, is_template in sources:
         for _, msg in charter_errors(text, keys, reserved, template=is_template, enums=enums):
             rep.error(where, msg)
+    check_refusal_rules(root, rep)
+
+
+# The refusal advice of the trial guard (#120) lives in three places.
+TRIAL_COMMAND = Path("commands") / "trial.md"
+TRIAL_DOC = Path("docs") / "trial.md"
+_REFUSAL_FN_RE = re.compile(r"\nfunction refusalAdvice\(.*?\n}\n", re.S)
+_CASE_RE = re.compile(r"case '([a-z]+(?:-[a-z]+)*)'")
+_RULE_TOKEN_RE = re.compile(r"`([a-z]+(?:-[a-z]+)*)`")
+
+
+def _md_section(text: str, start: str, end_prefix: str) -> str:
+    i = text.find(start)
+    if i < 0:
+        return ""
+    j = text.find(end_prefix, i + len(start))
+    return text[i:j if j >= 0 else len(text)]
+
+
+def check_refusal_rules(root: Path, rep: Report) -> None:
+    """Every rule that refusalAdvice() handles is named in commands/trial.md
+    Step 6 (one bullet each) and in docs/trial.md "The announced refusal", and
+    Step 6 names no other rule."""
+    try:
+        js = (root / QUEST_SCRIPT).read_text(encoding="utf-8")
+        cmd = (root / TRIAL_COMMAND).read_text(encoding="utf-8")
+        doc = (root / TRIAL_DOC).read_text(encoding="utf-8")
+    except OSError as exc:
+        rep.error(str(TRIAL_COMMAND), f"refusal rules: unreadable file: {exc}")
+        return
+    fn = _REFUSAL_FN_RE.search(js)
+    rules = set(_CASE_RE.findall(fn.group(0))) if fn else set()
+    if not rules:
+        rep.error(str(QUEST_SCRIPT), "refusal rules: no `case '<rule>'` in function refusalAdvice")
+        return
+    step6 = _md_section(cmd, "### Step 6", "\n### ")
+    bullets = {t for line in step6.splitlines() if line.startswith("- `")
+               for t in _RULE_TOKEN_RE.findall(line.split(":", 1)[0])}
+    doc_sec = _md_section(doc, "## The announced refusal", "\n## ")
+    doc_tokens = set(_RULE_TOKEN_RE.findall(doc_sec))
+    for rule in sorted(rules - bullets):
+        rep.error(str(TRIAL_COMMAND), f"refusal rules: Step 6 has no advice for rule {rule!r} (refusalAdvice in {QUEST_SCRIPT} has one)")
+    for rule in sorted(bullets - rules):
+        rep.error(str(TRIAL_COMMAND), f"refusal rules: Step 6 advises on rule {rule!r}, which refusalAdvice in {QUEST_SCRIPT} does not handle")
+    for rule in sorted(rules - doc_tokens):
+        rep.error(str(TRIAL_DOC), f"refusal rules: \"The announced refusal\" does not name rule {rule!r}")
 
 
 # --------------------------------------------------------------------------

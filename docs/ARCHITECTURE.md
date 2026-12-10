@@ -47,9 +47,10 @@ agents/                # 33 agent definitions (Markdown + YAML frontmatter)
   <16 specialists>             # Domain experts (backend-goblin, data-warlock, …) — implement
   <12 grumpy reviewers>        # Read-only quality gates (grumpy-security-nag, …) — critique only
   <3 planning agents>          # project-oracle, scope-weaver, task-executor
-commands/              # 68 slash-command definitions + manifest.yaml (the registry)
+commands/              # 69 slash-command definitions + manifest.yaml (the registry)
   manifest.yaml        # Source-of-truth registry; reconciled by /parliament-doctor
 src/hooks/             # Bash hook scripts (log_event.sh, notify_teams.sh, _common.sh, …)
+src/trial/             # /trial scripts (trial.sh guard + app, pictures.sh) and the scribe and tester instructions
 src/workflows/         # Workflow scripts started by commands (quest.js for /quest)
 .claude/rules/         # Governance loaded via the InstructionsLoaded hook
   governance.md, agent-standards.md, output-standards.md, fan-out-policy.md,

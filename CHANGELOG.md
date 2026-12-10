@@ -5,7 +5,7 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.33.0] - 2026-12-10
+## [1.34.0] - 2026-12-10
 
 **"One Review Pass"**: `/chaos:quest` reviews faster, because the council and the parliament
 review a change at the same time, and it now shows how long each stage took.
@@ -28,6 +28,64 @@ review a change at the same time, and it now shows how long each stage took.
   them.
 - **The tests angle runs mutations in round 1 of the build stage only (#129).** Later rounds,
   and the bot-fix stage, re-check only the fixes (`review.max_mutations` limits round 1).
+
+## [1.33.0] - 2026-12-10
+
+**"The Trial"**: agents now run a change and check the result before review. Parliament runs
+every check the repository has, then tests the change in the running app, on this computer
+only and with made-up data.
+
+### Added
+
+#### /chaos:trial and the trial step in /chaos:quest (#120)
+
+- **New command `/chaos:trial` (experimental).** It runs every check in `checks.commands`, then
+  tests the change in the running app. One agent, the scribe, writes the scroll: the steps a
+  user takes and what the user must see. It reads only the issue and the plan, never the code.
+  A second agent, the tester, follows the scroll in the app and records pass or fail for each
+  step, with screenshots or output.
+- **A fixed script guards every run.** `src/trial/trial.sh` starts and stops the app and runs
+  the checks. First it refuses every setting that it finds that points to another computer:
+  config files, variables, commands and the scroll (known limit 18 in `docs/trial.md` lists
+  what it cannot find). The refusal names each host and its file, and offers to
+  add an outside service to the charter. A database server can never be listed. It also
+  refuses a trial folder that another user on the computer could change.
+- **The trial step in `/chaos:quest`.** The builder, the fixers and the council run the
+  guard first, and run no check when it refuses or fails (`trial-guard-error`). A quest with
+  an active trial needs `plugin_root`. The trial runs after the diff of each round, and its
+  result is one more voice in the loop rule: a failed check or step is a review finding that
+  the build loop fixes. A quest never merges a change whose last trial did not pass on the
+  pull request head; that head comes from the `TRIAL status` line, which `trial.sh` prints
+  with the HEAD it read. A refused setting stops the quest with `trial-refused`. Before Ship,
+  nothing is pushed; in the bot or after stage, the pull request stays open and is not merged.
+- **Evidence in the pull request.** The reviewers and the pull request body get the check
+  results and the step results. In mode `full`, `src/trial/pictures.sh` puts the screenshots
+  on one pre-release, `chaos-trial`, after a secret scan of the uploaded copy, only on a pull
+  request that the signed-in user wrote, and deletes them when the pull request merges or by
+  the next clean-up after it closes. A deleted picture can stay in caches and in the edit
+  history (known limit 19 in `docs/trial.md`).
+- **The `trial` charter section.** `mode` (`off`, `checks` or `full`; default `checks`), the
+  app commands, local hosts, outside and denied hosts, and the screenshot setting.
+  The time limits are `check_seconds` (default 540, at most 580) and `ready_seconds`
+  (default 120, at most 300); a larger value gives the cap, with a warning.
+  `/chaos:setup-charter` asks questions 10–19 for it and has a new `--add-host` option.
+- **Tests.** `scripts/ci/trial_fixture.sh` and `scripts/ci/pictures_fixture.sh` (in the
+  `hook-fixture` job) test the guard, the app and check time rules, the scan and the
+  screenshot route with stubs. The quest harness tests the verdict rules, the re-run rule and
+  the merge rule. Conformance check 12 checks the `trial` keys (`trial-enum`,
+  `template-trial`).
+
+### Changed
+
+- **Existing charters run the trial.** A charter with `checks.commands` and no `trial`
+  section now runs the trial in mode `checks`: one more agent each round, and a merge needs a
+  trial pass on the pull request head. Set `trial.mode: off` to keep the 1.32 behaviour.
+- **69 commands.** The manifest, `/list-commands` and every command count now include
+  `/chaos:trial` (Developer Workflow 16).
+- **`trial` is no longer a reserved charter key.** Its keys are checked like every other
+  key, so an unknown `trial` key now gives a warning.
+- **This repository's charter** now lists the gate's checks and runs the trial in mode
+  `checks`.
 
 ## [1.32.0] - 2026-12-10
 
@@ -1341,6 +1399,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.34.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.31.0...v1.32.0
 [1.31.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.30.0...v1.31.0

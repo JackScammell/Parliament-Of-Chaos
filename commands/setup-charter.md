@@ -1,7 +1,7 @@
 ---
 description: Write the repository charter (.github/charter.yml) for /chaos:quest — detects what it can, asks the rest one question at a time, and opens a pull request it never merges
 effort: medium
-argument-hint: "[--dry-run]"
+argument-hint: "[--dry-run] [--add-host <host>[=outside|=deny]]..."
 ---
 
 # Setup Charter
@@ -22,10 +22,13 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
 ## Usage
 
 ```
-/chaos:setup-charter [--dry-run]
+/chaos:setup-charter [--dry-run] [--add-host <host>[=outside|=deny]]...
 ```
 
 - `--dry-run`: detect, ask, and show the file. Write, push and open nothing.
+- `--add-host <host>[=outside|=deny]` (repeatable): add a host that
+  `/chaos:trial` refused to `trial.outside_hosts` or `trial.deny_hosts`
+  (step 2, "Add-host mode").
 
 Run it again at any time to change the rules (change mode, step 2).
 
@@ -55,6 +58,12 @@ not from the working tree.
 | Branch names in use | `gh pr list --state merged --limit 20 --json headRefName`. If most of the names match one of `issue-{n}-{slug}`, `fix/{n}-{slug}` or `feature/issue-{n}-{slug}`, use that pattern; else the default. | `branch.pattern` |
 | The person | `gh api user --jq .login` | `pr.assignee` (shown at step 3; the person can change it there) |
 | A CODEOWNERS file | `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` on the default branch | (step 4) |
+| Trial start and stop (`/chaos:trial`) | `package.json` scripts `dev` or `start` → `npm run dev` / `npm start`; a compose file → `docker compose up -d` / `docker compose down`; one `*.csproj` with a web SDK → `dotnet run --project <path>`; `manage.py` → `python manage.py runserver 127.0.0.1:8000`. A detached start (compose) needs the stop command. | `trial.start`, `trial.stop` |
+| Trial address | `applicationUrl` in `Properties/launchSettings.json`, `PORT` in `.env.example`, else the framework default (`http://127.0.0.1:3000/`, `:5000`, `:8000`). Local addresses only. | `trial.url`, `trial.ready` |
+| Trial seed and files | A `seed` script in `package.json`, `db/seeds.rb`, a `seed` management command; config files with connection settings that the guard does not scan by name. | `trial.seed`, `trial.env_files` |
+| Browser | A `playwright` MCP server in the session's tools → `playwright-mcp`; `@playwright/test` in `package.json` → `playwright-cli`; else `auto`. | `trial.browser` |
+| User-facing paths | The first of `src/app`, `src/pages`, `src/components`, `pages`, `views`, `templates`, `ClientApp`, `wwwroot` that exists. | `trial.user_paths` |
+| Trial guard dry run | Write a temporary `trial.args` with the found values (`workdir` = a temporary worktree of `origin/<default>`) and run `bash ${CLAUDE_PLUGIN_ROOT}/src/trial/trial.sh guard <folder>`. Each row of `<folder>/preflight/guard.tsv` feeds question 16. | (question 16) |
 | An open charter PR | `gh pr list --state open --json number,url,files`, filtered to PRs that change `.github/charter.yml`. One found → show it and ask: "Change PR #<p> instead of opening a new one?" Yes → step 5 works on that PR's branch and pushes to it, with no new PR. | (all) |
 
 ### Step 2 — Ask
@@ -88,9 +97,55 @@ order, and only when they apply. Each question names the charter key it fills.
 9. "Do you want a CODEOWNERS line for the charter?" Recommended: yes when a
    CODEOWNERS file exists; no when none exists. → (step 4)
 
+The trial questions (`/chaos:trial`). Ask them only when they apply; 11–14
+and 17 recommend the detected value; 15 recommends `none`; 18 has no
+recommendation.
+
+10. "How much should a trial do: off, checks only, or checks plus a test in
+    the running app?" Recommended: full when a start command and an address
+    were found, else checks. → `trial.mode`
+11. Full: "Which command starts the app?" → `trial.start` (and `trial.stop`)
+12. Full: "Which local address shows that the app is ready?" → `trial.ready`,
+    `trial.url`
+13. Full: "Which command adds made-up test data? The trial database must hold
+    made-up data only, never a copy of live data. Answer `none` if the app
+    needs none." → `trial.seed`
+14. Not off: "The trial always scans the usual config files. Are there other
+    files with connection settings?" → `trial.env_files`
+15. Not off: "Is there a server the trial must never touch, for example a
+    database server that holds live data as well? Give its name, or `none`."
+    On a public repository, add: "The charter is public. A deny entry matches
+    any text that holds it, so give the shortest unique part of the name (for
+    example `sql-shared`)." → `trial.deny_hosts`
+16. Not off, one question for each `unknown` row of the guard dry run: "The
+    trial refuses `<host>` (from `<source>`). Is it an outside service that
+    holds no data? (yes / deny / no)" Recommended: no. yes →
+    `trial.outside_hosts`; deny → `trial.deny_hosts`. Never offer a
+    `data-store` row; say "point `<source>` at a local database" instead.
+17. Full: "Which paths hold user-facing code? A change outside them gets
+    checks only." → `trial.user_paths`
+18. Full: "Does the tester need a note, for example how to sign in with a test
+    account? Made-up accounts only." → `trial.tester_notes`
+19. Full: "Where should screenshots go: `release` (a `chaos-trial`
+    pre-release, shown in the pull request) or `local`?" Recommended: release
+    on a public repository; local on a private one. On a public repository,
+    add: "Anyone can see these screenshots." On a private repository, say:
+    "Pictures on a private repository are not tested yet, so this repository
+    gets local screenshots." → `trial.screenshots`
+
 Later commands add their questions to this list and their keys to the template
-below, under the reserved keys `trial` (`/chaos:trial`), `lexicon` and
-`dungeon_master` (`/chaos:dungeon-master`).
+below, under the reserved keys `lexicon` and `dungeon_master`
+(`/chaos:dungeon-master`).
+
+**Add-host mode** (`--add-host <host>[=outside|=deny]`, repeatable). Use
+change mode without the question "Which rule do you want to change?".
+`<host>=outside` or `<host>=deny` records that answer and skips question 16;
+a bare `<host>` asks question 16 for it. Run the guard dry run first: a host
+that it reports as `data-store` is never added, in either form; say "point
+`<source>` at a local database". On a public repository, ask first: "This host
+name will be public in the charter. Continue? (yes / no)". Then write, show and
+open (or update) the charter pull request as in steps 3 and 5. Never merge it.
+The host counts only after a person merges that pull request.
 
 **Change mode** (a charter already exists on the default branch). The first
 question is "Which rule do you want to change?", with the current value of each
@@ -170,7 +225,29 @@ writing:
   rules: []                          # free-text rules given to every agent that writes text
 batch:
   max_issues: 3
-# Reserved for later commands: trial (/chaos:trial), lexicon, dungeon_master (/chaos:dungeon-master)
+trial:                               # /chaos:trial; reference: docs/trial.md
+  mode: checks                       # off | checks | full
+  surface: web                       # web | api | cli
+  prepare: ""                        # for example npm ci
+  seed: ""                           # made-up data only
+  start: ""                          # for example npm run dev
+  stop: ""                           # needed for a detached start
+  ready: ""                          # local URL (2xx/3xx) or a command (exit 0)
+  ready_seconds: 120                 # at most 300
+  check_seconds: 540                 # at most 580
+  max_minutes: 30                    # the watchdog
+  url: ""                            # local only
+  env_files: []                      # extra config files to scan
+  pass_env: []                       # variables the commands get (always scanned)
+  allow_hosts: []                    # extra local names, for example a compose service "db"
+  outside_hosts: []                  # services that hold no data
+  deny_hosts: []                     # always refused
+  user_paths: []                     # empty = all
+  browser: auto                      # auto | playwright-mcp | playwright-cli | none
+  screenshots: release               # release | local
+  tester_notes: []
+  max_steps: 25
+# Reserved for later commands: lexicon, dungeon_master (/chaos:dungeon-master)
 ```
 
 ### Step 4 — CODEOWNERS (optional)
@@ -204,4 +281,5 @@ for the owner's review of every charter change.
 ## Related Commands
 
 - `/chaos:quest` — reads this charter from the base branch and runs the quests.
+- `/chaos:trial` — reads the `trial` section; its refusals point to `--add-host`.
 - `docs/quest.md` — the charter reference, the loop rule and three example charters.
