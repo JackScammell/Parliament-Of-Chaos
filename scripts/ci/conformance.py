@@ -82,7 +82,13 @@ Checks (see --list-checks):
                              merge.method and plan.open_questions are values
                              from the ENUM_KEYS literal of quest.js; round,
                              minute and batch values are positive whole
-                             numbers; review.max_mutations is 15 or less
+                             numbers; review.max_mutations is 15 or less.
+                             (#120) trial.mode, trial.surface, trial.browser
+                             and trial.screenshots take ENUM_KEYS values
+                             (code trial-enum); the trial seconds, minutes
+                             and steps are positive whole numbers; the
+                             template keeps trial.mode checks, screenshots
+                             release and empty host lists (template-trial)
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -422,6 +428,10 @@ BOM_SCAN_GLOBS = (
     "scripts/ci/fixtures/*.txt",
     "scripts/measure/**/*.py",
     "src/hooks/**/*.sh",
+    # #120: the /chaos:trial scripts, agent instructions and scan patterns.
+    "src/trial/*.sh",
+    "src/trial/*.md",
+    "src/trial/*.txt",
     ".github/workflows/*.yml",
     # v1.29.0: mods are shipped plugins in their own right (marketplace
     # plugins[1..]). Their TypeScript hook modules, tests, types and JSON
@@ -2125,14 +2135,18 @@ CHARTER_REMOVED = ("review.pass", "stop.on_repeat")
 CHARTER_POSITIVE_INT = (
     "loops.max_rounds", "loops.max_fix_rounds", "review.max_mutations",
     "bot.wait_minutes", "bot.max_rounds", "batch.max_issues",
+    "trial.ready_seconds", "trial.check_seconds", "trial.max_minutes", "trial.max_steps",
 )
+# The setup-charter template keeps the safe trial values (#120).
+CHARTER_TEMPLATE_TRIAL = {"trial.mode": "checks", "trial.screenshots": "release"}
+CHARTER_TRIAL_HOST_LISTS = ("trial.allow_hosts", "trial.outside_hosts", "trial.deny_hosts")
 CHARTER_MAX_MUTATIONS = 15
 CHARTER_MERGE_WHEN = ("plain_approve", "known_limits")
 # Every code charter_errors() can report; the probe corpus names them.
 CHARTER_ERROR_CODES = frozenset({
     "yaml", "not-mapping", "version", "unknown-key", "removed-key",
     "allowed-type", "template-allowed", "merge-when", "positive-int",
-    "mutations-ceiling", "enum",
+    "mutations-ceiling", "enum", "trial-enum", "template-trial",
 })
 _ENUM_KEYS_RE = re.compile(r"\bconst\s+ENUM_KEYS\s*=\s*\{([^{}]*)\}")
 _ENUM_ENTRY_RE = re.compile(r"'([\w.]+)'\s*:\s*\[([^\]]*)\]")
@@ -2247,7 +2261,15 @@ def charter_errors(
             out.append(("merge-when", f"merge.when values must be in {list(CHARTER_MERGE_WHEN)}, found {bad!r}"))
     for key, allowed_values in sorted(enums.items()):
         if key in values and values[key] not in allowed_values:
-            out.append(("enum", f"{key} must be one of {allowed_values}, found {values[key]!r}"))
+            code = "trial-enum" if key.startswith("trial.") else "enum"
+            out.append((code, f"{key} must be one of {allowed_values}, found {values[key]!r}"))
+    if template and isinstance(raw.get("trial"), dict):
+        for key, want in CHARTER_TEMPLATE_TRIAL.items():
+            if key in values and values[key] != want:
+                out.append(("template-trial", f"{key} must be {want!r} in the setup-charter template, found {values[key]!r}"))
+        for key in CHARTER_TRIAL_HOST_LISTS:
+            if values.get(key) not in (None, []):
+                out.append(("template-trial", f"{key} must be an empty list in the setup-charter template: it ships no host names"))
     for key in CHARTER_POSITIVE_INT + ("merge.max_bot_rounds",):
         if key not in values:
             continue
