@@ -5,6 +5,29 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.33.0] - 2026-12-10
+
+**"One Review Pass"**: `/chaos:quest` reviews faster, because the council and the parliament
+review a change at the same time, and it now shows how long each stage took.
+
+### Changed
+
+- **The council and the parliament review together in round 1 (#129).** One fixer gets one
+  combined list of findings, so the council and the parliament fixer rounds become one.
+- **A late-changed-files check replaces the second full review pass (#129).** When a fix
+  changes a file that no full council round read, a short check reads only those files. The
+  council, the security and correctness reviewers, and any reviewer whose domain the files
+  touch take part. The review rules are in `.claude/rules/review-contract.md`, so every command
+  that uses the contract gets them.
+- **The tests angle runs mutations in round 1 of the build stage only (#129).** Later rounds,
+  and the bot-fix stage, re-check only the fixes (`review.max_mutations` limits round 1).
+
+### Added
+
+- **Stage times in each quest result (#129).** Each result line shows how long each stage took,
+  for example `; took plan 6m, build 31m`. The agents report the times, which are for display
+  only.
+
 ## [1.32.0] - 2026-12-10
 
 **"One Rulebook"**: the commands that build and review work now share one set of rules for
@@ -1294,6 +1317,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - **Review Report Export**: Added roadmap specification for exporting review reports to various formats
 
 ### Changed
+[1.33.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.32.0...v1.33.0
 - **Agent Definitions**: Revised all agent role definitions and output structures for clarity, consistency, and conciseness
 - **Senior Council**: Updated task analysis to reference project conventions and standards instead of specific files
 - **Command Optimization**: Optimized `/summon-council` and `/summon-grumpy-reviewer` commands for brevity and token efficiency

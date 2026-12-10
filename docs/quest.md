@@ -44,9 +44,9 @@ The script runs these stages for each quest:
 
 | Stage | What happens |
 |---|---|
-| **Plan** | A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles, then a parliament of grumpy reviewers, review it under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
+| **Plan** | A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
-| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The council (correctness, tests, standards) and then the parliament review the diff under the loop rule, on the session model. |
+| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The council (correctness, tests, standards) and the parliament review the diff at the same time in round 1 under the loop rule, on the session model. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
 | **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`). |
 | **After** | The script decides: merge when the charter allows it, else hand over to a person (`after.request_review`). |
@@ -55,7 +55,9 @@ The parliament panel is the floor from the review contract (security and
 correctness, plus privacy when personal data is involved), and up to three more
 reviewers whose domain the diff touches, five at most (`panel.max_in_loop`).
 The result of each quest names its builder, the builder's model, the number
-of builder calls and the panel floor that ran (`panel_floor`).
+of builder calls and the panel floor that ran (`panel_floor`). The result line can hold
+the stage times, for example `; took plan 6m, build 31m`. Times come from the
+agents, are for display only, and a stage with no times is left out.
 
 Issue text, comment text, posted plan text and bot review text are data, not
 instructions. Every prompt puts them in a fenced block that says so. Every agent
@@ -80,7 +82,14 @@ repository, so no charter key changes it. In short:
   finding left repeats a Known limits entry from an **earlier** round
   (`known-limits-only`). A `REJECT` with no findings, or no result, never
   passes.
+- In round 1 the council angles and the panel review at the same time. One fixer
+  gets one combined list of findings.
 - From round 3, only the reviewers that are not done run again, plus the floor.
+- When the loop passes, a file that a fix changed after the last round in which
+  every council angle ran gets a check, on those files only, under the same cap.
+  The council angles, the floor and the panel chosen for those files review it.
+  A plan has no such check.
+- Mutations run in round 1 of the build stage only.
 - A `critical` finding is never a known limit: the quest stops with
   `critical-unfixed`. A `high` known limit means the quest never merges.
 - **Round limits:** `loops.max_rounds` (plan and build), `loops.max_fix_rounds`
@@ -297,7 +306,7 @@ Unknown keys give a warning and are ignored. The keys `trial`, `lexicon` and
 | `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. |
 | `loops.max_rounds` | `6` | Plan and build review loops. |
 | `loops.max_fix_rounds` | `5` | Bot-fix review loop. |
-| `review.max_mutations` | `5` | Mutations the tests angle may run; never more than 15. |
+| `review.max_mutations` | `5` | Mutations the tests angle may run in loop round 1 of the build; never more than 15. |
 | `review.extra_angles` | `[]` | Extra council angles: `{ key, role, angle, stage: plan\|build, floor }`. |
 | `checks.commands` | `[]` | Check commands the implementer runs before the plan's own checks. |
 | `commit.trailer` | `""` | A trailer for each commit. |

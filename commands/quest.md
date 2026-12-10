@@ -342,8 +342,9 @@ The script returns
 5. Print one line for each skipped issue (steps 3–5), then the `line` of each
    quest, in the order the person gave. When a reviewer fell back, its line
    ends with a note such as "Reviewer grumpy-security-nag fell back to
-   general-purpose 2x." Example lines:
-   - `#118 → PR #130 merged after 2 bot rounds`
+   general-purpose 2x." A line can hold a `; took plan 6m, build 31m` part
+   (the minutes of each stage that reported times). Print it as it is. Example lines:
+   - `#118 → PR #130 merged after 2 bot rounds; took plan 6m, build 31m`
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.`
 6. Print `agent_calls` and the run id on one line.
