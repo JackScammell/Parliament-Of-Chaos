@@ -58,6 +58,7 @@ check('loopDecision: a repeat at a higher severity does not pass', !LD([R('a', '
 check('loopDecision: repeat_of with an unknown id is ignored', !LD([R('a', 'REJECT', [F('New words', 'a.js', 90, 'low', { repeat_of: 'KL-9' })])], [kl1]).pass)
 check('loopDecision: repeat_of with another file is ignored', !LD([R('a', 'REJECT', [F('New words', 'b.js', 10, 'low', { repeat_of: 'KL-1' })])], [kl1]).pass)
 check('loopDecision: a valid repeat_of is accepted', LD([R('a', 'REJECT', [F('New words', 'a.js', 90, 'low', { repeat_of: 'KL-1' })])], [kl1]).pass)
+check('loopDecision: repeat_of a same-round entry is ignored', !LD([R('a', 'REJECT', [F('New words', 'a.js', 90, 'low', { repeat_of: 'KL-1' })])], [E('KL-1', 'Null check missing', 'a.js', 10, 'low', 2)]).pass)
 check('loopDecision: REJECT with no findings does not pass', !LD([R('a', 'REJECT', [])]).pass)
 check('loopDecision: a null result does not pass', !LD([R('a', null), R('b', 'APPROVE')]).pass)
 check('loopDecision: null plus known-limit repeats does not pass', !LD([R('a', null), R('b', 'REJECT', [repeat])], [kl1]).pass)
@@ -165,6 +166,10 @@ const cases_ = [
   }],
   ['happy path, merge allowed: one merge call', async () => {
     const r = await run(ONE, MERGE)
+    check('agent_calls counts every call', r.res.agent_calls === r.calls.length, r.res.agent_calls)
+    const tests = r.find(/build r1: tests$/).prompt
+    check('tests angle: mutations in a throwaway worktree', tests.includes('git -C /tmp/wt worktree add --detach /tmp/cq/issue-1/mut-r1 HEAD') && !/<wt>|<issue-dir>|<seq>/.test(tests))
+    check('parliament prompt: 5-turn budget', /at most 5 turns/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt) && !/at most 5 turns/.test(tests))
     check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge/) === 1, r.q(1))
     check('happy merge: result line', r.q(1).line === '#1 → PR #100 merged after 1 bot rounds', r.q(1).line)
   }],
@@ -239,10 +244,49 @@ const cases_ = [
     check('high: no merge, hand-over names KL-1', !r.has(/after: merge/) && /high known limit KL-1: needs a person/.test(r.q(1).line), r.q(1).line)
   }],
   ['protected files -> no merge', async () => {
-    for (const f of ['.github/charter.yml', '.github/CODEOWNERS']) {
+    for (const f of ['.github/charter.yml', '.github/CODEOWNERS', '.github/workflows/gate.yml', '.claude-plugin/plugin.json']) {
       const r = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: 1, verdict: 'APPROVE', findings: [], files: [f], head: 'h1' })]])
       check(`protected ${f}: no merge`, !r.has(/after: merge/) && /touches protected files/.test(r.q(1).line))
     }
+  }],
+  ['bot: critical triaged as a limit -> critical-unfixed', async () => {
+    const r = await run(ONE, MERGE, [[/bot wait \d+$/, bot('REJECT', [BF('SQL injection', 'critical')])], [/triage$/, triageAll('limit')]])
+    check('bot critical: stopped', r.q(1).result === 'critical-unfixed', r.q(1))
+    check('bot critical: no push or merge', !r.has(/: push|after: merge/))
+  }],
+  ['bot: notes with no findings -> known-limits; changes with no findings -> no stop', async () => {
+    const n = await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [])]])
+    check('notes empty: known-limits, merged, no triage', n.q(1).stop_reason === 'known-limits' && n.q(1).result === 'merged' && !n.has(/triage/), n.q(1))
+    const c = await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('REJECT', [])]])
+    check('changes empty: runs to bot-cap', c.q(1).stop_reason === 'bot-cap' && c.has(/bot wait 2$/), c.q(1))
+  }],
+  ['merge.max_bot_rounds 2, APPROVE in round 2 -> merged', async () => {
+    const r = await run(ONE, { merge: { allowed: true, max_bot_rounds: 2 } }, [[/bot wait \d+$/, bot('APPROVE', [], 2)]])
+    check('max_bot_rounds boundary: merged', r.q(1).result === 'merged', r.q(1))
+  }],
+  ['push rejected -> push-failed, no reply', async () => {
+    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF('Off by one', 'medium')])], [/: push/, { head: 'h1', pushed: false, push_rejected: true, on_remote: false }]])
+    check('push-failed: result', r.q(1).result === 'push-failed', r.q(1))
+    check('push-failed: no reply or merge', !r.has(/: reply$|after: merge/))
+  }],
+  ['bot wait with no PR file list -> no merge', async () => {
+    const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: true, round: 1, verdict: 'APPROVE', findings: [], files: [], head: 'h1' }]])
+    check('no file list: no merge, hand-over says why', !r.has(/after: merge/) && /PR file list unknown/.test(r.q(1).line), r.q(1).line)
+  }],
+  ['bot: reworded repeat accepted by triage -> known-limits, no rerun', async () => {
+    const r = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [
+      [/bot: rebuild$/, { limits: [{ id: 'KL-3', severity: 'low', what: 'Old thing', file: 'src/a.js', line: 40 }], dropped: [], max_id: 3 }],
+      [/bot wait \d+$/, bot('REJECT', [BF('Reworded old thing')])],
+      [/triage$/, p => ({ items: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'limit', repeat_of: 'KL-3', kind: 'known-limit', reason: 'r' })) })]])
+    check('triage repeat: stop reason known-limits', r.q(1).stop_reason === 'known-limits', r.q(1))
+    check('triage repeat: reply, no push or second wait', r.has(/bot r1: reply$/) && !r.has(/: push|bot wait 2/), r.calls.map(c => c.label))
+  }],
+  ['capture with missing parts -> repost restores the local plan', async () => {
+    const r = await run([{ n: 1, plan_comment_ids: [5] }], {}, [
+      [/capture$/, { files: ['a'], parts_found: 1, parts_expected: 2, open_questions_unanswered: 0, local_plan: true, limits: [] }],
+      [/capture: repost$/, { ok: true, files: ['src/b.js'] }]])
+    check('repost: copies plan.local.md back', /copy plan\.local\.md back/.test(r.find(/capture: repost$/).prompt))
+    check('repost: quest builds', r.has(/build: implement$/), r.q(1))
   }],
   ['bot wait found false -> bot-timeout', async () => {
     const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: false }]])
