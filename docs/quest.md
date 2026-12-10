@@ -200,8 +200,11 @@ If every bot run ends with no review, the wait ends 5 minutes after the last
 run (and not less than 5 minutes after the wait starts), or at
 `bot.wait_minutes`. With a rerun comment, only issue_comment runs created at
 or after the comment minus 60 seconds count. Without one, a pull_request run
-for the PR head counts, or an issue_comment run created at or after the wait
+for the PR head counts (after round 1, only if created at or after the wait
+start minus 60 seconds), or an issue_comment run created at or after the wait
 start minus 60 seconds. Skipped runs are ignored.
+When the wait ends with no review, it returns found false. That is stop rule 1,
+`bot-timeout`.
 
 In the bot loop, after each bot review, in this order:
 

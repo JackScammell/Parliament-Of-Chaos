@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bot posts its review. If every bot run ends with no review, the wait ends 5 minutes after the
   last run. A `bot.author`, `bot.workflow` or `bot.rerun_comment` value that does not match its
   pattern now gives a warning and the default. These values go into shell commands, so the check
-  blocks option injection and quotes.
+  blocks option injection and quotes. Check your charter: a `bot.author` with an underscore, or a
+  `bot.rerun_comment` with capital letters, was accepted before and now gives the warning.
 
 ## [1.33.0] - 2026-12-10
 
