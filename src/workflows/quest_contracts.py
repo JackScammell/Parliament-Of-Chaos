@@ -5,7 +5,9 @@ Usage: python3 quest_contracts.py <plugin_root>
 
 Prints the `contracts` object of the quest args as JSON: the machine blocks of
 .claude/rules/build-contract.md and .claude/rules/review-contract.md, with the
-`model` and `effort` of each builder read from its agent file. On any error it
+`model` and `effort` of each builder read from its agent file. The review panel
+floor must match the liveness floor in .claude/rules/fan-out-policy.md, so a
+quest never runs without the security and correctness reviewers. On any error it
 prints "The <name> contract is missing or does not parse: <error>." to stderr
 and exits 1.
 
@@ -23,7 +25,7 @@ from pathlib import Path
 
 RULES = Path(".claude") / "rules"
 CONTRACTS = (("build", "build-contract.md"), ("review", "review-contract.md"))
-NAME_RE = re.compile(r"^[a-z][a-z-]*$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 _FIELD_RE = re.compile(r"^(model|effort)[ \t]*:[ \t]*(.*)$", re.M)
 
 
@@ -79,9 +81,35 @@ def read_contracts(root: Path) -> dict:
             out[name] = extract_block(text, f"<!-- chaos:{name}-contract -->")
             if name == "build":
                 out[name]["builders"] = _fill_builders(root, out[name].get("builders"))
+            else:
+                _check_panel(root, out[name].get("panel"))
         except (OSError, ValueError) as exc:
             raise ContractError(f"The {name} contract is missing or does not parse: {exc}.") from exc
     return out
+
+
+def policy_floor(text: str) -> list[str]:
+    """The liveness floor of fan-out-policy.md: "Floor members are `a` + `b`
+    (+ `c` when PII is present)." gives [a, b, c]."""
+    m = re.search(r"Floor members are (.*?)\.\s", text, re.S)
+    names = re.findall(r"`([a-z0-9-]+)`", m.group(1)) if m else []
+    if not names:
+        raise ValueError("fan-out-policy.md has no 'Floor members are ...' sentence")
+    return names
+
+
+def _check_panel(root: Path, panel: object) -> None:
+    if not isinstance(panel, dict):
+        raise ValueError("panel must be an object")
+    floor, pd, pool = panel.get("floor"), panel.get("personal_data"), panel.get("pool")
+    for key, names in (("floor", floor), ("pool", pool), ("personal_data", [pd])):
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) and NAME_RE.match(n) for n in names):
+            raise ValueError(f"panel.{key} must hold agent names")
+    want = policy_floor((root / RULES / "fan-out-policy.md").read_text(encoding="utf-8"))
+    if floor + [pd] != want:
+        raise ValueError(f"panel.floor + panel.personal_data {floor + [pd]} differs from fan-out-policy.md {want}")
+    if not set(floor + [pd]) <= set(pool):
+        raise ValueError("panel.pool must hold the floor and personal_data")
 
 
 def _fill_builders(root: Path, builders: object) -> dict:
@@ -89,6 +117,8 @@ def _fill_builders(root: Path, builders: object) -> dict:
         raise ValueError("builders must be a non-empty object")
     filled = {}
     for kind, name in builders.items():
+        if not NAME_RE.match(kind):
+            raise ValueError(f"builder kind {kind!r} must match {NAME_RE.pattern}")
         if not isinstance(name, str) or not NAME_RE.match(name):
             raise ValueError(f"builder {kind!r} is not an agent name: {name!r}")
         path = root / "agents" / f"{name}.md"

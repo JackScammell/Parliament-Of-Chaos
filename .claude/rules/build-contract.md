@@ -8,7 +8,8 @@ The rules for review are in `review-contract.md`.
 
 The file has two parts: the prose below, which the forked commands read, and one machine block
 at the end, which `/chaos:quest` reads with `src/workflows/quest_contracts.py`. Change both
-parts in the same commit.
+parts in the same commit. Check 13 compares the Builders table with `builders`, and checks that
+each `work_rules` and `fixer_rules` entry is a bullet of the prose list.
 
 ## Builders
 
@@ -44,24 +45,32 @@ those values in step. A third copy here would drift.
 
 ## Work rules
 
-- Work only in the given worktree.
+- Work only in the given worktree. *(in code)*
 - Agents never push (`agent-standards.md`, "Git limits in a worktree-isolated specialist").
-- Commit in logical commits. Use the charter trailer when one is set.
-- Run the repository checks, then the checks the plan names. Fix failures.
-- Write what ran, and the results, to the build notes.
+  *(in code)*
+- Commit in logical commits.
+- Use the charter trailer when one is set. *(in code)*
+- Run the repository checks, then the checks the plan names. Fix failures. *(in code)*
+- Write what ran, and the results, to the build notes. *(in code)*
 - Do not run SQL against a shared or live server. SQL for a live system goes into the PR for a
-  person to run.
+  person to run. *(in code)*
+- Do not start agents and do not send messages to other agents. *(in code)*
 
-These rules add to the guards that `src/workflows/quest.js` keeps in code (the worktree, the
-checks, the trailer, no push, the posting rule). They never replace them.
+A rule marked *(in code)* is a guard that `src/workflows/quest.js` writes into the quest prompt
+itself (with the posting rule). The machine block holds only the other rules, so a quest prompt
+states each rule once. The guards never get replaced by contract text.
+
+A builder runs as a `general-purpose` agent that reads its role file. The harness does not
+apply the `disallowedTools` of that role file to it, so those tool limits are advice only. The
+guards in the prompt are the enforced rules.
 
 ## Fixer rules
 
-- Verify each finding first: reproduce it. Reviewers are sometimes wrong.
+- Verify each finding first: reproduce it, because reviewers are sometimes wrong.
 - Fix the valid findings.
 - Return each other finding as a Known limit with a kind and a short reason. The kinds are
-  `cannot-fix`, `known-limit`, `not-a-problem`, `owner-decision` and `out-of-scope`.
-- Never record a critical finding as a Known limit.
+  `limit_kinds` in the machine block. *(in code)*
+- Never record a critical finding as a Known limit. *(in code)*
 
 ## Cost estimate
 
@@ -72,9 +81,9 @@ estimate". Builder and fixer calls are priced at the model in each builder's age
 
 `/chaos:quest` reads the block below. `quest_contracts.py` adds the `model` and `effort` of
 each builder from its agent file. Keys: `version`, `builders` (kind to specialist),
-`default_kind`, `work_rules`, `fixer_rules` and `limit_kinds`. Check 13 checks that every
-builder is a specialist that can edit, and that `limit_kinds` matches `LIMIT_KINDS` in
-`quest.js`.
+`default_kind`, `work_rules`, `fixer_rules` and `limit_kinds`. `quest.js` reads `limit_kinds`
+for its schemas; the list must hold `cannot-fix`, `known-limit` and `not-a-problem`, which the
+script uses by name. Check 13 checks that every builder is a specialist that can edit.
 
 <!-- chaos:build-contract -->
 ```json
@@ -97,16 +106,11 @@ builder is a specialist that can edit, and that `limit_kinds` matches `LIMIT_KIN
   },
   "default_kind": "code",
   "work_rules": [
-    "Work only in the given worktree.",
-    "Commit in logical commits.",
-    "Run the repository checks, then the checks the plan names, and fix failures.",
-    "Do not run SQL against a shared or live server; SQL for a live system goes into the PR for a person to run."
+    "Commit in logical commits."
   ],
   "fixer_rules": [
     "Verify each finding first: reproduce it, because reviewers are sometimes wrong.",
-    "Fix the valid findings and run the relevant checks.",
-    "Return each other finding as a Known limit with a kind and a short reason.",
-    "Never record a critical finding as a Known limit."
+    "Fix the valid findings."
   ],
   "limit_kinds": ["cannot-fix", "known-limit", "not-a-problem", "owner-decision", "out-of-scope"]
 }

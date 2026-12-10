@@ -37,11 +37,13 @@ trap 'rm -rf "$WORK"' EXIT
 FAIL=0
 
 # ---------- quest_contracts.py on a temporary plugin root ----------
-# fresh: a copy of the two contracts and the agent files, which each case then changes.
+# fresh: a copy of the two contracts, fan-out-policy.md (the floor) and the agent files,
+# which each case then changes.
 fresh() {
   rm -rf "$WORK/p"
   mkdir -p "$WORK/p/.claude/rules" "$WORK/p/agents"
-  cp "$ROOT/.claude/rules/build-contract.md" "$ROOT/.claude/rules/review-contract.md" "$WORK/p/.claude/rules/"
+  cp "$ROOT/.claude/rules/build-contract.md" "$ROOT/.claude/rules/review-contract.md" \
+    "$ROOT/.claude/rules/fan-out-policy.md" "$WORK/p/.claude/rules/"
   cp "$ROOT"/agents/*.md "$WORK/p/agents/"
 }
 # set_line <agent> <key> <new line, or empty to remove the line>
@@ -95,6 +97,24 @@ t = open(p, encoding="utf-8").read()
 open(p, "w", encoding="utf-8").write(t.replace('"version": 1,', '"version": 1,,', 1))
 PY
 expect "6 a review contract with a bad json block" 1 "$REVIEW_ERR"
+# edit_rule <file> <old> <new>: one text change in a copied rule file.
+edit_rule() {
+  python3 - "$WORK/p/.claude/rules/$1" "$2" "$3" <<'PY'
+import sys
+p, old, new = sys.argv[1:]
+t = open(p, encoding="utf-8").read()
+assert t.count(old) == 1, old
+open(p, "w", encoding="utf-8").write(t.replace(old, new))
+PY
+}
+fresh; edit_rule review-contract.md '"floor": ["grumpy-security-nag", "grumpy-code-reviewer"]' '"floor": ["grumpy-code-reviewer"]'
+expect "7 a floor with no security reviewer" 1 "$REVIEW_ERR: panel.floor + panel.personal_data"
+fresh; edit_rule review-contract.md '"personal_data": "grumpy-privacy-paranoid"' '"personal_data": "../x"'
+expect "8 a personal_data that is not an agent name" 1 "$REVIEW_ERR: panel.personal_data must hold agent names"
+fresh; rm "$WORK/p/.claude/rules/fan-out-policy.md"
+expect "9 no fan-out-policy.md" 1 "$REVIEW_ERR"
+fresh; edit_rule build-contract.md '"code": "backend-goblin"' '"Code": "backend-goblin"'
+expect "10 a builder kind that is not a name" 1 "$BUILD_ERR: builder kind 'Code' must match"
 
 # ---------- the contracts for the harness: the live extraction ----------
 if ! python3 "$READER" "$ROOT" > "$WORK/contracts.json"; then

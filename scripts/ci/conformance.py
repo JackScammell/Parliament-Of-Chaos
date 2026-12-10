@@ -91,12 +91,13 @@ Checks (see --list-checks):
                              model and effort; every panel name is a grumpy
                              reviewer, the floor matches fan-out-policy.md and
                              the verdicts match output-standards.md; the four
-                             commands cite the contracts they use; and no
-                             command keeps its own copy (no reviewer names,
-                             angles or panel lists in quest.js; LIMIT_KINDS and
-                             DEFAULTS round caps mirror the contracts; no retired
+                             commands cite the contracts they use; no command
+                             keeps its own copy (no reviewer names, angles,
+                             panel lists or limit kinds in quest.js; no retired
                              loop-rule phrase; no block that lists 3 or more
-                             non-floor reviewers or builders)
+                             non-floor reviewers or builders); and the build
+                             contract prose agrees with its machine block (the
+                             Builders table, the work and fixer rules)
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -2348,9 +2349,7 @@ _BUILD_KEYS = {"version": int, "builders": dict, "default_kind": str, "work_rule
 _REVIEW_KEYS = {"version": int, "council": dict, "panel": dict, "loop": dict, "verdicts": list}
 _PANEL_LISTS = ("floor", "pool", "default_nine", "plan_subset", "task_list")
 _LOOP_CAPS = ("max_rounds", "max_fix_rounds", "bot_max_rounds", "max_rounds_wide_panel", "rerun_from_round")
-# Rule 5(b): quest.js value -> contract value.
-_MIRRORS = (("loops", "max_rounds", "max_rounds"), ("loops", "max_fix_rounds", "max_fix_rounds"),
-            ("bot", "max_rounds", "bot_max_rounds"))
+_KIND_RE = re.compile(r"[a-z][a-z0-9-]*")
 _GRUMPY_RE = re.compile(r"\bgrumpy-[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
@@ -2387,6 +2386,8 @@ def _contract_shape(name: str, data: dict) -> list[str]:
         b = data["builders"]
         if not b or not all(isinstance(v, str) for v in b.values()):
             out.append("builders must map each kind to an agent name")
+        elif not all(_KIND_RE.fullmatch(k) for k in b):
+            out.append(f"builders keys must match {_KIND_RE.pattern}")
         elif data["default_kind"] not in b:
             out.append("default_kind must be a builders key")
         out += [f"{k} must be a list of text" for k in ("work_rules", "fixer_rules", "limit_kinds") if not _strs(data[k])]
@@ -2412,14 +2413,6 @@ def _contract_shape(name: str, data: dict) -> list[str]:
     if not _strs(data["verdicts"]):
         out.append("verdicts must be a list of tokens")
     return out
-
-
-def _defaults_int(head: str, block: str, key: str) -> int | None:
-    """DEFAULTS.<block>.<key> of quest.js as a whole number, or None."""
-    m = re.search(r"\bconst\s+DEFAULTS\s*=\s*\{(.*?)\n\}", head, re.S)
-    b = re.search(rf"\b{block}:\s*\{{([^{{}}]*)\}}", m.group(1)) if m else None
-    v = re.search(rf"\b{key}:\s*(\d+)\b", b.group(1)) if b else None
-    return int(v.group(1)) if v else None
 
 
 def _norm(text: str) -> str:
@@ -2497,24 +2490,12 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
     # Rule 5(a): quest.js keeps no reviewer names, angles or panel lists (raw text, comments too).
     if "grumpy-" in quest_js:
         out.append((qp, "keeps its own copy: 'grumpy-' text (point to review-contract.md instead)"))
-    for m in re.finditer(r"\bconst\s+(COUNCIL|PARLIAMENT|FLOOR)\b", quest_js):
+    for m in re.finditer(r"\bconst\s+(COUNCIL|PARLIAMENT|FLOOR|LIMIT_KINDS)\b", quest_js):
         out.append((qp, f"keeps its own copy: const {m.group(1)}"))
     for stage in ("plan", "build") if review else ():
         for a in review["council"][stage]:
             if a["angle"] in quest_js:
                 out.append((qp, f"keeps its own copy: the {stage} {a['key']!r} angle text"))
-
-    # Rule 5(b): the checked mirrors in quest.js.
-    head = quest_js.partition(QUEST_MAIN_MARKER)[0]
-    if build:
-        kinds = parse_ts_string_list(head, "LIMIT_KINDS")
-        if kinds != build["limit_kinds"]:
-            out.append((qp, f"LIMIT_KINDS {kinds} differs from build-contract.md limit_kinds {build['limit_kinds']}"))
-    if review:
-        for block, key, ckey in _MIRRORS:
-            got = _defaults_int(head, block, key)
-            if got != review["loop"][ckey]:
-                out.append((qp, f"DEFAULTS.{block}.{key} is {got} but review-contract.md loop.{ckey} is {review['loop'][ckey]}"))
 
     # Rule 5(c): no retired phrase of the old copies.
     for path in sorted(scan_files):
@@ -2537,7 +2518,29 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
                 out.append((path, f"keeps its own copy: one block names {len(grumps)} non-floor reviewers {grumps} (point to review-contract.md): {first!r}"))
             if len(built) >= 3:
                 out.append((path, f"keeps its own copy: one block names {len(built)} builders {built} (point to build-contract.md): {first!r}"))
+
+    # Rule 6: the build contract prose agrees with its machine block.
+    if build:
+        table = dict(re.findall(r"^\|\s*`([a-z0-9-]+)`[^|]*\|\s*([a-z0-9-]+)\s*\|[ \t]*$", _section(build_text, "Builders"), re.M))
+        if table != build["builders"]:
+            out.append((bp, f"the Builders table {table} differs from the machine block builders {build['builders']}"))
+        for key, heading in (("work_rules", "Work rules"), ("fixer_rules", "Fixer rules")):
+            bullets = _bullets(_section(build_text, heading))
+            out += [(bp, f"{key} entry {rule!r} is not a bullet of the {heading!r} list")
+                    for rule in build[key] if _norm(rule) not in bullets]
     return out
+
+
+def _section(text: str, heading: str) -> str:
+    """The body of the '## <heading>' section, up to the next '## ' heading."""
+    m = re.search(rf"^## {re.escape(heading)}[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def _bullets(text: str) -> set[str]:
+    """The '- ' bullets of a section, wrapped lines joined, the *(in code)* mark dropped."""
+    items = re.findall(r"^- (.*?)(?=^- |^[ \t]*$|\Z)", text, re.M | re.S)
+    return {_norm(re.sub(r"\s*\*\(in code\)\*\s*$", "", i.strip())).strip() for i in items}
 
 
 # Rule 5(c) reads these files. The probe corpus passes its own scan_files, so
@@ -2611,7 +2614,7 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
                         target = target[k]
                     target[last] = patch["value"]
             inputs = {
-                "build_text": f"<!-- chaos:build-contract -->\n```json\n{json.dumps(data['build'], indent=1)}\n```\n",
+                "build_text": f"{data.get('build_prose', '')}<!-- chaos:build-contract -->\n```json\n{json.dumps(data['build'], indent=1)}\n```\n",
                 "review_text": f"<!-- chaos:review-contract -->\n```json\n{json.dumps(data['review'], indent=1)}\n```\n",
                 "quest_js": data["quest_js"],
             }

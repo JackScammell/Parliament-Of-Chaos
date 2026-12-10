@@ -494,6 +494,20 @@ const cases_ = [
       ['loop.max_rounds_wide_panel 1.5', c => { c.review.loop.max_rounds_wide_panel = 1.5 }],
       ['a builder specialist with a path', c => { c.build.builders.code.specialist = '../x' }],
       ['a round_notes key not in canonical form', c => { c.review.loop.round_notes = { '02': 'x' } }],
+      ['default_kind not a builder', c => { c.build.default_kind = 'nope' }],
+      ['default_kind __proto__', c => { c.build.default_kind = '__proto__' }],
+      ['default_kind constructor', c => { c.build.default_kind = 'constructor' }],
+      ['work_rules not a list', c => { c.build.work_rules = 'x' }],
+      ['fixer_rules with an empty string', c => { c.build.fixer_rules = [''] }],
+      ['limit_kinds without not-a-problem', c => { c.build.limit_kinds = ['cannot-fix', 'known-limit'] }],
+      ['a builders key that is not a kind name', c => { c.build.builders['My Kind'] = c.build.builders.code }],
+      ['panel not an object', c => { c.review.panel = [] }],
+      ['personal_data missing', c => { delete c.review.panel.personal_data }],
+      ['personal_data with a path', c => { c.review.panel.personal_data = '../x' }],
+      ['a floor name with a path', c => { c.review.panel.floor = ['../x'] }],
+      ['pool empty', c => { c.review.panel.pool = [] }],
+      ['pool without the floor', c => { c.review.panel.pool = c.review.panel.pool.filter(n => n !== c.review.panel.floor[0]) }],
+      ['loop not an object', c => { c.review.loop = null }],
     ]
     for (const [name, edit] of bad) {
       const r = await run(ONE, {}, [], { contracts: edit ? CC(edit) : undefined })
@@ -505,10 +519,32 @@ const cases_ = [
     const impl = r.find(/build: implement$/)
     const b = CONTRACTS.build.builders.docs
     check('builder docs: general-purpose, model and effort from the contracts', impl.opts.agentType === 'general-purpose' && impl.opts.model === (b.model === 'inherit' ? undefined : b.model) && impl.opts.effort === b.effort, impl.opts)
-    check('builder docs: role file and the no-spawn sentence', impl.prompt.includes('/tmp/plugin/agents/doc-bard.md') && impl.prompt.includes('do not start agents and do not send messages to other agents'))
+    check('builder docs: role file and the no-spawn sentence', impl.prompt.includes('/tmp/plugin/agents/doc-bard.md') && impl.prompt.includes('Do not start agents and do not send messages to other agents') && impl.prompt.includes('advice only'))
+    check('builder docs: each contract work rule once', CONTRACTS.build.work_rules.every(w => impl.prompt.split(w).length === 2))
     check('builder docs: the contract work rules', CONTRACTS.build.work_rules.every(w => impl.prompt.includes(w)))
     const np = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]], { plugin_root: '' })
     check('builder docs: no plugin root -> names the role file', /agents\/doc-bard\.md of the Parliament of Chaos plugin/.test(np.find(/build: implement$/).prompt))
+  }],
+  ['builder: a resumed quest reads the kind back from the builder marker', async () => {
+    const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
+    const rules = [[/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, kind: 'docs' }],
+      [/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]]
+    const r = await run(PR, {}, rules)
+    check('resume docs: the rebuild asks for the builder marker', r.find(/bot: rebuild$/).prompt.includes('<!-- chaos:quest builder kind=... -->'))
+    check('resume docs: the bot fix runs as doc-bard', r.find(/bot fix r1$/).prompt.includes('/tmp/plugin/agents/doc-bard.md'), r.calls.map(c => c.label))
+    check('resume docs: no warning', !r.res.warnings.some(x => /builder kind|plan kind/.test(x)), r.res.warnings)
+    const none = await run(PR, {}, [[/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]])
+    const w = none.res.warnings.filter(x => /kind/.test(x))
+    check('resume, no marker: default builder, a resume warning', none.q(1).builder.kind === CONTRACTS.build.default_kind && w.length === 1 && /resumed quest, plan kind not recorded/.test(w[0]), w)
+    const fresh = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]])
+    check('builder marker: the plan post and the PR body carry it', [/plan: post$/, / ship$/].every(re => fresh.find(re).prompt.includes('<!-- chaos:quest builder kind=docs -->')))
+  }],
+  ['contracts: the loop caps come from review-contract.md', async () => {
+    const two = c => { c.review.loop.bot_max_rounds = 2 }
+    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF()], 2)]], { contracts: CC(two) })
+    check('contract cap: bot-cap at the contract bot_max_rounds', r.q(1).stop_reason === 'bot-cap' && /bot round limit \(2\)/.test(r.q(1).line), r.q(1))
+    const ch = await run(ONE, { bot: { max_rounds: 3 } }, [[/bot wait \d+$/, bot('REJECT', [BF()], 3)]], { contracts: CC(two) })
+    check('contract cap: a charter value still wins', /bot round limit \(3\)/.test(ch.q(1).line), ch.q(1).line)
   }],
   ['builder: a captured plan of kind docs -> doc-bard, no warning', async () => {
     const r = await run([{ n: 1, plan_comment_ids: [5] }], {}, [
