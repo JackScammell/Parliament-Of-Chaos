@@ -19,7 +19,7 @@
 #                          reading, the mod version check, the mod engines floor check, the
 #                          CLI lockfile check, the locked CLI install script, the
 #                          subagent cost script and the /chaos:trial scripts
-#                          (bash, git, jq, awk, grep, sed, curl, python3)
+#                          (bash, git, jq, awk, grep, sed, curl, python3, node)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py) and the quest
 #                          workflow-script harness (scripts/ci/quest_fixture.sh)
 #                          (python3 + pyyaml, node)
