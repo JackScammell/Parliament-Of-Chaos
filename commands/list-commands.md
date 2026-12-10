@@ -28,6 +28,7 @@ Display all Parliament of Chaos slash commands grouped by category.
 - **Hygiene**: parliament-doctor
 - **Quality**: coverage-audit, generate-tests, mutation-test, test-health, track-debt, i18n-audit
 - **Release**: cut-release
+- **Observability**: telemetry-query, parliament-metrics, cost-report, moot
 
 ## Output
 

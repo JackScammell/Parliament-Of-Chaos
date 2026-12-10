@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Numbers and plugin lists for /chaos:moot (#131).
+
+Usage:
+  moot.py summarise --issues FILE --comments-dir DIR --since YYYY-MM-DD --until YYYY-MM-DD
+  moot.py discover --plugins-dir DIR --repo DIR
+
+summarise reads the quest logs of closed issues and prints a stats JSON. It reads
+no issue text. discover reads the plugin marketplace files on this computer and
+prints LSP and MCP plugins that could help the quest stages. It uses no network,
+runs no command from a marketplace file and never installs anything.
+Standard library only, Python 3.8 or later.
+"""
+
+import argparse
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "workflows"))
+from quest_log import parse  # noqa: E402
+
+SLOW_STAGE_MINUTES = 30
+MANY_LIMITS = 3
+WINDOW_LIMIT = 200
+PASS_REASONS = ("all-approve", "known-limits-only")
+NORMAL_STOPS = ("approved", "known-limits", "no-bot")
+SKIPPED_STATES = ("NOT_PLANNED", "DUPLICATE")
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+MAX_ENTRIES = 20
+MAX_SKILLS = 5
+
+
+def _round(v):
+    return round(v, 1)
+
+
+def _pages(data):
+    """Flatten the output of gh api --paginate --slurp (a list of pages) into one list."""
+    if not isinstance(data, list):
+        return []
+    out = []
+    for item in data:
+        if isinstance(item, list):
+            out.extend(item)
+        else:
+            out.append(item)
+    return out
+
+
+def _load(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def summarise(issues_path, comments_dir, since, until):
+    raw = _load(issues_path)
+    raw = raw if isinstance(raw, list) else []
+    logs, by_hand, unreadable = {}, [], 0
+    for issue in raw:
+        n = issue.get("number") if isinstance(issue, dict) else None
+        if isinstance(n, bool) or not isinstance(n, int) or issue.get("stateReason") in SKIPPED_STATES:
+            continue
+        comments = _pages(_load(os.path.join(comments_dir, "comments-{}.json".format(n))))
+        log, _valid, bad = parse(comments)
+        unreadable += bad
+        if log is None:
+            by_hand.append(n)
+        else:
+            logs[n] = log
+    qs = list(logs.values())
+    outcomes = {}
+    for q in qs:
+        outcomes[q["outcome"]] = outcomes.get(q["outcome"], 0) + 1
+    per_stage = {}
+    for q in qs:
+        for k, v in q["stage_seconds"].items():
+            per_stage.setdefault(k, []).append(v)
+    stages = {k: {"count": len(v), "median_minutes": _round(statistics.median(v) / 60),
+                  "max_minutes": _round(max(v) / 60)} for k, v in per_stage.items()}
+    loops, not_converged = {}, 0
+    for stage in ("plan", "build", "bot_fix"):
+        entries = [e for q in qs for e in q["loops"][stage]]
+        nc = sum(1 for e in entries if e["reason"] == "not-converged")
+        not_converged += nc
+        loops[stage] = {
+            "count": len(entries),
+            "median_rounds": statistics.median([e["rounds"] for e in entries]) if entries else None,
+            "first_round": sum(1 for e in entries if e["rounds"] == 1 and e["reason"] in PASS_REASONS),
+            "not_converged": nc,
+        }
+    agents = {}
+    for q in qs:
+        for a, c in q["fallbacks"].items():
+            if c > 0:
+                agents[a] = agents.get(a, 0) + 1
+    fallbacks = {a: c for a, c in agents.items() if c >= 2}
+    stops = {}
+    for q in qs:
+        if q["stop_reason"] is not None:
+            stops[q["stop_reason"]] = stops.get(q["stop_reason"], 0) + 1
+    limits = [q["known_limits"] for q in qs]
+    limit_median = statistics.median(limits) if limits else 0
+    problems = []
+    for stage, s in stages.items():
+        if statistics.median(per_stage[stage]) >= SLOW_STAGE_MINUTES * 60:
+            problems.append({"code": "slow-stage", "detail": {"stage": stage, "median_minutes": s["median_minutes"]}})
+    if not_converged:
+        problems.append({"code": "loop-cap", "detail": {"loops": not_converged}})
+    for a, c in sorted(fallbacks.items()):
+        problems.append({"code": "repeat-fallback", "detail": {"agent": a, "quests": c}})
+    for reason in sorted(stops):
+        count = sum(1 for q in qs if q["stop_reason"] == reason and q["outcome"] in ("stopped", "handed-over", "error"))
+        if reason not in NORMAL_STOPS and count >= 2:
+            problems.append({"code": "common-stop", "detail": {"reason": reason, "quests": count}})
+    if limit_median >= MANY_LIMITS:
+        problems.append({"code": "many-limits", "detail": {"median": limit_median}})
+    if unreadable:
+        problems.append({"code": "unreadable-log", "detail": {"logs": unreadable}})
+    if len(raw) >= WINDOW_LIMIT:
+        problems.append({"code": "window-truncated", "detail": {"issues": len(raw)}})
+    return {
+        "window": {"since": since, "until": until},
+        "quests": len(qs),
+        "by_hand": sorted(by_hand),
+        "outcomes": outcomes,
+        "clean_merges": sum(1 for q in qs if q["outcome"] == "merged" and not q["fallbacks"]),
+        "stages": stages,
+        "loops": loops,
+        "bot_cap": sum(1 for q in qs if q["stop_reason"] == "bot-cap"),
+        "fallbacks": fallbacks,
+        "stop_reasons": stops,
+        "known_limits": {"total": sum(limits), "median": limit_median},
+        "unreadable": unreadable,
+        "problems": problems,
+    }
+
+
+# ---------- discover ----------
+
+def _clean_description(v):
+    s = v if isinstance(v, str) else ""
+    s = "".join(c for c in s if unicodedata.category(c)[0] != "C" and c not in "`<>[]()!")
+    return s[:200]
+
+
+def _extensions(repo):
+    try:
+        out = subprocess.run(["git", "-C", repo, "ls-files", "-z"], capture_output=True, timeout=60, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    exts = set()
+    for f in out.decode("utf-8", "replace").split("\0"):
+        e = os.path.splitext(f)[1].lower()
+        if e:
+            exts.add(e)
+    return exts
+
+
+def _installed(plugins_dir):
+    data = _load(os.path.join(plugins_dir, "installed_plugins.json"))
+    plugins = data.get("plugins") if isinstance(data, dict) else None
+    return set(plugins) if isinstance(plugins, dict) else set()
+
+
+def _source(entry, root):
+    """(source kind, local folder or None). A command source gives kind None: it is dropped."""
+    src = entry.get("source")
+    if isinstance(src, str):
+        if src.startswith("./"):
+            real_root = os.path.realpath(root)
+            target = os.path.realpath(os.path.join(root, src))
+            try:
+                inside = os.path.commonpath([target, real_root]) == real_root
+            except ValueError:
+                inside = False
+            if inside and os.path.isdir(target):
+                return "local", target
+        return "other", None
+    if isinstance(src, dict):
+        kind = src.get("source")
+        if kind == "command":
+            return None, None
+        return (kind if kind in ("github", "url", "git-subdir") else "other"), None
+    return "other", None
+
+
+def _skills(entry, folder):
+    skills = entry.get("skills")
+    if isinstance(skills, list):
+        return len(skills)
+    if folder:
+        d = os.path.join(folder, "skills")
+        return sum(1 for x in os.listdir(d) if os.path.isdir(os.path.join(d, x))) if os.path.isdir(d) else 0
+    return None
+
+
+def _local_mcp(folder):
+    if os.path.isfile(os.path.join(folder, ".mcp.json")):
+        return True
+    meta = _load(os.path.join(folder, ".claude-plugin", "plugin.json"))
+    return isinstance(meta, dict) and bool(meta.get("mcpServers"))
+
+
+def discover(plugins_dir, repo):
+    market = os.path.join(plugins_dir, "marketplaces")
+    if not os.path.isdir(market):
+        return {"checked": False, "entries": []}
+    installed, exts, entries = _installed(plugins_dir), None, []
+    for d in sorted(os.listdir(market)):
+        root = os.path.join(market, d)
+        manifest = _load(os.path.join(root, ".claude-plugin", "marketplace.json"))
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("plugins"), list):
+            continue
+        mname = manifest.get("name") if isinstance(manifest.get("name"), str) else d
+        for e in manifest["plugins"]:
+            name = e.get("name") if isinstance(e, dict) else None
+            if not isinstance(name, str) or not NAME.fullmatch(name) or not NAME.fullmatch(mname):
+                continue
+            if "{}@{}".format(name, mname) in installed:
+                continue
+            kind, folder = _source(e, root)
+            if kind is None:
+                continue
+            lsp = e.get("lspServers")
+            plugin_kind, confirmed = None, True
+            if isinstance(lsp, dict) and lsp:
+                if exts is None:
+                    exts = _extensions(repo)
+                keys = {k.lower() for s in lsp.values() if isinstance(s, dict)
+                        for k in _dict_keys(s.get("extensionToLanguage"))}
+                if keys & exts:
+                    plugin_kind = "lsp"
+            if plugin_kind is None:
+                if isinstance(e.get("mcpServers"), (dict, list)) and e.get("mcpServers"):
+                    plugin_kind = "mcp"
+                elif folder:
+                    if _local_mcp(folder):
+                        plugin_kind = "mcp"
+                elif re.search(r"\bmcp\b", str(e.get("description")), re.I):
+                    plugin_kind, confirmed = "mcp", False
+            if plugin_kind is None:
+                continue
+            count = _skills(e, folder)
+            if count is not None and count > MAX_SKILLS:
+                continue
+            entries.append({"name": name, "marketplace": mname, "kind": plugin_kind, "source_kind": kind,
+                            "confirmed": confirmed, "skills_checked": count is not None,
+                            "description": _clean_description(e.get("description"))})
+    entries.sort(key=lambda x: (not x["confirmed"], not x["skills_checked"], x["kind"], x["marketplace"], x["name"]))
+    return {"checked": True, "entries": entries[:MAX_ENTRIES]}
+
+
+def _dict_keys(v):
+    return [k for k in v if isinstance(k, str)] if isinstance(v, dict) else []
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="moot.py")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("summarise")
+    s.add_argument("--issues", required=True)
+    s.add_argument("--comments-dir", required=True)
+    s.add_argument("--since", required=True)
+    s.add_argument("--until", required=True)
+    d = sub.add_parser("discover")
+    d.add_argument("--plugins-dir", required=True)
+    d.add_argument("--repo", required=True)
+    a = ap.parse_args(argv)
+    if a.cmd == "summarise":
+        for v in (a.since, a.until):
+            if not DATE.fullmatch(v):
+                print("moot: --since and --until must be YYYY-MM-DD", file=sys.stderr)
+                return 2
+        out = summarise(a.issues, a.comments_dir, a.since, a.until)
+    else:
+        out = discover(a.plugins_dir, a.repo)
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

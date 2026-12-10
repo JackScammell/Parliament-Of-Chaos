@@ -464,6 +464,9 @@ BOM_SCAN_GLOBS = (
     "src/workflows/**/*.js",
     "src/workflows/**/*.py",
     "docs/examples/charter/*.yml",
+    # #131: the moot script and the quest log rule fixtures.
+    "src/moot/**/*.py",
+    "scripts/ci/fixtures/quest_log_*.json",
 )
 
 # Check 7: the B6 verdict vocabulary (output-standards.md, fan-out-policy.md B6).
@@ -2711,6 +2714,21 @@ def check_contracts(root: Path, rep: Report) -> None:
         rep.error(path, msg)
 
 
+MOOT_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
+
+
+def check_moot_chain(root: Path, rep: Report) -> None:
+    """#131: quest_fixture.sh runs moot_fixture.sh, so CI runs the moot tests."""
+    path = root / "scripts" / "ci" / "quest_fixture.sh"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        rep.error(rel(root, path), f"unreadable: {exc}")
+        return
+    if not MOOT_CALL.search(text):
+        rep.error(rel(root, path), "quest_fixture.sh no longer runs moot_fixture.sh")
+
+
 def _replay_contract_probes(root: Path, rep: Report) -> None:
     """Check 13's corpus. Each case patches the good base and lists the error
     substrings it expects (empty = none). A set patch ({"set": [keys...],
@@ -2792,6 +2810,7 @@ CHECKS = [
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the four commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
+    ("moot-chain", "quest_fixture.sh calls moot_fixture.sh", check_moot_chain),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
