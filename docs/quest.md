@@ -180,12 +180,15 @@ In the bot loop, after each bot review, in this order:
 Just before a merge, an agent reads the pull request head and its file list
 again, and the script decides again with that list. The file list from the
 last bot wait can be out of date after a fix push or a merge of the base
-branch. If the head moved, the quest hands over. The merge agent then checks
-that the required checks are green and runs `gh pr merge --match-head-commit
-<head>`, so the merge fails if the head moves after the check. It never uses
-`--admin`. If the pull request is behind, it
-merges the base branch, runs the checks, pushes and posts the rerun comment.
-**That counts as a bot round.** A bot note that becomes a known limit also needs
+branch. If the head moved, the quest hands over. A short SHA from an earlier
+agent matches when it has 7 or more characters and the full SHA starts with it.
+If the pull request changes 3000 files or more, the quest hands over, because
+the GitHub file list stops at 3000 files. The merge agent then checks that the
+required checks are green and runs `gh pr merge --match-head-commit <head>`
+with the full SHA, so the merge fails if the head moves after the check. It
+never uses `--admin`. If the pull request is behind, it merges the base branch,
+runs the checks, pushes and posts the rerun comment. **That counts as a bot
+round.** A bot note that becomes a known limit also needs
 one more bot round to confirm. So with `merge.max_bot_rounds: 2`, a pull request
 that is behind, or that has new notes, after round 2 does not merge: the quest
 hands over.
@@ -209,9 +212,10 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `diverged` | The local branch and the remote branch have both moved. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
 | `budget` | The run reached the agent limit. |
-| `closed-pr` | The pull request for the branch is closed. |
+| `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
 
-With `bot.enabled: false`, the quest hands over after Ship with "no review bot".
+With `bot.enabled: false`, the quest hands over after Ship (stop reason
+`no-bot`, line "no review bot").
 The command itself skips an issue before the script starts, with
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `already-running`, a
 closed issue, or an issue folder that is not private. Each result line ends with
@@ -256,9 +260,10 @@ collaborator) and run the command again. The capture stage reads the answers.
 ## The charter
 
 `.github/charter.yml`, read from the base branch only. Every key is optional.
-With `--charter <path>`, a local file gives the other keys, but the `merge` keys
-and the bot verdict keys (`bot.author`, `bot.round_regex`, `bot.verdict_regex`,
-`bot.approve_token`, `bot.notes_tokens`) still come from the base branch.
+With `--charter <path>`, a local file gives the other keys, but the `merge` keys,
+the bot verdict keys (`bot.author`, `bot.round_regex`, `bot.verdict_regex`,
+`bot.approve_token`, `bot.notes_tokens`) and `bot.fix_policy` still come from
+the base branch.
 Unknown keys give a warning and are ignored. The keys `trial`, `lexicon` and
 `dungeon_master` are reserved for later commands. The removed keys
 `review.pass` and `stop.on_repeat` give a warning: the loop rule is fixed.
@@ -362,7 +367,7 @@ that skips all permission checks.**
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
-| After | `gh pr view` and `gh api` for the pull request head and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
+| After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 
 - **To confirm each merge yourself, leave `gh pr merge` out of the allow list.**
   The run then pauses at the merge and waits for your answer.

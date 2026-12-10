@@ -100,13 +100,17 @@ pull request branch cannot give itself merge rights.
    With `--dry-run`, print the same text and go on to step 6 without a question.
 7. **`--charter <path>`.** Read and parse that file instead. Say in the output:
    "Charter read from the local file `<path>`, not from `<base>`." The merge
-   rules always come from the base branch (`{}` when it has no charter): replace
-   the whole `merge` mapping of `charter_raw`, and the keys `bot.author`,
-   `bot.round_regex`, `bot.verdict_regex`, `bot.approve_token` and
-   `bot.notes_tokens`, with the base-branch values (remove a key that the base
-   charter does not set). If the base-branch charter does not set
-   `merge.allowed: true`, set `charter_raw.merge.allowed = false`. A local file
-   cannot turn a merge on or loosen when a merge happens.
+   rules always come from the base branch. Use `{}` when the base branch has no
+   charter.
+   1. Replace the whole `merge` mapping of `charter_raw` with the base-branch
+      value.
+   2. Replace the keys `bot.author`, `bot.round_regex`, `bot.verdict_regex`,
+      `bot.approve_token`, `bot.notes_tokens` and `bot.fix_policy` with the
+      base-branch values. Remove a key that the base charter does not set.
+   3. If the base-branch charter does not set `merge.allowed: true`, set
+      `charter_raw.merge.allowed = false`.
+
+   A local file cannot turn a merge on or loosen when a merge happens.
    Print `pr.skill`, `merge.allowed` and `after.request_review` and ask the
    person to confirm. Any answer other than yes ends the command.
 8. If the number of issues is more than `batch.max_issues`, stop: "This run has
@@ -294,9 +298,10 @@ The script returns
 
    Claude Code fills in the bare `${CLAUDE_PLUGIN_DATA}` token in this command
    text. The shell reads the Claude Code version into `CCV` (empty when
-   unknown), so that value is never put in the command text. The fallback path is the same one that `log_event.sh` uses. The
-   log is best effort: a failed write prints nothing and does not stop the
-   command. `/chaos:agent-usage-stats` counts these events under "Fallbacks".
+   unknown), so that value is never put in the command text. The fallback path
+   is the same one that `log_event.sh` uses. The log is best effort: a failed
+   write prints nothing and does not stop the command.
+   `/chaos:agent-usage-stats` counts these events under "Fallbacks".
 3. Print `error` if it is set.
 4. Print each entry of `warnings` (charter warnings), then each entry of
    `batch_warnings`.
@@ -318,7 +323,8 @@ need them. `docs/quest.md` gives the `git worktree remove` step.
 ## Safety
 
 - The charter comes from the base branch. A local file cannot turn a merge on,
-  and cannot change the merge rules or how the bot verdict is read.
+  and cannot change the merge rules, how the bot verdict is read or the bot fix
+  policy.
 - Only comments from `OWNER`, `MEMBER` or `COLLABORATOR` reach the workflow.
   Issues from other authors need `--allow-external <n>`.
 - The script decides every merge. A pull request that touches
