@@ -1205,6 +1205,7 @@ async function trial(ctx) {
   const report = await callRetry(runnerPrompt(q, k, tester), { label: L(q, `trial ${k}: ${tester ? 'tester' : 'runner'}`), phase: q.pr ? 'Bot' : 'Build', schema: S.trialReport, agentType: 'general-purpose', stallMs: WAIT_STALL_MS, ...(tester ? {} : { effort: 'low' }) })
   if (!report) { if (tester) await trialDown(q); return Object.assign(base, { status: 'blocked', verdict: null, run: k }) }
   if (report.guard === 'refused') throw refusedStop(report.guard_rows)
+  // last line: GUARD_ERROR_RULE asks for the last guard line
   if (report.guard === 'error') throw new Stop('trial-guard-error', { status_line: redact(String(report.status_line || '').trim().split('\n').pop()).slice(0, 300) })
   const scrollForVerdict = tester ? q.scroll : null
   const v = trialVerdict(report, tester ? 'full' : 'checks', scrollForVerdict, C)
