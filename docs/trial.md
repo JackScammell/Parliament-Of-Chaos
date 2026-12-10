@@ -88,7 +88,8 @@ scans everything, then refuses every host that it finds and that is not local, i
 one message (known limit 18 lists what it cannot find).
 
 **Local hosts:** `localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, `.`,
-`(local)`, `(localdb)` (after a `\instance` suffix is removed), and each
+`(local)`, `(localdb)` (after a `\instance` suffix is removed), a libpq
+socket folder (a `host=` value that starts with `/` or `@`), and each
 `trial.allow_hosts` entry.
 
 **What it scans:**
@@ -107,7 +108,9 @@ one message (known limit 18 lists what it cannot find).
 4. The scroll (`scroll.json`).
 
 **Host patterns:** `scheme://[user[:pass]@]host[:port]`; connection-string keys
-(`Server=`, `Data Source=`, `Host=`, `Address=`, `Addr=`, `Hostname=`); the
+(`Server=`, `Data Source=`, `Host=`, `Hostaddr=`, `Address=`, `Addr=`,
+`Hostname=`; each host in a comma list, without an all-digit SQL Server port
+or a `:port` suffix); the
 same keys as YAML and JSON; `-h`, `-S` and `--host` after `psql`, `mysql`,
 `mariadb`, `sqlcmd`, `redis-cli`, `mongosh`, `pg_dump` and `pg_restore`; and a
 bare value of a name that ends in `HOST`, `HOSTNAME`, `SERVER`, `ADDR`,

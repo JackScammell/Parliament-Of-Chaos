@@ -121,6 +121,10 @@ new_case; arg 'seed=psql "host=localhost,127.0.0.1 dbname=x"'
 expect "guard: a local libpq host list passes" 0 guard
 new_case; arg 'seed=psql "host=/var/run/postgresql dbname=x"'
 expect "guard: a libpq socket folder passes" 0 guard
+new_case; arg 'seed=psql "host=localhost:5432 dbname=x"'
+expect "guard: a local libpq host with a port passes" 0 guard
+new_case; envfile "CONN=Host=[::1]:5432;Database=x"
+expect "guard: a bracketed IPv6 host with a port passes" 0 guard
 new_case; envfile "FEEDBACK_URL=https://api.example.test"; arg outside_hosts=api.example.test
 expect "guard: FEEDBACK_URL is no data-store name" 0 guard
 new_case; EXTRA="GITHUB_SERVER_URL=https://github.example.test"
