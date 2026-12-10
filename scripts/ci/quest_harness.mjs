@@ -1050,6 +1050,7 @@ const cases_ = [
     check('bot-fix: a failed check at the cap stops', cap.q(1).result === 'botfix-not-converged', cap.q(1))
     const bf = cap.q(1).log.loops.bot_fix
     check('log (bot-fix cap): the last loop is not-converged at round 4 for bot round 1 or more', bf.length > 0 && bf[bf.length - 1].reason === 'not-converged' && bf[bf.length - 1].rounds === 4 && bf[bf.length - 1].bot_round >= 1, bf)
+    check('log (bot-fix cap): verdicts carry each round and the bot round', [1, 2, 3, 4].every(n => cap.q(1).log.verdicts.some(v => v.stage === 'bot-fix' && v.bot_round >= 1 && v.round === n)), cap.q(1).log.verdicts)
   }],
   ['times: stage times from the agents, shown and never blocking', async () => {
     const T = (a, b) => ({ started_at: `2026-01-01T${a}Z`, at: `2026-01-01T${b}Z` })
