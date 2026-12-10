@@ -198,7 +198,8 @@ In the bot loop, after each bot review, in this order:
    to continue from the open pull request. The quest watches for the bot
    review, not the bot run, because a `/council` run carries the default-branch
    commit. If every bot run ends with no review, the wait ends 5 minutes after
-   the last run, or at `bot.wait_minutes`.
+   the last run (and not less than 5 minutes after the wait starts), or at
+   `bot.wait_minutes`.
 2. Bot approve → `approved`. Go to After.
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
