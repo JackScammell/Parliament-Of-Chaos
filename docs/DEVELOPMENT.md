@@ -135,12 +135,13 @@ Parliament-Of-Chaos/
 │   ├── plugin.json                   # Plugin manifest (version 1.23.0)
 │   └── marketplace.json              # Marketplace metadata
 ├── agents/                           # 33 agent definitions (2 orchestrators, 2 planning, 16 specialists, 12 grumpy reviewers, 1 utility)
-├── commands/                         # 68 slash commands across 15 categories
+├── commands/                         # 69 slash commands across 15 categories
 │   ├── manifest.yaml                 # Source-of-truth registry — reconciled by /parliament-doctor
-│   └── <68 .md files>
+│   └── <69 .md files>
 │
 ├── src/                              # Live plugin sources
 │   ├── hooks/                        # Hook scripts (_common.sh, log_event.sh, notify_teams.sh, log_debate_completion.sh)
+│   ├── trial/                        # /trial: trial.sh (the guard, checks, app), pictures.sh, scribe.md, tester.md
 │   └── workflows/                    # Workflow scripts started by commands (quest.js for /quest)
 │
 ├── reference/                        # NON-EXECUTING Python reference implementation (see reference/README.md)
@@ -168,7 +169,7 @@ Parliament-Of-Chaos/
 ### Key Directories
 
 - **`agents/`**: 33 agent definitions (Markdown with YAML frontmatter)
-- **`commands/`**: 68 command definitions plus `manifest.yaml` (the source-of-truth registry)
+- **`commands/`**: 69 command definitions plus `manifest.yaml` (the source-of-truth registry)
 - **`.claude/rules/`**: Project rules (agent-standards, governance, output-standards) — loaded via the `InstructionsLoaded` hook
 - **`.claude-plugin/`**: Plugin manifest and marketplace metadata (version must stay in sync)
 - **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, the executable code the plugin ships

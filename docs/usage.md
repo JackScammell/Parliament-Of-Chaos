@@ -1,6 +1,6 @@
 # Usage Guide
 
-This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 68 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
+This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 69 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
 
 ## Commands Overview
 
@@ -52,6 +52,8 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 
 `/quest` and `/setup-charter` are experimental. `/setup-charter` writes the repository charter, `.github/charter.yml`, and opens a pull request for it. `/quest` then takes one or more issues from plan to pull request and through the review bot, under that charter. Unlike `/commit-and-push`, `/quest` pushes and opens pull requests, and it merges only when the charter allows it. See [Quests](quest.md).
 
+`/trial` is experimental too. It runs every check the repository has, then tests the change in the running app: one agent writes the steps a user takes from the issue and the plan, and a second agent follows them, with screenshots. It uses local hosts and made-up data only, and refuses any setting that points to another computer. `/quest` runs it inside its build loop. See [The trial](trial.md).
+
 ### Decisions, observability, and lifecycle
 
 | Command | Purpose | Best For |
@@ -84,7 +86,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/agent-usage-stats` | Per-agent usage dashboard | Identifying workhorses and retirement candidates |
 | `/parliament-doctor` | Manifest reconciliation | Detecting orphans, ghosts, hidden skills, driverless agents |
 | `/list-agents` | Show all 33 agents by category | Discovering available agents |
-| `/list-commands` | Show all 68 commands by category | Discovering available commands |
+| `/list-commands` | Show all 69 commands by category | Discovering available commands |
 | `/explain-agent <agent>` | Detailed agent explanation | Understanding agent capabilities |
 | `/version` | Plugin version and metadata | Checking installed version |
 | `/readme` | Display full README | Quick reference in session |

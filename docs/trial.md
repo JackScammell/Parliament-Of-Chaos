@@ -1,0 +1,274 @@
+# The trial: `/chaos:trial`
+
+A trial proves that a change works before review. It runs every check that the
+repository has, then tests the change in the running app. `/chaos:quest` runs
+it inside its build loop; `/chaos:trial` runs it on its own.
+
+- One agent, the **scribe**, writes the **scroll**: the steps a user takes and
+  what the user must see. It reads only the issue and the plan, never the code.
+- A second agent, the **tester**, follows the scroll in the running app. It
+  records pass or fail for each step, with screenshots or output.
+- A fixed script, `src/trial/trial.sh`, starts and stops the app and runs the
+  checks. First it refuses every setting that points to another computer.
+- **A trial never uses a live system or a shared database server.** Its data
+  comes only from the `trial.seed` command, and that data must be made up.
+
+## Contents
+
+- [Keys](#keys)
+- [A safe local recipe](#a-safe-local-recipe)
+- [The guard](#the-guard)
+- [The announced refusal](#the-announced-refusal)
+- [How a result counts](#how-a-result-counts)
+- [The pull request block](#the-pull-request-block)
+- [Screenshots](#screenshots)
+- [Browsers](#browsers)
+- [Permissions and the sandbox](#permissions-and-the-sandbox)
+- [A left-over app](#a-left-over-app)
+- [Known limits](#known-limits)
+
+## Keys
+
+The `trial` section of `.github/charter.yml`. Every key is optional. With no
+`trial` section, the trial runs the checks only (mode `checks`).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `trial.mode` | `checks` | `off`, `checks` (run `checks.commands`) or `full` (the checks, then the scroll in the running app). Mode `checks` with no check commands runs nothing (`skipped: no-checks`). |
+| `trial.surface` | `web` | `web`, `api` or `cli`: how the tester reaches the app. |
+| `trial.prepare` | `""` | A command before the checks, for example `npm ci`. |
+| `trial.seed` | `""` | A command that loads **made-up** data. |
+| `trial.start` | `""` | The command that starts the app, for example `npm run dev`. |
+| `trial.stop` | `""` | The command that stops the app. Needed when `start` returns at once (a detached start, such as `docker compose up -d`). |
+| `trial.ready` | `""` | A local URL that answers 2xx or 3xx when the app is ready, or a command that exits 0. |
+| `trial.ready_seconds` | `120` | How long to wait for ready. At most 300; a larger value gives 120. |
+| `trial.check_seconds` | `540` | The time limit for each check, `prepare` and `seed`. At most 580; a larger value gives 540. These two caps keep every Bash call below 600 seconds. |
+| `trial.max_minutes` | `30` | The watchdog: the app stops after this time even when nothing stops it. |
+| `trial.url` | `""` | The app address. Local only. |
+| `trial.env_files` | `[]` | Extra config files to scan. A missing file is refused. |
+| `trial.pass_env` | `[]` | Variables that the commands get. They are always scanned. |
+| `trial.allow_hosts` | `[]` | Extra local names, for example a compose service `db`. An IP address must be in `127.0.0.0/8` or `::1`. |
+| `trial.outside_hosts` | `[]` | Outside services that hold **no data**, for example a public API sandbox. |
+| `trial.deny_hosts` | `[]` | Hosts that are always refused. |
+| `trial.user_paths` | `[]` | Paths with user-facing code. A change outside them gets checks only. Empty = every path. |
+| `trial.browser` | `auto` | `auto`, `playwright-mcp`, `playwright-cli` or `none`. |
+| `trial.screenshots` | `release` | `release` (the `chaos-trial` pre-release, shown in the pull request) or `local`. |
+| `trial.tester_notes` | `[]` | Notes for the tester, for example a test account. Made-up accounts only. |
+| `trial.max_steps` | `25` | The most steps in a scroll. |
+
+A bad value gives a warning and a safe value. `full` (web or api) with no
+`start`, `ready` or `url` becomes `checks`; a non-local `url` becomes `checks`.
+
+**On a public repository, the charter is public.** Its host lists are public
+too. A `deny_hosts` entry matches any text that holds it, so give the shortest
+unique part of a name (for example `sql-shared`), not the full name.
+
+## A safe local recipe
+
+1. Run the database in a container on this computer, for example a compose
+   service `db`, and put `db` in `trial.allow_hosts`.
+2. Load made-up data with a seed script (`trial.seed`).
+3. Start the app on `127.0.0.1` (`trial.start`), and give `trial.ready` and
+   `trial.url` as `http://127.0.0.1:<port>/`.
+
+**Never point a trial at a restored copy of a live database.** The guard
+checks addresses, not data: a local copy of live data passes the guard. You own
+this rule.
+
+## The guard
+
+`trial.sh guard` runs before every check, `prepare`, `up` and `run`, and
+before the implementer and every fixer runs a check. It is fail-closed: it
+scans everything, then refuses every host that is not local, in one message.
+
+**Local hosts:** `localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, `.`,
+`(local)`, `(localdb)` (after a `\instance` suffix is removed), and each
+`trial.allow_hosts` entry.
+
+**What it scans:**
+
+1. Config files, from a fixed list that no charter can turn off: `.env`,
+   `.env.*` (not `.example`, `.sample` or `.template`), `appsettings*.json`,
+   `Properties/launchSettings.json`, `config/database.yml`,
+   `docker-compose*.yml`, `compose*.y*ml`, `web.config`, `App.config`,
+   `local.settings.json` and the `"scripts"` of `package.json`, in the
+   worktree and one folder down (not `node_modules`, `.git`, `bin` or `obj`);
+   the .NET user secrets file of each `<UserSecretsId>`; then each
+   `trial.env_files` entry. Whole-line comments are skipped.
+2. Variables that the commands get: every `trial.pass_env` variable.
+3. Commands: `prepare`, `seed`, `start`, `stop`, `ready`, `url`, each check,
+   each `run` command and each `cli/` file that a `run` command names.
+4. The scroll (`scroll.json`).
+
+**Host patterns:** `scheme://[user[:pass]@]host[:port]`; connection-string keys
+(`Server=`, `Data Source=`, `Host=`, `Address=`, `Addr=`, `Hostname=`); the
+same keys as YAML and JSON; `-h`, `-S` and `--host` after `psql`, `mysql`,
+`mariadb`, `sqlcmd`, `redis-cli`, `mongosh`, `pg_dump` and `pg_restore`; and a
+bare value of a name that ends in `HOST`, `HOSTNAME`, `SERVER`, `ADDR`,
+`ADDRESS` or `ENDPOINT`. A name such as `DB_PASSWORD` is never read as a host.
+
+**Outside hosts** (`trial.outside_hosts`) pass only in config files, variables
+and the `prepare`, `seed`, `start`, `stop` and check commands. They never pass
+in a data-store place (a connection string, a database tool, a database URL
+scheme, or a key or name with `DB`, `DATABASE`, `SQL`, `PG`, `MONGO` or
+`REDIS`), and never in a test address (`url`, `ready`, a `run` command, a
+`cli/` file or the scroll).
+
+**It also refuses** a host built from a placeholder (`${...}`, `%...%`); a
+`trial.deny_hosts` entry anywhere in the scanned text (deny wins over allow
+and outside); an `allow_hosts` name that resolves to another computer; a
+`docker` or `podman` engine that points to another computer; and, in `up`, an
+address that already answers before the app starts (`port-in-use`).
+
+Why a deny list: some organisations keep development and live databases on one
+server. The plugin ships no names; you add yours.
+
+Output names a host only when it is a plain name or an address and does not
+look like a secret; else it says `<hidden>`. It never prints a value.
+
+## The announced refusal
+
+A refusal ends with `TRIAL <command> refused rows=<n> hosts=<h1>,<h2>`, and each
+row of `guard.tsv` has `host`, `rule` and `source` (a relative path and key such
+as `.env:DB_HOST`, `env:<NAME>` or `charter:trial.<key>`). The advice:
+
+- **`unknown`**: the host is not on the charter list. If it is an outside
+  service that holds no data, add it under `trial.outside_hosts` (or under
+  `trial.deny_hosts`). Run `/chaos:setup-charter --add-host <host>`: it opens a
+  charter pull request, and a person merges it.
+- **`data-store`, `outside-host-as-data-store`**: the host looks like a
+  database server. Point the setting at a local database. **A database server
+  can never be listed**, so there is no offer.
+- Other rules (`outside-host-in-test`, `deny`, `placeholder`,
+  `allow-not-local`, `remote-engine`, `port-in-use`, `missing-env-file`) each
+  give one sentence with the source and the fix.
+
+A host added with `--add-host` counts only after a person merges the charter
+pull request. Then run the trial (or the quest) again. On GitHub a trial never
+names a refused host: the block says only that a setting points to a host that
+is not local, with the key name.
+
+## How a result counts
+
+| Result | Counts as |
+|---|---|
+| Every check passes, every step passes | Pass |
+| Checks pass, and the scroll has no steps with a reason | Pass ("no user-visible step") |
+| The scroll has no steps and no reason | Fail (`trial:scroll`) |
+| A check fails or times out | Fail (`trial:check:<i>`) |
+| A step fails (after one retry) | Fail (`trial:<id>`) |
+| A step is blocked (`no-browser`, `not-isolated`, `external-redirect`, `sign-in`, `refused`, `tool-error`) | Fail (`trial:<id>`) |
+| The app is not ready | Fail (`trial:up`); its `app-down` steps add nothing |
+| The report does not match the checks, the scroll or the status line | Fail (`trial:report`) |
+| The guard refused | Stop (`trial-refused`) |
+
+## The pull request block
+
+Between `<!-- chaos:trial evidence -->` and `<!-- /chaos:trial evidence -->`:
+the head SHA, the mode, one row for each check and each step, the scroll in a
+`<details>` part and a "Screenshots" `<details>` part. It holds no log text,
+values, paths or hosts: `NAME=value` shows as `NAME=…`. A quest rewrites the
+block after each new trial.
+
+## Screenshots
+
+With `trial.screenshots: release` and mode `full`, `src/trial/pictures.sh`
+puts each screenshot on one pre-release, `chaos-trial`, and the pull request
+shows it.
+
+- **On a public repository, anyone can see these screenshots.** No person
+  checks them first: the gates are the guard (local addresses, made-up data)
+  and the secret scan below.
+- **The secret scan** (`trial.sh scan`) holds a screenshot back when it is not
+  a PNG, is larger than 5 MB or has no page-text file; when its page address is
+  not local; or when its page text, the readable text in the PNG file, or OCR
+  text (when `tesseract` is installed) holds a password or token pattern, a
+  private key, a user path, an e-mail address outside `example.com`,
+  `example.org`, `example.net`, `*.test`, `*.example`, `*.invalid` and
+  `*.localhost`, a URL with a password, a database address, a connection
+  string or a deny host. A held screenshot stays in the local trial folder.
+  The patterns are in `src/trial/picture-scan.txt`.
+- **The tag.** The pre-release points at a commit that no branch contains (it
+  holds one `README.md`). `git describe`, version tools and a plain
+  `git fetch` do not see it, and with no workflow files in that commit, the
+  tag and release events start no workflow. When GitHub refuses that commit,
+  the script tags the default branch instead, but only when no workflow there
+  reacts to releases, tag creation or tag pushes.
+- **Clean-up.** A quest deletes a pull request's screenshots when it merges
+  it. `pictures.sh sweep` deletes the screenshots of merged and closed pull
+  requests; it runs at the start of each quest run, before `/chaos:trial
+  --post`, and with `/chaos:trial --sweep`.
+- **Private and internal repositories** get text only, until a test shows
+  that GitHub shows release assets inline there.
+- **Webhooks.** A webhook or GitHub App that reacts to new releases sees the
+  `chaos-trial` pre-release. No check can see those; turn them off for
+  pre-releases or use `trial.screenshots: local`.
+
+## Browsers
+
+`auto` uses the first that works: the Playwright MCP server, then the
+Playwright library (`npx --no-install playwright`), else steps are blocked
+with `no-browser`. Install the Playwright MCP server with `--isolated`, never
+with `--extension`: the tester must never use your own browser profile. The
+tester never uses Claude in Chrome, the browser pane or computer use.
+
+## Permissions and the sandbox
+
+- Allow `trial.sh` and `pictures.sh` only by their absolute path in the
+  plugin folder, for example
+  `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`. Never
+  allow a relative `trial.sh`: a worktree could hold a file with that name.
+- With the Claude Code sandbox on macOS, the app must bind a local port: set
+  `sandbox.network.allowLocalBinding: true`.
+
+## A left-over app
+
+A cancelled run leaves the app up until the watchdog (`trial.max_minutes`)
+stops it. To stop it at once, run:
+
+```bash
+bash <plugin root>/src/trial/trial.sh down <trial folder>
+```
+
+`down` stops only an app that this folder started (it checks the start time
+of the process), and it is safe to run twice.
+
+## Known limits
+
+1. The guard sees only the places listed above. A host from another secret
+   store, or a value built in code, is not caught. Use a local database in a
+   container.
+2. The workflow script cannot read files. It checks the report shape and the
+   status line, and a council member compares the files. A tester that fakes
+   both is not caught.
+3. The scribe is told not to read the code, but it can. In `/chaos:trial` it
+   runs in the repository folder.
+4. On a public repository, anyone can see the screenshots; the gates are the
+   guard and the scan.
+5. One trial at a time in a run; a batch in mode `full` takes longer.
+6. A check longer than `trial.check_seconds` (default 9 minutes) is a
+   timeout.
+7. Process-group stop and the resolver check are tested in CI on Linux only;
+   macOS is checked by hand. On Git Bash, set `trial.stop`; an `allow_hosts`
+   name is refused there when no resolver is found.
+8. An app that needs a real sign-in gets blocked steps, unless it has a local
+   test sign-in (`trial.tester_notes`).
+9. Council reviewers and fixers that run checks are told to run the guard
+   first; the script does not enforce it for them.
+10. The guard checks settings before the run. It does not block traffic during
+    the run, and it cannot tell made-up data from a local copy of live data.
+11. A cancelled workflow leaves the app up until the watchdog. A standalone
+    trial during a quest gets `port-in-use` and stops.
+12. A fixer could edit `scroll.json` before a resume. The fixer prompt forbids
+    it; during a run the script holds the scroll.
+13. `trial.outside_hosts` is your word that a host holds no data. A data store
+    behind a plain `https://` address is not caught.
+14. The scan finds known shapes only: not a secret with no known shape, real
+    personal data, text that the page text, OCR and the tester all miss, or
+    compressed PNG text chunks.
+15. A pull request closed by hand keeps its screenshots until the next sweep.
+16. A deleted screenshot leaves a broken picture in an old pull request body;
+    the text report stays.
+17. In `/chaos:trial`, the verdict and the comment text follow the written
+    rules in `commands/trial.md`, not the tested functions in `quest.js`. The
+    scripts still enforce the guard, the swap and the scan.

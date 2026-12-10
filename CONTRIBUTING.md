@@ -69,7 +69,7 @@ Parliament-Of-Chaos/
 ├── agents/                            # 33 agent definitions (.md files)
 ├── commands/
 │   ├── manifest.yaml                  # Source-of-truth registry for every slash command
-│   └── <68 command .md files>         # Command definitions across 15 categories
+│   └── <69 command .md files>         # Command definitions across 15 categories
 ├── .github/
 │   └── workflows/gate.yml             # "The Gate" — release-blocking CI (see below)
 ├── mods/
@@ -80,6 +80,7 @@ Parliament-Of-Chaos/
 │       └── claude-cli/                # CI-only CLI lock folder: package.json, package-lock.json, install-cjs.sha256
 ├── src/
 │   ├── hooks/                         # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
+│   ├── trial/                         # /trial: trial.sh (the guard, checks, app), pictures.sh, scribe.md, tester.md
 │   └── workflows/                     # Workflow scripts started by commands (quest.js for /quest)
 ├── reference/                         # NON-EXECUTING Python reference implementation (see reference/README.md)
 │   ├── deliberation/                  # Deliberation engine design study
