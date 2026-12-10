@@ -193,11 +193,12 @@ screenshots.
 ## Stop rules
 
 How the bot wait works: the quest watches for the bot review, not the bot
-run, because a `/council` run carries the default-branch commit. After round 1,
+run, because a `/council` run is an issue_comment run on the default branch, so its head SHA is never the PR head. After round 1,
 the wait also needs the number of bot reviews on the pull request to rise
 above the last round count. If every bot run ends with no review, the wait
 ends 5 minutes after the last run (and not less than 5 minutes after the wait
-starts), or at `bot.wait_minutes`.
+starts), or at `bot.wait_minutes`. Only runs created at or after the rerun
+comment (or the wait start) minus 60 seconds count, and skipped runs are ignored.
 
 In the bot loop, after each bot review, in this order:
 

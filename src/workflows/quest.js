@@ -498,17 +498,18 @@ function resolveContracts(raw) {
 }
 
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
+// The one wording that asks an agent for the rerun comment time; botWaitRules needs exactly this format.
+const POSTED_AT = 'posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'
 
 // The part of the bot wait prompt that changes. The review is the signal, not the run:
 // a /council run is an issue_comment run on the default branch, so its headSha is never the PR head.
 function botWaitRules({ repo, pr, head, botRound, lastPost, bot }) {
   const h = head || 'the PR head'
-  const post = typeof lastPost === 'string' && ISO_UTC.test(lastPost) ? lastPost : ''
+  const post = typeof lastPost === 'string' && ISO_UTC.test(lastPost) && !Number.isNaN(Date.parse(lastPost)) ? lastPost : ''
   const target = botRound > 0
     ? `its commit_id is ${h}, and the number of reviews by ${bot.author} on this PR is above ${botRound}`
     : `its commit_id is ${h} (the newest such review)`
-  // posted_at comes from an agent, so the script prints it verbatim and the agent subtracts the 60 seconds:
-  // new Date(bad).toISOString() throws (a value such as month 13 passes ISO_UTC but is not a real date).
+  // posted_at comes from an agent, so the script prints it verbatim and the agent subtracts the 60 seconds.
   const runs = post
     ? `Runs started by "${bot.rerun_comment}" are issue_comment runs: run gh run list -w ${bot.workflow} --event issue_comment --limit 100 --json databaseId,status,conclusion,createdAt and take the runs created at or after ${post} minus 60 seconds (clock skew; you subtract the 60 seconds).`
     : `Find a pull_request run with headSha ${h}, or an issue_comment run created at or after the time you started this wait minus 60 seconds (older runs belong to earlier rounds): gh run list -w ${bot.workflow} --limit 100 --json databaseId,status,conclusion,createdAt,headSha,event.`
@@ -1253,6 +1254,7 @@ async function botStage(q) {
     const first = q.waits === 1
     await enterWait()
     let w
+    if (q.lastPost && !(ISO_UTC.test(q.lastPost) && !Number.isNaN(Date.parse(q.lastPost)))) log(`#${q.n} bot wait: posted_at ${JSON.stringify(q.lastPost).slice(0, 40)} is not UTC ISO; using the wait start`)
     try {
       w = await call(`${brief(q)}
 Wait for the review bot on PR #${q.pr} of ${A.repo}. The bot is ${C.bot.author}; its workflow is ${C.bot.workflow}; its review body matches /${C.bot.round_regex}/ and the verdict matches /${C.bot.verdict_regex}/.
@@ -1327,7 +1329,7 @@ ${tb}4. Post a PR comment with exactly "${C.bot.rerun_comment}".
 ${POSTING_RULE}
 Known limits block:
 ${limitsMarkdown(q, true)}
-Return head (the new head, the full 40-character SHA), pushed, on_remote, push_rejected and posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z).`,
+Return head (the new head, the full 40-character SHA), pushed, on_remote, push_rejected and ${POSTED_AT}.`,
     { label: L(q, `bot r${q.botRound}: push`), phase: 'Bot', schema: S.push, agentType: 'general-purpose' })
     if (!p) throw new Stop('bot-failed')
     if (p.push_rejected || (toFix.length && p.on_remote === false)) throw new Stop('push-failed')
@@ -1349,7 +1351,7 @@ Push branch ${q.branchName} from ${q.wt} with git push origin ${q.branchName} (n
 ${tb}Then post a PR comment on #${q.pr} with exactly "${C.bot.rerun_comment}". ${POSTING_RULE}
 Known limits block:
 ${limitsMarkdown(q, true)}
-Return head (the full 40-character SHA), pushed, on_remote, push_rejected and posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z).`,
+Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${POSTED_AT}.`,
   { label: L(q, 'bot: push unpushed'), phase: 'Bot', schema: S.push, agentType: 'general-purpose' })
   if (!p) throw new Stop('bot-failed')
   if (p.push_rejected || p.on_remote === false) throw new Stop('push-failed')
@@ -1415,7 +1417,7 @@ Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (the full 40-characte
 Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
 1. Check that the head SHA is still ${q.head} (else return head_changed true) and that the PR is mergeable.
 2. Wait for the required checks with gh pr checks ${q.pr} --watch. If any fail, return their names in checks_failed and stop.
-3. If the PR is behind or conflicts: merge origin/${q.base} in ${q.wt}, run the checks, push (never --force), post "${C.bot.rerun_comment}", and return behind true, head (the full 40-character SHA) and posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z).
+3. If the PR is behind or conflicts: merge origin/${q.base} in ${q.wt}, run the checks, push (never --force), post "${C.bot.rerun_comment}", and return behind true, head (the full 40-character SHA) and ${POSTED_AT}.
 4. Else ${step4}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.${delPics ? `\n5. After a merge, run bash ${PICTURES_SH} delete ${q.pr} once; a failure is not a stop.` : ''}${putBlock ? `\n${POSTING_RULE}\nTrial block:\n${trialMarkdown(q.trial, C)}` : ''}`,
     { label: L(q, 'after: merge'), phase: 'After', schema: S.merge, agentType: 'general-purpose' })
     if (!m) throw new Stop('merge-failed')
