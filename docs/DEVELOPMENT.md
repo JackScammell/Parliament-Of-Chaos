@@ -132,7 +132,7 @@ Parliament-Of-Chaos/
 ├── .claude/                          # Project rules only (not plugin sources)
 │   └── rules/                        # agent-standards, governance, output-standards
 ├── .claude-plugin/
-│   ├── plugin.json                   # Plugin manifest (version 1.32.0)
+│   ├── plugin.json                   # Plugin manifest (holds the plugin version)
 │   └── marketplace.json              # Marketplace metadata
 ├── agents/                           # 33 agent definitions (2 orchestrators, 2 planning, 16 specialists, 12 grumpy reviewers, 1 utility)
 ├── commands/                         # 69 slash commands across 15 categories

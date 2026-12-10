@@ -329,6 +329,9 @@ new_case; arg ready_seconds=99999; EXTRA="TRIAL_PRINT_LIMITS=1"
 expect "caps: ready_seconds alone" 0 guard; has "caps: ready_seconds is 300" "TRIAL limits check=540 ready=300"
 new_case; arg check_seconds=580; arg ready_seconds=300; EXTRA="TRIAL_PRINT_LIMITS=1"
 expect "caps: values at the cap" 0 guard; has "caps: values at the cap stay" "TRIAL limits check=580 ready=300"
+# One above the cap: this catches a drift in the `-le` test that the assignment does not show.
+new_case; arg check_seconds=581; arg ready_seconds=301; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "caps: one above the cap" 0 guard; has "caps: one above the cap is capped" "TRIAL limits check=580 ready=300"
 # quest.js TRIAL_CAPS must hold the same caps as trial.sh, so the two never drift apart.
 SH_CAPS="$(sed -nE 's/^CHECK_SECONDS=.*\|\| CHECK_SECONDS=([0-9]+)$/check=\1/p; s/^READY_SECONDS=.*\|\| READY_SECONDS=([0-9]+)$/ready=\1/p' "$ROOT/src/trial/trial.sh" | tr '\n' ' ')"
 JS_CAPS="$(sed -nE "s/^const TRIAL_CAPS = \{ 'trial.check_seconds': ([0-9]+), 'trial.ready_seconds': ([0-9]+) \}$/check=\1 ready=\2 /p" "$ROOT/src/workflows/quest.js")"
