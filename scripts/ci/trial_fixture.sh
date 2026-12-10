@@ -357,8 +357,8 @@ console.log(limits({}))
 ' "$ROOT/src/workflows/quest.js" 2>&1)"
 JS_DEFS="$(printf '%s\n' "$JS_CAPS" | sed -n 2p)"; JS_CAPS="$(printf '%s\n' "$JS_CAPS" | sed -n 1p)"
 if [ "$HAVE_NODE" = 1 ]; then
-[ "$SH_CAPS" = "check=580 ready=300" ] && [ "$JS_CAPS" = "$SH_CAPS" ] && ok || bad "caps: trial.sh and quest.js apply the same caps" "sh=[$SH_CAPS] js=[$JS_CAPS]"
-[ "$SH_DEFS" = "check=540 ready=120" ] && [ "$JS_DEFS" = "$SH_DEFS" ] && ok || bad "defaults: trial.sh and quest.js apply the same defaults" "sh=[$SH_DEFS] js=[$JS_DEFS]"
+  [ "$SH_CAPS" = "check=580 ready=300" ] && [ "$JS_CAPS" = "$SH_CAPS" ] && ok || bad "caps: trial.sh and quest.js apply the same caps" "sh=[$SH_CAPS] js=[$JS_CAPS]"
+  [ "$SH_DEFS" = "check=540 ready=120" ] && [ "$JS_DEFS" = "$SH_DEFS" ] && ok || bad "defaults: trial.sh and quest.js apply the same defaults" "sh=[$SH_DEFS] js=[$JS_DEFS]"
 fi
 
 # ---------- scan ----------
