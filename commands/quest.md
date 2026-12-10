@@ -243,8 +243,9 @@ are not skipped, and print its one line. Price the builder and fixer calls at th
 default builder in `contracts` (the planner picks the real builder later), and the review
 calls at the session model. Price the mechanics agent calls (Sonnet at effort low in
 `/chaos:quest`, except the panel choice, the trial tester, the merge check, and bot wait when
-the charter allows a merge, which use the session model), and count bot wait once for each bot
-round, as `review-contract.md` step 4 says. The estimate is advisory and never a hard block.
+the charter allows a merge, which use the session model), and, when the charter does not allow
+a merge, count bot wait once for each expected bot round (worst case: `bot.max_rounds`), as
+`review-contract.md` step 4 says. The estimate is advisory and never a hard block.
 
 ### Step 8 — Launch the workflow
 
