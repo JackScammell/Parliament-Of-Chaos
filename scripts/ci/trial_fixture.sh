@@ -345,8 +345,8 @@ new_case; EXTRA="TRIAL_PRINT_LIMITS=1"
 expect "defaults: trial.sh limits for the default comparison" 0 guard
 SH_DEFS="$(printf '%s' "$OUT" | sed -nE 's/.*TRIAL limits (check=[0-9]+ ready=[0-9]+).*/\1/p' | head -n 1)"
 HAVE_NODE=1; command -v node >/dev/null 2>&1 || { HAVE_NODE=0; bad "caps: node is missing" "the cap and default comparison runs quest.js under node"; }
-JS_CAPS=""
-[ "$HAVE_NODE" = 1 ] && JS_CAPS="$(node --input-type=module -e '
+if [ "$HAVE_NODE" = 1 ]; then
+  JS_CAPS="$(node --input-type=module -e '
 import { readFileSync } from "node:fs"
 const t = readFileSync(process.argv[1], "utf8")
 const above = t.slice(0, t.indexOf("// ---- quest main ----")).replace("export const meta", "const meta")
@@ -355,8 +355,7 @@ const limits = (trial) => { const c = resolveCharter({ trial }).charter.trial; r
 console.log(limits({ check_seconds: 99999, ready_seconds: 99999 }))
 console.log(limits({}))
 ' "$ROOT/src/workflows/quest.js" 2>&1)"
-JS_DEFS="$(printf '%s\n' "$JS_CAPS" | sed -n 2p)"; JS_CAPS="$(printf '%s\n' "$JS_CAPS" | sed -n 1p)"
-if [ "$HAVE_NODE" = 1 ]; then
+  JS_DEFS="$(printf '%s\n' "$JS_CAPS" | sed -n 2p)"; JS_CAPS="$(printf '%s\n' "$JS_CAPS" | sed -n 1p)"
   [ "$SH_CAPS" = "check=580 ready=300" ] && [ "$JS_CAPS" = "$SH_CAPS" ] && ok || bad "caps: trial.sh and quest.js apply the same caps" "sh=[$SH_CAPS] js=[$JS_CAPS]"
   [ "$SH_DEFS" = "check=540 ready=120" ] && [ "$JS_DEFS" = "$SH_DEFS" ] && ok || bad "defaults: trial.sh and quest.js apply the same defaults" "sh=[$SH_DEFS] js=[$JS_DEFS]"
 fi
