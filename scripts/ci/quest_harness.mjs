@@ -113,7 +113,7 @@ const DEFAULT = [
   [/triage$/, { items: [] }],
   [/: push/, { head: 'h3', pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
   [/(: reply|hand over)$/, ok],
-  [/after: merge check$/, { head: 'h1', files: ['src/a.js'] }],
+  [/after: merge check$/, { head: 'h1', changed: 1, files: ['src/a.js'] }],
   [/after: merge$/, { merged: true }],
   [/ r\d+: /, { verdict: 'APPROVE', findings: [] }],
 ]
@@ -275,12 +275,23 @@ const cases_ = [
   ['merge check: fresh PR file list and head decide again; the merge is pinned to the head', async () => {
     const ok_ = await run(ONE, MERGE)
     check('merge check: runs before the merge, merge pins the head', ok_.idx(/after: merge check$/) >= 0 && ok_.idx(/after: merge check$/) < ok_.idx(/after: merge$/) && /--match-head-commit h1/.test(ok_.find(/after: merge$/).prompt))
-    const prot = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', files: ['src/a.js', '.github/workflows/gate.yml'] }]])
+    const prot = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', changed: 2, files: ['src/a.js', '.github/workflows/gate.yml'] }]])
     check('merge check: a protected file in the fresh list -> no merge', !prot.has(/after: merge$/) && /touches protected files/.test(prot.q(1).line), prot.q(1).line)
-    const moved = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h9', files: ['src/a.js'] }]])
+    const moved = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h9', changed: 1, files: ['src/a.js'] }]])
     check('merge check: head moved -> no merge', !moved.has(/after: merge$/) && /head changed before the merge/.test(moved.q(1).line), moved.q(1).line)
-    const none = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', files: [] }]])
+    const none = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', changed: 0, files: [] }]])
     check('merge check: empty fresh list -> no merge', !none.has(/after: merge$/) && /PR file list unknown/.test(none.q(1).line), none.q(1).line)
+    const nul = await run(ONE, MERGE, [[/after: merge check/, null]])
+    check('merge check: no result -> merge-failed after one re-dispatch, no merge', nul.q(1).result === 'merge-failed' && nul.count(/after: merge check/) === 2 && !nul.has(/after: merge$/), nul.q(1))
+    const FULL = 'abc1234' + 'd'.repeat(33)
+    const short = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1234' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
+    check('merge check: short SHA from the wait matches the full SHA -> merged, pinned to the full SHA', short.q(1).result === 'merged' && new RegExp(`--match-head-commit ${FULL}`).test(short.find(/after: merge$/).prompt), short.q(1))
+    const other = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1235' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
+    check('merge check: a different short SHA -> no merge', !other.has(/after: merge$/) && /head changed before the merge/.test(other.q(1).line), other.q(1).line)
+    const tiny = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
+    check('merge check: a SHA prefix under 7 characters -> no merge', !tiny.has(/after: merge$/) && /head changed before the merge/.test(tiny.q(1).line), tiny.q(1).line)
+    const big = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', changed: 3000, files: ['src/a.js'] }]])
+    check('merge check: 3000 changed files -> no merge', !big.has(/after: merge$/) && /PR file list may be incomplete/.test(big.q(1).line), big.q(1).line)
   }],
   ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
     const behind = { merged: false, behind: true, head: 'h1', posted_at: '2026-01-01T01:00:00Z' }
