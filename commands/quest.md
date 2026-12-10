@@ -121,6 +121,21 @@ pull request branch cannot give itself merge rights.
    <k> issues, and the charter allows <max> in one run. Split the list and run
    `/chaos:quest` again for the rest."
 
+### Step 2a — Read the contracts
+
+The quest builds under `.claude/rules/build-contract.md` and reviews under
+`.claude/rules/review-contract.md`. The workflow script cannot read files, so
+read both here:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_contracts.py" "${CLAUDE_PLUGIN_ROOT}"
+```
+
+Keep its output (JSON) as `contracts`. It holds the build contract, with the
+`model` and `effort` of each builder from its agent file, and the review
+contract. If the script exits non-zero, stop with its message ("The <name>
+contract is missing or does not parse: <error>.") and start nothing.
+
 ### Step 3 — Read each issue once
 
 For each issue:
@@ -212,6 +227,7 @@ With `--dry-run`, print and stop here (start no workflow):
   | Nothing | Plan |
 
 - Each skipped issue with its reason.
+- The cost estimate line from step 7a.
 
 ### Step 7 — Say what to expect
 
@@ -220,21 +236,32 @@ Print one line before the launch:
 permission prompt and continues when you answer. `docs/quest.md` lists the
 prompts and narrow allow rules."
 
+### Step 7a — Cost estimate
+
+Apply "Cost estimate" in `.claude/rules/review-contract.md` to the issues that
+are not skipped, and print its one line. Price the builder and fixer calls at
+the model of the default builder in `contracts` (the planner picks the real
+builder later), and the review calls at the session model. The estimate is
+advisory and never a hard block.
+
 ### Step 8 — Launch the workflow
 
 If every issue was skipped, go to step 9 with no launch.
 
-Build the version-1 `args` object. Its shape is the contract for later
-commands, so do not add or rename keys:
+Build the version-2 `args` object. Its shape is the contract for later
+commands, so do not add or rename keys. Version 2 added `contracts` (#127). A
+stale copy of this command that sends version 1 gets an `error` result and
+starts no agent:
 
 ```js
 {
-  version: 1,
+  version: 2,
   repo: '<owner>/<repo>', repo_path: '<repo_path>', base: '<base>',
   work_dir: '<work_dir>',            // issue folders are <work_dir>/issue-<n>
   run_stamp: '<run_stamp>',
   plugin_root: '<CLAUDE_PLUGIN_ROOT>',
   charter_raw: { /* step 2, as parsed */ },
+  contracts: { build: { /* ... */ }, review: { /* ... */ } },  // step 2a: paste the output exactly, with no edits
   sequential: false,                 // true with --sequential
   issues: [{
     n: 118, title: '...', url: '...',
@@ -321,8 +348,8 @@ The script returns
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.`
 6. Print `agent_calls` and the run id on one line.
 7. Say: "Details for each quest (worktree, issue folder, plan comment links,
-   Known limits ids) are in the result. Ask to see them." Print them only when
-   the person asks.
+   Known limits ids, and the builder with its model and call count) are in the
+   result. Ask to see them." Print them only when the person asks.
 
 The worktrees stay after the run, because a later bot round or a person may
 need them. `docs/quest.md` gives the `git worktree remove` step.
@@ -342,5 +369,7 @@ need them. `docs/quest.md` gives the `git worktree remove` step.
 ## Related Commands
 
 - `/chaos:setup-charter` — writes `.github/charter.yml` for this repository.
+- `.claude/rules/build-contract.md` — which specialist builds each kind of change, and the build and fix rules.
+- `.claude/rules/review-contract.md` — the council angles, the panel, the loop rule and the cost estimate.
 - `/chaos:parliament-review` — the grumpy-reviewer panel the quest uses in its review loops.
 - `/chaos:commit-and-push` — prints git commands and never pushes; use it when you want to push yourself.

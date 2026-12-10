@@ -9,19 +9,11 @@ argument-hint: "[target | PR number] [--all] [--round <n>]"
 
 # Parliament Review
 
-Full review using the 9-member default panel (of 12 reviewers total). By default, relevance-tiered to the reviewers whose domain the diff touches; `--all` forces the full 9 for maximum scrutiny — and `grumpy-privacy-paranoid` additionally joins whenever the diff carries personal data, so an `--all` run on PII dispatches **10**. Small (under 50 changed lines) and docs-only changes get a single floor-only round. On a PR, rounds are counted across invocations, and each follow-up round narrows what can block (`.claude/rules/governance.md` **PR review rounds**). Dispatch follows the reconcile-on-notification loop in `.claude/rules/fan-out-policy.md`: members run detached and report back via completion notifications — a member that has not answered yet is Working, and the run must not be declared INCOMPLETE while any member's task is live.
+Full review using the 9-member default panel (of 12 reviewers total). By default, relevance-tiered to the reviewers whose domain the diff touches; `--all` forces the full 9 for maximum scrutiny — and `grumpy-privacy-paranoid` additionally joins whenever the diff carries personal data, so an `--all` run on PII dispatches **10**. Small (under 50 changed lines) and docs-only changes get the floor-only panel (`governance.md` Proportionate review). On a PR, rounds are counted across invocations, and each follow-up round narrows what can block (`.claude/rules/governance.md` **PR review rounds**). Dispatch follows the reconcile-on-notification loop in `.claude/rules/fan-out-policy.md`: members run detached and report back via completion notifications — a member that has not answered yet is Working, and the run must not be declared INCOMPLETE while any member's task is live.
 
 ## Reviewers
 
-1. grumpy-code-reviewer - Code quality
-2. grumpy-standards-enforcer - Standards compliance
-3. grumpy-architecture-skeptic - Architecture decisions
-4. grumpy-maintainability-curmudgeon - Maintenance burden
-5. grumpy-security-nag - Security oversights
-6. grumpy-performance-troll - Performance issues
-7. grumpy-accessibility-auditor - WCAG/inclusive design
-8. grumpy-documentation-pedant - Documentation gaps
-9. grumpy-testing-tyrant - Test coverage/quality
+The default panel is `panel.default_nine` in `.claude/rules/review-contract.md` (Panel), with the floor from `.claude/rules/fan-out-policy.md`.
 
 ## Usage
 
@@ -43,33 +35,21 @@ Full review using the 9-member default panel (of 12 reviewers total). By default
     - **Proportionate tier.** Apply the tier as `governance.md` **Proportionate review** defines it, re-measured on every invocation. The PR-level `additions` and `deletions` include lockfiles and generated files, so compute the size from the per-file entries in `files` with those excluded.
     - **Previous per-reviewer verdicts.** Read them from the previous marked review body (Output lists them). If they cannot be recovered, round ≥2 dispatches the floor plus the reviewers whose domain the **delta** touches (step 1a applied to the delta).
 
-1a. **Relevance-tiered reviewer selection (A2, default)** — run only the reviewers whose domain the diff touches. This reuses `fast-track.md`'s pattern for the **mandatory floor** only (a fixed security + correctness floor, plus binary personal-data detection that conditionally adds `grumpy-privacy-paranoid`) — fast-track has no per-reviewer domain detection, so the per-domain signals below are **new to this command**, not inherited:
-    - frontend / markup / UI / template change → `grumpy-accessibility-auditor`
-    - user-facing strings, locale, or date/number formatting → `grumpy-i18n-nitpicker`
-    - perf-sensitive paths (loops, queries, hot paths, resource limits) → `grumpy-performance-troll`
-    - documentation / `*.md` change → `grumpy-documentation-pedant`
-    - infrastructure-as-code, cloud config, or resource provisioning → `grumpy-budget-hawk`
-    - test files or testable behaviour change → `grumpy-testing-tyrant`
-    - architecture / module-boundary / dependency change → `grumpy-architecture-skeptic`
-    - long-term maintainability / tech-debt surface → `grumpy-maintainability-curmudgeon`
-    - `grumpy-standards-enforcer` is treated as broadly relevant (conventions apply to almost any change).
+1a. **Relevance-tiered reviewer selection (A2, default)** — run only the reviewers whose domain the diff touches. The relevance signals are in `.claude/rules/review-contract.md` (Panel). The floor reuses `fast-track.md`'s pattern (a fixed security + correctness floor, plus binary personal-data detection that conditionally adds `grumpy-privacy-paranoid`).
 
-    The **floor** — `grumpy-security-nag` and `grumpy-code-reviewer`, plus `grumpy-privacy-paranoid` on personal-data changes — is **always present** regardless of tiering; it can never be tiered out. The **proportionate tier** (step 1-PR; small or docs-only changes) takes precedence over the domain signals above and runs the floor only (+ documentation-pedant for docs-only). It applies to local targets as well as PRs, measured on the diff under review. `--all` overrides both tiers and runs the full 9. Log every reviewer skipped by tiering to the **Deferred** section (mirror fast-track's skipped-reviewer pattern).
+    The **floor** — `grumpy-security-nag` and `grumpy-code-reviewer`, plus `grumpy-privacy-paranoid` on personal-data changes — is **always present** regardless of tiering; it can never be tiered out. The **proportionate tier** (step 1-PR; small or docs-only changes) takes precedence over the relevance signals in `.claude/rules/review-contract.md` (Panel) and runs the floor only (+ documentation-pedant for docs-only). It applies to local targets as well as PRs, measured on the diff under review. `--all` overrides both tiers and runs the full 9. Log every reviewer skipped by tiering to the **Deferred** section (mirror fast-track's skipped-reviewer pattern).
 
-1b. **Pre-flight cost gate (A4)** — before fan-out, apply the existing `/cost-report estimate` soft-cap band as a **WARN/CONFIRM** gate. This is advisory only and **never a hard block**: over the soft cap → warn and ask to proceed; no telemetry history → degrade to "estimate unavailable — proceed?". This is a **whole-run** estimate — `/cost-report estimate` is the existing whole-command static estimator, not a per-subset admission controller, so do not claim per-reviewer or batch-boundary admission from it. The estimate is **provisional**: relevance-tiering (1a) changes the cost structure, so a telemetry-sourced figure stays approximate until post-change history re-accumulates. **Skip this gate below a small-review size threshold** so small reviews don't pay its fixed overhead net-negative.
+1b. **Cost estimate** — before fan-out, apply "Cost estimate" in `.claude/rules/review-contract.md` and print its one line. It is advisory only and **never a hard block**.
 
 2. **Fan out to the selected reviewers** following the **reconcile-on-notification** policy loop in `.claude/rules/fan-out-policy.md` — dispatch prompts carry disk-verified paths (B7) and demand an explicit verdict from the four-token vocabulary — `REJECT`, `APPROVE-WITH-NOTES`, `APPROVE`, or `NO-FINDINGS` (B6). Every dispatch prompt also states the **round number**, the **full diff** as the review target, the **focus** (the delta since the last reviewed SHA, in round ≥2), the **blocking rule for that round** from `governance.md`, and whether the proportionate tier applies. It names the blocking-eligibility caps in `output-standards.md` too. A reviewer that is not told the round will apply the round-1 rule, and that is how follow-up rounds turn into re-trawls; members run detached and are tallied as their completion notifications arrive; a member with a live task is **Working** and must be waited for, never nudged, never given up on. Only at a member's terminal state does classification apply: a completed run without an explicit verdict, or a failed task, gets its one fresh full-context re-dispatch (B2). A **floor** member still unresolved after that forces `INCOMPLETE` (never a survivor-synthesised `APPROVE`); an unresolved non-floor member is dropped with a loud notice in Reviewer Notes/Deferred. The orchestrator must never substitute its own hand-done review for a live fan-out.
 3. Collect and deduplicate findings.
 4. Rank by severity, then **apply blocking eligibility** before tallying the run verdict. A reviewer's `REJECT` that rests only on findings which are capped (`output-standards.md` Blocking eligibility) or ineligible for this round (`governance.md` round table) is **re-classified** as `APPROVE-WITH-NOTES`. Each re-classified finding must cite the specific cap row or round rule applied, and Reviewer Notes records the reviewer's original severity beside it. Findings move to notes or Deferred. The orchestrator has **no discretion** over three kinds of finding, which are never re-classified: a Critical security or data-loss finding, a finding in executable text (SQL, deploy or rollback steps, migration commands), and a still-unresolved blocker from an earlier round. When it is unclear whether a finding was introduced since the last review, it is treated as introduced. This is the orchestrator enforcing the published rule. It is not a survivor synthesis: the reviewer did report, and only the blocking effect changes. It never applies to a floor member's missing verdict, which still forces `INCOMPLETE`.
-5. **Bounded re-review** — a `REJECT` earns **one** second pass per invocation and no more:
-    - The second pass **focuses on the delta**, the changes made in response to round 1, and reviewers receive the **full diff as required context**. It is never delta-only: a reviewer that sees only the delta cannot tell whether a fix is right for the code around it. The full diff is context, not a licence to re-trawl. Only findings that are blocking-eligible under the round rule in `governance.md` can block; everything else goes to Deferred.
-    - **On a PR target**, a whole invocation is one round (step 1-PR), including an in-session second pass. What can block from round 2 onward follows the round table in `governance.md` **PR review rounds**. A proportionate-tier PR gets a confirmation instead of round 2.
-    - Dispatch the reviewers that returned `REJECT`, **plus the floor** — `grumpy-security-nag`, `grumpy-code-reviewer`, and `grumpy-privacy-paranoid` where personal data is present — even when the floor returned a non-blocking verdict in round 1. A non-floor reviewer that returned `APPROVE-WITH-NOTES`, `APPROVE`, or `NO-FINDINGS` is done and is **not** re-dispatched; re-running it only harvests nits that did not exist when it last looked.
-    - **Why the floor is unconditional here**: the round-1 fixes are new code that no reviewer has ever read. If the floor is dispatched only when it rejected, the common path — floor returns `APPROVE-WITH-NOTES`, some other reviewer returns `REJECT`, code is written to satisfy that reviewer — merges code the floor never saw. "Security reviewed the previous revision" does not satisfy `governance.md`'s "Security always wins". Under the old blocking-only vocabulary the floor was re-dispatched by construction, because any finding at all forced a `REJECT`; the four-token widening removes that accidental coverage, so it is restored explicitly here. The floor is 2–3 members over a small delta — the cheapest part of the run.
-    - A floor member that does not report in the second pass forces **`INCOMPLETE`**, exactly as in round 1. It is never dropped and never assumed to still hold its round-1 verdict.
-    - There is **no third pass** within an invocation. Anything still open after the second goes to **Deferred** as a tracked item, not a merge block. Across invocations on a PR, later rounds are allowed but narrow (`governance.md` round table).
-
-    This bound is the point of the four-token vocabulary. Under a blocking-only vocabulary each round mutated the code and each mutation generated fresh Low-severity nits, so a nine-member panel had no fixed point. Two passes, delta-focused, terminates. Counting rounds across invocations closes the remaining route, where each fresh invocation started again at round 1.
+5. **Re-review under the loop rule** — this command runs one loop round and, on a PR, one PR round. The caller that fixes the findings and runs it again (summon-council, implement-task-list or a person) owns the loop count and the round cap in `.claude/rules/review-contract.md`. On a PR, the PR round number from step 1-PR is the count: from PR round 4 with `--all` (the wide-panel cap is 3), stop and ask the user before dispatch. On a PR, the round table in `governance.md` **PR review rounds** still decides what can block.
+    - A re-review **focuses on the delta**, the changes made since the last review, and reviewers receive the **full diff as required context**. It is never delta-only: a reviewer that sees only the delta cannot tell whether a fix is right for the code around it. The full diff is context, not a licence to re-trawl.
+    - Dispatch the reviewers that are not done (loop rule), **plus the floor**, even when the floor returned a non-blocking verdict last time.
+    - **Why the floor is unconditional here**: the fixes are new code that no reviewer has read. If the floor is dispatched only when it rejected, the common path — floor returns `APPROVE-WITH-NOTES`, some other reviewer returns `REJECT`, code is written to satisfy that reviewer — merges code the floor never saw. "Security reviewed the previous revision" does not satisfy `governance.md`'s "Security always wins". The floor is 2–3 members over a small delta — the cheapest part of the run.
+    - A floor member that does not report in a re-review forces **`INCOMPLETE`**, exactly as in the first review. It is never dropped and never assumed to still hold its earlier verdict.
+    - A High floor finding becomes a Known limit only when the user agrees in the session. A Critical finding is never a Known limit: fix it, or stop and ask the user. The synthesis lists every High Known limit first, above Deferred.
 
 ## Output
 
@@ -77,7 +57,7 @@ Full review using the 9-member default panel (of 12 reviewers total). By default
 
 Only **Critical** and **High** findings block. The run verdict is:
 
-- **`REJECT`** — at least one reviewer returned a `REJECT` that survives blocking eligibility (Process step 4). Fix the blocking findings and take the bounded second pass (Process step 5).
+- **`REJECT`** — at least one reviewer returned a `REJECT` that survives blocking eligibility (Process step 4). Fix the blocking findings and run the review again under the loop rule (Process step 5).
 - **`APPROVE-WITH-NOTES`** — no blocking-eligible `REJECT` remains. The change is **merge-ready**; the Medium and Low findings are recorded, not gates. This is the expected outcome of most runs.
 - **`INCOMPLETE`** — a floor reviewer did not report (see Summary below). Not a `REJECT`, and never a survivor-synthesised approval.
 
@@ -116,7 +96,7 @@ Prioritised action items.
 Notable disagreements or trade-offs between reviewers.
 
 ### Deferred
-Out-of-scope recommendations, reviewers skipped by relevance-tiering, findings made ineligible to block by the round rule or the blocking-eligibility caps (each keeps its severity), pre-existing issues, "it must land" follow-ups, and anything still open after the bounded second pass. A pre-existing **Critical** is listed above Deferred, flagged for an immediate separate fix (`output-standards.md`).
+Out-of-scope recommendations, reviewers skipped by relevance-tiering, findings made ineligible to block by the round rule or the blocking-eligibility caps (each keeps its severity), pre-existing issues, "it must land" follow-ups, and anything still open when the loop stops at its round cap. A pre-existing **Critical** is listed above Deferred, flagged for an immediate separate fix (`output-standards.md`).
 
 **Destination**: Deferred feeds the **debt register** — `/track-debt` — and nothing else. It becomes a tracker issue only when a human picks the item up and decides it is worth one. Nothing in this section is filed, assigned, or escalated automatically; an auto-filed backlog is how a review loop that cannot converge turns into an issue tracker that nobody reads.
 

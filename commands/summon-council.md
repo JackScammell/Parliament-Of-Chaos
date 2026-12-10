@@ -62,13 +62,8 @@ Output (always present, even if empty):
 1. **Clarify goal** — restate the task, define "good" and "done".
 2. **Select planning specialists** — typically `system-architect`, `security-knight`, `data-warlock`, `api-keeper`, plus domain agents relevant to the topic. **Do not** use `project-oracle`, `scope-weaver`, or `task-executor` — they have their own driving commands.
 3. **Specialist analysis** — each produces options + recommendation, referencing inventory findings.
-4. **Plan-shaped review** — route the draft plan through a focused reviewer subset:
-   - `grumpy-architecture-skeptic`
-   - `grumpy-maintainability-curmudgeon`
-   - `grumpy-security-nag`
-   - `grumpy-performance-troll`
-   - Add `grumpy-budget-hawk` if infra-heavy, `grumpy-privacy-paranoid` if PII-touching, `grumpy-testing-tyrant` if a test strategy is part of the plan.
-5. **Iterate** — revise plan against reviewer feedback. Conflict priority: security > correctness > maintainability > performance > convenience.
+4. **Plan-shaped review** — route the draft plan through the plan-shaped subset, `panel.plan_subset` in `.claude/rules/review-contract.md` (Panel), with the reviewers that section adds for infra-heavy, personal-data or test-strategy plans.
+5. **Iterate** — revise the plan against reviewer feedback under the loop rule in `.claude/rules/review-contract.md`. It ends at all-approve, at known-limits-only, or at the round cap, where it asks the user. When the panel has more reviewers than `max_in_loop`, the wide-panel cap (3 loop rounds) applies. A High floor finding becomes a Known limit only when the user agrees. A Critical finding is never a Known limit: fix it, or stop and ask the user. The synthesis lists every High Known limit first. Conflict priority: security > correctness > maintainability > performance > convenience.
 6. **Write the plan** — save to `.project-files/plans/<slug>.md` (create the directory if missing). Filename slug is a kebab-case derivation of the topic.
 
 Plan artifact structure:
@@ -108,16 +103,12 @@ Return the plan path to the user. Do **not** edit code in `plan` mode.
 #### `implement` mode
 
 1. **Clarify goal** — restate the task, define "good" and "done".
-2. **Select implementation specialists** from: `backend-goblin`, `ui-ux-guru`, `data-warlock`, `test-prophet`, `api-keeper`, `doc-bard`, `package-wizard`, `resilience-tamer`, `pipeline-engineer`, `migration-monk`, `dependency-detective`, `refactor-ranger`, `config-curator`, `observability-oracle`. Bring in `system-architect` / `security-knight` for advisory input as needed.
-3. **Pre-flight cost gate (A4)** — before fanning out to specialists and reviewers, apply the existing `/cost-report estimate` soft-cap band as a **WARN/CONFIRM** gate. Advisory only, **never a hard block**: over the soft cap → warn and ask to proceed; no telemetry history → degrade to "estimate unavailable — proceed?". It is a **whole-run** static estimate (not a per-subset admission controller) and is **provisional** until post-change telemetry re-accumulates. Skip below a small-run size threshold so small runs don't pay the fixed overhead.
+2. **Select implementation specialists** — pick the builder for each kind of change from the Builders table in `.claude/rules/build-contract.md`, and follow its work rules and fixer rules. Each builder runs on the model in its own agent file. Bring in `system-architect` / `security-knight` for advisory input as needed.
+3. **Cost estimate** — before fanning out to specialists and reviewers, apply "Cost estimate" in `.claude/rules/review-contract.md` and print its one line. Advisory only, **never a hard block**.
 4. **Delegate work** — specialists analyse, design, and implement, referencing inventory findings (extend-don't-create default applies).
-5. **Grumpy review** — run outputs through the 9-member default review panel (of 12 reviewers total; privacy/i18n/budget tier in on relevance), fanning out per the reconcile-on-notification policy loop in `.claude/rules/fan-out-policy.md` (detached dispatch tallied via completion notifications; disk-verified prompts B7; explicit verdicts B6; concurrency-aware batching B1; graceful degradation with one fresh re-dispatch at terminal state B2; and the liveness floor — never conclude while a member's task is live):
-   - grumpy-code-reviewer, grumpy-standards-enforcer, grumpy-architecture-skeptic
-   - grumpy-maintainability-curmudgeon, grumpy-security-nag, grumpy-performance-troll
-   - grumpy-accessibility-auditor, grumpy-documentation-pedant, grumpy-testing-tyrant
-   - The security + correctness floor (`grumpy-security-nag`, `grumpy-code-reviewer`, plus `grumpy-privacy-paranoid` on PII) is never dropped; a non-reporting floor member forces an `INCOMPLETE` result rather than a survivor-synthesised approval.
-6. **Iterate** — route `REJECT` findings back to specialists for **one** delta-focused second pass (full diff as context) with the reviewers that rejected plus the floor. The bound and the blocking-eligibility caps are in `.claude/rules/governance.md` and `.claude/rules/output-standards.md`. Conflict priority: security > correctness > maintainability > performance > convenience. Defer out-of-scope items.
-7. **Synthesise** — final solution + Deferred section.
+5. **Grumpy review** — run outputs through the default review panel, `panel.default_nine` in `.claude/rules/review-contract.md` (the privacy, i18n and budget reviewers join on relevance). Fan out per the reconcile-on-notification policy loop in `.claude/rules/fan-out-policy.md` (detached dispatch tallied via completion notifications; disk-verified prompts B7; explicit verdicts B6; concurrency-aware batching B1; graceful degradation with one fresh re-dispatch at terminal state B2; and the liveness floor — never conclude while a member's task is live). The floor in that file is never dropped; a non-reporting floor member forces an `INCOMPLETE` result rather than a survivor-synthesised approval.
+6. **Iterate** — follow the loop rule in `.claude/rules/review-contract.md`. The fixer answers every `REJECT` finding and every `APPROVE-WITH-NOTES` note: it fixes it, or records it as a Known limit with a reason. This panel has more reviewers than `max_in_loop`, so the wide-panel cap (3 loop rounds) applies; at the cap, stop and ask the user. A High floor finding becomes a Known limit only when the user agrees. A Critical finding is never a Known limit: fix it, or stop and ask the user. The blocking-eligibility caps are in `.claude/rules/output-standards.md`. Conflict priority: security > correctness > maintainability > performance > convenience. Defer out-of-scope items.
+7. **Synthesise** — final solution, every High Known limit first, then the Deferred section.
 
 ## Output
 

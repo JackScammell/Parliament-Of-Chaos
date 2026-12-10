@@ -5,6 +5,71 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.32.0] - 2026-12-10
+
+**"One Rulebook"**: the commands that build and review work now share one set of rules for
+building and one set for reviewing, and `/chaos:quest` builds with the cheaper specialist
+models.
+
+### Added
+
+#### Shared build and review contracts (#127)
+
+- **New `.claude/rules/build-contract.md`.** It names the specialist that builds each kind of
+  change (for example `docs` → doc-bard), with the work rules and the fixer rules. Each
+  builder runs on the model and effort in its own agent file.
+- **New `.claude/rules/review-contract.md`.** It holds the council angles, the review panels,
+  the loop rule, and one cost estimate method. `/chaos:quest`, `/chaos:summon-council`,
+  `/chaos:implement-task-list` and `/chaos:parliament-review` point to it and keep no copy.
+- **New `src/workflows/quest_contracts.py`.** It reads the machine block of each contract.
+  `/chaos:quest`, `scripts/ci/quest_fixture.sh` and the conformance check use this one reader.
+  It stops the run when the review panel floor differs from the liveness floor in
+  `fan-out-policy.md`, so a quest never runs without the security and correctness reviewers.
+  It holds the one shape check of both contracts, which the conformance check also uses.
+  `quest.js` checks the panel floor against the floor the reader saw again at launch.
+- **New conformance check 13 (`contracts`).** It fails when a contract does not parse, when a
+  builder is not a specialist that can edit, when the floor or the verdicts differ from their
+  rule files, when a command does not cite its contracts, or when a command keeps its own copy:
+  reviewer names, angles or limit kinds in `quest.js`, a retired phrase of the old two-pass
+  rule, or one block that lists 3 or more non-floor reviewers or builders. It also fails when
+  the build contract prose and its machine block differ (the Builders table, the work and fixer
+  rules), or when the review contract Caps bullet differs from its loop caps. It also fails
+  when a forked command (`/chaos:summon-council`, `/chaos:implement-task-list`,
+  `/chaos:parliament-review`) does not state the wide-panel cap or the two Known limit rules,
+  because no code enforces them there. `/chaos:summon-council` must state them in both of its
+  flows (plan and implement). The build flows of `/chaos:summon-council` and
+  `/chaos:implement-task-list` must also tell the builders to follow the Work rules and the
+  Fixer rules. Check 8 replays the new probe corpus `scripts/ci/fixtures/contract_probes.json`
+  for it.
+
+### Changed
+
+- **One loop rule for every review loop.** The quest loop rule replaces the old two-pass rule
+  ("one delta-focused second pass", "no third pass") in `/chaos:summon-council`,
+  `/chaos:implement-task-list`, `/chaos:parliament-review` and `governance.md`. A note is
+  fixed or recorded as a Known limit, and the loop ends at all-approve, at known-limits-only, or
+  at the round cap, where it asks a person. These reviews can now run more rounds. A panel with
+  more than 5 reviewers has a cap of 3 loop rounds. In the forked commands, a High floor
+  finding becomes a Known limit only when the user agrees. A Critical finding is never a Known
+  limit.
+- **`/chaos:quest` builds with the specialists.** The planner names the main kind of change,
+  and the builder for that kind implements the plan and fixes the build, bot-fix and bot
+  findings on its own model (usually `sonnet`, from #100). A hidden marker in the Known limits
+  block records the kind, so a resumed quest uses the same builder. The reviewers stay on the
+  session model. The quest result names the builder, its model and its call count.
+- **`/chaos:quest` reads its loop caps and limit kinds from the contracts.** The default
+  `loops.max_rounds`, `loops.max_fix_rounds` and `bot.max_rounds` come from
+  `review-contract.md`; a charter can still change them.
+- **`/chaos:quest` council loop round 2 now runs every angle again.** From loop round 3, only
+  the angles that are not done run (the review contract `rerun_from_round`).
+- **`/chaos:quest` args are version 2.** They carry the contracts in `contracts`. Bad or missing
+  contracts stop the run before any agent starts.
+- **One cost estimate.** All four commands print the same line before they start: expected
+  (3 loop rounds) and worst case (every loop at its cap). The soft-cap check uses the worst case.
+- **PR rounds and loop rounds.** `governance.md` calls its counter the PR round, and the review
+  contract calls its counter the loop round. All loop rounds of one invocation count as one PR
+  round. The proportionate tier now runs the loop rule with the floor-only panel.
+
 ## [1.31.0] - 2026-12-10
 
 **"The Quest"**: one command now takes an issue from plan to pull request and through the
@@ -1252,6 +1317,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.32.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.31.0...v1.32.0
 [1.31.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.30.0...v1.31.0
 [1.30.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.29.0...v1.30.0
 [1.29.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.28.0...v1.29.0

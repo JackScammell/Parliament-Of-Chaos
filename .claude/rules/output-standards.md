@@ -22,8 +22,9 @@ The four tokens are ordered most-severe first and are not interchangeable:
 `APPROVE-WITH-NOTES` exists to make review converge. Under the previous three-token vocabulary a
 reviewer holding one Low-severity nit had exactly one verdict available to it — `REJECT` — so a
 nine-member panel had no fixed point: every round mutated the code, and every mutation generated
-nits that did not exist in the round before. A verdict that records a finding **without** blocking
-the merge is what terminates that loop.
+nits that did not exist in the round before. A verdict that records a finding without blocking the
+merge lets the fixer answer it or record it as a Known limit; the loop end conditions are in
+`review-contract.md`.
 
 `APPROVE-WITH-NOTES` is a distinct token, **not** an instance of `APPROVE`. A reviewer definition
 that names only `APPROVE-WITH-NOTES` has not thereby named `APPROVE`, and vice versa.
@@ -113,7 +114,8 @@ is `APPROVE-WITH-NOTES`. Overriding severity with a reason of its own is the fai
 exists to stop.
 
 The caps apply to every round. `governance.md` (PR review rounds) further narrows which Critical
-and High findings can block in follow-up rounds, and which changes get a single floor-only round.
+and High findings can block in follow-up rounds, and which changes get the floor-only panel
+(Proportionate review).
 
 **The 12 grumpy reviewers mirror a one-sentence summary of these caps** in their `## Fan-Out
 Contract` block, beside the 5-finding budget sentence, for the same reason as the budget. A
