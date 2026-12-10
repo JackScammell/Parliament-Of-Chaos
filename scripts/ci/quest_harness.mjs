@@ -709,6 +709,10 @@ const cases_ = [
       const p2 = b.calls.filter(c => /build: panel$/.test(c.label))[1]
       check(`late: a dropped scope gives the panel the whole .files list (${bad.length} entries)`, p2 && /reviews\/build-r\d+\.files/.test(p2.prompt) && !p2.prompt.includes('only these files'))
     }
+    const absSame = await base(['/tmp/wt/src/a.js', '/tmp/cq/issue-1/reviews/build-r2-parliament.json'])
+    check('late: an absolute worktree path and a review file give no check', !absSame.has(/build r4: /) && absSame.count(/build: panel$/) === 1)
+    const absNew = await base(['/tmp/wt/src/new.js'])
+    check('late: an absolute path to a new file is made relative in the scope', absNew.has(/build r4: correctness$/) && absNew.find(/build r4: correctness$/).prompt.includes('"src/new.js"') && !absNew.find(/build r4: correctness$/).prompt.includes('/tmp/wt/'))
     const later = await base(['src/new.js'], [[/build r4: correctness$/, (p, k) => (k === 1 ? rejNew(p, 9) : { verdict: 'APPROVE', findings: [] })], [/build fix r4$/, { head: H2, outcomes: [], files_touched: ['../etc/x'] }]])
     check('late: a bad entry from a check fix drops the scope in round 5 only', later.find(/build r4: correctness$/).prompt.includes('Scope: only these files') && !later.find(/build r5: correctness$/).prompt.includes('Scope: only these files'))
   }],
@@ -743,8 +747,13 @@ const cases_ = [
     check('times: a bot wait counts under bot', bw.q(1).timings.stages.some(s => s.stage === 'bot' && s.minutes === 12), bw.q(1).timings)
     const bn = await run(ONE, {}, [[/bot wait 1$/, null]])
     check('times: a bot wait that returns null runs once and times out', bn.count(/bot wait 1$/) === 1 && bn.q(1).result === 'bot-timeout', bn.q(1))
+    const rv = await run([{ n: 1, branch: 'issue-1-x' }], {}, [[/worktree$/, Object.assign({ path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }, T('00:00:00', '00:04:00'))],
+      [/ ship$/, Object.assign({ pr: 100, url: 'https://example.invalid/pr/100', head: H1 }, T('00:05:00', '00:07:00'))], [/hand over$/, Object.assign({ ok: true }, T('00:20:00', '00:21:00'))]])
+    check('times: a resumed review quest counts its worktree under build, then ship and after', JSON.stringify(rv.q(1).timings.stages.map(s => [s.stage, s.minutes])) === '[["build",4],["ship",2],["after",1]]', rv.q(1).timings)
     const f = await run(ONE, {}, ALL_FIX)
     const clock = 'date -u +%Y-%m-%dT%H:%M:%SZ'
+    const timedSchema = c => !!c && !!c.opts.schema && ['started_at', 'at'].every(k => k in c.opts.schema.properties)
+    check('times: stage schemas take started_at and at, reviewer schemas do not', [/build: implement$/, / ship$/, /build fix r1$/, /hand over$/].every(re => timedSchema(f.find(re))) && !timedSchema(f.find(/build r1: correctness$/)))
     check('times: stage prompts hold the clock, reviewers and the panel do not', f.find(/build: implement$/).prompt.includes(clock) && f.find(/build fix r1$/).prompt.includes(clock) && f.calls.filter(c => /(build|bot-fix) r\d+: (?!diff$)/.test(c.label) || /: panel$/.test(c.label)).every(c => !c.prompt.includes(clock)))
   }],
   ['result: builder for each quest, with the calls', async () => {

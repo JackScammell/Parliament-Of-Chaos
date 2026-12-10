@@ -10,24 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **"One Review Pass"**: `/chaos:quest` reviews faster, because the council and the parliament
 review a change at the same time, and it now shows how long each stage took.
 
-### Changed
-
-- **The council and the parliament review together in round 1 (#129).** One fixer gets one
-  combined list of findings, so the council and the parliament fixer rounds become one.
-- **A late-changed-files check replaces the second full review pass (#129).** When a fix
-  changes a file that no full council round read, a short check reads only those files. The
-  council, the security and correctness reviewers, and any reviewer whose domain the files
-  touch take part. The floor reviewers still read the whole diff. The plan stage has no such
-  check. The review rules are in `.claude/rules/review-contract.md`, so every command that
-  uses the contract gets them.
-- **The tests angle runs mutations in round 1 of the build stage only (#129).** Later rounds,
-  and the bot-fix stage, re-check only the fixes (`review.max_mutations` limits round 1).
-
 ### Added
 
 - **Stage times in each quest result (#129).** Each result line shows how long each stage took,
   for example `; took plan 6m, build 31m`. The agents report the times, which are for display
   only.
+
+### Changed
+
+- **The council and the parliament review together in round 1 (#129).** One fixer gets one
+  combined list of findings, so the council and the parliament fixer rounds become one.
+- **A late-changed-files check replaces the second full review pass (#129).** When a fix
+  changes a file that no full council round read, a short check runs. The council and any
+  reviewer whose domain the files touch read only those files. The floor reviewers (security
+  and correctness) read the whole diff. The plan stage has no such
+  check. The review rules are in `.claude/rules/review-contract.md`, so every command that
+  uses the contract gets them.
+- **The tests angle runs mutations in round 1 of the build stage only (#129).** Later rounds,
+  and the bot-fix stage, re-check only the fixes (`review.max_mutations` limits round 1).
 
 ## [1.32.0] - 2026-12-10
 

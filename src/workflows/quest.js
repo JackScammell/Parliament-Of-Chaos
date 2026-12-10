@@ -637,7 +637,7 @@ ${what}
 Findings from ${who || 'the council and the parliament'}, ${ctx.stage} round ${round}${saveIds.length ? `. First save findings ${saveIds.join(', ')} to ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}-parliament.json` : ''}:
 ${fence(toFix.map(f => ({ id: f.id, source: f.source, severity: f.severity, what: f.what, where: f.where, fix: f.fix })))}
 For each finding return one outcome: action "fixed", or action "limit" with a kind (${BUILD.limit_kinds.join(', ')}) and a short reason. You may never record a critical finding as a limit: fix it, or return it as "limit" with kind cannot-fix and the quest stops for a person.${limitsPrompt(q)}
-Return files_touched (paths you changed)${plan ? ', files (every repository path the plan now changes) and open_questions (the count in the plan)' : ' and head (the new HEAD SHA)'}.`,
+Return files_touched (paths you changed, relative to the worktree root as git diff --name-only prints them; leave out files outside the worktree, such as the review files in ${q.dir})${plan ? ', files (every repository path the plan now changes) and open_questions (the count in the plan)' : ' and head (the new HEAD SHA)'}.`,
   plan ? opts : builderOpts(q, opts), null, plan ? null : builderOf(q))
   if (!r) throw new Stop(`${ctx.name}-failed`)
   const byId = {}
@@ -716,13 +716,26 @@ async function runLoop(q, ctx, angles, opts) {
 // same cap. Reviewers: the council, a panel for those files, and the round-1 floor. The scope
 // line goes to the council and the panel only: the floor reads the whole diff, because the
 // file list comes from the fixer's own report.
+// The fixer may report absolute worktree paths or files outside the worktree. Make the
+// paths relative to the worktree and drop the ones outside it.
+function relFiles(q, list) {
+  const out = []
+  for (const f of list || []) {
+    let s = String(f)
+    if (q.wt && s.startsWith(q.wt + '/')) s = s.slice(q.wt.length + 1)
+    else if (s.startsWith('/') && q.dir && s.startsWith(q.dir + '/')) continue
+    out.push(s.replace(/^\.\//, ''))
+  }
+  return out
+}
+
 async function lateCheck(q, ctx, council, loop, newFiles) {
   const first = checkPaths(newFiles)
   if (!first.files) log(`#${q.n} ${ctx.stage} late check: scope dropped (${first.bad} bad entries, ${first.reason || 'ok'}); reviewers read the whole diff`)
   const panel = await choosePanel(q, ctx, first.files)
   const keep = loop.panel.filter(p => p.floor && !panel.some(x => x.key === p.key))
   const scope = touched => {
-    const c = checkPaths([...new Set(newFiles.concat(touched))])
+    const c = checkPaths([...new Set(newFiles.concat(relFiles(q, touched)))])
     if (!c.files && touched.length && first.files) log(`#${q.n} ${ctx.stage} late check: scope dropped (${c.bad} bad entries, ${c.reason || 'ok'}); reviewers read the whole diff`)
     return scopeLine(c.files)
   }
@@ -743,7 +756,7 @@ async function reviewLoop(q, stage, extra) {
   let result = await runLoop(q, ctx, council, { pickPanel: true })
   if (stage !== 'plan') {
     const seen = new Set(result.fullFiles || [])
-    const newFiles = [...new Set(result.lateTouched)].filter(f => !seen.has(f))
+    const newFiles = [...new Set(relFiles(q, result.lateTouched))].filter(f => !seen.has(f))
     if (newFiles.length) result = await lateCheck(q, ctx, council, result, newFiles)
   }
   if (ctx.files && stage === 'build') q.realFiles = ctx.files
