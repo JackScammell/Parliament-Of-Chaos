@@ -214,6 +214,8 @@ check('trialArgsText: workdir, checks, watchdog and run lines', /^workdir=\/tmp\
 
 // The shared sentences are read from the script text, so a wording change cannot leave a check on a stale copy.
 const U = (text.match(/const UNTRUSTED = '([^']+)'/) || [])[1]
+const reEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const WRAP_RE = new RegExp(`${reEsc(U)}\\n\`{3,}[^\\n]*\\n[a-z_]+=`)
 const G = (text.match(/const GUARD_ERROR_RULE = '([^']+)'/) || [])[1]
 check('shared sentences: UNTRUSTED and GUARD_ERROR_RULE found in quest.js', !!U && !!G)
 const flat = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').replace(/\s+/g, ' ')
@@ -652,7 +654,7 @@ const cases_ = [
     // #135: the trial.args text is a plain trial-args block, never inside the untrusted-input wrapper.
     const TK = Object.assign({ checks: { commands: ['npm test', 'npm run lint', 'echo ```x```'] } }, MERGE)
     const tk = await run(ONE, TK, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]])
-    const wrapW = new RegExp(`${U.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n\`{3,}[^\\n]*\\n[a-z_]+=`)
+    const wrapW = WRAP_RE
     const trialCfg = Object.assign(CHK(TK.checks.commands), { trial: P.resolveCharter({ trial: { mode: 'checks' } }).charter.trial })
     const blockOf = (re, k) => {
       const prompt = tk.find(re).prompt
@@ -665,7 +667,7 @@ const cases_ = [
       check(`trial-args block (${re.source}): own fence, lines equal trialArgsText, key lines only`, !!m && m[1].length > 3 && inner === P.trialArgsText(trialCfg, '/tmp/wt', k) && inner.split('\n').every(l => /^[a-z_]+=/.test(l)) && !wrapW.test(prompt), m && m[1])
     }
     check('trial-args block: the wrapper check can catch the bug', wrapW.test(`${U}\n\`\`\`\n${P.trialArgsText(trialCfg, '/tmp/wt', 0)}`))
-    check('fence() still wraps findings: the fixer prompt holds the sentence, a fence line, then the findings', new RegExp(`${U.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n\`\`\`\\n[\\s\\S]*"what": "Bug"`).test(tk.find(/build fix r1$/).prompt))
+    check('fence() still wraps findings: the fixer prompt holds the sentence, a fence line, then the findings', new RegExp(`${reEsc(U)}\\n\`\`\`\\n[\\s\\S]*"what": "Bug"`).test(tk.find(/build fix r1$/).prompt))
     const fixed = await run(ONE, CH, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]])
     check('checks: a fix round (head moved) -> one more runner', fixed.calls.slice(0, fixed.idx(/ ship$/)).filter(c => /trial \d+: runner$/.test(c.label)).length === 2 && fixed.idx(/trial 2: runner$/) > fixed.idx(/build r2: diff$/) && fixed.idx(/trial 2: runner$/) < fixed.idx(/build r2: correctness$/), fixed.calls.map(c => c.label))
     check('checks: the fixer prompt carries the guard line', /Run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard|run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard/.test(fixed.find(/build fix r1$/).prompt))
@@ -692,7 +694,10 @@ const cases_ = [
     const tf = await run(ONE, Object.assign({}, FC, { checks: { commands: ['npm test', 'echo ```x```'] } }))
     const tfp = tf.find(/trial 1: tester$/).prompt
     const tfm = tfp.match(/(`{3,})trial-args\n([\s\S]*?)\n\1(?!`)/)
-    check('full: the tester gets a trial-args block, not the wrapper', !!tfm && tfm[1].length > 3 && tfm[2].split('\n').every(l => /^[a-z_]+=/.test(l)) && /^check=echo ```x```$/m.test(tfm[2]) && !new RegExp(`${U.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n\`{3,}[^\\n]*\\n[a-z_]+=`).test(tfp))
+    check('full: the tester gets a trial-args block, not the wrapper', !!tfm && tfm[1].length > 3 && tfm[2].split('\n').every(l => /^[a-z_]+=/.test(l)) && /^check=echo ```x```$/m.test(tfm[2]) && !WRAP_RE.test(tfp))
+    const tfWd = (tfm && tfm[2].match(/^workdir=(.*)$/m) || [])[1]
+    const tfChecks = Object.assign({ checks: { commands: ['npm test', 'echo ```x```'] } }, { trial: P.resolveCharter({ trial: FULL_T }).charter.trial })
+    check('full: the trial-args block lines are exactly P.trialArgsText for run 1', !!tfWd && !!tfm && tfm[2] === P.trialArgsText(tfChecks, tfWd, 1), tfm && tfm[2])
     check('full: one pictures call after the ship', r.count(/trial: pictures$/) === 1 && r.idx(/trial: pictures$/) > r.idx(/ ship$/))
     check('full: the ship prompt holds the screenshot placeholder', /<!-- chaos:pic S1 -->/.test(r.find(/ ship$/).prompt))
     check('full: merged, the merge agent deletes the pictures', r.q(1).result === 'merged' && /pictures\.sh delete 100/.test(r.find(/after: merge$/).prompt))

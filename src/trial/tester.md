@@ -21,7 +21,9 @@ for `trial.args`.
    `trial.sh status` (its line is `status_line`) and `trial.sh down`.
    Exit 3 from any call means **refused**: run nothing more except `down`,
    and return `guard: "refused"` with the rows of `<run-dir>/guard.tsv`.
-   On a guard exit other than 0 or 3, run nothing more except trial.sh down, and return guard "error", status_line set to the last line of the guard output, checks [] and steps [].
+   On a guard exit other than 0 or 3, run nothing more except trial.sh
+   down, and return guard "error", status_line set to the last line of
+   the guard output, checks [] and steps [].
 3. **A failed check does not stop the trial.** Run `up` and the scroll
    anyway, so one round shows every failure. When `up` fails, mark every
    step `blocked` with code `app-down`.

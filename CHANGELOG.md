@@ -10,9 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **The quest no longer stops at the trial on a copied wrapper (#135).**
-  - The quest gives the `trial.args` text in a plain `trial-args` block, not in the untrusted-input wrapper.
-  - `trial.sh guard` skips a copied untrusted-input line and code fence lines in `trial.args`. Other lines without a key still stop the guard.
-  - The trial report can now say `guard: "error"`. The quest then stops with `trial-guard-error` (with the guard line in `detail.status_line`), and `/chaos:trial` stops and prints the line.
+  - The quest gives the `trial.args` text in a plain `trial-args` block,
+    not in the untrusted-input wrapper.
+  - `trial.sh guard` skips a copied untrusted-input line and code fence
+    lines in `trial.args`. Other lines without a key still stop the guard.
+  - The trial report can now say `guard: "error"`. The quest then stops
+    with `trial-guard-error` (with the guard line in
+    `detail.status_line`), and `/chaos:trial` stops and prints the line.
 
 ## [1.34.0] - 2026-12-10
 
