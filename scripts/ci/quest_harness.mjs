@@ -492,6 +492,8 @@ const cases_ = [
       ['loop.max_fix_rounds "3"', c => { c.review.loop.max_fix_rounds = '3' }],
       ['loop.bot_max_rounds 0', c => { c.review.loop.bot_max_rounds = 0 }],
       ['loop.max_rounds_wide_panel 1.5', c => { c.review.loop.max_rounds_wide_panel = 1.5 }],
+      ['a builder specialist with a path', c => { c.build.builders.code.specialist = '../x' }],
+      ['a round_notes key not in canonical form', c => { c.review.loop.round_notes = { '02': 'x' } }],
     ]
     for (const [name, edit] of bad) {
       const r = await run(ONE, {}, [], { contracts: edit ? CC(edit) : undefined })
@@ -507,6 +509,14 @@ const cases_ = [
     check('builder docs: the contract work rules', CONTRACTS.build.work_rules.every(w => impl.prompt.includes(w)))
     const np = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]], { plugin_root: '' })
     check('builder docs: no plugin root -> names the role file', /agents\/doc-bard\.md of the Parliament of Chaos plugin/.test(np.find(/build: implement$/).prompt))
+  }],
+  ['builder: a captured plan of kind docs -> doc-bard, no warning', async () => {
+    const r = await run([{ n: 1, plan_comment_ids: [5] }], {}, [
+      [/capture$/, { files: ['src/a.js'], kind: 'docs', parts_found: 1, parts_expected: 1, open_questions_unanswered: 0, limits: [] }]])
+    const b = r.q(1).builder
+    check('capture docs: builder kind and specialist from the contracts', !!b && b.kind === 'docs' && b.specialist === CONTRACTS.build.builders.docs.specialist, b)
+    check('capture docs: the implement prompt names doc-bard', r.find(/build: implement$/).prompt.includes('/tmp/plugin/agents/doc-bard.md'))
+    check('capture docs: no builder kind warning', !r.res.warnings.some(x => /builder kind/.test(x)), r.res.warnings)
   }],
   ['builder: the guards stay in code with empty contract rules', async () => {
     const r = await run(ONE, {}, ALL_FIX, { contracts: CC(c => { c.build.work_rules = []; c.build.fixer_rules = [] }) })

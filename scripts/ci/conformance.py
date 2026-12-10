@@ -2407,6 +2407,8 @@ def _contract_shape(name: str, data: dict) -> list[str]:
     out += [f"loop.{k} must be {_POSINT}" for k in _LOOP_CAPS if not _posint(loop.get(k))]
     if not isinstance(loop.get("round_notes"), dict):
         out.append("loop.round_notes must be an object")
+    elif not all(re.fullmatch(r"[1-9]\d*", k) and isinstance(v, str) for k, v in loop["round_notes"].items()):
+        out.append("loop.round_notes must map loop rounds to text")
     if not _strs(data["verdicts"]):
         out.append("verdicts must be a list of tokens")
     return out
@@ -2531,11 +2533,19 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
             grumps = sorted(set(_GRUMPY_RE.findall(block)) - set(floor))
             built = [b for b in builders if re.search(rf"(?<![a-z-]){re.escape(b)}(?![a-z-])", block)]
             first = block.strip().splitlines()[0][:60] if block.strip() else ""
-            if len(grumps) >= 3:
+            if review and len(grumps) >= 3:
                 out.append((path, f"keeps its own copy: one block names {len(grumps)} non-floor reviewers {grumps} (point to review-contract.md): {first!r}"))
             if len(built) >= 3:
                 out.append((path, f"keeps its own copy: one block names {len(built)} builders {built} (point to build-contract.md): {first!r}"))
     return out
+
+
+# Rule 5(c) reads these files. The probe corpus passes its own scan_files, so
+# _replay_contract_probes checks this list keeps the required globs.
+CONTRACT_SCAN_GLOBS = ("commands/**/*.md", "agents/**/*.md", ".claude/rules/**/*.md", "docs/**/*.md", "README.md")
+_CONTRACT_SCAN_REQUIRED = frozenset({
+    "commands/**/*.md", "agents/**/*.md", ".claude/rules/**/*.md", "docs/**/*.md", "README.md",
+})
 
 
 def check_contracts(root: Path, rep: Report) -> None:
@@ -2558,7 +2568,7 @@ def check_contracts(root: Path, rep: Report) -> None:
     agents = {p.stem: read(p) for p in sorted((root / "agents").glob("*.md"))}
     commands = {c: read(root / c) for c in CONTRACT_CITES}
     scan: dict[str, str] = {}
-    for pattern in ("commands/**/*.md", "agents/**/*.md", ".claude/rules/**/*.md", "docs/**/*.md", "README.md"):
+    for pattern in CONTRACT_SCAN_GLOBS:
         for p in sorted(root.glob(pattern)):
             r = rel(root, p)
             if not r.startswith("docs/archived/"):
@@ -2577,6 +2587,8 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
     Every expected substring must match an error, and every error an expected
     substring."""
     where = str(CONTRACT_PROBES)
+    if not set(CONTRACT_SCAN_GLOBS) >= _CONTRACT_SCAN_REQUIRED:
+        rep.error(where, f"check 13 scans too few files: CONTRACT_SCAN_GLOBS lacks {sorted(_CONTRACT_SCAN_REQUIRED - set(CONTRACT_SCAN_GLOBS))}")
     qc, err = load_quest_contracts(root)
     try:
         corpus = json.loads((root / CONTRACT_PROBES).read_text(encoding="utf-8"))

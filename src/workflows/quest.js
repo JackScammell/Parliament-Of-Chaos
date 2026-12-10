@@ -273,7 +273,7 @@ function resolveContracts(raw) {
   if (!isObj(l)) errors.push('review.loop must be an object')
   else {
     for (const k of CONTRACT_CAPS) if (!isPosInt(l[k])) errors.push(`review.loop.${k} must be a positive whole number`)
-    if (!isObj(l.round_notes) || !Object.keys(l.round_notes).every(k => isPosInt(Number(k)) && typeof l.round_notes[k] === 'string')) errors.push('review.loop.round_notes must map loop rounds to text')
+    if (!isObj(l.round_notes) || !Object.keys(l.round_notes).every(k => isPosInt(Number(k)) && String(Number(k)) === k && typeof l.round_notes[k] === 'string')) errors.push('review.loop.round_notes must map loop rounds to text')
   }
   return { contracts: c, errors }
 }
@@ -509,8 +509,8 @@ Verdict: APPROVE, NO-FINDINGS, APPROVE-WITH-NOTES or REJECT. Give each finding a
 // The loop round notes of the review contract: note k applies from loop round k.
 function roundNotes(q, round) {
   const notes = REVIEW.loop.round_notes
-  return Object.keys(notes).map(Number).sort((x, y) => x - y).filter(k => round >= k)
-    .map(k => notes[String(k)].split('<issue-dir>').join(q.dir)).join('\n')
+  return Object.entries(notes).map(([k, v]) => [Number(k), v]).sort((x, y) => x[0] - y[0]).filter(([k]) => round >= k)
+    .map(([, v]) => v.split('<issue-dir>').join(q.dir)).join('\n')
 }
 
 async function reviewOnce(q, ctx, a, round, half) {

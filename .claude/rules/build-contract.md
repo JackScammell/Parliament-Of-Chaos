@@ -1,9 +1,8 @@
 # Parliament of Chaos Build Contract
 
-This file is the **single source** for how Parliament builds and fixes work. Four commands use
-it: `/chaos:quest` (build and fix steps), `/chaos:summon-council` (`implement` mode),
-`/chaos:implement-task-list` and, for the cost estimate, `/chaos:parliament-review`. They point
-to this file and do not keep their own copy. `scripts/ci/conformance.py` check 13 (`contracts`)
+This file is the **single source** for how Parliament builds and fixes work. Three commands use
+it: `/chaos:quest` (build and fix steps), `/chaos:summon-council` (`implement` mode) and
+`/chaos:implement-task-list`. They point to this file and do not keep their own copy. `scripts/ci/conformance.py` check 13 (`contracts`)
 fails the build when a command keeps a copy. The rules for review are in `review-contract.md`.
 
 The file has two parts: the prose below, which the forked commands read, and one machine block
@@ -13,7 +12,9 @@ parts in the same commit.
 ## Builders
 
 One specialist builds each kind of change. A command picks the kind from the task, and the
-specialist for that kind does the work. A task that spans kinds uses one builder for each kind.
+specialist for that kind does the work. In summon-council and implement-task-list, a task that
+spans kinds uses one builder for each kind. `/chaos:quest` uses one builder for each quest, for
+the main kind the planner names.
 
 | Kind | Builder |
 |---|---|
