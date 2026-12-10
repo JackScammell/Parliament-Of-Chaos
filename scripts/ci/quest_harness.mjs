@@ -6,13 +6,27 @@
 // The fake agent answers by label; each case overrides some labels and checks the calls.
 // Date.now(), Math.random() and argless new Date() throw while the script runs.
 //
-// Usage: node scripts/ci/quest_harness.mjs [--template <charter-template.json>]
+// Usage: node scripts/ci/quest_harness.mjs --contracts <contracts.json> [--template <charter-template.json>]
+// <contracts.json> is the output of src/workflows/quest_contracts.py (scripts/ci/quest_fixture.sh
+// makes it). Without it the harness exits 2: a broken extraction must fail the job, not skip cases.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const SCRIPT = fileURLToPath(new URL('../../src/workflows/quest.js', import.meta.url))
 const MARKER = '// ---- quest main ----'
 const text = readFileSync(SCRIPT, 'utf8')
+let CONTRACTS
+try {
+  const ci = process.argv.indexOf('--contracts')
+  if (ci < 0 || !process.argv[ci + 1]) throw new Error('--contracts <file> is required')
+  CONTRACTS = JSON.parse(readFileSync(process.argv[ci + 1], 'utf8'))
+  if (!CONTRACTS || typeof CONTRACTS.build !== 'object' || typeof CONTRACTS.review !== 'object') throw new Error('the contracts file is not a { build, review } object')
+} catch (e) {
+  console.log(`ERROR quest harness: ${e.message}`)
+  process.exit(2)
+}
+// A fresh copy of the loaded contracts, changed by edit(c) for one case.
+const CC = (edit = () => {}) => { const c = JSON.parse(JSON.stringify(CONTRACTS)); edit(c); return c }
 let failures = 0
 let cases = 0
 function check(name, cond, extra) {
@@ -111,14 +125,14 @@ check('trial charter: an allow_hosts IP outside loopback is dropped', pubIp.char
 const allowUrl = RC({ trial: Object.assign({}, FULL_T, { url: 'http://app.local:3000/', ready: 'http://app.local:3000/', allow_hosts: ['app.local'] }) })
 check('trial charter: a url on an allow_hosts name stays full', allowUrl.charter.trial.mode === 'full' && !allowUrl.warnings.length, allowUrl.warnings)
 
-const CC = cmds => ({ checks: { commands: cmds } })
+const CHK = cmds => ({ checks: { commands: cmds } })
 // trial.sh status ends with head=<40 hex>; withHead adds the report head to a status line that has none.
 const HV = 'c'.repeat(40)
 const withHead = r => (r.status_line && !/ head=/.test(r.status_line) ? Object.assign(r, { status_line: `${r.status_line} head=${r.head}` }) : r)
 const rep_ = (o = {}) => withHead(Object.assign({ head: HV, guard: 'pass', guard_rows: [], status_line: 'TRIAL status pass checks=1/1 shots=1', browser: 'playwright-mcp',
   checks: [{ i: 1, command: 'npm test', status: 'pass', seconds: 3 }], up: 'pass', steps: [{ id: 'S1', result: 'pass', evidence: ['shots/S1.png', 'shots/S1.txt'] }] }, o))
 const SC = { steps: [{ id: 'S1', from: 'issue', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }
-const TV = (r, scroll = SC, mode = 'full', cmds = ['npm test']) => P.trialVerdict(r, mode, scroll, CC(cmds))
+const TV = (r, scroll = SC, mode = 'full', cmds = ['npm test']) => P.trialVerdict(r, mode, scroll, CHK(cmds))
 const secs = v => v.findings.map(f => f.where.section).join()
 check('trialVerdict: all pass -> APPROVE', TV(rep_()).verdict === 'APPROVE')
 const shortHead = TV(rep_({ head: HV.slice(0, 7), status_line: `TRIAL status pass checks=1/1 shots=1 head=${HV}` }))
@@ -137,7 +151,7 @@ const sb = TV(rep_({ steps: [{ id: 'S1', result: 'blocked', code: 'no-browser' }
 check('trialVerdict: step blocked -> REJECT trial:S1 with the code', sb.verdict === 'REJECT' && sb.findings[0].what === 'trial step S1 blocked: no-browser')
 const down = TV(rep_({ up: 'fail', steps: [{ id: 'S1', result: 'blocked', code: 'app-down' }], status_line: 'TRIAL status fail checks=1/1 shots=0' }))
 check('trialVerdict: app-down steps -> only trial:up', secs(down) === 'trial:up', down)
-check('trialVerdict: null report -> null', P.trialVerdict(null, 'full', SC, CC([])) === null)
+check('trialVerdict: null report -> null', P.trialVerdict(null, 'full', SC, CHK([])) === null)
 check('trialVerdict: what is stable across errors (limitKey)', P.limitKey(sf.findings[0].what) === P.limitKey(TV(rep_({ steps: [{ id: 'S1', result: 'fail', observed: 'Other words 42', evidence: ['shots/S1.png', 'shots/S1.txt'] }] })).findings[0].what))
 for (const [name, r, scroll] of [
   ['check count differs', rep_({ checks: [] , status_line: 'TRIAL status pass checks=0/1 shots=1' }), SC],
@@ -156,7 +170,7 @@ for (const [name, r, scroll] of [
   const v = TV(r, scroll)
   check(`trialVerdict shape: ${name} -> REJECT trial:report`, v.verdict === 'REJECT' && v.findings.some(f => f.where.section === 'trial:report'), v)
 }
-const runnerOk = P.trialVerdict(rep_({ up: 'skipped', steps: [], status_line: 'TRIAL status pass checks=1/1 shots=0' }), 'checks', null, CC(['npm test']))
+const runnerOk = P.trialVerdict(rep_({ up: 'skipped', steps: [], status_line: 'TRIAL status pass checks=1/1 shots=0' }), 'checks', null, CHK(['npm test']))
 check('trialVerdict: a checks-only run that passes -> APPROVE', runnerOk.verdict === 'APPROVE', runnerOk)
 const prepFail = TV(rep_({ status_line: 'TRIAL status fail checks=1/1 shots=1' }))
 check('trialVerdict: status fail with all checks pass (prepare or seed failed) -> REJECT trial:prepare', prepFail.verdict === 'REJECT' && secs(prepFail) === 'trial:prepare', prepFail)
@@ -166,7 +180,7 @@ check('trialVerdict: status fail from up only -> trial:up, not trial:prepare', s
 const TM = { skipped: false, status: 'pass', head: 'abc1234def', evidence: [{ summary: 'checks 1/1 pass; scroll 1 of 1 steps pass', checks: [{ i: 1, status: 'pass', seconds: 4 }],
   steps: [{ id: 'S1', action: 'Open http://127.0.0.1:3000/x as /Users/jo with DB_PASSWORD=hunter2', expect: 'Server=sql.example.test;Password=hunter2 shows', result: 'pass' }],
   scroll: [{ id: 'S1', from: 'issue', action: 'Type jo@acme-example.co.uk', expect: 'gh' + 'p_abcdefghijklmnopqrstuvwxyz' }], shots: ['S1'] }] }
-const md = P.trialMarkdown(TM, Object.assign(CC(['npm test -- --url=postgres://u:p@db.example.test/x']), { trial: { mode: 'full' } }))
+const md = P.trialMarkdown(TM, Object.assign(CHK(['npm test -- --url=postgres://u:p@db.example.test/x']), { trial: { mode: 'full' } }))
 check('trialMarkdown: markers and a placeholder per screenshot', md.startsWith('<!-- chaos:trial evidence -->') && md.endsWith('<!-- /chaos:trial evidence -->') && md.includes('<!-- chaos:pic S1 -->'))
 check('trialMarkdown: no connection string, user path, value, e-mail or token', !/hunter2|\/Users\/jo|sql\.example\.test|db\.example\.test|acme-example|ghp_|127\.0\.0\.1/.test(md), md)
 const mdRef = P.trialMarkdown({ status: 'refused', guard_rows: [{ host: 'api.example.test', rule: 'unknown', source: '.env:PAYMENTS_URL' }], evidence: [] }, { checks: { commands: [] }, trial: { mode: 'checks' } })
@@ -174,7 +188,7 @@ check('trialMarkdown: a refusal names the key only, never the host', /key `PAYME
 const adv = P.refusalAdvice([{ host: 'api.example.test', rule: 'unknown', source: '.env:PAYMENTS_URL' }, { host: 'sql.example.test', rule: 'data-store', source: '.env:DB_HOST' }])
 check('refusalAdvice: unknown -> outside_hosts and deny_hosts YAML and --add-host', /outside_hosts:\n    - api\.example\.test/.test(adv) && /deny_hosts:\n    - api\.example\.test/.test(adv) && /--add-host api\.example\.test/.test(adv))
 check('refusalAdvice: data-store -> no offer', /sql\.example\.test` \(from `\.env:DB_HOST`\) looks like a database server/.test(adv) && !/add-host sql/.test(adv) && /can never be listed/.test(adv))
-const args_ = P.trialArgsText(Object.assign(CC(['npm test', 'npm run lint']), { trial: P.resolveCharter({ trial: FULL_T }).charter.trial }), '/tmp/wt', 3)
+const args_ = P.trialArgsText(Object.assign(CHK(['npm test', 'npm run lint']), { trial: P.resolveCharter({ trial: FULL_T }).charter.trial }), '/tmp/wt', 3)
 check('trialArgsText: workdir, checks, watchdog and run lines', /^workdir=\/tmp\/wt$/m.test(args_) && /^check=npm test$/m.test(args_) && /^check=npm run lint$/m.test(args_) && /^watchdog_seconds=1800$/m.test(args_) && /^run=3$/m.test(args_) && /^allow_hosts=db$/m.test(args_))
 
 const MC = (trial, mode = 'checks') => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial, head: 'a'.repeat(40) })
@@ -207,8 +221,8 @@ const ok = { ok: true }
 // Fake heads are full 40-character SHAs: the merge check hands over on anything else.
 const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.repeat(40), H9 = '9'.repeat(40)
 const DEFAULT = [
-  [/plan: planner$/, { files: ['src/a.js'], open_questions: 0 }],
-  [/capture$/, { files: ['src/a.js'], parts_found: 1, parts_expected: 1, open_questions_unanswered: 0, limits: [] }],
+  [/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code' }],
+  [/capture$/, { files: ['src/a.js'], kind: 'code', parts_found: 1, parts_expected: 1, open_questions_unanswered: 0, limits: [] }],
   [/plan: post$/, { urls: ['https://example.invalid/c/1'], rev: 1 }],
   [/: panel$/, { agents: [], personal_data: false }],
   [/ r\d+: diff$/, { files: ['src/a.js'] }],
@@ -257,8 +271,8 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   const parallel = thunks => Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null)))
   const pipeline = (items, ...stages) => Promise.all(items.map(async (it, i) => { let r = it; for (const s of stages) r = await s(r, it, i); return r }))
   const args = Object.assign({
-    version: 1, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
-    plugin_root: '/tmp/plugin', charter_raw: charter, sequential: false,
+    version: 2, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
+    plugin_root: '/tmp/plugin', charter_raw: charter, sequential: false, contracts: CC(),
     issues: issues.map(i => Object.assign({ title: `Issue ${i.n}`, url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, i)),
   }, extra)
   const RealDate = Date
@@ -281,6 +295,13 @@ const fixAll = action => (p, k) => ({ head: H2, files_touched: [], outcomes: [..
 const triageAll = action => p => ({ items: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'known-limit', reason: 'r' })) })
 const bot = (verdict, findings, round) => (p, k) => ({ found: true, round: round || k, verdict: typeof verdict === 'function' ? verdict(k) : verdict, findings: typeof findings === 'function' ? findings(k) : findings, files: ['src/a.js'], head: H1 })
 const BF = (what = 'Name is unclear', sev = 'low') => ({ severity: sev, what, where: { file: 'src/a.js', line: 12 }, comment_id: 'c1' })
+// One REJECT, then APPROVE: one fixer call in each of the build, bot and bot-fix stages.
+const rejOnce = (p, k) => (k === 1 ? { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap in the code', where: { file: 'src/a.js', line: 3 } }] } : { verdict: 'APPROVE', findings: [] })
+const ALL_FIX = [[/build r\d+: correctness$/, rejOnce], [/bot-fix r\d+: correctness$/, rejOnce],
+  [/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]]
+const BUILDER_FIXERS = [/build fix r1$/, /bot-fix fix r1$/, /bot fix r1$/]
+const NO_PUSH_TEXT = 'Do not push. Do not call gh except where this prompt says so.'
+const POSTING_TEXT = 'Posting rule: before you write anything to GitHub'
 
 const cases_ = [
   ['happy path, merge not allowed: no merge call, one hand-over, no triage', async () => {
@@ -721,6 +742,171 @@ const cases_ = [
     const bp = await run(ONE, CH, [[/bot wait \d+$/, bot(k => (k < 2 ? 'REJECT' : 'APPROVE'), k => (k < 2 ? [BF('Problem', 'medium')] : []))]])
     const b1 = bp.find(/bot r1: push$/).prompt
     check('bot push: step 3b replaces the trial block before step 4', /\n3b\. Replace the block between the chaos:trial evidence markers/.test(b1) && b1.indexOf('3b. Replace') < b1.indexOf('4. Post a PR comment'), b1)
+  }],
+  ['contracts: args version 1 -> error, no agent call', async () => {
+    const r = await run(ONE, {}, [], { version: 1 })
+    check('version 1: error, no quests, no agent call', /version-2/.test(r.res.error || '') && r.res.quests.length === 0 && r.calls.length === 0, r.res)
+  }],
+  ['contracts: bad contracts -> error, no agent call', async () => {
+    const bad = [
+      ['no contracts', null],
+      ['empty panel.floor', c => { c.review.panel.floor = [] }],
+      ['loop.max_rounds 0', c => { c.review.loop.max_rounds = 0 }],
+      ['loop.max_rounds 2.5', c => { c.review.loop.max_rounds = 2.5 }],
+      ['an angle with no angle text', c => { delete c.review.council.plan[0].angle }],
+      ['council.build empty', c => { c.review.council.build = [] }],
+      ['a builder with no effort', c => { delete c.build.builders.code.effort }],
+      ['loop.rerun_from_round 0', c => { c.review.loop.rerun_from_round = 0 }],
+      ['panel.max_in_loop -1', c => { c.review.panel.max_in_loop = -1 }],
+      ['loop.max_fix_rounds "3"', c => { c.review.loop.max_fix_rounds = '3' }],
+      ['loop.bot_max_rounds 0', c => { c.review.loop.bot_max_rounds = 0 }],
+      ['loop.max_rounds_wide_panel 1.5', c => { c.review.loop.max_rounds_wide_panel = 1.5 }],
+      ['a builder specialist with a path', c => { c.build.builders.code.specialist = '../x' }],
+      ['a round_notes key not in canonical form', c => { c.review.loop.round_notes = { '02': 'x' } }],
+      ['default_kind not a builder', c => { c.build.default_kind = 'nope' }],
+      ['default_kind __proto__', c => { c.build.default_kind = '__proto__' }],
+      ['default_kind constructor', c => { c.build.default_kind = 'constructor' }],
+      ['work_rules not a list', c => { c.build.work_rules = 'x' }],
+      ['fixer_rules with an empty string', c => { c.build.fixer_rules = [''] }],
+      ['limit_kinds without not-a-problem', c => { c.build.limit_kinds = ['cannot-fix', 'known-limit'] }],
+      ['a builders key that is not a kind name', c => { c.build.builders['My Kind'] = c.build.builders.code }],
+      ['panel not an object', c => { c.review.panel = [] }],
+      ['personal_data missing', c => { delete c.review.panel.personal_data }],
+      ['personal_data with a path', c => { c.review.panel.personal_data = '../x' }],
+      ['a floor name with a path', c => { c.review.panel.floor = ['../x'] }],
+      ['pool empty', c => { c.review.panel.pool = [] }],
+      ['pool without the floor', c => { c.review.panel.pool = c.review.panel.pool.filter(n => n !== c.review.panel.floor[0]) }],
+      ['loop not an object', c => { c.review.loop = null }],
+      ['a floor of 1 name', c => { c.review.panel.floor = c.review.panel.floor.slice(0, 1); c.review.panel.policy_floor = c.review.panel.floor.concat([c.review.panel.personal_data]) }],
+      ['no policy_floor', c => { delete c.review.panel.policy_floor }],
+      ['a floor that differs from policy_floor', c => { c.review.panel.floor = [c.review.panel.floor[0], c.review.panel.pool.find(n => !c.review.panel.floor.includes(n) && n !== c.review.panel.personal_data)] }],
+    ]
+    for (const [name, edit] of bad) {
+      const r = await run(ONE, {}, [], { contracts: edit ? CC(edit) : undefined })
+      check(`bad contracts (${name}): args.contracts error, no quests, no agent call`, /^args\.contracts:/.test(r.res.error || '') && r.res.quests.length === 0 && r.calls.length === 0, r.res)
+    }
+  }],
+  ['builder: planner kind docs -> doc-bard on its own model, with the work rules', async () => {
+    const r = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]])
+    const impl = r.find(/build: implement$/)
+    const b = CONTRACTS.build.builders.docs
+    check('builder docs: general-purpose, model and effort from the contracts', impl.opts.agentType === 'general-purpose' && impl.opts.model === (b.model === 'inherit' ? undefined : b.model) && impl.opts.effort === b.effort, impl.opts)
+    check('builder docs: role file and the no-spawn sentence', impl.prompt.includes('/tmp/plugin/agents/doc-bard.md') && impl.prompt.includes('Do not start agents and do not send messages to other agents') && impl.prompt.includes('advice only'))
+    check('builder docs: each contract work rule once', CONTRACTS.build.work_rules.every(w => impl.prompt.split(w).length === 2))
+    check('builder docs: the contract work rules', CONTRACTS.build.work_rules.every(w => impl.prompt.includes(w)))
+    const SENT = 'SENTINEL work rule for the harness.'
+    const sw = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]], { contracts: CC(c => { c.build.work_rules = [SENT] }) })
+    const swImpl = sw.find(/build: implement$/)
+    check('builder docs: a sentinel work rule appears once in the implement prompt', !!swImpl && swImpl.prompt.split(SENT).length === 2, swImpl && swImpl.label)
+    check('builder docs: only the contract work rules reach the prompt', !!swImpl && CONTRACTS.build.work_rules.every(w => !swImpl.prompt.includes(w)), swImpl && swImpl.label)
+    const np = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]], { plugin_root: '' })
+    check('builder docs: no plugin root -> names the role file', /agents\/doc-bard\.md of the Parliament of Chaos plugin/.test(np.find(/build: implement$/).prompt))
+  }],
+  ['builder: a resumed quest reads the kind back from the builder marker', async () => {
+    const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
+    const rules = [[/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, kind: 'docs' }],
+      [/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]]
+    const r = await run(PR, {}, rules)
+    check('resume docs: the rebuild asks for the builder marker', r.find(/bot: rebuild$/).prompt.includes('<!-- chaos:quest builder kind=... -->'))
+    check('resume docs: the bot fix runs as doc-bard', r.find(/bot fix r1$/).prompt.includes('/tmp/plugin/agents/doc-bard.md'), r.calls.map(c => c.label))
+    check('resume docs: no warning', !r.res.warnings.some(x => /builder kind|plan kind/.test(x)), r.res.warnings)
+    const none = await run(PR, {}, [[/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]])
+    const w = none.res.warnings.filter(x => /kind/.test(x))
+    check('resume, no marker: default builder, a resume warning', none.q(1).builder.kind === CONTRACTS.build.default_kind && w.length === 1 && /resumed quest, plan kind not recorded/.test(w[0]), w)
+    const fresh = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]])
+    check('builder marker: the plan post and the PR body carry it', [/plan: post$/, / ship$/].every(re => fresh.find(re).prompt.includes('<!-- chaos:quest builder kind=docs -->')))
+  }],
+  ['contracts: the loop caps come from review-contract.md', async () => {
+    const two = c => { c.review.loop.bot_max_rounds = 2 }
+    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF()], 2)]], { contracts: CC(two) })
+    check('contract cap: bot-cap at the contract bot_max_rounds', r.q(1).stop_reason === 'bot-cap' && /bot round limit \(2\)/.test(r.q(1).line), r.q(1))
+    const ch = await run(ONE, { bot: { max_rounds: 3 } }, [[/bot wait \d+$/, bot('REJECT', [BF()], 3)]], { contracts: CC(two) })
+    check('contract cap: a charter value still wins', /bot round limit \(3\)/.test(ch.q(1).line), ch.q(1).line)
+    const rej = re => [re, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { file: 'src/a.js', line: 3, section: 'x' } }] })]
+    const plan = await run(ONE, {}, [rej(/plan r\d+: correctness$/)], { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
+    check('contract cap: the plan stops at loop.max_rounds 2', plan.q(1).result === 'plan-not-converged' && plan.has(/plan r2: correctness$/) && !plan.has(/plan r3: /), plan.q(1))
+    const fix = await run(ONE, {}, [rej(/bot-fix r\d+: correctness$/), ALL_FIX[2]], { contracts: CC(c => { c.review.loop.max_fix_rounds = 2 }) })
+    check('contract cap: bot-fix stops at loop.max_fix_rounds 2', fix.has(/bot-fix r2: correctness$/) && !fix.has(/bot-fix r3: /) && /not-converged/.test(fix.q(1).result), fix.q(1))
+  }],
+  ['builder: a captured plan of kind docs -> doc-bard, no warning', async () => {
+    const r = await run([{ n: 1, plan_comment_ids: [5] }], {}, [
+      [/capture$/, { files: ['src/a.js'], kind: 'docs', parts_found: 1, parts_expected: 1, open_questions_unanswered: 0, limits: [] }]])
+    const b = r.q(1).builder
+    check('capture docs: builder kind and specialist from the contracts', !!b && b.kind === 'docs' && b.specialist === CONTRACTS.build.builders.docs.specialist, b)
+    check('capture docs: the implement prompt names doc-bard', r.find(/build: implement$/).prompt.includes('/tmp/plugin/agents/doc-bard.md'))
+    check('capture docs: no builder kind warning', !r.res.warnings.some(x => /builder kind/.test(x)), r.res.warnings)
+  }],
+  ['builder: the guards stay in code with empty contract rules', async () => {
+    const r = await run(ONE, {}, ALL_FIX, { contracts: CC(c => { c.build.work_rules = []; c.build.fixer_rules = [] }) })
+    for (const re of [/build: implement$/, ...BUILDER_FIXERS]) {
+      const c = r.find(re)
+      check(`guards: ${re} holds NO_PUSH and the posting rule`, !!c && c.prompt.includes(NO_PUSH_TEXT) && c.prompt.includes(POSTING_TEXT), c && c.label)
+    }
+  }],
+  ['builder: an inherit model means no model key', async () => {
+    const r = await run(ONE, {}, ALL_FIX, { contracts: CC(c => { c.build.builders.code.model = 'inherit' }) })
+    for (const re of [/build: implement$/, ...BUILDER_FIXERS]) {
+      const c = r.find(re)
+      check(`inherit: ${re} has no model key`, !!c && !('model' in c.opts) && c.opts.agentType === 'general-purpose', c && c.opts)
+    }
+  }],
+  ['builder: unknown, missing or unsafe kind -> default builder and one warning', async () => {
+    for (const kind of ['bogus', undefined, 'constructor', '__proto__']) {
+      const r = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind }]])
+      const w = r.res.warnings.filter(x => /builder kind/.test(x))
+      check(`kind ${JSON.stringify(kind)}: default builder, one warning`, r.q(1).builder.kind === CONTRACTS.build.default_kind && w.length === 1 && /^#1: /.test(w[0]), { b: r.q(1).builder, w })
+    }
+  }],
+  ['builder: the fixers of build, bot-fix and bot use the builder; the plan fixer does not', async () => {
+    const SENT = 'SENTINEL fixer rule for the harness.'
+    const rules = [[/plan r1: correctness$/, rejOnce], ...ALL_FIX]
+    const r = await run(ONE, {}, rules, { contracts: CC(c => { c.build.fixer_rules = [SENT] }) })
+    const b = CONTRACTS.build.builders[CONTRACTS.build.default_kind]
+    for (const re of BUILDER_FIXERS) {
+      const c = r.find(re)
+      check(`fixer ${re}: builder model, sentinel and role path`, !!c && c.opts.model === (b.model === 'inherit' ? undefined : b.model) && c.prompt.includes(SENT) && c.prompt.includes(`/tmp/plugin/agents/${b.specialist}.md`), c && c.label)
+    }
+    const pf = r.find(/plan fix r1$/)
+    check('plan fix r1: no model and no sentinel', !!pf && !('model' in pf.opts) && !pf.prompt.includes(SENT))
+  }],
+  ['review: council prompts carry the contract angle text', async () => {
+    const r = await run(ONE, {}, [], { contracts: CC(c => { c.review.council.plan[0].angle = 'ANGLE SENTINEL on origin/BASE.' }) })
+    check('angle: the plan correctness prompt holds the changed angle', r.find(/plan r1: correctness$/).prompt.includes('Your angle: ANGLE SENTINEL on origin/main.'))
+  }],
+  ['review: the panel uses the contract floor and max_in_loop', async () => {
+    const four = [[/: panel$/, { agents: ['grumpy-testing-tyrant', 'grumpy-budget-hawk', 'grumpy-standards-enforcer', 'grumpy-architecture-skeptic'], personal_data: false }]]
+    const r = await run(ONE, {}, four, { contracts: CC(c => { c.review.panel.max_in_loop = 3 }) })
+    const names = r.calls.filter(c => /#1 plan r1: grumpy-/.test(c.label)).map(c => c.label.replace(/^.*: /, ''))
+    check('max_in_loop 3: three reviewers, the floor first', names.length === 3 && CONTRACTS.review.panel.floor.every((f, i) => names[i] === f), names)
+    check('panel prompt: names the contract floor', CONTRACTS.review.panel.floor.every(f => r.find(/plan: panel$/).prompt.includes(f)))
+  }],
+  ['review: loop round notes come from the contract', async () => {
+    const rej = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Problem ${'abcdef'[k]}`, where: { file: 'x.js', line: 1 } }] })
+    const r = await run(ONE, {}, [[/plan r[12]: correctness$/, rej]], { contracts: CC(c => { c.review.loop.round_notes = { 2: 'NOTE TWO in <issue-dir>.', 3: 'NOTE THREE.' } }) })
+    const p = n => r.find(new RegExp(`plan r${n}: correctness$`)).prompt
+    check('round notes: none in loop round 1', !/NOTE TWO|NOTE THREE/.test(p(1)))
+    check('round notes: loop round 2 has note 2 with the issue folder', p(2).includes('NOTE TWO in /tmp/cq/issue-1.') && !p(2).includes('NOTE THREE') && !p(2).includes('<issue-dir>'))
+    check('round notes: loop round 3 has both notes', p(3).includes('NOTE TWO') && p(3).includes('NOTE THREE.'))
+  }],
+  ['review: rerun_from_round is read from the contract', async () => {
+    const r = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce]], { contracts: CC(c => { c.review.loop.rerun_from_round = 2 }) })
+    check('rerun_from_round 2: round 2 runs only the angle that is not done', r.has(/plan r2: correctness$/) && !r.has(/plan r2: risk$/) && !r.has(/plan r2: scope$/))
+    const d = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce]])
+    check('rerun_from_round 3 (default): round 2 runs every angle', d.has(/plan r2: risk$/) && d.has(/plan r2: scope$/))
+    const rejNew = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `New problem ${k}`, where: { file: 'x.js', line: k } }] })
+    const d3 = await run(ONE, {}, [[/plan r[12]: correctness$/, rejNew]])
+    check('rerun_from_round 3 (default): round 3 runs only the angle that is not done', d3.has(/plan r3: correctness$/) && !d3.has(/plan r3: risk$/) && !d3.has(/plan r3: scope$/))
+  }],
+  ['result: builder for each quest, with the calls', async () => {
+    const r = await run(ONE, {}, ALL_FIX)
+    const b = r.q(1).builder
+    const n = r.count(/build: implement|build fix r|bot-fix fix r|bot fix r/)
+    check('result builder: kind, specialist, model and calls', b && b.kind === 'code' && b.specialist === CONTRACTS.build.builders.code.specialist && b.model === CONTRACTS.build.builders.code.model && b.calls === n && n === 4, { b, n })
+    const retry = await run(ONE, {}, [[/build: implement/, (p, k) => (k === 1 ? null : { ok: true, head_sha: H1 })]])
+    check('result builder: a retry counts', retry.q(1).builder.calls === 2 && retry.has(/build: implement \(retry\)$/), retry.q(1).builder)
+    const merged = await run([{ n: 2, pr: 9, pr_state: 'MERGED' }])
+    check('result builder: null when no builder ran', merged.q(2).builder === null)
+    check('result panel_floor: the contract floor that ran', JSON.stringify(r.q(1).panel_floor) === JSON.stringify(CONTRACTS.review.panel.floor), r.q(1).panel_floor)
   }],
 ]
 

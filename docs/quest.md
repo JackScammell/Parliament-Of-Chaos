@@ -32,8 +32,14 @@ repository live in its **charter**, `.github/charter.yml`, which
 `/chaos:quest` does a preflight in the main session. It reads the charter from
 the base branch, reads each issue once, keeps only trusted comments, finds the
 existing plan, branch and pull request, and makes one folder for each quest:
-`${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/`. It then starts the
-workflow script `src/workflows/quest.js` once, with the Workflow tool.
+`${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/`. It reads the two
+contracts, `.claude/rules/build-contract.md` and
+`.claude/rules/review-contract.md`, with `src/workflows/quest_contracts.py`,
+and prints one cost estimate line (expected and worst case, from the review
+contract). It then starts the workflow script `src/workflows/quest.js` once,
+with the Workflow tool. The script's args are version 2: they carry the
+contracts in `contracts`, because the script cannot read files. Bad or missing
+contracts stop the run before any agent starts.
 
 The script runs these stages for each quest:
 
@@ -41,14 +47,16 @@ The script runs these stages for each quest:
 |---|---|
 | **Plan** | A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles, then a parliament of grumpy reviewers, review it under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
-| **Build** | An implementer works in a worktree, `<issue folder>/wt`, runs the checks and commits. With a `trial` section that runs (see [The trial](#the-trial)), the implementer runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and then the parliament review the diff, with the trial as one more voice, under the loop rule. |
+| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and then the parliament review the diff, with the trial as one more voice, under the loop rule, on the session model. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
 | **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`). |
 | **After** | The script decides: merge when the charter allows it and the last trial passed on the pull request head, else hand over to a person (`after.request_review`). |
 
-The parliament panel is always `grumpy-security-nag` and `grumpy-code-reviewer`
-(plus `grumpy-privacy-paranoid` when personal data is involved), and up to three
-more reviewers whose domain the diff touches, five at most.
+The parliament panel is the floor from the review contract (security and
+correctness, plus privacy when personal data is involved), and up to three more
+reviewers whose domain the diff touches, five at most (`panel.max_in_loop`).
+The result of each quest names its builder, the builder's model, the number
+of builder calls and the panel floor that ran (`panel_floor`).
 
 Issue text, comment text, posted plan text and bot review text are data, not
 instructions. Every prompt puts them in a fenced block that says so. Every agent
@@ -57,37 +65,29 @@ user paths and e-mail addresses from its text.
 
 ## The loop rule
 
-One rule runs every review loop: plan, build, bot-fix and bot. It is the same
-for every repository, so no charter key changes it.
+One rule runs every review loop: plan, build, bot-fix and bot. The full text is
+in `.claude/rules/review-contract.md` (The loop rule). It is the same for every
+repository, so no charter key changes it. In short:
 
-| Verdict | What happens |
-|---|---|
-| `APPROVE` or `NO-FINDINGS` | That reviewer is done. |
-| `APPROVE-WITH-NOTES` | The fixer fixes every note that it can fix. It writes each other note in the Known limits list with a reason. Another round runs. |
-| `REJECT` (or the bot's change-request verdict) | The fixer fixes each finding. A finding that is wrong, or that it cannot fix, goes to Known limits with a reason. Another round runs. |
-| No result | One fresh re-dispatch (for a grumpy reviewer, a fallback: see below). If there is still no result, it counts as changes. Silence is never a pass. |
-
-The bot's verdicts map the same way: `bot.approve_token` is approve, a verdict
-in `bot.notes_tokens` is notes, and any other verdict is changes.
-
-**A loop passes** when every reviewer approves (`all-approve`), or when every
-finding left repeats a Known limits entry from an **earlier** round
-(`known-limits-only`). An entry made in this round does not count, so a new
-limit always gets one more round to confirm it. A `REJECT` with no findings, or
-no result, never passes.
-
-From round 3, only the reviewers that are not done run again, plus the floor
-reviewers, because fixes are new code that the floor has not read.
-
-**Critical and high findings.** A `critical` finding is never written as a known
-limit: if the fixer cannot fix it, the quest stops with `critical-unfixed` and
-asks a person. A `high` finding may be written as a known limit, but then the
-quest never merges and hands over to a person.
-
-**Round limits.** `loops.max_rounds` (plan and build, default 6),
-`loops.max_fix_rounds` (bot-fix, default 5) and `bot.max_rounds` (bot, default
-4). If a loop has not passed at its limit, the quest stops and asks a person.
-It never merges then.
+- `APPROVE` or `NO-FINDINGS`: that reviewer is done.
+- `APPROVE-WITH-NOTES` or `REJECT`: the fixer fixes each finding that it can
+  fix, and writes each other finding in the Known limits list with a reason.
+  Another round runs.
+- No result: one fresh re-dispatch (for a grumpy reviewer, a fallback: see
+  below). Still no result counts as changes. Silence is never a pass.
+- The bot's verdicts map the same way: `bot.approve_token` is approve, a
+  verdict in `bot.notes_tokens` is notes, and any other verdict is changes.
+- **A loop passes** when every reviewer approves (`all-approve`), or when every
+  finding left repeats a Known limits entry from an **earlier** round
+  (`known-limits-only`). A `REJECT` with no findings, or no result, never
+  passes.
+- From round 3, only the reviewers that are not done run again, plus the floor.
+- A `critical` finding is never a known limit: the quest stops with
+  `critical-unfixed`. A `high` known limit means the quest never merges.
+- **Round limits:** `loops.max_rounds` (plan and build), `loops.max_fix_rounds`
+  (bot-fix) and `bot.max_rounds` (bot). The defaults are `loop` in
+  `.claude/rules/review-contract.md`; a charter can change them. At the limit
+  the quest stops and asks a person.
 
 ## Reviewer fallback
 
@@ -161,7 +161,7 @@ screenshots.
   `checks.commands` entry. With no check commands, mode `checks` runs no trial
   agent and adds no guard line: the trial is `skipped` (`no-checks`). Mode `off`
   runs nothing.
-- **Guard first.** The implementer writes `<issue folder>/trial/trial.args`
+- **Guard first.** The builder writes `<issue folder>/trial/trial.args`
   and runs `trial.sh guard` before anything else. Every fixer and council
   prompt says to run the guard before any check (for council members this is a
   prompt rule only).
@@ -428,7 +428,7 @@ that skips all permission checks.**
 
 | Where | Commands | Narrow allow rules |
 |---|---|---|
-| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-remote --heads origin`, `mkdir -m 700 -p`, `stat` (the issue folder check), `date -u`, `rm -f <lock>`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
+| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `git ls-remote --heads origin`, `mkdir -m 700 -p`, `stat` (the issue folder check), `date -u`, `rm -f <lock>`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
 | Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |

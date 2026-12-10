@@ -76,7 +76,7 @@ All 69 commands are declared in [`commands/manifest.yaml`](commands/manifest.yam
 | `/summon-council [plan\|implement] [task]` | Two-mode orchestrator — `plan` writes a spec to `.project-files/plans/`, `implement` runs full specialist + default review panel (9 of 12 grumps) cycle. Always opens with an `Explore` inventory pass so the council extends existing capabilities rather than creating duplicates |
 | `/summon-specialist <agent>` | Directly invoke a specialist agent on your current task |
 | `/summon-grumpy-reviewer` | Quick, blunt single-reviewer code review from a senior developer perspective, ending in a four-token verdict |
-| `/parliament-review` | Grumpy-reviewer review — relevance-tiered by default (only reviewers whose domain the diff touches); `--all` forces the full default panel (9 of 12 reviewers; privacy/i18n/budget tier in on relevance) for maximum scrutiny. Small (<50 lines) and docs-only changes get one floor-only round. On a PR, rounds are counted across invocations and later rounds narrow what can block. Only `REJECT` posts as GitHub Request changes. The security + correctness floor (+ privacy on PII) is always present |
+| `/parliament-review` | Grumpy-reviewer review — relevance-tiered by default (only reviewers whose domain the diff touches); `--all` forces the full default panel (9 of 12 reviewers; privacy/i18n/budget tier in on relevance) for maximum scrutiny. Small (<50 lines) and docs-only changes get the floor-only panel. On a PR, rounds are counted across invocations and later rounds narrow what can block. Only `REJECT` posts as GitHub Request changes. The security + correctness floor (+ privacy on PII) is always present |
 
 ### Deliberation
 
@@ -288,7 +288,7 @@ Both modes follow the same five steps:
 2. **Analyse** — the Senior Council restates the goal and identifies which domains the task requires.
 3. **Dispatch** — appropriate specialists are selected and consulted, referencing the inventory.
 4. **Review** — outputs pass through the relevant reviewer subset (plan-shaped for `plan` mode, the 9-member default panel — of 12 reviewers total — for `implement` mode).
-5. **Iterate & synthesise** — a `REJECT` routes back to specialists for one delta-focused second pass (full diff as context); `APPROVE-WITH-NOTES` is merge-ready with the Medium/Low findings recorded. Conflicts resolved via priority (security > correctness > maintainability > performance > convenience).
+5. **Iterate & synthesise** — the fixer answers each `REJECT` finding and each `APPROVE-WITH-NOTES` note (it fixes it, or records a Known limit with a reason), and the review runs again under the loop rule in `.claude/rules/review-contract.md` until every reviewer approves, every open finding repeats an earlier Known limit, or the round cap stops it and asks you. Conflicts resolved via priority (security > correctness > maintainability > performance > convenience).
 
 ### The Onboarding Workflow
 
@@ -383,6 +383,8 @@ Then use `/roadmap-item-scope` to expand items into specs and tasks, and `/imple
 | [Command Manifest](commands/manifest.yaml) | Declarative registry of every slash command (source of truth) |
 | [Agent Standards](.claude/rules/agent-standards.md) | Frontmatter, effort tiers, maxTurns, memory, and isolation conventions |
 | [Governance Rules](.claude/rules/governance.md) | Conflict resolution priority and agent hierarchy |
+| [Build Contract](.claude/rules/build-contract.md) | Which specialist builds each kind of change, and the build and fix rules |
+| [Review Contract](.claude/rules/review-contract.md) | Council angles, review panels, the loop rule and the cost estimate |
 | [Contributing Guide](CONTRIBUTING.md) | **How to contribute to the project** |
 | [Changelog](CHANGELOG.md) | **Version history and release notes** |
 
