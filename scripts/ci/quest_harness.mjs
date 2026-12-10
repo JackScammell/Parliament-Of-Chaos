@@ -539,6 +539,7 @@ const cases_ = [
     check('ahead: bot wait 1 looks for the pushed head by review, after the post', rw1.includes(`commit_id is ${H3}`) && rw1.includes('created at or after 2026-01-01T00:00:00Z minus 60 seconds') && !/above 0|run for head|pull_request run with headSha/.test(rw1), rw1)
     check('ahead: review diff is the local commits only', /diff origin\/issue-1-x\.\.HEAD/.test(r.find(/bot-fix r1: diff$/).prompt))
     check('ahead: push replaces the known-limits block', /chaos:quest known-limits/.test(r.find(/bot: push unpushed$/).prompt))
+    check('ahead: the push prompt asks for posted_at in UTC ISO form', r.find(/bot: push unpushed$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
     const rej = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pushed: false, push_rejected: true, on_remote: false }]])
     check('ahead: rejected push -> push-failed, no bot wait', rej.q(1).result === 'push-failed' && !rej.has(/bot wait \d+$/), rej.q(1))
     for (const p of [{ push_rejected: true }, { push_rejected: false, on_remote: false }]) {
