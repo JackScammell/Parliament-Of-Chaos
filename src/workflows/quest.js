@@ -295,10 +295,25 @@ const RULES = C.writing.rules.length ? `Writing rules for every text you write: 
 let calls = 0
 let running = 0
 async function call(prompt, opts) { calls++; return agent(prompt, opts) }
-async function callRetry(prompt, opts) {
+// One more try when an agent returns no result. A plugin agent (agentType 'chaos:<name>',
+// maxTurns 5) can run out of turns before it returns, so its second try runs as
+// general-purpose with its role file. fb = { q, stage, round } records the fallback.
+async function callRetry(prompt, opts, fb) {
   const r = await call(prompt, opts)
   if (r !== null && r !== undefined) return r
-  return call(prompt, Object.assign({}, opts, { label: `${opts.label} (retry)` }))
+  const type = String(opts.agentType || '')
+  if (!type.startsWith('chaos:')) return call(prompt, Object.assign({}, opts, { label: `${opts.label} (retry)` }))
+  const name = type.slice('chaos:'.length)
+  const role = A.plugin_root ? `${A.plugin_root}/agents/${name}.md` : `agents/${name}.md of the Parliament of Chaos plugin`
+  if (fb) fb.q.fallbacks.push({ agent: name, stage: fb.stage, round: fb.round })
+  return call(`${prompt}
+Fallback: the ${type} agent returned no result. Read ${role} first, then do the review in that role and return the result object.`,
+  Object.assign({}, opts, { label: `${opts.label} (fallback)`, agentType: 'general-purpose' }))
+}
+function fallbackNotes(q) {
+  const counts = {}
+  for (const f of q.fallbacks) counts[f.agent] = (counts[f.agent] || 0) + 1
+  return Object.keys(counts).map(a => `Reviewer ${a} fell back to general-purpose ${counts[a]}x`)
 }
 function budgetCheck() {
   if (AGENT_LIMIT - calls < Math.max(40, 6 * running)) throw new Stop('budget')
@@ -356,7 +371,7 @@ function loadLimits(q, list) {
     q.nextKl = Math.max(q.nextKl, k + 1)
   }
 }
-function limitsMarkdown(q) {
+function limitsMarkdown(q, pr) {
   const line = e => {
     const at = e.file ? ` ${e.file}${e.line ? `:${e.line}` : ''}` : (e.section ? ` (${e.section})` : '')
     const where = e.stage === 'bot' ? `bot round ${e.round}` : `${e.stage} round ${e.round}`
@@ -367,6 +382,7 @@ function limitsMarkdown(q) {
   const parts = ['<!-- chaos:quest known-limits -->', '### Known limits']
   parts.push(shown.length ? shown.map(line).join('\n') : (folded.length ? '' : 'None.'))
   if (folded.length) parts.push(`<details><summary>Findings checked and found not to be a problem (${folded.length})</summary>\n\n${folded.map(line).join('\n')}\n\n</details>`)
+  if (pr && q.fallbacks.length) parts.push(`Reviewer fallbacks: ${fallbackNotes(q).join('; ')}.`)
   parts.push('<!-- /chaos:quest known-limits -->')
   return parts.filter(Boolean).join('\n')
 }
@@ -427,7 +443,7 @@ Verdict: APPROVE, NO-FINDINGS, APPROVE-WITH-NOTES or REJECT. Give each finding a
 
 async function reviewOnce(q, ctx, a, round, half) {
   const opts = { label: L(q, `${ctx.stage} r${round}: ${a.key}`), phase: ctx.phase, schema: VERDICT, agentType: a.type }
-  const r = await callRetry(reviewPrompt(q, ctx, a, round, half), opts)
+  const r = await callRetry(reviewPrompt(q, ctx, a, round, half), opts, { q, stage: ctx.stage, round })
   if (!r) return null
   return { verdict: r.verdict, findings: normFindings(r.findings, `${a.key}-r${round}`, a.key) }
 }
@@ -636,7 +652,7 @@ Ship branch ${q.branchName} from ${q.wt}.
 5. Read the PR back with gh pr view <pr> --json body,closingIssuesReferences,baseRefName,isDraft. If issue #${q.n} is not linked and the base is ${q.base}, fix the body once. If the chaos:quest known-limits markers are missing, add the block under Risks once with gh pr edit --body-file.
 ${POSTING_RULE}
 Known limits block:
-${limitsMarkdown(q)}
+${limitsMarkdown(q, true)}
 Return pr, url, head and readback.`,
   { label: L(q, 'ship'), phase: 'Ship', schema: S.ship, agentType: 'general-purpose' })
   if (!r || !r.pr) throw new Stop('ship-failed')
@@ -738,7 +754,7 @@ Bot round ${q.botRound} on PR #${q.pr}, branch ${q.branchName} in ${q.wt}.
 4. Post a PR comment with exactly "${C.bot.rerun_comment}".
 ${POSTING_RULE}
 Known limits block:
-${limitsMarkdown(q)}
+${limitsMarkdown(q, true)}
 Return head (the new head SHA), pushed, on_remote, push_rejected and posted_at (the time of the rerun comment).`,
     { label: L(q, `bot r${q.botRound}: push`), phase: 'Bot', schema: S.push, agentType: 'general-purpose' })
     if (!p) throw new Stop('bot-failed')
@@ -818,6 +834,11 @@ const NEXT = {
   'ship-failed': 'Run /chaos:quest again to continue from the pushed branch.',
 }
 function resultLine(q) {
+  const fb = fallbackNotes(q)
+  const base = resultLineBase(q)
+  return fb.length ? `${base.replace(/\.$/, '')}. ${fb.join('; ')}.` : base
+}
+function resultLineBase(q) {
   const head = `#${q.n} →`
   if (q.outcome === 'already-merged') return `${head} already merged: PR #${q.pr}`
   if (q.outcome === 'merged') return `${head} PR #${q.pr} merged after ${q.botRound} bot rounds`
@@ -842,7 +863,7 @@ const quests = A.issues.map(i => ({
   prState: i.pr_state || null, planCommentIds: i.plan_comment_ids || [], answers: Array.isArray(i.answers) ? i.answers : [],
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
-  wt: null, head: null, pushedHead: null, lastPost: null, outcome: null, stopReason: null, why: '', overlaps: null, trial: null,
+  wt: null, head: null, pushedHead: null, lastPost: null, outcome: null, stopReason: null, why: '', overlaps: null, trial: null, fallbacks: [],
 }))
 for (const q of quests) {
   q.branchName = branchName(q)
@@ -939,5 +960,6 @@ return {
     pr: q.pr, url: q.url, branch: q.branchName, worktree: q.wt, issue_dir: q.dir, lock: `${q.dir}/lock`,
     bot_round: q.botRound, bot_verdict: q.botVerdict, known_limits: q.limits.map(e => e.id), dropped_limits: q.dropped,
     plan_urls: q.planUrls, overlaps: q.overlaps, why: q.why, detail: q.detail,
+    fallbacks: q.fallbacks.map(f => ({ agent: f.agent, stage: f.stage, round: f.round })),
   })),
 }

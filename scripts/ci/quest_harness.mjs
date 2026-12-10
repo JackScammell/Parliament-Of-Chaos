@@ -199,6 +199,18 @@ const cases_ = [
     const r = await run(ONE, {}, [[/plan r1: risk/, null]])
     check('null: re-dispatched once', r.count(/plan r1: risk/) === 2 && r.has(/plan r1: risk \(retry\)$/))
     check('null: another round runs', r.has(/plan r2: risk$/))
+    check('null: a council angle gets no fallback', !r.has(/fallback/) && r.q(1).fallbacks.length === 0, r.q(1).fallbacks)
+  }],
+  ['null chaos: reviewer -> one general-purpose fallback, recorded', async () => {
+    const r = await run(ONE, {}, [[/build r1: grumpy-security-nag$/, null]])
+    const fb = r.find(/build r1: grumpy-security-nag \(fallback\)$/)
+    check('fallback: two calls, no same-type retry', r.count(/build r1: grumpy-security-nag/) === 2 && !r.has(/grumpy-security-nag \(retry\)/))
+    check('fallback: general-purpose with the role file', fb && fb.opts.agentType === 'general-purpose' && fb.prompt.includes('/tmp/plugin/agents/grumpy-security-nag.md'))
+    check('fallback: recorded, result passes', JSON.stringify(r.q(1).fallbacks) === '[{"agent":"grumpy-security-nag","stage":"build","round":1}]' && !r.has(/build r2: /) && r.q(1).result === 'handed-over', r.q(1))
+    check('fallback: result line and PR body say so', /Reviewer grumpy-security-nag fell back to general-purpose 1x\.$/.test(r.q(1).line) && /Reviewer fallbacks: Reviewer grumpy-security-nag/.test(r.find(/ ship$/).prompt), r.q(1).line)
+    const both = await run(ONE, {}, [[/build r1: grumpy-security-nag/, null]], { plugin_root: '' })
+    check('fallback null too: failed reviewer, another round runs', both.count(/build r1: grumpy-security-nag/) === 2 && both.has(/build r2: grumpy-security-nag$/))
+    check('fallback: no plugin root -> names the role file', /agents\/grumpy-security-nag\.md of the Parliament of Chaos plugin/.test(both.find(/\(fallback\)$/).prompt))
   }],
   ['round 3 dispatches only angles not done, plus the floor', async () => {
     const rej = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Problem ${'abcdef'[k]}`, where: { file: 'x.js', line: 1 } }] })
