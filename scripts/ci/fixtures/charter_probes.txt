@@ -16,7 +16,9 @@
 CLEAN charter version: 1\nmerge:\n  allowed: true\n  when: [plain_approve, known_limits]\n  max_bot_rounds: 2\n  method: squash
 CLEAN charter
 CLEAN charter merge:\n  max_bot_rounds: null\nbot:\n  wait_minutes: 30\n  max_rounds: 3
-CLEAN charter trial:\n  anything: goes\nlexicon: {}\ndungeon_master: 1
+CLEAN charter lexicon: {}\ndungeon_master: 1
+# trial is a real section since #120: its unknown keys warn.
+unknown-key charter trial:\n  anything: goes
 CLEAN charter review:\n  max_mutations: 15\nloops:\n  max_rounds: 1\n  max_fix_rounds: 1\nbatch:\n  max_issues: 3
 CLEAN template version: 1\nmerge:\n  allowed: false\n  when: [plain_approve]
 
@@ -54,3 +56,11 @@ not-mapping charter - a\n- list
 not-mapping charter merge: true
 version charter version: 2
 yaml charter merge: [unclosed
+# The trial section (#120).
+CLEAN charter trial:\n  mode: full\n  surface: web\n  start: npm run dev\n  ready: http://127.0.0.1:3000/\n  url: http://127.0.0.1:3000/\n  allow_hosts: [db]\n  outside_hosts: [api.example.test]\n  check_seconds: 540\n  screenshots: local
+trial-enum charter trial:\n  mode: sometimes
+trial-enum charter trial:\n  browser: chrome
+positive-int charter trial:\n  check_seconds: 0
+CLEAN template version: 1\nmerge:\n  allowed: false\ntrial:\n  mode: checks\n  screenshots: release\n  allow_hosts: []\n  outside_hosts: []\n  deny_hosts: []
+template-trial template version: 1\nmerge:\n  allowed: false\ntrial:\n  allow_hosts: [prod.example.test]
+template-trial template version: 1\nmerge:\n  allowed: false\ntrial:\n  mode: full

@@ -1,0 +1,25 @@
+# Scan patterns for /chaos:trial (#120). Read by src/trial/trial.sh:
+#   - `trial.sh scan <id>` holds a screenshot back when one pattern matches its
+#     page text, the readable strings in the PNG bytes, or OCR text;
+#   - the guard prints a refused host as <hidden> when one pattern matches it.
+#
+# Format: `<category><TAB><ERE>`, one per line. Lines that begin with `#` and
+# blank lines are skipped. Matching is case-sensitive (grep -E); write the case
+# classes into the pattern where both cases count.
+# The category `email` is special: the scan takes every match and drops the
+# made-up domains (example.com, example.org, example.net, *.test, *.example,
+# *.invalid, *.localhost) before it decides.
+# A scan result names the category only, never the matched text.
+
+secret	([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Ww][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy])["']?[[:space:]]*[=:]
+token	gh[pousr]_[A-Za-z0-9]{20,}
+token	github_pat_[A-Za-z0-9_]{20,}
+token	sk-[A-Za-z0-9_-]{20,}
+token	AKIA[0-9A-Z]{16}
+token	xox[abpr]-[A-Za-z0-9-]{10,}
+token	eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
+private-key	-----BEGIN [A-Z ]*PRIVATE KEY
+user-path	(^|[[:space:]"'(=:])/Users/[A-Za-z0-9._-]+
+user-path	(^|[[:space:]"'(=:])/home/[A-Za-z0-9._-]+
+user-path	[A-Za-z]:\\[Uu]sers\\[A-Za-z0-9._ -]+
+email	[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}

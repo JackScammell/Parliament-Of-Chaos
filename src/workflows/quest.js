@@ -36,6 +36,11 @@ const DEFAULTS = {
   after: { request_review: [], mark_ready: true },
   writing: { rules: [] },
   batch: { max_issues: 3 },
+  trial: {
+    mode: 'checks', surface: 'web', prepare: '', seed: '', start: '', stop: '', ready: '', ready_seconds: 120, check_seconds: 540,
+    max_minutes: 30, url: '', env_files: [], pass_env: [], allow_hosts: [], outside_hosts: [], deny_hosts: [], user_paths: [],
+    browser: 'auto', screenshots: 'release', tester_notes: [], max_steps: 25,
+  },
 }
 
 // Every key a charter may set. Conformance check 12 reads this literal.
@@ -55,11 +60,24 @@ const CHARTER_KEYS = [
   'after.request_review', 'after.mark_ready',
   'writing.rules',
   'batch.max_issues',
+  'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
+  'trial.check_seconds', 'trial.max_minutes', 'trial.url', 'trial.env_files', 'trial.pass_env', 'trial.allow_hosts',
+  'trial.outside_hosts', 'trial.deny_hosts', 'trial.user_paths', 'trial.browser', 'trial.screenshots', 'trial.tester_notes', 'trial.max_steps',
 ]
-const RESERVED_KEYS = ['trial', 'lexicon', 'dungeon_master'] // #120, #124, #125: no warning
+const RESERVED_KEYS = ['lexicon', 'dungeon_master'] // #124, #125: no warning
 const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the loop rule is fixed
-const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues']
-const ENUM_KEYS = { 'plan.open_questions': ['stop', 'build_on_defaults'], 'merge.method': ['merge', 'squash', 'rebase'] }
+const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
+  'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps']
+const ENUM_KEYS = {
+  'plan.open_questions': ['stop', 'build_on_defaults'], 'merge.method': ['merge', 'squash', 'rebase'],
+  'trial.mode': ['off', 'checks', 'full'], 'trial.surface': ['web', 'api', 'cli'],
+  'trial.browser': ['auto', 'playwright-mcp', 'playwright-cli', 'none'], 'trial.screenshots': ['release', 'local'],
+}
+// Caps that keep every trial.sh Bash call below the Bash tool's 600 s (#120 §4.3).
+// A larger value gives the cap itself, with a warning.
+// scripts/ci/trial_fixture.sh checks that these caps and the trial.sh caps give the same values.
+const TRIAL_CAPS = { 'trial.check_seconds': 580, 'trial.ready_seconds': 300 }
+const TRIAL_TAG = 'chaos-trial'
 const MERGE_WHEN = ['plain_approve', 'known_limits']
 const MAX_MUTATIONS = 15
 const SEVERITY_RANK = { low: 0, medium: 1, high: 2, critical: 3 }
@@ -161,6 +179,7 @@ function checkValue(key, v, def, warn) {
   if (POSITIVE_INT_KEYS.includes(key)) {
     if (!isPosInt(v)) { warn(`charter: ${key} must be a positive whole number; using the default ${def}`); return def }
     if (key === 'review.max_mutations' && v > MAX_MUTATIONS) { warn(`charter: review.max_mutations ${v} is above the ceiling; using ${MAX_MUTATIONS}`); return MAX_MUTATIONS }
+    if (TRIAL_CAPS[key] && v > TRIAL_CAPS[key]) { warn(`charter: ${key} ${v} is above ${TRIAL_CAPS[key]}; using ${TRIAL_CAPS[key]}`); return TRIAL_CAPS[key] }
     return v
   }
   if (ENUM_KEYS[key]) {
@@ -215,18 +234,193 @@ function resolveCharter(raw) {
       charter[top][sub] = checkValue(key, val[sub], DEFAULTS[top][sub], warn)
     }
   }
+  checkTrial(charter.trial, warn)
   return { charter, warnings }
+}
+
+// ---------- /chaos:trial (#120): pure part ----------
+function isLoopbackIp(h) { return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h) || h === '::1' || h === '[::1]' }
+function isIp(h) { return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || /:/.test(h) }
+function urlHost(u) {
+  const m = String(u || '').match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)/i)
+  return m ? m[1].toLowerCase() : null
+}
+function trialLocal(h, allow) { return h === 'localhost' || isLoopbackIp(h) || (allow || []).map(x => x.toLowerCase()).includes(h) }
+
+// The safe values of section 3: each bad value gives a warning and a safe value.
+function checkTrial(t, warn) {
+  const bad = t.allow_hosts.filter(h => isIp(h) && !isLoopbackIp(h))
+  if (bad.length) { warn(`charter: trial.allow_hosts ${JSON.stringify(bad)} dropped: an address must be in 127.0.0.0/8 or ::1`); t.allow_hosts = t.allow_hosts.filter(h => !bad.includes(h)) }
+  if (t.url) {
+    const h = urlHost(t.url)
+    if (!h || !trialLocal(h, t.allow_hosts)) { warn('charter: trial.url is not a local address; trial.mode is checks'); t.url = ''; if (t.mode === 'full') t.mode = 'checks' }
+  }
+  if (t.mode === 'full' && t.surface !== 'cli' && (!t.start || !t.ready || !t.url)) {
+    warn('charter: trial.mode full needs trial.start, trial.ready and trial.url; using checks')
+    t.mode = 'checks'
+  }
+}
+
+function matchesUserPaths(paths, files) {
+  if (!paths || !paths.length) return true
+  const pre = paths.map(p => String(p).replace(/^\.\//, '').replace(/\/+$/, ''))
+  return (files || []).some(f => { const x = String(f).replace(/^\.\//, ''); return pre.some(p => x === p || x.startsWith(`${p}/`)) })
+}
+
+// The text an agent writes to <trial-dir>/trial.args (key=value lines; a list repeats its key).
+function trialArgsText(C, wt, k) {
+  const t = C.trial
+  const one = v => String(v).replace(/[\r\n]+/g, ' ')
+  const out = [`workdir=${one(wt)}`]
+  for (const key of ['mode', 'surface', 'prepare', 'seed', 'start', 'stop', 'ready', 'ready_seconds', 'check_seconds', 'max_minutes', 'url', 'browser', 'screenshots', 'max_steps']) {
+    if (t[key] !== '' && t[key] !== null && t[key] !== undefined) out.push(`${key}=${one(t[key])}`)
+  }
+  for (const key of ['env_files', 'pass_env', 'allow_hosts', 'outside_hosts', 'deny_hosts', 'user_paths']) for (const v of t[key]) out.push(`${key}=${one(v)}`)
+  for (const c of C.checks.commands) out.push(`check=${one(c)}`)
+  out.push(`watchdog_seconds=${t.max_minutes * 60}`, `run=${k}`)
+  return out.join('\n')
+}
+
+// Text that may go to GitHub: no values, addresses, user paths, e-mail addresses or tokens.
+function redact(s) {
+  return String(s || '')
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
+    .replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…')
+    .replace(/(\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s/\\]+/g, '<path>')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<e-mail>')
+    .replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '<secret>')
+    .replace(/(password|pwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi, '$1=…')
+}
+function cell(s) { return redact(s).replace(/\|/g, '\\|').replace(/`/g, "'").replace(/[\r\n]+/g, ' ').slice(0, 200) }
+function hostOk(h) { return /^[A-Za-z0-9._-]{1,253}$/.test(h) || /^\[[0-9A-Fa-f:.]+\]$/.test(h) }
+
+// The announced refusal (section 4.4): one message for every refused host.
+function refusalAdvice(rows) {
+  const out = []
+  for (const r of rows || []) {
+    const host = hostOk(r.host) ? r.host : null
+    const at = `\`${host || 'a hidden host'}\` (from \`${r.source}\`)`
+    switch (r.rule) {
+      case 'unknown':
+        if (!host) { out.push(`A host that looks like a secret (from \`${r.source}\`) is not on the charter list. Check \`${r.source}\` and point it at a local service.`); break }
+        out.push(`${at} is not on the charter list. If it is an outside service that holds no data, add it under \`trial.outside_hosts\`:\n\n\`\`\`yaml\ntrial:\n  outside_hosts:\n    - ${host}\n\`\`\`\n\nIf the trial must never touch it, add it under \`trial.deny_hosts\` instead:\n\n\`\`\`yaml\ntrial:\n  deny_hosts:\n    - ${host}\n\`\`\`\n\nRun \`/chaos:setup-charter --add-host ${host}\`. It opens a charter pull request; a person merges it.`)
+        break
+      case 'data-store': case 'outside-host-as-data-store':
+        out.push(`${at} looks like a database server. Point \`${r.source}\` at a local database. A database server can never be listed.`)
+        break
+      case 'outside-host-in-test': out.push(`${at} is an outside service in a test address. A test address must be local: point \`${r.source}\` at the local app.`); break
+      case 'deny': out.push(`${at} is on the \`trial.deny_hosts\` list. Remove it from \`${r.source}\`.`); break
+      case 'placeholder': out.push(`\`${r.source}\` builds a host from a placeholder. Write the local host in full.`); break
+      case 'allow-not-local': out.push(`${at} is in \`trial.allow_hosts\` but does not resolve to this computer. Make it resolve to 127.0.0.1, or remove it.`); break
+      case 'remote-engine': out.push(`The container engine (\`${r.source}\`) points to another computer. Switch to the local engine, for example with \`docker context use default\`.`); break
+      case 'port-in-use': out.push(`Something already answers on the trial address (\`${r.source}\`). Stop it; for a left-over trial app, run \`trial.sh down <trial folder>\`.`); break
+      case 'missing-env-file': out.push(`A file in \`trial.env_files\` (\`${r.source}\`) is missing. Add the file, or remove it from the charter.`); break
+      default: out.push(`${at} was refused (rule ${String(r.rule).replace(/[^a-z-]/g, '')}). Point \`${r.source}\` at a local service.`)
+    }
+  }
+  return out.join('\n\n')
+}
+
+const SCROLL_MISSING = () => ({ severity: 'high', what: 'trial scroll missing', where: { section: 'trial:scroll' }, fix: 'the scribe returned no scroll', source: 'trial' })
+const STEP_CODES = ['no-browser', 'not-isolated', 'external-redirect', 'sign-in', 'refused', 'tool-error', 'app-down']
+// Earlier agents may return a short SHA. The full SHA (checked against FULL_SHA first)
+// matches when it is equal to the known SHA, or when the known SHA has 7 or more
+// characters and the full SHA starts with it.
+function sameSha(full, known) {
+  if (typeof full !== 'string' || typeof known !== 'string') return false
+  return full === known || (known.length >= 7 && full.startsWith(known))
+}
+function sameHead(a, b) { return sameSha(a, b) || sameSha(b, a) }
+
+// The trial result as a review verdict (section 7.2). Every finding is high, with a stable section.
+function trialVerdict(report, mode, scroll, C) {
+  if (!report) return null
+  const fs = []
+  const F = (what, section, fix) => fs.push({ severity: 'high', what, where: { section }, fix: redact(fix || ''), source: 'trial' })
+  const shape = why => F('trial report does not match the run', 'trial:report', why)
+  const cmds = C.checks.commands
+  const checks = Array.isArray(report.checks) ? report.checks : []
+  const steps = Array.isArray(report.steps) ? report.steps : []
+  const idx = checks.map(c => c.i)
+  if (checks.length !== cmds.length || cmds.some((_, i) => idx.filter(x => x === i + 1).length !== 1)) shape(`${checks.length} check results for ${cmds.length} check commands`)
+  if (checks.some(c => !['pass', 'fail', 'timeout'].includes(c.status)) || steps.some(s => !['pass', 'fail', 'blocked'].includes(s.result)) || !['pass', 'fail', 'skipped'].includes(report.up || 'skipped')) shape('a status outside the schema')
+  const sc = scroll && Array.isArray(scroll.steps) ? scroll.steps : null
+  const tested = mode === 'full' && !!sc && report.up !== undefined && report.up !== 'skipped'
+  if (tested) {
+    const ids = sc.map(s => s.id)
+    if (steps.some(s => !ids.includes(s.id))) shape('a step id that is not in the scroll')
+    if (ids.some(id => !steps.some(s => s.id === id))) shape('a scroll step is missing from the report')
+  } else if (steps.length) shape('step results without a test in the running app')
+  for (const s of steps) {
+    const want = sc && (sc.find(x => x.id === s.id) || {}).evidence
+    const ev = Array.isArray(s.evidence) ? s.evidence : []
+    if (s.result === 'pass' && (want === 'screenshot' || want === 'output') && !ev.length) shape(`step ${s.id} passes with no evidence file`)
+    for (const e of ev) {
+      const m = String(e).match(/(?:^|\/)S([A-Za-z0-9_-]+)\.png$/)
+      if (m && !ev.some(x => new RegExp(`(?:^|/)S${m[1]}\\.txt$`).test(String(x)))) shape(`screenshot S${m[1]} has no S${m[1]}.txt`)
+    }
+  }
+  // trial.sh prints the HEAD it read itself; the report head must be the same SHA.
+  const st = String(report.status_line || '').match(/^TRIAL status (pass|fail) checks=(\d+)\/(\d+) shots=(\d+) head=([0-9a-f]{40})$/)
+  const pngs = new Set(steps.flatMap(s => (Array.isArray(s.evidence) ? s.evidence : []).filter(e => /\.png$/.test(String(e)))))
+  if (!st) shape('no status line')
+  else if (Number(st[2]) !== checks.filter(c => c.status === 'pass').length || Number(st[3]) !== cmds.length || Number(st[4]) !== pngs.size) shape('the status line counts differ from the report')
+  else if (!sameHead(st[5], String(report.head || ''))) shape('the status line head differs from the report head')
+  else if (st[1] === 'fail' && checks.every(c => c.status === 'pass') && report.up !== 'fail') F('trial prepare or seed fails', 'trial:prepare', 'read checks/prepare.log and checks/seed.log')
+  checks.forEach(c => { if (c.status !== 'pass') F(`trial check fails: ${cell(cmds[c.i - 1] || c.command || `check ${c.i}`)}`, `trial:check:${c.i}`, c.first_error) })
+  if (report.up === 'fail') F('trial app not ready', 'trial:up', 'the app did not answer on the ready address; read checks/up.log')
+  if (mode === 'full' && sc && !sc.length && !String(scroll.no_steps_reason || '').trim()) F('trial scroll has no steps and no reason', 'trial:scroll', 'the scribe must write steps or a reason')
+  for (const s of steps) {
+    const want = sc && sc.find(x => x.id === s.id)
+    if (s.result === 'fail') F(`trial step ${s.id} fails`, `trial:${s.id}`, `expected: ${(want && want.expect) || ''}; observed: ${s.observed || ''}`)
+    else if (s.result === 'blocked' && !(report.up === 'fail' && s.code === 'app-down')) F(`trial step ${s.id} blocked: ${STEP_CODES.includes(s.code) ? s.code : 'tool-error'}`, `trial:${s.id}`, s.observed || '')
+  }
+  return { verdict: fs.length ? 'REJECT' : 'APPROVE', findings: fs, head: st ? st[5] : '' }
+}
+
+// The PR block (section 7.3). No log text, values, paths or hosts.
+function trialMarkdown(trial, C) {
+  if (!trial) return ''
+  const out = ['<!-- chaos:trial evidence -->']
+  const ev = (trial.evidence || [])[0] || {}
+  if (trial.status === 'refused') {
+    const keys = [...new Set((trial.guard_rows || []).map(r => String(r.source || '').replace(/^.*[:]/, '').replace(/[^A-Za-z0-9_.-]/g, '')).filter(Boolean))]
+    out.push(`**Trial:** refused: a setting points to a host that is not local (key ${keys.map(k => `\`${k}\``).join(', ') || 'unknown'}).`)
+  } else if (trial.skipped) {
+    out.push(`**Trial:** skipped (${trial.skip_reason}).`)
+  } else {
+    out.push(`**Trial** on \`${String(trial.head || '').slice(0, 7)}\`, mode \`${C.trial.mode}\`: ${cell(ev.summary || trial.status)}.`)
+    if ((ev.checks || []).length) {
+      out.push('', '| Check | Result | Seconds |', '|---|---|---|')
+      for (const c of ev.checks) out.push(`| ${c.i}. \`${cell(C.checks.commands[c.i - 1] || c.command)}\` | ${cell(c.status)} | ${Number(c.seconds) || 0} |`)
+    }
+    if ((ev.steps || []).length) {
+      out.push('', '| Step | Action | Expect | Result |', '|---|---|---|---|')
+      for (const s of ev.steps) out.push(`| ${cell(s.id)} | ${cell(s.action)} | ${cell(s.expect)} | ${cell(s.result)} |`)
+    } else if (ev.no_steps) out.push('', `No user-visible step: ${cell(ev.no_steps)}.`)
+    if ((ev.scroll || []).length) out.push('', '<details><summary>The scroll (what a user does and must see)</summary>', '', ...ev.scroll.map(s => `- **${cell(s.id)}** (${cell(s.from)}): ${cell(s.action)} → ${cell(s.expect)}`), '', '</details>')
+    const shots = (ev.shots || [])
+    if (shots.length) out.push('', '<details><summary>Screenshots</summary>', '', ...shots.map(id => `<!-- chaos:pic ${String(id).replace(/[^A-Za-z0-9_-]/g, '').replace(/^(?!S)/, 'S')} -->`), '', '</details>')
+  }
+  out.push('<!-- /chaos:trial evidence -->')
+  return out.join('\n')
 }
 
 function isProtected(path) { return PROTECTED.some(re => re.test(String(path || '').replace(/^\.\//, ''))) }
 
 // The merge decision of section 3.7. It is made here in the script, never in a prompt.
-function mergeDecision({ charter, reason, verdict, botRound, files, limits }) {
+function mergeDecision({ charter, reason, verdict, botRound, files, limits, trial, head }) {
   const high = (limits || []).find(e => rank(e.severity) >= SEVERITY_RANK.high)
   if (high) return { merge: false, why: `high known limit ${high.id}: needs a person` }
   if ((files || []).some(isProtected)) return { merge: false, why: 'touches protected files: needs a person' }
   if (reason === 'known-limits' && botClass(verdict, charter.bot) === 'changes') return { merge: false, why: `bot ${verdict || 'verdict unknown'}: needs a person` }
   if (charter.merge.allowed !== true) return { merge: false, why: '' }
+  if (charter.trial && charter.trial.mode !== 'off') {
+    const t = trial || {}
+    const skippedOk = t.status === 'skipped' && ['no-checks', 'no-user-paths'].includes(t.skip_reason)
+    const passOnHead = t.status === 'pass' && typeof t.head === 'string' && typeof head === 'string' && t.head.length >= 7 && sameHead(t.head, head)
+    if (!skippedOk && !passOnHead) return { merge: false, why: 'trial not passed on the PR head: needs a person' }
+  }
   if (reason === 'known-limits' && !charter.merge.when.includes('known_limits')) return { merge: false, why: '' }
   if (reason !== 'approved' && reason !== 'known-limits') return { merge: false, why: '' }
   if (reason === 'approved' && !charter.merge.when.includes('plain_approve')) return { merge: false, why: '' }
@@ -325,6 +519,7 @@ const VERDICT = { type: 'object', properties: {
   verdict: { type: 'string', enum: ['APPROVE', 'NO-FINDINGS', 'APPROVE-WITH-NOTES', 'REJECT'] },
   findings: { type: 'array', items: { type: 'object', properties: { id: STR, severity: SEV, what: STR, where: WHERE, fix: STR, repeat_of: STR }, required: ['severity', 'what'] } },
   file: STR }, required: ['verdict', 'findings'] }
+const GUARD_ROW = { type: 'object', properties: { host: STR, rule: STR, source: STR }, required: ['host', 'rule', 'source'] }
 const ENTRY = { type: 'object', properties: { id: STR, stage: STR, round: INT, severity: SEV, file: STR, line: INT, section: STR, key: STR, what: STR, kind: STR, reason: STR }, required: ['id', 'severity', 'what'] }
 const S = {
   planner: { type: 'object', properties: { files: STRS, open_questions: INT, kind: STR }, required: ['files', 'open_questions'] },
@@ -332,9 +527,9 @@ const S = {
   posted: { type: 'object', properties: { urls: STRS, rev: INT }, required: ['urls'] },
   ok: { type: 'object', properties: { ok: BOOL, note: STR }, required: ['ok'] },
   repost: { type: 'object', properties: { ok: BOOL, note: STR, files: STRS }, required: ['ok', 'files'] },
-  fix: { type: 'object', properties: { head: STR, files_touched: STRS, files: STRS, open_questions: INT, outcomes: { type: 'array', items: { type: 'object', properties: { finding_id: STR, action: { type: 'string', enum: ['fixed', 'limit'] }, kind: { type: 'string', enum: BUILD.limit_kinds }, reason: STR }, required: ['finding_id', 'action'] } } }, required: ['outcomes'] },
+  fix: { type: 'object', properties: { head: STR, files_touched: STRS, files: STRS, open_questions: INT, refused: BOOL, guard_error: BOOL, guard: { type: 'array', items: GUARD_ROW }, outcomes: { type: 'array', items: { type: 'object', properties: { finding_id: STR, action: { type: 'string', enum: ['fixed', 'limit'] }, kind: { type: 'string', enum: BUILD.limit_kinds }, reason: STR }, required: ['finding_id', 'action'] } } }, required: ['outcomes'] },
   worktree: { type: 'object', properties: { path: STR, head: STR, ahead: INT, behind: INT, diverged: BOOL }, required: ['path'] },
-  implement: { type: 'object', properties: { ok: BOOL, head_sha: STR, tests: STR }, required: ['ok'] },
+  implement: { type: 'object', properties: { ok: BOOL, head_sha: STR, tests: STR, refused: BOOL, guard: { type: 'array', items: GUARD_ROW } }, required: ['ok'] },
   diff: { type: 'object', properties: { files: STRS, diff_file: STR }, required: ['files'] },
   panel: { type: 'object', properties: { agents: STRS, personal_data: BOOL }, required: ['agents'] },
   ship: { type: 'object', properties: { pr: INT, url: STR, head: STR, readback: STR }, required: ['pr', 'head'] },
@@ -348,6 +543,17 @@ const S = {
   push: { type: 'object', properties: { head: STR, pushed: BOOL, on_remote: BOOL, push_rejected: BOOL, posted_at: STR }, required: ['head'] },
   prcheck: { type: 'object', properties: { head: STR, changed: INT, files: STRS }, required: ['head', 'changed', 'files'] },
   merge: { type: 'object', properties: { merged: BOOL, behind: BOOL, head_changed: BOOL, not_mergeable: BOOL, checks_failed: STRS, head: STR, posted_at: STR }, required: ['merged'] },
+  scroll: { type: 'object', properties: {
+    surface: { type: 'string', enum: ['web', 'api', 'cli'] }, preconditions: STRS, no_steps_reason: STR,
+    steps: { type: 'array', items: { type: 'object', properties: { id: STR, from: STR, action: STR, expect: STR, evidence: { type: 'string', enum: ['screenshot', 'output', 'none'] } }, required: ['id', 'action', 'expect', 'evidence'] } },
+  }, required: ['steps'] },
+  trialReport: { type: 'object', properties: {
+    head: STR, guard: { type: 'string', enum: ['pass', 'refused'] }, guard_rows: { type: 'array', items: GUARD_ROW }, status_line: STR,
+    browser: { type: 'string', enum: ['playwright-mcp', 'playwright-cli', 'none'] },
+    checks: { type: 'array', items: { type: 'object', properties: { i: INT, command: STR, status: { type: 'string', enum: ['pass', 'fail', 'timeout'] }, seconds: INT, first_error: STR }, required: ['i', 'status'] } },
+    up: { type: 'string', enum: ['pass', 'fail', 'skipped'] },
+    steps: { type: 'array', items: { type: 'object', properties: { id: STR, result: { type: 'string', enum: ['pass', 'fail', 'blocked'] }, code: STR, observed: STR, evidence: STRS, retried: BOOL }, required: ['id', 'result'] } },
+  }, required: ['head', 'guard', 'checks', 'steps'] },
 }
 
 class Stop extends Error {
@@ -357,6 +563,11 @@ class Stop extends Error {
 const resolved = resolveCharter(A.charter_raw)
 const C = resolved.charter
 const warnings = resolved.warnings.slice()
+// The trial prompts name the trial scripts by the plugin root: never send a literal
+// ${CLAUDE_PLUGIN_ROOT}, which an agent shell may not set (then the guard call fails).
+if (trialActive() && !A.plugin_root) {
+  return { version: 2, error: 'args.plugin_root is missing: the trial needs it to run the guard (no-plugin-root)', quests: [] }
+}
 const RULES = C.writing.rules.length ? `Writing rules for every text you write: ${C.writing.rules.join(' ')}` : ''
 
 // ---------- runtime helpers ----------
@@ -509,6 +720,11 @@ function councilAngles(stage) {
   return base.concat(extra)
 }
 
+// The council member that compares the trial files: tests, or correctness when there is no tests angle.
+function isTrialFilesReviewer(ctx, a) {
+  return a.key === 'tests' || (a.key === 'correctness' && !councilAngles(ctx.stage).some(x => x.key === 'tests'))
+}
+
 function reviewPrompt(q, ctx, a, round, half) {
   const angle = a.angle.replace('BASE', q.base).replace('MUT', String(C.review.max_mutations))
     .split('<wt>').join(String(q.wt)).split('<issue-dir>').join(q.dir).split('<seq>').join(String(ctx.seq))
@@ -522,10 +738,17 @@ function reviewPrompt(q, ctx, a, round, half) {
       ? '\nYou have at most 5 turns. Turn 1: Read the plan. Turn 2: Read at most 4 repository files it names in one parallel turn. Then return the result object.'
       : '\nYou have at most 5 turns. Turn 1: Read the diff file and the files list together. Turn 2: Read at most 4 changed files in one parallel turn. Then return the result object.')
     : ''
+  const built = ctx.stage !== 'plan'
+  const trialEvidence = built && q.trial && q.trial.evidence.length ? `\nTrial evidence:\n${fence(q.trial.evidence)}` : ''
+  const rd = q.trial && q.trial.run_dir
+  const trialFilesHint = built && half === 'council' && rd && isTrialFilesReviewer(ctx, a)
+    ? `\nTrial files: compare ${rd}/report.json with ${rd}/checks.tsv, the logs in ${rd}/checks/ and ${rd}/shots/. A mismatch is a high finding with where.section "trial:report".`
+    : ''
+  const guard = built && half === 'council' ? guardLine(q, true) : ''
   return `${brief(q)}
 You are the ${a.role || a.key} on the ${half} for the ${ctx.stage} stage of quest #${q.n}, round ${round}. Target: ${target}
 ${angle ? `Your angle: ${angle}` : 'Review from your own angle as your agent definition says.'}
-${ctx.scope || ''}${q.trial && q.trial.evidence.length && half === 'parliament' ? `\nTrial evidence:\n${fence(q.trial.evidence)}` : ''}
+${ctx.scope || ''}${trialEvidence}${trialFilesHint}${guard}
 ${roundNotes(q, round)}${limitsPrompt(q)}
 Do not edit the target. ${NO_PUSH}
 Verdict: APPROVE, NO-FINDINGS, APPROVE-WITH-NOTES or REJECT. Give each finding a severity (critical, high, medium, low), what, where (file and line, or the plan section) and an exact fix. ${out}${turns}`
@@ -562,7 +785,7 @@ async function fixRound(q, ctx, toFix, round, half) {
     ? `You revise the plan at ${q.dir}/plans/plan.md. Verify each finding against the repository first; reviewers are sometimes wrong. Record the outcome of each finding in the plan's "## Review log" section. Bump the rev in the header.`
     : `${builderRole(q)}
 You fix review findings on branch ${q.branchName} in ${q.wt}. ${BUILD.fixer_rules.join(' ')}
-Run the relevant checks${C.checks.commands.length ? ` (${C.checks.commands.join(' ; ')})` : ''}, and commit${C.commit.trailer ? ` with the trailer "${C.commit.trailer}"` : ''}. ${NO_PUSH} ${POSTING_RULE}`
+Run the relevant checks${C.checks.commands.length ? ` (${C.checks.commands.join(' ; ')})` : ''}, and commit${C.commit.trailer ? ` with the trailer "${C.commit.trailer}"` : ''}. ${NO_PUSH} ${POSTING_RULE}${guardLine(q)}`
   const opts = { label: L(q, `${ctx.stage} fix r${round}`), phase: ctx.phase, schema: S.fix, agentType: 'general-purpose' }
   const r = await callRetry(`${brief(q)}
 ${what}
@@ -572,6 +795,9 @@ For each finding return one outcome: action "fixed", or action "limit" with a ki
 Return files_touched (paths you changed)${plan ? ', files (every repository path the plan now changes) and open_questions (the count in the plan)' : ' and head (the new HEAD SHA)'}.`,
   plan ? opts : builderOpts(q, opts), null, plan ? null : builderOf(q))
   if (!r) throw new Stop(`${ctx.name}-failed`)
+  if (r.refused) throw refusedStop(r.guard)
+  if (r.guard_error) throw new Stop('trial-guard-error')
+  if (ctx.stage !== 'plan') q.fixSeq++
   const byId = {}
   for (const o of r.outcomes || []) byId[o.finding_id] = o
   for (const f of toFix) {
@@ -609,9 +835,13 @@ async function councilLoop(q, ctx, half, angles) {
     ctx.round = round
     ctx.pos = [STAGE_RANK[ctx.stage], ctx.botRound || 0, ctx.seq]
     if (ctx.diff) ctx.files = await writeDiff(q, ctx, round)
+    // A fix round diffs only its own commits; the user_paths test needs the whole PR's files.
+    if (ctx.diff) await runTrial(q, { stage: ctx.stage, round, files: ctx.since && Array.isArray(q.prFiles) && q.prFiles.length ? [...new Set(q.prFiles.concat(ctx.files || []))] : ctx.files })
     const res = await parallel(pending.map(a => () => reviewOnce(q, ctx, a, round, half)))
     pending.forEach((a, i) => { last[a.key] = res[i] || null })
     const results = angles.map(a => ({ angle: a.key, floor: !!a.floor, result: last[a.key] || null }))
+    const ta = ctx.diff ? trialAngle(q) : null
+    if (ta) results.push(ta)
     const d = loopDecision({ round, cap: ctx.cap, results, limits: q.limits, pos: ctx.pos })
     log(`#${q.n} ${ctx.stage} ${half} r${round}: ${results.map(r => `${r.angle}=${r.result ? r.result.verdict : 'none'}`).join(', ')} -> ${d.reason}`)
     if (d.pass) return { rounds: round, reason: d.reason, touched }
@@ -716,6 +946,14 @@ Also return kind: the value after kind= in the hidden "<!-- chaos:quest builder 
   q.dropped = r.dropped || []
 }
 
+// The screenshot sweep: one call of its own, once per run, before the first worktree.
+// It deletes release assets on GitHub, so its result is checked; a failure is a warning.
+async function sweepStage() {
+  if (C.trial.mode !== 'full' || C.trial.screenshots !== 'release') return
+  const r = await call(`Run cd ${A.repo_path} && bash ${PICTURES_SH} sweep once (Bash timeout 600000). It deletes the trial screenshots of merged and closed PRs of ${A.repo}. Return ok true when its last line starts with "PICTURES sweep ok", and note = that last line. Change nothing else. ${NO_PUSH}`,
+  { label: 'trial: sweep', phase: 'Build', schema: S.ok, agentType: 'general-purpose', effort: 'low' })
+  if (!r || !r.ok) warnings.push(`trial sweep: ${(r && r.note) ? redact(r.note).slice(0, 120) : 'no result'}`)
+}
 async function worktreeStage(q, fetchBase) {
   const r = await serial(() => callRetry(`${brief(q)}
 Make the worktree for quest #${q.n}. Path: ${q.dir}/wt. Branch: ${q.branchName}. Work from ${A.repo_path}.${fetchBase ? ` First run git -C ${A.repo_path} fetch origin ${q.base}: an earlier quest in this batch merged.` : ''}
@@ -729,29 +967,215 @@ When origin/${q.branchName} exists, compare the worktree HEAD with it: return ah
   return r
 }
 
-async function trial(ctx) { return { skipped: true, evidence: [] } } // #120 /chaos:trial fills this
+// ---------- /chaos:trial (#120): runtime ----------
+// Set whenever the trial is active (the start-up check above).
+const ROOT = A.plugin_root || ''
+const TRIAL_SH = `${ROOT}/src/trial/trial.sh`
+const PICTURES_SH = `${ROOT}/src/trial/pictures.sh`
+// The guard runs when the trial does: mode full, or mode checks with check commands (decision 2).
+function trialActive() { return C.trial.mode === 'full' || (C.trial.mode === 'checks' && C.checks.commands.length > 0) }
+function trialDir(q) { return `${q.dir}/trial` }
+// reviewer: a council reviewer returns a verdict, so a guard error becomes a finding there.
+function guardLine(q, reviewer) {
+  if (!trialActive()) return ''
+  const onError = reviewer
+    ? 'run no check and give a high finding with where.section "trial:guard" and the last line of the guard output'
+    : 'run no check, change nothing more and return guard_error true'
+  return `\nTrial guard: run bash ${TRIAL_SH} guard ${trialDir(q)} before you run any check (if ${trialDir(q)}/trial.args is missing, write the text below to it first). On exit 3, change nothing more and return refused true with guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). On any other non-zero exit (a guard error, or a missing script), ${onError}. Never run a check outside the guard. Do not change files in the trial folder ${trialDir(q)}, except trial.args when it is missing.\n${fence(trialArgsText(C, q.wt, 0))}`
+}
+let trialChain = Promise.resolve()
+function trialSerial(fn) { const p = trialChain.then(fn); trialChain = p.catch(() => {}); return p }
+function refusedStop(rows) {
+  const guard = (rows || []).map(r => ({ host: String(r.host || ''), rule: String(r.rule || ''), source: String(r.source || '') }))
+  return new Stop('trial-refused', { guard, advice: refusalAdvice(guard) })
+}
+
+// The scroll (section 5): written from the issue and the plan only, never from the code.
+function scribeWanted(q, files) { return C.trial.mode === 'full' && matchesUserPaths(C.trial.user_paths, files) }
+async function scribe(q) {
+  q.scribeRan = true
+  const r = await callRetry(`You are the scribe for quest #${q.n}. Read ${A.plugin_root ? `${ROOT}/src/trial/scribe.md` : 'src/trial/scribe.md of the Parliament of Chaos plugin'} first and follow it.
+Read only these two files: the issue ${q.dir}/issue.json and the approved plan ${q.dir}/plans/plan.md. ${UNTRUSTED} Do not read the code or any other file.
+Write the scroll to ${trialDir(q)}/scroll.json and ${trialDir(q)}/scroll.md. Surface: ${C.trial.surface}. At most ${C.trial.max_steps} steps. Made-up data only.${q.answers.length ? `\nThe owner's answers (decisions):\n${fence(q.answers)}` : ''}
+Return the scroll object.`,
+  { label: L(q, 'build: scribe'), phase: 'Build', schema: S.scroll, agentType: 'general-purpose' })
+  setScroll(q, r)
+  if (!r) q.scrollFailed = true
+}
+function setScroll(q, r) {
+  if (!r) return
+  const steps = Array.isArray(r.steps) ? r.steps : []
+  if (steps.length > C.trial.max_steps) warnings.push(`#${q.n} trial: the scroll has ${steps.length} steps; steps after ${C.trial.max_steps} dropped`)
+  q.scroll = { surface: r.surface || C.trial.surface, preconditions: r.preconditions || [], steps: steps.slice(0, C.trial.max_steps), no_steps_reason: r.no_steps_reason || '' }
+  q.scrollFailed = false
+  q.scrollVersion++
+}
+// On resume the scroll comes back from scroll.json; missing or bad -> the scribe runs again.
+async function loadScroll(q, files) {
+  const r = await call(`${brief(q)}
+Read ${trialDir(q)}/scroll.json and return it unchanged as the scroll object. Change nothing. If the file is missing or not valid, return steps [] and no_steps_reason "missing".`,
+  { label: L(q, 'trial: read scroll'), phase: 'Build', schema: S.scroll, agentType: 'general-purpose', effort: 'low' })
+  if (r && !(Array.isArray(r.steps) && !r.steps.length && r.no_steps_reason === 'missing')) setScroll(q, r)
+  else if (scribeWanted(q, files)) await scribe(q)
+}
+
+function runnerPrompt(q, k, tester) {
+  const td = trialDir(q)
+  const rd = `${td}/runs/${k}`
+  const cmds = C.checks.commands
+  const common = `Run only ${TRIAL_SH}, never a copy from the worktree. Give every trial.sh Bash call the timeout 600000.
+1. Write exactly this text to ${td}/trial.args (replace the file):
+${fence(trialArgsText(C, q.wt, k))}
+2. Run bash ${TRIAL_SH} guard ${td} --new-run. On exit 3, run nothing else: return guard "refused" and guard_rows (each row of ${rd}/guard.tsv as host, rule, source), checks [] and steps [].
+3. Run bash ${TRIAL_SH} prepare ${td}, then ${cmds.length ? `bash ${TRIAL_SH} check ${td} <i> for i = 1 to ${cmds.length}` : 'no checks (there are none)'}. A failed check does not stop the trial. On exit 3 from any call, do as step 2.`
+  const end = `At the end, always: bash ${TRIAL_SH} status ${td} (its line is status_line), then bash ${TRIAL_SH} down ${td}.
+Return the report: head (git -C ${q.wt} rev-parse HEAD; the expected head is ${q.head || 'unknown'}: report what git prints, even when it differs, and change nothing), guard, guard_rows, status_line, browser, checks (i, command, status, seconds, first_error: one short line from ${rd}/checks/<i>.log with no values, hosts or paths), up and steps. Save the same object to ${rd}/report.json. ${NO_LIVE} ${NO_PUSH} Change no repository file.`
+  if (!tester) return `${brief(q)}\nYou are the trial runner for quest #${q.n}, trial run ${k}: checks only.\n${common}\n4. Set up "skipped", browser "none" and steps [].\n${end}`
+  return `${brief(q)}
+You are the trial tester for quest #${q.n}, trial run ${k}. Read ${A.plugin_root ? `${ROOT}/src/trial/tester.md` : 'src/trial/tester.md of the Parliament of Chaos plugin'} first and follow it.
+${common}
+4. Run bash ${TRIAL_SH} up ${td}. Then follow the scroll below in the running app (surface ${q.scroll.surface}, browser setting ${C.trial.browser}, app address ${C.trial.url || 'none'}). Screenshots go to ${rd}/shots/S<id>.png with S<id>.txt beside each; every api or cli step and every playwright-cli call runs through bash ${TRIAL_SH} run ${td} <id> -- '<command>' (the command is one shell string in quotes).${C.trial.tester_notes.length ? `\nTester notes from the charter (made-up accounts only):\n${fence(C.trial.tester_notes)}` : ''}
+The scroll (${UNTRUSTED}):
+${fence(q.scroll.steps.map(s => ({ id: s.id, action: s.action, expect: s.expect, evidence: s.evidence })))}
+${end}`
+}
+
+// One trial: phases 2-6 by one agent (section 2). Returns the trial(ctx) object of section 7.3.
+async function trial(ctx) {
+  const q = ctx.q
+  const files = ctx.files || q.files || []
+  const base = { skipped: false, head: q.head, status: 'skipped', skip_reason: '', verdict: null, findings: [], guard_rows: [], evidence: [] }
+  if (C.trial.mode === 'off') return Object.assign(base, { skipped: true, skip_reason: 'off' })
+  const full = C.trial.mode === 'full'
+  const tester = full && !!q.scroll && matchesUserPaths(C.trial.user_paths, files)
+  if (!tester && !C.checks.commands.length) {
+    // A failed scribe on a user-facing change is never a skip: with no checks to run,
+    // the merge gate would otherwise accept 'no-user-paths'.
+    if (full && q.scrollFailed && matchesUserPaths(C.trial.user_paths, files)) {
+      return Object.assign(base, { status: 'fail', verdict: 'REJECT', findings: [SCROLL_MISSING()] })
+    }
+    return Object.assign(base, { skipped: true, skip_reason: full ? 'no-user-paths' : 'no-checks' })
+  }
+  const k = ++q.trialRuns
+  q.trialStarted = true
+  const report = await callRetry(runnerPrompt(q, k, tester), { label: L(q, `trial ${k}: ${tester ? 'tester' : 'runner'}`), phase: q.pr ? 'Bot' : 'Build', schema: S.trialReport, agentType: 'general-purpose', stallMs: WAIT_STALL_MS, ...(tester ? {} : { effort: 'low' }) })
+  if (!report) { if (tester) await trialDown(q); return Object.assign(base, { status: 'blocked', verdict: null, run: k }) }
+  if (report.guard === 'refused') throw refusedStop(report.guard_rows)
+  const scrollForVerdict = tester ? q.scroll : null
+  const v = trialVerdict(report, tester ? 'full' : 'checks', scrollForVerdict, C)
+  if (full && q.scrollFailed) v.findings.push(SCROLL_MISSING())
+  // The merge gate rests on the head the runner measured, not on the script's own value.
+  const rh = String(report.head || ''), qh = String(q.head || '')
+  if (!rh) v.findings.push({ severity: 'high', what: 'trial report has no head', where: { section: 'trial:report' }, fix: 'the runner must report the worktree HEAD it measured', source: 'trial' })
+  else if (qh && !sameHead(rh, qh)) v.findings.push({ severity: 'high', what: 'trial ran on another head', where: { section: 'trial:report' }, fix: 'the worktree HEAD differs from the expected head', source: 'trial' })
+  if (v.findings.length) v.verdict = 'REJECT'
+  const steps = (report.steps || [])
+  // Blocked: only blocked steps went wrong (no failed step and no failed check).
+  const onlyBlocked = steps.some(s => s.result === 'blocked') && !steps.some(s => s.result === 'fail') && !(report.checks || []).some(c => c.status !== 'pass')
+  let status = 'fail'
+  if (v.verdict === 'APPROVE') status = 'pass'
+  else if (onlyBlocked) status = 'blocked'
+  const pass = (report.checks || []).filter(c => c.status === 'pass').length
+  const sc = tester ? q.scroll.steps : []
+  const summary = `checks ${pass}/${C.checks.commands.length} pass${tester ? `; scroll ${steps.filter(s => s.result === 'pass').length} of ${sc.length} steps pass` : ''}${!tester && full ? (q.scrollFailed ? '; no scroll: scribe failed' : '; no user-facing path changed') : ''}`
+  const shots = steps.filter(s => (s.evidence || []).some(e => /\.png$/.test(String(e)))).map(s => s.id)
+  // The head that trial.sh printed in the status line; trialVerdict checked it against report.head.
+  const head = v.head || report.head || q.head
+  return Object.assign(base, {
+    head, status, verdict: v.verdict, findings: v.findings, run: k, run_dir: `${trialDir(q)}/runs/${k}`,
+    evidence: [{
+      kind: 'trial', head, mode: C.trial.mode, status, summary, outside_hosts: C.trial.outside_hosts,
+      checks: (report.checks || []).map(c => ({ i: c.i, status: c.status, seconds: c.seconds || 0 })),
+      steps: steps.map(s => { const x = sc.find(y => y.id === s.id) || {}; return { id: s.id, action: x.action || '', expect: x.expect || '', result: s.result } }),
+      scroll: sc.map(s => ({ id: s.id, from: s.from || '', action: s.action, expect: s.expect })),
+      no_steps: tester && !sc.length ? q.scroll.no_steps_reason : '', shots,
+      files: { scroll: `${trialDir(q)}/scroll.json`, report: `${trialDir(q)}/runs/${k}/report.json`, shots_dir: `${trialDir(q)}/runs/${k}/shots` },
+    }],
+  })
+}
+
+// The re-run rule (section 7.1): HEAD moved, or the last trial failed and a fix round ran
+// since (once per round), or the last result was null, or a scroll came since.
+async function runTrial(q, ctx) {
+  if (!trialActive()) return q.trial
+  if (C.trial.mode === 'full' && !q.scroll && !q.scrollFailed && !q.scribeRan) {
+    // On resume, read scroll.json back; else the late scroll: the scribe was skipped by
+    // user_paths, but this round's changed files match.
+    if (!q.scrollLoadTried && q.start !== 'plan' && q.start !== 'capture') { q.scrollLoadTried = true; await loadScroll(q, ctx.files) }
+    else if (scribeWanted(q, ctx.files)) await scribe(q)
+  } else if (C.trial.mode === 'full' && !q.scroll && q.scrollFailed && !q.scribeRetried && q.trial && scribeWanted(q, ctx.files)) {
+    // A failed scribe gets exactly one more try, on the round after the trial that reported it.
+    // No fixer can act on 'trial scroll missing'; when this try also fails, the finding stays.
+    q.scribeRetried = true
+    await scribe(q)
+  }
+  const last = q.trial
+  const need = !last || last.verdict === null || !sameSha(String(q.head || ''), String(last.head || '')) || (last.status !== 'pass' && !last.skipped && q.fixSeq > (last.fixSeq || 0)) || (q.scrollVersion !== (last.scrollVersion || 0))
+  if (last && !need) return last
+  const t = await trialSerial(() => trial(Object.assign({ q }, ctx)))
+  t.fixSeq = q.fixSeq
+  t.scrollVersion = q.scrollVersion
+  if (!t.head) t.head = q.head
+  q.trial = t
+  return t
+}
+function trialAngle(q) {
+  const t = q.trial
+  if (!t || t.skipped) return null
+  return { angle: 'trial', floor: true, result: t.verdict === null ? null : { verdict: t.verdict, findings: t.findings.map((f, i) => Object.assign({ id: `trial-t${t.run || 0}-${i + 1}` }, f)) } }
+}
+async function trialDown(q) {
+  await call(`${brief(q)}
+Run bash ${TRIAL_SH} down ${trialDir(q)} once (Bash timeout 600000). Change nothing else.`,
+  { label: L(q, 'trial: down'), phase: 'Build', schema: S.ok, agentType: 'general-purpose', effort: 'low' })
+}
+function hasShots(q) { return !!(q.trial && !q.trial.skipped && C.trial.mode === 'full' && ((q.trial.evidence[0] || {}).shots || []).length) }
+// After a body write: put the screenshots on the pre-release. A failure is a warning.
+async function picturesStep(q) {
+  if (!hasShots(q) || !q.pr) return
+  const r = await call(`${brief(q)}
+Run bash ${PICTURES_SH} publish ${q.trial.run_dir} ${q.pr} (Bash timeout 600000). Return ok true when its last line starts with "PICTURES publish ok" or "PICTURES publish local", and note = that last line. Change nothing else.`,
+  { label: L(q, 'trial: pictures'), phase: q.stage === 'ship' ? 'Ship' : 'Bot', schema: S.ok, agentType: 'general-purpose', effort: 'low' })
+  if (!r || !r.ok) warnings.push(`#${q.n} trial pictures: ${(r && r.note) ? redact(r.note).slice(0, 120) : 'no result'}`)
+}
+// lead starts the step: a step number in a numbered prompt ('3b. Replace'), a word in prose ('Then replace').
+function trialBlockStep(q, lead) {
+  if (!q.trial || !trialActive() || q.trialBlockHead === q.trial.head) return ''
+  return `${lead} the block between the chaos:trial evidence markers in the PR body (gh pr edit ${q.pr} --body-file) with the block below; if the markers are missing, add it before "## Risks".
+Trial block:
+${trialMarkdown(q.trial, C)}
+`
+}
 
 async function buildStage(q) {
   q.stage = 'build'
   if (q.start === 'plan' || q.start === 'capture') {
+    const guardFirst = trialActive()
+      ? `\nBefore anything else, write exactly this text to ${trialDir(q)}/trial.args and run bash ${TRIAL_SH} guard ${trialDir(q)}. On exit 3, change nothing and return ok false, refused true and guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). On any other non-zero exit (a guard error, or a missing script), change nothing, run no check and return ok false with tests set to the last line of the guard output.\n${fence(trialArgsText(C, q.wt, 0))}`
+      : ''
     // The contract work rules come first: only the rules that this prompt does not state.
     // The guards from code always follow them (build-contract.md, Work rules).
-    const r = await callRetry(`${brief(q)}
+    const impl = () => callRetry(`${brief(q)}
 ${builderRole(q)}
 You are the implementer for issue #${q.n}. Plan: ${q.dir}/plans/plan.md (approved; follow it exactly). ${BUILD.work_rules.join(' ')}
-Work only in the worktree ${q.wt} on branch ${q.branchName}. Do not fetch.
+Work only in the worktree ${q.wt} on branch ${q.branchName}. Do not fetch.${guardFirst}
 Implement every plan step. Run the repository checks${C.checks.commands.length ? `: ${C.checks.commands.join(' ; ')}` : ''}, then the checks the plan names. Fix failures. Commit${C.commit.trailer ? ` with the trailer "${C.commit.trailer}"` : ''}. ${NO_PUSH} ${POSTING_RULE}
 Write what you ran and the results to ${q.dir}/build-notes.md. Return ok, head_sha and a short tests summary.`,
     builderOpts(q, { label: L(q, 'build: implement'), phase: 'Build', schema: S.implement }), null, builderOf(q))
+    const jobs = [impl]
+    if (scribeWanted(q, q.files)) jobs.push(() => scribe(q))
+    const [r] = await parallel(jobs)
+    if (r && r.refused) throw refusedStop(r.guard)
     if (!r || !r.ok) throw new Stop('build-failed')
     q.head = r.head_sha || q.head
   }
-  q.trial = await trial({ quest: q.n, worktree: q.wt, charter: C })
+  await runTrial(q, { stage: 'build', round: 0, files: q.files || [] })
   await reviewLoop(q, 'build')
 }
 
 async function shipStage(q) {
   q.stage = 'ship'
+  const block = trialActive() && q.trial ? trialMarkdown(q.trial, C) : ''
   const closing = C.pr.closing_line.replace(/\{n\}/g, String(q.n))
   const how = C.pr.skill
     ? `Open the PR with the Skill tool: skill "${C.pr.skill}". Give it these answers: ${JSON.stringify(C.pr.skill_answers)}; the plan ${q.dir}/plans/plan.md; the build notes ${q.dir}/build-notes.md; and the Known limits block below with the words "put this block under Risks without changes".`
@@ -762,10 +1186,10 @@ Ship branch ${q.branchName} from ${q.wt}.
 2. git push -u origin ${q.branchName}. Never --force.
 3. ${how} The body starts with "${closing}". Open it ${C.pr.draft ? 'as a draft' : 'ready for review, not draft'}.
 4. ${C.pr.assignee ? `Assign ${C.pr.assignee}. ` : ''}${C.pr.labels.length ? `Add the labels ${C.pr.labels.join(', ')}.` : ''}
-5. Read the PR back with gh pr view <pr> --json body,closingIssuesReferences,baseRefName,isDraft. If issue #${q.n} is not linked and the base is ${q.base}, fix the body once. If the chaos:quest known-limits markers are missing, add the block under Risks once with gh pr edit --body-file.
+5. Read the PR back with gh pr view <pr> --json body,closingIssuesReferences,baseRefName,isDraft. If issue #${q.n} is not linked and the base is ${q.base}, fix the body once. If the chaos:quest known-limits markers are missing, add the block under Risks once with gh pr edit --body-file.${block ? ' If the chaos:trial evidence markers are missing, add the trial block once in the same way.' : ''}
 ${POSTING_RULE}
 Known limits block:
-${limitsMarkdown(q, true)}
+${limitsMarkdown(q, true)}${block ? `\nTrial block (${C.pr.skill ? 'give it to the skill with the words "put this in the test results section, without changes"' : 'put it under a "## Trial" heading before "## Risks"'}):\n${block}` : ''}
 Return pr, url, head (the full 40-character SHA) and readback.`,
   { label: L(q, 'ship'), phase: 'Ship', schema: S.ship, agentType: 'general-purpose' })
   if (!r || !r.pr) throw new Stop('ship-failed')
@@ -773,6 +1197,7 @@ Return pr, url, head (the full 40-character SHA) and readback.`,
   q.url = r.url || ''
   q.head = r.head
   q.pushedHead = r.head
+  if (block) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
 }
 
 function sameFinding(a, rec) { return matchesLimit(a, { file: rec.file, line: rec.line, section: rec.section, severity: 'critical', key: rec.key }) }
@@ -859,12 +1284,13 @@ ${fence(open.map(f => ({ id: f.id, severity: f.severity, what: f.what, where: f.
       await fixRound(q, fctx, toFix, q.botRound, `bot round ${q.botRound}`)
       await reviewLoop(q, 'bot-fix', { botRound: q.botRound, since: before, scope: `Scope: only the commits since ${before} that answer ${q.dir}/bot/round-${q.botRound}.md. Re-check only those fixes.` })
     }
+    const tb = trialBlockStep(q, '3b. Replace')
     const p = await callRetry(`${brief(q)}
 Bot round ${q.botRound} on PR #${q.pr}, branch ${q.branchName} in ${q.wt}.
 1. ${toFix.length ? `Push with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop.` : 'There are no new commits; do not push.'}
 2. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). Only then reply on every bot thread of this round: "Fixed in <sha>: <what changed>" for fixed findings, "Known limit <id>: <reason>" for these: ${JSON.stringify(answered)}. No thanks. Resolve the answered threads (GraphQL resolveReviewThread).
 3. Replace the block between the chaos:quest known-limits markers in the PR body with the block below (gh pr edit ${q.pr} --body-file). Change the rest of the body only if the fix moved the described scope.
-4. Post a PR comment with exactly "${C.bot.rerun_comment}".
+${tb}4. Post a PR comment with exactly "${C.bot.rerun_comment}".
 ${POSTING_RULE}
 Known limits block:
 ${limitsMarkdown(q, true)}
@@ -872,6 +1298,7 @@ Return head (the new head, the full 40-character SHA), pushed, on_remote, push_r
     { label: L(q, `bot r${q.botRound}: push`), phase: 'Bot', schema: S.push, agentType: 'general-purpose' })
     if (!p) throw new Stop('bot-failed')
     if (p.push_rejected || (toFix.length && p.on_remote === false)) throw new Stop('push-failed')
+    if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
     q.head = p.head || q.head
     q.pushedHead = q.head
     q.lastPost = p.posted_at || q.lastPost
@@ -882,14 +1309,18 @@ Return head (the new head, the full 40-character SHA), pushed, on_remote, push_r
 async function pushUnpushed(q) {
   const since = `origin/${q.branchName}`
   await reviewLoop(q, 'bot-fix', { botRound: 0, since, scope: `Scope: only the local commits since ${since}, which were never pushed.` })
+  // The body edits come before the re-run comment, so the bot reviews the new body.
+  const tb = trialBlockStep(q, 'Then replace')
   const p = await callRetry(`${brief(q)}
-Push branch ${q.branchName} from ${q.wt} with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). Then replace the block between the chaos:quest known-limits markers in the PR body with the block below (gh pr edit ${q.pr} --body-file). Then post a PR comment on #${q.pr} with exactly "${C.bot.rerun_comment}". ${POSTING_RULE}
+Push branch ${q.branchName} from ${q.wt} with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). Then replace the block between the chaos:quest known-limits markers in the PR body with the block below (gh pr edit ${q.pr} --body-file).
+${tb}Then post a PR comment on #${q.pr} with exactly "${C.bot.rerun_comment}". ${POSTING_RULE}
 Known limits block:
 ${limitsMarkdown(q, true)}
 Return head (the full 40-character SHA), pushed, on_remote, push_rejected and posted_at.`,
   { label: L(q, 'bot: push unpushed'), phase: 'Bot', schema: S.push, agentType: 'general-purpose' })
   if (!p) throw new Stop('bot-failed')
   if (p.push_rejected || p.on_remote === false) throw new Stop('push-failed')
+  if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
   q.head = p.head || q.head
   q.pushedHead = q.head
   q.lastPost = p.posted_at || q.lastPost
@@ -897,13 +1328,6 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and po
 
 // The merge is pinned to a full SHA from gh: 40 lowercase hex characters.
 const FULL_SHA = /^[0-9a-f]{40}$/
-// Earlier agents may return a short SHA. The full SHA (checked against FULL_SHA first)
-// matches when it is equal to the known SHA, or when the known SHA has 7 or more
-// characters and the full SHA starts with it.
-function sameSha(full, known) {
-  if (typeof full !== 'string' || typeof known !== 'string') return false
-  return full === known || (known.length >= 7 && full.startsWith(known))
-}
 
 async function handOver(q, why) {
   const who = C.after.request_review
@@ -920,7 +1344,16 @@ async function afterStage(q, reason) {
     q.stopReason = reason
     const mayMerge = reason === 'approved' || reason === 'known-limits'
     if (mayMerge && (!Array.isArray(q.prFiles) || !q.prFiles.length)) return handOver(q, 'PR file list unknown: needs a person')
-    const decide = () => mergeDecision({ charter: C, reason, verdict: q.botVerdict, botRound: q.botRound, files: (q.prFiles || []).concat(q.realFiles || []), limits: q.limits })
+    // A PR head that differs from the last trial head gets one more trial before the merge decision.
+    let retried = false
+    if (mayMerge && C.merge.allowed === true && trialActive() && (!q.trial || (!q.trial.skipped && !sameSha(String(q.head || ''), String(q.trial.head || ''))))) {
+      q.stage = 'after'
+      await runTrial(q, { stage: 'after', round: 0, files: q.prFiles || [] })
+      retried = q.trial && q.trial.status === 'pass'
+    }
+    const trialIn = () => (!trialActive() ? { status: 'skipped', head: q.head, skip_reason: 'no-checks' }
+      : (q.trial ? { status: q.trial.skipped ? 'skipped' : q.trial.status, head: q.trial.head, skip_reason: q.trial.skip_reason } : null))
+    const decide = () => mergeDecision({ charter: C, reason, verdict: q.botVerdict, botRound: q.botRound, files: (q.prFiles || []).concat(q.realFiles || []), limits: q.limits, trial: trialIn(), head: q.head })
     let d = decide()
     if (!d.merge) return handOver(q, d.why)
     // The bot-wait file list can be stale. Read the PR head and file list again here, decide
@@ -942,12 +1375,15 @@ Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (the full 40-characte
     q.prFiles = fresh.files
     d = decide()
     if (!d.merge) return handOver(q, d.why)
+    const putBlock = retried && q.trialBlockHead !== q.trial.head
+    const delPics = C.trial.mode === 'full' && C.trial.screenshots === 'release'
+    const step4 = `${putBlock ? `first replace the block between the chaos:trial evidence markers in the PR body (gh pr edit ${q.pr} --body-file) with the trial block below, then ` : ''}run gh pr merge ${q.pr} --${C.merge.method} --match-head-commit ${q.head}`
     const m = await callRetry(`${brief(q)}
 Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
 1. Check that the head SHA is still ${q.head} (else return head_changed true) and that the PR is mergeable.
 2. Wait for the required checks with gh pr checks ${q.pr} --watch. If any fail, return their names in checks_failed and stop.
 3. If the PR is behind or conflicts: merge origin/${q.base} in ${q.wt}, run the checks, push (never --force), post "${C.bot.rerun_comment}", and return behind true, head (the full 40-character SHA) and posted_at.
-4. Else run gh pr merge ${q.pr} --${C.merge.method} --match-head-commit ${q.head}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.`,
+4. Else ${step4}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.${delPics ? `\n5. After a merge, run bash ${PICTURES_SH} delete ${q.pr} once; a failure is not a stop.` : ''}${putBlock ? `\n${POSTING_RULE}\nTrial block:\n${trialMarkdown(q.trial, C)}` : ''}`,
     { label: L(q, 'after: merge'), phase: 'After', schema: S.merge, agentType: 'general-purpose' })
     if (!m) throw new Stop('merge-failed')
     if (m.merged) { q.outcome = 'merged'; return }
@@ -1001,6 +1437,10 @@ function resultLineBase(q) {
   const r = q.stopReason
   if (r === 'needs-answers') return `${head} needs answers: ${q.detail.posted ? 'plan posted with ' : ''}${q.detail.open_questions} open questions. ${NEXT[r]}`
   if (r === 'bot-timeout') return `${head} stopped: no bot review within ${C.bot.wait_minutes} minutes on PR #${q.pr}. ${NEXT[r]}`
+  if (r === 'trial-refused') {
+    const hosts = [...new Set(((q.detail && q.detail.guard) || []).map(g => g.host).filter(h => h && h !== '-'))]
+    return `${head} stopped: trial-refused: needs a person${hosts.length ? ` (hosts: ${hosts.join(', ')})` : ''}`
+  }
   return `${head} stopped: ${r}${q.pr ? ` (PR #${q.pr})` : ''}. ${NEXT[r] || 'Needs a person.'}${overlap}`
 }
 
@@ -1011,6 +1451,7 @@ const quests = A.issues.map(i => ({
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
   wt: null, head: null, pushedHead: null, lastPost: null, outcome: null, stopReason: null, why: '', overlaps: null, trial: null, fallbacks: [],
+  scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
   builder: null,
 }))
 for (const q of quests) {
@@ -1030,6 +1471,8 @@ async function guard(q, fn) {
   try { await fn() } catch (e) {
     if (e instanceof Stop) { q.outcome = q.outcome === 'handed-over' ? q.outcome : 'stopped'; q.stopReason = e.reason; q.detail = e.detail; if (e.detail.open) q.open = e.detail.open }
     else { q.outcome = 'error'; q.error = `${q.stage || 'start'}: ${e && e.message ? e.message : String(e)}` }
+    // A stop after a trial started: stop a left-over app once.
+    if (q.trialStarted && C.trial.mode === 'full') { try { await trialDown(q) } catch (_) { /* best effort */ } }
   } finally { running--; doneBuilding(q) }
 }
 
@@ -1038,6 +1481,8 @@ for (const q of quests) {
   else if (q.start === 'closed') { q.outcome = 'stopped'; q.stopReason = 'closed-pr: needs a person' }
   else { q.building = q.start !== 'bot'; if (q.building) building++ }
 }
+
+if (quests.some(q => !q.outcome)) await sweepStage()
 
 // Resumed quests (open PR, or a branch with no PR) start at once; they make no new plan.
 const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start === 'review')).map(q => guard(q, async () => {

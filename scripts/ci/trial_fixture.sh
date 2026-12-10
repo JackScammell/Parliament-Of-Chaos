@@ -1,0 +1,428 @@
+#!/usr/bin/env bash
+# ============================================================================
+# Parliament of Chaos — test for src/trial/trial.sh (/chaos:trial, #120)
+#
+# Runs each case under `env -i` with a temporary HOME and a stub bin folder
+# (docker, podman, getent, tesseract), so no real container engine, resolver or
+# OCR tool decides a result. Needs bash, curl, python3 and node (a local HTTP
+# server for the app cases, the PNG files for the scan cases, and the pure part
+# of quest.js for the cap comparison). Uses only made-up hosts under
+# example.test and 127.0.0.1.
+# ============================================================================
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TRIAL="$ROOT/src/trial/trial.sh"
+WORK="$(mktemp -d)"
+STUB="$WORK/stub"
+PIDS=""
+cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$WORK"; }
+trap cleanup EXIT
+mkdir -p "$STUB" "$WORK/home"
+FAIL=0
+PASS=0
+ok() { PASS=$((PASS + 1)); }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL $1${2:+: $2}"; }
+
+# Stubs: docker and podman print the endpoint in $STUB/<name>.endpoint (local by
+# default); getent prints the address in $STUB/getent.<name> (none by default).
+for e in docker podman; do
+  printf '#!/usr/bin/env bash\ncat "%s/%s.endpoint"\n' "$STUB" "$e" > "$STUB/$e"
+  echo "unix:///var/run/$e.sock" > "$STUB/$e.endpoint"
+done
+printf '#!/usr/bin/env bash\n[ -f "%s/getent.$2" ] && echo "$(cat "%s/getent.$2") $2"\nexit 0\n' "$STUB" "$STUB" > "$STUB/getent"
+chmod +x "$STUB"/docker "$STUB"/podman "$STUB"/getent
+EXTRA=""
+# Made-up secret shapes, built at run time so no token-shaped text sits in the file.
+FAKE_GH="gh""p_abcdefghijklmnopqrstuvwxyz0123"
+FAKE_SLACK="xo""xb-1234567890-abcdef"
+
+N=0
+new_case() { N=$((N + 1)); C="$WORK/c$N"; mkdir -p "$C/wt" "$C/t"; printf 'workdir=%s\n' "$C/wt" > "$C/t/trial.args"; EXTRA=""; }
+arg() { printf '%s\n' "$1" >> "$C/t/trial.args"; }
+envfile() { printf '%s\n' "$@" >> "$C/wt/.env"; }
+tr_run() { env -i HOME="$WORK/home" PATH="$STUB:/usr/bin:/bin:/usr/sbin" $EXTRA bash "$TRIAL" "$@" 2>&1; }
+# expect <name> <exit> <trial args...>: runs trial.sh on case $C, keeps output in $OUT.
+expect() {
+  local name="$1" want="$2"; shift 2
+  local cmd="$1"; shift
+  OUT="$(tr_run "$cmd" "$C/t" "$@")"; RC=$?
+  if [ "$RC" -eq "$want" ]; then ok; else bad "$name" "exit $RC, want $want; $(printf '%s' "$OUT" | tail -n 3 | tr '\n' '|')"; fi
+}
+has() { if printf '%s' "$OUT" | grep -qF -- "$2"; then ok; else bad "$1" "output lacks '$2': $(printf '%s' "$OUT" | tail -n 2 | tr '\n' '|')"; fi; }
+lacks() { if printf '%s' "$OUT" | grep -qF -- "$2"; then bad "$1" "output holds a planted value"; else ok; fi; }
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+alive() { kill -0 "$1" 2>/dev/null; }
+# left <text>: a process whose command starts with <text> still runs. No grep -q:
+# with pipefail, grep -q can close the pipe early and ps then fails the pipeline.
+left() { ps -A -o command= | grep -- "^$1" >/dev/null; }
+# gone <text>: polls up to 5 s until no process whose command starts with <text> runs.
+gone() { local _; for _ in $(seq 1 20); do left "$1" || return 0; sleep 0.25; done; return 1; }
+
+# ---------- guard: exit 3, one row per case ----------
+# name | rule | .env lines (\n) | extra args (\n)
+while IFS='|' read -r name rule lines extra; do
+  [ -n "$name" ] || continue
+  new_case
+  [ -n "$lines" ] && printf '%b\n' "$lines" > "$C/wt/.env"
+  [ -n "$extra" ] && printf '%b\n' "$extra" >> "$C/t/trial.args"
+  expect "guard $name" 3 guard
+  has "guard $name: rule" "($rule)"
+done <<'EOF'
+p1 in .env|unknown|PAYMENTS_URL=https://api.example.test/v1|
+p2 in .env|data-store|CONN=Server=tcp:sql.example.test,1433;Database=x|
+p5 bare value in .env|unknown|SMTP_HOST=mail.example.test|
+p5 data-store name|data-store|REDIS_HOST=cache.example.test|
+p1 data-store scheme|data-store|QUEUE=amqps://broker.example.test:5671|
+p1 jdbc scheme|data-store|JDBC=jdbc:sqlserver://sql.example.test:1433;databaseName=x|
+p2 Data Source|data-store|CS="Data Source=sql.example.test\\\\inst;Initial Catalog=x"|
+p4 in prepare|data-store||prepare=psql -h db.example.test -c 'select 1'
+p4 attached flag|data-store||seed=mysql -hdb.example.test < seed.sql
+p4 --host=|data-store||check=pg_dump --host=db.example.test x
+p5 inline in seed|data-store||seed=DB_SERVER=sql.example.test ./seed.sh
+p1 in a check|unknown||check=curl -s https://api.example.test/ping
+non-local url|unknown||url=http://app.example.test:3000/
+non-local ready|unknown||ready=http://app.example.test:3000/health
+missing env file|missing-env-file||env_files=missing.env
+placeholder|placeholder|DB_HOST=${PROD_DB}|
+placeholder percent|placeholder|CONN=Server=%SQLHOST%;Database=x|
+deny wins over allow|deny|API=https://sql-shared.example.test|allow_hosts=sql-shared.example.test\ndeny_hosts=sql-shared
+deny wins over outside|deny|API=https://sql-shared.example.test|outside_hosts=sql-shared.example.test\ndeny_hosts=SQL-Shared
+outside host as data store|outside-host-as-data-store|DB_URL=https://api.example.test|outside_hosts=api.example.test
+outside host in url|outside-host-in-test||url=http://api.example.test/\noutside_hosts=api.example.test
+allow host as a public IP|allow-not-local||allow_hosts=203.0.113.7
+p1 second host of a multi-host url|data-store|MONGO_URL=mongodb://localhost:27017,prod-db.example.test:27017/app|
+p1 multi-host url with userinfo|data-store|DATABASE_URL=postgres://u:p@localhost:5432,evil.example.test:5432/app|
+p1 empty port|data-store|DATABASE_URL=postgres://prod.example.test:/db|
+p1 empty port no path|unknown|API=https://prod.example.test:|
+p1 host after an IPv6 host|data-store|DATABASE_URL=postgres://u:p@[::1]:5432,prod.example.test:5432/app|
+p4 tcp: prefix|data-store||prepare=sqlcmd -S tcp:sql.example.test,1433 -Q 'select 1'
+p2 libpq keyword string|data-store||seed=psql "host=db.example.test dbname=x" -f seed.sql
+p2 libpq hostaddr|data-store||check=psql "hostaddr=203.0.113.5 dbname=x" -c 'select 1'
+p2 libpq unquoted|data-store||prepare=psql host=db.example.test dbname=x -c 'select 1'
+p2 libpq multi-host|data-store||seed=psql "host=localhost,db.example.test dbname=x"
+p2 Npgsql multi-host|data-store|CONN=Host=localhost,db.example.test;Database=x|
+p2 multi-host with ports|data-store||seed=psql "host=localhost:5432,db.example.test:5432 dbname=x"
+EOF
+new_case; arg allow_hosts=db; echo 203.0.113.9 > "$STUB/getent.db"
+expect "guard: resolver answer outside loopback" 3 guard; has "guard: resolver rule" "(allow-not-local)"; rm -f "$STUB/getent.db"
+
+new_case; arg pass_env=X_URL; EXTRA="X_URL=postgres://u:p@ss@db.example.test/x"
+expect "guard: pass_env value" 3 guard; has "guard: pass_env source" "from env:X_URL"
+has "guard: host after the last @" "db.example.test (data-store)"; lacks "guard: no password in output" "p@ss"
+new_case; arg pass_env=APP_CONFIG; EXTRA="APP_CONFIG=https://api.example.test/v1"
+expect "guard: a pass_env name with no host word" 3 guard; has "guard: pass_env plain name" "from env:APP_CONFIG"
+new_case; printf '{"$schema":"x","ConnectionStrings":{"Db":"Server=sql.example.test;Database=x"}}\n' > "$C/wt/appsettings.json"
+expect "guard: a one-line appsettings.json with \$schema" 3 guard; has "guard: one-line appsettings host" "sql.example.test (data-store) from appsettings.json"
+new_case; arg "prepare=sqlcmd -S tcp:localhost,1433 -Q 'select 1'"
+expect "guard: tcp:localhost passes" 0 guard
+new_case; envfile "CONN=Server=tcp:localhost,1433;Database=x"
+expect "guard: a SQL Server port after a comma passes" 0 guard
+new_case; arg 'seed=psql "host=localhost,127.0.0.1 dbname=x"'
+expect "guard: a local libpq host list passes" 0 guard
+new_case; arg 'seed=psql "host=/var/run/postgresql dbname=x"'
+expect "guard: a libpq socket folder passes" 0 guard
+new_case; arg 'seed=psql "host=localhost:5432 dbname=x"'
+expect "guard: a local libpq host with a port passes" 0 guard
+new_case; envfile "CONN=Host=[::1]:5432;Database=x"
+expect "guard: a bracketed IPv6 host with a port passes" 0 guard
+new_case; envfile "CONN=Host=[2001:db8::5]:5432;Database=x"
+expect "guard: an outside bracketed IPv6 host with a port is refused" 3 guard
+new_case; envfile "DB_URL=postgres://u:p@[2001:db8::5]:5432/app"
+expect "guard: an outside bracketed IPv6 host in a URL is refused" 3 guard
+new_case; envfile "FEEDBACK_URL=https://api.example.test"; arg outside_hosts=api.example.test
+expect "guard: FEEDBACK_URL is no data-store name" 0 guard
+new_case; EXTRA="GITHUB_SERVER_URL=https://github.example.test"
+expect "guard: a variable outside the clean environment" 0 guard
+new_case; envfile "API_ENDPOINT=$FAKE_GH"
+expect "guard: secret-shaped host" 3 guard; has "guard: hidden host" "<hidden> (unknown)"; lacks "guard: no token in output" "$FAKE_GH"
+new_case; mkdir -p "$C/wt/config"; printf 'development:\n  adapter: postgresql\n  host: db.example.test\n' > "$C/wt/config/database.yml"
+expect "guard: config/database.yml" 3 guard; has "guard: yaml host key" "from config/database.yml:host"
+new_case; mkdir -p "$C/wt/Api" "$WORK/home/.microsoft/usersecrets/abc-123"
+printf '<Project><PropertyGroup><UserSecretsId>abc-123</UserSecretsId></PropertyGroup></Project>\n' > "$C/wt/Api/Api.csproj"
+printf '{\n  "ConnectionStrings:Default": "Server=sql.example.test;Database=x;Password=hunter2"\n}\n' > "$WORK/home/.microsoft/usersecrets/abc-123/secrets.json"
+expect "guard: user secrets file" 3 guard; has "guard: user secrets source" "from usersecrets:abc-123"; lacks "guard: no secret value" "hunter2"
+rm -rf "$WORK/home/.microsoft"
+# Config files at any depth: a .NET solution folder and a monorepo app folder.
+new_case; mkdir -p "$C/wt/src/Api"; printf '{\n  "ConnectionStrings": {\n    "Default": "Server=sql-shared;Database=x"\n  }\n}\n' > "$C/wt/src/Api/appsettings.Development.json"
+expect "guard: appsettings two folders down" 3 guard; has "guard: deep appsettings rule" "sql-shared (data-store) from src/Api/appsettings.Development.json"
+new_case; mkdir -p "$C/wt/apps/web"; echo "API_URL=https://api.example.test" > "$C/wt/apps/web/.env"
+expect "guard: .env two folders down" 3 guard; has "guard: deep .env source" "from apps/web/.env:API_URL"
+new_case; mkdir -p "$C/wt/web/node_modules/pkg"; echo "API_URL=https://api.example.test" > "$C/wt/web/node_modules/pkg/.env"
+expect "guard: a deep node_modules folder is skipped" 0 guard
+new_case; printf '{\n  "name": "x",\n  "scripts": {\n    "seed": "psql -h db.example.test -f seed.sql"\n  }\n}\n' > "$C/wt/package.json"
+expect "guard: package.json scripts" 3 guard; has "guard: package.json source" "from package.json"
+new_case; expect "guard: a run command" 3 run S1 -- "curl -s https://api.example.test/"
+has "guard: run source" "from run:S1"
+new_case; mkdir -p "$C/t/runs/1/cli"; echo "await page.goto('https://remote.example.test/')" > "$C/t/runs/1/cli/S1.js"
+expect "guard: a cli/ file" 3 run S1 -- "node cli/S1.js"; has "guard: cli source" "from cli/S1.js"
+new_case; printf '{"steps":[{"id":"S1","action":"open https://api.example.test/x"}]}\n' > "$C/t/scroll.json"
+expect "guard: scroll.json" 3 guard; has "guard: scroll source" "from scroll.json"
+new_case; arg outside_hosts=api.example.test
+expect "guard: outside host in a run command" 3 run S1 -- "curl -s https://api.example.test/"; has "guard: outside in run" "(outside-host-in-test)"
+new_case; echo "ssh://core@build.example.test:22" > "$STUB/docker.endpoint"
+expect "guard: remote docker" 3 guard; has "guard: engine rule" "(remote-engine) from engine:docker"
+new_case; arg outside_hosts=build.example.test
+expect "guard: remote docker listed as outside" 3 guard
+echo "unix:///var/run/docker.sock" > "$STUB/docker.endpoint"
+new_case; EXTRA="DOCKER_HOST=ssh://core@build.example.test"
+expect "guard: remote DOCKER_HOST" 3 guard; has "guard: DOCKER_HOST rule" "(remote-engine) from engine:docker"
+new_case; EXTRA="CONTAINER_HOST=ssh://core@build.example.test/run/podman.sock"
+expect "guard: remote CONTAINER_HOST" 3 guard; has "guard: CONTAINER_HOST rule" "(remote-engine) from engine:podman"
+echo "ssh://core@127.0.0.1:50122/run/podman/podman.sock" > "$STUB/docker.endpoint"; new_case; expect "guard: podman machine endpoint" 0 guard
+echo "unix:///var/run/docker.sock" > "$STUB/docker.endpoint"
+
+new_case; envfile "PAYMENTS_URL=https://api.example.test" "DB_HOST=sql.example.test" "DB_PASSWORD=s3cr3t-value"
+expect "guard: announced rows" 3 guard
+has "guard: announced unknown row" "api.example.test (unknown) from .env:PAYMENTS_URL"
+has "guard: announced data-store row" "sql.example.test (data-store) from .env:DB_HOST"
+has "guard: both hosts on the last line" "hosts=api.example.test,sql.example.test"
+lacks "guard: no value in output" "s3cr3t"
+
+# ---------- guard: exit 0 and exit 2 ----------
+new_case
+envfile "DB_HOST=localhost" "A_URL=http://127.0.0.1:5000" "B_URL=http://[::1]:8080/x" "DB_PASSWORD=x" \
+  "CONN=Server=(localdb)\\MSSQLLocalDB;Database=x" "LOCAL=Server=.;Database=x" "BIND_HOST=0.0.0.0"
+printf 'DB_HOST=sql.example.test\n' > "$C/wt/.env.example"
+arg allow_hosts=db; arg "url=http://127.0.0.1:3000/"; arg "check=python3 -m pytest"
+printf 'services:\n  db:\n    image: postgres\n  app:\n    environment:\n      DB_HOST: db\n' > "$C/wt/docker-compose.yml"
+echo "ssh://core@127.0.0.1:50122/run/podman/podman.sock" > "$STUB/podman.endpoint"
+expect "guard: local forms pass" 0 guard
+has "guard: pass line" "TRIAL guard pass"
+echo "unix:///run/podman/podman.sock" > "$STUB/podman.endpoint"
+new_case; envfile "PAYMENTS_URL=https://api.example.test"; arg outside_hosts=api.example.test
+expect "guard: a listed outside host in .env" 0 guard
+new_case; arg "colour=red"; expect "guard: unknown args key" 2 guard
+
+# ---------- run: one shell string ----------
+new_case; expect "run: more than one word after -- is a usage error" 2 run S1 -- echo a b; has "run: usage" "TRIAL run error usage"
+new_case; expect "run: one shell string runs as written" 0 run S1 -- "printf '%s\\n' 'a&b c'"
+if [ "$(cat "$C/t/runs/1/out/S1.txt")" = "a&b c" ]; then ok; else bad "run: the string keeps its quotes" "$(cat "$C/t/runs/1/out/S1.txt")"; fi
+new_case; expect "run: fail" 1 run S1 -- "false"; has "run: fail reason" "run-S1-fail"
+new_case; arg check_seconds=2; expect "run: timeout" 1 run S2 -- "sleep 36 & wait"; has "run: timeout reason" "run-S2-timeout"
+if gone 'sleep 36'; then ok; else bad "run: timeout leaves nothing"; pkill -f '^sleep 36'; fi
+
+# ---------- the trial folder must be ours ----------
+new_case; chmod 777 "$C/t"; expect "unsafe: a world-writable trial folder" 2 guard; has "unsafe: reason" "TRIAL guard error unsafe-trial-dir"
+chmod 700 "$C/t"
+new_case; chmod 770 "$C/t"; expect "unsafe: a group-writable trial folder" 2 guard; chmod 700 "$C/t"
+new_case; chmod 777 "$C"; expect "unsafe: a world-writable parent" 2 guard; has "unsafe: parent reason" "unsafe-trial-dir"; chmod 700 "$C"
+new_case; ln -s "$C/t" "$C/link"; OUT="$(tr_run guard "$C/link")"; RC=$?
+if [ "$RC" -eq 2 ] && printf '%s' "$OUT" | grep -qF unsafe-trial-dir; then ok; else bad "unsafe: a symlinked trial folder" "exit $RC"; fi
+new_case; ln -s "$C/elsewhere" "$C/t/app.pid"; expect "unsafe: a symlinked app.pid" 2 down
+new_case; chmod 700 "$C/t"; expect "safe: a private trial folder" 0 guard
+
+# ---------- run folder ----------
+new_case; arg check=true
+expect "run folder: new run" 0 guard --new-run
+expect "run folder: check 1" 0 check 1
+echo '{}' > "$C/t/runs/1/report.json"
+expect "run folder: plain guard" 0 guard
+if [ -f "$C/t/runs/1/report.json" ] && [ -s "$C/t/runs/1/checks.tsv" ] && [ -f "$C/t/preflight/guard.tsv" ]; then ok; else bad "run folder: a plain guard leaves runs/1"; fi
+arg check=false
+expect "status: check 1 pass, check 2 not run" 1 status; has "status: counts" "checks=1/2"
+expect "check: fail row" 1 check 2
+arg run=2; expect "run folder: run 2" 0 guard --new-run
+expect "status: counts only this run" 1 status; has "status: run 2 is empty" "checks=0/2 shots=0"
+has "status: no git workdir gives head=unknown" "head=unknown"
+# The status line carries the workdir HEAD that the script read itself.
+new_case; arg check=true
+git -C "$C/wt" init -q && git -C "$C/wt" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m t
+expect "status: head, check 1" 0 check 1; expect "status: head" 0 status
+has "status: the line ends with the workdir HEAD" "TRIAL status pass checks=1/1 shots=0 head=$(git -C "$C/wt" rev-parse HEAD)"
+
+# ---------- app and checks ----------
+P="$(free_port)"
+new_case
+arg "start=python3 -m http.server --bind 127.0.0.1 $P"; arg "ready=http://127.0.0.1:$P/"; arg "url=http://127.0.0.1:$P/"
+expect "up: start and ready" 0 up
+if curl -s --noproxy '*' --max-time 3 -o /dev/null "http://127.0.0.1:$P/"; then ok; else bad "up: the app answers after up returned"; fi
+APP_PID="$(cut -f1 "$C/t/app.pid")"; WD_PID="$(cut -f1 "$C/t/watchdog.pid")"
+if [ -s "$C/t/runs/1/checks.tsv" ] && grep -q "^up${TAB:-	}pass" "$C/t/runs/1/checks.tsv"; then ok; else bad "up: pass row"; fi
+OTHER="$C"; new_case
+arg "start=python3 -m http.server --bind 127.0.0.1 $P"; arg "url=http://127.0.0.1:$P/"; arg "ready=http://127.0.0.1:$P/"
+expect "up: port in use" 3 up; has "up: port rule" "(port-in-use)"
+C="$OTHER"
+expect "down: first" 0 down
+if alive "$APP_PID" || alive "$WD_PID"; then bad "down: app and watchdog stopped"; else ok; fi
+expect "down: twice" 0 down
+
+# Each time-out case starts a child that outlives the leader ("& wait"), so a
+# leader-only stop leaves a process behind and the nothing-left check fails.
+new_case; arg "start=sleep 61 & wait"; arg "ready=false"; arg ready_seconds=3
+expect "up: never ready" 1 up
+if gone 'sleep 61'; then ok; else bad "up: never ready leaves nothing"; pkill -f '^sleep 61'; fi
+new_case; arg "start=true"; arg "ready=true"
+expect "up: detached with no stop" 1 up; has "up: detached reason" "detached-without-stop"
+# A start that fails within 5 s is start-failed, also when a stop is set.
+new_case; arg "start=false"; arg "stop=true"; arg "ready=true"
+expect "up: a start that fails" 1 up; has "up: start-failed reason" "TRIAL up fail start-failed"
+if grep -q "^up${TAB:-	}fail" "$C/t/runs/1/checks.tsv" 2>/dev/null; then ok; else bad "up: start-failed writes an up fail row"; fi
+new_case; arg "start=sleep 69"
+expect "up: no ready key" 1 up; has "up: no-ready reason" "TRIAL up fail no-ready"
+if gone 'sleep 69'; then ok; else bad "up: no-ready stops the app"; pkill -f '^sleep 69'; fi
+new_case; arg "ready=true"
+expect "up: no start key" 2 up; has "up: no-start reason" "TRIAL up error no-start"
+# A detached start with a stop (docker compose up -d / down): up passes, down runs stop.
+new_case; arg "start=true"; arg "stop=touch $C/stopped"; arg "ready=true"
+expect "up: detached with a stop" 0 up; expect "down: runs stop" 0 down
+if [ -f "$C/stopped" ] && [ -f "$C/t/runs/1/checks/stop.log" ]; then ok; else bad "down: the stop command ran, with its log"; fi
+# down guards the stop command on its own: a stop that names another computer does not run.
+new_case; arg "stop=touch $C/stopped; curl -s https://api.example.test/"; echo "999999	Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
+expect "down: a refused stop" 0 down; has "down: stop not run" "stop not run"
+if [ -f "$C/stopped" ]; then bad "down: a refused stop must not run"; else ok; fi
+# A ready command that hangs is limited, so ready_seconds still applies.
+new_case; arg "start=sleep 67"; arg "ready=sleep 66 & wait"; arg ready_seconds=3
+expect "up: a hanging ready command" 1 up; has "up: hanging ready reason" "not-ready"
+if gone 'sleep 66'; then ok; else bad "up: a hanging ready leaves nothing"; pkill -f '^sleep 66'; fi
+if gone 'sleep 67'; then ok; else bad "up: not-ready stops the app"; pkill -f '^sleep 67'; fi
+new_case; echo "999999	Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
+expect "down: a stale own app.pid" 0 down
+[ -f "$C/t/app.pid" ] && bad "down: stale app.pid removed" || ok
+new_case; sleep 62 & SPID=$!; PIDS="$PIDS $SPID"; printf '%s\t%s\n' "$SPID" "Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
+expect "down: another start time" 0 down
+if alive "$SPID"; then ok; else bad "down: another start time kills nothing"; fi
+kill "$SPID" 2>/dev/null
+# The watchdog counts from the app start, which lies between T0 (before `up`) and
+# T1 (after `up`). Alive at T0+11 s (its time minus 4), dead by T1+30 s (its time
+# plus 15, room for a loaded runner). If `up` itself takes 11 s or more, the alive
+# check is skipped, so it gives no false FAIL. Both checks use the app PID, not a
+# ps pattern, so another job on the same host cannot change the result.
+new_case; arg "start=sleep 63"; arg "ready=true"; arg watchdog_seconds=15
+T0=$(date +%s)
+expect "up: with a short watchdog" 0 up
+T1=$(date +%s)
+APP_PID="$(cut -f1 "$C/t/app.pid")"
+if [ $(( T1 - T0 )) -ge 11 ]; then
+  echo "NOTE watchdog: up took 11 s or more; the 'not before its time' check is skipped"
+else
+  while [ $(( $(date +%s) - T0 )) -lt 11 ]; do sleep 0.25; done
+  if alive "$APP_PID"; then ok; else bad "watchdog: not before its time"; fi
+fi
+while alive "$APP_PID" && [ $(( $(date +%s) - T1 )) -lt 30 ]; do sleep 0.5; done
+if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 15 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
+
+new_case; arg check=true; arg check=false; arg "check=sleep 30 & wait"; arg check_seconds=2
+expect "check: pass" 0 check 1; expect "check: fail" 1 check 2; expect "check: timeout" 1 check 3; has "check: timeout reason" "check-3-timeout"
+if [ "$(cut -f1,2 "$C/t/runs/1/checks.tsv" | tr '\t\n' ':,')" = "1:pass,2:fail,3:timeout," ]; then ok; else bad "check: rows" "$(cat "$C/t/runs/1/checks.tsv")"; fi
+if gone 'sleep 30'; then ok; else bad "check: timeout leaves nothing"; pkill -f '^sleep 30'; fi
+new_case; arg check=true; arg prepare=false
+expect "prepare: fail" 1 prepare; expect "prepare fail: check 1 pass" 0 check 1
+expect "status: a failed prepare fails the status" 1 status; has "status: prepare fail counts" "TRIAL status fail checks=1/1"
+new_case; arg "prepare=sleep 34 & wait"; arg check_seconds=2
+expect "prepare: timeout" 1 prepare; has "prepare: reason" "prepare-timeout"
+if gone 'sleep 34'; then ok; else bad "prepare: nothing left"; pkill -f '^sleep 34'; fi
+new_case; arg "seed=sleep 35 & wait"; arg check_seconds=2; arg ready_seconds=300; arg "start=sleep 64"; arg "ready=true"
+expect "seed: limited by check_seconds" 1 up; has "seed: timeout" "seed-timeout"
+if gone 'sleep 35'; then ok; else bad "seed: timeout leaves nothing"; pkill -f '^sleep 35'; fi
+arg check=true; expect "seed fail: check 1 pass" 0 check 1
+expect "status: a failed seed fails the status" 1 status; has "status: seed fail counts" "TRIAL status fail checks=1/1"
+new_case; arg "seed=sleep 2"; arg check_seconds=60; arg ready_seconds=300; arg "start=sleep 65"; arg "ready=true"
+expect "seed: the min rule never gives zero" 0 up; expect "seed: down" 0 down
+# The caps (580/300): with no cap, ready_seconds=99999 would give the seed a time
+# limit below zero, and the seed would time out at once.
+new_case; arg "seed=sleep 2"; arg check_seconds=99999; arg ready_seconds=99999; arg "start=sleep 68"; arg "ready=true"
+expect "caps: large check_seconds and ready_seconds are capped" 0 up; expect "caps: down" 0 down
+# The cap values themselves: each key alone, so a missing cap on one key fails.
+new_case; arg check_seconds=99999; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "caps: check_seconds alone" 0 guard; has "caps: check_seconds is 580" "TRIAL limits check=580 ready=120"
+new_case; arg ready_seconds=99999; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "caps: ready_seconds alone" 0 guard; has "caps: ready_seconds is 300" "TRIAL limits check=540 ready=300"
+new_case; arg check_seconds=580; arg ready_seconds=300; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "caps: values at the cap" 0 guard; has "caps: values at the cap stay" "TRIAL limits check=580 ready=300"
+# One above the cap: this catches a drift in the `-le` test that the assignment does not show.
+new_case; arg check_seconds=581; arg ready_seconds=301; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "caps: one above the cap" 0 guard; has "caps: one above the cap is capped" "TRIAL limits check=580 ready=300"
+# quest.js must apply the same caps and defaults as trial.sh, so the two never drift
+# apart. Both sides are compared by behaviour: each gets 99999 for both keys (caps),
+# then no value for either key (defaults), and reports the values it uses. The shell
+# side prints them through TRIAL_PRINT_LIMITS; the JS side runs resolveCharter from
+# the pure part of quest.js, as quest_harness.mjs does.
+new_case; arg check_seconds=99999; arg ready_seconds=99999; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "caps: trial.sh limits for the cap comparison" 0 guard
+SH_CAPS="$(printf '%s' "$OUT" | sed -nE 's/.*TRIAL limits (check=[0-9]+ ready=[0-9]+).*/\1/p' | head -n 1)"
+new_case; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "defaults: trial.sh limits for the default comparison" 0 guard
+SH_DEFS="$(printf '%s' "$OUT" | sed -nE 's/.*TRIAL limits (check=[0-9]+ ready=[0-9]+).*/\1/p' | head -n 1)"
+HAVE_NODE=1; command -v node >/dev/null 2>&1 || { HAVE_NODE=0; bad "caps: node is missing" "the cap and default comparison runs quest.js under node"; }
+if [ "$HAVE_NODE" = 1 ]; then
+  JS_CAPS="$(node --input-type=module -e '
+import { readFileSync } from "node:fs"
+const t = readFileSync(process.argv[1], "utf8")
+const above = t.slice(0, t.indexOf("// ---- quest main ----")).replace("export const meta", "const meta")
+const { resolveCharter } = new Function(`${above}\nreturn { resolveCharter }`)()
+const limits = (trial) => { const c = resolveCharter({ trial }).charter.trial; return `check=${c.check_seconds} ready=${c.ready_seconds}` }
+console.log(limits({ check_seconds: 99999, ready_seconds: 99999 }))
+console.log(limits({}))
+' "$ROOT/src/workflows/quest.js" 2>&1)"
+  JS_DEFS="$(printf '%s\n' "$JS_CAPS" | sed -n 2p)"; JS_CAPS="$(printf '%s\n' "$JS_CAPS" | sed -n 1p)"
+  [ "$SH_CAPS" = "check=580 ready=300" ] && [ "$JS_CAPS" = "$SH_CAPS" ] && ok || bad "caps: trial.sh and quest.js apply the same caps" "sh=[$SH_CAPS] js=[$JS_CAPS]"
+  [ "$SH_DEFS" = "check=540 ready=120" ] && [ "$JS_DEFS" = "$SH_DEFS" ] && ok || bad "defaults: trial.sh and quest.js apply the same defaults" "sh=[$SH_DEFS] js=[$JS_DEFS]"
+fi
+
+# ---------- scan ----------
+png() { # file [tEXt text]
+  python3 - "$@" <<'PY'
+import struct, sys, zlib
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+if len(sys.argv) > 2: data += chunk(b"tEXt", b"Comment\x00" + sys.argv[2].encode())
+data += chunk(b"IDAT", zlib.compress(b"\x00\x00")) + chunk(b"IEND", b"")
+open(sys.argv[1], "wb").write(data)
+PY
+}
+# name | exit | page text (\n) | tEXt | extra args | category | planted value
+while IFS='|' read -r name want text chunk extra category planted; do
+  [ -n "$name" ] || continue
+  new_case; mkdir -p "$C/t/runs/1/shots"; [ -n "$extra" ] && arg "$extra"
+  png "$C/t/runs/1/shots/S1.png" ${chunk:+"$chunk"}
+  text="${text//@FAKE_GH@/$FAKE_GH}"; planted="${planted//@FAKE_GH@/$FAKE_GH}"
+  printf '%b\n' "$text" > "$C/t/runs/1/shots/S1.txt"
+  expect "scan $name" "$want" scan 1
+  lacks "scan $name: no match in output" "hunter2"
+  [ -n "$planted" ] && lacks "scan $name: no planted value" "$planted"
+  [ -n "$category" ] && has "scan $name: category" "held-$category"
+done <<'EOF'
+clean|0|url: http://localhost:3000/reports\nLeavers: 3 rows||||
+a docs link|0|url: http://127.0.0.1:3000/\nHelp: https://docs.example.com/guide||||
+made-up e-mail|0|url: http://localhost:3000/\nContact jo@example.test||||
+url on an outside host|3|url: https://api.example.test/\nhello||outside_hosts=api.example.test|url-host|api.example.test
+url with credentials|3|url: http://localhost/\nsee https://jo:hunter2@localhost/x|||url-credentials|jo:hunter2
+data-store url|3|url: http://localhost/\npostgres://localhost/app|||data-store|postgres://
+deny host in text|3|url: http://localhost/\nserver sql-shared-01 is busy||deny_hosts=sql-shared|deny|sql-shared-01
+connection string in tEXt|3|url: http://localhost/\nok|Server=sql.example.test;Database=x;Password=hunter2;||secret|sql.example.test
+token|3|url: http://localhost/\n@FAKE_GH@|||token|@FAKE_GH@
+seen secret|3|url: http://localhost/\nok\nseen: password=hunter2|||secret|password=
+outside e-mail|3|url: http://localhost/\nmail jo@acme-example.co.uk|||email|jo@acme-example.co.uk
+user path|3|url: http://localhost/\nfile at /Users/jo/notes.txt|||user-path|/Users/jo
+no url line|3|Leavers: 3 rows|||no-url|
+about:blank is exempt|0|url: about:blank\nhello||||
+connection string, no secret|3|url: http://localhost/\nHost=db.example.test;Port=5432;|||connection-string|db.example.test
+db tool host flag|3|url: http://localhost/\npsql -h db.example.test -c x|||data-store|db.example.test
+db tool help flag|0|url: http://localhost/\npsql --help||||
+EOF
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\nclean text\n' > "$C/t/runs/1/shots/S1.txt"
+printf '#!/usr/bin/env bash\necho "token %s"\n' "$FAKE_SLACK" > "$STUB/tesseract"; chmod +x "$STUB/tesseract"
+expect "scan: OCR text" 3 scan 1; has "scan: OCR category" "held-token"; lacks "scan: no OCR match in output" "$FAKE_SLACK"
+rm -f "$STUB/tesseract"
+if [ "$(cat "$C/t/runs/1/shots/S1.scan")" = "held token" ]; then ok; else bad "scan: .scan file names the category only"; fi
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; head -c 5300000 /dev/zero >> "$C/t/runs/1/shots/S1.png"
+printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
+expect "scan: larger than 5 MiB" 3 scan 1; has "scan: too-large" "held-too-large"
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"
+expect "scan: no S1.txt" 3 scan 1; has "scan: no-text" "held-no-text"
+new_case; mkdir -p "$C/t/runs/1/shots"; printf '\377\330\377\340JFIF' > "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
+expect "scan: a JPEG named .png" 3 scan 1; has "scan: not-png" "held-not-png"
+# Symlinks are held: the scan never follows a link out of the run folder.
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/real.png"; ln -s "$C/real.png" "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
+expect "scan: a symlinked S1.png" 3 scan 1; has "scan: symlinked png" "held-no-file"
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/clean.txt"; ln -s "$C/clean.txt" "$C/t/runs/1/shots/S1.txt"
+expect "scan: a symlinked S1.txt" 3 scan 1; has "scan: symlinked text" "held-no-text"
+# With a file argument, the scan reads that file (the copy that pictures.sh uploads).
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
+printf '\377\330\377\340JFIF' > "$C/copy.png"
+expect "scan: the file argument is scanned" 3 scan 1 "$C/copy.png"; has "scan: file argument not-png" "held-not-png"
+expect "scan: with no file argument, shots/S1.png" 0 scan 1
+
+echo "trial fixture: $PASS passed, $FAIL failed (${SECONDS}s)"
+[ "$FAIL" -eq 0 ]

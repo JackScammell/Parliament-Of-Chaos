@@ -12,3 +12,11 @@ bot:
 merge:
   allowed: true                        # answer to question 3
   method: merge                        # answer to question 6 (merge, squash and rebase are allowed)
+checks:
+  commands:                            # the gate's own checks (#120); conformance needs PyYAML
+    - "python3 scripts/ci/conformance.py --strict"
+    - "bash scripts/ci/quest_fixture.sh"
+    - "bash scripts/ci/trial_fixture.sh"
+    - "bash scripts/ci/pictures_fixture.sh"
+trial:
+  mode: checks                         # this plugin has no app to start: checks only

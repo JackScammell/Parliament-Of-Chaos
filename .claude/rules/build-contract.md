@@ -55,6 +55,8 @@ those values in step. A third copy here would drift.
 - Do not run SQL against a shared or live server. SQL for a live system goes into the PR for a
   person to run. *(in code)*
 - Do not start agents and do not send messages to other agents. *(in code)*
+- In `/chaos:quest`, when the charter trial runs (`/chaos:trial`, #120), run the trial guard
+  before anything else and before any check. A refused guard stops the quest. *(in code)*
 
 A rule marked *(in code)* is a guard that `src/workflows/quest.js` writes into the quest prompt
 itself (with the posting rule). The machine block holds only the other rules, so a quest prompt
@@ -77,6 +79,8 @@ quest, the guards in the prompt are the enforced rules.
 - Return each other finding as a Known limit with a kind and a short reason. The kinds are
   `limit_kinds` in the machine block. *(in code)*
 - Never record a critical finding as a Known limit. *(in code)*
+- In `/chaos:quest`, when the charter trial runs, run the trial guard before any check. A
+  failed trial is a `high` finding like any other. *(in code)*
 
 ## Cost estimate
 

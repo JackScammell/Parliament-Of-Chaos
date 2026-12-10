@@ -17,6 +17,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [The loop rule](#the-loop-rule)
 - [Reviewer fallback](#reviewer-fallback)
 - [Known limits](#known-limits)
+- [The trial](#the-trial)
 - [Stop rules](#stop-rules)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
@@ -46,10 +47,10 @@ The script runs these stages for each quest:
 |---|---|
 | **Plan** | A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles, then a parliament of grumpy reviewers, review it under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
-| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The council (correctness, tests, standards) and then the parliament review the diff under the loop rule, on the session model. |
+| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and then the parliament review the diff, with the trial as one more voice, under the loop rule, on the session model. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
 | **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`). |
-| **After** | The script decides: merge when the charter allows it, else hand over to a person (`after.request_review`). |
+| **After** | The script decides: merge when the charter allows it and the last trial passed on the pull request head, else hand over to a person (`after.request_review`). |
 
 The parliament panel is the floor from the review contract (security and
 correctness, plus privacy when personal data is involved), and up to three more
@@ -149,6 +150,46 @@ within 5 of each other (or the same plan section), the same or a lower severity,
 and the same text key. A finding that returns at a higher severity is new
 evidence, not a repeat.
 
+## The trial
+
+`/chaos:trial` (#120) proves that a change works before review. The quest runs
+it inside the build loop; `docs/trial.md` has the keys, the guard rules and the
+screenshots.
+
+- **When it runs.** `trial.mode: full` (the checks, then a test in the running
+  app), or `trial.mode: checks` (the default) with at least one
+  `checks.commands` entry. With no check commands, mode `checks` runs no trial
+  agent and adds no guard line: the trial is `skipped` (`no-checks`). Mode `off`
+  runs nothing.
+- **Guard first.** The builder writes `<issue folder>/trial/trial.args`
+  and runs `trial.sh guard` before anything else. Every fixer and council
+  prompt says to run the guard before any check (for council members this is a
+  prompt rule only).
+- **In the loop.** After the diff of each round and before the reviewers, the
+  trial runs again when the head moved, when the last trial failed and a fix
+  round ran since, or when the last result was empty. Its result is one more
+  voice in the loop rule, on the floor. A failed check, a failed `prepare` or
+  `seed`, a failed or blocked step, an app that is not ready or a report that
+  does not match the run is a `high` finding with `source: trial` and a fixed
+  section (`trial:check:<i>`, `trial:prepare`, `trial:<step id>`, `trial:up`,
+  `trial:scroll`, `trial:report`). The fixer gets it like any finding. A finding that cannot be fixed becomes a Known
+  limit that blocks the merge.
+- **Evidence.** The reviewers get the check results and the step results. The
+  pull request body gets a `## Trial` block between
+  `<!-- chaos:trial evidence -->` and `<!-- /chaos:trial evidence -->`; with
+  mode `full`, the screenshots go to the `chaos-trial` pre-release after the
+  ship.
+- **Merge.** A quest merges only when the last trial passed on the pull
+  request head, or was skipped with `no-checks` or `no-user-paths`. A head
+  that moved since the last trial gets one more trial before the merge.
+- **Refused.** When the guard refuses a setting, the quest stops with
+  `trial-refused`. Before Ship, nothing was pushed; in the bot or after stage,
+  the pull request stays open and is not merged. The result line names the hosts, and the
+  command prints the advice (see `docs/trial.md`, "The announced refusal").
+- **Cost.** Mode `checks`: one small runner agent for each code change. Mode
+  `full`: one scribe, one tester for each code change and one pictures agent
+  for each body write. Trials run one at a time in a run.
+
 ## Stop rules
 
 In the bot loop, after each bot review, in this order:
@@ -211,6 +252,7 @@ for a reason, the result line gives that reason:
 | `head changed before the merge: needs a person` | The head from the merge check, or at the merge, is not the head that the bot reviewed. |
 | `PR file list may be incomplete: needs a person` | The merge check gave no changed-file count, a count of 3000 or more, or fewer files than that count. |
 | `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
+| `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
 | `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above. |
 
 These hand-overs keep the stop reason of the bot loop (for example
@@ -232,6 +274,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `diverged` | The local branch and the remote branch have both moved. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
 | `budget` | The run reached the agent limit. |
+| `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
 | `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
 
@@ -285,8 +328,9 @@ the bot verdict keys (`bot.author`, `bot.round_regex`, `bot.verdict_regex`,
 the base branch. All other keys, such as `bot.enabled` and `bot.max_rounds`,
 come from the local file on purpose. The command applies this rule before the
 script starts; the script gets one merged charter and cannot check it.
-Unknown keys give a warning and are ignored. The keys `trial`, `lexicon` and
-`dungeon_master` are reserved for later commands. The removed keys
+Unknown keys give a warning and are ignored. The keys `lexicon` and
+`dungeon_master` are reserved for later commands. The `trial` keys are in
+`docs/trial.md`. The removed keys
 `review.pass` and `stop.on_repeat` give a warning: the loop rule is fixed.
 
 | Key | Default | Meaning |
@@ -327,6 +371,7 @@ Unknown keys give a warning and are ignored. The keys `trial`, `lexicon` and
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
+| `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 
 A round, minute or count value that is not a positive whole number falls back to
 the default, with a warning.
@@ -389,6 +434,7 @@ that skips all permission checks.**
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
+| Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
 - **To confirm each merge yourself, leave `gh pr merge` out of the allow list.**
   The run then pauses at the merge and waits for your answer.
