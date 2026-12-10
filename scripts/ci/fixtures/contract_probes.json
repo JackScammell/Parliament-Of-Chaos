@@ -1,0 +1,74 @@
+{
+  "_comment": "Check 13 (contracts) probe corpus, replayed by check 8 through contract_errors() in scripts/ci/conformance.py. Each case patches the good base: {set: [keys...], value} on the base, then {replace: [old, new], in: build_text|review_text|quest_js} on the rendered text. expect lists the error substrings (empty = no error).",
+  "base": {
+    "build": {
+      "version": 1, "builders": {"code": "backend-goblin", "docs": "doc-bard", "tests": "test-prophet"}, "default_kind": "code",
+      "work_rules": ["Work only in the given worktree."], "fixer_rules": ["Verify each finding first."], "limit_kinds": ["cannot-fix", "known-limit"]
+    },
+    "review": {
+      "version": 1,
+      "council": {"plan": [{"key": "correctness", "role": "r", "angle": "Every claim is true."}], "build": [{"key": "tests", "role": "r", "angle": "Tests prove the change."}]},
+      "panel": {
+        "floor": ["grumpy-security-nag", "grumpy-code-reviewer"], "personal_data": "grumpy-privacy-paranoid",
+        "pool": ["grumpy-security-nag", "grumpy-code-reviewer", "grumpy-privacy-paranoid", "grumpy-testing-tyrant"], "max_in_loop": 5,
+        "default_nine": ["grumpy-security-nag", "grumpy-code-reviewer", "grumpy-testing-tyrant"], "plan_subset": ["grumpy-security-nag"], "task_list": ["grumpy-code-reviewer"]
+      },
+      "loop": {"max_rounds": 6, "max_fix_rounds": 5, "bot_max_rounds": 4, "max_rounds_wide_panel": 3, "rerun_from_round": 3, "round_notes": {"2": "Re-check the fixes."}},
+      "verdicts": ["REJECT", "APPROVE-WITH-NOTES", "APPROVE", "NO-FINDINGS"]
+    },
+    "agents": {
+      "backend-goblin": "---\nname: backend-goblin\nmodel: sonnet\neffort: medium\ndisallowedTools:\n  - Task\n---\nBody.\n",
+      "doc-bard": "---\nname: doc-bard\nmodel: sonnet\neffort: medium\n---\nBody.\n",
+      "test-prophet": "---\nname: test-prophet\nmodel: \"sonnet\"\neffort: medium\n---\nBody.\n",
+      "system-architect": "---\nname: system-architect\nmodel: sonnet\neffort: medium\ndisallowedTools:\n  - Edit\n---\nBody.\n",
+      "grumpy-security-nag": "---\nname: grumpy-security-nag\n---\n",
+      "grumpy-code-reviewer": "---\nname: grumpy-code-reviewer\n---\n",
+      "grumpy-privacy-paranoid": "---\nname: grumpy-privacy-paranoid\n---\n",
+      "grumpy-testing-tyrant": "---\nname: grumpy-testing-tyrant\n---\n"
+    },
+    "policy": {
+      "CORE_FLOOR": ["grumpy-security-nag", "grumpy-code-reviewer"],
+      "FLOOR": ["grumpy-security-nag", "grumpy-code-reviewer", "grumpy-privacy-paranoid"],
+      "VERDICTS": ["REJECT", "APPROVE-WITH-NOTES", "APPROVE", "NO-FINDINGS"]
+    },
+    "commands": {
+      "commands/quest.md": "Uses build-contract.md and review-contract.md.\n",
+      "commands/summon-council.md": "Uses build-contract.md and review-contract.md.\n",
+      "commands/implement-task-list.md": "Uses build-contract.md and review-contract.md.\n",
+      "commands/parliament-review.md": "Uses review-contract.md.\n"
+    },
+    "quest_js": "const DEFAULTS = {\n  loops: { max_rounds: 6, max_fix_rounds: 5 },\n  bot: {\n    enabled: true, max_rounds: 4,\n  },\n}\nconst LIMIT_KINDS = ['cannot-fix', 'known-limit']\n// ---- quest main ----\nconst PANEL = REVIEW.panel\n",
+    "scan_files": {"commands/quest.md": "The loop rule is in review-contract.md."}
+  },
+  "cases": [
+    {"case": "the good base", "expect": []},
+    {"case": "1: a missing marker", "patch": [{"replace": ["<!-- chaos:build-contract -->", "<!-- chaos:build -->"], "in": "build_text"}], "expect": ["build-contract.md: the machine block is missing or does not parse"]},
+    {"case": "1: a json block that does not parse", "patch": [{"replace": ["\"version\": 1", "\"version\": 1,"], "in": "review_text"}], "expect": ["review-contract.md: the machine block is missing or does not parse"]},
+    {"case": "1: a key with the wrong type", "patch": [{"set": ["build", "work_rules"], "value": "x"}], "expect": ["key 'work_rules' is missing or not a list"]},
+    {"case": "2: a builder that is a reviewer", "patch": [{"set": ["build", "builders", "docs"], "value": "grumpy-testing-tyrant"}], "expect": ["builder 'grumpy-testing-tyrant' is not a specialist"]},
+    {"case": "2: a read-only builder", "patch": [{"set": ["build", "builders", "docs"], "value": "system-architect"}], "expect": ["builder 'system-architect' is read-only"]},
+    {"case": "2: a builder with no agent file", "patch": [{"set": ["build", "builders", "docs"], "value": "ghost-builder"}], "expect": ["builder 'ghost-builder' is not an agent"]},
+    {"case": "2: a model line with a comment (both readers agree)", "patch": [{"set": ["agents", "backend-goblin"], "value": "---\nname: backend-goblin\nmodel: sonnet  # pinned\neffort: medium\n---\n"}], "expect": []},
+    {"case": "2: the two readers differ", "patch": [{"set": ["agents", "backend-goblin"], "value": "---\nname: backend-goblin\nmodel: >-\n  sonnet\neffort: medium\n---\n"}], "expect": ["agents/backend-goblin.md: model: quest_contracts.py reads '>-'"]},
+    {"case": "3: a floor with all three names", "patch": [{"set": ["review", "panel", "floor"], "value": ["grumpy-security-nag", "grumpy-code-reviewer", "grumpy-privacy-paranoid"]}], "expect": ["panel.floor ['grumpy-security-nag', 'grumpy-code-reviewer', 'grumpy-privacy-paranoid'] differs"]},
+    {"case": "3: a personal_data that differs", "patch": [{"set": ["review", "panel", "personal_data"], "value": "grumpy-testing-tyrant"}], "expect": ["panel.floor + panel.personal_data"]},
+    {"case": "3: a panel name that is not a reviewer", "patch": [{"set": ["review", "panel", "task_list"], "value": ["backend-goblin"]}], "expect": ["panel name 'backend-goblin' is not a grumpy reviewer"]},
+    {"case": "3: verdicts in another order", "patch": [{"set": ["review", "verdicts"], "value": ["APPROVE", "REJECT", "APPROVE-WITH-NOTES", "NO-FINDINGS"]}], "expect": ["verdicts ['APPROVE', 'REJECT'"]},
+    {"case": "4: parliament-review.md with no review-contract citation", "patch": [{"set": ["commands", "commands/parliament-review.md"], "value": "No citation.\n"}], "expect": ["commands/parliament-review.md: does not cite review-contract.md"]},
+    {"case": "5a: a PARLIAMENT list", "patch": [{"replace": ["// ---- quest main ----", "// ---- quest main ----\nconst PARLIAMENT = ['a']"], "in": "quest_js"}], "expect": ["keeps its own copy: const PARLIAMENT"]},
+    {"case": "5a: grumpy- in a template literal", "patch": [{"replace": ["const PANEL = REVIEW.panel", "const PANEL = `grumpy-x`"], "in": "quest_js"}], "expect": ["keeps its own copy: 'grumpy-' text"]},
+    {"case": "5a: grumpy- only in a // comment", "patch": [{"replace": ["const PANEL = REVIEW.panel", "const PANEL = REVIEW.panel // grumpy-x"], "in": "quest_js"}], "expect": ["keeps its own copy: 'grumpy-' text"]},
+    {"case": "5a: a council angle copied", "patch": [{"replace": ["const PANEL = REVIEW.panel", "const A = 'Every claim is true.'"], "in": "quest_js"}], "expect": ["the plan 'correctness' angle text"]},
+    {"case": "5b: LIMIT_KINDS differs", "patch": [{"replace": ["'known-limit']", "'known-limit', 'other']"], "in": "quest_js"}], "expect": ["LIMIT_KINDS ['cannot-fix', 'known-limit', 'other'] differs"]},
+    {"case": "5b: LIMIT_KINDS in another order", "patch": [{"replace": ["['cannot-fix', 'known-limit']", "['known-limit', 'cannot-fix']"], "in": "quest_js"}], "expect": ["LIMIT_KINDS ['known-limit', 'cannot-fix'] differs"]},
+    {"case": "5b: DEFAULTS.loops.max_rounds differs", "patch": [{"replace": ["max_rounds: 6,", "max_rounds: 7,"], "in": "quest_js"}], "expect": ["DEFAULTS.loops.max_rounds is 7"]},
+    {"case": "5b: DEFAULTS.loops.max_fix_rounds differs", "patch": [{"replace": ["max_fix_rounds: 5", "max_fix_rounds: 9"], "in": "quest_js"}], "expect": ["DEFAULTS.loops.max_fix_rounds is 9"]},
+    {"case": "5b: DEFAULTS.bot.max_rounds differs", "patch": [{"replace": ["enabled: true, max_rounds: 4", "enabled: true, max_rounds: 3"], "in": "quest_js"}], "expect": ["DEFAULTS.bot.max_rounds is 3"]},
+    {"case": "5c: no third pass", "patch": [{"set": ["scan_files", "commands/x.md"], "value": "There is No third pass here."}], "expect": ["commands/x.md: retired phrase 'no third pass'"]},
+    {"case": "5c: a bold one delta-focused second pass", "patch": [{"set": ["scan_files", "commands/x.md"], "value": "Take **one** delta-focused\nsecond pass."}], "expect": ["retired phrase 'one delta-focused second pass'", "retired phrase 'delta-focused second pass'"]},
+    {"case": "5d: the 6-name reviewer list", "patch": [{"set": ["commands", "commands/implement-task-list.md"], "value": "Uses build-contract.md and review-contract.md.\n\n- grumpy-code-reviewer\n- grumpy-standards-enforcer\n- grumpy-architecture-skeptic\n- grumpy-maintainability-curmudgeon\n- grumpy-security-nag\n- grumpy-performance-troll\n"}], "expect": ["commands/implement-task-list.md: keeps its own copy: one block names 4 non-floor reviewers"]},
+    {"case": "5d: a 13-name builder table", "patch": [{"set": ["commands", "commands/quest.md"], "value": "Uses build-contract.md and review-contract.md.\n\n| code | backend-goblin |\n| tests | test-prophet |\n| docs | doc-bard |\n| ci | pipeline-engineer |\n| config | config-curator |\n| refactor | refactor-ranger |\n| api | api-keeper |\n| ui | ui-ux-guru |\n| data | data-warlock |\n| migration | migration-monk |\n| dependencies | package-wizard |\n| resilience | resilience-tamer |\n| observability | observability-oracle |\n"}], "expect": ["commands/quest.md: keeps its own copy: one block names 3 builders"]},
+    {"case": "5d: a floor pointer passes", "patch": [{"set": ["commands", "commands/summon-council.md"], "value": "Uses build-contract.md and review-contract.md.\n\nThe floor is grumpy-security-nag, grumpy-code-reviewer and grumpy-privacy-paranoid, plus grumpy-documentation-pedant when docs-only.\n"}], "expect": []},
+    {"case": "5d: names in the frontmatter do not count", "patch": [{"set": ["agents", "senior-council"], "value": "---\nname: senior-council\ntools:\n  - Task(grumpy-testing-tyrant)\n  - Task(grumpy-budget-hawk)\n  - Task(grumpy-i18n-nitpicker)\n---\nSee review-contract.md.\n"}], "expect": []}
+  ]
+}

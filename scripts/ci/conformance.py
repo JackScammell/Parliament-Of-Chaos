@@ -45,8 +45,8 @@ Checks (see --list-checks):
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11 and 12 are replayed against the committed probe
-                             corpus in
+                             10, 11, 12 and 13 are replayed against the committed
+                             probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
                              fixtures is a regression anecdote, not a test
@@ -83,6 +83,20 @@ Checks (see --list-checks):
                              from the ENUM_KEYS literal of quest.js; round,
                              minute and batch values are positive whole
                              numbers; review.max_mutations is 15 or less
+ 13. contracts             — (#127) .claude/rules/build-contract.md and
+                             review-contract.md: each machine block parses
+                             (read with src/workflows/quest_contracts.py) and
+                             has its keys; every builder is a specialist that
+                             can edit, and both frontmatter readers agree on its
+                             model and effort; every panel name is a grumpy
+                             reviewer, the floor matches fan-out-policy.md and
+                             the verdicts match output-standards.md; the four
+                             commands cite the contracts they use; and no
+                             command keeps its own copy (no reviewer names,
+                             angles or panel lists in quest.js; LIMIT_KINDS and
+                             DEFAULTS round caps mirror the contracts; no retired
+                             loop-rule phrase; no block that lists 3 or more
+                             non-floor reviewers or builders)
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -432,6 +446,7 @@ BOM_SCAN_GLOBS = (
     # #118: the quest workflow script is loaded by the Workflow tool, and the
     # example charters are copied into user repositories.
     "src/workflows/**/*.js",
+    "src/workflows/**/*.py",
     "docs/examples/charter/*.yml",
 )
 
@@ -657,6 +672,9 @@ PIN_TABLE_PROBES = FIXTURES_DIR / "pin_table_probes.json"
 MODEL_PRICES_PROBES = FIXTURES_DIR / "model_prices_probes.json"
 # Check 12 (#118): bad and good charters.
 CHARTER_PROBES = FIXTURES_DIR / "charter_probes.txt"
+# Check 13's corpus (#127): a good base and patch cases, replayed through
+# contract_errors().
+CONTRACT_PROBES = FIXTURES_DIR / "contract_probes.json"
 
 
 # --------------------------------------------------------------------------
@@ -694,7 +712,11 @@ def read_frontmatter(path: Path) -> dict:
     # check_bom). Name the BOM explicitly rather than letting the generic
     # "no YAML frontmatter block" message send a contributor hunting for a
     # `---` fence that is plainly right there.
-    text = path.read_text(encoding="utf-8")
+    return frontmatter_from_text(path.read_text(encoding="utf-8"))
+
+
+def frontmatter_from_text(text: str) -> dict:
+    """read_frontmatter() on text already read (check 13 and its probes)."""
     if text.startswith("\ufeff"):  # escape, never a literal BOM in source
         raise ValueError(
             "file starts with a UTF-8 BOM, which precedes the '---' fence and "
@@ -1682,6 +1704,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_pin_table_probes(root, rep)
     _replay_model_prices_probes(root, rep)
     _replay_charter_probes(root, rep)
+    _replay_contract_probes(root, rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -2298,6 +2321,308 @@ def check_charter(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 13 — the build and review contracts (#127)
+# --------------------------------------------------------------------------
+
+BUILD_CONTRACT = Path(".claude") / "rules" / "build-contract.md"
+REVIEW_CONTRACT = Path(".claude") / "rules" / "review-contract.md"
+QUEST_CONTRACTS_PY = Path("src") / "workflows" / "quest_contracts.py"
+# The contracts each command must cite (rule 4).
+CONTRACT_CITES = {
+    "commands/quest.md": ("build-contract.md", "review-contract.md"),
+    "commands/summon-council.md": ("build-contract.md", "review-contract.md"),
+    "commands/implement-task-list.md": ("build-contract.md", "review-contract.md"),
+    "commands/parliament-review.md": ("review-contract.md",),
+}
+# Rule 5(d) scans these bodies; the forked commands run as senior-council.
+CONTRACT_COPY_AGENT = "senior-council"
+# Rule 5(c): phrases of the old copies. CHANGELOG.md is history and is not scanned.
+RETIRED_PHRASES = (
+    "one delta-focused second pass", "delta-focused second pass", "no third pass",
+    "bounded to one delta-focused", "soft-cap band as a", "merge-ready — do not re-dispatch",
+    "what terminates that loop", "what makes the loop terminate",
+)
+_POSINT = "a positive whole number"
+_BUILD_KEYS = {"version": int, "builders": dict, "default_kind": str, "work_rules": list,
+               "fixer_rules": list, "limit_kinds": list}
+_REVIEW_KEYS = {"version": int, "council": dict, "panel": dict, "loop": dict, "verdicts": list}
+_PANEL_LISTS = ("floor", "pool", "default_nine", "plan_subset", "task_list")
+_LOOP_CAPS = ("max_rounds", "max_fix_rounds", "bot_max_rounds", "max_rounds_wide_panel", "rerun_from_round")
+# Rule 5(b): quest.js value -> contract value.
+_MIRRORS = (("loops", "max_rounds", "max_rounds"), ("loops", "max_fix_rounds", "max_fix_rounds"),
+            ("bot", "max_rounds", "bot_max_rounds"))
+_GRUMPY_RE = re.compile(r"\bgrumpy-[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def load_quest_contracts(root: Path):
+    """quest_contracts.py, loaded by path: one extractor for the live quest,
+    the fixture and this check. Returns (module, error)."""
+    import importlib.util
+    path = root / QUEST_CONTRACTS_PY
+    try:
+        spec = importlib.util.spec_from_file_location("quest_contracts", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except (OSError, ImportError, SyntaxError, AttributeError) as exc:
+        return None, f"{QUEST_CONTRACTS_PY} cannot be loaded: {exc}"
+    return mod, ""
+
+
+def _strs(v: object) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+
+
+def _posint(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def _contract_shape(name: str, data: dict) -> list[str]:
+    """Rule 1: the required keys of one machine block and their types."""
+    out = [f"key {k!r} is missing or not a {t.__name__}" for k, t in
+           (_BUILD_KEYS if name == "build" else _REVIEW_KEYS).items()
+           if not isinstance(data.get(k), t) or isinstance(data.get(k), bool)]
+    if out:
+        return out
+    if name == "build":
+        b = data["builders"]
+        if not b or not all(isinstance(v, str) for v in b.values()):
+            out.append("builders must map each kind to an agent name")
+        elif data["default_kind"] not in b:
+            out.append("default_kind must be a builders key")
+        out += [f"{k} must be a list of text" for k in ("work_rules", "fixer_rules", "limit_kinds") if not _strs(data[k])]
+        return out
+    for stage in ("plan", "build"):
+        angles = data["council"].get(stage)
+        if not isinstance(angles, list) or not angles or not all(
+            isinstance(a, dict) and all(isinstance(a.get(k), str) and a.get(k) for k in ("key", "role", "angle"))
+            for a in angles
+        ):
+            out.append(f"council.{stage} must be a non-empty list of {{key, role, angle}}")
+    p, loop = data["panel"], data["loop"]
+    out += [f"panel.{k} must be a list of names" for k in _PANEL_LISTS if not _strs(p.get(k))]
+    if not isinstance(p.get("personal_data"), str):
+        out.append("panel.personal_data must be a name")
+    if not _posint(p.get("max_in_loop")):
+        out.append(f"panel.max_in_loop must be {_POSINT}")
+    out += [f"loop.{k} must be {_POSINT}" for k in _LOOP_CAPS if not _posint(loop.get(k))]
+    if not isinstance(loop.get("round_notes"), dict):
+        out.append("loop.round_notes must be an object")
+    if not _strs(data["verdicts"]):
+        out.append("verdicts must be a list of tokens")
+    return out
+
+
+def _defaults_int(head: str, block: str, key: str) -> int | None:
+    """DEFAULTS.<block>.<key> of quest.js as a whole number, or None."""
+    m = re.search(r"\bconst\s+DEFAULTS\s*=\s*\{(.*?)\n\}", head, re.S)
+    b = re.search(rf"\b{block}:\s*\{{([^{{}}]*)\}}", m.group(1)) if m else None
+    v = re.search(rf"\b{key}:\s*(\d+)\b", b.group(1)) if b else None
+    return int(v.group(1)) if v else None
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text.lower().replace("*", "").replace("`", ""))
+
+
+def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
+                    policy: dict[str, list[str]], commands: dict[str, str], quest_js: str,
+                    scan_files: dict[str, str], *, qc) -> list[tuple[str, str]]:
+    """Pure check shared by check 13 and its probe corpus (check 8). agents:
+    agent name -> file text; commands: path -> text of the four commands;
+    scan_files: path -> text of every file rule 5(c) scans. Returns
+    (path, message) pairs."""
+    out: list[tuple[str, str]] = []
+    bp, rp, qp = str(BUILD_CONTRACT), str(REVIEW_CONTRACT), str(QUEST_SCRIPT)
+    parsed: dict[str, dict | None] = {}
+    for name, path, text in (("build", bp, build_text), ("review", rp, review_text)):
+        parsed[name] = None
+        try:
+            data = qc.extract_block(text, f"<!-- chaos:{name}-contract -->")
+        except ValueError as exc:
+            out.append((path, f"the machine block is missing or does not parse: {exc}"))
+            continue
+        shape = _contract_shape(name, data)
+        out += [(path, f"machine block: {msg}") for msg in shape]
+        parsed[name] = None if shape else data
+    build, review = parsed["build"], parsed["review"]
+
+    # Rule 2: builders are specialists that can edit; both readers agree.
+    builders = sorted(set(build["builders"].values())) if build else []
+    for name in builders:
+        text = agents.get(name)
+        if text is None:
+            out.append((bp, f"builder {name!r} is not an agent under agents/"))
+            continue
+        if agent_role(name) != "specialist":
+            out.append((bp, f"builder {name!r} is not a specialist ({agent_role(name)})"))
+            continue
+        try:
+            fm = frontmatter_from_text(text)
+            fields = qc.agent_fields(text)
+        except ValueError as exc:
+            out.append((f"agents/{name}.md", f"frontmatter: {exc}"))
+            continue
+        if "Edit" in (fm.get("disallowedTools") or []):
+            out.append((bp, f"builder {name!r} is read-only (Edit in disallowedTools)"))
+        for key, got in zip(("model", "effort"), fields):
+            if str(fm.get(key)) != got:
+                out.append((f"agents/{name}.md", f"{key}: quest_contracts.py reads {got!r} but the YAML is {fm.get(key)!r}; the two readers differ"))
+
+    # Rule 3: panel names, the floor and the verdicts.
+    floor: list[str] = []
+    if review:
+        panel = review["panel"]
+        floor = panel["floor"] + [panel["personal_data"]]
+        names = {n for k in _PANEL_LISTS for n in panel[k]} | {panel["personal_data"]}
+        for n in sorted(names):
+            if n not in agents or agent_role(n) != "reviewer":
+                out.append((rp, f"panel name {n!r} is not a grumpy reviewer under agents/"))
+        if "CORE_FLOOR" in policy and panel["floor"] != policy["CORE_FLOOR"]:
+            out.append((rp, f"panel.floor {panel['floor']} differs from fan-out-policy.md {policy['CORE_FLOOR']}"))
+        elif "FLOOR" in policy and floor != policy["FLOOR"]:
+            out.append((rp, f"panel.floor + panel.personal_data {floor} differs from fan-out-policy.md {policy['FLOOR']}"))
+        if "VERDICTS" in policy and review["verdicts"] != policy["VERDICTS"]:
+            out.append((rp, f"verdicts {review['verdicts']} differ from output-standards.md {policy['VERDICTS']}"))
+
+    # Rule 4: each command cites the contracts it uses.
+    for path, files in CONTRACT_CITES.items():
+        text = commands.get(path)
+        if text is None:
+            out.append((path, "unreadable"))
+            continue
+        out += [(path, f"does not cite {f}") for f in files if f not in text]
+
+    # Rule 5(a): quest.js keeps no reviewer names, angles or panel lists (raw text, comments too).
+    if "grumpy-" in quest_js:
+        out.append((qp, "keeps its own copy: 'grumpy-' text (point to review-contract.md instead)"))
+    for m in re.finditer(r"\bconst\s+(COUNCIL|PARLIAMENT|FLOOR)\b", quest_js):
+        out.append((qp, f"keeps its own copy: const {m.group(1)}"))
+    for stage in ("plan", "build") if review else ():
+        for a in review["council"][stage]:
+            if a["angle"] in quest_js:
+                out.append((qp, f"keeps its own copy: the {stage} {a['key']!r} angle text"))
+
+    # Rule 5(b): the checked mirrors in quest.js.
+    head = quest_js.partition(QUEST_MAIN_MARKER)[0]
+    if build:
+        kinds = parse_ts_string_list(head, "LIMIT_KINDS")
+        if kinds != build["limit_kinds"]:
+            out.append((qp, f"LIMIT_KINDS {kinds} differs from build-contract.md limit_kinds {build['limit_kinds']}"))
+    if review:
+        for block, key, ckey in _MIRRORS:
+            got = _defaults_int(head, block, key)
+            if got != review["loop"][ckey]:
+                out.append((qp, f"DEFAULTS.{block}.{key} is {got} but review-contract.md loop.{ckey} is {review['loop'][ckey]}"))
+
+    # Rule 5(c): no retired phrase of the old copies.
+    for path in sorted(scan_files):
+        norm = _norm(scan_files[path])
+        out += [(path, f"retired phrase {p!r}: point to the loop rule in review-contract.md")
+                for p in RETIRED_PHRASES if _norm(p) in norm]
+
+    # Rule 5(d): no block in a command body lists 3+ non-floor reviewers or 3+ builders.
+    bodies = dict(commands)
+    if CONTRACT_COPY_AGENT in agents:
+        bodies[f"agents/{CONTRACT_COPY_AGENT}.md"] = agents[CONTRACT_COPY_AGENT]
+    for path in sorted(bodies):
+        text = bodies[path]
+        body = text.split("---", 2)[2] if text.startswith("---") and text.count("---") >= 2 else text
+        for block in re.split(r"\n[ \t]*\n", body):
+            grumps = sorted(set(_GRUMPY_RE.findall(block)) - set(floor))
+            built = [b for b in builders if re.search(rf"(?<![a-z-]){re.escape(b)}(?![a-z-])", block)]
+            first = block.strip().splitlines()[0][:60] if block.strip() else ""
+            if len(grumps) >= 3:
+                out.append((path, f"keeps its own copy: one block names {len(grumps)} non-floor reviewers {grumps} (point to review-contract.md): {first!r}"))
+            if len(built) >= 3:
+                out.append((path, f"keeps its own copy: one block names {len(built)} builders {built} (point to build-contract.md): {first!r}"))
+    return out
+
+
+def check_contracts(root: Path, rep: Report) -> None:
+    """The four commands use the two contracts and keep no copy of them."""
+    qc, err = load_quest_contracts(root)
+    if err:
+        rep.error(str(QUEST_CONTRACTS_PY), err)
+        return
+    policy, errs = authoritative_policy(root)
+    for msg in errs:
+        rep.error(".claude/rules/", msg)
+
+    def read(path: Path) -> str:
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError as exc:
+            rep.error(rel(root, path), f"unreadable: {exc}")
+            return ""
+
+    agents = {p.stem: read(p) for p in sorted((root / "agents").glob("*.md"))}
+    commands = {c: read(root / c) for c in CONTRACT_CITES}
+    scan: dict[str, str] = {}
+    for pattern in ("commands/**/*.md", "agents/**/*.md", ".claude/rules/**/*.md", "docs/**/*.md", "README.md"):
+        for p in sorted(root.glob(pattern)):
+            r = rel(root, p)
+            if not r.startswith("docs/archived/"):
+                scan[r] = read(p)
+    for path, msg in contract_errors(
+        read(root / BUILD_CONTRACT), read(root / REVIEW_CONTRACT), agents, policy, commands,
+        read(root / QUEST_SCRIPT), scan, qc=qc,
+    ):
+        rep.error(path, msg)
+
+
+def _replay_contract_probes(root: Path, rep: Report) -> None:
+    """Check 13's corpus: each case patches the good base ({"set": [keys...],
+    "value": v} on the base, then {"replace": [old, new], "in": <input>} on the
+    rendered text) and lists the error substrings it expects (empty = none).
+    Every expected substring must match an error, and every error an expected
+    substring."""
+    where = str(CONTRACT_PROBES)
+    qc, err = load_quest_contracts(root)
+    try:
+        corpus = json.loads((root / CONTRACT_PROBES).read_text(encoding="utf-8"))
+        base, cases = corpus["base"], corpus["cases"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        rep.error(where, f"probe corpus missing or malformed — check 13 is unproven: {exc}")
+        return
+    if err or not cases:
+        rep.error(where, err or "probe corpus contains no probes")
+        return
+    for case in cases:
+        name = case.get("case", "?")
+        data = json.loads(json.dumps(base))
+        try:
+            for patch in case.get("patch", []):
+                if "set" in patch:
+                    *keys, last = patch["set"]
+                    target = data
+                    for k in keys:
+                        target = target[k]
+                    target[last] = patch["value"]
+            inputs = {
+                "build_text": f"<!-- chaos:build-contract -->\n```json\n{json.dumps(data['build'], indent=1)}\n```\n",
+                "review_text": f"<!-- chaos:review-contract -->\n```json\n{json.dumps(data['review'], indent=1)}\n```\n",
+                "quest_js": data["quest_js"],
+            }
+            for patch in case.get("patch", []):
+                if "replace" in patch:
+                    old, new = patch["replace"]
+                    if old not in inputs[patch["in"]]:
+                        raise KeyError(f"{old!r} not in {patch['in']}")
+                    inputs[patch["in"]] = inputs[patch["in"]].replace(old, new)
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            rep.error(where, f"case {name!r}: bad patch: {exc}")
+            continue
+        got = [f"{p}: {m}" for p, m in contract_errors(
+            inputs["build_text"], inputs["review_text"], data["agents"], data["policy"],
+            data["commands"], inputs["quest_js"], data["scan_files"], qc=qc,
+        )]
+        want = case.get("expect") or []
+        if not all(any(w in g for g in got) for w in want) or not all(any(w in g for w in want) for g in got):
+            rep.error(where, f"case {name!r}: check 13 drifted — expected errors containing "
+                             f"{want or ['(none)']}, got {got or ['(none)']}")
+
+
+# --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
 
@@ -2314,11 +2639,12 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11 and 12 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12 and 13 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
+    ("contracts", "the four commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
