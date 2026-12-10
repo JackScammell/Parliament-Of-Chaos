@@ -1,0 +1,15 @@
+# Example charter: a repository where a quest never merges. A named person
+# reviews every pull request. An extra build angle checks database changes.
+# Placeholders: example-reviewer, your-org-pr-writer:draft.
+version: 1
+branch: { pattern: "feature/issue-{n}-{slug}" }
+review:
+  extra_angles:
+    - { key: data, role: "database reviewer", angle: "Check schema changes, constraints and that release SQL is idempotent.", stage: build }
+pr:
+  skill: "your-org-pr-writer:draft"
+  closing_line: "Closes #{n}"
+merge: { allowed: false }
+after: { request_review: ["example-reviewer"] }
+writing:
+  rules: ["Live SQL is run by a person. Never run SQL against a shared server."]

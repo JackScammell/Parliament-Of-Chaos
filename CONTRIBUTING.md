@@ -69,17 +69,18 @@ Parliament-Of-Chaos/
 ├── agents/                            # 33 agent definitions (.md files)
 ├── commands/
 │   ├── manifest.yaml                  # Source-of-truth registry for every slash command
-│   └── <66 command .md files>         # Command definitions across 15 categories
+│   └── <68 command .md files>         # Command definitions across 15 categories
 ├── .github/
 │   └── workflows/gate.yml             # "The Gate" — release-blocking CI (see below)
 ├── mods/
 │   └── parliament-fanout/             # The fan-out mod (its own README, hooks and tests)
 ├── scripts/
 │   ├── measure/                       # Read-only measurement scripts (subagent_cost.py, #74)
-│   └── ci/                            # Gate scripts: install_smoke.sh, plugin_list_parse.sh, plugin_list_fixture.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, smoke_manifest_check.sh, smoke_manifest_fixture.sh, hook_fixture.sh, mod_version_check.sh, mod_version_fixture.sh, mod_engines_check.sh, mod_engines_fixture.sh, cli_locked_install.sh, cli_lock_check.sh, cli_lock_fixture.sh, cli_install_fixture.sh, conformance.py
+│   └── ci/                            # Gate scripts: install_smoke.sh, plugin_list_parse.sh, plugin_list_fixture.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, smoke_manifest_check.sh, smoke_manifest_fixture.sh, hook_fixture.sh, mod_version_check.sh, mod_version_fixture.sh, mod_engines_check.sh, mod_engines_fixture.sh, cli_locked_install.sh, cli_lock_check.sh, cli_lock_fixture.sh, cli_install_fixture.sh, quest_harness.mjs, quest_fixture.sh, conformance.py
 │       └── claude-cli/                # CI-only CLI lock folder: package.json, package-lock.json, install-cjs.sha256
 ├── src/
-│   └── hooks/                         # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
+│   ├── hooks/                         # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
+│   └── workflows/                     # Workflow scripts started by commands (quest.js for /quest)
 ├── reference/                         # NON-EXECUTING Python reference implementation (see reference/README.md)
 │   ├── deliberation/                  # Deliberation engine design study
 │   ├── tests/                         # Its unit tests

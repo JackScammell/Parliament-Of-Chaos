@@ -1,0 +1,14 @@
+# Charter for /chaos:quest in this repository. /chaos:quest reads it from the
+# default branch only. Changes to this file are never merged by a quest: a
+# person reviews and merges them. Reference: docs/quest.md.
+version: 1
+branch:
+  pattern: "fix/{n}-{slug}"            # found: 12 of the last 20 merged PR branches
+pr:
+  assignee: "JackScammell"             # found: gh api user
+bot:
+  verdict_regex: "\\*\\*Verdict:\\*\\*[^A-Za-z\\n]*([A-Z][A-Z-]+)"  # found: the bot puts a colour mark before the verdict token
+  rerun_comment: "/council"            # answer to question 1 (the trigger accepts /review and /council)
+merge:
+  allowed: true                        # answer to question 3
+  method: merge                        # answer to question 6 (merge, squash and rebase are allowed)

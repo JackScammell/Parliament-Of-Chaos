@@ -1,0 +1,11 @@
+# Example charter: a personal repository that merges on a plain bot APPROVE.
+# Copy it to .github/charter.yml on the default branch, or run /chaos:setup-charter.
+# Placeholders: your-login.
+version: 1
+branch: { pattern: "fix/{n}-{slug}" }
+pr: { assignee: "your-login" }
+merge: { allowed: true, when: [plain_approve], method: merge }
+writing:
+  rules:
+    - "Plain English: short sentences, active voice."
+    - "No dates or merge windows in PR bodies."

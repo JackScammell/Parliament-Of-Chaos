@@ -449,6 +449,8 @@ Hook scripts live in `src/hooks/` (so they survive plugin cache refreshes). As o
 
 Before v1.9.0 these were separate scripts (`log_agent_activity.sh`, `handle_stop_failure.sh`, `handle_post_compact.sh`, `handle_instructions_loaded.sh`). They have been removed; add a new logged event by adding a case to `log_event.sh`.
 
+One record type does not come from a hook: after a run, `/chaos:quest` appends `agent-fallback` records (type `agent_fallback`, with an empty `session` field). See docs/quest.md, "Reviewer fallback".
+
 ---
 
 ## Lifecycle Hook Events

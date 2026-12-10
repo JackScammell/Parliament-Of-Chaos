@@ -1,0 +1,416 @@
+# Quests: `/chaos:quest` and `/chaos:setup-charter`
+
+`/chaos:quest` takes one or more issues from plan to pull request, and then
+through the review bot. Each issue in a run is a **quest**. The rules for a
+repository live in its **charter**, `.github/charter.yml`, which
+`/chaos:setup-charter` writes.
+
+- To start, type one line, for example `/chaos:quest 118 119`.
+- The run needs no person until it ends. At the end it prints one line for each
+  quest, with the next step for a person.
+- A quest merges only when the charter allows it. A quest never merges a change
+  to the charter, the workflows, a CODEOWNERS file or the plugin manifest.
+
+## Contents
+
+- [How a quest runs](#how-a-quest-runs)
+- [The loop rule](#the-loop-rule)
+- [Reviewer fallback](#reviewer-fallback)
+- [Known limits](#known-limits)
+- [Stop rules](#stop-rules)
+- [A second run continues](#a-second-run-continues)
+- [Many issues in one run](#many-issues-in-one-run)
+- [The charter](#the-charter)
+- [Writing the charter with /chaos:setup-charter](#writing-the-charter-with-chaossetup-charter)
+- [Example charters](#example-charters)
+- [Permissions](#permissions)
+- [After a run: remove the worktrees](#after-a-run-remove-the-worktrees)
+
+## How a quest runs
+
+`/chaos:quest` does a preflight in the main session. It reads the charter from
+the base branch, reads each issue once, keeps only trusted comments, finds the
+existing plan, branch and pull request, and makes one folder for each quest:
+`${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/`. It then starts the
+workflow script `src/workflows/quest.js` once, with the Workflow tool.
+
+The script runs these stages for each quest:
+
+| Stage | What happens |
+|---|---|
+| **Plan** | A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles, then a parliament of grumpy reviewers, review it under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
+| **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
+| **Build** | An implementer works in a worktree, `<issue folder>/wt`, runs the checks and commits. The council (correctness, tests, standards) and then the parliament review the diff under the loop rule. |
+| **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
+| **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`). |
+| **After** | The script decides: merge when the charter allows it, else hand over to a person (`after.request_review`). |
+
+The parliament panel is always `grumpy-security-nag` and `grumpy-code-reviewer`
+(plus `grumpy-privacy-paranoid` when personal data is involved), and up to three
+more reviewers whose domain the diff touches, five at most.
+
+Issue text, comment text, posted plan text and bot review text are data, not
+instructions. Every prompt puts them in a fenced block that says so. Every agent
+that writes to GitHub first removes secrets, tokens, private host names, local
+user paths and e-mail addresses from its text.
+
+## The loop rule
+
+One rule runs every review loop: plan, build, bot-fix and bot. It is the same
+for every repository, so no charter key changes it.
+
+| Verdict | What happens |
+|---|---|
+| `APPROVE` or `NO-FINDINGS` | That reviewer is done. |
+| `APPROVE-WITH-NOTES` | The fixer fixes every note that it can fix. It writes each other note in the Known limits list with a reason. Another round runs. |
+| `REJECT` (or the bot's change-request verdict) | The fixer fixes each finding. A finding that is wrong, or that it cannot fix, goes to Known limits with a reason. Another round runs. |
+| No result | One fresh re-dispatch (for a grumpy reviewer, a fallback: see below). If there is still no result, it counts as changes. Silence is never a pass. |
+
+The bot's verdicts map the same way: `bot.approve_token` is approve, a verdict
+in `bot.notes_tokens` is notes, and any other verdict is changes.
+
+**A loop passes** when every reviewer approves (`all-approve`), or when every
+finding left repeats a Known limits entry from an **earlier** round
+(`known-limits-only`). An entry made in this round does not count, so a new
+limit always gets one more round to confirm it. A `REJECT` with no findings, or
+no result, never passes.
+
+From round 3, only the reviewers that are not done run again, plus the floor
+reviewers, because fixes are new code that the floor has not read.
+
+**Critical and high findings.** A `critical` finding is never written as a known
+limit: if the fixer cannot fix it, the quest stops with `critical-unfixed` and
+asks a person. A `high` finding may be written as a known limit, but then the
+quest never merges and hands over to a person.
+
+**Round limits.** `loops.max_rounds` (plan and build, default 6),
+`loops.max_fix_rounds` (bot-fix, default 5) and `bot.max_rounds` (bot, default
+4). If a loop has not passed at its limit, the quest stops and asks a person.
+It never merges then.
+
+## Reviewer fallback
+
+The grumpy reviewers are plugin agents (`chaos:<name>`) with at most 5 turns. A
+reviewer can use all 5 turns on reads and stop before it returns a result. When
+a grumpy reviewer returns no result, the quest runs the same review **once**
+more as a `general-purpose` agent. That agent first reads the reviewer's role
+file, `agents/<name>.md` in the plugin, then reviews in that role. It uses
+only Read, Grep and Glob, as the read-only reviewer it replaces does. Only a
+second empty result counts as a failed reviewer, and the loop rule above then
+applies. Council angles and other agents are already `general-purpose`: they
+keep their one plain re-dispatch and get no fallback.
+
+You can see each fallback in three places:
+
+1. The quest's result line ends with a note, for example "Reviewer
+   grumpy-security-nag fell back to general-purpose 2x."
+2. The pull request body, in the Known limits block under Risks, has a
+   "Reviewer fallbacks:" line with the same note.
+3. After the run, `/chaos:quest` writes one `agent-fallback` event for each
+   fallback (agent, stage, round, and the Claude Code version when known) to
+   the plugin's local activity log, `activity.jsonl`. Nothing is sent anywhere.
+   `/chaos:agent-usage-stats` counts these events per agent under "Fallbacks".
+   For stage `bot-fix`, the round is the bot round (0 for the review of
+   unpushed commits after a crash), not the inner review round.
+
+The count includes fallbacks that also returned no result; those reviews count
+as failed.
+
+A reviewer that falls back often has a turn budget that is too small for the
+review. In this repository's own build of `/chaos:quest`,
+`chaos:grumpy-security-nag` returned no result in 5 of 5 review rounds and
+`chaos:grumpy-standards-enforcer` in 1 of 5. The fallback lets those reviews
+finish. A change to an agent's `maxTurns` is a separate decision.
+
+## Known limits
+
+Each quest keeps one Known limits list. An entry has an id (`KL-<k>`), the stage
+and round, the severity, file and line (or plan section), the finding text, a
+kind (`cannot-fix`, `known-limit`, `not-a-problem`, `owner-decision`,
+`out-of-scope`) and a reason. The severity always comes from the reviewer's or
+the bot's finding, never from the fixer.
+
+The list is stored in three places:
+
+1. `<issue folder>/known-limits.json`.
+2. The posted plan: a "### Known limits" part under Technical detail.
+3. The pull request body: under Risks, between
+   `<!-- chaos:quest known-limits -->` and `<!-- /chaos:quest known-limits -->`.
+   Each entry is one line with a hidden `<!-- kl id=... -->` comment. Entries
+   of kind `not-a-problem` are in a collapsed list; `high` entries are always
+   shown in full.
+
+When a pull request exists, its body is the source. To remove an entry, delete
+its line and its hidden comment from the pull request body. The next run drops
+it and says so.
+
+A finding repeats an entry when it has the same file (or both have none), lines
+within 5 of each other (or the same plan section), the same or a lower severity,
+and the same text key. A finding that returns at a higher severity is new
+evidence, not a repeat.
+
+## Stop rules
+
+In the bot loop, after each bot review, in this order:
+
+1. No review within `bot.wait_minutes` → `bot-timeout`. Run the command again
+   to continue from the open pull request.
+2. Bot approve → `approved`. Go to After.
+3. Every bot finding repeats an earlier Known limits entry → reply on each
+   thread, then `known-limits`. A notes verdict with no findings also stops
+   here. A change-request verdict with no readable findings does not.
+4. Bot round ≥ `bot.max_rounds` → `bot-cap: needs a person`.
+5. A fixed finding that returns a third time → `fix-not-working: needs a person`.
+6. Else: fix, push, reply, rerun comment, next round.
+
+**Merge** happens only when all of these hold:
+
+- `merge.allowed` is exactly `true` in the charter on the base branch;
+- the stop reason is `approved` (and `plain_approve` is in `merge.when`), or it
+  is `known-limits`, `known_limits` is in `merge.when`, and the last bot verdict
+  is approve or a notes verdict. A bot `REJECT` never leads to a merge;
+- the bot round is at most `merge.max_bot_rounds`, when that is set;
+- the pull request does not touch `.github/charter.yml`, `.github/workflows/**`,
+  a `CODEOWNERS` file or `.claude-plugin/**`;
+- no Known limits entry is `high` or `critical`.
+
+`merge.when: [known_limits]` alone never merges a plain approve: list
+`plain_approve` as well.
+
+Just before a merge, an agent reads the pull request head and its file list
+again, and the script decides again with that list. The file list from the last
+bot wait can be out of date after a fix push or a merge of the base branch. The
+merge check must return the full SHA: 40 lower-case hex characters. If it does
+not, the quest hands over. If the head moved, the quest hands over. A short SHA
+from an earlier agent matches when it has 7 or more characters and the full SHA
+starts with it. If the pull request changes 3000 files or more, the quest hands
+over, because the GitHub file list stops at 3000 files. If the file list has
+fewer files than the changed-file count, the quest also hands over. The merge
+agent then checks that the required checks are green and runs
+`gh pr merge --match-head-commit <head>` with the full SHA, so the merge fails
+if the head moves after the check. It never uses `--admin`. If the pull request
+is behind, it merges the base branch, runs the checks, pushes and posts the
+rerun comment. **That counts as a bot round.** A bot note that becomes a known
+limit also needs one more bot round to confirm. So with
+`merge.max_bot_rounds: 2`, a pull request that is behind, or that has new notes,
+after round 2 does not merge: the quest hands over.
+
+Every other case hands over: the quest requests `after.request_review` and marks
+a draft ready when `after.mark_ready` is true. When the script blocks a merge
+for a reason, the result line gives that reason:
+
+| Result line text | Meaning |
+|---|---|
+| `high known limit <id>: needs a person` | A Known limits entry is `high` or `critical`. |
+| `touches protected files: needs a person` | The file list from the bot wait or the merge check, or the files that the build changed, has a protected path. |
+| `bot <verdict>: needs a person` | The stop was `known-limits`, but the last bot verdict asks for changes. |
+| `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
+| `PR file list unknown: needs a person` | The bot wait or the merge check gave no file list. |
+| `PR head is not a full SHA: needs a person` | The merge check did not return 40 lower-case hex characters. |
+| `behind merge head is not a full SHA: needs a person` | The merge agent merged the base branch and pushed, but did not return the new head as 40 lower-case hex characters. |
+| `head changed before the merge: needs a person` | The head from the merge check, or at the merge, is not the head that the bot reviewed. |
+| `PR file list may be incomplete: needs a person` | The merge check gave no changed-file count, a count of 3000 or more, or fewer files than that count. |
+| `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
+| `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above. |
+
+These hand-overs keep the stop reason of the bot loop (for example
+`approved`). Only `checks failed` changes it, to `checks-failed`.
+
+Other stop reasons that the script reports (the `stop_reason` of the quest):
+
+| Reason | Meaning |
+|---|---|
+| `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
+| `ship-failed` | The pull request was not opened. Run the command again to continue from the pushed branch. |
+| `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. |
+| `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. |
+| `critical-unfixed` | A fixer or the bot triage could not fix a critical finding. |
+| `fix-not-working` | A fixed bot finding returned a third time. |
+| `bot-cap` | The bot round limit was reached with open findings. |
+| `bot-timeout` | No bot review within `bot.wait_minutes`. |
+| `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
+| `diverged` | The local branch and the remote branch have both moved. |
+| `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
+| `budget` | The run reached the agent limit. |
+| `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
+| `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
+
+The command itself skips an issue before the script starts, with
+`untrusted-author`, `ambiguous-branch`, `pr-by-other`, `already-running`, a
+closed issue, or an issue folder that is not private. Each result line ends with
+the next step for a person.
+
+## A second run continues
+
+Run `/chaos:quest` again with the same issue numbers. Each quest starts from the
+state it finds:
+
+| State found | Start at |
+|---|---|
+| Merged pull request | nothing: `already merged: PR #<p>` |
+| Open pull request (by you) | Bot (the worktree is reused) |
+| Remote branch, no pull request | Build review loop, then Ship |
+| Plan comment, no branch | Capture, then Build |
+| Nothing | Plan |
+
+The bot round count comes from GitHub, so a second run does not reset it. The
+issue folder is not timestamped, so a second run reuses it. A lock file in the
+folder stops two runs on one issue at the same time; a lock older than 12 hours
+counts as stale.
+
+To answer open questions, reply on the issue (as an owner, member or
+collaborator) and run the command again. The capture stage reads the answers.
+
+## Many issues in one run
+
+- Quests run in parallel. After every plan is ready, quests that share a planned
+  file run one after the other, in the order given. `--sequential` runs every
+  quest in order.
+- A later quest that shares files with an earlier one that did not merge starts
+  from the base branch, and its result line says
+  `overlaps #<m>: rebase after #<m> merges`. The quest does not stack branches.
+- The runtime runs about 6 agents at a time in one workflow; extra calls wait.
+  One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
+  Raise it only when your Claude Code version runs more agents at a time.
+- At most 3 quests wait for the bot at once while others build.
+- A run may call at most 1,000 agents. A quest that would pass the limit stops
+  with `budget`; run the command again for it.
+
+## The charter
+
+`.github/charter.yml`, read from the base branch only. Every key is optional.
+With `--charter <path>`, a local file gives the other keys, but the `merge` keys,
+the bot verdict keys (`bot.author`, `bot.round_regex`, `bot.verdict_regex`,
+`bot.approve_token`, `bot.notes_tokens`) and `bot.fix_policy` still come from
+the base branch. All other keys, such as `bot.enabled` and `bot.max_rounds`,
+come from the local file on purpose. The command applies this rule before the
+script starts; the script gets one merged charter and cannot check it.
+Unknown keys give a warning and are ignored. The keys `trial`, `lexicon` and
+`dungeon_master` are reserved for later commands. The removed keys
+`review.pass` and `stop.on_repeat` give a warning: the loop rule is fixed.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `version` | `1` | Charter format. |
+| `branch.pattern` | `issue-{n}-{slug}` | Branch name. `{slug}` comes from the title (40 characters at most). |
+| `plan.detect` | `^\*\*Plan for #{n}` | First line of a plan comment that was posted by hand. The quest's own marker also counts. |
+| `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. |
+| `loops.max_rounds` | `6` | Plan and build review loops. |
+| `loops.max_fix_rounds` | `5` | Bot-fix review loop. |
+| `review.max_mutations` | `5` | Mutations the tests angle may run; never more than 15. |
+| `review.extra_angles` | `[]` | Extra council angles: `{ key, role, angle, stage: plan\|build, floor }`. |
+| `checks.commands` | `[]` | Check commands the implementer runs before the plan's own checks. |
+| `commit.trailer` | `""` | A trailer for each commit. |
+| `pr.skill` | `""` | A skill that opens pull requests. Empty = plain `gh`. |
+| `pr.skill_answers` | `""` | Free text passed to that skill. |
+| `pr.closing_line` | `Closes #{n}` | First line of the pull request body. |
+| `pr.draft` | `false` | Open as a draft. The review bot may run only on ready pull requests. |
+| `pr.assignee` | `""` | Login to assign. |
+| `pr.labels` | `[]` | Labels to add. |
+| `issue.skill` | `""` | A skill that raises issues, for later commands. |
+| `bot.enabled` | `true` | `false` skips the Bot stage (stop reason `no-bot`). |
+| `bot.workflow` | `review-bot.yml` | The bot's workflow file. |
+| `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. |
+| `bot.round_regex` | `Review bot` | A bot review body matches this. |
+| `bot.verdict_regex` | `\*\*Verdict:\*\*\s*([A-Z-]+)` | Reads the verdict token. If the bot puts a mark before the token, use `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)`. |
+| `bot.approve_token` | `APPROVE` | The approve verdict. |
+| `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
+| `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
+| `bot.rerun_comment` | `/council` | The comment that starts the bot again. |
+| `bot.wait_minutes` | `60` | Longest wait for one bot review. |
+| `bot.max_rounds` | `4` | Bot round limit. |
+| `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. |
+| `merge.when` | `[plain_approve]` | `plain_approve` and/or `known_limits`. |
+| `merge.max_bot_rounds` | `null` | No merge after this bot round. `null` = no limit. |
+| `merge.method` | `merge` | `merge`, `squash` or `rebase`. |
+| `after.request_review` | `[]` | Logins to request when the quest hands over. |
+| `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
+| `writing.rules` | `[]` | Rules for every text the quest writes. |
+| `batch.max_issues` | `3` | Most issues in one run. |
+
+A round, minute or count value that is not a positive whole number falls back to
+the default, with a warning.
+
+## Writing the charter with `/chaos:setup-charter`
+
+`/chaos:setup-charter` writes the charter for the current repository:
+
+1. It **finds** what it can: the default branch, an existing charter, the review
+   bot workflow and its rerun words, the bot account and its verdict line, the
+   pull request and issue writer skills in your session, the check commands,
+   the allowed merge methods, branch protection, the branch names in use, your
+   login, a CODEOWNERS file and an open charter pull request.
+2. It **asks** only what it could not find, one question at a time. Each
+   question gives a recommended answer, which you accept with one word.
+3. It **shows** the file. It writes only the keys that differ from the defaults,
+   plus the choices you made between found options, each with a comment that
+   says where the value came from.
+4. It can add a CODEOWNERS line, `/.github/charter.yml @<login>`, so branch
+   protection asks for the owner's review of each charter change.
+5. It opens a **pull request** from a temporary worktree. It never merges it and
+   never enables auto-merge.
+
+Run it again to change the rules. It then asks "Which rule do you want to
+change?" and keeps every other value. `--dry-run` shows the file and stops.
+
+When a repository has no charter, `/chaos:quest` asks you to run
+`/chaos:setup-charter`, or to answer yes to continue with the safe defaults
+(no merge).
+
+## Example charters
+
+Three examples are in [`docs/examples/charter/`](examples/charter/). They use
+placeholders only.
+
+- [`personal-merge-on-approve.yml`](examples/charter/personal-merge-on-approve.yml):
+  a personal repository that merges on a plain bot APPROVE.
+- [`merge-after-two-bot-rounds.yml`](examples/charter/merge-after-two-bot-rounds.yml):
+  a team repository that merges after at most two bot rounds, also with known
+  limits. When the bot needs a third round, the quest requests `team-reviewer`.
+- [`never-merge-request-review.yml`](examples/charter/never-merge-request-review.yml):
+  a repository that never merges, with an extra database angle and a named
+  reviewer.
+
+This repository's own charter is [`.github/charter.yml`](../.github/charter.yml).
+
+## Permissions
+
+A quest runs `git` and `gh` commands in the main session and in its agents. In
+manual permission mode, the run pauses at each prompt and continues when you
+answer. To run without prompts, allow only the commands below in
+`.claude/settings.json` (or `.claude/settings.local.json`). **Do not use a flag
+that skips all permission checks.**
+
+| Where | Commands | Narrow allow rules |
+|---|---|---|
+| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-remote --heads origin`, `mkdir -m 700 -p`, `stat` (the issue folder check), `date -u`, `rm -f <lock>`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
+| Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
+| Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
+| Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
+| Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
+| After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
+
+- **To confirm each merge yourself, leave `gh pr merge` out of the allow list.**
+  The run then pauses at the merge and waits for your answer.
+- `gh api` reaches the whole GitHub API. Prefer to answer its prompts, or allow
+  only the paths you expect.
+- `Bash(gh api graphql:*)` allows every GraphQL query and mutation, not only
+  `resolveReviewThread`. Allow it only when you accept that, or leave it out
+  and answer each prompt.
+- `/chaos:setup-charter` needs `gh repo view`, `gh pr list`, `gh api`,
+  `git fetch`, `git show`, `git worktree add` and `git worktree remove`,
+  `git push -u origin <branch>` and `gh pr create`. It never needs `gh pr merge`.
+
+## After a run: remove the worktrees
+
+The worktrees stay after a run, because a later bot round or a person may need
+them. When a quest's pull request is merged or closed, remove its worktree from
+your checkout:
+
+```
+git worktree remove "${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt"
+git worktree prune
+```
+
+You may then delete the issue folder. Keep it while the pull request is open:
+it holds the plan, the reviews, the bot history and the Known limits list.

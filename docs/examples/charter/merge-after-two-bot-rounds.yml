@@ -1,0 +1,15 @@
+# Example charter: a team repository that merges after at most two bot rounds.
+# When the bot needs a third round, the quest stops without a merge and requests
+# team-reviewer. A bot note in round 1 that becomes a known limit can still merge
+# in round 2, when the bot repeats only that note.
+# Placeholders: your-login, team-reviewer, your-org-pr-writer:draft.
+version: 1
+branch: { pattern: "issue-{n}-{slug}" }
+checks: { commands: ["python -m unittest", "pylint $(git diff --name-only origin/main...HEAD -- '*.py')"] }
+pr:
+  skill: "your-org-pr-writer:draft"
+  skill_answers: "No screens change unless the plan says so. Open as ready, not draft."
+  assignee: "your-login"
+bot: { max_rounds: 3 }
+merge: { allowed: true, when: [plain_approve, known_limits], max_bot_rounds: 2, method: squash }
+after: { request_review: ["team-reviewer"] }

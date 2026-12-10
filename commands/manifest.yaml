@@ -23,7 +23,7 @@
 #     the toolset-gaps plan — see .project-files/toolset-gaps-debate.md.
 
 version: 1
-updated: 2026-08-19
+updated: 2026-12-10
 
 categories:
   - id: project-planning
@@ -198,6 +198,20 @@ commands:
     skill_surface: true
     effort: medium
     category: developer-workflow
+  - name: quest
+    status: experimental
+    owner: senior-council
+    skill_surface: true
+    effort: high
+    category: developer-workflow
+    notes: "Plan → build → PR → review-bot loop per issue via the shipped workflow script; pushes and opens PRs, merges only when the repo charter allows it (unlike /commit-and-push, which never pushes)."
+  - name: setup-charter
+    status: experimental
+    owner: config-curator
+    skill_surface: true
+    effort: medium
+    category: developer-workflow
+    notes: "Detects repo facts, asks the rest one question at a time, opens a PR with .github/charter.yml for /quest; never merges it."
 
   # --- Operations ---
   - name: parliament-optimize
