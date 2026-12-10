@@ -620,6 +620,9 @@ const cases_ = [
     const bfx = await run(ONE, Object.assign({}, FC, MERGE), [[/build r1: diff$/, { files: ['src/app/page.js'] }], [/bot wait \d+$/, (p, k) => Object.assign(bot(k < 2 ? 'REJECT' : 'APPROVE', k < 2 ? [BF('Problem', 'medium')] : [])(p, k), { files: ['src/app/page.js', 'src/b.js'] })], [/bot-fix r1: diff$/, { files: ['src/b.js'] }]])
     const bfxRound = bfx.calls.slice(bfx.idx(/bot-fix r1: diff$/), bfx.idx(/bot r1: push$/)).map(c => c.label)
     check('user_paths: a bot-fix outside user_paths still runs the tester (whole-PR files)', bfx.idx(/bot-fix r1: diff$/) >= 0 && bfxRound.some(l => /trial \d+: tester$/.test(l)) && !bfxRound.some(l => /trial \d+: runner$/.test(l)), bfx.calls.map(c => c.label))
+    const bfn = await run(ONE, Object.assign({}, FC, MERGE), [[/build r1: diff$/, { files: ['src/b.js'] }], [/bot wait \d+$/, (p, k) => Object.assign(bot(k < 2 ? 'REJECT' : 'APPROVE', k < 2 ? [BF('Problem', 'medium')] : [])(p, k), { files: ['src/b.js'] })], [/bot-fix r1: diff$/, { files: ['src/app/new.js'] }]])
+    const bfnRound = bfn.calls.slice(bfn.idx(/bot-fix r1: diff$/), bfn.idx(/bot r1: push$/)).map(c => c.label)
+    check('user_paths: a bot-fix that adds a user_paths file runs the tester (fix files kept)', bfn.idx(/bot-fix r1: diff$/) >= 0 && bfnRound.some(l => /trial \d+: tester$/.test(l)), bfn.calls.map(c => c.label))
   }],
   ['trial: scroll [] with and without a reason; scribe null; tester null', async () => {
     const FC = { checks: { commands: ['npm test'] }, trial: FULL_T }
