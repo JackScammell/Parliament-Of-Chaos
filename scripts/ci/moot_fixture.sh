@@ -17,7 +17,7 @@ command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 not found; the moot
 command -v git >/dev/null 2>&1 || { echo "ERROR: git not found; the moot tests need it" >&2; exit 2; }
 
 # The template text of commands/moot.md (the report is written by Claude).
-for text in 'chaos plugin: ' 'Owner tag' '`repo`' '`plugin`' 'on your own computer each Wednesday' 'Not checked: remote source, review before install'; do
+for text in 'chaos plugin: ' 'Owner tag' '`repo`' '`plugin`' 'on your own computer each Wednesday' 'Not checked: remote source, review before install' 'Not checked on this run: no marketplace files were found'; do
   grep -qF -- "$text" "$ROOT/commands/moot.md" || { echo "FAIL commands/moot.md: missing text: $text"; FAIL=1; }
 done
 if grep -qF 'open a draft pull request' "$ROOT/commands/moot.md"; then
