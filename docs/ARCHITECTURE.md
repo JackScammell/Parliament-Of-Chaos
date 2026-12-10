@@ -52,7 +52,8 @@ commands/              # 68 slash-command definitions + manifest.yaml (the regis
 src/hooks/             # Bash hook scripts (log_event.sh, notify_teams.sh, _common.sh, …)
 src/workflows/         # Workflow scripts started by commands (quest.js for /quest)
 .claude/rules/         # Governance loaded via the InstructionsLoaded hook
-  governance.md, agent-standards.md, output-standards.md, fan-out-policy.md
+  governance.md, agent-standards.md, output-standards.md, fan-out-policy.md,
+  build-contract.md, review-contract.md   # shared build and review rules (#127)
 ```
 
 **How a command executes.** A command (e.g. `/debate-topic`) names an owner agent in its
