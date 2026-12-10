@@ -398,7 +398,9 @@ changes quest and never installs a plugin.
 review or trial stages. It uses no network, runs no command from a marketplace
 file and skips installed plugins and plugins with more than 5 skills. Marketplace
 text is third-party data: names are checked, Markdown characters are removed from
-descriptions, and a local source must stay inside its marketplace folder. A
+descriptions, a description is cut to 120 characters, and a description
+with an imperative word (ignore, disregard, run, execute, curl, install, gh) is shown as
+`[description withheld]`. A local source must stay inside its marketplace folder. A
 remote entry is marked "Not checked: remote source, review before install". MCP
 servers outside a marketplace are out of scope: there is no trusted list of them
 on this computer.
