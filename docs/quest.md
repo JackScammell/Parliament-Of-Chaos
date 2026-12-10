@@ -183,7 +183,8 @@ screenshots.
   request head, or was skipped with `no-checks` or `no-user-paths`. A head
   that moved since the last trial gets one more trial before the merge.
 - **Refused.** When the guard refuses a setting, the quest stops with
-  `trial-refused` and pushes nothing. The result line names the hosts, and the
+  `trial-refused`. Before Ship, nothing was pushed; in the bot or after stage,
+  the pull request stays open and is not merged. The result line names the hosts, and the
   command prints the advice (see `docs/trial.md`, "The announced refusal").
 - **Cost.** Mode `checks`: one small runner agent for each code change. Mode
   `full`: one scribe, one tester for each code change and one pictures agent
@@ -273,7 +274,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `diverged` | The local branch and the remote branch have both moved. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
 | `budget` | The run reached the agent limit. |
-| `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Nothing was pushed. The line names the hosts; follow the advice, then run the command again. |
+| `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
 | `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
 

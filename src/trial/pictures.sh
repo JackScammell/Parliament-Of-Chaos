@@ -7,6 +7,8 @@
 #       bash pictures.sh sweep
 # The last line is always  PICTURES <command> <ok|local|error> <reason>
 #
+# With --comment, the comment must be on PR <pr> and written by the signed-in
+# user; else the script stops with comment-not-on-pr and edits nothing.
 # publish uploads the screenshots of one trial run to the pre-release
 # `chaos-trial` and swaps the placeholders `<!-- chaos:pic S<id> -->` between
 # the `chaos:trial evidence` markers of the PR body (or of one PR comment).
@@ -32,6 +34,22 @@ END='<!-- /chaos:trial evidence -->'
 
 finish() { echo "PICTURES ${CMD:-none} $1 $2"; [ "$1" = error ] && exit 1; exit 0; }
 need_pr() { case "$1" in ''|*[!0-9]*) finish error bad-pr ;; esac; }
+# The same rule as safe_dir in trial.sh: the trial folder is ours (not a symlink,
+# not writable by others), and so is each folder above it up to a sticky folder.
+safe_dir() {
+  local d="$1" me
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; esac
+  [ ! -L "${d%/}" ] || return 1
+  d="$(cd "$d" && pwd -P)" || return 1
+  me="$(id -u)"
+  [ -n "$(find "$d" -maxdepth 0 -user "$me" ! -perm -020 ! -perm -002 2>/dev/null)" ] || return 1
+  while [ "$d" != / ]; do
+    d="$(dirname "$d")"
+    [ -k "$d" ] && return 0
+    [ -n "$(find "$d" -maxdepth 0 \( -user "$me" -o -user 0 \) ! -perm -020 ! -perm -002 2>/dev/null)" ] || return 1
+  done
+  return 0
+}
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/chaos-pictures.XXXXXX")" || finish error mktemp
 trap 'rm -rf "$WORK"' EXIT
 
@@ -97,17 +115,24 @@ step_result() { # report id -> pass|fail|blocked
 }
 
 publish() {
-  local rd="$1" pr="$2" comment="" tdir k head head7 id f name res uploaded n placeholders
+  local rd="$1" pr="$2" comment="" tdir k head head7 id f name res uploaded n placeholders owner me
   need_pr "$pr"
   [ "${3:-}" = "--comment" ] && { comment="${4:-}"; need_pr "$comment"; }
   [ -d "$rd" ] || finish error no-run-dir
   rd="$(cd "$rd" && pwd)"; k="$(basename "$rd")"; tdir="$(cd "$rd/../.." && pwd)"
   [ "$(basename "$(dirname "$rd")")" = runs ] || finish error not-a-run-dir
+  safe_dir "$tdir" && safe_dir "$rd" || finish error unsafe-trial-dir
   [ -f "$tdir/trial.args" ] || finish error no-trial-args
   [ "$(grep -E '^run=' "$tdir/trial.args" | head -n 1 | sed 's/^run=//')" = "$k" ] || { [ "$k" = 1 ] && ! grep -qE '^run=' "$tdir/trial.args"; } || finish error run-mismatch
   repo_info
   # Read the target text first, so every route can swap its placeholders.
-  if [ -n "$comment" ]; then gh api "repos/$REPO/issues/comments/$comment" --jq .body > "$WORK/body" 2>/dev/null || finish error read-comment
+  if [ -n "$comment" ]; then
+    # Only a comment on this PR, written by the signed-in user.
+    owner="$(gh api "repos/$REPO/issues/comments/$comment" --jq '.issue_url + " " + .user.login' 2>/dev/null)" || finish error read-comment
+    me="$(gh api user --jq .login 2>/dev/null)" || finish error read-user
+    case "${owner%% *}" in */issues/"$pr") ;; *) finish error comment-not-on-pr ;; esac
+    [ -n "$me" ] && [ "${owner#* }" = "$me" ] || finish error comment-not-on-pr
+    gh api "repos/$REPO/issues/comments/$comment" --jq .body > "$WORK/body" 2>/dev/null || finish error read-comment
   else gh pr view "$pr" --json body --jq .body > "$WORK/body" 2>/dev/null || finish error read-body; fi
   grep -qF -- "$START" "$WORK/body" && grep -qF -- "$END" "$WORK/body" || finish error no-markers
   placeholders="$(awk -v s="$START" -v e="$END" 'index($0,s){b=1;next} index($0,e){b=0} b' "$WORK/body" | grep -oE '<!-- chaos:pic S[A-Za-z0-9_-]+ -->' | sed -E 's/<!-- chaos:pic S([A-Za-z0-9_-]+) -->/\1/')"

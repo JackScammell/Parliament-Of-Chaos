@@ -37,7 +37,11 @@ runs the same trial inside its build loop (see `docs/quest.md`).
   screenshots on the `chaos-trial` pre-release.
 - `--sweep`: delete the screenshots of merged and closed PRs, then stop.
 - `--allow-external`: accept a PR or issue from an author outside `OWNER`,
-  `MEMBER` and `COLLABORATOR`.
+  `MEMBER` and `COLLABORATOR`. **This runs that author's code on this
+  computer**: the checks, the build scripts and the app. The code can read
+  your home folder (for example your `gh` sign-in) and use the network. Step 2
+  asks before anything runs. Use a container or a throwaway virtual machine
+  for code you do not trust.
 
 `<plugin_root>` below is `${CLAUDE_PLUGIN_ROOT}`. Run `trial.sh` and
 `pictures.sh` only from there, never from the worktree.
@@ -58,7 +62,12 @@ Read the PR author and the issue author (`gh pr view <p> --json author,authorAss
 `gh issue view <n> --json author`, and `gh api repos/<owner>/<repo>/issues/<n> --jq .author_association`).
 An author outside `OWNER`, `MEMBER` and `COLLABORATOR` → stop with "refused:
 external author; run again with --allow-external" unless `--allow-external`
-is given. Keep only comments whose `author_association` is `OWNER`, `MEMBER`
+is given. With `--allow-external` and an external PR author, ask one question
+before anything runs: "This runs code from `<author>`'s pull request on this
+computer. It can read your home folder and use the network. Continue? (yes /
+no)". Stop on no. On yes, use mode `checks` (no scribe and no app). Use mode
+`full` only when the person also answers yes to a second question: "Also start
+the app and test it in a browser? (yes / no)". Keep only comments whose `author_association` is `OWNER`, `MEMBER`
 or `COLLABORATOR` (the `/chaos:quest` trust filter).
 
 ### Step 3 — Charter
@@ -82,7 +91,11 @@ plan → use the issue only; the report says so.
 ### Step 5 — Run
 
 The run folder is `${TMPDIR:-/tmp}/chaos-trial/<owner>-<repo>/<branch-or-pr>/`
-(the trial folder). Write `issue.json` (the issue and the trusted comments)
+(the trial folder). Make each part of the path that does not exist with
+`mkdir -m 700`. Stop with "refused: the trial folder is not yours" when a part
+exists and is not owned by you, or another user can write to it.
+`trial.sh` and `pictures.sh` refuse such a folder too (`unsafe-trial-dir`).
+Write `issue.json` (the issue and the trusted comments)
 and `plan.md` into it.
 
 1. Write `trial.args`: `workdir=<target>`, one line for each non-empty
@@ -148,14 +161,18 @@ end, also after an error. Then print one line:
 `/chaos:trial → checks 3/3 pass; scroll 6 of 7 steps pass (S4 fails); report: <folder>`
 
 Decide the result with the rules of `docs/trial.md` ("How a result counts"):
-a check, `prepare` or `seed` that fails or times out, a step that fails or is
-blocked, an app that is not ready, or a report that does not match the scroll
-or the status line is a failure. Steps blocked with `app-down` count once, as "app not ready".
+a check, `prepare` or `seed` that fails or times out; a scroll with no steps
+and no reason; a step that fails or is blocked; an app that is not ready; or a
+report that does not match the checks, the scroll or the status line is a
+failure. Steps blocked with `app-down` count once, as "app not ready". Mode
+`checks` with no check commands is skipped (`no-checks`), not a pass.
 
 With `--post` and a PR:
 
 1. Run `bash <plugin_root>/src/trial/pictures.sh sweep`.
 2. Post the trial block as a PR comment (`gh pr comment <p> --body-file <file>`).
+   Take the comment id from the end of the URL that `gh pr comment` prints
+   (`#issuecomment-<id>`).
    The block is the text between `<!-- chaos:trial evidence -->` and
    `<!-- /chaos:trial evidence -->`: the head SHA (7 characters), the mode, one
    table row for each check (command and result) and each step (action,
@@ -166,7 +183,8 @@ With `--post` and a PR:
    tokens, passwords, connection strings, private host names, local user
    paths and e-mail addresses, and remove them.
 3. Run `bash <plugin_root>/src/trial/pictures.sh publish <run folder> <p> --comment <comment id>`
-   and print its last line.
+   and print its last line. The script edits only a comment on PR `<p>` that
+   you wrote (`comment-not-on-pr` otherwise).
 
 These verdict and block rules are written rules here; in `/chaos:quest` the
 tested functions `trialVerdict` and `trialMarkdown` apply them (known

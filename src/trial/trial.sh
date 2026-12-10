@@ -10,7 +10,7 @@
 #   prepare             run trial.prepare
 #   check <i>           run check command i (1-based)
 #   up                  seed, start and wait for ready (with a watchdog)
-#   run <id> -- <cmd>   guard <cmd>, then run it; output to out/<id>.txt
+#   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
 #   scan <id>           secret scan of shots/S<id>.png before an upload
 #   status              TRIAL status <pass|fail> checks=<p>/<t> shots=<n>
 #   down                stop the app this folder started (safe twice)
@@ -43,9 +43,31 @@ upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 
 case "$CMD" in guard|prepare|check|up|run|scan|status|down) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
 [ -n "$TDIR" ] && [ -d "$TDIR" ] || finish error no-trial-dir
+
+# The trial folder must be ours: not a symlink, owned by this user and not
+# group- or world-writable, and each folder above it up to a sticky folder
+# (such as /tmp) or / must be owned by this user or root and not writable by
+# others. Else another local user could change trial.args or the pid files.
+# Git Bash has no real owners or modes, so the check is skipped there.
+safe_dir() { # dir -> 0 when the trial folder and its parents are safe
+  local d="$1" me
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; esac
+  [ ! -L "${d%/}" ] || return 1
+  d="$(cd "$d" && pwd -P)" || return 1
+  me="$(id -u)"
+  [ -n "$(find "$d" -maxdepth 0 -user "$me" ! -perm -020 ! -perm -002 2>/dev/null)" ] || return 1
+  while [ "$d" != / ]; do
+    d="$(dirname "$d")"
+    [ -k "$d" ] && return 0
+    [ -n "$(find "$d" -maxdepth 0 \( -user "$me" -o -user 0 \) ! -perm -020 ! -perm -002 2>/dev/null)" ] || return 1
+  done
+  return 0
+}
+safe_dir "$TDIR" || finish error unsafe-trial-dir
 TDIR="$(cd "$TDIR" && pwd)"
 ARGS="$TDIR/trial.args"
-[ -f "$ARGS" ] || finish error no-trial-args
+[ -f "$ARGS" ] && [ ! -L "$ARGS" ] || finish error no-trial-args
+for f in "$TDIR/app.pid" "$TDIR/watchdog.pid"; do [ ! -L "$f" ] || finish error unsafe-trial-dir; done
 
 # ---------- trial.args ----------
 KNOWN_KEYS=" workdir mode surface prepare seed start stop ready ready_seconds check_seconds max_minutes url env_files pass_env allow_hosts outside_hosts deny_hosts user_paths browser screenshots tester_notes max_steps check watchdog_seconds run "
@@ -65,8 +87,9 @@ int_arg() { # key default
 WORKDIR="$(arg_get workdir)"
 [ -n "$WORKDIR" ] && [ -d "$WORKDIR" ] || finish error no-workdir
 WORKDIR="$(cd "$WORKDIR" && pwd)"
-CHECK_SECONDS="$(int_arg check_seconds 540)"; [ "$CHECK_SECONDS" -le 580 ] || CHECK_SECONDS=540
-READY_SECONDS="$(int_arg ready_seconds 120)"; [ "$READY_SECONDS" -le 300 ] || READY_SECONDS=120
+# A value above the maximum gives the maximum.
+CHECK_SECONDS="$(int_arg check_seconds 540)"; [ "$CHECK_SECONDS" -le 580 ] || CHECK_SECONDS=580
+READY_SECONDS="$(int_arg ready_seconds 120)"; [ "$READY_SECONDS" -le 300 ] || READY_SECONDS=300
 MAX_MINUTES="$(int_arg max_minutes 30)"
 WATCHDOG_SECONDS="$(int_arg watchdog_seconds $((MAX_MINUTES * 60)))"
 RUN_K="$(arg_get run)"; case "$RUN_K" in ''|*[!0-9]*) RUN_K=1 ;; esac
@@ -163,7 +186,10 @@ $DENY
 EOF
   return 1
 }
-DS_SCHEMES='(^|:)(postgres|postgresql|mysql|mariadb|sqlserver|mssql|mongodb|mongodb\+srv|redis|rediss|amqp|amqps)$'
+# One list each, used by the guard and by the screenshot scan.
+DS_SCHEME_WORDS='postgres|postgresql|mysql|mariadb|sqlserver|mssql|mongodb|mongodb\+srv|redis|rediss|amqp|amqps'
+DB_TOOLS='psql|mysql|mariadb|sqlcmd|redis-cli|mongosh|pg_dump|pg_restore'
+DS_SCHEMES="(^|:)($DS_SCHEME_WORDS)\$"
 ds_name() { upper "$1" | grep -qE 'DB|DATABASE|SQL|MONGO|REDIS|(^|[^A-Z])PG'; }
 
 classify() { # host ds(0|1) ctx(config|test) source
@@ -219,7 +245,7 @@ scan_line() { # line ctx source-base keyed(0|1)
     done < <(printf '%s\n' "$line" | grep -oiE '(^|[;"'"'"'=[:space:]])(server|data source|host|address|addr|hostname)[[:space:]]*=[[:space:]]*[^;,\\[:space:]"'"'"']+' | sed -E 's/^[;"'"'"'=[:space:]]//')
   fi
   # Pattern 4: host flags of database tools
-  if printf '%s' "$line" | grep -qE '(^|[^A-Za-z0-9_-])(psql|mysql|mariadb|sqlcmd|redis-cli|mongosh|pg_dump|pg_restore)([[:space:]]|$)'; then
+  if printf '%s' "$line" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)"; then
     while IFS= read -r tok; do
       [ -n "$tok" ] || continue
       h="$(printf '%s' "$tok" | sed -E 's/^[[:space:]]*(-h|-S|--host)[=[:space:]]*//')"
@@ -505,9 +531,9 @@ $(tesseract "$png" stdout 2>/dev/null)"; fi
   [ -n "$cat" ] && held "$cat"
   deny_hit "$text" >/dev/null && held deny
   printf '%s\n' "$text" | grep -qE '[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]*@' && held url-credentials
-  printf '%s\n' "$text" | grep -qiE "(postgres|postgresql|mysql|mariadb|sqlserver|mssql|mongodb|mongodb\+srv|redis|rediss|amqp|amqps|jdbc:[a-z]+)://" && held data-store
+  printf '%s\n' "$text" | grep -qiE "($DS_SCHEME_WORDS|jdbc:[a-z]+)://" && held data-store
   printf '%s\n' "$text" | grep -qiE '(^|[;"'"'"'=[:space:]])(server|data source)[[:space:]]*=[^;]+;|(^|[;"'"'"'[:space:]])(host|address|addr|hostname)[[:space:]]*=[^;]+;' && held connection-string
-  printf '%s\n' "$text" | grep -qE '(^|[^A-Za-z0-9_-])(psql|mysql|mariadb|sqlcmd|redis-cli|mongosh|pg_dump|pg_restore)[[:space:]].*(-h|-S|--host)' && held data-store
+  printf '%s\n' "$text" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)[[:space:]].*(-h|-S|--host)" && held data-store
   echo pass > "$res"
   finish pass clean
 }
@@ -534,8 +560,10 @@ case "$CMD" in
   up) do_up ;;
   run)
     id="${3:-}"; case "$id" in ''|*[!A-Za-z0-9_-]*) finish error bad-step-id ;; esac
-    [ "${4:-}" = "--" ] && [ -n "${5:-}" ] || finish error usage
-    shift 4; c="$*"
+    # <cmd> is one shell string: more words after -- are a usage error, so the
+    # guard scans exactly the text that runs.
+    [ $# -eq 5 ] && [ "${4:-}" = "--" ] && [ -n "${5:-}" ] || finish error usage
+    c="$5"
     guard_in_run "$id" "$c"
     run_limited "$CHECK_SECONDS" "$RUN_DIR/out/$id.txt" "$c"
     [ "$RL_STATUS" = pass ] && finish pass "run-$id" || finish fail "run-$id-$RL_STATUS" ;;

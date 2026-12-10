@@ -34,8 +34,9 @@ for `trial.args`.
    3. `none`: mark every web step `blocked` with code `no-browser`.
    Never use Claude in Chrome, the browser pane or computer use.
 5. **Through the guard.** Every `playwright-cli` call and every `api` or
-   `cli` step runs as `trial.sh run <trial-dir> <id> -- <command>`. Exit 3 →
-   the step is `blocked` with code `refused`.
+   `cli` step runs as `trial.sh run <trial-dir> <id> -- '<command>'`: the
+   command is one shell string, in quotes (more words after `--` are a usage
+   error). Exit 3 → the step is `blocked` with code `refused`.
 6. **Isolated.** First `browser_navigate` to `about:blank`, then list the
    tabs. More than one tab, or a tab that is not local → every web step is
    `blocked` with code `not-isolated`.

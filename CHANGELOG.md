@@ -23,12 +23,14 @@ only and with made-up data.
 - **A fixed script guards every run.** `src/trial/trial.sh` starts and stops the app and runs
   the checks. First it refuses every setting that points to another computer: config files,
   variables, commands and the scroll. The refusal names each host and its file, and offers to
-  add an outside service to the charter. A database server can never be listed.
+  add an outside service to the charter. A database server can never be listed. It also
+  refuses a trial folder that another user on the computer could change.
 - **The trial step in `/chaos:quest`.** The implementer runs the guard first. The trial runs
   after the diff of each round, and its result is one more voice in the loop rule: a failed
   check or step is a review finding that the build loop fixes. A quest never merges a change
   whose last trial did not pass on the pull request head. A refused setting stops the quest
-  with `trial-refused`, and nothing is pushed.
+  with `trial-refused`. Before Ship, nothing is pushed; in the bot or after stage, the pull
+  request stays open and is not merged.
 - **Evidence in the pull request.** The reviewers and the pull request body get the check
   results and the step results. In mode `full`, `src/trial/pictures.sh` puts the screenshots
   on one pre-release, `chaos-trial`, after a secret scan, and deletes them when the pull
@@ -44,6 +46,9 @@ only and with made-up data.
 
 ### Changed
 
+- **Existing charters run the trial.** A charter with `checks.commands` and no `trial`
+  section now runs the trial in mode `checks`: one more agent each round, and a merge needs a
+  trial pass on the pull request head. Set `trial.mode: off` to keep the 1.31 behaviour.
 - **69 commands.** The manifest, `/list-commands` and every command count now include
   `/chaos:trial` (Developer Workflow 16).
 - **`trial` is no longer a reserved charter key.** Its keys are checked like every other

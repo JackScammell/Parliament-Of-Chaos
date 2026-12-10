@@ -38,7 +38,9 @@ if [ "$1" = api ]; then
     *git/trees*) echo tree1 ;;
     *git/commits*) [ -f "$S/fail-commit" ] && exit 1; echo orphan1 ;;
     *'-X PATCH'*comments/*) id="${a##*comments/}"; id="${id%% *}"; f="${a##*body=@}"; cp "$f" "$S/comment.$id" ;;
+    *issues/comments/*issue_url*) id="${a##*comments/}"; id="${id%% *}"; cat "$S/comment.$id.meta" 2>/dev/null || echo "https://api.github.com/repos/example/repo/issues/12 me" ;;
     *issues/comments/*) id="${a##*comments/}"; id="${id%% *}"; cat "$S/comment.$id" ;;
+    "api user --jq .login") echo me ;;
     *'vnd.github.raw'*) f="${a##*workflows/}"; f="${f%%\?*}"; cat "$S/wf/$f" ;;
     *contents/.github/workflows*) ls "$S/wf" 2>/dev/null ;;
   esac
@@ -107,6 +109,28 @@ new_case; printf '%s\n' "$BODY_BEFORE" > "$G/comment.77"
 pics "$PICS" publish "$R" 12 --comment 77
 grep -qF 'pr12-abc1234-S1.png' "$G/comment.77" && ok || bad "--comment: the comment is swapped"
 [ "$(cat "$G/body")" = "$BODY_BEFORE" ] && ok || bad "--comment: the PR body is unchanged"
+# A comment on another PR, or by another person, is never edited.
+for meta in "https://api.github.com/repos/example/repo/issues/120 me" "https://api.github.com/repos/example/repo/issues/12 someone-else"; do
+  new_case; printf '%s\n' "$BODY_BEFORE" > "$G/comment.77"; echo "$meta" > "$G/comment.77.meta"
+  pics "$PICS" publish "$R" 12 --comment 77; last_is "--comment: not ours ($meta)" "PICTURES publish error comment-not-on-pr"
+  [ "$(cat "$G/comment.77")" = "$BODY_BEFORE" ] && ok || bad "--comment: not ours: unchanged"
+  grep -q 'PATCH' "$G/log" && bad "--comment: not ours: no PATCH" || ok
+done
+
+# ---------- missing markers: the text is never rewritten ----------
+for body in $'Closes #12\n\nNo trial block.' $'Closes #12\n<!-- chaos:trial evidence -->\n<!-- chaos:pic S1 -->\n\n## Risks'; do
+  new_case; printf '%s\n' "$body" > "$G/body"; cp "$G/body" "$C/body.before"
+  pics "$PICS" publish "$R" 12; last_is "no markers: error" "PICTURES publish error no-markers"
+  cmp -s "$G/body" "$C/body.before" && ok || bad "no markers: the body is unchanged byte for byte"
+  grep -qE '^(pr edit|release)' "$G/log" && bad "no markers: no edit and no upload" || ok
+  new_case; printf '%s\n' "$body" > "$G/comment.77"; cp "$G/comment.77" "$C/comment.before"
+  pics "$PICS" publish "$R" 12 --comment 77; last_is "no markers (--comment): error" "PICTURES publish error no-markers"
+  cmp -s "$G/comment.77" "$C/comment.before" && ok || bad "no markers (--comment): the comment is unchanged"
+done
+
+# ---------- the trial folder must be ours ----------
+new_case; chmod 777 "$T"; pics "$PICS" publish "$R" 12; last_is "unsafe: a world-writable trial folder" "PICTURES publish error unsafe-trial-dir"; chmod 700 "$T"
+[ "$(cat "$G/body")" = "$BODY_BEFORE" ] && ok || bad "unsafe: the body is unchanged"
 
 # ---------- local routes ----------
 grep -qxE 'PRIVATE_INLINE=false' "$PICS" && ok || bad "PRIVATE_INLINE ships as false"
@@ -139,12 +163,12 @@ grep -qE '^release create chaos-trial --target main ' "$G/log" && ok || bad "fal
 
 # ---------- delete and sweep ----------
 new_case; touch "$G/release"
-printf 'pr12-aaaaaaa-S1.png\npr13-bbbbbbb-S1.png\npr13-ccccccc-S2.png\npr14-ddddddd-S1.png\nnotes.txt\n' > "$G/assets"
+printf 'pr12-aaaaaaa-S1.png\npr13-bbbbbbb-S1.png\npr13-ccccccc-S2.png\npr14-ddddddd-S1.png\npr15-eeeeeee-S1.png\nnotes.txt\n' > "$G/assets"
 pics "$PICS" delete 13; last_is "delete 13" "PICTURES delete ok deleted"
-[ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr12-aaaaaaa-S1.png,pr14-ddddddd-S1.png," ] && ok || bad "delete 13: only PR 13" "$(tr '\n' ',' < "$G/assets")"
-echo MERGED > "$G/state.12"; echo OPEN > "$G/state.14"
+[ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr12-aaaaaaa-S1.png,pr14-ddddddd-S1.png,pr15-eeeeeee-S1.png," ] && ok || bad "delete 13: only PR 13" "$(tr '\n' ',' < "$G/assets")"
+echo MERGED > "$G/state.12"; echo OPEN > "$G/state.14"; echo CLOSED > "$G/state.15"
 pics "$PICS" sweep; last_is "sweep" "PICTURES sweep ok swept"
-[ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr14-ddddddd-S1.png," ] && ok || bad "sweep: merged PR only" "$(tr '\n' ',' < "$G/assets")"
+[ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr14-ddddddd-S1.png," ] && ok || bad "sweep: merged and closed PRs only" "$(tr '\n' ',' < "$G/assets")"
 
 echo "pictures fixture: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

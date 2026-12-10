@@ -94,7 +94,7 @@ const fullOk = RC({ trial: FULL_T })
 check('trial charter: a valid full section -> no warning', fullOk.charter.trial.mode === 'full' && !fullOk.warnings.length, fullOk.warnings)
 for (const [raw, key, want] of [
   [{ mode: 'sometimes' }, 'mode', 'checks'], [{ surface: 'desktop' }, 'surface', 'web'], [{ browser: 'chrome' }, 'browser', 'auto'],
-  [{ screenshots: 'public' }, 'screenshots', 'release'], [{ check_seconds: 900 }, 'check_seconds', 540], [{ ready_seconds: 400 }, 'ready_seconds', 120],
+  [{ screenshots: 'public' }, 'screenshots', 'release'], [{ check_seconds: 900 }, 'check_seconds', 580], [{ ready_seconds: 400 }, 'ready_seconds', 300],
   [{ max_minutes: 0 }, 'max_minutes', 30], [{ max_steps: 'x' }, 'max_steps', 25], [{ allow_hosts: 'db' }, 'allow_hosts', []],
 ]) {
   const r = RC({ trial: raw })
@@ -224,7 +224,8 @@ function passReport(p, over = {}) {
   const tester = /trial tester/.test(p)
   const ids = tester ? [...p.matchAll(/"id": "(S\d+)"/g)].map(m => m[1]) : []
   const steps = ids.map(id => ({ id, result: 'pass', evidence: [`shots/${id}.png`, `shots/${id}.txt`] }))
-  return Object.assign({ head: H1, guard: 'pass', guard_rows: [], status_line: `TRIAL status pass checks=${n}/${n} shots=${steps.length}`, browser: tester ? 'playwright-mcp' : 'none',
+  const head = (p.match(/the expected head is ([0-9a-f]{7,40})/) || [])[1] || H1
+  return Object.assign({ head, guard: 'pass', guard_rows: [], status_line: `TRIAL status pass checks=${n}/${n} shots=${steps.length}`, browser: tester ? 'playwright-mcp' : 'none',
     checks: Array.from({ length: n }, (_, i) => ({ i: i + 1, command: 'c', status: 'pass', seconds: 1 })), up: tester ? 'pass' : 'skipped', steps }, over)
 }
 
@@ -587,6 +588,11 @@ const cases_ = [
     const fx = failing.find(/build fix r1$/)
     check('checks: a failed check is a finding for the fixer', fx && /"source": "trial"/.test(fx.prompt) && /trial check fails: npm test/.test(fx.prompt) && /trial:check:1/.test(fx.prompt), failing.calls.map(c => c.label))
     check('checks: the trial re-runs after the fix and the quest goes on', failing.has(/trial 2: runner$/) && failing.q(1).result === 'merged', failing.q(1))
+    check('checks: the runner gets the expected head', /the expected head is 1{40}/.test(r.find(/trial 1: runner$/).prompt))
+    const onOther = await run(ONE, CH, [[/trial \d+: runner$/, p => passReport(p, { head: H9 })]])
+    const ofx = onOther.find(/build fix r1$/)
+    check('checks: a report on another head is a trial:report finding', ofx && /trial ran on another head/.test(ofx.prompt) && /trial:report/.test(ofx.prompt), onOther.calls.map(c => c.label))
+    check('checks: a trial that runs on another head never merges', onOther.q(1).result !== 'merged', onOther.q(1))
   }],
   ['trial mode full: scribe beside the implementer, tester after writeDiff, one pictures call', async () => {
     const FC = Object.assign({ checks: { commands: ['npm test'] }, trial: FULL_T }, MERGE)
@@ -598,6 +604,10 @@ const cases_ = [
     check('full: the ship prompt holds the screenshot placeholder', /<!-- chaos:pic S1 -->/.test(r.find(/ ship$/).prompt))
     check('full: merged, the merge agent deletes the pictures', r.q(1).result === 'merged' && /pictures\.sh delete 100/.test(r.find(/after: merge$/).prompt))
     check('full: the worktree agent sweeps once', /pictures\.sh sweep/.test(r.find(/worktree$/).prompt))
+    const two = await run([{ n: 1 }, { n: 2 }], FC, [[/#1 worktree$/, () => null]])
+    const wt2 = two.find(/#2 worktree$/)
+    check('full: a failed worktree call does not lose the sweep', wt2 && /pictures\.sh sweep/.test(wt2.prompt), two.calls.map(c => c.label))
+    check('full: the sweep runs once after a worktree call came back', /pictures\.sh sweep/.test(r.find(/worktree$/).prompt) && r.count(/worktree$/) === 1)
     const bad = await run(ONE, FC, [[/trial: pictures$/, { ok: false, note: 'PICTURES publish error head-mismatch' }]])
     check('full: a pictures failure is a warning, not a stop', bad.q(1).result === 'merged' && bad.res.warnings.some(w => /trial pictures: PICTURES publish error head-mismatch/.test(w)), bad.res.warnings)
     const r2 = await run(ONE, FC, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]])

@@ -55,6 +55,8 @@ alive() { kill -0 "$1" 2>/dev/null; }
 # left <text>: a process whose command starts with <text> still runs. No grep -q:
 # with pipefail, grep -q can close the pipe early and ps then fails the pipeline.
 left() { ps -A -o command= | grep -- "^$1" >/dev/null; }
+# gone <text>: polls up to 5 s until no process whose command starts with <text> runs.
+gone() { local _; for _ in $(seq 1 20); do left "$1" || return 0; sleep 0.25; done; return 1; }
 
 # ---------- guard: exit 3, one row per case ----------
 # name | rule | .env lines (\n) | extra args (\n)
@@ -108,12 +110,12 @@ expect "guard: user secrets file" 3 guard; has "guard: user secrets source" "fro
 rm -rf "$WORK/home/.microsoft"
 new_case; printf '{\n  "name": "x",\n  "scripts": {\n    "seed": "psql -h db.example.test -f seed.sql"\n  }\n}\n' > "$C/wt/package.json"
 expect "guard: package.json scripts" 3 guard; has "guard: package.json source" "from package.json"
-new_case; expect "guard: a run command" 3 run S1 -- curl -s https://api.example.test/
+new_case; expect "guard: a run command" 3 run S1 -- "curl -s https://api.example.test/"
 has "guard: run source" "from run:S1"
 new_case; mkdir -p "$C/t/runs/1/cli"; echo "await page.goto('https://remote.example.test/')" > "$C/t/runs/1/cli/S1.js"
-expect "guard: a cli/ file" 3 run S1 -- node cli/S1.js; has "guard: cli source" "from cli/S1.js"
+expect "guard: a cli/ file" 3 run S1 -- "node cli/S1.js"; has "guard: cli source" "from cli/S1.js"
 new_case; arg outside_hosts=api.example.test
-expect "guard: outside host in a run command" 3 run S1 -- curl -s https://api.example.test/; has "guard: outside in run" "(outside-host-in-test)"
+expect "guard: outside host in a run command" 3 run S1 -- "curl -s https://api.example.test/"; has "guard: outside in run" "(outside-host-in-test)"
 new_case; echo "ssh://core@build.example.test:22" > "$STUB/docker.endpoint"
 expect "guard: remote docker" 3 guard; has "guard: engine rule" "(remote-engine) from engine:docker"
 new_case; arg outside_hosts=build.example.test
@@ -142,6 +144,21 @@ echo "unix:///run/podman/podman.sock" > "$STUB/podman.endpoint"
 new_case; envfile "PAYMENTS_URL=https://api.example.test"; arg outside_hosts=api.example.test
 expect "guard: a listed outside host in .env" 0 guard
 new_case; arg "colour=red"; expect "guard: unknown args key" 2 guard
+
+# ---------- run: one shell string ----------
+new_case; expect "run: more than one word after -- is a usage error" 2 run S1 -- echo a b; has "run: usage" "TRIAL run error usage"
+new_case; expect "run: one shell string runs as written" 0 run S1 -- "printf '%s\\n' 'a&b c'"
+if [ "$(cat "$C/t/runs/1/out/S1.txt")" = "a&b c" ]; then ok; else bad "run: the string keeps its quotes" "$(cat "$C/t/runs/1/out/S1.txt")"; fi
+
+# ---------- the trial folder must be ours ----------
+new_case; chmod 777 "$C/t"; expect "unsafe: a world-writable trial folder" 2 guard; has "unsafe: reason" "TRIAL guard error unsafe-trial-dir"
+chmod 700 "$C/t"
+new_case; chmod 770 "$C/t"; expect "unsafe: a group-writable trial folder" 2 guard; chmod 700 "$C/t"
+new_case; chmod 777 "$C"; expect "unsafe: a world-writable parent" 2 guard; has "unsafe: parent reason" "unsafe-trial-dir"; chmod 700 "$C"
+new_case; ln -s "$C/t" "$C/link"; OUT="$(tr_run guard "$C/link")"; RC=$?
+if [ "$RC" -eq 2 ] && printf '%s' "$OUT" | grep -qF unsafe-trial-dir; then ok; else bad "unsafe: a symlinked trial folder" "exit $RC"; fi
+new_case; ln -s "$C/elsewhere" "$C/t/app.pid"; expect "unsafe: a symlinked app.pid" 2 down
+new_case; chmod 700 "$C/t"; expect "safe: a private trial folder" 0 guard
 
 # ---------- run folder ----------
 new_case; arg check=true
@@ -176,7 +193,7 @@ expect "down: twice" 0 down
 # leader-only stop leaves a process behind and the nothing-left check fails.
 new_case; arg "start=sleep 61 & wait"; arg "ready=false"; arg ready_seconds=3
 expect "up: never ready" 1 up
-sleep 1; if left 'sleep 61'; then bad "up: never ready leaves nothing"; pkill -f '^sleep 61'; else ok; fi
+if gone 'sleep 61'; then ok; else bad "up: never ready leaves nothing"; pkill -f '^sleep 61'; fi
 new_case; arg "start=true"; arg "ready=true"
 expect "up: detached with no stop" 1 up; has "up: detached reason" "detached-without-stop"
 new_case; echo "999999	Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
@@ -186,26 +203,30 @@ new_case; sleep 62 & SPID=$!; PIDS="$PIDS $SPID"; printf '%s\t%s\n' "$SPID" "Thu
 expect "down: another start time" 0 down
 if alive "$SPID"; then ok; else bad "down: another start time kills nothing"; fi
 kill "$SPID" 2>/dev/null
+# The watchdog counts from the app start, just after T0. Alive at 8 s (its time
+# minus 2), dead by 15 s (its time plus 5).
 new_case; arg "start=sleep 63"; arg "ready=true"; arg watchdog_seconds=10
+T0=$(date +%s)
 expect "up: with a short watchdog" 0 up
-APP_PID="$(cut -f1 "$C/t/app.pid")"; sleep 2
+APP_PID="$(cut -f1 "$C/t/app.pid")"
+while [ $(( $(date +%s) - T0 )) -lt 8 ]; do sleep 0.25; done
 if alive "$APP_PID"; then ok; else bad "watchdog: not before its time"; fi
-sleep 6
-if alive "$APP_PID"; then bad "watchdog: stops the app"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
+while alive "$APP_PID" && [ $(( $(date +%s) - T0 )) -lt 15 ]; do sleep 0.5; done
+if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 5 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
 
 new_case; arg check=true; arg check=false; arg "check=sleep 30 & wait"; arg check_seconds=2
 expect "check: pass" 0 check 1; expect "check: fail" 1 check 2; expect "check: timeout" 1 check 3; has "check: timeout reason" "check-3-timeout"
 if [ "$(cut -f1,2 "$C/t/runs/1/checks.tsv" | tr '\t\n' ':,')" = "1:pass,2:fail,3:timeout," ]; then ok; else bad "check: rows" "$(cat "$C/t/runs/1/checks.tsv")"; fi
-sleep 1; if left 'sleep 30'; then bad "check: timeout leaves nothing"; pkill -f '^sleep 30'; else ok; fi
+if gone 'sleep 30'; then ok; else bad "check: timeout leaves nothing"; pkill -f '^sleep 30'; fi
 new_case; arg check=true; arg prepare=false
 expect "prepare: fail" 1 prepare; expect "prepare fail: check 1 pass" 0 check 1
 expect "status: a failed prepare fails the status" 1 status; has "status: prepare fail counts" "TRIAL status fail checks=1/1"
 new_case; arg "prepare=sleep 34 & wait"; arg check_seconds=2
 expect "prepare: timeout" 1 prepare; has "prepare: reason" "prepare-timeout"
-sleep 1; if left 'sleep 34'; then bad "prepare: nothing left"; pkill -f '^sleep 34'; else ok; fi
+if gone 'sleep 34'; then ok; else bad "prepare: nothing left"; pkill -f '^sleep 34'; fi
 new_case; arg "seed=sleep 35 & wait"; arg check_seconds=2; arg ready_seconds=300; arg "start=sleep 64"; arg "ready=true"
 expect "seed: limited by check_seconds" 1 up; has "seed: timeout" "seed-timeout"
-sleep 1; if left 'sleep 35'; then bad "seed: timeout leaves nothing"; pkill -f '^sleep 35'; else ok; fi
+if gone 'sleep 35'; then ok; else bad "seed: timeout leaves nothing"; pkill -f '^sleep 35'; fi
 new_case; arg "seed=sleep 2"; arg check_seconds=60; arg ready_seconds=300; arg "start=sleep 65"; arg "ready=true"
 expect "seed: the min rule never gives zero" 0 up; expect "seed: down" 0 down
 
@@ -220,28 +241,30 @@ data += chunk(b"IDAT", zlib.compress(b"\x00\x00")) + chunk(b"IEND", b"")
 open(sys.argv[1], "wb").write(data)
 PY
 }
-# name | exit | page text (\n) | tEXt | extra args
-while IFS='|' read -r name want text chunk extra; do
+# name | exit | page text (\n) | tEXt | extra args | category | planted value
+while IFS='|' read -r name want text chunk extra category planted; do
   [ -n "$name" ] || continue
   new_case; mkdir -p "$C/t/runs/1/shots"; [ -n "$extra" ] && arg "$extra"
   png "$C/t/runs/1/shots/S1.png" ${chunk:+"$chunk"}
-  text="${text//@FAKE_GH@/$FAKE_GH}"
+  text="${text//@FAKE_GH@/$FAKE_GH}"; planted="${planted//@FAKE_GH@/$FAKE_GH}"
   printf '%b\n' "$text" > "$C/t/runs/1/shots/S1.txt"
   expect "scan $name" "$want" scan 1
   lacks "scan $name: no match in output" "hunter2"
+  [ -n "$planted" ] && lacks "scan $name: no planted value" "$planted"
+  [ -n "$category" ] && has "scan $name: category" "held-$category"
 done <<'EOF'
-clean|0|url: http://localhost:3000/reports\nLeavers: 3 rows||
-a docs link|0|url: http://127.0.0.1:3000/\nHelp: https://docs.example.com/guide||
-made-up e-mail|0|url: http://localhost:3000/\nContact jo@example.test||
-url on an outside host|3|url: https://api.example.test/\nhello||outside_hosts=api.example.test
-url with credentials|3|url: http://localhost/\nsee https://jo:hunter2@localhost/x||
-data-store url|3|url: http://localhost/\npostgres://localhost/app||
-deny host in text|3|url: http://localhost/\nserver sql-shared-01 is busy||deny_hosts=sql-shared
-connection string in tEXt|3|url: http://localhost/\nok|Server=sql.example.test;Database=x;Password=hunter2;|
-token|3|url: http://localhost/\n@FAKE_GH@||
-seen secret|3|url: http://localhost/\nok\nseen: password=hunter2||
-outside e-mail|3|url: http://localhost/\nmail jo@acme-example.co.uk||
-user path|3|url: http://localhost/\nfile at /Users/jo/notes.txt||
+clean|0|url: http://localhost:3000/reports\nLeavers: 3 rows||||
+a docs link|0|url: http://127.0.0.1:3000/\nHelp: https://docs.example.com/guide||||
+made-up e-mail|0|url: http://localhost:3000/\nContact jo@example.test||||
+url on an outside host|3|url: https://api.example.test/\nhello||outside_hosts=api.example.test|url-host|api.example.test
+url with credentials|3|url: http://localhost/\nsee https://jo:hunter2@localhost/x|||url-credentials|jo:hunter2
+data-store url|3|url: http://localhost/\npostgres://localhost/app|||data-store|postgres://
+deny host in text|3|url: http://localhost/\nserver sql-shared-01 is busy||deny_hosts=sql-shared|deny|sql-shared-01
+connection string in tEXt|3|url: http://localhost/\nok|Server=sql.example.test;Database=x;Password=hunter2;||secret|sql.example.test
+token|3|url: http://localhost/\n@FAKE_GH@|||token|@FAKE_GH@
+seen secret|3|url: http://localhost/\nok\nseen: password=hunter2|||secret|password=
+outside e-mail|3|url: http://localhost/\nmail jo@acme-example.co.uk|||email|jo@acme-example.co.uk
+user path|3|url: http://localhost/\nfile at /Users/jo/notes.txt|||user-path|/Users/jo
 EOF
 new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\nclean text\n' > "$C/t/runs/1/shots/S1.txt"
 printf '#!/usr/bin/env bash\necho "token %s"\n' "$FAKE_SLACK" > "$STUB/tesseract"; chmod +x "$STUB/tesseract"

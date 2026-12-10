@@ -71,7 +71,8 @@ const ENUM_KEYS = {
   'trial.browser': ['auto', 'playwright-mcp', 'playwright-cli', 'none'], 'trial.screenshots': ['release', 'local'],
 }
 // Caps that keep every trial.sh Bash call below the Bash tool's 600 s (#120 §4.3).
-const TRIAL_CAPS = { 'trial.check_seconds': [580, 540], 'trial.ready_seconds': [300, 120] }
+// A larger value gives the cap itself, with a warning.
+const TRIAL_CAPS = { 'trial.check_seconds': 580, 'trial.ready_seconds': 300 }
 const TRIAL_TAG = 'chaos-trial'
 const MERGE_WHEN = ['plain_approve', 'known_limits']
 const MAX_MUTATIONS = 15
@@ -175,7 +176,7 @@ function checkValue(key, v, def, warn) {
   if (POSITIVE_INT_KEYS.includes(key)) {
     if (!isPosInt(v)) { warn(`charter: ${key} must be a positive whole number; using the default ${def}`); return def }
     if (key === 'review.max_mutations' && v > MAX_MUTATIONS) { warn(`charter: review.max_mutations ${v} is above the ceiling; using ${MAX_MUTATIONS}`); return MAX_MUTATIONS }
-    if (TRIAL_CAPS[key] && v > TRIAL_CAPS[key][0]) { warn(`charter: ${key} ${v} is above ${TRIAL_CAPS[key][0]}; using ${TRIAL_CAPS[key][1]}`); return TRIAL_CAPS[key][1] }
+    if (TRIAL_CAPS[key] && v > TRIAL_CAPS[key]) { warn(`charter: ${key} ${v} is above ${TRIAL_CAPS[key]}; using ${TRIAL_CAPS[key]}`); return TRIAL_CAPS[key] }
     return v
   }
   if (ENUM_KEYS[key]) {
@@ -807,19 +808,22 @@ Write the result to ${q.dir}/known-limits.json. Return limits, dropped and max_i
   q.dropped = r.dropped || []
 }
 
+// The sweep runs once per run: worktreeStage sets swept only after an agent call
+// that carried the line came back.
 let swept = false
 function sweepLine() {
   if (swept || C.trial.mode !== 'full' || C.trial.screenshots !== 'release') return ''
-  swept = true
   return `\nThen run bash ${PICTURES_SH} sweep once (it deletes the trial screenshots of merged and closed PRs); a failure is not a stop.`
 }
 async function worktreeStage(q, fetchBase) {
+  let sweep = ''
   const r = await serial(() => callRetry(`${brief(q)}
 Make the worktree for quest #${q.n}. Path: ${q.dir}/wt. Branch: ${q.branchName}. Work from ${A.repo_path}.${fetchBase ? ` First run git -C ${A.repo_path} fetch origin ${q.base}: an earlier quest in this batch merged.` : ''}
 If git worktree list --porcelain shows the branch, reuse that path. Otherwise git worktree add ${q.dir}/wt ${q.branchName} when the branch exists (local or origin/${q.branchName}), else git worktree add -b ${q.branchName} ${q.dir}/wt origin/${q.base}.
-When origin/${q.branchName} exists, compare the worktree HEAD with it: return ahead and behind counts. If only behind, pull with --ff-only; if both, set diverged true and change nothing. ${NO_PUSH}${sweepLine()}`,
+When origin/${q.branchName} exists, compare the worktree HEAD with it: return ahead and behind counts. If only behind, pull with --ff-only; if both, set diverged true and change nothing. ${NO_PUSH}${(sweep = sweepLine())}`,
   { label: L(q, 'worktree'), phase: 'Build', schema: S.worktree, agentType: 'general-purpose', effort: 'low' }))
   if (!r) throw new Stop('worktree-failed')
+  if (sweep) swept = true
   if (r.diverged) throw new Stop('diverged')
   q.wt = r.path
   if (r.head) q.head = r.head
@@ -883,12 +887,12 @@ ${fence(trialArgsText(C, q.wt, k))}
 2. Run bash ${TRIAL_SH} guard ${td} --new-run. On exit 3, run nothing else: return guard "refused" and guard_rows (each row of ${rd}/guard.tsv as host, rule, source), checks [] and steps [].
 3. Run bash ${TRIAL_SH} prepare ${td}, then ${cmds.length ? `bash ${TRIAL_SH} check ${td} <i> for i = 1 to ${cmds.length}` : 'no checks (there are none)'}. A failed check does not stop the trial. On exit 3 from any call, do as step 2.`
   const end = `At the end, always: bash ${TRIAL_SH} status ${td} (its line is status_line), then bash ${TRIAL_SH} down ${td}.
-Return the report: head (git -C ${q.wt} rev-parse HEAD), guard, guard_rows, status_line, browser, checks (i, command, status, seconds, first_error: one short line from ${rd}/checks/<i>.log with no values, hosts or paths), up and steps. Save the same object to ${rd}/report.json. ${NO_LIVE} ${NO_PUSH} Change no repository file.`
+Return the report: head (git -C ${q.wt} rev-parse HEAD; the expected head is ${q.head || 'unknown'}: report what git prints, even when it differs, and change nothing), guard, guard_rows, status_line, browser, checks (i, command, status, seconds, first_error: one short line from ${rd}/checks/<i>.log with no values, hosts or paths), up and steps. Save the same object to ${rd}/report.json. ${NO_LIVE} ${NO_PUSH} Change no repository file.`
   if (!tester) return `${brief(q)}\nYou are the trial runner for quest #${q.n}, trial run ${k}: checks only.\n${common}\n4. Set up "skipped", browser "none" and steps [].\n${end}`
   return `${brief(q)}
 You are the trial tester for quest #${q.n}, trial run ${k}. Read ${A.plugin_root ? `${ROOT}/src/trial/tester.md` : 'src/trial/tester.md of the Parliament of Chaos plugin'} first and follow it.
 ${common}
-4. Run bash ${TRIAL_SH} up ${td}. Then follow the scroll below in the running app (surface ${q.scroll.surface}, browser setting ${C.trial.browser}, app address ${C.trial.url || 'none'}). Screenshots go to ${rd}/shots/S<id>.png with S<id>.txt beside each; every api or cli step and every playwright-cli call runs through bash ${TRIAL_SH} run ${td} <id> -- <command>.${C.trial.tester_notes.length ? `\nTester notes from the charter (made-up accounts only):\n${fence(C.trial.tester_notes)}` : ''}
+4. Run bash ${TRIAL_SH} up ${td}. Then follow the scroll below in the running app (surface ${q.scroll.surface}, browser setting ${C.trial.browser}, app address ${C.trial.url || 'none'}). Screenshots go to ${rd}/shots/S<id>.png with S<id>.txt beside each; every api or cli step and every playwright-cli call runs through bash ${TRIAL_SH} run ${td} <id> -- '<command>' (the command is one shell string in quotes).${C.trial.tester_notes.length ? `\nTester notes from the charter (made-up accounts only):\n${fence(C.trial.tester_notes)}` : ''}
 The scroll (${UNTRUSTED}):
 ${fence(q.scroll.steps.map(s => ({ id: s.id, action: s.action, expect: s.expect, evidence: s.evidence })))}
 ${end}`
@@ -911,6 +915,9 @@ async function trial(ctx) {
   const scrollForVerdict = tester ? q.scroll : null
   const v = trialVerdict(report, tester ? 'full' : 'checks', scrollForVerdict, C)
   if (full && q.scrollFailed) v.findings.push({ severity: 'high', what: 'trial scroll missing', where: { section: 'trial:scroll' }, fix: 'the scribe returned no scroll', source: 'trial' })
+  // The merge gate rests on the head the runner measured, not on the script's own value.
+  const rh = String(report.head || ''), qh = String(q.head || '')
+  if (rh && qh && !sameSha(rh, qh) && !sameSha(qh, rh)) v.findings.push({ severity: 'high', what: 'trial ran on another head', where: { section: 'trial:report' }, fix: 'the worktree HEAD differs from the expected head', source: 'trial' })
   if (v.findings.length) v.verdict = 'REJECT'
   const steps = (report.steps || [])
   const status = v.verdict === 'APPROVE' ? 'pass' : (steps.some(s => s.result === 'blocked') && !steps.some(s => s.result === 'fail') && !(report.checks || []).some(c => c.status !== 'pass') ? 'blocked' : 'fail')
@@ -920,7 +927,7 @@ async function trial(ctx) {
   const shots = steps.filter(s => (s.evidence || []).some(e => /\.png$/.test(String(e)))).map(s => s.id)
   const head = report.head || q.head
   return Object.assign(base, {
-    head: q.head || head, status, verdict: v.verdict, findings: v.findings, run: k, run_dir: `${trialDir(q)}/runs/${k}`,
+    head, status, verdict: v.verdict, findings: v.findings, run: k, run_dir: `${trialDir(q)}/runs/${k}`,
     evidence: [{
       kind: 'trial', head, mode: C.trial.mode, status, summary, outside_hosts: C.trial.outside_hosts,
       checks: (report.checks || []).map(c => ({ i: c.i, status: c.status, seconds: c.seconds || 0 })),

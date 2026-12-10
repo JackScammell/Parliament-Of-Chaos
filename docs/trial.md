@@ -41,8 +41,8 @@ The `trial` section of `.github/charter.yml`. Every key is optional. With no
 | `trial.start` | `""` | The command that starts the app, for example `npm run dev`. |
 | `trial.stop` | `""` | The command that stops the app. Needed when `start` returns at once (a detached start, such as `docker compose up -d`). |
 | `trial.ready` | `""` | A local URL that answers 2xx or 3xx when the app is ready, or a command that exits 0. |
-| `trial.ready_seconds` | `120` | How long to wait for ready. At most 300; a larger value gives 120. |
-| `trial.check_seconds` | `540` | The time limit for each check, `prepare` and `seed`. At most 580; a larger value gives 540. These two caps keep every Bash call below 600 seconds. |
+| `trial.ready_seconds` | `120` | How long to wait for ready. At most 300; a larger value gives 300, with a warning. |
+| `trial.check_seconds` | `540` | The time limit for each check, `prepare` and `seed`. At most 580; a larger value gives 580, with a warning. These two caps keep every Bash call below 600 seconds. |
 | `trial.max_minutes` | `30` | The watchdog: the app stops after this time even when nothing stops it. |
 | `trial.url` | `""` | The app address. Local only. |
 | `trial.env_files` | `[]` | Extra config files to scan. A missing file is refused. |
@@ -78,7 +78,8 @@ this rule.
 ## The guard
 
 `trial.sh guard` runs before every check, `prepare`, `up` and `run`, and
-before the implementer and every fixer runs a check. It is fail-closed: it
+before the implementer and every fixer runs a check. A `run` command is one
+shell string, so the guard scans exactly the text that runs. It is fail-closed: it
 scans everything, then refuses every host that is not local, in one message.
 
 **Local hosts:** `localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, `.`,
@@ -161,6 +162,8 @@ is not local, with the key name.
 | A step is blocked (`no-browser`, `not-isolated`, `external-redirect`, `sign-in`, `refused`, `tool-error`) | Fail (`trial:<id>`) |
 | The app is not ready | Fail (`trial:up`); its `app-down` steps add nothing |
 | The report does not match the checks, the scroll or the status line | Fail (`trial:report`) |
+| Mode `checks` with no check commands | Skipped (`skipped: no-checks`); not a pass, and the merge rule allows it |
+| The trial ran on another head than the quest expected | Fail (`trial:report`) |
 | The guard refused | Stop (`trial-refused`) |
 
 ## The pull request block
@@ -214,6 +217,19 @@ with `--extension`: the tester must never use your own browser profile. The
 tester never uses Claude in Chrome, the browser pane or computer use.
 
 ## Permissions and the sandbox
+
+- **The trial folder must be yours.** `trial.sh` and `pictures.sh` stop with
+  `unsafe-trial-dir` when the trial folder is a symlink, is not owned by you,
+  or another user can write to it, or to a folder above it (up to a sticky
+  folder such as `/tmp`). Else another user on the same computer could change
+  `trial.args`. Git Bash has no real owners, so the check is skipped there.
+- **`/chaos:trial --allow-external` runs a stranger's code.** The checks, the
+  build scripts and the app of an outside author's pull request run on your
+  computer. They can read your home folder (for example your `gh` sign-in)
+  and use the network; the guard checks settings, not what the code does.
+  The command asks first and then runs mode `checks` only, unless you also
+  agree to `full`. Use a container or a throwaway virtual machine for code you
+  do not trust.
 
 - Allow `trial.sh` and `pictures.sh` only by their absolute path in the
   plugin folder, for example
