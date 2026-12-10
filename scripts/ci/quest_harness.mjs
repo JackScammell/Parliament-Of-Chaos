@@ -287,6 +287,10 @@ const cases_ = [
       [/capture: repost$/, { ok: true, files: ['src/b.js'] }]])
     check('repost: copies plan.local.md back', /copy plan\.local\.md back/.test(r.find(/capture: repost$/).prompt))
     check('repost: quest builds', r.has(/build: implement$/), r.q(1))
+    const two = await run([{ n: 1, plan_comment_ids: [5] }, { n: 2 }], {}, [
+      [/#1 capture$/, { files: ['a'], parts_found: 1, parts_expected: 2, open_questions_unanswered: 0, local_plan: true, limits: [] }],
+      [/capture: repost$/, { ok: true, files: ['src/a.js'] }]])
+    check('repost: its file list replaces the capture list', !two.res.batch_warnings.some(w => /both change src\/a\.js/.test(w)), two.res.batch_warnings)
   }],
   ['bot wait found false -> bot-timeout', async () => {
     const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: false }]])
