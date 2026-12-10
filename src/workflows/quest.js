@@ -784,12 +784,14 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and po
   q.lastPost = p.posted_at || q.lastPost
 }
 
-// Agents may return a short SHA. Two SHAs match when they are equal, or when both have
-// 7 or more characters and one starts with the other.
-function sameSha(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false
-  if (a === b) return true
-  return a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a))
+// The merge is pinned to a full SHA from gh: 40 lowercase hex characters.
+const FULL_SHA = /^[0-9a-f]{40}$/
+// Earlier agents may return a short SHA. The full SHA (checked against FULL_SHA first)
+// matches when it is equal to the known SHA, or when the known SHA has 7 or more
+// characters and the full SHA starts with it.
+function sameSha(full, known) {
+  if (typeof full !== 'string' || typeof known !== 'string') return false
+  return full === known || (known.length >= 7 && full.startsWith(known))
 }
 
 async function handOver(q, why) {
@@ -813,14 +815,16 @@ async function afterStage(q, reason) {
     // The bot-wait file list can be stale. Read the PR head and file list again here, decide
     // again, and pin the merge to that head with --match-head-commit.
     const fresh = await callRetry(`${brief(q)}
-Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (gh pr view ${q.pr} --json headRefOid --jq .headRefOid), changed (gh pr view ${q.pr} --json changedFiles --jq .changedFiles) and files (gh api repos/${A.repo}/pulls/${q.pr}/files --paginate --jq '.[] | .filename, (.previous_filename // empty)', so a renamed file gives its old and new path).`,
+Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (the full 40-character SHA from gh pr view ${q.pr} --json headRefOid --jq .headRefOid), changed (gh pr view ${q.pr} --json changedFiles --jq .changedFiles) and files (gh api repos/${A.repo}/pulls/${q.pr}/files --paginate --jq '.[] | .filename, (.previous_filename // empty)', so a renamed file gives its old and new path).`,
     { label: L(q, 'after: merge check'), phase: 'After', schema: S.prcheck, agentType: 'general-purpose', effort: 'low' })
     if (!fresh) throw new Stop('merge-failed')
+    // Only a full SHA goes into the merge command text.
+    if (typeof fresh.head !== 'string' || !FULL_SHA.test(fresh.head)) return handOver(q, 'PR head is not a full SHA: needs a person')
     if (!sameSha(fresh.head, q.head)) return handOver(q, 'head changed before the merge: needs a person')
     if (!Array.isArray(fresh.files) || !fresh.files.length) return handOver(q, 'PR file list unknown: needs a person')
     // The REST files list stops at 3000 files, so a larger PR gives a short list.
     if (!Number.isInteger(fresh.changed) || fresh.changed >= 3000) return handOver(q, 'PR file list may be incomplete: needs a person')
-    // Pin the merge to the full SHA from gh, not a short SHA from an agent.
+    // Pin the merge to the full SHA from gh, not a short SHA from an earlier agent.
     q.head = fresh.head
     q.prFiles = fresh.files
     d = decide()

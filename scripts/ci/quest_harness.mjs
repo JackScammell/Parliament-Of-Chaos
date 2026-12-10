@@ -98,22 +98,24 @@ const AsyncFunction = (async () => {}).constructor
 const main = new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'log', 'phase', 'budget', 'workflow', body)
 
 const ok = { ok: true }
+// Fake heads are full 40-character SHAs: the merge check hands over on anything else.
+const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.repeat(40), H9 = '9'.repeat(40)
 const DEFAULT = [
   [/plan: planner$/, { files: ['src/a.js'], open_questions: 0 }],
   [/capture$/, { files: ['src/a.js'], parts_found: 1, parts_expected: 1, open_questions_unanswered: 0, limits: [] }],
   [/plan: post$/, { urls: ['https://example.invalid/c/1'], rev: 1 }],
   [/: panel$/, { agents: [], personal_data: false }],
   [/ r\d+: diff$/, { files: ['src/a.js'] }],
-  [/ fix r\d+$/, { head: 'h2', outcomes: [], files_touched: [] }],
-  [/worktree$/, { path: '/tmp/wt', head: 'h1', ahead: 0, behind: 0, diverged: false }],
-  [/build: implement$/, { ok: true, head_sha: 'h1' }],
-  [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: 'h1' }],
+  [/ fix r\d+$/, { head: H2, outcomes: [], files_touched: [] }],
+  [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }],
+  [/build: implement$/, { ok: true, head_sha: H1 }],
+  [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1 }],
   [/rebuild$/, { limits: [], dropped: [], max_id: 0 }],
-  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'h1' })],
+  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H1 })],
   [/triage$/, { items: [] }],
-  [/: push/, { head: 'h3', pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
+  [/: push/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
   [/(: reply|hand over)$/, ok],
-  [/after: merge check$/, { head: 'h1', changed: 1, files: ['src/a.js'] }],
+  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'] }],
   [/after: merge$/, { merged: true }],
   [/ r\d+: /, { verdict: 'APPROVE', findings: [] }],
 ]
@@ -155,9 +157,9 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
 const ONE = [{ n: 1 }]
 const MERGE = { merge: { allowed: true } }
 const MERGE_KL = { merge: { allowed: true, when: ['plain_approve', 'known_limits'] } }
-const fixAll = action => (p, k) => ({ head: 'h2', files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'not-a-problem', reason: 'r' })) })
+const fixAll = action => (p, k) => ({ head: H2, files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'not-a-problem', reason: 'r' })) })
 const triageAll = action => p => ({ items: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'known-limit', reason: 'r' })) })
-const bot = (verdict, findings, round) => (p, k) => ({ found: true, round: round || k, verdict: typeof verdict === 'function' ? verdict(k) : verdict, findings: typeof findings === 'function' ? findings(k) : findings, files: ['src/a.js'], head: 'h1' })
+const bot = (verdict, findings, round) => (p, k) => ({ found: true, round: round || k, verdict: typeof verdict === 'function' ? verdict(k) : verdict, findings: typeof findings === 'function' ? findings(k) : findings, files: ['src/a.js'], head: H1 })
 const BF = (what = 'Name is unclear', sev = 'low') => ({ severity: sev, what, where: { file: 'src/a.js', line: 12 }, comment_id: 'c1' })
 
 const cases_ = [
@@ -268,18 +270,18 @@ const cases_ = [
   }],
   ['protected files -> no merge', async () => {
     for (const f of ['.github/charter.yml', '.github/CODEOWNERS', '.github/workflows/gate.yml', '.claude-plugin/plugin.json']) {
-      const r = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: 1, verdict: 'APPROVE', findings: [], files: [f], head: 'h1' })]])
+      const r = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: 1, verdict: 'APPROVE', findings: [], files: [f], head: H1 })]])
       check(`protected ${f}: no merge`, !r.has(/after: merge$/) && /touches protected files/.test(r.q(1).line))
     }
   }],
   ['merge check: fresh PR file list and head decide again; the merge is pinned to the head', async () => {
     const ok_ = await run(ONE, MERGE)
-    check('merge check: runs before the merge, merge pins the head', ok_.idx(/after: merge check$/) >= 0 && ok_.idx(/after: merge check$/) < ok_.idx(/after: merge$/) && /--match-head-commit h1/.test(ok_.find(/after: merge$/).prompt))
-    const prot = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', changed: 2, files: ['src/a.js', '.github/workflows/gate.yml'] }]])
+    check('merge check: runs before the merge, merge pins the head', ok_.idx(/after: merge check$/) >= 0 && ok_.idx(/after: merge check$/) < ok_.idx(/after: merge$/) && new RegExp(`--match-head-commit ${H1}`).test(ok_.find(/after: merge$/).prompt))
+    const prot = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 2, files: ['src/a.js', '.github/workflows/gate.yml'] }]])
     check('merge check: a protected file in the fresh list -> no merge', !prot.has(/after: merge$/) && /touches protected files/.test(prot.q(1).line), prot.q(1).line)
-    const moved = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h9', changed: 1, files: ['src/a.js'] }]])
+    const moved = await run(ONE, MERGE, [[/after: merge check$/, { head: H9, changed: 1, files: ['src/a.js'] }]])
     check('merge check: head moved -> no merge', !moved.has(/after: merge$/) && /head changed before the merge/.test(moved.q(1).line), moved.q(1).line)
-    const none = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', changed: 0, files: [] }]])
+    const none = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 0, files: [] }]])
     check('merge check: empty fresh list -> no merge', !none.has(/after: merge$/) && /PR file list unknown/.test(none.q(1).line), none.q(1).line)
     const nul = await run(ONE, MERGE, [[/after: merge check/, null]])
     check('merge check: no result -> merge-failed after one re-dispatch, no merge', nul.q(1).result === 'merge-failed' && nul.count(/after: merge check/) === 2 && !nul.has(/after: merge$/), nul.q(1))
@@ -287,18 +289,22 @@ const cases_ = [
     const short = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1234' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
     check('merge check: short SHA from the wait matches the full SHA -> merged, pinned to the full SHA', short.q(1).result === 'merged' && new RegExp(`--match-head-commit ${FULL}`).test(short.find(/after: merge$/).prompt), short.q(1))
     const rev = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: FULL })], [/after: merge check$/, { head: 'abc1234', changed: 1, files: ['src/a.js'] }]])
-    check('merge check: full SHA from the wait matches a short fresh SHA -> merged', rev.q(1).result === 'merged', rev.q(1))
+    check('merge check: a short fresh SHA -> no merge', !rev.has(/after: merge$/) && /PR head is not a full SHA/.test(rev.q(1).line), rev.q(1).line)
+    for (const head of [FULL.toUpperCase(), `${FULL} --admin`, '', 42]) {
+      const bad = await run(ONE, MERGE, [[/after: merge check$/, { head, changed: 1, files: ['src/a.js'] }]])
+      check(`merge check: fresh head ${JSON.stringify(head)} -> no merge`, !bad.has(/after: merge$/) && /PR head is not a full SHA/.test(bad.q(1).line), bad.q(1).line)
+    }
     const other = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1235' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
     check('merge check: a different short SHA -> no merge', !other.has(/after: merge$/) && /head changed before the merge/.test(other.q(1).line), other.q(1).line)
     const tiny = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
     check('merge check: a SHA prefix under 7 characters -> no merge', !tiny.has(/after: merge$/) && /head changed before the merge/.test(tiny.q(1).line), tiny.q(1).line)
-    const big = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', changed: 3000, files: ['src/a.js'] }]])
+    const big = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 3000, files: ['src/a.js'] }]])
     check('merge check: 3000 changed files -> no merge', !big.has(/after: merge$/) && /PR file list may be incomplete/.test(big.q(1).line), big.q(1).line)
-    const noCount = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', files: ['src/a.js'] }]])
+    const noCount = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, files: ['src/a.js'] }]])
     check('merge check: no changed-file count -> no merge', !noCount.has(/after: merge$/) && /PR file list may be incomplete/.test(noCount.q(1).line), noCount.q(1).line)
   }],
   ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
-    const behind = { merged: false, behind: true, head: 'h1', posted_at: '2026-01-01T01:00:00Z' }
+    const behind = { merged: false, behind: true, head: H1, posted_at: '2026-01-01T01:00:00Z' }
     const MB2 = { merge: { allowed: true, max_bot_rounds: 2 } }
     const once = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? behind : { merged: true })]])
     check('behind once: bot round 2, then merged', once.q(1).result === 'merged' && once.count(/after: merge$/) === 2 && once.q(1).line === '#1 → PR #100 merged after 2 bot rounds', once.q(1))
@@ -312,18 +318,18 @@ const cases_ = [
   }],
   ['resumed quest: unpushed commits are reviewed, then pushed; diverged stops', async () => {
     const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
-    const r = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 2, behind: 0, diverged: false }]])
+    const r = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }]])
     const rev = r.idx(/bot-fix r1: correctness$/)
     check('ahead: review of the local commits before the push', rev >= 0 && rev < r.idx(/bot: push unpushed$/) && r.idx(/bot: push unpushed$/) < r.idx(/bot wait 1$/), r.calls.map(c => c.label))
     check('ahead: review diff is the local commits only', /diff origin\/issue-1-x\.\.HEAD/.test(r.find(/bot-fix r1: diff$/).prompt))
     check('ahead: push replaces the known-limits block', /chaos:quest known-limits/.test(r.find(/bot: push unpushed$/).prompt))
-    const rej = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: 'h5', pushed: false, push_rejected: true, on_remote: false }]])
+    const rej = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pushed: false, push_rejected: true, on_remote: false }]])
     check('ahead: rejected push -> push-failed, no bot wait', rej.q(1).result === 'push-failed' && !rej.has(/bot wait \d+$/), rej.q(1))
     for (const p of [{ push_rejected: true }, { push_rejected: false, on_remote: false }]) {
-      const x = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: 'h5', pushed: false, ...p }]])
+      const x = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pushed: false, ...p }]])
       check(`ahead: push ${JSON.stringify(p)} -> push-failed`, x.q(1).result === 'push-failed' && !x.has(/bot wait \d+$/), x.q(1))
     }
-    const d = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 1, behind: 1, diverged: true }]])
+    const d = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 1, diverged: true }]])
     check('diverged: stop, no push and no bot wait', d.q(1).result === 'diverged' && !d.has(/push|bot wait/), d.q(1))
   }],
   ['bot: critical triaged as a limit -> critical-unfixed', async () => {
@@ -342,12 +348,12 @@ const cases_ = [
     check('max_bot_rounds boundary: merged', r.q(1).result === 'merged', r.q(1))
   }],
   ['push rejected -> push-failed, no reply', async () => {
-    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF('Off by one', 'medium')])], [/: push/, { head: 'h1', pushed: false, push_rejected: true, on_remote: false }]])
+    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF('Off by one', 'medium')])], [/: push/, { head: H1, pushed: false, push_rejected: true, on_remote: false }]])
     check('push-failed: result', r.q(1).result === 'push-failed', r.q(1))
     check('push-failed: no reply or merge', !r.has(/: reply$|after: merge$/))
   }],
   ['bot wait with no PR file list -> no merge', async () => {
-    const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: true, round: 1, verdict: 'APPROVE', findings: [], files: [], head: 'h1' }]])
+    const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: true, round: 1, verdict: 'APPROVE', findings: [], files: [], head: H1 }]])
     check('no file list: no merge, hand-over says why', !r.has(/after: merge$/) && /PR file list unknown/.test(r.q(1).line), r.q(1).line)
   }],
   ['bot: reworded repeat accepted by triage -> known-limits, no rerun', async () => {
@@ -422,8 +428,8 @@ const cases_ = [
     const t = setTimeout(() => release(), 2000)
     const sep = await run([{ n: 1 }, { n: 2 }], {}, [
       [/#(\d) plan: planner$/, (p, k, m) => ({ files: [`f${m[1]}.js`], open_questions: 0 })],
-      [/#1 build: implement$/, async () => { await gate; return { ok: true, head_sha: 'h1' } }],
-      [/#2 build: implement$/, () => { secondStarted = true; release(); return { ok: true, head_sha: 'h1' } }]])
+      [/#1 build: implement$/, async () => { await gate; return { ok: true, head_sha: H1 } }],
+      [/#2 build: implement$/, () => { secondStarted = true; release(); return { ok: true, head_sha: H1 } }]])
     clearTimeout(t)
     check('separate: #2 build started before #1 build was released', secondStarted && sep.idx(/#2 build: implement/) < sep.idx(/#1 build r1: diff/))
   }],
