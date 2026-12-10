@@ -1,0 +1,207 @@
+---
+description: Write the repository charter (.github/charter.yml) for /chaos:quest — detects what it can, asks the rest one question at a time, and opens a pull request it never merges
+effort: medium
+argument-hint: "[--dry-run]"
+---
+
+# Setup Charter
+
+Write the **charter** for this repository: the rules file `.github/charter.yml`
+that `/chaos:quest` reads from the base branch. The command finds what it can
+by itself, asks the person the rest **one question at a time**, shows the file,
+and opens a pull request with it.
+
+> **This command never merges.** The charter controls merges, so a person must
+> review and merge its pull request. The command never enables auto-merge. It
+> writes nothing to the person's own checkout: it works in a temporary worktree.
+
+Run this command in the main session. Do **not** fork it: it pushes a branch
+and opens a pull request, and those steps must start from a main-session
+command (`.claude/rules/agent-standards.md`, the rule about pushes).
+
+## Usage
+
+```
+/chaos:setup-charter [--dry-run]
+```
+
+- `--dry-run`: detect, ask, and show the file. Write, push and open nothing.
+
+Run it again at any time to change the rules (change mode, step 2).
+
+## Process
+
+`<owner>/<repo>` is the current repository and `<default>` is its default branch.
+
+### Step 1 — Detect
+
+Find each fact below with no question. Show each fact with its source, for
+example `bot.workflow = review-bot.yml (found: .github/workflows/review-bot.yml has a /council trigger)`.
+Read every file from `origin/<default>` (`git fetch origin` once, then
+`git show origin/<default>:<path>` or `git ls-tree origin/<default> <dir>/`),
+not from the working tree.
+
+| Fact | How to find it | Charter key |
+|---|---|---|
+| Repository and default branch | `gh repo view --json nameWithOwner,defaultBranchRef` | (base for every read) |
+| An existing charter | `git show origin/<default>:.github/charter.yml`. If found, use **change mode** (step 2). | all |
+| A review bot | Each `.github/workflows/*.yml` with a `pull_request` trigger and an `issue_comment` trigger that checks for a comment that starts with `/` (for example `startsWith(github.event.comment.body, '/council')`). One file → `bot.enabled: true` and `bot.workflow` = its file name. No file → `bot.enabled: false`. More than one → ask which (before question 1). | `bot.enabled`, `bot.workflow` |
+| The rerun comment | The `/` words in that trigger. One word → that word. More than one → question 1. | `bot.rerun_comment` |
+| The bot account and its verdict line | `gh pr list --state merged --limit 5 --json number`, then `gh api repos/<owner>/<repo>/pulls/<p>/reviews` for each. Take the reviews by a login that ends in `[bot]`. The most common login is `bot.author`. Test the default `verdict_regex` (`\*\*Verdict:\*\*\s*([A-Z-]+)`) on their bodies. If it reads no verdict and the bodies put a mark (for example an emoji) between `**Verdict:**` and the token, use `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` and test it again. Test `round_regex` (`Review bot`) the same way. Nothing found → the defaults. | `bot.author`, `bot.verdict_regex`, `bot.round_regex` |
+| A pull request writer skill and an issue writer skill | The session's own skill list. A skill whose description says that it opens a pull request (or raises an issue) is a candidate. Name no skill in advance. | `pr.skill`, `issue.skill` |
+| Check commands | `package.json` scripts `test`, `lint`, `typecheck` → `npm test` / `npm run <name>` (`pnpm` or `yarn` when its lock file is there); any `*.csproj` or `*.sln` → `dotnet test`; `pyproject.toml`, `pytest.ini` or `setup.cfg` with pytest settings → `python -m pytest`; a `Makefile` with a `test:` target → `make test`. | `checks.commands` |
+| Merge methods the repository allows | `gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed` | `merge.method` (recommended answer) |
+| Branch protection | `gh api repos/<owner>/<repo>/branches/<default>/protection`. A 403 or 404 means "not known". Required reviews > 0 → the recommended answer to question 3 stays No, and says why. | (recommendation only) |
+| Branch names in use | `gh pr list --state merged --limit 20 --json headRefName`. If most of the names match one of `issue-{n}-{slug}`, `fix/{n}-{slug}` or `feature/issue-{n}-{slug}`, use that pattern; else the default. | `branch.pattern` |
+| The person | `gh api user --jq .login` | `pr.assignee` (shown at step 3; the person can change it there) |
+| A CODEOWNERS file | `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` on the default branch | (step 4) |
+| An open charter PR | `gh pr list --state open --json number,url,files`, filtered to PRs that change `.github/charter.yml`. One found → show it and ask: "Change PR #<p> instead of opening a new one?" Yes → step 5 works on that PR's branch and pushes to it, with no new PR. | (all) |
+
+### Step 2 — Ask
+
+Ask only what step 1 did not find. Ask **one question at a time**, and wait for
+the answer before the next question. Give the recommended answer first; the
+person can accept it with one word ("yes" or "ok"). Ask the questions in this
+order, and only when they apply. Each question names the charter key it fills.
+
+1. More than one rerun word: "Which comment starts the review bot again?"
+   Recommended: the first word in the trigger. → `bot.rerun_comment`
+2. a. At least one pull request writer skill was found: "Which skill writes
+   your pull requests? Answer `none` for plain `gh`." Recommended: the first
+   candidate. → `pr.skill`
+   b. At least one issue writer skill was found: "Which skill writes your
+   issues? Answer `none` for plain `gh`." Recommended: the first candidate.
+   → `issue.skill`
+3. "May a quest merge a pull request by itself?" Recommended: No (and, when
+   branch protection asks for reviews, say so). → `merge.allowed`
+4. Only if 3 is yes: "Merge on a plain bot approve only, or also when only
+   known limits are left?" Recommended: plain approve only. → `merge.when`
+5. Only if 3 is yes: "What is the largest number of bot rounds before a merge?"
+   Recommended: no limit. → `merge.max_bot_rounds`
+6. Only if 3 is yes and more than one merge method is allowed: "Which merge
+   method?" Recommended: the first allowed of merge, squash, rebase.
+   → `merge.method`
+7. "Who reviews the pull request when a quest does not merge it?" Recommended:
+   nobody. → `after.request_review`
+8. "Do you want to add writing rules for every text the quest writes?"
+   Recommended: none. → `writing.rules`
+9. "Do you want a CODEOWNERS line for the charter?" Recommended: yes when a
+   CODEOWNERS file exists; no when none exists. → (step 4)
+
+Later commands add their questions to this list and their keys to the template
+below, under the reserved keys `trial` (`/chaos:trial`) and `dungeon_master`
+(`/chaos:dungeon-master`).
+
+**Change mode** (a charter already exists on the default branch). The first
+question is "Which rule do you want to change?", with the current value of each
+rule. Then ask only about the rules that the person names, plus each key in the
+template that the current charter does not have yet (so new questions from later
+commands appear on a re-run). Every other value stays as it is.
+
+### Step 3 — Write and show
+
+1. Fill the template below with the found facts and the answers.
+2. Write `version: 1`, then only these keys:
+   - each key whose value differs from the template default;
+   - each key that the person chose from more than one option found in the
+     repository (questions 1, 2a, 2b and 6), so that choice is on record.
+3. Put one comment on each key that says where its value came from, for
+   example `# found: 12 of the last 20 merged PR branches` or
+   `# answer to question 3`.
+4. `merge.allowed` is written only as the boolean `true` or `false`.
+5. Before you show the file, remove from it any secret, token, password,
+   private host name, local user path (`/Users/<name>`, `C:\Users\<name>`) or
+   e-mail address.
+6. Show the whole file. Ask: "Open a pull request with this charter?"
+   With `--dry-run`, show the file and stop here.
+
+The template (the shipped defaults of `/chaos:quest`; the reference is in
+`docs/quest.md`). It must resolve with no warnings and with `merge.allowed: false`;
+the quest harness and conformance check 12 test this block.
+
+<!-- chaos:charter-template -->
+```yaml
+version: 1
+branch:
+  pattern: "issue-{n}-{slug}"        # {n}, {slug} (from the title, max 40 chars)
+plan:
+  detect: "^\\*\\*Plan for #{n}"     # first line of an existing plan comment (the marker also counts)
+  open_questions: stop               # stop | build_on_defaults
+loops:
+  max_rounds: 6                      # plan and build review loops
+  max_fix_rounds: 5                  # bot-fix review loop
+review:
+  max_mutations: 5                   # ceiling, never more than 15
+  extra_angles: []                   # [{ key, role, angle, stage: plan|build, floor: false }]
+checks:
+  commands: []                       # shared with /chaos:trial
+commit:
+  trailer: ""
+pr:
+  skill: ""                          # empty = plain gh
+  skill_answers: ""                  # free text passed to the skill
+  closing_line: "Closes #{n}"
+  draft: false
+  assignee: ""
+  labels: []
+issue:
+  skill: ""                          # empty = plain gh
+bot:
+  enabled: true
+  workflow: review-bot.yml
+  author: "github-actions[bot]"
+  round_regex: "Review bot"
+  verdict_regex: "\\*\\*Verdict:\\*\\*\\s*([A-Z-]+)"
+  approve_token: APPROVE
+  notes_tokens: [APPROVE-WITH-NOTES] # only these (or approve) may merge with known limits
+  fix_policy: ""                     # empty = the default triage policy
+  rerun_comment: "/council"
+  wait_minutes: 60
+  max_rounds: 4
+merge:
+  allowed: false
+  when: [plain_approve]              # plain_approve | known_limits
+  max_bot_rounds: null
+  method: merge                      # merge | squash | rebase
+after:
+  request_review: []
+  mark_ready: true
+writing:
+  rules: []                          # free-text rules given to every agent that writes text
+batch:
+  max_issues: 3
+# Reserved for later commands: trial (/chaos:trial), lexicon, dungeon_master (/chaos:dungeon-master)
+```
+
+### Step 4 — CODEOWNERS (optional)
+
+If the person said yes to question 9, add the line
+`/.github/charter.yml @<login>` to the CODEOWNERS file that step 1 found, or
+make `.github/CODEOWNERS` with that one line. `<login>` is the person from
+step 1, unless the person gives another owner. Then branch protection can ask
+for the owner's review of every charter change.
+
+### Step 5 — The pull request
+
+1. Make a worktree from `origin/<default>` on a new branch
+   `chaos-charter-<stamp>` (`<stamp>` = `date -u +%Y%m%dT%H%M`) in
+   `${TMPDIR:-/tmp}/chaos-charter/<owner>-<repo>-<stamp>`:
+   `git worktree add -b chaos-charter-<stamp> <path> origin/<default>`.
+   In change mode on an open charter PR, use that PR's branch instead
+   (`git worktree add <path> <branch>`).
+2. Write `.github/charter.yml` (and the CODEOWNERS change) in the worktree.
+   Commit with the new charter's `commit.trailer`, if set.
+3. Push with `git push -u origin <branch>`. Never `--force`.
+4. Open the PR (skip this on an existing charter PR). With the new charter's
+   `pr.skill` set, use that skill with the Skill tool; else use
+   `gh pr create --base <default> --body-file <file>`. The body says what the
+   charter allows, lists each answer, and ends with: "This file controls
+   merges. A person must review and merge it; a quest never merges a change to
+   it." Apply the step 3 secret check to the body too.
+5. Print the PR URL. Remove the worktree with `git worktree remove <path>`.
+   Never merge. Never enable auto-merge.
+
+## Related Commands
+
+- `/chaos:quest` — reads this charter from the base branch and runs the quests.
+- `docs/quest.md` — the charter reference, the loop rule and three example charters.
