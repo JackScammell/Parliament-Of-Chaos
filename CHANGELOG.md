@@ -5,6 +5,44 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.31.0] - 2026-12-10
+
+**"The Quest"**: one command now takes an issue from plan to pull request and through the
+review bot, and a second command writes the rules it follows.
+
+### Added
+
+#### /chaos:quest and /chaos:setup-charter (#118)
+
+- **New command `/chaos:quest` (experimental).** It takes one to three issues from plan to pull
+  request, then through the review bot. Each issue is a quest. The command does a preflight in
+  the main session, then starts the shipped workflow script `src/workflows/quest.js` once. A
+  council, then a parliament of grumpy reviewers, reviews the plan and the build under one
+  fixed loop rule. The run needs no person until it ends, and it prints one line for each
+  quest with the next step. Unlike `/commit-and-push`, it pushes and opens pull requests.
+- **It merges only when the charter allows it.** The repository charter,
+  `.github/charter.yml`, is read from the base branch. The default is `merge.allowed: false`.
+  The script makes the merge decision, not a prompt. A quest never merges a change to the
+  charter, the workflows, a CODEOWNERS file or the plugin manifest.
+- **New command `/chaos:setup-charter` (experimental).** It finds what it can in the
+  repository, asks the rest one question at a time, and opens a pull request with
+  `.github/charter.yml`. It never merges that pull request.
+- **Docs and examples.** `docs/quest.md` explains the stages, the loop rule, the stop rules,
+  the charter keys and the permissions a run needs. `docs/examples/charter/` holds three
+  example charters. This repository has its own `.github/charter.yml`.
+- **New conformance check 12 (`charter`).** It checks the example charters, this
+  repository's charter and the setup-charter template: known keys only, no removed key,
+  `merge.allowed` a boolean and false in the template, and safe round values. Check 8 replays
+  a new probe corpus for it.
+- **New test `scripts/ci/quest_fixture.sh`.** It runs the workflow script with fake agents
+  (`scripts/ci/quest_harness.mjs`) and resolves the setup-charter template. The conformance
+  job of the Gate runs it.
+
+### Changed
+
+- **68 commands.** The manifest, `/list-commands` and every command count now include the two
+  new commands (Developer Workflow 15).
+
 ## [1.30.0] - 2026-12-10
 
 **"The Right Price"**: agents now run on the model that suits their job. Reviewers get more
@@ -1207,6 +1245,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.31.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.30.0...v1.31.0
 [1.30.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.29.0...v1.30.0
 [1.29.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.28.0...v1.29.0
 [1.28.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.27.0...v1.28.0
