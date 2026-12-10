@@ -498,6 +498,7 @@ function resolveContracts(raw) {
 }
 
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
+const validPost = v => typeof v === 'string' && ISO_UTC.test(v) && !Number.isNaN(Date.parse(v))
 // The one wording that asks an agent for the rerun comment time; botWaitRules needs exactly this format.
 const POSTED_AT = 'posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'
 
@@ -505,7 +506,7 @@ const POSTED_AT = 'posted_at (the created_at of the rerun comment as GitHub retu
 // a /council run is an issue_comment run on the default branch, so its headSha is never the PR head.
 function botWaitRules({ repo, pr, head, botRound, lastPost, bot }) {
   const h = head || 'the PR head'
-  const post = typeof lastPost === 'string' && ISO_UTC.test(lastPost) && !Number.isNaN(Date.parse(lastPost)) ? lastPost : ''
+  const post = validPost(lastPost) ? lastPost : ''
   const target = botRound > 0
     ? `its commit_id is ${h}, and the number of reviews by ${bot.author} on this PR is above ${botRound}`
     : `its commit_id is ${h} (the newest such review)`
@@ -1254,7 +1255,7 @@ async function botStage(q) {
     const first = q.waits === 1
     await enterWait()
     let w
-    if (q.lastPost && !(ISO_UTC.test(q.lastPost) && !Number.isNaN(Date.parse(q.lastPost)))) log(`#${q.n} bot wait: posted_at ${JSON.stringify(q.lastPost).slice(0, 40)} is not UTC ISO; using the wait start`)
+    if (q.lastPost && !validPost(q.lastPost)) log(`#${q.n} bot wait: posted_at ${JSON.stringify(q.lastPost).slice(0, 40)} is not UTC ISO; using the wait start`)
     try {
       w = await call(`${brief(q)}
 Wait for the review bot on PR #${q.pr} of ${A.repo}. The bot is ${C.bot.author}; its workflow is ${C.bot.workflow}; its review body matches /${C.bot.round_regex}/ and the verdict matches /${C.bot.verdict_regex}/.
