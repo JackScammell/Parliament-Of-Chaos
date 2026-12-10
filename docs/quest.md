@@ -213,14 +213,15 @@ In the bot loop, after each bot review, in this order:
 
    How the bot wait works: the quest watches for the bot review, not the bot
    run, because a `/council` run is an issue_comment run on the default
-   branch, so its head SHA is never the PR head. When the PR already has a bot
-   review, the wait also needs the number of bot reviews on the pull request
+   branch, so its head SHA is never the PR head. After the first bot round of
+   this run, the wait also needs the number of bot reviews on the pull request
    to rise above the last round count. If every bot run ends with no review,
    the wait ends 5 minutes after the last run (and not less than 5 minutes
    after the wait starts), or at `bot.wait_minutes`. With a rerun comment,
    only issue_comment runs created at or after the comment minus 60 seconds
    count. Without one, a pull_request run for the PR head counts (when the PR
-   already has a bot review, only if created after the newest one), or an
+   after the first bot round of this run, only if created after the newest
+   bot review), or an
    issue_comment run created at or after the wait start minus 60 seconds.
    Skipped runs are ignored. When the wait ends with no review, the quest
    stops with this rule, `bot-timeout`.
