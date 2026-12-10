@@ -127,6 +127,8 @@ check('questStats: the keys are the allow-list, no tokens key', JSON.stringify(O
 const errQ = Object.assign(fakeQ(), { outcome: 'error', stopReason: null, error: 'build: failed in /Users/x/wt' })
 errQ.stage = 'build'
 check('questStats: an error gives error-<stage> and no message', P.questStats(errQ).stop_reason === 'error-build' && !JSON.stringify(P.questStats(errQ)).includes('/Users/'))
+const hyphenQ = Object.assign(fakeQ(), { outcome: 'error', stopReason: null, stage: 'bot-fix' })
+check('questStats: a hyphenated stage gives error-bot-fix', P.questStats(hyphenQ).stop_reason === 'error-bot-fix')
 const badMarks = Object.assign(fakeQ(), { marks: [{ stage: 'plan', start: 'bad', end: 'worse' }] })
 check('questStats: malformed marks give stage_seconds {}', JSON.stringify(P.questStats(badMarks).stage_seconds) === '{}')
 const manyV = Object.assign(fakeQ(), { roundVerdicts: Array.from({ length: 70 }, (_, i) => ({ stage: 'plan', bot_round: 0, round: i + 1, verdicts: {} })) })

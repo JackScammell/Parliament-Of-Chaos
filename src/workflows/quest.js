@@ -597,7 +597,7 @@ function questStats(q) {
   } catch (e) { for (const k of Object.keys(stageSeconds)) delete stageSeconds[k] }
   const outcome = LOG_OUTCOMES.includes(q.outcome) ? q.outcome : 'error'
   let stop = q.stopReason === null || q.stopReason === undefined ? null : logCode(q.stopReason)
-  if (outcome === 'error') stop = logCode(`error-${/^[a-z]+$/.test(String(q.stage)) ? q.stage : 'start'}`)
+  if (outcome === 'error') stop = logCode(`error-${/^[a-z][a-z-]{0,30}$/.test(String(q.stage)) ? q.stage : 'start'}`)
   return {
     n: logInt(q.n), pr: logInt(q.pr), outcome, stop_reason: stop, loops,
     bot_rounds: logInt(q.botRound) || 0,

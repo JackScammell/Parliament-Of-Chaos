@@ -403,7 +403,10 @@ remote entry is marked "Not checked: remote source, review before install". MCP
 servers outside a marketplace are out of scope: there is no trusted list of them
 on this computer.
 
-**Run it each week.** Run `/chaos:moot` on your own computer each Wednesday. A local run can read the marketplace files, so the tools section is checked. See `commands/moot.md`, "Run it each week".
+**Run it each week.** Run `/chaos:moot` on your own computer each Wednesday.
+A local run can read the marketplace files, so the tools section is checked.
+Do not use a cloud `/schedule` task: it cannot read the marketplace files on
+this computer. See `commands/moot.md`, "Run it each week".
 
 ## The charter
 

@@ -34,8 +34,8 @@ Run this command in the main session.
 
 ## Options
 
-- `--since` / `--until`: the window, as `YYYY-MM-DD`. Default: the last 7 days,
-  up to today.
+- `--since` / `--until`: the window, as `YYYY-MM-DD`. Default: `--until` is today (UTC,
+  `date -u +%F`) and `--since` is 7 days before.
 - `--tools`: run only the tools section (step "Tools that could help").
 
 ## Process
@@ -63,13 +63,14 @@ gh issue list --state closed --search "closed:<since>..<until>" --limit 200 \
 
 Do not ask a question when the list has 200 entries: the moot asks no
 questions. Go on with the 200 issues. `summarise` adds the problem
-`window-truncated`. It skips issues with the state reason `NOT_PLANNED` or
+`window-truncated`. `summarise` skips issues with the state reason `NOT_PLANNED` or
 `DUPLICATE`.
 
 ### Step 3 — Read the comments
 
 For each issue, run
 `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp > <tmp>/comments-<n>.json`.
+The files hold comment text and logins of other people. Step 7 deletes them.
 Use `--slurp`: without it, `--paginate` prints one array for each page one after
 the other, and that is not valid JSON. `moot.py` joins the pages.
 
@@ -79,6 +80,9 @@ the other, and that is not valid JSON. `moot.py` joins the pages.
 python3 "${CLAUDE_PLUGIN_ROOT}/src/moot/moot.py" summarise \
   --issues <tmp>/issues.json --comments-dir <tmp> --since <since> --until <until>
 ```
+
+`summarise` counts only quest logs from `OWNER`, `MEMBER` or `COLLABORATOR`
+comments. An issue with no such log counts under `by_hand`.
 
 It prints a stats JSON: `quests`, `by_hand` (issues with no log), `outcomes`,
 `clean_merges`, `stages`, `loops`, `bot_cap`, `fallbacks`, `stop_reasons`,
@@ -116,8 +120,8 @@ holds a template from #122, use it. Else use these sections, in this order:
    may be cut at 200 issues: run again with --since/--until."
 4. `## Done by hand`: the issue numbers only, as links.
 5. `## Tools that could help` (next step). When `discover` returns
-   `checked: false`, write only: "Not checked on this run: run `/chaos:moot --tools`
-   on your computer."
+   `checked: false`, write only: "Not checked on this run: no marketplace files were found
+   under `~/.claude/plugins`."
 6. `## Data`: the window, the quest count, and the stats JSON in a `<details>`
    block.
 
@@ -149,6 +153,9 @@ and prefer a confirmed entry. MCP servers outside a marketplace are out of scope
 
 Print the report path and say: "Choose what to act on. The moot changes nothing
 in quest."
+
+Then run `rm -rf <tmp>` to delete the downloaded issues and comments. Run it also
+when an earlier step fails.
 
 ## Run it each week
 

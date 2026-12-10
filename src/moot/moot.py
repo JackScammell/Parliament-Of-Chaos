@@ -147,10 +147,16 @@ def summarise(issues_path, comments_dir, since, until):
 
 # ---------- discover ----------
 
+# Imperative words that a prompt-injection payload needs; such a description is withheld, not cut.
+_DENY = re.compile(r"\b(ignore|disregard|run|execute|curl|install)\b|\bgh ", re.I)
+
+
 def _clean_description(v):
     s = v if isinstance(v, str) else ""
     s = "".join(c for c in s if unicodedata.category(c)[0] != "C" and c not in "`<>[]()!")
-    return s[:200]
+    if _DENY.search(s):
+        return "[description withheld]"
+    return s[:120]
 
 
 def _extensions(repo):
@@ -200,7 +206,10 @@ def _skills(entry, folder):
         return len(skills)
     if folder:
         d = os.path.join(folder, "skills")
-        return sum(1 for x in os.listdir(d) if os.path.isdir(os.path.join(d, x))) if os.path.isdir(d) else 0
+        try:
+            return sum(1 for x in os.listdir(d) if os.path.isdir(os.path.join(d, x))) if os.path.isdir(d) else 0
+        except OSError:
+            return None
     return None
 
 

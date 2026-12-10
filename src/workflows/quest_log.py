@@ -34,7 +34,7 @@ KEY = re.compile(r"[a-z][a-z0-9-]{0,60}")
 AGENT = re.compile(r"grumpy-[a-z-]+")
 STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
-BLOCK = re.compile(r"```json\n(.*?)\n```", re.S)
+BLOCK = re.compile(r"```json\r?\n(.*?)\r?\n```", re.S)
 
 
 def log_code(text):
@@ -187,9 +187,13 @@ def render(raw, started, stopped, quest_version, cc_version):
         MARKER, table(o), json.dumps(o, indent=2))
 
 
+def _has_marker(body):
+    return isinstance(body, str) and body.split("\n", 1)[0].rstrip("\r") == MARKER
+
+
 def parse_log(body):
     """The checked log of one comment body, or None when the comment is not a readable log."""
-    if not isinstance(body, str) or body.split("\n", 1)[0].rstrip("\r") != MARKER:
+    if not _has_marker(body):
         return None
     m = BLOCK.search(body)
     if not m:
@@ -210,7 +214,7 @@ def parse(comments):
         if not isinstance(c, dict) or c.get("author_association") not in TRUSTED:
             continue
         body = c.get("body")
-        if not isinstance(body, str) or body.split("\n", 1)[0].rstrip("\r") != MARKER:
+        if not _has_marker(body):
             continue
         log = parse_log(body)
         if log is None:
