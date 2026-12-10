@@ -31,7 +31,7 @@ models.
   reviewer names, angles or limit kinds in `quest.js`, a retired phrase of the old two-pass
   rule, or one block that lists 3 or more non-floor reviewers or builders. It also fails when
   the build contract prose and its machine block differ (the Builders table, the work and fixer
-  rules). Check 8 replays a new probe corpus for it.
+  rules), or when the review contract Caps bullet differs from its loop caps. Check 8 replays a new probe corpus for it.
 
 ### Changed
 
@@ -40,8 +40,9 @@ models.
   `/chaos:implement-task-list`, `/chaos:parliament-review` and `governance.md`. A note is
   fixed or recorded as a Known limit, and the loop ends at all-approve, at known-limits-only, or
   at the round cap, where it asks a person. These reviews can now run more rounds. A panel with
-  more than 5 reviewers has a cap of 3 loop rounds. In the forked commands, a High or Critical
-  floor finding becomes a Known limit only when the user agrees.
+  more than 5 reviewers has a cap of 3 loop rounds. In the forked commands, a High floor
+  finding becomes a Known limit only when the user agrees. A Critical finding is never a Known
+  limit.
 - **`/chaos:quest` builds with the specialists.** The planner names the main kind of change,
   and the builder for that kind implements the plan and fixes the build, bot-fix and bot
   findings on its own model (usually `sonnet`, from #100). A hidden marker in the Known limits

@@ -2343,6 +2343,7 @@ RETIRED_PHRASES = (
     "one delta-focused second pass", "delta-focused second pass", "no third pass",
     "bounded to one delta-focused", "soft-cap band as a", "merge-ready — do not re-dispatch",
     "what terminates that loop", "what makes the loop terminate",
+    "high or critical floor finding becomes a known limit",
 )
 _POSINT = "a positive whole number"
 _BUILD_KEYS = {"version": int, "builders": dict, "default_kind": str, "work_rules": list,
