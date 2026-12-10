@@ -282,6 +282,29 @@ const cases_ = [
     const none = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', files: [] }]])
     check('merge check: empty fresh list -> no merge', !none.has(/after: merge$/) && /PR file list unknown/.test(none.q(1).line), none.q(1).line)
   }],
+  ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
+    const behind = { merged: false, behind: true, head: 'h1', posted_at: '2026-01-01T01:00:00Z' }
+    const MB2 = { merge: { allowed: true, max_bot_rounds: 2 } }
+    const once = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? behind : { merged: true })]])
+    check('behind once: bot round 2, then merged', once.q(1).result === 'merged' && once.count(/after: merge$/) === 2 && once.q(1).line === '#1 → PR #100 merged after 2 bot rounds', once.q(1))
+    check('behind once: wait 2 looks after the rerun comment', /created after 2026-01-01T01:00:00Z/.test(once.find(/bot wait 2$/).prompt))
+    const twice = await run(ONE, MB2, [[/after: merge$/, behind]])
+    check('behind twice: round 3 is above max_bot_rounds 2 -> hand-over', twice.q(1).result === 'handed-over' && twice.count(/after: merge$/) === 2 && /bot round 3 is above merge\.max_bot_rounds \(2\)/.test(twice.q(1).line), twice.q(1).line)
+    const failed = await run(ONE, MERGE, [[/after: merge$/, { merged: false, checks_failed: ['gate'] }]])
+    check('checks failed: one hand-over, stop reason checks-failed', failed.count(/hand over/) === 1 && failed.q(1).stop_reason === 'checks-failed' && /checks failed: gate/.test(failed.q(1).line), failed.q(1))
+    const moved = await run(ONE, MERGE, [[/after: merge$/, { merged: false, head_changed: true }]])
+    check('merge head changed: hand-over, no second merge', moved.count(/after: merge$/) === 1 && /head changed before the merge/.test(moved.q(1).line), moved.q(1).line)
+  }],
+  ['resumed quest: unpushed commits are reviewed, then pushed; diverged stops', async () => {
+    const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
+    const r = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 2, behind: 0, diverged: false }]])
+    const rev = r.idx(/bot-fix r1: correctness$/)
+    check('ahead: review of the local commits before the push', rev >= 0 && rev < r.idx(/bot: push unpushed$/) && r.idx(/bot: push unpushed$/) < r.idx(/bot wait 1$/), r.calls.map(c => c.label))
+    check('ahead: review diff is the local commits only', /diff origin\/issue-1-x\.\.HEAD/.test(r.find(/bot-fix r1: diff$/).prompt))
+    check('ahead: push replaces the known-limits block', /chaos:quest known-limits/.test(r.find(/bot: push unpushed$/).prompt))
+    const d = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 1, behind: 1, diverged: true }]])
+    check('diverged: stop, no push and no bot wait', d.q(1).result === 'diverged' && !d.has(/push|bot wait/), d.q(1))
+  }],
   ['bot: critical triaged as a limit -> critical-unfixed', async () => {
     const r = await run(ONE, MERGE, [[/bot wait \d+$/, bot('REJECT', [BF('SQL injection', 'critical')])], [/triage$/, triageAll('limit')]])
     check('bot critical: stopped', r.q(1).result === 'critical-unfixed', r.q(1))
