@@ -220,7 +220,7 @@ const HW = 'a'.repeat(40)
 const BOTD = RC({}).charter.bot
 const BW = (botRound, lastPost, head = HW) => P.botWaitRules({ repo: 'o/r', pr: 100, head, botRound, lastPost, bot: BOTD })
 const POLL = `gh api repos/o/r/pulls/100/reviews --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | [.id, .commit_id, .submitted_at] | @tsv'`
-const COMMON = ['only when every matching run has status completed', 'Ignore runs whose conclusion is skipped', 'at least one matching run that is not skipped', 'default branch', 'issue_comment', POLL]
+const COMMON = ['only when every matching run has status completed', 'Ignore runs whose conclusion is skipped', 'at least one matching run that is not skipped', 'default branch', 'issue_comment', 'Never filter the run list by commit (-c)', 'at least 5 minutes after you started this wait', POLL]
 const LP = '2026-01-01T00:00:00Z'
 const hasAll = (t, a) => a.every(x => t.includes(x))
 const hasNone = (t, a) => a.every(x => !t.includes(x))
@@ -237,6 +237,8 @@ check('botWaitRules 7: fractional seconds', hasAll(w7, ['created at or after 202
 let w8 = '', w8err = null
 try { w8 = BW(0, '2026-13-01T00:00:00Z') } catch (e) { w8err = e }
 check('botWaitRules 8: month 13 does not throw and is printed as given', !w8err && hasAll(w8, ['created at or after 2026-13-01T00:00:00Z minus 60 seconds', ...COMMON]), w8err || w8)
+const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: LP, bot: { ...BOTD, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
+check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasNone(wa, ['github-actions[bot]', '/council']), wa)
 
 const ti = process.argv.indexOf('--template')
 if (ti > 0) {

@@ -517,7 +517,7 @@ The number of lines in its output is the number of reviews by ${bot.author} on t
 A run started by "${bot.rerun_comment}" (event issue_comment) runs on the repository default branch (not the PR base and not the PR head). Its headSha is the head of the default branch, never the PR head. Never filter the run list by commit (-c) or by branch for it.
 ${runs}
 Ignore runs whose conclusion is skipped. If no target review appears and no matching run starts within 10 minutes, and the run did not post "${bot.rerun_comment}" for this head, post it once, but only when the number of reviews by ${bot.author} on this PR is below ${bot.max_rounds}; else return found false and round.
-Return found false at once only when every matching run has status completed, there is at least one matching run that is not skipped, and no target review has appeared 5 minutes after the last one finished.`
+Return found false at once only when every matching run has status completed, there is at least one matching run that is not skipped, and no target review has appeared 5 minutes after the last one finished and at least 5 minutes after you started this wait.`
 }
 
 // ---- quest main ----
