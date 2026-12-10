@@ -2345,13 +2345,6 @@ RETIRED_PHRASES = (
     "what terminates that loop", "what makes the loop terminate",
     "high or critical floor finding becomes a known limit",
 )
-_POSINT = "a positive whole number"
-_BUILD_KEYS = {"version": int, "builders": dict, "default_kind": str, "work_rules": list,
-               "fixer_rules": list, "limit_kinds": list}
-_REVIEW_KEYS = {"version": int, "council": dict, "panel": dict, "loop": dict, "verdicts": list}
-_PANEL_LISTS = ("floor", "pool", "default_nine", "plan_subset", "task_list")
-_LOOP_CAPS = ("max_rounds", "max_fix_rounds", "bot_max_rounds", "max_rounds_wide_panel", "rerun_from_round")
-_KIND_RE = re.compile(r"[a-z][a-z0-9-]*")
 _GRUMPY_RE = re.compile(r"\bgrumpy-[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
@@ -2367,54 +2360,6 @@ def load_quest_contracts(root: Path):
     except (OSError, ImportError, SyntaxError, AttributeError) as exc:
         return None, f"{QUEST_CONTRACTS_PY} cannot be loaded: {exc}"
     return mod, ""
-
-
-def _strs(v: object) -> bool:
-    return isinstance(v, list) and all(isinstance(x, str) and x for x in v)
-
-
-def _posint(v: object) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool) and v > 0
-
-
-def _contract_shape(name: str, data: dict) -> list[str]:
-    """Rule 1: the required keys of one machine block and their types."""
-    out = [f"key {k!r} is missing or not a {t.__name__}" for k, t in
-           (_BUILD_KEYS if name == "build" else _REVIEW_KEYS).items()
-           if not isinstance(data.get(k), t) or isinstance(data.get(k), bool)]
-    if out:
-        return out
-    if name == "build":
-        b = data["builders"]
-        if not b or not all(isinstance(v, str) for v in b.values()):
-            out.append("builders must map each kind to an agent name")
-        elif not all(_KIND_RE.fullmatch(k) for k in b):
-            out.append(f"builders keys must match {_KIND_RE.pattern}")
-        elif data["default_kind"] not in b:
-            out.append("default_kind must be a builders key")
-        out += [f"{k} must be a list of text" for k in ("work_rules", "fixer_rules", "limit_kinds") if not _strs(data[k])]
-        return out
-    for stage in ("plan", "build"):
-        angles = data["council"].get(stage)
-        if not isinstance(angles, list) or not angles or not all(
-            isinstance(a, dict) and all(isinstance(a.get(k), str) and a.get(k) for k in ("key", "role", "angle"))
-            for a in angles
-        ):
-            out.append(f"council.{stage} must be a non-empty list of {{key, role, angle}}")
-    p, loop = data["panel"], data["loop"]
-    out += [f"panel.{k} must be a list of names" for k in _PANEL_LISTS if not _strs(p.get(k))]
-    if not isinstance(p.get("personal_data"), str):
-        out.append("panel.personal_data must be a name")
-    if not _posint(p.get("max_in_loop")):
-        out.append(f"panel.max_in_loop must be {_POSINT}")
-    out += [f"loop.{k} must be {_POSINT}" for k in _LOOP_CAPS if not _posint(loop.get(k))]
-    if not isinstance(loop.get("round_notes"), dict):
-        out.append("loop.round_notes must be an object")
-    elif not all(re.fullmatch(r"[1-9]\d*", k) and isinstance(v, str) for k, v in loop["round_notes"].items()):
-        out.append("loop.round_notes must map loop rounds to text")
-    if not _strs(data["verdicts"]):
-        out.append("verdicts must be a list of tokens")
-    return out
 
 
 def _norm(text: str) -> str:
@@ -2438,7 +2383,8 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
         except ValueError as exc:
             out.append((path, f"the machine block is missing or does not parse: {exc}"))
             continue
-        shape = _contract_shape(name, data)
+        # Rule 1: one shape check, shared with the live reader.
+        shape = qc.contract_shape(name, data)
         out += [(path, f"machine block: {msg}") for msg in shape]
         parsed[name] = None if shape else data
         if name == "build" and not shape:
@@ -2475,7 +2421,7 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
     if review:
         panel = review["panel"]
         floor = panel["floor"] + [panel["personal_data"]]
-        names = {n for k in _PANEL_LISTS for n in panel[k]} | {panel["personal_data"]}
+        names = {n for k in qc.PANEL_LISTS for n in panel[k]} | {panel["personal_data"]}
         for n in sorted(names):
             if n not in agents or agent_role(n) != "reviewer":
                 out.append((rp, f"panel name {n!r} is not a grumpy reviewer under agents/"))
@@ -2499,8 +2445,8 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
     # Rule 5(a): quest.js keeps no reviewer names, angles or panel lists (raw text, comments too).
     if "grumpy-" in quest_js:
         out.append((qp, "keeps its own copy: 'grumpy-' text (point to review-contract.md instead)"))
-    for m in re.finditer(r"\bconst\s+(COUNCIL|PARLIAMENT|FLOOR|LIMIT_KINDS)\b", quest_js):
-        out.append((qp, f"keeps its own copy: const {m.group(1)}"))
+    for m in re.finditer(r"\b(?:const|let|var)\s+(COUNCIL|PARLIAMENT|FLOOR|LIMIT_KINDS)\b", quest_js):
+        out.append((qp, f"keeps its own copy: declaration {m.group(1)}"))
     for stage in ("plan", "build") if review else ():
         for a in review["council"][stage]:
             if a["angle"] in quest_js:
@@ -2508,16 +2454,18 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
 
     # Rule 5(b): the DEFAULTS loop caps in quest.js (used by the pure part only) equal the contract loop.
     if review:
-        loops = re.search(r"\bloops:\s*\{\s*max_rounds:\s*(\d+),\s*max_fix_rounds:\s*(\d+)", quest_js)
-        bot = re.search(r"\bbot:\s*\{[^}]*?\bmax_rounds:\s*(\d+)", quest_js)
-        mirrors = (("DEFAULTS.loops.max_rounds", loops, 1, "max_rounds"),
-                   ("DEFAULTS.loops.max_fix_rounds", loops, 2, "max_fix_rounds"),
-                   ("DEFAULTS.bot.max_rounds", bot, 1, "bot_max_rounds"))
-        for label, m, group, key in mirrors:
+        # Key order inside each object does not matter.
+        def cap(obj: str, key: str):
+            body = re.search(rf"\b{obj}:\s*\{{([^}}]*)\}}", quest_js)
+            return re.search(rf"\b{key}:\s*(\d+)", body.group(1)) if body else None
+        mirrors = (("DEFAULTS.loops.max_rounds", cap("loops", "max_rounds"), "max_rounds"),
+                   ("DEFAULTS.loops.max_fix_rounds", cap("loops", "max_fix_rounds"), "max_fix_rounds"),
+                   ("DEFAULTS.bot.max_rounds", cap("bot", "max_rounds"), "bot_max_rounds"))
+        for label, m, key in mirrors:
             if not m:
                 out.append((qp, f"{label} not found; it must mirror loop.{key}"))
-            elif int(m.group(group)) != review["loop"][key]:
-                out.append((qp, f"{label} {m.group(group)} differs from loop.{key} {review['loop'][key]}"))
+            elif int(m.group(1)) != review["loop"][key]:
+                out.append((qp, f"{label} {m.group(1)} differs from loop.{key} {review['loop'][key]}"))
 
     # Rule 5(c): no retired phrase of the old copies.
     for path in sorted(scan_files):
@@ -2558,7 +2506,7 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
         else:
             said = _norm(caps.group(1))
             loop = review["loop"]
-            for key, phrase in (("max_rounds", "{} loop rounds"), ("max_fix_rounds", "bot-fix {}"),
+            for key, phrase in (("max_rounds", "plan and build {} loop rounds"), ("max_fix_rounds", "bot-fix {}"),
                                 ("bot_max_rounds", "bot {}"), ("max_rounds_wide_panel", "a cap of {} loop rounds")):
                 want = phrase.format(loop[key])
                 if not re.search(rf"(?<![\w-]){re.escape(want)}(?!\d)", said):

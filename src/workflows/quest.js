@@ -246,6 +246,8 @@ function isText(v) { return typeof v === 'string' && v.length > 0 }
 function isTextList(v) { return Array.isArray(v) && v.every(isText) }
 
 // Returns { contracts, errors }. contracts is a copy of raw; errors is empty when every check passes.
+// The shape rules come from contract_shape() in quest_contracts.py; this is the runtime guard at the
+// trust boundary, so it repeats only the checks the script needs.
 function resolveContracts(raw) {
   const errors = []
   if (!isObj(raw) || !isObj(raw.build) || !isObj(raw.review)) return { contracts: null, errors: ['missing; it must be { build: {...}, review: {...} }'] }
@@ -272,6 +274,10 @@ function resolveContracts(raw) {
   else {
     const names = v => isTextList(v) && v.length > 0 && v.every(n => NAME_RE.test(n))
     if (!names(p.floor)) errors.push(`review.panel.floor must be a non-empty list of names that match ${NAME_RE}`)
+    else if (p.floor.length < 2) errors.push('review.panel.floor must hold at least 2 names')
+    // quest_contracts.py adds policy_floor, the fan-out-policy.md floor it checked. A hand-built
+    // or edited args object must still agree with it.
+    if (!names(p.policy_floor) || JSON.stringify((Array.isArray(p.floor) ? p.floor : []).concat([p.personal_data])) !== JSON.stringify(p.policy_floor)) errors.push('review.panel.floor and personal_data differ from policy_floor, the fan-out-policy.md floor that quest_contracts.py read')
     if (!isText(p.personal_data) || !NAME_RE.test(p.personal_data)) errors.push(`review.panel.personal_data must be a name that matches ${NAME_RE}`)
     if (!names(p.pool)) errors.push(`review.panel.pool must be a non-empty list of names that match ${NAME_RE}`)
     else if (!(Array.isArray(p.floor) ? p.floor : []).concat([p.personal_data]).every(n => p.pool.includes(n))) errors.push('review.panel.pool must hold the floor and personal_data')
@@ -1104,5 +1110,6 @@ return {
     plan_urls: q.planUrls, overlaps: q.overlaps, why: q.why, detail: q.detail,
     fallbacks: q.fallbacks.map(f => ({ agent: f.agent, stage: f.stage, round: f.round })),
     builder: q.builder ? { kind: q.builder.kind, specialist: q.builder.specialist, model: q.builder.model, calls: q.builder.calls } : null,
+    panel_floor: PANEL.floor.slice(),
   })),
 }

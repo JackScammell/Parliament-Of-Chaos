@@ -7,7 +7,10 @@ Prints the `contracts` object of the quest args as JSON: the machine blocks of
 .claude/rules/build-contract.md and .claude/rules/review-contract.md, with the
 `model` and `effort` of each builder read from its agent file. The review panel
 floor must match the liveness floor in .claude/rules/fan-out-policy.md, so a
-quest never runs without the security and correctness reviewers. On any error it
+quest never runs without the security and correctness reviewers; the output
+adds that floor as review.panel.policy_floor, and quest.js checks the panel
+against it again. contract_shape() is the one shape check of both machine
+blocks: this reader and conformance check 13 call it. On any error it
 prints "The <name> contract is missing or does not parse: <error>." to stderr
 and exits 1.
 
@@ -29,6 +32,12 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 # quest.js reads these limit kinds by name; the build contract list must hold them.
 CODE_LIMIT_KINDS = ("cannot-fix", "known-limit", "not-a-problem")
 _FIELD_RE = re.compile(r"^(model|effort)[ \t]*:[ \t]*(.*)$", re.M)
+_POSINT = "a positive whole number"
+_BUILD_KEYS = {"version": int, "builders": dict, "default_kind": str, "work_rules": list,
+               "fixer_rules": list, "limit_kinds": list}
+_REVIEW_KEYS = {"version": int, "council": dict, "panel": dict, "loop": dict, "verdicts": list}
+PANEL_LISTS = ("floor", "pool", "default_nine", "plan_subset", "task_list")
+LOOP_CAPS = ("max_rounds", "max_fix_rounds", "bot_max_rounds", "max_rounds_wide_panel", "rerun_from_round")
 
 
 class ContractError(Exception):
@@ -71,6 +80,56 @@ def agent_fields(text: str) -> tuple[str, str]:
     return found["model"], found["effort"]
 
 
+def _strs(v: object) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+
+
+def _posint(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def contract_shape(name: str, data: dict) -> list[str]:
+    """The required keys of one machine block ("build" or "review") and their
+    types. Returns the errors; an empty list means the shape is good.
+    quest.js resolveContracts repeats the checks it needs at launch."""
+    out = [f"key {k!r} is missing or not a {t.__name__}" for k, t in
+           (_BUILD_KEYS if name == "build" else _REVIEW_KEYS).items()
+           if not isinstance(data.get(k), t) or isinstance(data.get(k), bool)]
+    if out:
+        return out
+    if name == "build":
+        b = data["builders"]
+        if not b or not all(isinstance(v, str) for v in b.values()):
+            out.append("builders must map each kind to an agent name")
+        elif not all(NAME_RE.match(k) for k in b):
+            out.append(f"builders keys must match {NAME_RE.pattern}")
+        elif data["default_kind"] not in b:
+            out.append("default_kind must be a builders key")
+        out += [f"{k} must be a list of text" for k in ("work_rules", "fixer_rules", "limit_kinds") if not _strs(data[k])]
+        return out
+    for stage in ("plan", "build"):
+        angles = data["council"].get(stage)
+        if not isinstance(angles, list) or not angles or not all(
+            isinstance(a, dict) and all(isinstance(a.get(k), str) and a.get(k) for k in ("key", "role", "angle"))
+            for a in angles
+        ):
+            out.append(f"council.{stage} must be a non-empty list of {{key, role, angle}}")
+    p, loop = data["panel"], data["loop"]
+    out += [f"panel.{k} must be a list of names" for k in PANEL_LISTS if not _strs(p.get(k))]
+    if not isinstance(p.get("personal_data"), str):
+        out.append("panel.personal_data must be a name")
+    if not _posint(p.get("max_in_loop")):
+        out.append(f"panel.max_in_loop must be {_POSINT}")
+    out += [f"loop.{k} must be {_POSINT}" for k in LOOP_CAPS if not _posint(loop.get(k))]
+    if not isinstance(loop.get("round_notes"), dict):
+        out.append("loop.round_notes must be an object")
+    elif not all(re.fullmatch(r"[1-9]\d*", k) and isinstance(v, str) for k, v in loop["round_notes"].items()):
+        out.append("loop.round_notes must map loop rounds to text")
+    if not _strs(data["verdicts"]):
+        out.append("verdicts must be a list of tokens")
+    return out
+
+
 def read_agent_fields(path: Path) -> tuple[str, str]:
     return agent_fields(Path(path).read_text(encoding="utf-8"))
 
@@ -81,6 +140,9 @@ def read_contracts(root: Path) -> dict:
         try:
             text = (root / RULES / file).read_text(encoding="utf-8")
             out[name] = extract_block(text, f"<!-- chaos:{name}-contract -->")
+            errs = contract_shape(name, out[name])
+            if errs:
+                raise ValueError("; ".join(errs))
             if name == "build":
                 out[name]["builders"] = _fill_builders(root, out[name].get("builders"))
                 check_limit_kinds(out[name].get("limit_kinds"))
@@ -119,6 +181,8 @@ def _check_panel(root: Path, panel: object) -> None:
         raise ValueError(f"panel.floor + panel.personal_data {floor + [pd]} differs from fan-out-policy.md {want}")
     if not set(floor + [pd]) <= set(pool):
         raise ValueError("panel.pool must hold the floor and personal_data")
+    # quest.js compares the panel with this copy again at launch.
+    panel["policy_floor"] = want
 
 
 def _fill_builders(root: Path, builders: object) -> dict:

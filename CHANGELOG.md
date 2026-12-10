@@ -25,13 +25,16 @@ models.
   `/chaos:quest`, `scripts/ci/quest_fixture.sh` and the conformance check use this one reader.
   It stops the run when the review panel floor differs from the liveness floor in
   `fan-out-policy.md`, so a quest never runs without the security and correctness reviewers.
+  It holds the one shape check of both contracts, which the conformance check also uses.
+  `quest.js` checks the panel floor against the floor the reader saw again at launch.
 - **New conformance check 13 (`contracts`).** It fails when a contract does not parse, when a
   builder is not a specialist that can edit, when the floor or the verdicts differ from their
   rule files, when a command does not cite its contracts, or when a command keeps its own copy:
   reviewer names, angles or limit kinds in `quest.js`, a retired phrase of the old two-pass
   rule, or one block that lists 3 or more non-floor reviewers or builders. It also fails when
   the build contract prose and its machine block differ (the Builders table, the work and fixer
-  rules), or when the review contract Caps bullet differs from its loop caps. Check 8 replays a new probe corpus for it.
+  rules), or when the review contract Caps bullet differs from its loop caps. Check 8 replays
+  the new probe corpus `scripts/ci/fixtures/contract_probes.json` for it.
 
 ### Changed
 
@@ -51,6 +54,8 @@ models.
 - **`/chaos:quest` reads its loop caps and limit kinds from the contracts.** The default
   `loops.max_rounds`, `loops.max_fix_rounds` and `bot.max_rounds` come from
   `review-contract.md`; a charter can still change them.
+- **`/chaos:quest` council loop round 2 now runs every angle again.** From loop round 3, only
+  the angles that are not done run (the review contract `rerun_from_round`).
 - **`/chaos:quest` args are version 2.** They carry the contracts in `contracts`. Bad or missing
   contracts stop the run before any agent starts.
 - **One cost estimate.** All four commands print the same line before they start: expected

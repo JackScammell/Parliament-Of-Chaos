@@ -508,6 +508,9 @@ const cases_ = [
       ['pool empty', c => { c.review.panel.pool = [] }],
       ['pool without the floor', c => { c.review.panel.pool = c.review.panel.pool.filter(n => n !== c.review.panel.floor[0]) }],
       ['loop not an object', c => { c.review.loop = null }],
+      ['a floor of 1 name', c => { c.review.panel.floor = c.review.panel.floor.slice(0, 1); c.review.panel.policy_floor = c.review.panel.floor.concat([c.review.panel.personal_data]) }],
+      ['no policy_floor', c => { delete c.review.panel.policy_floor }],
+      ['a floor that differs from policy_floor', c => { c.review.panel.floor = [c.review.panel.floor[0], c.review.panel.pool.find(n => !c.review.panel.floor.includes(n) && n !== c.review.panel.personal_data)] }],
     ]
     for (const [name, edit] of bad) {
       const r = await run(ONE, {}, [], { contracts: edit ? CC(edit) : undefined })
@@ -616,6 +619,9 @@ const cases_ = [
     check('rerun_from_round 2: round 2 runs only the angle that is not done', r.has(/plan r2: correctness$/) && !r.has(/plan r2: risk$/) && !r.has(/plan r2: scope$/))
     const d = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce]])
     check('rerun_from_round 3 (default): round 2 runs every angle', d.has(/plan r2: risk$/) && d.has(/plan r2: scope$/))
+    const rejNew = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `New problem ${k}`, where: { file: 'x.js', line: k } }] })
+    const d3 = await run(ONE, {}, [[/plan r[12]: correctness$/, rejNew]])
+    check('rerun_from_round 3 (default): round 3 runs only the angle that is not done', d3.has(/plan r3: correctness$/) && !d3.has(/plan r3: risk$/) && !d3.has(/plan r3: scope$/))
   }],
   ['result: builder for each quest, with the calls', async () => {
     const r = await run(ONE, {}, ALL_FIX)
@@ -626,6 +632,7 @@ const cases_ = [
     check('result builder: a retry counts', retry.q(1).builder.calls === 2 && retry.has(/build: implement \(retry\)$/), retry.q(1).builder)
     const merged = await run([{ n: 2, pr: 9, pr_state: 'MERGED' }])
     check('result builder: null when no builder ran', merged.q(2).builder === null)
+    check('result panel_floor: the contract floor that ran', JSON.stringify(r.q(1).panel_floor) === JSON.stringify(CONTRACTS.review.panel.floor), r.q(1).panel_floor)
   }],
 ]
 

@@ -93,7 +93,8 @@ A change qualifies for the proportionate tier if it has **fewer than 50 changed 
 is **docs-only**. It then gets:
 
 - **The loop rule with the floor-only panel.** The loop rule in `.claude/rules/review-contract.md`
-  applies, and only the floor (below) reviews.
+  applies with the panel in `review-contract.md` (Panel): the floor (below), plus
+  `grumpy-documentation-pedant` when the change is docs-only.
 - **The tier is re-measured on every invocation.** Size is taken over the full PR diff each time.
   A PR that has grown out of the tier gets a normal round at its counted round number, with the
   relevance-tiered panel.

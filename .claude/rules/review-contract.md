@@ -130,7 +130,9 @@ Keys: `version`, `council` (`plan` and `build`, each a list of `{key, role, angl
 defaults from `loop.max_rounds`, `loop.max_fix_rounds` and `loop.bot_max_rounds` (the default
 `bot.max_rounds`, not the merge gate `merge.max_bot_rounds`); a charter can still change them.
 `quest_contracts.py` and check 13 check the floor against `fan-out-policy.md`; check 13 also
-checks the verdicts against `output-standards.md`.
+checks the verdicts against `output-standards.md`. `quest_contracts.py` adds that floor to its
+output as `panel.policy_floor`, and `quest.js` stops at launch when `panel.floor` (at least 2
+names) plus `panel.personal_data` differs from it.
 
 <!-- chaos:review-contract -->
 ```json

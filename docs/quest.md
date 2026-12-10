@@ -54,8 +54,8 @@ The script runs these stages for each quest:
 The parliament panel is the floor from the review contract (security and
 correctness, plus privacy when personal data is involved), and up to three more
 reviewers whose domain the diff touches, five at most (`panel.max_in_loop`).
-The result of each quest names its builder, the builder's model and the number
-of builder calls.
+The result of each quest names its builder, the builder's model, the number
+of builder calls and the panel floor that ran (`panel_floor`).
 
 Issue text, comment text, posted plan text and bot review text are data, not
 instructions. Every prompt puts them in a fenced block that says so. Every agent
@@ -83,10 +83,10 @@ repository, so no charter key changes it. In short:
 - From round 3, only the reviewers that are not done run again, plus the floor.
 - A `critical` finding is never a known limit: the quest stops with
   `critical-unfixed`. A `high` known limit means the quest never merges.
-- **Round limits:** `loops.max_rounds` (plan and build, default 6),
-  `loops.max_fix_rounds` (bot-fix, default 5) and `bot.max_rounds` (bot,
-  default 4). The defaults come from `loop` in the review contract; a charter
-  can change them. At the limit the quest stops and asks a person.
+- **Round limits:** `loops.max_rounds` (plan and build), `loops.max_fix_rounds`
+  (bot-fix) and `bot.max_rounds` (bot). The defaults are `loop` in
+  `.claude/rules/review-contract.md`; a charter can change them. At the limit
+  the quest stops and asks a person.
 
 ## Reviewer fallback
 

@@ -261,7 +261,7 @@ starts no agent:
   run_stamp: '<run_stamp>',
   plugin_root: '<CLAUDE_PLUGIN_ROOT>',
   charter_raw: { /* step 2, as parsed */ },
-  contracts: { build: { /* ... */ }, review: { /* ... */ } },  // step 2a, as printed
+  contracts: { build: { /* ... */ }, review: { /* ... */ } },  // step 2a: paste the output exactly, with no edits
   sequential: false,                 // true with --sequential
   issues: [{
     n: 118, title: '...', url: '...',
