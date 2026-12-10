@@ -1711,6 +1711,29 @@ def _replay_charter_probes(root: Path, rep: Report) -> None:
         rep.error(where, "probe corpus contains no probes")
 
 
+def _replay_moot_chain_probes(rep: Report) -> None:
+    """Check 14's detector: the real call passes; a comment, a call without
+    `|| FAIL=1` and a missing file each give the error."""
+    call = 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1'
+    cases = (
+        ("the call line", call + "\n", False),
+        ("a commented call", "# " + call + "\n", True),
+        ("a call without || FAIL=1", 'bash "$SCRIPT_DIR/moot_fixture.sh"\n', True),
+        ("no file", None, True),
+    )
+    for name, body, want_error in cases:
+        with tempfile.TemporaryDirectory(prefix="conformance-c14-") as tmp:
+            troot = Path(tmp)
+            if body is not None:
+                (troot / "scripts" / "ci").mkdir(parents=True)
+                (troot / "scripts" / "ci" / "quest_fixture.sh").write_text(body, encoding="utf-8")
+            sub = Report()
+            check_moot_chain(troot, sub)
+            if (sub.count("ERROR") > 0) != want_error:
+                rep.error("check 14 probe", f"moot-chain drift on {name}: expected "
+                          f"{'an error' if want_error else 'no error'}, got {sub.count('ERROR')}")
+
+
 def check_probe_corpus(root: Path, rep: Report) -> None:
     """Assert the verdict and BOM detectors fire on every committed defective
     probe and on no control probe.
@@ -1727,6 +1750,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_model_prices_probes(root, rep)
     _replay_charter_probes(root, rep)
     _replay_contract_probes(root, rep)
+    _replay_moot_chain_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)

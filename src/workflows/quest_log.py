@@ -12,7 +12,7 @@ imports it.
 
 The log holds numbers, ISO times, version strings and fixed codes only. Every
 value is checked again here with the rules (log_code, log_token, log_key,
-log_agent) that quest.js also applies, so free text cannot reach the comment.
+log_agent, and log_reason for a loop reason) that quest.js also applies, so free text cannot reach the comment.
 scripts/ci/fixtures/quest_log_rules.json tests both copies. Every rule matches
 the whole value with re.fullmatch and writes [0-9], never \\d.
 Standard library only, Python 3.8 or later.
@@ -43,12 +43,6 @@ def log_code(text):
         return None
     head = str(text).split(":")[0]
     return head if CODE.fullmatch(head) else "other"
-
-
-def log_reason(text):
-    """A loop reason: a code, and any "<stage>-not-converged" becomes "not-converged"."""
-    c = _stop(text)
-    return "not-converged" if c is not None and c.endswith("-not-converged") else c
 
 
 def log_token(text):
@@ -84,6 +78,12 @@ def _text(pattern, v):
 
 def _stop(v):
     return None if v is None else log_code(v if isinstance(v, str) else "other")
+
+
+def log_reason(text):
+    """A loop reason: a code, and any "<stage>-not-converged" becomes "not-converged"."""
+    c = _stop(text)
+    return "not-converged" if c is not None and c.endswith("-not-converged") else c
 
 
 def clean_log(raw):
@@ -256,7 +256,6 @@ def main(argv=None):
         else:
             raw = {"outcome": "error", "stop_reason": a.stop}
         sys.stdout.write(render(raw, a.started, a.stopped, a.quest_version, a.cc_version))
-        return 0
     return 0
 
 

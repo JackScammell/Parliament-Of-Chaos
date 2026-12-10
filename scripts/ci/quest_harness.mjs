@@ -273,6 +273,7 @@ const body = text.replace('export const meta', 'const meta')
 const AsyncFunction = (async () => {}).constructor
 const main = new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'log', 'phase', 'budget', 'workflow', body)
 // The same script with a tiny agent budget, so that one loop round meets the budget Stop.
+check('mainLow: AGENT_LIMIT found in the workflow', body.includes('const AGENT_LIMIT = 1000'))
 const mainLow = LIMIT => new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'log', 'phase', 'budget', 'workflow', body.replace('const AGENT_LIMIT = 1000', `const AGENT_LIMIT = ${LIMIT}`))
 
 const ok = { ok: true }
@@ -438,8 +439,12 @@ const cases_ = [
     check('log (plan never approves): one not-converged plan loop, rounds at the Stop', pl.length === 1 && pl[0].reason === 'not-converged' && pl[0].rounds === 6, r.q(1).log)
   }],
   ['budget Stop in a loop: the log has the round that met the budget', async () => {
-    // Limit 41: the plan loop ends, and the first build round meets budgetCheck().
-    const r = await run(ONE, {}, [], { main: mainLow(41) })
+    // The limit is the number of calls up to and including the first build round label, from a normal run.
+    const base = await run(ONE, {})
+    // budgetCheck() runs before the round and stops at fewer than 40 calls left, so the limit is the calls so far + 39.
+    const limit = base.idx(/build r1: /) + 39
+    check('budget Stop: the normal run reaches build round 1', limit > 1, limit)
+    const r = await run(ONE, {}, [], { main: mainLow(limit) })
     const bl = r.q(1).log.loops.build
     check('budget Stop: the build loop is logged with reason budget and rounds 1', r.q(1).result === 'budget' && bl.length === 1 && bl[0].reason === 'budget' && bl[0].rounds === 1, r.q(1).log.loops)
     check('log (budget): outcome stopped, stop reason budget', r.q(1).log.outcome === 'stopped' && r.q(1).log.stop_reason === 'budget', r.q(1).log)
