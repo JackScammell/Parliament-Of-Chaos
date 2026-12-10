@@ -78,8 +78,11 @@ request. Do not apply the PR round table to a loop round.
 - In loop round 1 the council angles and the panel review at the same time. One fixer gets one
   combined list of findings.
 - When the loop passes, a file that a fix changed after the last round in which every council
-  angle ran gets a check, on those files only, under the same cap. The council angles, the
-  floor and the panel chosen for those files review it. A plan has no such check.
+  angle ran, and that was not in the diff of that round, gets a check, on those files only.
+  The check runs once even when the loop is at its cap; a check that fails at or past the cap
+  stops the quest. The council angles and the panel chosen for those files read only those
+  files. The floor reads the whole diff, because the file list comes from the fixer's own
+  report. A plan has no such check.
 - **Caps:** plan and build 6 loop rounds, bot-fix 5, bot 4. A quest charter can change them
   (`loops.*`, `bot.max_rounds`). A panel with more reviewers than `max_in_loop` has a cap of 3
   loop rounds (`max_rounds_wide_panel`): summon-council `implement`, implement-task-list and

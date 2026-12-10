@@ -86,9 +86,12 @@ repository, so no charter key changes it. In short:
   gets one combined list of findings.
 - From round 3, only the reviewers that are not done run again, plus the floor.
 - When the loop passes, a file that a fix changed after the last round in which
-  every council angle ran gets a check, on those files only, under the same cap.
-  The council angles, the floor and the panel chosen for those files review it.
-  A plan has no such check.
+  every council angle ran, and that was not in the diff of that round, gets a
+  check, on those files only. The check runs once even when the loop is at its
+  cap; a check that fails at or past the cap stops the quest. The council angles
+  and the panel chosen for those files read only those files. The floor reads the
+  whole diff, because the file list comes from the fixer's own report. A plan has
+  no such check.
 - Mutations run in round 1 of the build stage only.
 - A `critical` finding is never a known limit: the quest stops with
   `critical-unfixed`. A `high` known limit means the quest never merges.
