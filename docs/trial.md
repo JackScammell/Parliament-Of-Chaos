@@ -9,7 +9,8 @@ it inside its build loop; `/chaos:trial` runs it on its own.
 - A second agent, the **tester**, follows the scroll in the running app. It
   records pass or fail for each step, with screenshots or output.
 - A fixed script, `src/trial/trial.sh`, starts and stops the app and runs the
-  checks. First it refuses every setting that points to another computer.
+  checks. First it refuses every setting that it finds that points to another
+  computer (known limit 18).
 - **A trial never uses a live system or a shared database server.** Its data
   comes only from the `trial.seed` command, and that data must be made up.
 

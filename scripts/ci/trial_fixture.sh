@@ -99,6 +99,9 @@ p4 tcp: prefix|data-store||prepare=sqlcmd -S tcp:sql.example.test,1433 -Q 'selec
 p2 libpq keyword string|data-store||seed=psql "host=db.example.test dbname=x" -f seed.sql
 p2 libpq hostaddr|data-store||check=psql "hostaddr=203.0.113.5 dbname=x" -c 'select 1'
 p2 libpq unquoted|data-store||prepare=psql host=db.example.test dbname=x -c 'select 1'
+p2 libpq multi-host|data-store||seed=psql "host=localhost,db.example.test dbname=x"
+p2 Npgsql multi-host|data-store|CONN=Host=localhost,db.example.test;Database=x|
+p2 multi-host with ports|data-store||seed=psql "host=localhost:5432,db.example.test:5432 dbname=x"
 EOF
 new_case; arg allow_hosts=db; echo 203.0.113.9 > "$STUB/getent.db"
 expect "guard: resolver answer outside loopback" 3 guard; has "guard: resolver rule" "(allow-not-local)"; rm -f "$STUB/getent.db"
@@ -112,6 +115,12 @@ new_case; printf '{"$schema":"x","ConnectionStrings":{"Db":"Server=sql.example.t
 expect "guard: a one-line appsettings.json with \$schema" 3 guard; has "guard: one-line appsettings host" "sql.example.test (data-store) from appsettings.json"
 new_case; arg "prepare=sqlcmd -S tcp:localhost,1433 -Q 'select 1'"
 expect "guard: tcp:localhost passes" 0 guard
+new_case; envfile "CONN=Server=tcp:localhost,1433;Database=x"
+expect "guard: a SQL Server port after a comma passes" 0 guard
+new_case; arg 'seed=psql "host=localhost,127.0.0.1 dbname=x"'
+expect "guard: a local libpq host list passes" 0 guard
+new_case; arg 'seed=psql "host=/var/run/postgresql dbname=x"'
+expect "guard: a libpq socket folder passes" 0 guard
 new_case; envfile "FEEDBACK_URL=https://api.example.test"; arg outside_hosts=api.example.test
 expect "guard: FEEDBACK_URL is no data-store name" 0 guard
 new_case; EXTRA="GITHUB_SERVER_URL=https://github.example.test"

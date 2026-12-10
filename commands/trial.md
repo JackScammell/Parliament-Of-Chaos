@@ -15,7 +15,8 @@ or fail for each step, with screenshots or output.
 
 > **Local only.** A fixed script, `src/trial/trial.sh`, starts and stops the
 > app and runs the checks. Before it runs anything, it refuses every setting
-> that points to another computer. A trial never uses a live system or a
+> that it finds that points to another computer (known limit 18 in
+> `docs/trial.md` lists what it cannot find). A trial never uses a live system or a
 > shared database server, and its data comes only from the `trial.seed`
 > command (made-up data). See `docs/trial.md`.
 

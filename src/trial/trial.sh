@@ -254,8 +254,17 @@ scan_line() { # line ctx source-base keyed(0|1)
       h="${tok#*=}"; h="${h#"${h%%[![:space:]]*}"}"
       case "$(lower "$h")" in tcp:*) h="${h#???:}" ;; esac
       case "$h" in *://*) continue ;; esac
-      found=1; classify "$h" 1 "$ctx" "$src"
-    done < <(printf '%s\n' "$line" | grep -oiE '(^|[;"'"'"'=[:space:]])(server|data source|hostaddr|host|address|addr|hostname)[[:space:]]*=[[:space:]]*[^;,\\[:space:]"'"'"']+' | sed -E 's/^[;"'"'"'=[:space:]]//')
+      found=1
+      # A comma list names every host (libpq host=a,b; Npgsql Host=a,b). An all-digit
+      # piece is a SQL Server port (Server=sql,1433). A piece that starts with '/' or
+      # '@' is a libpq Unix-socket folder on this computer. A ':port' suffix goes,
+      # except on an IPv6 address.
+      while IFS= read -r piece; do
+        case "$piece" in ''|*[!0-9]*) ;; *) continue ;; esac
+        case "$piece" in /*|@*) continue ;; '['*|*::*) ;; *:*) piece="${piece%%:*}" ;; esac
+        classify "$piece" 1 "$ctx" "$src"
+      done < <(printf '%s\n' "$h" | tr ',' '\n')
+    done < <(printf '%s\n' "$line" | grep -oiE '(^|[;"'"'"'=[:space:]])(server|data source|hostaddr|host|address|addr|hostname)[[:space:]]*=[[:space:]]*[^;\\[:space:]"'"'"']+' | sed -E 's/^[;"'"'"'=[:space:]]//')
   fi
   # Pattern 4: host flags of database tools
   if printf '%s' "$line" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)"; then

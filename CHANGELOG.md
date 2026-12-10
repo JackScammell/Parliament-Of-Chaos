@@ -21,8 +21,9 @@ only and with made-up data.
   A second agent, the tester, follows the scroll in the app and records pass or fail for each
   step, with screenshots or output.
 - **A fixed script guards every run.** `src/trial/trial.sh` starts and stops the app and runs
-  the checks. First it refuses every setting that points to another computer: config files,
-  variables, commands and the scroll. The refusal names each host and its file, and offers to
+  the checks. First it refuses every setting that it finds that points to another computer:
+  config files, variables, commands and the scroll (known limit 18 in `docs/trial.md` lists
+  what it cannot find). The refusal names each host and its file, and offers to
   add an outside service to the charter. A database server can never be listed. It also
   refuses a trial folder that another user on the computer could change.
 - **The trial step in `/chaos:quest`.** The implementer runs the guard first. The trial runs
