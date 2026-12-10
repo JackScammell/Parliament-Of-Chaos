@@ -40,7 +40,7 @@ The `trial` section of `.github/charter.yml`. Every key is optional. With no
 | `trial.seed` | `""` | A command that loads **made-up** data. |
 | `trial.start` | `""` | The command that starts the app, for example `npm run dev`. |
 | `trial.stop` | `""` | The command that stops the app. Needed when `start` returns at once (a detached start, such as `docker compose up -d`). |
-| `trial.ready` | `""` | A local URL that answers 2xx or 3xx when the app is ready, or a command that exits 0. |
+| `trial.ready` | `""` | A local URL that answers 2xx or 3xx when the app is ready, or a command that exits 0 (each try at most 10 seconds). |
 | `trial.ready_seconds` | `120` | How long to wait for ready. At most 300; a larger value gives 300, with a warning. |
 | `trial.check_seconds` | `540` | The time limit for each check, `prepare` and `seed`. At most 580; a larger value gives 580, with a warning. These two caps keep every Bash call below 600 seconds. |
 | `trial.max_minutes` | `30` | The watchdog: the app stops after this time even when nothing stops it. |
@@ -77,8 +77,11 @@ this rule.
 
 ## The guard
 
-`trial.sh guard` runs before every check, `prepare`, `up` and `run`, and
-before the implementer and every fixer runs a check. A `run` command is one
+`trial.sh guard` runs before every check, `prepare`, `up` and `run`, and,
+as a prompt rule only, before the implementer and every fixer runs a check
+(not enforced: see known limit 9). `down` scans the `stop` command again
+before it runs it; a refused `stop` does not run, and `down` stops only the
+recorded process group. A `run` command is one
 shell string, so the guard scans exactly the text that runs. It is fail-closed: it
 scans everything, then refuses every host that is not local, in one message.
 
@@ -90,11 +93,11 @@ scans everything, then refuses every host that is not local, in one message.
 
 1. Config files, from a fixed list that no charter can turn off: `.env`,
    `.env.*` (not `.example`, `.sample` or `.template`), `appsettings*.json`,
-   `Properties/launchSettings.json`, `config/database.yml`,
-   `docker-compose*.yml`, `compose*.y*ml`, `web.config`, `App.config`,
-   `local.settings.json` and the `"scripts"` of `package.json`, in the
-   worktree and one folder down (not `node_modules`, `.git`, `bin` or `obj`);
-   the .NET user secrets file of each `<UserSecretsId>`; then each
+   `launchSettings.json`, `database.yml`, `docker-compose*.yml`,
+   `compose*.y*ml`, `web.config`, `App.config`, `local.settings.json` and the
+   `"scripts"` of `package.json`, in every folder of the worktree at any depth
+   (not under `node_modules`, `.git`, `bin` or `obj`); the .NET user secrets
+   file of each `<UserSecretsId>` in a `*.csproj` at any depth; then each
    `trial.env_files` entry. Whole-line comments are skipped.
 2. Variables that the commands get: every `trial.pass_env` variable.
 3. Commands: `prepare`, `seed`, `start`, `stop`, `ready`, `url`, each check,
@@ -270,8 +273,8 @@ of the process), and it is safe to run twice.
    name is refused there when no resolver is found.
 8. An app that needs a real sign-in gets blocked steps, unless it has a local
    test sign-in (`trial.tester_notes`).
-9. Council reviewers and fixers that run checks are told to run the guard
-   first; the script does not enforce it for them.
+9. The implementer, council reviewers and fixers that run checks are told to
+   run the guard first; the script does not enforce it for them.
 10. The guard checks settings before the run. It does not block traffic during
     the run, and it cannot tell made-up data from a local copy of live data.
 11. A cancelled workflow leaves the app up until the watchdog. A standalone
@@ -282,7 +285,10 @@ of the process), and it is safe to run twice.
     behind a plain `https://` address is not caught.
 14. The scan finds known shapes only: not a secret with no known shape, real
     personal data, text that the page text, OCR and the tester all miss, or
-    compressed PNG text chunks.
+    compressed PNG text chunks. Without `tesseract`, the scan does not read
+    what the picture shows (for example a canvas): it reads only the page
+    text and the plain text in the PNG file. Use `trial.screenshots: local`
+    when that matters.
 15. A pull request closed by hand keeps its screenshots until the next sweep.
 16. A deleted screenshot leaves a broken picture in an old pull request body;
     the text report stays.

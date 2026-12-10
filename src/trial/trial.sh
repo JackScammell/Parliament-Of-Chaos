@@ -90,6 +90,9 @@ WORKDIR="$(cd "$WORKDIR" && pwd)"
 # A value above the maximum gives the maximum.
 CHECK_SECONDS="$(int_arg check_seconds 540)"; [ "$CHECK_SECONDS" -le 580 ] || CHECK_SECONDS=580
 READY_SECONDS="$(int_arg ready_seconds 120)"; [ "$READY_SECONDS" -le 300 ] || READY_SECONDS=300
+# seed + ready must finish inside one 600 s Bash call (the `up` call), with room
+# for the start-survival wait and the stop of a failed start.
+UP_BUDGET=560
 MAX_MINUTES="$(int_arg max_minutes 30)"
 WATCHDOG_SECONDS="$(int_arg watchdog_seconds $((MAX_MINUTES * 60)))"
 RUN_K="$(arg_get run)"; case "$RUN_K" in ''|*[!0-9]*) RUN_K=1 ;; esac
@@ -293,33 +296,40 @@ scan_text() { # text ctx source
 $1
 EOF
 }
+url_host() { # scheme://[user[:pass]@]host[:port][/path] -> host ([v6] keeps its brackets)
+  local h="${1#*://}"
+  h="${h##*@}"; h="${h%%[/?#]*}"
+  case "$h" in '['*) h="${h%%]*}]" ;; *) h="${h%%:*}" ;; esac
+  printf '%s' "$h"
+}
 relpath() { local p="$1"; case "$p" in "$WORKDIR"/*) echo "${p#"$WORKDIR"/}" ;; *) echo "$(basename "$p")" ;; esac; }
 
+# Config files in every folder of the worktree, at any depth (not under
+# node_modules, .git, bin or obj). A symlink counts: the file it points to is scanned.
+config_files() {
+  find "$WORKDIR" \( -name node_modules -o -name .git -o -name bin -o -name obj \) -prune -o \( -type f -o -type l \) \( \
+    -name .env -o -name '.env.*' -o -name 'appsettings*.json' -o -name launchSettings.json -o -name database.yml \
+    -o -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o -name 'compose*.yml' -o -name 'compose*.yaml' \
+    -o -iname web.config -o -iname app.config -o -name local.settings.json -o -name package.json -o -name '*.csproj' \) -print 2>/dev/null
+}
 guard_config_files() {
-  local d f id sec
-  for d in "$WORKDIR/" "$WORKDIR"/*/; do
-    [ -d "$d" ] || continue
-    case "$(basename "$d")" in node_modules|.git|bin|obj) continue ;; esac
-    for f in "$d".env "$d".env.* "$d"appsettings*.json "$d"Properties/launchSettings.json "$d"config/database.yml \
-             "$d"docker-compose*.yml "$d"docker-compose*.yaml "$d"compose*.yml "$d"compose*.yaml \
-             "$d"web.config "$d"Web.config "$d"App.config "$d"app.config "$d"local.settings.json; do
-      [ -f "$f" ] || continue
-      case "$f" in *.example|*.sample|*.template) continue ;; esac
-      scan_file "$f" config "$(relpath "$f")"
-    done
-    if [ -f "$d"package.json ]; then
-      awk '/"scripts"[[:space:]]*:/{on=1} on{print} on&&/}/{exit}' "$d"package.json > "$ROWS.pkg"
-      scan_file "$ROWS.pkg" config "$(relpath "$d"package.json)"
-    fi
-    for f in "$d"*.csproj; do
-      [ -f "$f" ] || continue
-      for id in $(grep -oE '<UserSecretsId>[A-Za-z0-9._-]+</UserSecretsId>' "$f" | sed -E 's/<[^>]+>//g'); do
-        for sec in "$HOME/.microsoft/usersecrets/$id/secrets.json" "${APPDATA:-/nonexistent}/Microsoft/UserSecrets/$id/secrets.json"; do
-          [ -f "$sec" ] && scan_file "$sec" config "usersecrets:$id"
-        done
-      done
-    done
-  done
+  local f id sec
+  while IFS= read -r f; do
+    [ -f "$f" ] || continue
+    case "$f" in *.example|*.sample|*.template) continue ;; esac
+    case "$(basename "$f")" in
+      package.json)
+        awk '/"scripts"[[:space:]]*:/{on=1} on{print} on&&/}/{exit}' "$f" > "$ROWS.pkg"
+        scan_file "$ROWS.pkg" config "$(relpath "$f")" ;;
+      *.csproj)
+        for id in $(grep -oE '<UserSecretsId>[A-Za-z0-9._-]+</UserSecretsId>' "$f" | sed -E 's/<[^>]+>//g'); do
+          for sec in "$HOME/.microsoft/usersecrets/$id/secrets.json" "${APPDATA:-/nonexistent}/Microsoft/UserSecrets/$id/secrets.json"; do
+            [ -f "$sec" ] && scan_file "$sec" config "usersecrets:$id"
+          done
+        done ;;
+      *) scan_file "$f" config "$(relpath "$f")" ;;
+    esac
+  done < <(config_files)
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in /*) ;; *) f="$WORKDIR/$f" ;; esac
@@ -370,7 +380,7 @@ EOF
 engine_ok() { # endpoint
   local e; e="$(lower "$1")"
   case "$e" in unix://*|npipe://*|'') return 0 ;; esac
-  local h="${e#*://}"; h="${h##*@}"; h="${h%%[/?#]*}"; case "$h" in '['*) h="${h%%]*}]" ;; *) h="${h%%:*}" ;; esac
+  local h; h="$(url_host "$e")"
   in_list "$h" "$OUTSIDE" && return 1
   is_local "$h"
 }
@@ -435,7 +445,18 @@ pid_start() { ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $/
 do_down() {
   local pg st now waited c
   c="$(arg_get stop)"
-  if [ -n "$c" ] && [ -f "$TDIR/app.pid" ]; then ensure_run_dir; run_limited 60 "$RUN_DIR/checks/stop.log" "$c"; fi
+  # The stop command gets its own guard: when it names a host that is not local,
+  # it does not run, and only the recorded process group is stopped.
+  if [ -n "$c" ] && [ -f "$TDIR/app.pid" ]; then
+    ensure_run_dir
+    ROWS="$(mktemp "${TMPDIR:-/tmp}/trial-guard.XXXXXX")" || ROWS=""
+    if [ -n "$ROWS" ]; then
+      scan_text "$c" config charter:trial.stop
+      if [ -s "$ROWS" ]; then cat "$ROWS" >> "$RUN_DIR/guard.tsv"; echo "  stop not run: the guard refused charter:trial.stop"
+      else run_limited 60 "$RUN_DIR/checks/stop.log" "$c"; fi
+      rm -f "$ROWS"
+    fi
+  fi
   if [ -f "$TDIR/app.pid" ]; then
     pg="$(cut -f1 "$TDIR/app.pid")"; st="$(cut -f2- "$TDIR/app.pid")"
     case "$pg" in ''|*[!0-9]*) pg="" ;; esac
@@ -476,7 +497,7 @@ do_up() {
   done
   seed="$(arg_get seed)"
   if [ -n "$seed" ]; then
-    limit=$((560 - READY_SECONDS)); [ "$CHECK_SECONDS" -lt "$limit" ] && limit="$CHECK_SECONDS"
+    limit=$((UP_BUDGET - READY_SECONDS)); [ "$CHECK_SECONDS" -lt "$limit" ] && limit="$CHECK_SECONDS"
     run_limited "$limit" "$RUN_DIR/checks/seed.log" "$seed"
     row_check seed "$RL_STATUS" "$RL_SECONDS"
     [ "$RL_STATUS" = pass ] || finish fail "seed-$RL_STATUS"
@@ -505,7 +526,7 @@ do_up() {
     case "$READY" in
       http://*|https://*) code="$(curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' "$READY" 2>/dev/null)"; case "$code" in 2??|3??) break ;; esac ;;
       '') up_fail no-ready ;;
-      *) (cd "$WORKDIR" && env -i "${CLEAN_ENV[@]}" bash -c "$READY") >/dev/null 2>&1 </dev/null && break ;;
+      *) run_limited 10 "$RUN_DIR/checks/ready.log" "$READY"; [ "$RL_STATUS" = pass ] && break ;;
     esac
     [ $(( $(date +%s) - t )) -ge "$READY_SECONDS" ] && up_fail not-ready
     sleep 2
@@ -527,7 +548,7 @@ do_scan() {
   [ "$(wc -c < "$png" | tr -d ' ')" -le 5242880 ] || held too-large
   url_line="$(grep -m1 -E '^url:' "$txt" | sed -E 's/^url:[[:space:]]*//')"
   [ -n "$url_line" ] || held no-url
-  host="${url_line#*://}"; host="${host##*@}"; host="${host%%[/?#]*}"; case "$host" in '['*) host="${host%%]*}]" ;; *) host="${host%%:*}" ;; esac
+  host="$(url_host "$url_line")"
   case "$url_line" in about:blank) ;; *) is_local "$(lower "$host")" || held url-host ;; esac
   text="$(cat "$txt"; LC_ALL=C tr -c '[:print:]' '\n' < "$png" | grep -E '.{6,}')"
   if command -v tesseract >/dev/null 2>&1; then text="$text

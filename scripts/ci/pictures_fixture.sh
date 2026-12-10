@@ -28,7 +28,7 @@ case "$1 $2" in
   "pr edit") cp "$5" "$S/body"; exit 0 ;;
   "release view") [ -f "$S/release" ] || exit 1; case "$*" in *assets*) cat "$S/assets" 2>/dev/null ;; esac; exit 0 ;;
   "release create") touch "$S/release"; exit 0 ;;
-  "release upload") shift 3; for f in "$@"; do [ "$f" = --clobber ] || basename "$f" >> "$S/assets"; done; sort -u -o "$S/assets" "$S/assets"; exit 0 ;;
+  "release upload") [ -f "$S/fail-upload" ] && exit 0; shift 3; for f in "$@"; do [ "$f" = --clobber ] || basename "$f" >> "$S/assets"; done; sort -u -o "$S/assets" "$S/assets"; exit 0 ;;
   "release delete-asset") grep -vxF "$4" "$S/assets" > "$S/assets.n"; mv "$S/assets.n" "$S/assets"; exit 0 ;;
 esac
 if [ "$1" = api ]; then
@@ -103,6 +103,14 @@ grep -q 'upload' "$G/log" && bad "symlink: not uploaded" || ok
 new_case; echo "$(printf '9%.0s' $(seq 40))" > "$G/head"; pics "$PICS" publish "$R" 12; last_is "another head: error" "PICTURES publish error head-mismatch"
 new_case; sed -i.bak 's/"guard": "pass"/"guard": "refused"/' "$R/report.json"; pics "$PICS" publish "$R" 12; last_is "guard refused: error" "PICTURES publish error guard-not-pass"
 new_case; printf 'api.example.test\tunknown\t.env:API\n' > "$R/guard.tsv"; pics "$PICS" publish "$R" 12; last_is "guard rows: error" "PICTURES publish error guard-rows"
+# A run folder that is not the current run, or not a run folder at all, is never published.
+new_case; echo run=2 >> "$T/trial.args"; pics "$PICS" publish "$R" 12; last_is "run mismatch" "PICTURES publish error run-mismatch"
+[ "$(cat "$G/body")" = "$BODY_BEFORE" ] && ok || bad "run mismatch: the body is unchanged"
+new_case; pics "$PICS" publish "$T" 12; last_is "not a run dir" "PICTURES publish error not-a-run-dir"
+[ "$(cat "$G/body")" = "$BODY_BEFORE" ] && ok || bad "not a run dir: the body is unchanged"
+# An upload that does not arrive: the swap text says so, and nothing counts as uploaded.
+new_case; touch "$G/fail-upload"; pics "$PICS" publish "$R" 12; last_is "upload failed: none uploaded" "PICTURES publish ok uploaded=0"
+grep -qF 'S1: the upload failed' "$G/body" && ok || bad "upload failed: the swap text says so"
 
 # ---------- comment route ----------
 new_case; printf '%s\n' "$BODY_BEFORE" > "$G/comment.77"
@@ -129,6 +137,9 @@ for body in $'Closes #12\n\nNo trial block.' $'Closes #12\n<!-- chaos:trial evid
 done
 
 # ---------- the trial folder must be ours ----------
+# pictures.sh keeps its own copy of safe_dir (each script runs on its own); the copies must match.
+body_of() { sed -n '/^safe_dir() {/,/^}/p' "$1" | sed '1s/ *#.*$//'; }
+if [ -n "$(body_of "$PICS")" ] && [ "$(body_of "$PICS")" = "$(body_of "$ROOT/src/trial/trial.sh")" ]; then ok; else bad "safe_dir: the pictures.sh copy matches trial.sh"; fi
 new_case; chmod 777 "$T"; pics "$PICS" publish "$R" 12; last_is "unsafe: a world-writable trial folder" "PICTURES publish error unsafe-trial-dir"; chmod 700 "$T"
 [ "$(cat "$G/body")" = "$BODY_BEFORE" ] && ok || bad "unsafe: the body is unchanged"
 

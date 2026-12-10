@@ -36,6 +36,8 @@ finish() { echo "PICTURES ${CMD:-none} $1 $2"; [ "$1" = error ] && exit 1; exit 
 need_pr() { case "$1" in ''|*[!0-9]*) finish error bad-pr ;; esac; }
 # The same rule as safe_dir in trial.sh: the trial folder is ours (not a symlink,
 # not writable by others), and so is each folder above it up to a sticky folder.
+# A copy, so each script runs on its own; scripts/ci/pictures_fixture.sh fails
+# when the two copies differ.
 safe_dir() {
   local d="$1" me
   case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; esac

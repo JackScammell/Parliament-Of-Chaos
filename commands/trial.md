@@ -67,8 +67,10 @@ before anything runs: "This runs code from `<author>`'s pull request on this
 computer. It can read your home folder and use the network. Continue? (yes /
 no)". Stop on no. On yes, use mode `checks` (no scribe and no app). Use mode
 `full` only when the person also answers yes to a second question: "Also start
-the app and test it in a browser? (yes / no)". Keep only comments whose `author_association` is `OWNER`, `MEMBER`
-or `COLLABORATOR` (the `/chaos:quest` trust filter).
+the app and test it in a browser? (yes / no)".
+
+Keep only comments whose `author_association` is `OWNER`, `MEMBER` or
+`COLLABORATOR` (the `/chaos:quest` trust filter).
 
 ### Step 3 — Charter
 
@@ -106,7 +108,7 @@ and `plan.md` into it.
    tool (`general-purpose`). Its prompt: "Read
    `<plugin_root>/src/trial/scribe.md` first and follow it", the paths of
    `issue.json` and `plan.md`, the surface and `max_steps`. It runs in this
-   repository folder (known limit 3).
+   repository folder (known limit 3 in `docs/trial.md`, "Known limits").
 3. Start the **tester** (mode `full`) or a **runner** (mode `checks`) with the
    Agent tool. The tester prompt: "Read `<plugin_root>/src/trial/tester.md`
    first and follow it", the trial folder, the `trial.args` text and the
@@ -188,7 +190,7 @@ With `--post` and a PR:
 
 These verdict and block rules are written rules here; in `/chaos:quest` the
 tested functions `trialVerdict` and `trialMarkdown` apply them (known
-limit 17). The guard, the placeholder swap and the secret scan are in the
+limit 17 in `docs/trial.md`, "Known limits"). The guard, the placeholder swap and the secret scan are in the
 scripts in both routes.
 
 ## Related Commands

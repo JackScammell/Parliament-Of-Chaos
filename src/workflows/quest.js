@@ -613,6 +613,11 @@ function councilAngles(stage) {
   return base.concat(extra)
 }
 
+// The council member that compares the trial files: tests, or correctness when there is no tests angle.
+function isTrialFilesReviewer(ctx, a) {
+  return a.key === 'tests' || (a.key === 'correctness' && !councilAngles(ctx.stage).some(x => x.key === 'tests'))
+}
+
 function reviewPrompt(q, ctx, a, round, half) {
   const angle = a.angle.replace('BASE', q.base).replace('MUT', String(C.review.max_mutations))
     .split('<wt>').join(String(q.wt)).split('<issue-dir>').join(q.dir).split('<seq>').join(String(ctx.seq))
@@ -626,10 +631,17 @@ function reviewPrompt(q, ctx, a, round, half) {
       ? '\nYou have at most 5 turns. Turn 1: Read the plan. Turn 2: Read at most 4 repository files it names in one parallel turn. Then return the result object.'
       : '\nYou have at most 5 turns. Turn 1: Read the diff file and the files list together. Turn 2: Read at most 4 changed files in one parallel turn. Then return the result object.')
     : ''
+  const built = ctx.stage !== 'plan'
+  const trialEvidence = built && q.trial && q.trial.evidence.length ? `\nTrial evidence:\n${fence(q.trial.evidence)}` : ''
+  const rd = q.trial && q.trial.run_dir
+  const trialFilesHint = built && half === 'council' && rd && isTrialFilesReviewer(ctx, a)
+    ? `\nTrial files: compare ${rd}/report.json with ${rd}/checks.tsv, the logs in ${rd}/checks/ and ${rd}/shots/. A mismatch is a high finding with where.section "trial:report".`
+    : ''
+  const guard = built && half === 'council' ? guardLine(q) : ''
   return `${brief(q)}
 You are the ${a.role || a.key} on the ${half} for the ${ctx.stage} stage of quest #${q.n}, round ${round}. Target: ${target}
 ${angle ? `Your angle: ${angle}` : 'Review from your own angle as your agent definition says.'}
-${ctx.scope || ''}${ctx.stage !== 'plan' && q.trial && q.trial.evidence.length ? `\nTrial evidence:\n${fence(q.trial.evidence)}` : ''}${ctx.stage !== 'plan' && half === 'council' && q.trial && q.trial.run_dir && (a.key === 'tests' || (a.key === 'correctness' && !councilAngles(ctx.stage).some(x => x.key === 'tests'))) ? `\nTrial files: compare ${q.trial.run_dir}/report.json with ${q.trial.run_dir}/checks.tsv, the logs in ${q.trial.run_dir}/checks/ and ${q.trial.run_dir}/shots/. A mismatch is a high finding with where.section "trial:report".` : ''}${ctx.stage !== 'plan' && half === 'council' ? guardLine(q) : ''}
+${ctx.scope || ''}${trialEvidence}${trialFilesHint}${guard}
 ${round >= 2 ? `Re-check only the fixes and your own earlier findings; read the Review log in ${q.dir}/plans/plan.md and the Known limits list.` : ''}
 ${round >= 3 ? 'Convergence bar: ask for a change only if following it as written would do the wrong thing, and give the exact replacement text.' : ''}${limitsPrompt(q)}
 Do not edit the target. ${NO_PUSH}
@@ -906,7 +918,14 @@ async function trial(ctx) {
   if (C.trial.mode === 'off') return Object.assign(base, { skipped: true, skip_reason: 'off' })
   const full = C.trial.mode === 'full'
   const tester = full && !!q.scroll && matchesUserPaths(C.trial.user_paths, files)
-  if (!tester && !C.checks.commands.length) return Object.assign(base, { skipped: true, skip_reason: full ? 'no-user-paths' : 'no-checks' })
+  if (!tester && !C.checks.commands.length) {
+    // A failed scribe on a user-facing change is never a skip: with no checks to run,
+    // the merge gate would otherwise accept 'no-user-paths'.
+    if (full && q.scrollFailed && matchesUserPaths(C.trial.user_paths, files)) {
+      return Object.assign(base, { status: 'fail', verdict: 'REJECT', findings: [{ severity: 'high', what: 'trial scroll missing', where: { section: 'trial:scroll' }, fix: 'the scribe returned no scroll', source: 'trial' }] })
+    }
+    return Object.assign(base, { skipped: true, skip_reason: full ? 'no-user-paths' : 'no-checks' })
+  }
   const k = ++q.trialRuns
   q.trialStarted = true
   const report = await callRetry(runnerPrompt(q, k, tester), { label: L(q, `trial ${k}: ${tester ? 'tester' : 'runner'}`), phase: q.pr ? 'Bot' : 'Build', schema: S.trialReport, agentType: 'general-purpose', stallMs: WAIT_STALL_MS, ...(tester ? {} : { effort: 'low' }) })
@@ -921,7 +940,11 @@ async function trial(ctx) {
   else if (qh && !sameSha(rh, qh) && !sameSha(qh, rh)) v.findings.push({ severity: 'high', what: 'trial ran on another head', where: { section: 'trial:report' }, fix: 'the worktree HEAD differs from the expected head', source: 'trial' })
   if (v.findings.length) v.verdict = 'REJECT'
   const steps = (report.steps || [])
-  const status = v.verdict === 'APPROVE' ? 'pass' : (steps.some(s => s.result === 'blocked') && !steps.some(s => s.result === 'fail') && !(report.checks || []).some(c => c.status !== 'pass') ? 'blocked' : 'fail')
+  // Blocked: only blocked steps went wrong (no failed step and no failed check).
+  const onlyBlocked = steps.some(s => s.result === 'blocked') && !steps.some(s => s.result === 'fail') && !(report.checks || []).some(c => c.status !== 'pass')
+  let status = 'fail'
+  if (v.verdict === 'APPROVE') status = 'pass'
+  else if (onlyBlocked) status = 'blocked'
   const pass = (report.checks || []).filter(c => c.status === 'pass').length
   const sc = tester ? q.scroll.steps : []
   const summary = `checks ${pass}/${C.checks.commands.length} pass${tester ? `; scroll ${steps.filter(s => s.result === 'pass').length} of ${sc.length} steps pass` : ''}${!tester && full ? (q.scrollFailed ? '; no scroll: scribe failed' : '; no user-facing path changed') : ''}`
@@ -1191,7 +1214,6 @@ async function afterStage(q, reason) {
       q.stage = 'after'
       await runTrial(q, { stage: 'after', round: 0, files: q.prFiles || [] })
       retried = q.trial && q.trial.status === 'pass'
-      q.stage = 'after'
     }
     const trialIn = () => (!trialActive() ? { status: 'skipped', head: q.head, skip_reason: 'no-checks' }
       : (q.trial ? { status: q.trial.skipped ? 'skipped' : q.trial.status, head: q.trial.head, skip_reason: q.trial.skip_reason } : null))

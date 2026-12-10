@@ -649,6 +649,8 @@ const cases_ = [
     const sn = await run(ONE, Object.assign({}, FC, MERGE), [[/build: scribe/, null], [/build fix r1$/, fixAll('limit')]])
     check('scribe null: one re-dispatch, then the runner and a high finding', sn.count(/build: scribe/) === 2 && sn.has(/trial 1: runner$/) && /trial scroll missing/.test(sn.find(/build fix r1$/).prompt))
     check('scribe null: the high known limit blocks the merge', !sn.has(/after: merge$/) && /high known limit KL-1/.test(sn.q(1).line), sn.q(1).line)
+    const snc = await run(ONE, Object.assign({ trial: FULL_T }, MERGE), [[/build: scribe/, null]])
+    check('scribe null, no checks: not skipped, a high finding, no merge', !snc.has(/after: merge$/) && /trial scroll missing/.test(snc.find(/build fix r1$/).prompt) && snc.q(1).result !== 'merged', snc.q(1))
     const tn = await run(ONE, FC, [[/trial 1: tester/, null]])
     check('tester null: one re-dispatch, then one down call and another round', tn.count(/trial 1: tester/) === 2 && tn.count(/trial: down$/) === 1 && tn.has(/trial 2: tester$/), tn.calls.map(c => c.label))
   }],

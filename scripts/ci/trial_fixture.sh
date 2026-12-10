@@ -122,6 +122,13 @@ printf '<Project><PropertyGroup><UserSecretsId>abc-123</UserSecretsId></Property
 printf '{\n  "ConnectionStrings:Default": "Server=sql.example.test;Database=x;Password=hunter2"\n}\n' > "$WORK/home/.microsoft/usersecrets/abc-123/secrets.json"
 expect "guard: user secrets file" 3 guard; has "guard: user secrets source" "from usersecrets:abc-123"; lacks "guard: no secret value" "hunter2"
 rm -rf "$WORK/home/.microsoft"
+# Config files at any depth: a .NET solution folder and a monorepo app folder.
+new_case; mkdir -p "$C/wt/src/Api"; printf '{\n  "ConnectionStrings": {\n    "Default": "Server=sql-shared;Database=x"\n  }\n}\n' > "$C/wt/src/Api/appsettings.Development.json"
+expect "guard: appsettings two folders down" 3 guard; has "guard: deep appsettings rule" "sql-shared (data-store) from src/Api/appsettings.Development.json"
+new_case; mkdir -p "$C/wt/apps/web"; echo "API_URL=https://api.example.test" > "$C/wt/apps/web/.env"
+expect "guard: .env two folders down" 3 guard; has "guard: deep .env source" "from apps/web/.env:API_URL"
+new_case; mkdir -p "$C/wt/web/node_modules/pkg"; echo "API_URL=https://api.example.test" > "$C/wt/web/node_modules/pkg/.env"
+expect "guard: a deep node_modules folder is skipped" 0 guard
 new_case; printf '{\n  "name": "x",\n  "scripts": {\n    "seed": "psql -h db.example.test -f seed.sql"\n  }\n}\n' > "$C/wt/package.json"
 expect "guard: package.json scripts" 3 guard; has "guard: package.json source" "from package.json"
 new_case; expect "guard: a run command" 3 run S1 -- "curl -s https://api.example.test/"
@@ -170,6 +177,9 @@ new_case; arg "colour=red"; expect "guard: unknown args key" 2 guard
 new_case; expect "run: more than one word after -- is a usage error" 2 run S1 -- echo a b; has "run: usage" "TRIAL run error usage"
 new_case; expect "run: one shell string runs as written" 0 run S1 -- "printf '%s\\n' 'a&b c'"
 if [ "$(cat "$C/t/runs/1/out/S1.txt")" = "a&b c" ]; then ok; else bad "run: the string keeps its quotes" "$(cat "$C/t/runs/1/out/S1.txt")"; fi
+new_case; expect "run: fail" 1 run S1 -- "false"; has "run: fail reason" "run-S1-fail"
+new_case; arg check_seconds=2; expect "run: timeout" 1 run S2 -- "sleep 36 & wait"; has "run: timeout reason" "run-S2-timeout"
+if gone 'sleep 36'; then ok; else bad "run: timeout leaves nothing"; pkill -f '^sleep 36'; fi
 
 # ---------- the trial folder must be ours ----------
 new_case; chmod 777 "$C/t"; expect "unsafe: a world-writable trial folder" 2 guard; has "unsafe: reason" "TRIAL guard error unsafe-trial-dir"
@@ -217,6 +227,19 @@ expect "up: never ready" 1 up
 if gone 'sleep 61'; then ok; else bad "up: never ready leaves nothing"; pkill -f '^sleep 61'; fi
 new_case; arg "start=true"; arg "ready=true"
 expect "up: detached with no stop" 1 up; has "up: detached reason" "detached-without-stop"
+# A detached start with a stop (docker compose up -d / down): up passes, down runs stop.
+new_case; arg "start=true"; arg "stop=touch $C/stopped"; arg "ready=true"
+expect "up: detached with a stop" 0 up; expect "down: runs stop" 0 down
+if [ -f "$C/stopped" ] && [ -f "$C/t/runs/1/checks/stop.log" ]; then ok; else bad "down: the stop command ran, with its log"; fi
+# down guards the stop command on its own: a stop that names another computer does not run.
+new_case; arg "stop=touch $C/stopped; curl -s https://api.example.test/"; echo "999999	Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
+expect "down: a refused stop" 0 down; has "down: stop not run" "stop not run"
+if [ -f "$C/stopped" ]; then bad "down: a refused stop must not run"; else ok; fi
+# A ready command that hangs is limited, so ready_seconds still applies.
+new_case; arg "start=sleep 67"; arg "ready=sleep 66 & wait"; arg ready_seconds=3
+expect "up: a hanging ready command" 1 up; has "up: hanging ready reason" "not-ready"
+if gone 'sleep 66'; then ok; else bad "up: a hanging ready leaves nothing"; pkill -f '^sleep 66'; fi
+if gone 'sleep 67'; then ok; else bad "up: not-ready stops the app"; pkill -f '^sleep 67'; fi
 new_case; echo "999999	Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
 expect "down: a stale own app.pid" 0 down
 [ -f "$C/t/app.pid" ] && bad "down: stale app.pid removed" || ok
@@ -224,16 +247,16 @@ new_case; sleep 62 & SPID=$!; PIDS="$PIDS $SPID"; printf '%s\t%s\n' "$SPID" "Thu
 expect "down: another start time" 0 down
 if alive "$SPID"; then ok; else bad "down: another start time kills nothing"; fi
 kill "$SPID" 2>/dev/null
-# The watchdog counts from the app start, just after T0. Alive at 8 s (its time
-# minus 2), dead by 15 s (its time plus 5).
-new_case; arg "start=sleep 63"; arg "ready=true"; arg watchdog_seconds=10
+# The watchdog counts from the app start, just after T0. Alive at 11 s (its time
+# minus 4; up alone takes at least 5 s), dead by 22 s (its time plus 7).
+new_case; arg "start=sleep 63"; arg "ready=true"; arg watchdog_seconds=15
 T0=$(date +%s)
 expect "up: with a short watchdog" 0 up
 APP_PID="$(cut -f1 "$C/t/app.pid")"
-while [ $(( $(date +%s) - T0 )) -lt 8 ]; do sleep 0.25; done
+while [ $(( $(date +%s) - T0 )) -lt 11 ]; do sleep 0.25; done
 if alive "$APP_PID"; then ok; else bad "watchdog: not before its time"; fi
-while alive "$APP_PID" && [ $(( $(date +%s) - T0 )) -lt 15 ]; do sleep 0.5; done
-if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 5 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
+while alive "$APP_PID" && [ $(( $(date +%s) - T0 )) -lt 22 ]; do sleep 0.5; done
+if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 7 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
 
 new_case; arg check=true; arg check=false; arg "check=sleep 30 & wait"; arg check_seconds=2
 expect "check: pass" 0 check 1; expect "check: fail" 1 check 2; expect "check: timeout" 1 check 3; has "check: timeout reason" "check-3-timeout"
@@ -250,6 +273,10 @@ expect "seed: limited by check_seconds" 1 up; has "seed: timeout" "seed-timeout"
 if gone 'sleep 35'; then ok; else bad "seed: timeout leaves nothing"; pkill -f '^sleep 35'; fi
 new_case; arg "seed=sleep 2"; arg check_seconds=60; arg ready_seconds=300; arg "start=sleep 65"; arg "ready=true"
 expect "seed: the min rule never gives zero" 0 up; expect "seed: down" 0 down
+# The caps (580/300): with no cap, ready_seconds=99999 would give the seed a time
+# limit below zero, and the seed would time out at once.
+new_case; arg "seed=sleep 2"; arg check_seconds=99999; arg ready_seconds=99999; arg "start=sleep 68"; arg "ready=true"
+expect "caps: large check_seconds and ready_seconds are capped" 0 up; expect "caps: down" 0 down
 
 # ---------- scan ----------
 png() { # file [tEXt text]
@@ -286,6 +313,8 @@ token|3|url: http://localhost/\n@FAKE_GH@|||token|@FAKE_GH@
 seen secret|3|url: http://localhost/\nok\nseen: password=hunter2|||secret|password=
 outside e-mail|3|url: http://localhost/\nmail jo@acme-example.co.uk|||email|jo@acme-example.co.uk
 user path|3|url: http://localhost/\nfile at /Users/jo/notes.txt|||user-path|/Users/jo
+no url line|3|Leavers: 3 rows|||no-url|
+about:blank is exempt|0|url: about:blank\nhello||||
 connection string, no secret|3|url: http://localhost/\nHost=db.example.test;Port=5432;|||connection-string|db.example.test
 EOF
 new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\nclean text\n' > "$C/t/runs/1/shots/S1.txt"
@@ -293,6 +322,9 @@ printf '#!/usr/bin/env bash\necho "token %s"\n' "$FAKE_SLACK" > "$STUB/tesseract
 expect "scan: OCR text" 3 scan 1; has "scan: OCR category" "held-token"; lacks "scan: no OCR match in output" "$FAKE_SLACK"
 rm -f "$STUB/tesseract"
 if [ "$(cat "$C/t/runs/1/shots/S1.scan")" = "held token" ]; then ok; else bad "scan: .scan file names the category only"; fi
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; head -c 5300000 /dev/zero >> "$C/t/runs/1/shots/S1.png"
+printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
+expect "scan: larger than 5 MiB" 3 scan 1; has "scan: too-large" "held-too-large"
 new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"
 expect "scan: no S1.txt" 3 scan 1; has "scan: no-text" "held-no-text"
 new_case; mkdir -p "$C/t/runs/1/shots"; printf '\377\330\377\340JFIF' > "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
