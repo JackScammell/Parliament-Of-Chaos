@@ -52,6 +52,9 @@ has() { if printf '%s' "$OUT" | grep -qF -- "$2"; then ok; else bad "$1" "output
 lacks() { if printf '%s' "$OUT" | grep -qF -- "$2"; then bad "$1" "output holds a planted value"; else ok; fi; }
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 alive() { kill -0 "$1" 2>/dev/null; }
+# left <text>: a process whose command starts with <text> still runs. No grep -q:
+# with pipefail, grep -q can close the pipe early and ps then fails the pipeline.
+left() { ps -A -o command= | grep -- "^$1" >/dev/null; }
 
 # ---------- guard: exit 3, one row per case ----------
 # name | rule | .env lines (\n) | extra args (\n)
@@ -169,9 +172,11 @@ expect "down: first" 0 down
 if alive "$APP_PID" || alive "$WD_PID"; then bad "down: app and watchdog stopped"; else ok; fi
 expect "down: twice" 0 down
 
-new_case; arg "start=sleep 61"; arg "ready=false"; arg ready_seconds=3
+# Each time-out case starts a child that outlives the leader ("& wait"), so a
+# leader-only stop leaves a process behind and the nothing-left check fails.
+new_case; arg "start=sleep 61 & wait"; arg "ready=false"; arg ready_seconds=3
 expect "up: never ready" 1 up
-sleep 1; if ps -A -o command= | grep -q '^sleep 61'; then bad "up: never ready leaves nothing"; pkill -f '^sleep 61'; else ok; fi
+sleep 1; if left 'sleep 61'; then bad "up: never ready leaves nothing"; pkill -f '^sleep 61'; else ok; fi
 new_case; arg "start=true"; arg "ready=true"
 expect "up: detached with no stop" 1 up; has "up: detached reason" "detached-without-stop"
 new_case; echo "999999	Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
@@ -188,14 +193,19 @@ if alive "$APP_PID"; then ok; else bad "watchdog: not before its time"; fi
 sleep 6
 if alive "$APP_PID"; then bad "watchdog: stops the app"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
 
-new_case; arg check=true; arg check=false; arg "check=sleep 30"; arg check_seconds=2
+new_case; arg check=true; arg check=false; arg "check=sleep 30 & wait"; arg check_seconds=2
 expect "check: pass" 0 check 1; expect "check: fail" 1 check 2; expect "check: timeout" 1 check 3; has "check: timeout reason" "check-3-timeout"
 if [ "$(cut -f1,2 "$C/t/runs/1/checks.tsv" | tr '\t\n' ':,')" = "1:pass,2:fail,3:timeout," ]; then ok; else bad "check: rows" "$(cat "$C/t/runs/1/checks.tsv")"; fi
-new_case; arg "prepare=sleep 34"; arg check_seconds=2
+sleep 1; if left 'sleep 30'; then bad "check: timeout leaves nothing"; pkill -f '^sleep 30'; else ok; fi
+new_case; arg check=true; arg prepare=false
+expect "prepare: fail" 1 prepare; expect "prepare fail: check 1 pass" 0 check 1
+expect "status: a failed prepare fails the status" 1 status; has "status: prepare fail counts" "TRIAL status fail checks=1/1"
+new_case; arg "prepare=sleep 34 & wait"; arg check_seconds=2
 expect "prepare: timeout" 1 prepare; has "prepare: reason" "prepare-timeout"
-sleep 1; if ps -A -o command= | grep -q '^sleep 34'; then bad "prepare: nothing left"; else ok; fi
-new_case; arg "seed=sleep 35"; arg check_seconds=2; arg ready_seconds=300; arg "start=sleep 64"; arg "ready=true"
+sleep 1; if left 'sleep 34'; then bad "prepare: nothing left"; pkill -f '^sleep 34'; else ok; fi
+new_case; arg "seed=sleep 35 & wait"; arg check_seconds=2; arg ready_seconds=300; arg "start=sleep 64"; arg "ready=true"
 expect "seed: limited by check_seconds" 1 up; has "seed: timeout" "seed-timeout"
+sleep 1; if left 'sleep 35'; then bad "seed: timeout leaves nothing"; pkill -f '^sleep 35'; else ok; fi
 new_case; arg "seed=sleep 2"; arg check_seconds=60; arg ready_seconds=300; arg "start=sleep 65"; arg "ready=true"
 expect "seed: the min rule never gives zero" 0 up; expect "seed: down" 0 down
 

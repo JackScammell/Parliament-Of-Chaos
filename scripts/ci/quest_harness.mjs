@@ -149,6 +149,10 @@ for (const [name, r, scroll] of [
 }
 const runnerOk = P.trialVerdict(rep_({ up: 'skipped', steps: [], status_line: 'TRIAL status pass checks=1/1 shots=0' }), 'checks', null, CC(['npm test']))
 check('trialVerdict: a checks-only run that passes -> APPROVE', runnerOk.verdict === 'APPROVE', runnerOk)
+const prepFail = TV(rep_({ status_line: 'TRIAL status fail checks=1/1 shots=1' }))
+check('trialVerdict: status fail with all checks pass (prepare or seed failed) -> REJECT trial:prepare', prepFail.verdict === 'REJECT' && secs(prepFail) === 'trial:prepare', prepFail)
+const upFail = TV(rep_({ up: 'fail', steps: [{ id: 'S1', result: 'blocked', code: 'app-down', evidence: [] }], status_line: 'TRIAL status fail checks=1/1 shots=0' }))
+check('trialVerdict: status fail from up only -> trial:up, not trial:prepare', secs(upFail) === 'trial:up', upFail)
 
 const TM = { skipped: false, status: 'pass', head: 'abc1234def', evidence: [{ summary: 'checks 1/1 pass; scroll 1 of 1 steps pass', checks: [{ i: 1, status: 'pass', seconds: 4 }],
   steps: [{ id: 'S1', action: 'Open http://127.0.0.1:3000/x as /Users/jo with DB_PASSWORD=hunter2', expect: 'Server=sql.example.test;Password=hunter2 shows', result: 'pass' }],
@@ -172,6 +176,9 @@ check('mergeDecision trial: fail -> no merge', !MC({ status: 'fail', head: 'a'.r
 check('mergeDecision trial: no trial -> no merge', !MC(null).merge)
 check('mergeDecision trial: skipped no-checks or no-user-paths -> merge', MC({ status: 'skipped', skip_reason: 'no-checks' }).merge && MC({ status: 'skipped', skip_reason: 'no-user-paths' }).merge)
 check('mergeDecision trial: mode off -> merge with no trial', MC(null, 'off').merge)
+check('mergeDecision trial: pass on an empty or 6-char head -> no merge', !MC({ status: 'pass', head: '' }).merge && !MC({ status: 'pass', head: 'aaaaaa' }).merge)
+const MD = (allowed, trial) => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial, head: 'a'.repeat(40) })
+check('mergeDecision trial: merge.allowed false and an old trial -> empty reason', JSON.stringify(MD(false, { status: 'pass', head: 'b'.repeat(40) })) === JSON.stringify({ merge: false, why: '' }))
 
 const ti = process.argv.indexOf('--template')
 if (ti > 0) {

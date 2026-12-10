@@ -350,6 +350,7 @@ function trialVerdict(report, mode, scroll, C) {
   const pngs = new Set(steps.flatMap(s => (Array.isArray(s.evidence) ? s.evidence : []).filter(e => /\.png$/.test(String(e)))))
   if (!st) shape('no status line')
   else if (Number(st[2]) !== checks.filter(c => c.status === 'pass').length || Number(st[3]) !== cmds.length || Number(st[4]) !== pngs.size) shape('the status line counts differ from the report')
+  else if (st[1] === 'fail' && checks.every(c => c.status === 'pass') && report.up !== 'fail') F('trial prepare or seed fails', 'trial:prepare', 'read checks/prepare.log and checks/seed.log')
   checks.forEach(c => { if (c.status !== 'pass') F(`trial check fails: ${cell(cmds[c.i - 1] || c.command || `check ${c.i}`)}`, `trial:check:${c.i}`, c.first_error) })
   if (report.up === 'fail') F('trial app not ready', 'trial:up', 'the app did not answer on the ready address; read checks/up.log')
   if (mode === 'full' && sc && !sc.length && !String(scroll.no_steps_reason || '').trim()) F('trial scroll has no steps and no reason', 'trial:scroll', 'the scribe must write steps or a reason')
@@ -396,14 +397,14 @@ function mergeDecision({ charter, reason, verdict, botRound, files, limits, tria
   const high = (limits || []).find(e => rank(e.severity) >= SEVERITY_RANK.high)
   if (high) return { merge: false, why: `high known limit ${high.id}: needs a person` }
   if ((files || []).some(isProtected)) return { merge: false, why: 'touches protected files: needs a person' }
+  if (reason === 'known-limits' && botClass(verdict, charter.bot) === 'changes') return { merge: false, why: `bot ${verdict || 'verdict unknown'}: needs a person` }
+  if (charter.merge.allowed !== true) return { merge: false, why: '' }
   if (charter.trial && charter.trial.mode !== 'off') {
     const t = trial || {}
     const skippedOk = t.status === 'skipped' && ['no-checks', 'no-user-paths'].includes(t.skip_reason)
     const passOnHead = t.status === 'pass' && typeof t.head === 'string' && typeof head === 'string' && (t.head === head || (t.head.length >= 7 && head.startsWith(t.head)))
     if (!skippedOk && !passOnHead) return { merge: false, why: 'trial not passed on the PR head: needs a person' }
   }
-  if (reason === 'known-limits' && botClass(verdict, charter.bot) === 'changes') return { merge: false, why: `bot ${verdict || 'verdict unknown'}: needs a person` }
-  if (charter.merge.allowed !== true) return { merge: false, why: '' }
   if (reason === 'known-limits' && !charter.merge.when.includes('known_limits')) return { merge: false, why: '' }
   if (reason !== 'approved' && reason !== 'known-limits') return { merge: false, why: '' }
   if (reason === 'approved' && !charter.merge.when.includes('plain_approve')) return { merge: false, why: '' }
@@ -701,7 +702,8 @@ async function councilLoop(q, ctx, half, angles) {
     ctx.round = round
     ctx.pos = [STAGE_RANK[ctx.stage], ctx.botRound || 0, ctx.seq]
     if (ctx.diff) ctx.files = await writeDiff(q, ctx, round)
-    if (ctx.diff) await runTrial(q, { stage: ctx.stage, round, files: ctx.files })
+    // A fix round diffs only its own commits; the user_paths test needs the whole PR's files.
+    if (ctx.diff) await runTrial(q, { stage: ctx.stage, round, files: ctx.since && Array.isArray(q.prFiles) && q.prFiles.length ? [...new Set(q.prFiles.concat(ctx.files || []))] : ctx.files })
     const res = await parallel(pending.map(a => () => reviewOnce(q, ctx, a, round, half)))
     pending.forEach((a, i) => { last[a.key] = res[i] || null })
     const results = angles.map(a => ({ angle: a.key, floor: !!a.floor, result: last[a.key] || null }))
