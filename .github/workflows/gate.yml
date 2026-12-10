@@ -17,8 +17,9 @@
 #   hook-fixture         : fires fixture payloads through src/hooks/log_event.sh, and tests
 #                          install_smoke.sh's per-manifest skip decision, plugin list
 #                          reading, the mod version check, the mod engines floor check, the
-#                          CLI lockfile check, the locked CLI install script and the
-#                          subagent cost script (bash, git, jq, awk, grep, sed, python3)
+#                          CLI lockfile check, the locked CLI install script, the
+#                          subagent cost script and the /chaos:trial scripts
+#                          (bash, git, jq, awk, grep, sed, curl, python3)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py) and the quest
 #                          workflow-script harness (scripts/ci/quest_fixture.sh)
 #                          (python3 + pyyaml, node)
@@ -382,7 +383,7 @@ jobs:
   hook-fixture:
     name: hook-fixture (log_event.sh contract)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -429,6 +430,17 @@ jobs:
       # this pins its figures, its exclusions and that it prints no transcript text.
       - name: Test the subagent cost measurement script
         run: bash scripts/ci/subagent_cost_fixture.sh
+
+      # #120: src/trial/trial.sh refuses every non-local host, runs the checks and starts and
+      # stops the app in its own process group; this pins the guard table, the app and check
+      # time rules and the screenshot scan, with stub docker, podman, getent and tesseract.
+      - name: Test the /chaos:trial script
+        run: bash scripts/ci/trial_fixture.sh
+
+      # #120: src/trial/pictures.sh with a stub gh: one orphan-commit release, held and
+      # symlinked pictures never uploaded, the body outside the markers unchanged, clean-up.
+      - name: Test the /chaos:trial screenshots script
+        run: bash scripts/ci/pictures_fixture.sh
 
   conformance:
     name: conformance (repo shape)
