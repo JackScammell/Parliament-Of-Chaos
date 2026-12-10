@@ -206,23 +206,24 @@ screenshots.
 
 ## Stop rules
 
-How the bot wait works: the quest watches for the bot review, not the bot
-run, because a `/council` run is an issue_comment run on the default branch,
-so its head SHA is never the PR head. After round 1, the wait also needs the
-number of bot reviews on the pull request to rise above the last round count.
-If every bot run ends with no review, the wait ends 5 minutes after the last
-run (and not less than 5 minutes after the wait starts), or at
-`bot.wait_minutes`. With a rerun comment, only issue_comment runs created at
-or after the comment minus 60 seconds count. Without one, a pull_request run
-for the PR head counts (after round 1, only if created after the newest bot
-review), or an issue_comment run created at or after the wait
-start minus 60 seconds. Skipped runs are ignored.
-When the wait ends with no review, the quest stops with stop rule 1, `bot-timeout`.
-
 In the bot loop, after each bot review, in this order:
 
 1. No review within `bot.wait_minutes` → `bot-timeout`. Run the command again
    to continue from the open pull request.
+
+   How the bot wait works: the quest watches for the bot review, not the bot
+   run, because a `/council` run is an issue_comment run on the default
+   branch, so its head SHA is never the PR head. When the PR already has a bot
+   review, the wait also needs the number of bot reviews on the pull request
+   to rise above the last round count. If every bot run ends with no review,
+   the wait ends 5 minutes after the last run (and not less than 5 minutes
+   after the wait starts), or at `bot.wait_minutes`. With a rerun comment,
+   only issue_comment runs created at or after the comment minus 60 seconds
+   count. Without one, a pull_request run for the PR head counts (when the PR
+   already has a bot review, only if created after the newest one), or an
+   issue_comment run created at or after the wait start minus 60 seconds.
+   Skipped runs are ignored. When the wait ends with no review, the quest
+   stops with this rule, `bot-timeout`.
 2. Bot approve → `approved`. Go to After.
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
