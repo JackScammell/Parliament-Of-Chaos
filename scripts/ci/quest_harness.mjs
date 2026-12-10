@@ -391,6 +391,8 @@ const cases_ = [
     }
     const d = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 1, diverged: true }]])
     check('diverged: stop, no push and no bot wait', d.q(1).result === 'diverged' && !d.has(/push|bot wait/), d.q(1))
+    const tw = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 0, behind: 0, diverged: false, started_at: '2026-01-01T00:00:00Z', at: '2026-01-01T00:04:00Z' }]])
+    check('resumed bot quest: worktree time counts under bot', JSON.stringify((tw.q(1).timings || { stages: [] }).stages.map(s => [s.stage, s.minutes])) === '[["bot",4]]', tw.q(1).timings)
   }],
   ['bot: critical triaged as a limit -> critical-unfixed', async () => {
     const r = await run(ONE, MERGE, [[/bot wait \d+$/, bot('REJECT', [BF('SQL injection', 'critical')])], [/triage$/, triageAll('limit')]])
