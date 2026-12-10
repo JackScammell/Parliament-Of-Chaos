@@ -177,8 +177,13 @@ In the bot loop, after each bot review, in this order:
 `merge.when: [known_limits]` alone never merges a plain approve: list
 `plain_approve` as well.
 
-The merge agent checks again that the head has not moved and that the required
-checks are green. It never uses `--admin`. If the pull request is behind, it
+Just before a merge, an agent reads the pull request head and its file list
+again, and the script decides again with that list. The file list from the
+last bot wait can be out of date after a fix push or a merge of the base
+branch. If the head moved, the quest hands over. The merge agent then checks
+that the required checks are green and runs `gh pr merge --match-head-commit
+<head>`, so the merge fails if the head moves after the check. It never uses
+`--admin`. If the pull request is behind, it
 merges the base branch, runs the checks, pushes and posts the rerun comment.
 **That counts as a bot round.** A bot note that becomes a known limit also needs
 one more bot round to confirm. So with `merge.max_bot_rounds: 2`, a pull request
@@ -188,11 +193,29 @@ hands over.
 Every other case hands over: the quest requests `after.request_review` and marks
 a draft ready when `after.mark_ready` is true.
 
-Other stops: `plan-not-converged`, `build-not-converged`, `botfix-not-converged`,
-`needs-answers`, `plan-incomplete`, `build-failed`, `ship-failed`,
-`push-failed: remote moved`, `diverged`, `checks-failed`, `bot-no-review`,
-`budget`, `ambiguous-branch`, `closed-pr`, `pr-by-other`, `untrusted-author`
-and `already-running`. Each result line ends with the next step for a person.
+Other stop reasons that the script reports (the `stop_reason` of the quest):
+
+| Reason | Meaning |
+|---|---|
+| `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `build-failed` also means that the implementer reported a failure. |
+| `ship-failed` | The pull request was not opened. Run the command again to continue from the pushed branch. |
+| `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. |
+| `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. |
+| `critical-unfixed` | A fixer or the bot triage could not fix a critical finding. |
+| `fix-not-working` | A fixed bot finding returned a third time. |
+| `bot-cap` | The bot round limit was reached with open findings. |
+| `bot-timeout` | No bot review within `bot.wait_minutes`. |
+| `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
+| `diverged` | The local branch and the remote branch have both moved. |
+| `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
+| `budget` | The run reached the agent limit. |
+| `closed-pr` | The pull request for the branch is closed. |
+
+With `bot.enabled: false`, the quest hands over after Ship with "no review bot".
+The command itself skips an issue before the script starts, with
+`untrusted-author`, `ambiguous-branch`, `pr-by-other`, `already-running`, a
+closed issue, or an issue folder that is not private. Each result line ends with
+the next step for a person.
 
 ## A second run continues
 
@@ -233,6 +256,9 @@ collaborator) and run the command again. The capture stage reads the answers.
 ## The charter
 
 `.github/charter.yml`, read from the base branch only. Every key is optional.
+With `--charter <path>`, a local file gives the other keys, but the `merge` keys
+and the bot verdict keys (`bot.author`, `bot.round_regex`, `bot.verdict_regex`,
+`bot.approve_token`, `bot.notes_tokens`) still come from the base branch.
 Unknown keys give a warning and are ignored. The keys `trial`, `lexicon` and
 `dungeon_master` are reserved for later commands. The removed keys
 `review.pass` and `stop.on_repeat` give a warning: the loop rule is fixed.
@@ -336,12 +362,15 @@ that skips all permission checks.**
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
-| After | `gh pr checks --watch`, `gh pr merge <pr> --<method>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
+| After | `gh pr view` and `gh api` for the pull request head and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 
 - **To confirm each merge yourself, leave `gh pr merge` out of the allow list.**
   The run then pauses at the merge and waits for your answer.
 - `gh api` reaches the whole GitHub API. Prefer to answer its prompts, or allow
   only the paths you expect.
+- `Bash(gh api graphql:*)` allows every GraphQL query and mutation, not only
+  `resolveReviewThread`. Allow it only when you accept that, or leave it out
+  and answer each prompt.
 - `/chaos:setup-charter` needs `gh repo view`, `gh pr list`, `gh api`,
   `git fetch`, `git show`, `git worktree add` and `git worktree remove`,
   `git push -u origin <branch>` and `gh pr create`. It never needs `gh pr merge`.
