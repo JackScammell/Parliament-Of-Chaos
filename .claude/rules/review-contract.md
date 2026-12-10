@@ -1,0 +1,181 @@
+# Parliament of Chaos Review Contract
+
+This file is the **single source** for how Parliament reviews work and when a review loop
+ends. Four commands use it: `/chaos:quest` (plan, build and bot-fix loops),
+`/chaos:summon-council` (both modes), `/chaos:implement-task-list` and
+`/chaos:parliament-review`. They point to this file and do not keep their own copy.
+`scripts/ci/conformance.py` check 13 (`contracts`) fails the build when a command keeps a copy.
+The rules for building are in `build-contract.md`. How a fan-out is dispatched and tallied stays
+in `fan-out-policy.md`.
+
+The file has two parts: the prose below, which the forked commands read, and one machine block
+at the end, which `/chaos:quest` reads with `src/workflows/quest_contracts.py`. Change both
+parts in the same commit.
+
+## Council angles
+
+A council is three `general-purpose` reviewers, each with one angle; the words are in the
+machine block. Plan: correctness, risk and scope (`council.plan`). Build: correctness, tests (the
+only angle that may run mutations) and standards (`council.build`). The bot-fix loop uses the
+build angles. A quest charter can add angles with `review.extra_angles`.
+
+## Panel
+
+The **floor** is in `fan-out-policy.md` (the liveness floor): the security and correctness
+reviewers, plus the privacy reviewer when personal data is present. The floor is never dropped.
+
+Relevance signals add reviewers whose domain the change touches:
+
+- frontend, markup, UI or template change → `grumpy-accessibility-auditor`
+- user-facing strings, locale, or date and number formats → `grumpy-i18n-nitpicker`
+- loops, queries, hot paths or resource limits → `grumpy-performance-troll`
+- documentation or `*.md` change → `grumpy-documentation-pedant`
+- infrastructure as code, cloud config or resource provisioning → `grumpy-budget-hawk`
+- test files or a testable change in behaviour → `grumpy-testing-tyrant`
+- architecture, module boundaries or dependencies → `grumpy-architecture-skeptic`
+- long-term maintenance or tech-debt surface → `grumpy-maintainability-curmudgeon`
+- `grumpy-standards-enforcer` is relevant to almost every change.
+
+The named panels are in the machine block: `panel.default_nine` (the default panel, 9 of 12),
+`panel.plan_subset` (plan-shaped review; add `grumpy-budget-hawk` for infra-heavy plans, the
+privacy reviewer for plans that touch personal data, and `grumpy-testing-tyrant` when the plan
+has a test strategy) and `panel.task_list` (6 reviewers). `panel.max_in_loop` is 5.
+
+| Command | Panel |
+|---|---|
+| quest (plan, build, bot-fix) | floor + up to 3 relevant reviewers, `max_in_loop` (5) at most |
+| summon-council `plan` | `panel.plan_subset` |
+| summon-council `implement` | `panel.default_nine`; privacy, i18n and budget reviewers join on relevance |
+| implement-task-list | `panel.task_list`; the privacy reviewer joins when personal data is present |
+| parliament-review | relevance-tiered; `--all` = `panel.default_nine`; the proportionate tier = the floor only (+ `grumpy-documentation-pedant` when docs-only) |
+
+## Verdicts and severity
+
+The four verdict tokens, the severity caps, Blocking eligibility and the posting rules are in
+`output-standards.md`. This file does not restate them.
+
+## The loop rule
+
+This is the one rule for every fix-and-review loop. A **loop round** is one review-and-fix pass
+inside one run. A **PR round** (`governance.md`, PR review rounds) is one invocation on a pull
+request. Do not apply the PR round table to a loop round.
+
+- `APPROVE` or `NO-FINDINGS`: that reviewer is done.
+- `APPROVE-WITH-NOTES`: the fixer fixes each note that it can fix. It writes each other note in
+  the Known limits list with a reason. The loop continues.
+- `REJECT` (or a bot change-request verdict): the fixer fixes. A wrong finding, or one it cannot
+  fix, goes to Known limits with a reason. The loop continues.
+- No result: one fresh re-dispatch (`fan-out-policy.md` B2). Still no result counts as changes.
+  Silence is never a pass.
+- The loop **stops** when every reviewer approves, or when every open finding repeats a Known
+  limits entry from an **earlier** loop round. A `REJECT` with no findings, or no result, never
+  passes. At the round cap the loop stops and asks the person.
+- From loop round 2, a reviewer re-checks only the fixes and its own earlier findings. From loop
+  round 3, only the reviewers that are not done run, plus the floor. From loop round 3, a
+  reviewer asks for a change only when the text as written does the wrong thing, and it gives
+  the exact replacement text.
+- **Caps:** plan and build 6 loop rounds, bot-fix 5, bot 4. A quest charter can change them
+  (`loops.*`, `bot.max_rounds`). A panel with more reviewers than `max_in_loop` has a cap of 3
+  loop rounds (`max_rounds_wide_panel`): summon-council `implement`, implement-task-list and
+  parliament-review `--all`. At that cap the loop stops and asks the person, who can allow more
+  rounds. Quest panels never have more than 5 reviewers.
+- A critical finding is never a Known limit. A High Known limit means a person must merge.
+- In the forked commands (summon-council, implement-task-list, parliament-review), no code
+  checks the Known limits. There, a High or Critical finding from a floor reviewer becomes a
+  Known limit only when the person agrees in the session. The synthesis lists every High Known
+  limit first, above the Deferred list.
+
+**Why this loop ends.** The old two-pass rule existed because "iterate until all approve" has no
+fixed point: each fix makes new code, and new code makes new nits. Two things stop that here.
+First, a note that is not fixed becomes a Known limit, and a repeat of an earlier Known limit no
+longer keeps the loop open. Only a new finding at the same or a higher severity can. Second, the
+round cap stops the loop and gives the decision to a person. So the loop ends at all-approve, at
+known-limits-only, or at the cap. A limit made in this loop round does not count yet, so each
+new limit gets one more loop round to confirm it.
+
+## Round counting on a pull request
+
+`governance.md` (PR review rounds) counts PR rounds and decides what can block across
+invocations. It does not decide when a loop stops. All loop rounds of one invocation count as
+one PR round.
+
+## Cost estimate
+
+All four commands use this one method before they start.
+
+1. Count the planned agent calls by role: builders and fixers (the model in each builder's
+   agent file, `build-contract.md`), council angles and reviewers (the session model), and
+   mechanics agents (the session model, effort low).
+2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price
+   lookup", and its static defaults when there is no telemetry).
+3. Show two figures: **expected** (3 loop rounds for each loop) and **worst case** (every loop
+   at its cap). `activity.jsonl` has no round number, so there is no telemetry median.
+4. Print one line:
+   `Cost estimate: about <tokens> tokens, <expected USD> (worst case <USD>); <b> builder calls on <models>, <r> review calls on the session model.`
+5. The soft-cap check uses the **worst case**. Over the soft cap: warn and ask to go on. No
+   history: say "estimate unavailable — proceed?". Never a hard block. Skip the check below the
+   small-run size threshold.
+
+## Machine block
+
+Keys: `version`, `council` (`plan` and `build`, each a list of `{key, role, angle}`), `panel`,
+`loop` (`round_notes` are keyed by loop round and use the `<issue-dir>` placeholder) and
+`verdicts` (the four tokens in `output-standards.md` order). `loop.bot_max_rounds` mirrors the
+charter default `bot.max_rounds`; it is not the merge gate `merge.max_bot_rounds`. Check 13
+checks the floor against `fan-out-policy.md`, the verdicts against `output-standards.md`, and
+the caps against `DEFAULTS` in `quest.js`.
+
+<!-- chaos:review-contract -->
+```json
+{
+  "version": 1,
+  "council": {
+    "plan": [
+      { "key": "correctness", "role": "plan correctness reviewer", "angle": "Every claim in the plan is true on origin/BASE: paths, line numbers, names, commands." },
+      { "key": "risk", "role": "risk, CI and tests reviewer", "angle": "Gate jobs, CI impact and proportionate tests. Flag tests over 2x the production lines." },
+      { "key": "scope", "role": "scope and clarity reviewer", "angle": "Smallest change that closes the issue. The plain-English part follows the writing rules. Open questions are real and each has a default." }
+    ],
+    "build": [
+      { "key": "correctness", "role": "correctness reviewer", "angle": "Run the local checks. The code does what the plan says, with no regressions." },
+      { "key": "tests", "role": "testing reviewer (the only angle that may run mutations)", "angle": "Tests prove the change and fail when it breaks. Run at most MUT mutations, one at a time, only in a throwaway worktree: git -C <wt> worktree add --detach <issue-dir>/mut-r<seq> HEAD; mutate and test there; then git -C <wt> worktree remove --force <issue-dir>/mut-r<seq>. Never edit <wt>." },
+      { "key": "standards", "role": "standards, docs and scope reviewer", "angle": "Repository conventions, changelog and docs, nothing outside the plan. No secrets, personal data or local user paths committed." }
+    ]
+  },
+  "panel": {
+    "floor": ["grumpy-security-nag", "grumpy-code-reviewer"],
+    "personal_data": "grumpy-privacy-paranoid",
+    "pool": [
+      "grumpy-accessibility-auditor", "grumpy-architecture-skeptic", "grumpy-budget-hawk",
+      "grumpy-code-reviewer", "grumpy-documentation-pedant", "grumpy-i18n-nitpicker",
+      "grumpy-maintainability-curmudgeon", "grumpy-performance-troll", "grumpy-privacy-paranoid",
+      "grumpy-security-nag", "grumpy-standards-enforcer", "grumpy-testing-tyrant"
+    ],
+    "max_in_loop": 5,
+    "default_nine": [
+      "grumpy-code-reviewer", "grumpy-standards-enforcer", "grumpy-architecture-skeptic",
+      "grumpy-maintainability-curmudgeon", "grumpy-security-nag", "grumpy-performance-troll",
+      "grumpy-accessibility-auditor", "grumpy-documentation-pedant", "grumpy-testing-tyrant"
+    ],
+    "plan_subset": [
+      "grumpy-architecture-skeptic", "grumpy-maintainability-curmudgeon",
+      "grumpy-security-nag", "grumpy-performance-troll"
+    ],
+    "task_list": [
+      "grumpy-code-reviewer", "grumpy-standards-enforcer", "grumpy-architecture-skeptic",
+      "grumpy-maintainability-curmudgeon", "grumpy-security-nag", "grumpy-performance-troll"
+    ]
+  },
+  "loop": {
+    "max_rounds": 6,
+    "max_fix_rounds": 5,
+    "bot_max_rounds": 4,
+    "max_rounds_wide_panel": 3,
+    "rerun_from_round": 3,
+    "round_notes": {
+      "2": "Re-check only the fixes and your own earlier findings; read the Review log in <issue-dir>/plans/plan.md and the Known limits list.",
+      "3": "Convergence bar: ask for a change only if following it as written would do the wrong thing, and give the exact replacement text."
+    }
+  },
+  "verdicts": ["REJECT", "APPROVE-WITH-NOTES", "APPROVE", "NO-FINDINGS"]
+}
+```
