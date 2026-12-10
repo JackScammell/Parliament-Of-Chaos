@@ -37,7 +37,9 @@ models.
   when a forked command (`/chaos:summon-council`, `/chaos:implement-task-list`,
   `/chaos:parliament-review`) does not state the wide-panel cap or the two Known limit rules,
   because no code enforces them there. `/chaos:summon-council` must state them in both of its
-  flows (plan and implement). Check 8 replays
+  flows (plan and implement). The build flows of `/chaos:summon-council` and
+  `/chaos:implement-task-list` must also tell the builders to follow the work rules and the
+  Fixer rules. Check 8 replays
   the new probe corpus `scripts/ci/fixtures/contract_probes.json` for it.
 
 ### Changed

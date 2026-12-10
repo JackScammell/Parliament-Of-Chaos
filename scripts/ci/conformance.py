@@ -2360,6 +2360,13 @@ FORKED_LIMIT_PHRASES = (
 # summon-council.md has two flows (plan step 5, implement step 6): the check splits
 # the file at this heading and each part must state the phrases.
 FORKED_FLOW_SPLIT = {"commands/summon-council.md": "#### `implement` mode"}
+# The forked commands that build: their build flow must point the builders at the
+# work rules and the Fixer rules (the *(in code)* guards have no code there).
+FORKED_BUILD_PHRASE = "follow its work rules and fixer rules"
+FORKED_BUILD_COMMANDS = ("commands/summon-council.md", "commands/implement-task-list.md")
+# Every command that cites a contract, except the quest (its own code applies the
+# contracts), is a forked command and must have a FORKED_CAP_PHRASES entry.
+FORKED_EXEMPT = frozenset({"commands/quest.md"})
 
 
 def load_quest_contracts(root: Path):
@@ -2378,6 +2385,12 @@ def load_quest_contracts(root: Path):
 
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text.lower().replace("*", "").replace("`", ""))
+
+
+def _says(norm: str, want: str) -> bool:
+    """True when the normalised text states `want` as a whole phrase: no word
+    character before it and no digit after it, so a cap of 3 does not match 30."""
+    return re.search(rf"(?<![\w-]){re.escape(want)}(?!\d)", norm) is not None
 
 
 def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
@@ -2523,9 +2536,10 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
             for key, phrase in (("max_rounds", "plan and build {} loop rounds"), ("max_fix_rounds", "bot-fix {}"),
                                 ("bot_max_rounds", "bot {}"), ("max_rounds_wide_panel", "a cap of {} loop rounds")):
                 want = phrase.format(loop[key])
-                if not re.search(rf"(?<![\w-]){re.escape(want)}(?!\d)", said):
+                if not _says(said, want):
                     out.append((rp, f"the review contract '**Caps:**' bullet does not say {want!r} (loop.{key})"))
-    # Rule 7: the forked commands keep the wide-panel cap and the Known limit consent rule.
+    # Rule 7: the forked commands keep the wide-panel cap and the Known limit consent
+    # rule, and the build flows point the builders at the work rules and Fixer rules.
     for path, phrase in FORKED_CAP_PHRASES.items():
         text = commands.get(path)
         if text is None:
@@ -2533,18 +2547,23 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
         split = FORKED_FLOW_SPLIT.get(path)
         if split:
             head, sep, tail = text.partition(split)
-            parts = [("plan flow", head), (f"'{split}' flow", sep + tail)]
+            if not sep:
+                out.append((path, f"has no {split!r} heading: Rule 7 cannot split its plan and implement flows"))
+                continue
+            parts = [("plan flow", head, False), (f"'{split}' flow", sep + tail, True)]
         else:
-            parts = [("", text)]
-        for flow, part in parts:
+            parts = [("", text, True)]
+        for flow, part, builds in parts:
             norm = _norm(part)
             where = f" in its {flow}" if flow else ""
             if review:
                 want = _norm(phrase.format(review["loop"]["max_rounds_wide_panel"]))
-                if want not in norm:
+                if not _says(norm, want):
                     out.append((path, f"does not state {want!r}{where} (loop.max_rounds_wide_panel): no code enforces it in a forked command"))
             out += [(path, f"does not state {p!r}{where}: no code checks Known limits in a forked command")
                     for p in FORKED_LIMIT_PHRASES if p not in norm]
+            if builds and path in FORKED_BUILD_COMMANDS and FORKED_BUILD_PHRASE not in norm:
+                out.append((path, f"does not state {FORKED_BUILD_PHRASE!r}{where}: no code applies the work rules in a forked command"))
     return out
 
 
@@ -2603,12 +2622,15 @@ def check_contracts(root: Path, rep: Report) -> None:
 def _replay_contract_probes(root: Path, rep: Report) -> None:
     """Check 13's corpus: each case patches the good base ({"set": [keys...],
     "value": v} on the base, then {"replace": [old, new], "in": <input>} on the
-    rendered text) and lists the error substrings it expects (empty = none).
+    rendered text or on one base command, "in" being its path) and lists the error substrings it expects (empty = none).
     Every expected substring must match an error, and every error an expected
     substring."""
     where = str(CONTRACT_PROBES)
     if not set(CONTRACT_SCAN_GLOBS) >= _CONTRACT_SCAN_REQUIRED:
         rep.error(where, f"check 13 scans too few files: CONTRACT_SCAN_GLOBS lacks {sorted(_CONTRACT_SCAN_REQUIRED - set(CONTRACT_SCAN_GLOBS))}")
+    unlisted = sorted(set(CONTRACT_CITES) - FORKED_EXEMPT - set(FORKED_CAP_PHRASES))
+    if unlisted:
+        rep.error(where, f"check 13 rule 7 does not cover the forked commands {unlisted}: add them to FORKED_CAP_PHRASES")
     qc, err = load_quest_contracts(root)
     try:
         corpus = json.loads((root / CONTRACT_PROBES).read_text(encoding="utf-8"))
@@ -2638,9 +2660,11 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
             for patch in case.get("patch", []):
                 if "replace" in patch:
                     old, new = patch["replace"]
-                    if old not in inputs[patch["in"]]:
+                    # "in" names a rendered input, or a command path in base.commands.
+                    texts = inputs if patch["in"] in inputs else data["commands"]
+                    if old not in texts[patch["in"]]:
                         raise KeyError(f"{old!r} not in {patch['in']}")
-                    inputs[patch["in"]] = inputs[patch["in"]].replace(old, new)
+                    texts[patch["in"]] = texts[patch["in"]].replace(old, new)
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             rep.error(where, f"case {name!r}: bad patch: {exc}")
             continue
