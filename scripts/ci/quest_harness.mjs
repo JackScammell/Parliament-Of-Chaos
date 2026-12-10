@@ -45,6 +45,7 @@ check('matchesLimit: higher severity does not match', !P.matchesLimit(F('Null ch
 check('matchesLimit: other file does not match', !P.matchesLimit(F('Null check missing', 'b.js', 10), E('KL-1', 'Null check missing', 'a.js', 10)))
 check('matchesLimit: plan findings use the section', P.matchesLimit({ what: 'Vague', severity: 'low', where: { section: 'Estimate' } }, { what: 'Vague', severity: 'low', section: 'Estimate' }))
 check('matchesLimit: other plan section does not match', !P.matchesLimit({ what: 'Vague', severity: 'low', where: { section: 'Risks' } }, { what: 'Vague', severity: 'low', section: 'Estimate' }))
+check('matchesLimit: a line on one side only does not match', !P.matchesLimit(F('Null check missing', 'a.js', 10), { id: 'KL-1', what: 'Null check missing', file: 'a.js', severity: 'low', round: 1 }))
 
 const R = (angle, verdict, findings = [], floor = false) => ({ angle, floor, result: verdict === null ? null : { verdict, findings } })
 const LD = (results, limits = [], round = 2, cap = 6) => P.loopDecision({ round, cap, results, limits })
@@ -66,6 +67,7 @@ check('loopDecision: null plus known-limit repeats does not pass', !LD([R('a', n
 const rr = LD([R('a', 'APPROVE'), R('b', 'REJECT', [repeat]), R('fl', 'APPROVE', [], true)])
 check('loopDecision: rerun = not done + floor', rr.rerun_angles.join() === 'b,fl', rr.rerun_angles)
 check('loopDecision: stop at the cap', LD([R('a', 'REJECT', [repeat])], [], 6, 6).stop)
+check('loopDecision: no results does not pass', !LD([]).pass)
 
 // ---------- charter ----------
 const RC = raw => P.resolveCharter(raw)
@@ -173,6 +175,8 @@ const cases_ = [
     check('parliament prompt: 5-turn budget', /at most 5 turns/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt) && !/at most 5 turns/.test(tests))
     check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge/) === 1, r.q(1))
     check('happy merge: result line', r.q(1).line === '#1 → PR #100 merged after 1 bot rounds', r.q(1).line)
+    const kl = await run(ONE, { merge: { allowed: true, when: ['known_limits'] } })
+    check('no merge on a plain approve without plain_approve in merge.when', !kl.has(/after: merge/))
   }],
   ['plan: fixable note -> fixer, round 2 approves', async () => {
     const r = await run(ONE, {}, [[/plan r1: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }]])
