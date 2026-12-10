@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, argsBlock, limitKey }`)()
+const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, botWaitRules, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, argsBlock, limitKey }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -117,6 +117,26 @@ check('charter: reserved key gives no warning', RC({ lexicon: {}, dungeon_master
 check('charter: trial is no longer reserved: an unknown trial key gives one warning', RC({ trial: { scroll: 'x' } }).warnings.length === 1)
 check('charter: review.pass gives one warning', RC({ review: { pass: 'plain' } }).warnings.length === 1)
 check('charter: stop.on_repeat gives one warning', RC({ stop: { on_repeat: true } }).warnings.length === 1)
+const BC = bot => RC({ bot })
+const badAuthor = BC({ author: 'a"b' }), goodAuthor = BC({ author: 'my-app[bot]' })
+check('charter: bad bot.author -> default and one warning', badAuthor.charter.bot.author === 'github-actions[bot]' && badAuthor.warnings.length === 1 && /bot\.author/.test(badAuthor.warnings[0]), badAuthor.warnings)
+check('charter: good bot.author kept, no warning', goodAuthor.charter.bot.author === 'my-app[bot]' && !goodAuthor.warnings.length, goodAuthor.warnings)
+const badWf = BC({ workflow: 'x; rm -rf /' }), goodWf = BC({ workflow: 'review.yml' })
+check('charter: bad bot.workflow -> default and one warning', badWf.charter.bot.workflow === 'review-bot.yml' && badWf.warnings.length === 1 && /bot\.workflow/.test(badWf.warnings[0]), badWf.warnings)
+check('charter: good bot.workflow kept, no warning', goodWf.charter.bot.workflow === 'review.yml' && !goodWf.warnings.length, goodWf.warnings)
+const badRr = BC({ rerun_comment: '/council"; x' }), goodRr = BC({ rerun_comment: '/review' })
+check('charter: bad bot.rerun_comment -> default and one warning', badRr.charter.bot.rerun_comment === '/council' && badRr.warnings.length === 1 && /bot\.rerun_comment/.test(badRr.warnings[0]), badRr.warnings)
+check('charter: good bot.rerun_comment kept, no warning', goodRr.charter.bot.rerun_comment === '/review' && !goodRr.warnings.length, goodRr.warnings)
+const nw = BC({ workflow: '-Rx/y' }), nw2 = BC({ workflow: 'a/../x.yml' }), nw3 = BC({ workflow: '/x.yml' }), nw4 = BC({ workflow: '.x.yml' })
+check('charter: bot.workflow starting with a dash, dot or slash, or holding .. -> default and one warning each', [nw, nw2, nw3, nw4].every(r => r.charter.bot.workflow === 'review-bot.yml' && r.warnings.length === 1 && /bot\.workflow/.test(r.warnings[0])), [nw.warnings, nw2.warnings, nw3.warnings, nw4.warnings])
+const ha = [BC({ author: '-a' }), BC({ author: 'a-' })]
+check('charter: bot.author with a leading or trailing hyphen -> default and one warning each', ha.every(r => r.charter.bot.author === 'github-actions[bot]' && r.warnings.length === 1 && /bot\.author/.test(r.warnings[0])), ha.map(r => r.warnings))
+const odd = [BC({ author: 42 }), BC({ workflow: '' }), BC({ rerun_comment: '/Council' }), BC({ rerun_comment: null })]
+check('charter: bot.* non-string, empty or uppercase -> default and exactly one warning naming the key', odd.every((r, i) => r.warnings.length === 1 && r.warnings[0].includes(['bot.author', 'bot.workflow', 'bot.rerun_comment', 'bot.rerun_comment'][i])) && odd[0].charter.bot.author === 'github-actions[bot]' && odd[3].charter.bot.rerun_comment === '/council', odd.map(r => r.warnings))
+const c2 = BC({ rerun_comment: '/council2' }), c3 = BC({ author: 'a-b' }), c4 = BC({ author: 'a--b' })
+check('charter: /council2 is kept', !c2.warnings.length, c2.warnings)
+check('charter: a hyphen login is kept', !c3.warnings.length, c3.warnings)
+check('charter: a double hyphen login gives one warning', c4.warnings.length === 1, c4.warnings)
 const when = RC({ merge: { when: ['notes_only', 'known_limits'] } })
 check('charter: bad merge.when value dropped with a warning', when.charter.merge.when.join() === 'known_limits' && when.warnings.length === 1)
 const zero = RC({ loops: { max_rounds: 0 } })
@@ -242,6 +262,39 @@ check('mergeDecision trial: pass on an empty or 6-char head -> no merge', !MC({ 
 const MD = (allowed, trial) => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial, head: 'a'.repeat(40) })
 check('mergeDecision trial: merge.allowed false and an old trial -> empty reason', JSON.stringify(MD(false, { status: 'pass', head: 'b'.repeat(40) })) === JSON.stringify({ merge: false, why: '' }))
 
+// ---------- botWaitRules ----------
+const HW = 'a'.repeat(40)
+const BOTD = RC({}).charter.bot
+const BW = (botRound, lastPost, head = HW) => P.botWaitRules({ repo: 'o/r', pr: 100, head, botRound, lastPost, bot: BOTD })
+const POLL = `gh api repos/o/r/pulls/100/reviews --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | [.id, .commit_id, .submitted_at] | @tsv'`
+const COMMON = ['only when every matching run has status completed', 'Ignore runs whose conclusion is skipped', 'at least one matching run that is not skipped', 'default branch', 'issue_comment', '--limit 100', 'Never filter the run list by commit (-c)', 'at least 5 minutes after you started this wait', '5 minutes after the last matching run finished', POLL]
+const LP = '2026-01-01T00:00:00Z'
+const hasAll = (t, a) => a.every(x => t.includes(x))
+const hasNone = (t, a) => a.every(x => !t.includes(x))
+const NEW_PR_RUN = `pull_request run with headSha ${HW} that was created after the submitted_at of the newest review by github-actions[bot] on this PR`
+const w1 = BW(0, null), w2 = BW(0, LP), w3 = BW(2, null), w4 = BW(2, LP), w5 = BW(2, 'x; rm -rf /'), w5b = BW(2, 'x; rm -rf / 2026-01-01T00:00:00Z'), w5c = BW(2, '2026-01-01T00:00:00Z; x')
+check('botWaitRules 1: first wait, no post', hasAll(w1, [`commit_id is ${HW}`, `pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w1, ['above 0', 'created at or after 20', 'an older run belongs to an earlier round)', 'submitted_at of the newest review']), w1)
+check('botWaitRules 2: first wait after a push (resumed run)', hasAll(w2, [`created at or after ${LP} minus 60 seconds`, ...COMMON]) && hasNone(w2, ['above 0', 'run for head', 'pull_request run with headSha']), w2)
+check('botWaitRules 3: round 2, no post: only runs from this wait count', hasNone(w3, ['created at or after 20']) && hasAll(w3, [NEW_PR_RUN, 'created at or after the time you started this wait minus 60 seconds', 'the number of reviews by github-actions[bot] on this PR is above 2', `pull_request run with headSha ${HW}`, ...COMMON]), w3)
+const w3b = BW(1, null)
+check('botWaitRules 3b: round 1, no post: the pull_request run is bounded by the last review', hasAll(w3b, [NEW_PR_RUN, ...COMMON]), w3b)
+check('botWaitRules 4: round 2, post time set', hasAll(w4, ['the number of reviews by github-actions[bot] on this PR is above 2', `created at or after ${LP} minus 60 seconds`, ...COMMON]) && hasNone(w4, ['pull_request run with headSha']), w4)
+check('botWaitRules 5: a bad post time is not printed', hasAll(w5, [`pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w5, ['created at or after 20', 'rm -rf']) && [w5b, w5c].every(w => hasNone(w, ['rm -rf', '; x', 'created at or after 20'])), [w5, w5b, w5c])
+const w6 = BW(0, null, null)
+check('botWaitRules 6: no head falls back to the PR head', hasAll(w6, ['commit_id is the PR head', 'pull_request run with headSha the PR head', ...COMMON]) && hasNone(w6, ['undefined', 'null']), w6)
+const w7 = BW(0, '2026-01-01T00:00:00.123Z')
+check('botWaitRules 7: fractional seconds', hasAll(w7, ['created at or after 2026-01-01T00:00:00.123Z minus 60 seconds', ...COMMON]), w7)
+let w8 = '', w8err = null
+try { w8 = BW(0, '2026-13-01T00:00:00Z') } catch (e) { w8err = e }
+check('botWaitRules 8: month 13 does not throw and takes the wait-start fallback', !w8err && hasAll(w8, ['created at or after the time you started this wait minus 60 seconds', ...COMMON]) && hasNone(w8, ['2026-13-01']), w8err || w8)
+const w5d = BW(2, '2026-01-01T00:00:00+00:00'), w5e = BW(2, '2026-01-01 00:00:00')
+check('botWaitRules 5b: an offset or space-separated time takes the wait-start fallback', [w5d, w5e].every(w => hasAll(w, ['created at or after the time you started this wait minus 60 seconds']) && hasNone(w, ['2026-01-01'])), [w5d, w5e])
+const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: LP, bot: { ...BOTD, wait_minutes: 17, max_rounds: 3, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
+check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for up to 17 minutes', 'is below 3']) && hasNone(wa, ['github-actions[bot]', '/council', 'for up to 60 minutes', 'below 4']), wa)
+
+const wb = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: null, bot: { ...BOTD, author: 'my-app[bot]' } })
+check('botWaitRules 9b: custom author in the pull_request clause', wb.includes('submitted_at of the newest review by my-app[bot] on this PR') && !wb.includes('github-actions[bot]'), wb)
+
 const ti = process.argv.indexOf('--template')
 if (ti > 0) {
   const tpl = RC(JSON.parse(readFileSync(process.argv[ti + 1], 'utf8')))
@@ -312,6 +365,7 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
     plugin_root: '/tmp/plugin', charter_raw: charter, sequential: false, contracts: CC(),
     issues: issues.map(i => Object.assign({ title: `Issue ${i.n}`, url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, i)),
   }, extra)
+  const logs = []
   const RealDate = Date
   const realRandom = Math.random
   globalThis.Date = class extends RealDate {
@@ -320,8 +374,8 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   }
   Math.random = () => { throw new Error('Math.random() in the script') }
   try {
-    const res = await main(args, agent, parallel, pipeline, () => {}, () => {}, { total: null }, null)
-    return { res, calls, q: n => res.quests.find(x => x.n === n), has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
+    const res = await main(args, agent, parallel, pipeline, m => { logs.push(String(m)) }, () => {}, { total: null }, null)
+    return { res, calls, log: logs, q: n => res.quests.find(x => x.n === n), has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
   } finally { globalThis.Date = RealDate; Math.random = realRandom }
 }
 
@@ -485,20 +539,37 @@ const cases_ = [
     const dup = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 2, files: ['src/a.js', 'src/a.js'] }]])
     check('merge check: a repeated path does not count twice -> no merge', !dup.has(/after: merge$/) && /PR file list may be incomplete/.test(dup.q(1).line), dup.q(1).line)
   }],
+  ['bot wait: a /council round is found by the review, not by the PR head', async () => {
+    const r = await run(ONE, {}, ALL_FIX.concat([[/bot r1: push$/, { head: H3, pushed: true, posted_at: '2026-01-01T00:00:00Z' }]]))
+    const w1 = r.find(/bot wait 1$/).prompt, w2 = r.find(/bot wait 2$/).prompt
+    check('council wait: wait 2 has no run-for-head, no -c head and no pull_request run', !/run for head/.test(w2) && !w2.includes(`-c ${H3}`) && !w2.includes('pull_request run with headSha'), w2)
+    check('council wait: wait 2 names the default branch and issue_comment', w2.includes('issue_comment') && w2.includes('default branch'))
+    check('council wait: wait 2 holds the head, the round floor and the time filter', w2.includes(`commit_id is ${H3}`) && w2.includes('the number of reviews by github-actions[bot] on this PR is above 1') && w2.includes('created at or after 2026-01-01T00:00:00Z minus 60 seconds'))
+    check('council wait: wait 2 holds the early-exit and skipped rules', w2.includes('only when every matching run has status completed') && w2.includes('Ignore runs whose conclusion is skipped') && w2.includes('at least one matching run that is not skipped'))
+    check('council wait: the push prompt asks for posted_at in UTC ISO form', r.find(/bot r1: push$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
+    check('council wait: a valid posted_at writes no log line', !r.log.some(l => l.includes('is not UTC ISO')))
+    const rb = await run(ONE, {}, ALL_FIX.concat([[/bot r1: push$/, { head: H3, pushed: true, posted_at: 'x; rm -rf /' }]]))
+    const bw2 = rb.find(/bot wait 2$/).prompt
+    check('council wait: a bad posted_at is logged and the prompt uses the wait start', rb.log.some(l => l.includes('is not UTC ISO; using the wait start')) && bw2.includes('created at or after the time you started this wait minus 60 seconds') && !bw2.includes('rm -rf'), bw2)
+    check('council wait: wait 1 holds the head and the pull_request run, no round floor', w1.includes(`commit_id is ${H1}`) && w1.includes(`pull_request run with headSha ${H1}`) && !w1.includes('above 0') && !w1.includes('created at or after 20'), w1)
+  }],
   ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
     const behind = { merged: false, behind: true, head: H1, posted_at: '2026-01-01T01:00:00Z' }
     const MB2 = { merge: { allowed: true, max_bot_rounds: 2 } }
     const once = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? behind : { merged: true })]])
     check('behind once: bot round 2, then merged', once.q(1).result === 'merged' && once.count(/after: merge$/) === 2 && once.q(1).line === '#1 → PR #100 merged after 2 bot rounds', once.q(1))
     check('behind once: the merge check runs again before the second merge', once.count(/after: merge check$/) === 2 && once.calls.filter(c => /after: merge( check)?$/.test(c.label)).map(c => c.label.replace(/^.*after: /, '')).join(',') === 'merge check,merge,merge check,merge')
-    check('behind once: wait 2 looks after the rerun comment', /created after 2026-01-01T01:00:00Z/.test(once.find(/bot wait 2$/).prompt))
+    check('behind once: wait 2 looks after the rerun comment', /created at or after 2026-01-01T01:00:00Z minus 60 seconds/.test(once.find(/bot wait 2$/).prompt))
+    const ow2 = once.find(/bot wait 2$/).prompt
+    check('behind once: the merge prompt asks for posted_at in UTC ISO form', once.find(/after: merge$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
+    check('behind once: bot wait 2 has no run-for-head and holds the round floor', !/run for head/.test(ow2) && ow2.includes('the number of reviews by github-actions[bot] on this PR is above 1'))
     // The behind merge pushes a new head; the second merge check must read it again.
     const moved2 = { ...behind, head: H5 }
     const wait2 = [/bot wait (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: m[1] === '1' ? H1 : H5 })]
     const check2 = (second) => [/after: merge check$/, (p, k) => (k === 1 ? { head: H1, changed: 1, files: ['src/a.js'] } : second)]
     const fresh2 = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? moved2 : { merged: true })], wait2, check2({ head: H5, changed: 1, files: ['src/a.js'] })])
     check('behind once: the second merge is pinned to the head from the second merge check', fresh2.q(1).result === 'merged' && new RegExp(`--match-head-commit ${H5}`).test(fresh2.calls.filter(c => /after: merge$/.test(c.label))[1].prompt), fresh2.q(1))
-    check('behind once: bot wait 2 looks for the head the behind merge pushed', new RegExp(`for head ${H5}`).test(fresh2.find(/bot wait 2$/).prompt))
+    check('behind once: bot wait 2 looks for the head the behind merge pushed', new RegExp(`commit_id is ${H5}`).test(fresh2.find(/bot wait 2$/).prompt))
     const badBehind = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? { ...behind, head: `${H5} --admin` } : { merged: true })], wait2, check2({ head: H1, changed: 1, files: ['src/a.js'] })])
     check('behind once: a behind head that is not a full SHA -> hand-over, no bot wait 2', badBehind.q(1).result === 'handed-over' && !badBehind.has(/bot wait 2$/) && badBehind.count(/after: merge$/) === 1 && /behind merge head is not a full SHA/.test(badBehind.q(1).line), badBehind.q(1))
     const noHead = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? { ...behind, head: undefined } : { merged: true })], wait2, check2({ head: H1, changed: 1, files: ['src/a.js'] })])
@@ -519,8 +590,11 @@ const cases_ = [
     const r = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }]])
     const rev = r.idx(/bot-fix r1: correctness$/)
     check('ahead: review of the local commits before the push', rev >= 0 && rev < r.idx(/bot: push unpushed$/) && r.idx(/bot: push unpushed$/) < r.idx(/bot wait 1$/), r.calls.map(c => c.label))
+    const rw1 = r.find(/bot wait 1$/).prompt
+    check('ahead: bot wait 1 looks for the pushed head by review, after the post', rw1.includes(`commit_id is ${H3}`) && rw1.includes('created at or after 2026-01-01T00:00:00Z minus 60 seconds') && !/above 0|run for head|pull_request run with headSha/.test(rw1), rw1)
     check('ahead: review diff is the local commits only', /diff origin\/issue-1-x\.\.HEAD/.test(r.find(/bot-fix r1: diff$/).prompt))
     check('ahead: push replaces the known-limits block', /chaos:quest known-limits/.test(r.find(/bot: push unpushed$/).prompt))
+    check('ahead: the push prompt asks for posted_at in UTC ISO form', r.find(/bot: push unpushed$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
     const rej = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pushed: false, push_rejected: true, on_remote: false }]])
     check('ahead: rejected push -> push-failed, no bot wait', rej.q(1).result === 'push-failed' && !rej.has(/bot wait \d+$/), rej.q(1))
     for (const p of [{ push_rejected: true }, { push_rejected: false, on_remote: false }]) {
