@@ -90,6 +90,9 @@ deny wins over outside|deny|API=https://sql-shared.example.test|outside_hosts=sq
 outside host as data store|outside-host-as-data-store|DB_URL=https://api.example.test|outside_hosts=api.example.test
 outside host in url|outside-host-in-test||url=http://api.example.test/\noutside_hosts=api.example.test
 allow host as a public IP|allow-not-local||allow_hosts=203.0.113.7
+p1 second host of a multi-host url|data-store|MONGO_URL=mongodb://localhost:27017,prod-db.example.test:27017/app|
+p1 multi-host url with userinfo|data-store|DATABASE_URL=postgres://u:p@localhost:5432,evil.example.test:5432/app|
+p4 tcp: prefix|data-store||prepare=sqlcmd -S tcp:sql.example.test,1433 -Q 'select 1'
 EOF
 new_case; arg allow_hosts=db; echo 203.0.113.9 > "$STUB/getent.db"
 expect "guard: resolver answer outside loopback" 3 guard; has "guard: resolver rule" "(allow-not-local)"; rm -f "$STUB/getent.db"
@@ -97,6 +100,14 @@ expect "guard: resolver answer outside loopback" 3 guard; has "guard: resolver r
 new_case; arg pass_env=X_URL; EXTRA="X_URL=postgres://u:p@ss@db.example.test/x"
 expect "guard: pass_env value" 3 guard; has "guard: pass_env source" "from env:X_URL"
 has "guard: host after the last @" "db.example.test (data-store)"; lacks "guard: no password in output" "p@ss"
+new_case; arg pass_env=APP_CONFIG; EXTRA="APP_CONFIG=https://api.example.test/v1"
+expect "guard: a pass_env name with no host word" 3 guard; has "guard: pass_env plain name" "from env:APP_CONFIG"
+new_case; printf '{"$schema":"x","ConnectionStrings":{"Db":"Server=sql.example.test;Database=x"}}\n' > "$C/wt/appsettings.json"
+expect "guard: a one-line appsettings.json with \$schema" 3 guard; has "guard: one-line appsettings host" "sql.example.test (data-store) from appsettings.json"
+new_case; arg "prepare=sqlcmd -S tcp:localhost,1433 -Q 'select 1'"
+expect "guard: tcp:localhost passes" 0 guard
+new_case; envfile "FEEDBACK_URL=https://api.example.test"; arg outside_hosts=api.example.test
+expect "guard: FEEDBACK_URL is no data-store name" 0 guard
 new_case; EXTRA="GITHUB_SERVER_URL=https://github.example.test"
 expect "guard: a variable outside the clean environment" 0 guard
 new_case; envfile "API_ENDPOINT=$FAKE_GH"
@@ -114,12 +125,19 @@ new_case; expect "guard: a run command" 3 run S1 -- "curl -s https://api.example
 has "guard: run source" "from run:S1"
 new_case; mkdir -p "$C/t/runs/1/cli"; echo "await page.goto('https://remote.example.test/')" > "$C/t/runs/1/cli/S1.js"
 expect "guard: a cli/ file" 3 run S1 -- "node cli/S1.js"; has "guard: cli source" "from cli/S1.js"
+new_case; printf '{"steps":[{"id":"S1","action":"open https://api.example.test/x"}]}\n' > "$C/t/scroll.json"
+expect "guard: scroll.json" 3 guard; has "guard: scroll source" "from scroll.json"
 new_case; arg outside_hosts=api.example.test
 expect "guard: outside host in a run command" 3 run S1 -- "curl -s https://api.example.test/"; has "guard: outside in run" "(outside-host-in-test)"
 new_case; echo "ssh://core@build.example.test:22" > "$STUB/docker.endpoint"
 expect "guard: remote docker" 3 guard; has "guard: engine rule" "(remote-engine) from engine:docker"
 new_case; arg outside_hosts=build.example.test
 expect "guard: remote docker listed as outside" 3 guard
+echo "unix:///var/run/docker.sock" > "$STUB/docker.endpoint"
+new_case; EXTRA="DOCKER_HOST=ssh://core@build.example.test"
+expect "guard: remote DOCKER_HOST" 3 guard; has "guard: DOCKER_HOST rule" "(remote-engine) from engine:docker"
+new_case; EXTRA="CONTAINER_HOST=ssh://core@build.example.test/run/podman.sock"
+expect "guard: remote CONTAINER_HOST" 3 guard; has "guard: CONTAINER_HOST rule" "(remote-engine) from engine:podman"
 echo "ssh://core@127.0.0.1:50122/run/podman/podman.sock" > "$STUB/docker.endpoint"; new_case; expect "guard: podman machine endpoint" 0 guard
 echo "unix:///var/run/docker.sock" > "$STUB/docker.endpoint"
 
@@ -265,6 +283,7 @@ token|3|url: http://localhost/\n@FAKE_GH@|||token|@FAKE_GH@
 seen secret|3|url: http://localhost/\nok\nseen: password=hunter2|||secret|password=
 outside e-mail|3|url: http://localhost/\nmail jo@acme-example.co.uk|||email|jo@acme-example.co.uk
 user path|3|url: http://localhost/\nfile at /Users/jo/notes.txt|||user-path|/Users/jo
+connection string, no secret|3|url: http://localhost/\nHost=db.example.test;Port=5432;|||connection-string|db.example.test
 EOF
 new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\nclean text\n' > "$C/t/runs/1/shots/S1.txt"
 printf '#!/usr/bin/env bash\necho "token %s"\n' "$FAKE_SLACK" > "$STUB/tesseract"; chmod +x "$STUB/tesseract"

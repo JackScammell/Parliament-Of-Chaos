@@ -108,6 +108,8 @@ const remoteUrl = RC({ trial: Object.assign({}, FULL_T, { url: 'https://app.exam
 check('trial charter: a non-local url -> checks', remoteUrl.charter.trial.mode === 'checks' && remoteUrl.warnings.some(w => /not a local address/.test(w)))
 const pubIp = RC({ trial: { allow_hosts: ['db', '10.0.0.5', '127.0.0.2'] } })
 check('trial charter: an allow_hosts IP outside loopback is dropped', pubIp.charter.trial.allow_hosts.join() === 'db,127.0.0.2' && pubIp.warnings.length === 1)
+const allowUrl = RC({ trial: Object.assign({}, FULL_T, { url: 'http://app.local:3000/', ready: 'http://app.local:3000/', allow_hosts: ['app.local'] }) })
+check('trial charter: a url on an allow_hosts name stays full', allowUrl.charter.trial.mode === 'full' && !allowUrl.warnings.length, allowUrl.warnings)
 
 const CC = cmds => ({ checks: { commands: cmds } })
 const rep_ = (o = {}) => Object.assign({ head: 'h', guard: 'pass', guard_rows: [], status_line: 'TRIAL status pass checks=1/1 shots=1', browser: 'playwright-mcp',
@@ -593,6 +595,10 @@ const cases_ = [
     const ofx = onOther.find(/build fix r1$/)
     check('checks: a report on another head is a trial:report finding', ofx && /trial ran on another head/.test(ofx.prompt) && /trial:report/.test(ofx.prompt), onOther.calls.map(c => c.label))
     check('checks: a trial that runs on another head never merges', onOther.q(1).result !== 'merged', onOther.q(1))
+    const noHead = await run(ONE, CH, [[/trial \d+: runner$/, p => passReport(p, { head: '' })]])
+    const nfx = noHead.find(/build fix r1$/)
+    check('checks: a report with no head is a trial:report finding', nfx && /trial report has no head/.test(nfx.prompt) && /trial:report/.test(nfx.prompt), noHead.calls.map(c => c.label))
+    check('checks: a trial with no head never merges', noHead.q(1).result !== 'merged', noHead.q(1))
   }],
   ['trial mode full: scribe beside the implementer, tester after writeDiff, one pictures call', async () => {
     const FC = Object.assign({ checks: { commands: ['npm test'] }, trial: FULL_T }, MERGE)

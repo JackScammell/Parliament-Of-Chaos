@@ -190,7 +190,7 @@ EOF
 DS_SCHEME_WORDS='postgres|postgresql|mysql|mariadb|sqlserver|mssql|mongodb|mongodb\+srv|redis|rediss|amqp|amqps'
 DB_TOOLS='psql|mysql|mariadb|sqlcmd|redis-cli|mongosh|pg_dump|pg_restore'
 DS_SCHEMES="(^|:)($DS_SCHEME_WORDS)\$"
-ds_name() { upper "$1" | grep -qE 'DB|DATABASE|SQL|MONGO|REDIS|(^|[^A-Z])PG'; }
+ds_name() { upper "$1" | grep -qE '(^|[^A-Z])DB|DB([^A-Z]|$)|DATABASE|SQL|MONGO|REDIS|(^|[^A-Z])PG'; }
 
 classify() { # host ds(0|1) ctx(config|test) source
   local h="$1" ds="$2" ctx="$3" src="$4" lh
@@ -217,8 +217,8 @@ host_of_value() { # a bare value -> host (cut at whitespace, /, :port)
 
 # One line of text from one source. ctx: config (outside hosts may pass) or test.
 scan_line() { # line ctx source-base keyed(0|1)
-  local line="$1" ctx="$2" base="$3" keyed="$4" src key="" val tok scheme rest h d found=0 ds=0 kv
-  case "$line" in *'"$schema"'*) return ;; esac
+  local line="$1" ctx="$2" base="$3" keyed="$4" src key="" val tok scheme rest h d piece found=0 ds=0 kv
+  case "$line" in *'"$schema"'*) line="$(printf '%s' "$line" | sed -E 's/"\$schema"[[:space:]]*:[[:space:]]*"[^"]*"//g')" ;; esac
   kv="$(printf '%s\n' "$line" | sed -nE 's/^[[:space:]]*(export[[:space:]]+|-[[:space:]]+)?"?([A-Za-z_][A-Za-z0-9_.-]*)"?[[:space:]]*(=|:[[:space:]]|:$)(.*)$/\2/p' | head -n 1)"
   if [ -n "$kv" ]; then key="$kv"; val="$(printf '%s\n' "$line" | sed -nE 's/^[[:space:]]*(export[[:space:]]+|-[[:space:]]+)?"?[A-Za-z_][A-Za-z0-9_.-]*"?[[:space:]]*(=|:[[:space:]]|:$)(.*)$/\3/p' | head -n 1)"; fi
   if [ "$keyed" = 1 ] && [ -n "$key" ]; then src="$base:$key"; else src="$base"; fi
@@ -228,12 +228,15 @@ scan_line() { # line ctx source-base keyed(0|1)
   while IFS= read -r tok; do
     [ -n "$tok" ] || continue
     scheme="$(lower "${tok%%://*}")"; rest="${tok#*://}"
-    h="$rest"; case "$h" in *@*) h="${h##*@}" ;; esac
-    h="${h%%[/?#]*}"
-    case "$h" in '['*) h="${h%%]*}]" ;; *) h="${h%%:*}" ;; esac
+    # The whole authority: a multi-host URL (host1:port,host2:port) names every host.
+    h="${rest%%[/?#]*}"; case "$h" in *@*) h="${h##*@}" ;; esac
     found=1
-    if [ "$ds" = 1 ] || printf '%s' "$scheme" | grep -qE "$DS_SCHEMES|(^|:)jdbc:"; then classify "$h" 1 "$ctx" "$src"; else classify "$h" 0 "$ctx" "$src"; fi
-  done < <(printf '%s\n' "$line" | grep -oE '[A-Za-z][A-Za-z0-9+.:-]*://[^][:space:]"'"'"'<>;,)(]*(\[[^]]*\][^[:space:]"'"'"'<>;,)(]*)?')
+    if [ "$ds" = 1 ] || printf '%s' "$scheme" | grep -qE "$DS_SCHEMES|(^|:)jdbc:"; then d=1; else d=0; fi
+    while IFS= read -r piece; do
+      case "$piece" in ''|*:) continue ;; '['*) piece="${piece%%]*}]" ;; *) piece="${piece%%:*}" ;; esac
+      classify "$piece" "$d" "$ctx" "$src"
+    done < <(printf '%s\n' "$h" | tr ',' '\n')
+  done < <(printf '%s\n' "$line" | sed -E 's#,([A-Za-z][A-Za-z0-9+.-]*://)# \1#g' | grep -oE '[A-Za-z][A-Za-z0-9+.:-]*://[^][:space:]"'"'"'<>;)(]*(\[[^]]*\][^[:space:]"'"'"'<>;,)(]*)?')
   # Pattern 2: connection-string keys (Server=, Data Source=, Host=, ...)
   if printf '%s' "$line" | grep -q ';' || printf '%s' "$line" | grep -qiE '(server|data source)[[:space:]]*='; then
     while IFS= read -r tok; do
@@ -249,6 +252,7 @@ scan_line() { # line ctx source-base keyed(0|1)
     while IFS= read -r tok; do
       [ -n "$tok" ] || continue
       h="$(printf '%s' "$tok" | sed -E 's/^[[:space:]]*(-h|-S|--host)[=[:space:]]*//')"
+      case "$(lower "$h")" in tcp:*) h="${h#???:}" ;; esac
       case "$h" in /*|'') continue ;; esac
       found=1; classify "$(host_of_value "$h")" 1 "$ctx" "$src"
     done < <(printf '%s\n' "$line" | grep -oE '(^|[[:space:]])(-h[[:space:]]*|-S[[:space:]]+|--host[=[:space:]])[^[:space:]"'"'"';|&]+')
@@ -459,14 +463,15 @@ up_fail() { # reason
   finish fail "$1"
 }
 do_up() {
-  local start seed limit pid rc t c
+  local start seed limit pid rc t c k
   UP_START=$(date +%s)
   ensure_run_dir
   do_down   # a left-over app from this folder
   run_guard "$RUN_DIR/guard.tsv" || refused
-  for c in "$URL" "$READY"; do
+  for k in url ready; do
+    if [ "$k" = url ]; then c="$URL"; else c="$READY"; fi
     case "$c" in http://*|https://*)
-      if answers "$c"; then printf '%s\t%s\t%s\n' "-" port-in-use "charter:trial.url" >> "$RUN_DIR/guard.tsv"; GUARD_ROWS="$(printf -- '-\tport-in-use\tcharter:trial.url')"; refused; fi ;;
+      if answers "$c"; then printf '%s\t%s\t%s\n' "-" port-in-use "charter:trial.$k" >> "$RUN_DIR/guard.tsv"; GUARD_ROWS="$(printf -- '-\tport-in-use\tcharter:trial.%s' "$k")"; refused; fi ;;
     esac
   done
   seed="$(arg_get seed)"

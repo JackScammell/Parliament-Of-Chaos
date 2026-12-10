@@ -469,7 +469,7 @@ const S = {
     checks: { type: 'array', items: { type: 'object', properties: { i: INT, command: STR, status: { type: 'string', enum: ['pass', 'fail', 'timeout'] }, seconds: INT, first_error: STR }, required: ['i', 'status'] } },
     up: { type: 'string', enum: ['pass', 'fail', 'skipped'] },
     steps: { type: 'array', items: { type: 'object', properties: { id: STR, result: { type: 'string', enum: ['pass', 'fail', 'blocked'] }, code: STR, observed: STR, evidence: STRS, retried: BOOL }, required: ['id', 'result'] } },
-  }, required: ['guard', 'checks', 'steps'] },
+  }, required: ['head', 'guard', 'checks', 'steps'] },
 }
 
 class Stop extends Error {
@@ -917,7 +917,8 @@ async function trial(ctx) {
   if (full && q.scrollFailed) v.findings.push({ severity: 'high', what: 'trial scroll missing', where: { section: 'trial:scroll' }, fix: 'the scribe returned no scroll', source: 'trial' })
   // The merge gate rests on the head the runner measured, not on the script's own value.
   const rh = String(report.head || ''), qh = String(q.head || '')
-  if (rh && qh && !sameSha(rh, qh) && !sameSha(qh, rh)) v.findings.push({ severity: 'high', what: 'trial ran on another head', where: { section: 'trial:report' }, fix: 'the worktree HEAD differs from the expected head', source: 'trial' })
+  if (!rh) v.findings.push({ severity: 'high', what: 'trial report has no head', where: { section: 'trial:report' }, fix: 'the runner must report the worktree HEAD it measured', source: 'trial' })
+  else if (qh && !sameSha(rh, qh) && !sameSha(qh, rh)) v.findings.push({ severity: 'high', what: 'trial ran on another head', where: { section: 'trial:report' }, fix: 'the worktree HEAD differs from the expected head', source: 'trial' })
   if (v.findings.length) v.verdict = 'REJECT'
   const steps = (report.steps || [])
   const status = v.verdict === 'APPROVE' ? 'pass' : (steps.some(s => s.result === 'blocked') && !steps.some(s => s.result === 'fail') && !(report.checks || []).some(c => c.status !== 'pass') ? 'blocked' : 'fail')

@@ -136,7 +136,7 @@ For the complete table grouped by category, see the [README](../README.md#comman
 | Agent Invocation | `/summon-council`, `/summon-specialist`, `/summon-grumpy-reviewer`, `/parliament-review` |
 | Deliberation | `/debate-topic`, `/debate-analytics`, `/debate-replay` |
 | Project Planning | `/plan-project`, `/project-status`, `/roadmap-add-item`, `/roadmap-item-scope`, `/implement-task-list` |
-| Developer Workflow | `/pre-commit-check`, `/format-code`, `/lint-fix`, `/run-tests`, `/security-scan`, `/clean-imports`, `/update-dependencies`, `/dead-code-sweep`, `/update-docs`, `/analyse-queries`, `/git-workflow`, `/scaffold` |
+| Developer Workflow | `/pre-commit-check`, `/format-code`, `/lint-fix`, `/run-tests`, `/security-scan`, `/clean-imports`, `/update-dependencies`, `/dead-code-sweep`, `/update-docs`, `/analyse-queries`, `/git-workflow`, `/scaffold`, `/quest`, `/setup-charter`, `/trial` |
 | Quality | `/coverage-audit`, `/generate-tests`, `/mutation-test`, `/test-health`, `/track-debt`, `/i18n-audit` |
 | Release | `/cut-release`, `/release-notes-draft`, `/plugin-upgrade` |
 | Decisions | `/adr-new`, `/adr-supersede`, `/decision-review` |
