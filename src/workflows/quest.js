@@ -318,6 +318,7 @@ function refusalAdvice(rows) {
   return out.join('\n\n')
 }
 
+const SCROLL_MISSING = () => ({ severity: 'high', what: 'trial scroll missing', where: { section: 'trial:scroll' }, fix: 'the scribe returned no scroll', source: 'trial' })
 const STEP_CODES = ['no-browser', 'not-isolated', 'external-redirect', 'sign-in', 'refused', 'tool-error', 'app-down']
 // Earlier agents may return a short SHA. The full SHA (checked against FULL_SHA first)
 // matches when it is equal to the known SHA, or when the known SHA has 7 or more
@@ -943,7 +944,7 @@ async function trial(ctx) {
     // A failed scribe on a user-facing change is never a skip: with no checks to run,
     // the merge gate would otherwise accept 'no-user-paths'.
     if (full && q.scrollFailed && matchesUserPaths(C.trial.user_paths, files)) {
-      return Object.assign(base, { status: 'fail', verdict: 'REJECT', findings: [{ severity: 'high', what: 'trial scroll missing', where: { section: 'trial:scroll' }, fix: 'the scribe returned no scroll', source: 'trial' }] })
+      return Object.assign(base, { status: 'fail', verdict: 'REJECT', findings: [SCROLL_MISSING()] })
     }
     return Object.assign(base, { skipped: true, skip_reason: full ? 'no-user-paths' : 'no-checks' })
   }
@@ -954,7 +955,7 @@ async function trial(ctx) {
   if (report.guard === 'refused') throw refusedStop(report.guard_rows)
   const scrollForVerdict = tester ? q.scroll : null
   const v = trialVerdict(report, tester ? 'full' : 'checks', scrollForVerdict, C)
-  if (full && q.scrollFailed) v.findings.push({ severity: 'high', what: 'trial scroll missing', where: { section: 'trial:scroll' }, fix: 'the scribe returned no scroll', source: 'trial' })
+  if (full && q.scrollFailed) v.findings.push(SCROLL_MISSING())
   // The merge gate rests on the head the runner measured, not on the script's own value.
   const rh = String(report.head || ''), qh = String(q.head || '')
   if (!rh) v.findings.push({ severity: 'high', what: 'trial report has no head', where: { section: 'trial:report' }, fix: 'the runner must report the worktree HEAD it measured', source: 'trial' })
@@ -994,6 +995,11 @@ async function runTrial(q, ctx) {
     // user_paths, but this round's changed files match.
     if (!q.scrollLoadTried && q.start !== 'plan' && q.start !== 'capture') { q.scrollLoadTried = true; await loadScroll(q, ctx.files) }
     else if (scribeWanted(q, ctx.files)) await scribe(q)
+  } else if (C.trial.mode === 'full' && !q.scroll && q.scrollFailed && !q.scribeRetried && q.trial && scribeWanted(q, ctx.files)) {
+    // A failed scribe gets exactly one more try, on the round after the trial that reported it.
+    // No fixer can act on 'trial scroll missing'; when this try also fails, the finding stays.
+    q.scribeRetried = true
+    await scribe(q)
   }
   const last = q.trial
   const need = !last || last.verdict === null || !sameSha(String(q.head || ''), String(last.head || '')) || (last.status !== 'pass' && !last.skipped && q.fixSeq > (last.fixSeq || 0)) || (q.scrollVersion !== (last.scrollVersion || 0))
@@ -1333,7 +1339,7 @@ const quests = A.issues.map(i => ({
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
   wt: null, head: null, pushedHead: null, lastPost: null, outcome: null, stopReason: null, why: '', overlaps: null, trial: null, fallbacks: [],
-  scroll: null, scrollFailed: false, scribeRan: false, scrollLoadTried: false, scrollVersion: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
+  scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
 }))
 for (const q of quests) {
   q.branchName = branchName(q)

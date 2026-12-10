@@ -180,6 +180,10 @@ c tags|on:\n  push:\n    tags:\n      - 'c*'|PICTURES publish local release-even
 v tags (worktree-only trigger ignored)|on:\n  push:\n    branches: [main]\n    tags: ['v*']|PICTURES publish ok uploaded=1
 EOF
 grep -qE '^release create chaos-trial --target main ' "$G/log" && ok || bad "fallback: tags the default branch"
+# A name with a space is read whole, never split into another (clean) file name.
+new_case; touch "$G/fail-commit"; printf 'on:\n  push:\n    branches: [main]\n' > "$G/wf/ci.yml"; printf 'on: release\n' > "$G/wf/x ci.yml"
+pics "$PICS" publish "$R" 12; last_is "fallback: name with a space" "PICTURES publish local release-events:x ci.yml"
+grep -q 'release create' "$G/log" && bad "fallback: name with a space: no release" || ok
 
 # ---------- delete and sweep ----------
 new_case; touch "$G/release"

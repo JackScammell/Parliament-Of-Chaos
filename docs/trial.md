@@ -211,7 +211,8 @@ shows it.
   `git fetch` do not see it, and with no workflow files in that commit, the
   tag and release events start no workflow. When GitHub refuses that commit,
   the script tags the default branch instead, but only when no workflow there
-  reacts to releases, tag creation or tag pushes.
+  reacts to releases, tag creation or tag pushes. A workflow file name with a
+  character outside letters, digits, `.`, `_` and `-` also stops that route.
 - **Clean-up.** A quest deletes a pull request's screenshots when it merges
   it. `pictures.sh sweep` deletes the screenshots of merged and closed pull
   requests; it runs at the start of each quest run (one call of its own; a

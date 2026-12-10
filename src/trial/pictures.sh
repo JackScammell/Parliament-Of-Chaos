@@ -74,7 +74,10 @@ delete_matching() { # ERE on the asset name
 # the default branch, so a workflow there could run on the tag or the release.
 event_check() {
   local f text
-  for f in $(gh api "repos/$REPO/contents/.github/workflows?ref=$DEFAULT" --jq '.[] | select(.type == "file") | .name' 2>/dev/null); do
+  # One name per line: a name with a space is never split into other file names.
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in *[!A-Za-z0-9._-]*) echo "release-events:$f"; return 1 ;; esac
     case "$f" in *.yml|*.yaml) ;; *) continue ;; esac
     text="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/.github/workflows/$f?ref=$DEFAULT" 2>/dev/null)" || { echo "release-events:$f"; return 1; }
     if printf '%s\n' "$text" | grep -qE '^[[:space:]]*(release|create)[[:space:]]*:|^[[:space:]]*-[[:space:]]*(release|create)[[:space:]]*$|^on:[[:space:]]*(release|create)[[:space:]]*$|^on:[[:space:]]*\[.*\b(release|create)\b'; then echo "release-events:$f"; return 1; fi
@@ -89,7 +92,7 @@ event_check() {
           ind=match($0, /[^ ]/); on=1; next }
         on && /^[[:space:]]*-/ { s=$0; sub(/^[[:space:]]*-[[:space:]]*/, "", s); print s; next }
         on { on=0 }' | sed -E "s/^[[:space:]]*['\"]?//" | grep -vqE '^[abd-zA-Z0-9]'; then echo "release-events:$f"; return 1; fi
-  done
+  done < <(gh api "repos/$REPO/contents/.github/workflows?ref=$DEFAULT" --jq '.[] | select(.type == "file") | .name' 2>/dev/null)
   return 0
 }
 ensure_release() {
