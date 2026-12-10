@@ -23,12 +23,15 @@ models.
   `/chaos:implement-task-list` and `/chaos:parliament-review` point to it and keep no copy.
 - **New `src/workflows/quest_contracts.py`.** It reads the machine block of each contract.
   `/chaos:quest`, `scripts/ci/quest_fixture.sh` and the conformance check use this one reader.
+  It stops the run when the review panel floor differs from the liveness floor in
+  `fan-out-policy.md`, so a quest never runs without the security and correctness reviewers.
 - **New conformance check 13 (`contracts`).** It fails when a contract does not parse, when a
   builder is not a specialist that can edit, when the floor or the verdicts differ from their
   rule files, when a command does not cite its contracts, or when a command keeps its own copy:
-  reviewer names or angles in `quest.js`, a retired phrase of the old two-pass rule, or one
-  block that lists 3 or more non-floor reviewers or builders. Check 8 replays a new probe corpus
-  for it.
+  reviewer names, angles or limit kinds in `quest.js`, a retired phrase of the old two-pass
+  rule, or one block that lists 3 or more non-floor reviewers or builders. It also fails when
+  the build contract prose and its machine block differ (the Builders table, the work and fixer
+  rules). Check 8 replays a new probe corpus for it.
 
 ### Changed
 
@@ -41,8 +44,12 @@ models.
   floor finding becomes a Known limit only when the user agrees.
 - **`/chaos:quest` builds with the specialists.** The planner names the main kind of change,
   and the builder for that kind implements the plan and fixes the build, bot-fix and bot
-  findings on its own model (usually `sonnet`, from #100). The reviewers stay on the session
-  model. The quest result names the builder, its model and its call count.
+  findings on its own model (usually `sonnet`, from #100). A hidden marker in the Known limits
+  block records the kind, so a resumed quest uses the same builder. The reviewers stay on the
+  session model. The quest result names the builder, its model and its call count.
+- **`/chaos:quest` reads its loop caps and limit kinds from the contracts.** The default
+  `loops.max_rounds`, `loops.max_fix_rounds` and `bot.max_rounds` come from
+  `review-contract.md`; a charter can still change them.
 - **`/chaos:quest` args are version 2.** They carry the contracts in `contracts`. Bad or missing
   contracts stop the run before any agent starts.
 - **One cost estimate.** All four commands print the same line before they start: expected

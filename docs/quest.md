@@ -46,7 +46,7 @@ The script runs these stages for each quest:
 |---|---|
 | **Plan** | A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles, then a parliament of grumpy reviewers, review it under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
-| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. The council (correctness, tests, standards) and then the parliament review the diff under the loop rule, on the session model. |
+| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The council (correctness, tests, standards) and then the parliament review the diff under the loop rule, on the session model. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
 | **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`). |
 | **After** | The script decides: merge when the charter allows it, else hand over to a person (`after.request_review`). |
@@ -85,7 +85,8 @@ repository, so no charter key changes it. In short:
   `critical-unfixed`. A `high` known limit means the quest never merges.
 - **Round limits:** `loops.max_rounds` (plan and build, default 6),
   `loops.max_fix_rounds` (bot-fix, default 5) and `bot.max_rounds` (bot,
-  default 4). At the limit the quest stops and asks a person.
+  default 4). The defaults come from `loop` in the review contract; a charter
+  can change them. At the limit the quest stops and asks a person.
 
 ## Reviewer fallback
 

@@ -79,6 +79,11 @@ request. Do not apply the PR round table to a loop round.
   loop rounds (`max_rounds_wide_panel`): summon-council `implement`, implement-task-list and
   parliament-review `--all`. At that cap the loop stops and asks the person, who can allow more
   rounds. Quest panels never have more than 5 reviewers.
+- **Who counts the loop rounds:** the command that fixes and reviews again owns the count and
+  the cap: quest, summon-council and implement-task-list. parliament-review only reviews, so one
+  run is one loop round. When a person or another command runs it again to fix and re-check,
+  that caller owns the count. On a PR, the PR round number is the count: from PR round 4 with
+  `--all`, parliament-review stops and asks the person before it dispatches.
 - A critical finding is never a Known limit. A High Known limit means a person must merge.
 - In the forked commands (summon-council, implement-task-list, parliament-review), no code
   checks the Known limits. There, a High or Critical finding from a floor reviewer becomes a
@@ -120,10 +125,11 @@ All four commands use this one method before they start.
 
 Keys: `version`, `council` (`plan` and `build`, each a list of `{key, role, angle}`), `panel`,
 `loop` (`round_notes` are keyed by loop round and use the `<issue-dir>` placeholder) and
-`verdicts` (the four tokens in `output-standards.md` order). `loop.bot_max_rounds` mirrors the
-charter default `bot.max_rounds`; it is not the merge gate `merge.max_bot_rounds`. Check 13
-checks the floor against `fan-out-policy.md`, the verdicts against `output-standards.md`, and
-the caps against `DEFAULTS` in `quest.js`.
+`verdicts` (the four tokens in `output-standards.md` order). `quest.js` seeds its charter
+defaults from `loop.max_rounds`, `loop.max_fix_rounds` and `loop.bot_max_rounds` (the default
+`bot.max_rounds`, not the merge gate `merge.max_bot_rounds`); a charter can still change them.
+`quest_contracts.py` and check 13 check the floor against `fan-out-policy.md`; check 13 also
+checks the verdicts against `output-standards.md`.
 
 <!-- chaos:review-contract -->
 ```json
