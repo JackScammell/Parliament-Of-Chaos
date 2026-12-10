@@ -144,7 +144,8 @@ For each issue that is not skipped:
    `gh pr list --state all --head <branch> --json number,state,author,headRefName,closingIssuesReferences`
    when a branch was found, and `gh issue view <n> --json closedByPullRequestsReferences`.
    A PR counts only when its head is the branch found or it closes issue `<n>`.
-   Never match on body text.
+   Never match on body text. When more than one PR counts, use a merged PR
+   first, then an open PR, then a closed PR.
    - Merged PR: keep `pr` and `pr_state: 'MERGED'`. The script returns
      `already merged: PR #<p>` with no agent call.
    - Closed, unmerged PR: keep `pr` and `pr_state: 'CLOSED'`. The script returns
@@ -229,6 +230,11 @@ commands, so do not add or rename keys:
 
 Only the issues that were not skipped go into `issues`.
 
+If the Workflow tool is not in your tool list, load it with ToolSearch
+(`select:Workflow`). If it is still missing, remove the locks from step 5 and
+stop with: "/chaos:quest needs the Workflow tool, which this Claude Code
+session does not have."
+
 Call the **Workflow** tool once with:
 - `scriptPath`: `${CLAUDE_PLUGIN_ROOT}/src/workflows/quest.js` (the expanded
   absolute path);
@@ -280,5 +286,5 @@ need them. `docs/quest.md` gives the `git worktree remove` step.
 ## Related Commands
 
 - `/chaos:setup-charter` — writes `.github/charter.yml` for this repository.
-- `/parliament-review` — the grumpy-reviewer panel the quest uses in its review loops.
-- `/commit-and-push` — prints git commands and never pushes; use it when you want to push yourself.
+- `/chaos:parliament-review` — the grumpy-reviewer panel the quest uses in its review loops.
+- `/chaos:commit-and-push` — prints git commands and never pushes; use it when you want to push yourself.

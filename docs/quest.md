@@ -139,6 +139,9 @@ In the bot loop, after each bot review, in this order:
   a `CODEOWNERS` file or `.claude-plugin/**`;
 - no Known limits entry is `high` or `critical`.
 
+`merge.when: [known_limits]` alone never merges a plain approve: list
+`plain_approve` as well.
+
 The merge agent checks again that the head has not moved and that the required
 checks are green. It never uses `--admin`. If the pull request is behind, it
 merges the base branch, runs the checks, pushes and posts the rerun comment.
@@ -188,6 +191,7 @@ collaborator) and run the command again. The capture stage reads the answers.
 - The runtime runs about 6 agents at a time in one workflow; extra calls wait.
   One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
   Raise it only when your Claude Code version runs more agents at a time.
+- At most 3 quests wait for the bot at once while others build.
 - A run may call at most 1,000 agents. A quest that would pass the limit stops
   with `budget`; run the command again for it.
 

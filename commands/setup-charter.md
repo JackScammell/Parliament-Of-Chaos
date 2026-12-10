@@ -89,8 +89,8 @@ order, and only when they apply. Each question names the charter key it fills.
    CODEOWNERS file exists; no when none exists. → (step 4)
 
 Later commands add their questions to this list and their keys to the template
-below, under the reserved keys `trial` (`/chaos:trial`) and `dungeon_master`
-(`/chaos:dungeon-master`).
+below, under the reserved keys `trial` (`/chaos:trial`), `lexicon` and
+`dungeon_master` (`/chaos:dungeon-master`).
 
 **Change mode** (a charter already exists on the default branch). The first
 question is "Which rule do you want to change?", with the current value of each

@@ -50,6 +50,7 @@ agents/                # 33 agent definitions (Markdown + YAML frontmatter)
 commands/              # 68 slash-command definitions + manifest.yaml (the registry)
   manifest.yaml        # Source-of-truth registry; reconciled by /parliament-doctor
 src/hooks/             # Bash hook scripts (log_event.sh, notify_teams.sh, _common.sh, …)
+src/workflows/         # Workflow scripts started by commands (quest.js for /quest)
 .claude/rules/         # Governance loaded via the InstructionsLoaded hook
   governance.md, agent-standards.md, output-standards.md, fan-out-policy.md
 ```
