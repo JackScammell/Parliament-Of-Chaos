@@ -30,7 +30,7 @@ Reads `activity.jsonl` (plus the rotated `activity.jsonl.<epoch>.old` backups) f
 - `--since <duration>`: `Nd` (days), `Nw` (weeks), `Nmo` (months), or ISO date. Defaults to `30d`.
 - `--agent <name>`: Restrict to one agent; shows detailed per-invocation breakdown. Same match rule as `/telemetry-query --agent`: a name with a colon matches the full `agent_type` value; a name without a colon matches the full value or the part after the last colon.
 - `--underused`: Filter to agents invoked fewer than 3 times in the window (retirement candidates).
-- `--json`: Structured output.
+- `--json`: Structured output. It includes a `fallbacks` object: agent name → count of `agent-fallback` events in the window.
 
 ## Data sources
 
@@ -48,11 +48,12 @@ Reads `activity.jsonl` (plus the rotated `activity.jsonl.<epoch>.old` backups) f
    - `last_seen` — timestamp of the newest `agent_start` record for the agent
    - `convergence_contribution` — for agents appearing in debates, mean delta-convergence they produced per round (only when debate transcripts exist)
    - Do not report turn counts, durations, token cost or reviewer approval rates. The activity log does not record them for an agent, so leave them out of the report. Do not estimate them from other fields, such as tool-event timestamps.
-3. **Rank and classify**:
+3. **Count fallbacks**: count the records with `event` `agent-fallback` in the window, grouped by their `agent` field. `/chaos:quest` writes one such record each time a grumpy reviewer returned no result and ran again as `general-purpose` (see `docs/quest.md`, "Reviewer fallback"). The record also has `stage`, `round` and, when known, `claude_code_version`. These records are not `agent_start` records, so they do not change the invocation counts. With `--agent`, count only that agent's fallbacks. The `agent` field has no `chaos:` prefix, so compare it with the part of the given name after the last colon.
+4. **Rank and classify**:
    - **Workhorses**: highest invocation counts
    - **Specialists**: low invocation but present in debate transcripts (when they exist)
    - **Benchwarmers**: below the 3-invocation floor and absent from debates → retirement candidates
-4. **Emit report**.
+5. **Emit report**.
 
 ## Output
 
@@ -77,6 +78,12 @@ Reads `activity.jsonl` (plus the rotated `activity.jsonl.<epoch>.old` backups) f
 |-------|-------------|-------------|
 | chaos:grumpy-i18n-nitpicker | 2 | Below 3-invocation floor; driver added in v1.10.0 — give one more window |
 
+## Fallbacks
+| Agent | Fallbacks |
+|-------|-----------|
+| grumpy-security-nag | 5 |
+| grumpy-standards-enforcer | 1 |
+
 ## Not invoked this window
 - chaos:migration-monk — 0 invocations (last used 2026-02-12)
 
@@ -88,6 +95,7 @@ Reads `activity.jsonl` (plus the rotated `activity.jsonl.<epoch>.old` backups) f
 ## Notes
 
 - This command is read-only; it never modifies agent files.
+- The "Fallbacks" section shows "None in this window." when there are no `agent-fallback` records. Many fallbacks for one agent suggest that its turn budget is too small for its reviews.
 - Retirement is a policy decision — the report flags candidates, but action requires `/decision-review` followed by explicit removal.
 - When `activity.jsonl` is absent (older Parliament versions without the log-rotation hook), the command reports "no data" rather than guessing.
 - Pair with `/parliament-metrics` (Tier 3) for dashboards and with `/telemetry-query` for ad-hoc slicing.

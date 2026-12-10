@@ -257,16 +257,40 @@ The script returns
    step 5 when the run fails or returns an `error`. The script cannot remove
    the locks itself, because it has no file access and does not know which
    agent is the last one.
-2. Print `error` if it is set.
-3. Print each entry of `warnings` (charter warnings), then each entry of
+2. **Log the reviewer fallbacks.** Each quest has a `fallbacks` list: one
+   `{ agent, stage, round }` entry for each grumpy reviewer that returned no
+   result and ran again as `general-purpose`. Append one line for each entry
+   to the plugin's local activity log, the file `src/hooks/log_event.sh`
+   writes. Nothing is sent anywhere. Get the Claude Code version once with
+   `claude --version 2>/dev/null | awk '{print $1}'` (empty when unknown), then
+   run for each entry:
+
+   ```bash
+   umask 077
+   LOG_DIR="${CLAUDE_PLUGIN_DATA:-$PWD/.project-files/.telemetry}/agent-logs"
+   mkdir -p "$LOG_DIR" 2>/dev/null && jq -cn \
+     --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg agent '<agent>' \
+     --arg stage '<stage>' --argjson round <round> --arg ccv '<version>' \
+     '{schema_version: 1, event: "agent-fallback", type: "agent_fallback",
+       timestamp: $ts, agent: $agent, stage: $stage, round: $round}
+      + (if $ccv == "" then {} else {claude_code_version: $ccv} end)' \
+     >> "$LOG_DIR/activity.jsonl" 2>/dev/null || true
+   ```
+
+   The log is best effort: a failed write prints nothing and does not stop the
+   command. `/chaos:agent-usage-stats` counts these events under "Fallbacks".
+3. Print `error` if it is set.
+4. Print each entry of `warnings` (charter warnings), then each entry of
    `batch_warnings`.
-4. Print one line for each skipped issue (steps 3–5), then the `line` of each
-   quest, in the order the person gave. For example:
+5. Print one line for each skipped issue (steps 3–5), then the `line` of each
+   quest, in the order the person gave. When a reviewer fell back, its line
+   ends with a note such as "Reviewer grumpy-security-nag fell back to
+   general-purpose 2x." Example lines:
    - `#118 → PR #130 merged after 2 bot rounds`
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.`
-5. Print `agent_calls` and the run id on one line.
-6. Say: "Details for each quest (worktree, issue folder, plan comment links,
+6. Print `agent_calls` and the run id on one line.
+7. Say: "Details for each quest (worktree, issue folder, plan comment links,
    Known limits ids) are in the result. Ask to see them." Print them only when
    the person asks.
 
