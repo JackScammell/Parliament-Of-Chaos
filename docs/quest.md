@@ -178,35 +178,37 @@ In the bot loop, after each bot review, in this order:
 `plain_approve` as well.
 
 Just before a merge, an agent reads the pull request head and its file list
-again, and the script decides again with that list. The file list from the
-last bot wait can be out of date after a fix push or a merge of the base
-branch. The merge check must return the full 40-character SHA, else the quest
-hands over. If the head moved, the quest hands over. A short SHA from an earlier
-agent matches when it has 7 or more characters and the full SHA starts with it.
-If the pull request changes 3000 files or more, the quest hands over, because
-the GitHub file list stops at 3000 files. The merge agent then checks that the
-required checks are green and runs `gh pr merge --match-head-commit <head>`
-with the full SHA, so the merge fails if the head moves after the check. It
-never uses `--admin`. If the pull request is behind, it merges the base branch,
-runs the checks, pushes and posts the rerun comment. **That counts as a bot
-round.** A bot note that becomes a known limit also needs one more bot round to
-confirm. So with `merge.max_bot_rounds: 2`, a pull request that is behind, or
-that has new notes, after round 2 does not merge: the quest hands over.
+again, and the script decides again with that list. The file list from the last
+bot wait can be out of date after a fix push or a merge of the base branch. The
+merge check must return the full SHA: 40 lower-case hex characters. If it does
+not, the quest hands over. If the head moved, the quest hands over. A short SHA
+from an earlier agent matches when it has 7 or more characters and the full SHA
+starts with it. If the pull request changes 3000 files or more, the quest hands
+over, because the GitHub file list stops at 3000 files. If the file list has
+fewer files than the changed-file count, the quest also hands over. The merge
+agent then checks that the required checks are green and runs
+`gh pr merge --match-head-commit <head>` with the full SHA, so the merge fails
+if the head moves after the check. It never uses `--admin`. If the pull request
+is behind, it merges the base branch, runs the checks, pushes and posts the
+rerun comment. **That counts as a bot round.** A bot note that becomes a known
+limit also needs one more bot round to confirm. So with
+`merge.max_bot_rounds: 2`, a pull request that is behind, or that has new notes,
+after round 2 does not merge: the quest hands over.
 
 Every other case hands over: the quest requests `after.request_review` and marks
 a draft ready when `after.mark_ready` is true. When the script blocks a merge
-for a reason, the result line ends with that reason:
+for a reason, the result line gives that reason:
 
 | Result line text | Meaning |
 |---|---|
 | `high known limit <id>: needs a person` | A Known limits entry is `high` or `critical`. |
-| `touches protected files: needs a person` | The file list, from the bot wait or the merge check, has a protected path. |
+| `touches protected files: needs a person` | The file list from the bot wait or the merge check, or the files that the build changed, has a protected path. |
 | `bot <verdict>: needs a person` | The stop was `known-limits`, but the last bot verdict asks for changes. |
 | `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
 | `PR file list unknown: needs a person` | The bot wait or the merge check gave no file list. |
-| `PR head is not a full SHA: needs a person` | The merge check did not return a 40-character SHA. |
+| `PR head is not a full SHA: needs a person` | The merge check did not return 40 lower-case hex characters. |
 | `head changed before the merge: needs a person` | The head from the merge check, or at the merge, is not the head that the bot reviewed. |
-| `PR file list may be incomplete: needs a person` | The merge check gave no changed-file count, or a count of 3000 or more. |
+| `PR file list may be incomplete: needs a person` | The merge check gave no changed-file count, a count of 3000 or more, or fewer files than that count. |
 | `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
 | `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above. |
 
@@ -231,6 +233,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `budget` | The run reached the agent limit. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
 | `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
+
 The command itself skips an issue before the script starts, with
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `already-running`, a
 closed issue, or an issue folder that is not private. Each result line ends with
