@@ -2358,7 +2358,8 @@ FORKED_LIMIT_PHRASES = (
     "a critical finding is never a known limit",
 )
 # summon-council.md has two flows (plan step 5, implement step 6): the check splits
-# the file at this heading and each part must state the phrases.
+# the file at this heading and each part must state the phrases. The implement part
+# ends at the next '## ' heading, so ## Output and ## Notes do not count.
 FORKED_FLOW_SPLIT = {"commands/summon-council.md": "#### `implement` mode"}
 # The forked commands that build: their build flow must point the builders at the
 # work rules and the Fixer rules (the *(in code)* guards have no code there).
@@ -2550,6 +2551,8 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
             if not sep:
                 out.append((path, f"has no {split!r} heading: Rule 7 cannot split its plan and implement flows"))
                 continue
+            # The implement flow ends at the next '## ' heading (## Output, ## Notes).
+            tail = re.split(r"\n## ", tail, maxsplit=1)[0]
             parts = [("plan flow", head, False), (f"'{split}' flow", sep + tail, True)]
         else:
             parts = [("", text, True)]

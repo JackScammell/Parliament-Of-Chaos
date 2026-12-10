@@ -92,7 +92,7 @@ request. Do not apply the PR round table to a loop round.
   Deferred list. Check 13 fails the build when a forked command does not state the wide-panel
   cap (`max_rounds_wide_panel`) or one of these two Known limit rules. It also fails when the
   build flow of summon-council or implement-task-list does not tell its builders to follow the
-  work rules and the Fixer rules. The check looks for the exact phrase only; a reviewer still
+  Work rules and the Fixer rules. The check looks for the exact phrase only; a reviewer still
   reads changes to these sentences.
 
 **Why this loop ends.** The old two-pass rule existed because "iterate until all approve" has no

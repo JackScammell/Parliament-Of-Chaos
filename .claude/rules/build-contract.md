@@ -62,7 +62,8 @@ states each rule once. The guards never get replaced by contract text.
 
 The forked commands (summon-council, implement-task-list) run no quest code. There, the
 builder applies every rule in the Work rules list, *(in code)* rules too: each command tells its
-builders to follow the Work rules and the Fixer rules.
+builders to follow the Work rules and the Fixer rules. Check 13 fails the build when the build
+flow of either command does not say "follow its work rules and fixer rules".
 
 A builder runs as a `general-purpose` agent that reads its role file. The harness does not
 apply the `disallowedTools` of that role file to it, so those tool limits are advice only. The
