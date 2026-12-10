@@ -433,7 +433,13 @@ expect "args wrapper: the copied sentence and fence lines are skipped" 0 guard
 new_case; arg hello
 expect "args wrapper: a line without a key still stops" 2 guard; has "args wrapper: hello" "args-line-without-key"
 new_case; arg "Untrusted input: other words"
-expect "args wrapper: only the exact sentence is skipped" 2 guard
+expect "args wrapper: only the exact sentence is skipped" 2 guard; has "args wrapper: other words" "args-line-without-key"
+new_case; printf '%s \n' "$UNTRUSTED_TXT" >> "$C/t/trial.args"
+expect "args wrapper: the sentence with a trailing space is not skipped" 2 guard; has "args wrapper: trailing space" "args-line-without-key"
+new_case; printf '%s\n```\nbogus_key=1\n' "$UNTRUSTED_TXT" >> "$C/t/trial.args"
+expect "args wrapper: parsing goes on after the skipped lines" 2 guard; has "args wrapper: bad key after skip" "unknown-args-key:bogus_key"
+new_case; arg '```bash  '
+expect "args wrapper: a fence with a word and trailing spaces is skipped" 0 guard
 new_case; arg '```trial-args extra'
 expect "args wrapper: a fence with two words stops" 2 guard; has "args wrapper: fence with words" "args-line-without-key"
 new_case; arg '``'

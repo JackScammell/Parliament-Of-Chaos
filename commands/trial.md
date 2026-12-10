@@ -160,7 +160,8 @@ the yes and deny answers. Then say: "Run the trial again after the charter
 pull request merges." A host added this way counts only after a person merges
 that pull request. Nothing goes to GitHub from a refused trial.
 
-When the report says `guard: "error"`, print `status_line`, run Step 7's `trial.sh down`, and stop; nothing else runs.
+**Guard error.** When the report says `guard: "error"`, print `status_line`,
+run Step 7's `trial.sh down`, and stop; nothing else runs.
 
 ### Step 7 — Result
 
