@@ -2,8 +2,9 @@
 
 This file is the **single source** for how Parliament builds and fixes work. Three commands use
 it: `/chaos:quest` (build and fix steps), `/chaos:summon-council` (`implement` mode) and
-`/chaos:implement-task-list`. They point to this file and do not keep their own copy. `scripts/ci/conformance.py` check 13 (`contracts`)
-fails the build when a command keeps a copy. The rules for review are in `review-contract.md`.
+`/chaos:implement-task-list`. They point to this file and do not keep their own copy.
+`scripts/ci/conformance.py` check 13 (`contracts`) fails the build when a command keeps a copy.
+The rules for review are in `review-contract.md`.
 
 The file has two parts: the prose below, which the forked commands read, and one machine block
 at the end, which `/chaos:quest` reads with `src/workflows/quest_contracts.py`. Change both
