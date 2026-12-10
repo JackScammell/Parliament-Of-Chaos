@@ -633,6 +633,8 @@ const cases_ = [
     check('checks: the runner runs before the reviewers, low effort, stall limit', r.idx(/trial 1: runner$/) < r.idx(/build r1: correctness$/) && r.find(/trial 1: runner$/).opts.effort === 'low' && r.find(/trial 1: runner$/).opts.stallMs === 15 * 60 * 1000)
     check('checks: council prompts carry the guard line and the run folder', /trial\.sh guard \/tmp\/cq\/issue-1\/trial/.test(r.find(/build r1: correctness$/).prompt) && /runs\/1\/report\.json/.test(r.find(/build r1: tests$/).prompt))
     check('checks: parliament prompts carry the evidence', /Trial evidence:/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
+    check('checks: council prompts carry the evidence too', /Trial evidence:/.test(r.find(/build r1: correctness$/).prompt))
+    check('checks: parliament prompts carry no guard line', !/trial\.sh guard/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
     check('checks: the PR body gets the trial block', /<!-- chaos:trial evidence -->/.test(r.find(/ ship$/).prompt) && /## Trial/.test(r.find(/ ship$/).prompt))
     check('checks: merged on a passing trial', r.q(1).result === 'merged', r.q(1))
     const fixed = await run(ONE, CH, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]])
@@ -990,6 +992,8 @@ const cases_ = [
     check('late: a worktree path with a trailing slash still gives relative paths', slash.has(/build r4: correctness$/) && slash.find(/build r4: correctness$/).prompt.includes('"src/new.js"'))
     const dirWt = await base(['/tmp/cq/issue-1/wt/src/new.js'])
     check('late: a path under the issue folder worktree is made relative, not dropped', dirWt.has(/build r4: correctness$/) && dirWt.find(/build r4: correctness$/).prompt.includes('"src/new.js"'))
+    const trialLate = await base(['src/new.js'], [[/build r4: correctness$/, (p, k) => (k === 1 ? rejNew(p, 9) : { verdict: 'APPROVE', findings: [] })], [/build fix r4$/, { head: H9, outcomes: [], files_touched: ['src/new.js'] }]], { checks: { commands: ['npm test'] } })
+    check('late: a fix in the check runs the trial again before round 5', trialLate.calls.slice(trialLate.idx(/build r5: diff$/), trialLate.idx(/build r5: correctness$/)).some(c => /trial \d+: runner$/.test(c.label)), trialLate.calls.map(c => c.label))
     const later = await base(['src/new.js'], [[/build r4: correctness$/, (p, k) => (k === 1 ? rejNew(p, 9) : { verdict: 'APPROVE', findings: [] })], [/build fix r4$/, { head: H2, outcomes: [], files_touched: ['../etc/x'] }]])
     check('late: a bad entry from a check fix drops the scope in round 5 only', later.find(/build r4: correctness$/).prompt.includes('Scope: only these files') && !later.find(/build r5: correctness$/).prompt.includes('Scope: only these files'))
   }],
