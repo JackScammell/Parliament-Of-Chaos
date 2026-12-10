@@ -15,6 +15,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 
 - [How a quest runs](#how-a-quest-runs)
 - [The loop rule](#the-loop-rule)
+- [Reviewer fallback](#reviewer-fallback)
 - [Known limits](#known-limits)
 - [Stop rules](#stop-rules)
 - [A second run continues](#a-second-run-continues)
@@ -63,7 +64,7 @@ for every repository, so no charter key changes it.
 | `APPROVE` or `NO-FINDINGS` | That reviewer is done. |
 | `APPROVE-WITH-NOTES` | The fixer fixes every note that it can fix. It writes each other note in the Known limits list with a reason. Another round runs. |
 | `REJECT` (or the bot's change-request verdict) | The fixer fixes each finding. A finding that is wrong, or that it cannot fix, goes to Known limits with a reason. Another round runs. |
-| No result | One fresh re-dispatch. If there is still no result, it counts as changes. Silence is never a pass. |
+| No result | One fresh re-dispatch (for a grumpy reviewer, a fallback: see below). If there is still no result, it counts as changes. Silence is never a pass. |
 
 The bot's verdicts map the same way: `bot.approve_token` is approve, a verdict
 in `bot.notes_tokens` is notes, and any other verdict is changes.
@@ -86,6 +87,34 @@ quest never merges and hands over to a person.
 `loops.max_fix_rounds` (bot-fix, default 5) and `bot.max_rounds` (bot, default
 4). If a loop has not passed at its limit, the quest stops and asks a person.
 It never merges then.
+
+## Reviewer fallback
+
+The grumpy reviewers are plugin agents (`chaos:<name>`) with at most 5 turns. A
+reviewer can use all 5 turns on reads and stop before it returns a result. When
+a grumpy reviewer returns no result, the quest runs the same review **once**
+more as a `general-purpose` agent. That agent first reads the reviewer's role
+file, `agents/<name>.md` in the plugin, then reviews in that role. Only a
+second empty result counts as a failed reviewer, and the loop rule above then
+applies. Council angles and other agents are already `general-purpose`: they
+keep their one plain re-dispatch and get no fallback.
+
+You can see each fallback in three places:
+
+1. The quest's result line ends with a note, for example "Reviewer
+   grumpy-security-nag fell back to general-purpose 2x."
+2. The pull request body, in the Known limits block under Risks, has a
+   "Reviewer fallbacks:" line with the same note.
+3. After the run, `/chaos:quest` writes one `agent-fallback` event for each
+   fallback (agent, stage, round, and the Claude Code version when known) to
+   the plugin's local activity log, `activity.jsonl`. Nothing is sent anywhere.
+   `/chaos:agent-usage-stats` counts these events per agent under "Fallbacks".
+
+A reviewer that falls back often has a turn budget that is too small for the
+review. In this repository's own build of `/chaos:quest`,
+`chaos:grumpy-security-nag` returned no result in 5 of 5 review rounds and
+`chaos:grumpy-standards-enforcer` in 1 of 5. The fallback lets those reviews
+finish. A change to an agent's `maxTurns` is a separate decision.
 
 ## Known limits
 
@@ -296,7 +325,7 @@ that skips all permission checks.**
 
 | Where | Commands | Narrow allow rules |
 |---|---|---|
-| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-remote --heads origin`, `mkdir -m 700 -p`, `date -u`, `rm -f <lock>` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
+| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-remote --heads origin`, `mkdir -m 700 -p`, `date -u`, `rm -f <lock>`; after the run, `claude --version` and `jq` for the fallback log | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
 | Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |

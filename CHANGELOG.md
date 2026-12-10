@@ -34,6 +34,13 @@ review bot, and a second command writes the rules it follows.
   repository's charter and the setup-charter template: known keys only, no removed key,
   `merge.allowed` a boolean and false in the template, and safe round values. Check 8 replays
   a new probe corpus for it.
+- **Reviewer fallback.** A grumpy reviewer (`chaos:<name>`, 5 turns) can stop before it
+  returns a result. The quest then runs that review once more as a `general-purpose` agent
+  that reads the reviewer's role file. Only a second empty result counts as a failed reviewer.
+  The quest result line and the pull request body name each reviewer that fell back.
+  `/chaos:quest` writes one `agent-fallback` event for each fallback to the local activity
+  log, and `/chaos:agent-usage-stats` counts them in a new "Fallbacks" section. Nothing is
+  sent anywhere.
 - **New test `scripts/ci/quest_fixture.sh`.** It runs the workflow script with fake agents
   (`scripts/ci/quest_harness.mjs`) and resolves the setup-charter template. The conformance
   job of the Gate runs it.
