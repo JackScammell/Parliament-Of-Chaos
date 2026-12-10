@@ -192,14 +192,17 @@ screenshots.
 
 ## Stop rules
 
+How the bot wait works: the quest watches for the bot review, not the bot
+run, because a `/council` run carries the default-branch commit. After round 1,
+the wait also needs the number of bot reviews on the pull request to rise
+above the last round count. If every bot run ends with no review, the wait
+ends 5 minutes after the last run (and not less than 5 minutes after the wait
+starts), or at `bot.wait_minutes`.
+
 In the bot loop, after each bot review, in this order:
 
 1. No review within `bot.wait_minutes` → `bot-timeout`. Run the command again
-   to continue from the open pull request. The quest watches for the bot
-   review, not the bot run, because a `/council` run carries the default-branch
-   commit. If every bot run ends with no review, the wait ends 5 minutes after
-   the last run (and not less than 5 minutes after the wait starts), or at
-   `bot.wait_minutes`.
+   to continue from the open pull request.
 2. Bot approve → `approved`. Go to After.
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
@@ -364,7 +367,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `bot.approve_token` | `APPROVE` | The approve verdict. |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
-| `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters and hyphens; any other value gives a warning and the default. |
+| `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
 | `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. |

@@ -106,6 +106,11 @@ check('charter: good bot.workflow kept, no warning', goodWf.charter.bot.workflow
 const badRr = BC({ rerun_comment: '/council"; x' }), goodRr = BC({ rerun_comment: '/review' })
 check('charter: bad bot.rerun_comment -> default and one warning', badRr.charter.bot.rerun_comment === '/council' && badRr.warnings.length === 1 && /bot\.rerun_comment/.test(badRr.warnings[0]), badRr.warnings)
 check('charter: good bot.rerun_comment kept, no warning', goodRr.charter.bot.rerun_comment === '/review' && !goodRr.warnings.length, goodRr.warnings)
+const nw = BC({ workflow: '-Rx/y' }), nw2 = BC({ workflow: '../x.yml' })
+check('charter: bot.workflow starting with a dash or holding .. -> default and one warning each', [nw, nw2].every(r => r.charter.bot.workflow === 'review-bot.yml' && r.warnings.length === 1 && /bot\.workflow/.test(r.warnings[0])), [nw.warnings, nw2.warnings])
+const odd = [BC({ author: 42 }), BC({ workflow: '' }), BC({ rerun_comment: '/Council' }), BC({ rerun_comment: null })]
+check('charter: bot.* non-string, empty or uppercase -> default and exactly one warning naming the key', odd.every((r, i) => r.warnings.length === 1 && r.warnings[0].includes(['bot.author', 'bot.workflow', 'bot.rerun_comment', 'bot.rerun_comment'][i])) && odd[0].charter.bot.author === 'github-actions[bot]' && odd[3].charter.bot.rerun_comment === '/council', odd.map(r => r.warnings))
+check('charter: /council2 and a hyphen login are kept', !BC({ rerun_comment: '/council2' }).warnings.length && !BC({ author: 'a-b' }).warnings.length && BC({ author: 'a--b' }).warnings.length === 1)
 const when = RC({ merge: { when: ['notes_only', 'known_limits'] } })
 check('charter: bad merge.when value dropped with a warning', when.charter.merge.when.join() === 'known_limits' && when.warnings.length === 1)
 const zero = RC({ loops: { max_rounds: 0 } })
@@ -220,16 +225,16 @@ const HW = 'a'.repeat(40)
 const BOTD = RC({}).charter.bot
 const BW = (botRound, lastPost, head = HW) => P.botWaitRules({ repo: 'o/r', pr: 100, head, botRound, lastPost, bot: BOTD })
 const POLL = `gh api repos/o/r/pulls/100/reviews --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | [.id, .commit_id, .submitted_at] | @tsv'`
-const COMMON = ['only when every matching run has status completed', 'Ignore runs whose conclusion is skipped', 'at least one matching run that is not skipped', 'default branch', 'issue_comment', 'Never filter the run list by commit (-c)', 'at least 5 minutes after you started this wait', POLL]
+const COMMON = ['only when every matching run has status completed', 'Ignore runs whose conclusion is skipped', 'at least one matching run that is not skipped', 'default branch', 'issue_comment', '--limit 100', 'Never filter the run list by commit (-c)', 'at least 5 minutes after you started this wait', '5 minutes after the last matching run finished', POLL]
 const LP = '2026-01-01T00:00:00Z'
 const hasAll = (t, a) => a.every(x => t.includes(x))
 const hasNone = (t, a) => a.every(x => !t.includes(x))
 const w1 = BW(0, null), w2 = BW(0, LP), w3 = BW(2, null), w4 = BW(2, LP), w5 = BW(2, 'x; rm -rf /')
-check('botWaitRules 1: first wait, no post', hasAll(w1, [`commit_id is ${HW}`, `pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w1, ['above 0', 'created at or after']), w1)
+check('botWaitRules 1: first wait, no post', hasAll(w1, [`commit_id is ${HW}`, `pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w1, ['above 0', 'created after the PR was opened', 'created at or after 20']), w1)
 check('botWaitRules 2: first wait after a push (resumed run)', hasAll(w2, [`created at or after ${LP} minus 60 seconds`, ...COMMON]) && hasNone(w2, ['above 0', 'run for head', 'pull_request run with headSha']), w2)
-check('botWaitRules 3: round 2, no post', hasAll(w3, ['the number of reviews by github-actions[bot] on this PR is above 2', `pull_request run with headSha ${HW}`, ...COMMON]), w3)
+check('botWaitRules 3: round 2, no post: only runs from this wait count', hasNone(w3, ['created after the PR was opened']) && hasAll(w3, ['created at or after the time you started this wait minus 60 seconds', 'the number of reviews by github-actions[bot] on this PR is above 2', `pull_request run with headSha ${HW}`, ...COMMON]), w3)
 check('botWaitRules 4: round 2, post time set', hasAll(w4, ['the number of reviews by github-actions[bot] on this PR is above 2', `created at or after ${LP} minus 60 seconds`, ...COMMON]) && hasNone(w4, ['pull_request run with headSha']), w4)
-check('botWaitRules 5: a bad post time is not printed', hasAll(w5, [`pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w5, ['created at or after', 'rm -rf']), w5)
+check('botWaitRules 5: a bad post time is not printed', hasAll(w5, [`pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w5, ['created at or after 20', 'rm -rf']), w5)
 const w6 = BW(0, null, null)
 check('botWaitRules 6: no head falls back to the PR head', hasAll(w6, ['commit_id is the PR head', 'pull_request run with headSha the PR head', ...COMMON]) && hasNone(w6, ['undefined', 'null']), w6)
 const w7 = BW(0, '2026-01-01T00:00:00.123Z')
@@ -237,8 +242,8 @@ check('botWaitRules 7: fractional seconds', hasAll(w7, ['created at or after 202
 let w8 = '', w8err = null
 try { w8 = BW(0, '2026-13-01T00:00:00Z') } catch (e) { w8err = e }
 check('botWaitRules 8: month 13 does not throw and is printed as given', !w8err && hasAll(w8, ['created at or after 2026-13-01T00:00:00Z minus 60 seconds', ...COMMON]), w8err || w8)
-const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: LP, bot: { ...BOTD, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
-check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasNone(wa, ['github-actions[bot]', '/council']), wa)
+const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: LP, bot: { ...BOTD, wait_minutes: 17, max_rounds: 3, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
+check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for up to 17 minutes', 'is below 3']) && hasNone(wa, ['github-actions[bot]', '/council', 'for up to 60 minutes', 'below 4']), wa)
 
 const ti = process.argv.indexOf('--template')
 if (ti > 0) {
@@ -490,7 +495,7 @@ const cases_ = [
     check('council wait: wait 2 names the default branch and issue_comment', w2.includes('issue_comment') && w2.includes('default branch'))
     check('council wait: wait 2 holds the head, the round floor and the time filter', w2.includes(`commit_id is ${H3}`) && w2.includes('the number of reviews by github-actions[bot] on this PR is above 1') && w2.includes('created at or after 2026-01-01T00:00:00Z minus 60 seconds'))
     check('council wait: wait 2 holds the early-exit and skipped rules', w2.includes('only when every matching run has status completed') && w2.includes('Ignore runs whose conclusion is skipped') && w2.includes('at least one matching run that is not skipped'))
-    check('council wait: wait 1 holds the head and the pull_request run, no round floor', w1.includes(`commit_id is ${H1}`) && w1.includes(`pull_request run with headSha ${H1}`) && !w1.includes('above 0') && !w1.includes('created at or after'), w1)
+    check('council wait: wait 1 holds the head and the pull_request run, no round floor', w1.includes(`commit_id is ${H1}`) && w1.includes(`pull_request run with headSha ${H1}`) && !w1.includes('above 0') && !w1.includes('created at or after 20'), w1)
   }],
   ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
     const behind = { merged: false, behind: true, head: H1, posted_at: '2026-01-01T01:00:00Z' }
