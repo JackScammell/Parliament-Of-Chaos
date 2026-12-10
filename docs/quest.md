@@ -188,10 +188,9 @@ required checks are green and runs `gh pr merge --match-head-commit <head>`
 with the full SHA, so the merge fails if the head moves after the check. It
 never uses `--admin`. If the pull request is behind, it merges the base branch,
 runs the checks, pushes and posts the rerun comment. **That counts as a bot
-round.** A bot note that becomes a known limit also needs
-one more bot round to confirm. So with `merge.max_bot_rounds: 2`, a pull request
-that is behind, or that has new notes, after round 2 does not merge: the quest
-hands over.
+round.** A bot note that becomes a known limit also needs one more bot round to
+confirm. So with `merge.max_bot_rounds: 2`, a pull request that is behind, or
+that has new notes, after round 2 does not merge: the quest hands over.
 
 Every other case hands over: the quest requests `after.request_review` and marks
 a draft ready when `after.mark_ready` is true.
