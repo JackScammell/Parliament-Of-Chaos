@@ -115,10 +115,11 @@ and `plan.md` into it.
    first and follow it", the trial folder, the `trial.args` text and the
    scroll steps. A runner does only `guard --new-run`, `prepare`, each
    `check <i>`, `status` and `down`, and returns `up: "skipped"` and
-   `steps: []`. The runner prompt also says: "On a guard exit other than 0 or 3,
-run nothing more except trial.sh down, and return guard "error",
-status_line set to the last line of the guard output, checks [] and
-steps []."
+   `steps: []`. The runner prompt also says:
+   "On a guard exit other than 0 or 3,
+   run nothing more except trial.sh down, and return guard "error",
+   status_line set to the last line of the guard output, checks [] and
+   steps []."
 
 ### Step 6 — Refused
 
