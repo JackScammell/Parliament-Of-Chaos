@@ -19,7 +19,9 @@
 #                          reading, the mod version check, the mod engines floor check, the
 #                          CLI lockfile check, the locked CLI install script and the
 #                          subagent cost script (bash, git, jq, awk, grep, sed, python3)
-#   conformance          : repo-shape checks (scripts/ci/conformance.py, python3 + pyyaml only)
+#   conformance          : repo-shape checks (scripts/ci/conformance.py) and the quest
+#                          workflow-script harness (scripts/ci/quest_fixture.sh)
+#                          (python3 + pyyaml, node)
 #
 # The two pinned jobs (install-smoke, mod-check) install the CLI with `npm ci` from the
 # committed lockfile in scripts/ci/claude-cli (#84), so npm checks the sha512 fingerprint of
@@ -445,6 +447,11 @@ jobs:
             || python3 -m pip install --quiet pyyaml \
             || python3 -m pip install --quiet --user --break-system-packages pyyaml
           python3 -c "import yaml; print('pyyaml', yaml.__version__)"
+
+      # #118: runs src/workflows/quest.js with fake agents (node, preinstalled on
+      # ubuntu-latest) and resolves the setup-charter template, which needs PyYAML.
+      - name: Quest workflow harness
+        run: bash scripts/ci/quest_fixture.sh
 
       - name: Run conformance checks
         run: |
