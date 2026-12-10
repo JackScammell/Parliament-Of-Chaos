@@ -4,9 +4,10 @@
 #
 # Runs each case under `env -i` with a temporary HOME and a stub bin folder
 # (docker, podman, getent, tesseract), so no real container engine, resolver or
-# OCR tool decides a result. Needs bash, curl and python3 (a local HTTP server
-# for the app cases and the PNG files for the scan cases). Uses only made-up
-# hosts under example.test and 127.0.0.1.
+# OCR tool decides a result. Needs bash, curl, python3 and node (a local HTTP
+# server for the app cases, the PNG files for the scan cases, and the pure part
+# of quest.js for the cap comparison). Uses only made-up hosts under
+# example.test and 127.0.0.1.
 # ============================================================================
 set -uo pipefail
 
@@ -343,6 +344,7 @@ SH_CAPS="$(printf '%s' "$OUT" | sed -nE 's/.*TRIAL limits (check=[0-9]+ ready=[0
 new_case; EXTRA="TRIAL_PRINT_LIMITS=1"
 expect "defaults: trial.sh limits for the default comparison" 0 guard
 SH_DEFS="$(printf '%s' "$OUT" | sed -nE 's/.*TRIAL limits (check=[0-9]+ ready=[0-9]+).*/\1/p' | head -n 1)"
+command -v node >/dev/null 2>&1 || bad "caps: node is missing" "the cap and default comparison runs quest.js under node"
 JS_CAPS="$(node --input-type=module -e '
 import { readFileSync } from "node:fs"
 const t = readFileSync(process.argv[1], "utf8")
