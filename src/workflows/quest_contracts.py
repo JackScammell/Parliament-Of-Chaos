@@ -26,6 +26,8 @@ from pathlib import Path
 RULES = Path(".claude") / "rules"
 CONTRACTS = (("build", "build-contract.md"), ("review", "review-contract.md"))
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+# quest.js reads these limit kinds by name; the build contract list must hold them.
+CODE_LIMIT_KINDS = ("cannot-fix", "known-limit", "not-a-problem")
 _FIELD_RE = re.compile(r"^(model|effort)[ \t]*:[ \t]*(.*)$", re.M)
 
 
@@ -81,11 +83,17 @@ def read_contracts(root: Path) -> dict:
             out[name] = extract_block(text, f"<!-- chaos:{name}-contract -->")
             if name == "build":
                 out[name]["builders"] = _fill_builders(root, out[name].get("builders"))
+                check_limit_kinds(out[name].get("limit_kinds"))
             else:
                 _check_panel(root, out[name].get("panel"))
         except (OSError, ValueError) as exc:
             raise ContractError(f"The {name} contract is missing or does not parse: {exc}.") from exc
     return out
+
+
+def check_limit_kinds(kinds: object) -> None:
+    if not isinstance(kinds, list) or not set(CODE_LIMIT_KINDS) <= set(kinds):
+        raise ValueError(f"limit_kinds must hold {', '.join(CODE_LIMIT_KINDS)}")
 
 
 def policy_floor(text: str) -> list[str]:

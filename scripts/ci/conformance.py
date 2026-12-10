@@ -93,7 +93,8 @@ Checks (see --list-checks):
                              the verdicts match output-standards.md; the four
                              commands cite the contracts they use; no command
                              keeps its own copy (no reviewer names, angles,
-                             panel lists or limit kinds in quest.js; no retired
+                             panel lists or limit kinds in quest.js, and its
+                             DEFAULTS loop caps equal the contract; no retired
                              loop-rule phrase; no block that lists 3 or more
                              non-floor reviewers or builders); and the build
                              contract prose agrees with its machine block (the
@@ -2439,6 +2440,11 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
         shape = _contract_shape(name, data)
         out += [(path, f"machine block: {msg}") for msg in shape]
         parsed[name] = None if shape else data
+        if name == "build" and not shape:
+            try:
+                qc.check_limit_kinds(data["limit_kinds"])
+            except ValueError as exc:
+                out.append((path, f"machine block: {exc}"))
     build, review = parsed["build"], parsed["review"]
 
     # Rule 2: builders are specialists that can edit; both readers agree.
@@ -2472,6 +2478,8 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
         for n in sorted(names):
             if n not in agents or agent_role(n) != "reviewer":
                 out.append((rp, f"panel name {n!r} is not a grumpy reviewer under agents/"))
+        if not set(floor) <= set(panel["pool"]):
+            out.append((rp, "panel.pool must hold the floor and personal_data"))
         if "CORE_FLOOR" in policy and panel["floor"] != policy["CORE_FLOOR"]:
             out.append((rp, f"panel.floor {panel['floor']} differs from fan-out-policy.md {policy['CORE_FLOOR']}"))
         elif "FLOOR" in policy and floor != policy["FLOOR"]:
@@ -2496,6 +2504,19 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
         for a in review["council"][stage]:
             if a["angle"] in quest_js:
                 out.append((qp, f"keeps its own copy: the {stage} {a['key']!r} angle text"))
+
+    # Rule 5(b): the DEFAULTS loop caps in quest.js (used by the pure part only) equal the contract loop.
+    if review:
+        loops = re.search(r"\bloops:\s*\{\s*max_rounds:\s*(\d+),\s*max_fix_rounds:\s*(\d+)", quest_js)
+        bot = re.search(r"\bbot:\s*\{[^}]*?\bmax_rounds:\s*(\d+)", quest_js)
+        mirrors = (("DEFAULTS.loops.max_rounds", loops, 1, "max_rounds"),
+                   ("DEFAULTS.loops.max_fix_rounds", loops, 2, "max_fix_rounds"),
+                   ("DEFAULTS.bot.max_rounds", bot, 1, "bot_max_rounds"))
+        for label, m, group, key in mirrors:
+            if not m:
+                out.append((qp, f"{label} not found; it must mirror loop.{key}"))
+            elif int(m.group(group)) != review["loop"][key]:
+                out.append((qp, f"{label} {m.group(group)} differs from loop.{key} {review['loop'][key]}"))
 
     # Rule 5(c): no retired phrase of the old copies.
     for path in sorted(scan_files):

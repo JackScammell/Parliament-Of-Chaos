@@ -4,7 +4,7 @@
     "build_prose": "## Builders\n\n| Kind | Builder |\n|---|---|\n| `code` (the default) | backend-goblin |\n| `docs` | doc-bard |\n| `tests` | test-prophet |\n\n## Work rules\n\n- Work only in the given worktree. *(in code)*\n- Commit in logical\n  commits.\n\n## Fixer rules\n\n- Verify each finding first.\n\n## Machine block\n\n",
     "build": {
       "version": 1, "builders": {"code": "backend-goblin", "docs": "doc-bard", "tests": "test-prophet"}, "default_kind": "code",
-      "work_rules": ["Work only in the given worktree."], "fixer_rules": ["Verify each finding first."], "limit_kinds": ["cannot-fix", "known-limit"]
+      "work_rules": ["Work only in the given worktree."], "fixer_rules": ["Verify each finding first."], "limit_kinds": ["cannot-fix", "known-limit", "not-a-problem"]
     },
     "review": {
       "version": 1,
@@ -75,6 +75,11 @@
     {"case": "5a: a FLOOR const", "patch": [{"replace": ["// ---- quest main ----", "// ---- quest main ----\nconst FLOOR = REVIEW.panel.floor"], "in": "quest_js"}], "expect": ["keeps its own copy: const FLOOR"]},
     {"case": "5a: a COUNCIL const", "patch": [{"replace": ["// ---- quest main ----", "// ---- quest main ----\nconst COUNCIL = REVIEW.council"], "in": "quest_js"}], "expect": ["keeps its own copy: const COUNCIL"]},
     {"case": "5a: a LIMIT_KINDS const", "patch": [{"replace": ["// ---- quest main ----", "const LIMIT_KINDS = ['cannot-fix']\n// ---- quest main ----"], "in": "quest_js"}], "expect": ["keeps its own copy: const LIMIT_KINDS"]},
+    {"case": "1: limit_kinds without not-a-problem", "patch": [{"set": ["build", "limit_kinds"], "value": ["cannot-fix", "known-limit"]}], "expect": ["limit_kinds must hold cannot-fix, known-limit, not-a-problem"]},
+    {"case": "3: a pool without the floor", "patch": [{"set": ["review", "panel", "pool"], "value": ["grumpy-security-nag", "grumpy-privacy-paranoid", "grumpy-testing-tyrant"]}], "expect": ["panel.pool must hold the floor and personal_data"]},
+    {"case": "5b: DEFAULTS.loops.max_rounds differs", "patch": [{"replace": ["max_rounds: 6,", "max_rounds: 7,"], "in": "quest_js"}], "expect": ["DEFAULTS.loops.max_rounds 7 differs from loop.max_rounds 6"]},
+    {"case": "5b: DEFAULTS.loops.max_fix_rounds differs", "patch": [{"replace": ["max_fix_rounds: 5", "max_fix_rounds: 2"], "in": "quest_js"}], "expect": ["DEFAULTS.loops.max_fix_rounds 2 differs from loop.max_fix_rounds 5"]},
+    {"case": "5b: DEFAULTS.bot.max_rounds differs", "patch": [{"replace": ["max_rounds: 4,", "max_rounds: 9,"], "in": "quest_js"}], "expect": ["DEFAULTS.bot.max_rounds 9 differs from loop.bot_max_rounds 4"]},
     {"case": "6: a builder missing from the Builders table", "patch": [{"replace": ["| `tests` | test-prophet |\n", ""], "in": "build_text"}], "expect": ["the Builders table"]},
     {"case": "6: a Builders table row with another builder", "patch": [{"replace": ["| `docs` | doc-bard |", "| `docs` | test-prophet |"], "in": "build_text"}], "expect": ["the Builders table"]},
     {"case": "6: a work rule that is not in the prose", "patch": [{"set": ["build", "work_rules"], "value": ["Work only in the given worktree.", "Always push."]}], "expect": ["work_rules entry 'Always push.' is not a bullet of the 'Work rules' list"]},

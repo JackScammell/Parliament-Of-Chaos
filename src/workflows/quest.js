@@ -19,7 +19,8 @@ const DEFAULTS = {
   branch: { pattern: 'issue-{n}-{slug}' },
   plan: { detect: '^\\*\\*Plan for #{n}', open_questions: 'stop' },
   // The loop caps (loops.*, bot.max_rounds) come from review-contract.md (loop): a run seeds
-  // them before it reads the charter. The numbers here serve the pure part only.
+  // them before it reads the charter. The numbers here serve the pure part only; conformance
+  // check 13 (rule 5(b)) fails when they differ from the contract.
   loops: { max_rounds: 6, max_fix_rounds: 5 },
   review: { max_mutations: 5, extra_angles: [] },
   checks: { commands: [] },
@@ -422,7 +423,7 @@ function chooseBuilder(q, kind, resumed) {
       : (resumed ? 'resumed quest, plan kind not recorded' : 'no builder kind')
     warnings.push(`#${q.n}: ${why}; using ${k} (${b.specialist})`)
   }
-  q.builder = { kind: k, specialist: b.specialist, model: b.model, effort: b.effort, calls: 0 }
+  q.builder = { kind: k, specialist: b.specialist, model: b.model, effort: b.effort, calls: q.builder ? q.builder.calls : 0 }
   return q.builder
 }
 function builderOf(q) { return q.builder || chooseBuilder(q, undefined) }
@@ -703,7 +704,8 @@ Also return kind: the value after kind= in the hidden "<!-- chaos:quest builder 
   { label: L(q, q.pr ? 'bot: rebuild' : 'build: rebuild'), phase: q.pr ? 'Bot' : 'Build', schema: S.rebuild, agentType: 'general-purpose' })
   if (!r) throw new Stop('rebuild-failed')
   loadLimits(q, r.limits)
-  chooseBuilder(q, r.kind, true)
+  // Keep a builder chosen earlier in this run unless the marker names a kind.
+  if (!q.builder || r.kind) chooseBuilder(q, r.kind, true)
   if (Number.isInteger(r.max_id)) q.nextKl = Math.max(q.nextKl, r.max_id + 1)
   q.dropped = r.dropped || []
 }

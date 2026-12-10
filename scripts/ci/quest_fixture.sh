@@ -10,7 +10,8 @@
 # same script a live quest runs, and passes its output to the harness with
 # --contracts. When the script fails, this script fails: the harness never runs
 # without the contracts. It first tests quest_contracts.py on a temporary plugin
-# root (6 cases, each with its exit code and stderr text).
+# root (the numbered cases below, each with its exit code and stderr text or
+# output check).
 #
 # When commands/setup-charter.md exists, this script also turns the YAML block
 # after "<!-- chaos:charter-template -->" into JSON (python3 + PyYAML, which the
@@ -115,6 +116,8 @@ fresh; rm "$WORK/p/.claude/rules/fan-out-policy.md"
 expect "9 no fan-out-policy.md" 1 "$REVIEW_ERR"
 fresh; edit_rule build-contract.md '"code": "backend-goblin"' '"Code": "backend-goblin"'
 expect "10 a builder kind that is not a name" 1 "$BUILD_ERR: builder kind 'Code' must match"
+fresh; edit_rule build-contract.md '"known-limit", "not-a-problem", ' '"known-limit", '
+expect "11 limit_kinds without not-a-problem" 1 "$BUILD_ERR: limit_kinds must hold cannot-fix, known-limit, not-a-problem"
 
 # ---------- the contracts for the harness: the live extraction ----------
 if ! python3 "$READER" "$ROOT" > "$WORK/contracts.json"; then

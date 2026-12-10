@@ -545,6 +545,11 @@ const cases_ = [
     check('contract cap: bot-cap at the contract bot_max_rounds', r.q(1).stop_reason === 'bot-cap' && /bot round limit \(2\)/.test(r.q(1).line), r.q(1))
     const ch = await run(ONE, { bot: { max_rounds: 3 } }, [[/bot wait \d+$/, bot('REJECT', [BF()], 3)]], { contracts: CC(two) })
     check('contract cap: a charter value still wins', /bot round limit \(3\)/.test(ch.q(1).line), ch.q(1).line)
+    const rej = re => [re, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { file: 'src/a.js', line: 3, section: 'x' } }] })]
+    const plan = await run(ONE, {}, [rej(/plan r\d+: correctness$/)], { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
+    check('contract cap: the plan stops at loop.max_rounds 2', plan.q(1).result === 'plan-not-converged' && plan.has(/plan r2: correctness$/) && !plan.has(/plan r3: /), plan.q(1))
+    const fix = await run(ONE, {}, [rej(/bot-fix r\d+: correctness$/), ALL_FIX[2]], { contracts: CC(c => { c.review.loop.max_fix_rounds = 2 }) })
+    check('contract cap: bot-fix stops at loop.max_fix_rounds 2', fix.has(/bot-fix r2: correctness$/) && !fix.has(/bot-fix r3: /) && /not-converged/.test(fix.q(1).result), fix.q(1))
   }],
   ['builder: a captured plan of kind docs -> doc-bard, no warning', async () => {
     const r = await run([{ n: 1, plan_comment_ids: [5] }], {}, [
@@ -595,7 +600,7 @@ const cases_ = [
     const four = [[/: panel$/, { agents: ['grumpy-testing-tyrant', 'grumpy-budget-hawk', 'grumpy-standards-enforcer', 'grumpy-architecture-skeptic'], personal_data: false }]]
     const r = await run(ONE, {}, four, { contracts: CC(c => { c.review.panel.max_in_loop = 3 }) })
     const names = r.calls.filter(c => /#1 plan r1: grumpy-/.test(c.label)).map(c => c.label.replace(/^.*: /, ''))
-    check('max_in_loop 3: three reviewers, the floor first', names.length === 3 && CONTRACTS.review.panel.floor.every(f => names.includes(f)), names)
+    check('max_in_loop 3: three reviewers, the floor first', names.length === 3 && CONTRACTS.review.panel.floor.every((f, i) => names[i] === f), names)
     check('panel prompt: names the contract floor', CONTRACTS.review.panel.floor.every(f => r.find(/plan: panel$/).prompt.includes(f)))
   }],
   ['review: loop round notes come from the contract', async () => {
