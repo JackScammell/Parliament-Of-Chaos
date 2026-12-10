@@ -308,9 +308,20 @@ const cases_ = [
     const MB2 = { merge: { allowed: true, max_bot_rounds: 2 } }
     const once = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? behind : { merged: true })]])
     check('behind once: bot round 2, then merged', once.q(1).result === 'merged' && once.count(/after: merge$/) === 2 && once.q(1).line === '#1 → PR #100 merged after 2 bot rounds', once.q(1))
+    check('behind once: the merge check runs again before the second merge', once.count(/after: merge check$/) === 2 && once.calls.filter(c => /after: merge( check)?$/.test(c.label)).map(c => c.label.replace(/^.*after: /, '')).join(',') === 'merge check,merge,merge check,merge')
     check('behind once: wait 2 looks after the rerun comment', /created after 2026-01-01T01:00:00Z/.test(once.find(/bot wait 2$/).prompt))
+    // The behind merge pushes a new head; the second merge check must read it again.
+    const moved2 = { ...behind, head: H5 }
+    const wait2 = [/bot wait (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: m[1] === '1' ? H1 : H5 })]
+    const check2 = (second) => [/after: merge check$/, (p, k) => (k === 1 ? { head: H1, changed: 1, files: ['src/a.js'] } : second)]
+    const fresh2 = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? moved2 : { merged: true })], wait2, check2({ head: H5, changed: 1, files: ['src/a.js'] })])
+    check('behind once: the second merge is pinned to the head from the second merge check', fresh2.q(1).result === 'merged' && new RegExp(`--match-head-commit ${H5}`).test(fresh2.calls.filter(c => /after: merge$/.test(c.label))[1].prompt), fresh2.q(1))
+    const prot2 = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? moved2 : { merged: true })], wait2, check2({ head: H5, changed: 2, files: ['src/a.js', '.github/workflows/gate.yml'] })])
+    check('behind once: a protected file in the second merge check -> no second merge', prot2.count(/after: merge$/) === 1 && prot2.count(/after: merge check$/) === 2 && /touches protected files/.test(prot2.q(1).line), prot2.q(1).line)
+    const stale2 = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? moved2 : { merged: true })], wait2, check2({ head: H9, changed: 1, files: ['src/a.js'] })])
+    check('behind once: a moved head in the second merge check -> no second merge', stale2.count(/after: merge$/) === 1 && /head changed before the merge/.test(stale2.q(1).line), stale2.q(1).line)
     const twice = await run(ONE, MB2, [[/after: merge$/, behind]])
-    check('behind twice: round 3 is above max_bot_rounds 2 -> hand-over', twice.q(1).result === 'handed-over' && twice.count(/after: merge$/) === 2 && /bot round 3 is above merge\.max_bot_rounds \(2\)/.test(twice.q(1).line), twice.q(1).line)
+    check('behind twice: round 3 is above max_bot_rounds 2 -> hand-over', twice.q(1).result === 'handed-over' && twice.count(/after: merge$/) === 2 && twice.count(/after: merge check$/) === 2 && /bot round 3 is above merge\.max_bot_rounds \(2\)/.test(twice.q(1).line), twice.q(1).line)
     const failed = await run(ONE, MERGE, [[/after: merge$/, { merged: false, checks_failed: ['gate'] }]])
     check('checks failed: one hand-over, stop reason checks-failed', failed.count(/hand over/) === 1 && failed.q(1).stop_reason === 'checks-failed' && /checks failed: gate/.test(failed.q(1).line), failed.q(1))
     const moved = await run(ONE, MERGE, [[/after: merge$/, { merged: false, head_changed: true }]])
