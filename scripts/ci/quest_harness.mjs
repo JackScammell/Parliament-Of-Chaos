@@ -878,7 +878,7 @@ const cases_ = [
   ['models: the mechanics steps run on sonnet; the panel, the tester and the judgement steps do not', async () => {
     const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over']
     const re = a => new RegExp(`^(#\\d+ )?(${a.join('|')})( \\(retry\\))?$`)
-    const ALL = re(SONNET), WAIT = re(['bot wait \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
+    const WAIT = re(['bot wait \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
     const wt = [[/worktree( \(retry\))?$/, (p, k) => (k === 1 ? null : { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false })]]
     const shapes = [[false, await run([{ n: 1, branch: 'issue-1-x' }], { trial: FULL_T }, wt)],
       [true, await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))],

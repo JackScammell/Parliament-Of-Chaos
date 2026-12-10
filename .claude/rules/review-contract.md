@@ -124,7 +124,9 @@ All four commands use this one method before they start.
 
 1. Count the planned agent calls by role: builders and fixers (the model in each builder's
    agent file, `build-contract.md`), council angles and reviewers (the session model), and
-   mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`, except the panel choice, the trial tester, the merge check, and bot wait when the charter allows a merge, which use the session model).
+   mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`,
+   except the panel choice, the trial tester, the merge check, and bot wait when the charter
+   allows a merge, which use the session model).
 2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price
    lookup", and its static defaults when there is no telemetry).
 3. Show two figures: **expected** (one loop for each stage, council and panel together, 3 loop
