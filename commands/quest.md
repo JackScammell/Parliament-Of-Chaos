@@ -1,0 +1,284 @@
+---
+description: Take one or more issues from plan to pull request, then through the review bot, under the repository charter
+effort: high
+argument-hint: "<issue links or numbers...> [--sequential] [--dry-run] [--charter <path>] [--allow-external <n>]"
+---
+
+# Quest
+
+Take each issue from plan to pull request, then through the review bot. Each
+issue in a run is a **quest**. The work runs in the shipped workflow script
+`src/workflows/quest.js`. This command does the preflight in the main session,
+starts the workflow once, and prints one result line for each quest.
+
+> **This command pushes branches and opens pull requests.** It merges only when
+> the repository charter (`.github/charter.yml` on the base branch) allows it.
+> It never force-pushes, never merges with `--admin`, and never bypasses branch
+> protection. See `docs/quest.md` for the charter, the loop rule, the stop rules
+> and the permission rules.
+
+Run this command in the main session. Do **not** fork it: the Workflow tool
+must be available, and push and merge steps must start from a main-session
+command (`.claude/rules/agent-standards.md`, the rule about pushes).
+
+## Usage
+
+```
+/chaos:quest <issue links or numbers...> [--sequential] [--dry-run]
+             [--charter <path>] [--allow-external <n>]
+```
+
+**Examples**:
+```
+/chaos:quest 118                    # one quest
+/chaos:quest 118 #119 owner/repo#120 # three quests, run in parallel where they do not share files
+/chaos:quest 118 119 --sequential   # one after the other
+/chaos:quest 118 --dry-run          # show the charter and the start stage; start nothing
+/chaos:quest 131 --allow-external 131 # accept an issue from an author outside the trust list
+```
+
+## Options
+
+- `<issue links or numbers...>` (required): issue numbers (`118`), `#118`,
+  `owner/repo#118` or issue URLs. All issues must be in the current repository.
+- `--sequential`: run the quests one after the other, in the order given.
+- `--dry-run`: print the resolved charter, the charter warnings and the start
+  stage of each quest. Start no workflow and change nothing.
+- `--charter <path>`: read the charter from a local file instead of the base
+  branch. A local file can never turn a merge on (step 2).
+- `--allow-external <n>`: accept issue `<n>` although its author is outside the
+  trust list. Give the flag once for each such issue.
+
+## Process
+
+Write every command below with the real values. `<owner>/<repo>` is the current
+repository, `<base>` is its default branch, and `<n>` is an issue number.
+
+### Step 1 — Parse the arguments
+
+1. Run `gh repo view --json nameWithOwner,defaultBranchRef` and
+   `git rev-parse --show-toplevel`. Keep `repo` (`owner/name`), `base` (the
+   default branch) and `repo_path` (the absolute checkout path).
+2. Read each issue argument. `118`, `#118`, `owner/repo#118` and
+   `https://github.com/owner/repo/issues/118` are all valid. Remove duplicates
+   and keep the order the person gave.
+3. If an argument names a repository other than `repo`, stop with:
+   "All issues in one quest run must be in this repository (`<repo>`). Run
+   `/chaos:quest` from the other repository for `<arg>`." Start nothing.
+4. If there are no issue arguments, print the usage block and stop.
+
+### Step 2 — Read the charter from the base branch
+
+The charter is read from the base branch, never from the working tree, so a
+pull request branch cannot give itself merge rights.
+
+1. Run `git -C <repo_path> fetch origin` once. This is the only fetch of the
+   run: the workflow's implementers do not fetch.
+2. Run `git -C <repo_path> show origin/<base>:.github/charter.yml`.
+3. Parse the YAML into a JSON object. Use:
+   `python3 -c 'import sys,json,yaml; print(json.dumps(yaml.safe_load(sys.stdin) or {}))'`.
+   If PyYAML is missing, use `ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load(STDIN.read) || {})'`.
+   If neither works, parse the YAML yourself and say so in the output. If the
+   file does not parse, stop: "The charter on `<base>` does not parse: <error>.
+   Fix it with `/chaos:setup-charter`."
+4. The parsed object is `charter_raw`. Pass it to the workflow as it is. The
+   script resolves it (defaults, warnings, limits) with `resolveCharter`.
+5. For this command's own checks, read these values from `charter_raw`, with
+   the default when a value is missing or not valid:
+   - `batch.max_issues`: a positive whole number, else `3`.
+   - `merge.allowed`: true only when the value is exactly the boolean `true`.
+     The text `"true"` or `yes` counts as false.
+   - `pr.skill`: text, else empty (plain `gh`).
+   - `after.request_review`: a list of logins, else empty.
+6. **No charter on the base branch.** Print:
+   "This repository has no charter. Run `/chaos:setup-charter` to write one,
+   or answer yes to continue with the safe defaults (no merge)."
+   Then print `pr.skill`, `merge.allowed` and `after.request_review` as the
+   defaults give them (empty = plain `gh`, `false`, nobody). Wait for the
+   answer. Any answer other than yes ends the command. Use `charter_raw = {}`.
+   With `--dry-run`, print the same text and go on to step 6 without a question.
+7. **`--charter <path>`.** Read and parse that file instead. Say in the output:
+   "Charter read from the local file `<path>`, not from `<base>`." If the
+   base-branch charter does not set `merge.allowed: true`, set
+   `charter_raw.merge.allowed = false` (a local file cannot turn a merge on).
+   Print `pr.skill`, `merge.allowed` and `after.request_review` and ask the
+   person to confirm. Any answer other than yes ends the command.
+8. If the number of issues is more than `batch.max_issues`, stop: "This run has
+   <k> issues, and the charter allows <max> in one run. Split the list and run
+   `/chaos:quest` again for the rest."
+
+### Step 3 — Read each issue once
+
+For each issue:
+
+1. Run `gh issue view <n> --json number,title,body,author,comments,url,state`.
+2. Run `gh api repos/<owner>/<repo>/issues/<n> --jq .author_association`.
+3. **Closed issue.** Skip it, with the result line `#<n> → skipped: the issue is closed`.
+4. **Trust filter.** Keep only comments whose `authorAssociation` is `OWNER`,
+   `MEMBER` or `COLLABORATOR` (the same list as the review bot). Count the
+   dropped comments.
+5. **Untrusted author.** If the issue author's association is not in that list
+   and `--allow-external <n>` was not given, skip the issue with the result
+   line `#<n> → skipped: untrusted-author. Run again with --allow-external <n> if you trust it.`
+
+Keep the filtered issue object for step 5.
+
+### Step 4 — Find the existing state
+
+For each issue that is not skipped:
+
+1. **Plan.** The newest trusted comment whose first line is
+   `<!-- chaos:quest plan rev=<k> parts=<m> -->`, or whose first line matches
+   `plan.detect` (default `^\*\*Plan for #{n}`, with `{n}` filled in). A
+   comment from outside the trust list never counts: it was dropped in step 3.
+   If two trusted plan comments disagree, use the highest `rev`. Keep
+   `plan_comment_ids` (the ids of comment 1 and its Technical detail parts),
+   `plan_rev` and `plan_parts`.
+2. **Branch.** Run `git -C <repo_path> ls-remote --heads origin`. Filter the
+   names with `branch.pattern` (default `issue-{n}-{slug}`): fill in `{n}`, and
+   treat `{slug}` as a wildcard, so a changed title still finds the branch.
+   - One match: keep it as `branch`.
+   - More than one match: skip the issue with
+     `#<n> → stopped: ambiguous-branch (<names>). Needs a person: delete or rename all but one.`
+3. **Pull request.** Run
+   `gh pr list --state all --head <branch> --json number,state,author,headRefName,closingIssuesReferences`
+   when a branch was found, and `gh issue view <n> --json closedByPullRequestsReferences`.
+   A PR counts only when its head is the branch found or it closes issue `<n>`.
+   Never match on body text.
+   - Merged PR: keep `pr` and `pr_state: 'MERGED'`. The script returns
+     `already merged: PR #<p>` with no agent call.
+   - Closed, unmerged PR: keep `pr` and `pr_state: 'CLOSED'`. The script returns
+     `closed-pr: needs a person`.
+   - Open PR whose author is not the current `gh` user (`gh api user --jq .login`):
+     skip the issue with `#<n> → stopped: pr-by-other (PR #<p>). Needs a person.`
+   - Open PR by the current user: keep `pr`, `pr_state: 'OPEN'` and set
+     `branch` to its head branch.
+
+### Step 5 — Make the issue folders
+
+1. `work_dir` = `${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>` (no trailing slash).
+2. `run_stamp` = the output of `date -u +%Y%m%dT%H%M`. The script has no clock.
+3. For each issue that is not skipped, the folder is `<work_dir>/issue-<n>`.
+   It is not timestamped, so a second run reuses it. Run
+   `mkdir -m 700 -p <dir> <dir>/plans <dir>/reviews <dir>/bot`.
+4. **Lock.** If `<dir>/lock` exists and is less than 12 hours old, skip the
+   issue with `#<n> → skipped: already-running (another quest run holds <dir>/lock).`
+   A lock older than 12 hours is stale after a crash: replace it. Otherwise
+   write `run_stamp` to `<dir>/lock`. With `--dry-run`, do not write the lock.
+5. Write `<dir>/issue.json`: the issue object from step 3 with only the
+   trusted comments, plus `"author_association"` and `"dropped_comments": <count>`.
+6. Write `<dir>/brief.md`: the repository, the base branch, `repo_path`, the
+   charter source (base branch or local file), the charter as JSON, and the
+   writing rules (`writing.rules`) as a list.
+7. Touch `<dir>/run-<run_stamp>.log`.
+
+### Step 6 — `--dry-run`
+
+With `--dry-run`, print and stop here (start no workflow):
+
+- The charter source and `charter_raw` as YAML.
+- Warnings you can see without the script: keys outside the charter reference
+  in `docs/quest.md`, `merge.allowed` that is not a boolean, and the removed
+  keys `review.pass` and `stop.on_repeat`. Say that the full list of warnings
+  comes from the script at run time.
+- For each issue, the start stage from this table:
+
+  | State found | Start at |
+  |---|---|
+  | Merged PR | nothing: `already merged: PR #<p>` |
+  | Closed, unmerged PR | nothing: `closed-pr: needs a person` |
+  | Open PR by the current user | Bot (the PR's branch) |
+  | Remote branch, no PR | Build review loop, then Ship |
+  | Plan comment, no branch | Capture, then Build |
+  | Nothing | Plan |
+
+- Each skipped issue with its reason.
+
+### Step 7 — Say what to expect
+
+Print one line before the launch:
+"The quest run starts now. In manual permission mode, it pauses at each
+permission prompt and continues when you answer. `docs/quest.md` lists the
+prompts and narrow allow rules."
+
+### Step 8 — Launch the workflow
+
+If every issue was skipped, go to step 9 with no launch.
+
+Build the version-1 `args` object. Its shape is the contract for later
+commands, so do not add or rename keys:
+
+```js
+{
+  version: 1,
+  repo: '<owner>/<repo>', repo_path: '<repo_path>', base: '<base>',
+  work_dir: '<work_dir>',            // issue folders are <work_dir>/issue-<n>
+  run_stamp: '<run_stamp>',
+  plugin_root: '<CLAUDE_PLUGIN_ROOT>',
+  charter_raw: { /* step 2, as parsed */ },
+  sequential: false,                 // true with --sequential
+  issues: [{
+    n: 118, title: '...', url: '...',
+    plan_comment_ids: [], plan_rev: null, plan_parts: null,
+    branch: null, pr: null, pr_state: null,   // step 4
+    answers: [],                              // [{ question, answer }]; empty in /chaos:quest
+    base: null, stack_on: null,               // set by callers that stack; empty here
+  }],
+}
+```
+
+Only the issues that were not skipped go into `issues`.
+
+Call the **Workflow** tool once with:
+- `scriptPath`: `${CLAUDE_PLUGIN_ROOT}/src/workflows/quest.js` (the expanded
+  absolute path);
+- `args`: the object above.
+
+If the Workflow tool refuses the path (for example a read-permission error),
+copy the script with `cp "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest.js" <work_dir>/quest.js`
+and call the Workflow tool again with `scriptPath: <work_dir>/quest.js`.
+
+Print the run id that the Workflow tool returns.
+
+### Step 9 — When the run returns
+
+The script returns
+`{ version, warnings, batch_warnings, agent_calls, quests: [...] }`, or
+`{ version, error, quests: [] }` when `args` is not valid.
+
+1. **Remove the locks.** For each quest in the result, run `rm -f <lock>` (the
+   `lock` field). Also remove the lock of every issue that you locked in
+   step 5 when the run fails or returns an `error`. The script cannot remove
+   the locks itself, because it has no file access and does not know which
+   agent is the last one.
+2. Print `error` if it is set.
+3. Print each entry of `warnings` (charter warnings), then each entry of
+   `batch_warnings`.
+4. Print one line for each skipped issue (steps 3–5), then the `line` of each
+   quest, in the order the person gave. For example:
+   - `#118 → PR #130 merged after 2 bot rounds`
+   - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
+   - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.`
+5. Print `agent_calls` and the run id on one line.
+6. Say: "Details for each quest (worktree, issue folder, plan comment links,
+   Known limits ids) are in the result. Ask to see them." Print them only when
+   the person asks.
+
+The worktrees stay after the run, because a later bot round or a person may
+need them. `docs/quest.md` gives the `git worktree remove` step.
+
+## Safety
+
+- The charter comes from the base branch. A local file cannot turn a merge on.
+- Only comments from `OWNER`, `MEMBER` or `COLLABORATOR` reach the workflow.
+  Issues from other authors need `--allow-external <n>`.
+- The script decides every merge. A pull request that touches
+  `.github/charter.yml`, `.github/workflows/**`, a `CODEOWNERS` file or
+  `.claude-plugin/**` is never merged by a quest.
+- Nothing in this command runs SQL against a shared or live server.
+
+## Related Commands
+
+- `/chaos:setup-charter` — writes `.github/charter.yml` for this repository.
+- `/parliament-review` — the grumpy-reviewer panel the quest uses in its review loops.
+- `/commit-and-push` — prints git commands and never pushes; use it when you want to push yourself.
