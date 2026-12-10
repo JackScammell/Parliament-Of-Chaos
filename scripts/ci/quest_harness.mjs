@@ -319,6 +319,10 @@ const cases_ = [
     check('ahead: push replaces the known-limits block', /chaos:quest known-limits/.test(r.find(/bot: push unpushed$/).prompt))
     const rej = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: 'h5', pushed: false, push_rejected: true, on_remote: false }]])
     check('ahead: rejected push -> push-failed, no bot wait', rej.q(1).result === 'push-failed' && !rej.has(/bot wait \d+$/), rej.q(1))
+    for (const p of [{ push_rejected: true }, { push_rejected: false, on_remote: false }]) {
+      const x = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: 'h5', pushed: false, ...p }]])
+      check(`ahead: push ${JSON.stringify(p)} -> push-failed`, x.q(1).result === 'push-failed' && !x.has(/bot wait \d+$/), x.q(1))
+    }
     const d = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 1, behind: 1, diverged: true }]])
     check('diverged: stop, no push and no bot wait', d.q(1).result === 'diverged' && !d.has(/push|bot wait/), d.q(1))
   }],
