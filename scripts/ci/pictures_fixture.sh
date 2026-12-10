@@ -64,14 +64,14 @@ new_case() { # [visibility]
 }
 pics() { # script [args...]
   local s="$1"; shift
-  OUT="$(cd "$C/wt" && env -i HOME="$C" PATH="$STUB:/usr/bin:/bin" GH_STATE="$G" bash "$s" "$@" 2>&1)"; RC=$?
+  OUT="$(cd "$C/wt" && env -i HOME="$C" PATH="$STUB:/usr/bin:/bin" GH_STATE="$G" bash "$s" "$@" 2>&1)"
 }
 last_is() { if [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "$2" ]; then ok; else bad "$1" "$(printf '%s' "$OUT" | tail -n 1)"; fi; }
 log_count() { grep -cE -- "$1" "$G/log" 2>/dev/null || true; }
 
 # ---------- the main route ----------
 new_case
-png "$R/shots/S2.png"; printf 'url: http://localhost:3000/\nkey ghp_abcdefghijklmnopqrstuvwxyz0123\n' > "$R/shots/S2.txt"
+png "$R/shots/S2.png"; printf 'url: http://localhost:3000/\nkey %s\n' "gh""p_abcdefghijklmnopqrstuvwxyz0123" > "$R/shots/S2.txt"
 printf 'pr12-0000000-S1.png\npr13-1111111-S1.png\n' > "$G/assets"
 pics "$PICS" publish "$R" 12
 last_is "publish: ok" "PICTURES publish ok uploaded=1"

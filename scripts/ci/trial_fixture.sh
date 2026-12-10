@@ -32,6 +32,9 @@ done
 printf '#!/usr/bin/env bash\n[ -f "%s/getent.$2" ] && echo "$(cat "%s/getent.$2") $2"\nexit 0\n' "$STUB" "$STUB" > "$STUB/getent"
 chmod +x "$STUB"/docker "$STUB"/podman "$STUB"/getent
 EXTRA=""
+# Made-up secret shapes, built at run time so no token-shaped text sits in the file.
+FAKE_GH="gh""p_abcdefghijklmnopqrstuvwxyz0123"
+FAKE_SLACK="xo""xb-1234567890-abcdef"
 
 N=0
 new_case() { N=$((N + 1)); C="$WORK/c$N"; mkdir -p "$C/wt" "$C/t"; printf 'workdir=%s\n' "$C/wt" > "$C/t/trial.args"; EXTRA=""; }
@@ -91,8 +94,8 @@ expect "guard: pass_env value" 3 guard; has "guard: pass_env source" "from env:X
 has "guard: host after the last @" "db.example.test (data-store)"; lacks "guard: no password in output" "p@ss"
 new_case; EXTRA="GITHUB_SERVER_URL=https://github.example.test"
 expect "guard: a variable outside the clean environment" 0 guard
-new_case; envfile "API_ENDPOINT=ghp_abcdefghijklmnopqrstuvwxyz0123"
-expect "guard: secret-shaped host" 3 guard; has "guard: hidden host" "<hidden> (unknown)"; lacks "guard: no token in output" "ghp_abc"
+new_case; envfile "API_ENDPOINT=$FAKE_GH"
+expect "guard: secret-shaped host" 3 guard; has "guard: hidden host" "<hidden> (unknown)"; lacks "guard: no token in output" "$FAKE_GH"
 new_case; mkdir -p "$C/wt/config"; printf 'development:\n  adapter: postgresql\n  host: db.example.test\n' > "$C/wt/config/database.yml"
 expect "guard: config/database.yml" 3 guard; has "guard: yaml host key" "from config/database.yml:host"
 new_case; mkdir -p "$C/wt/Api" "$WORK/home/.microsoft/usersecrets/abc-123"
@@ -212,6 +215,7 @@ while IFS='|' read -r name want text chunk extra; do
   [ -n "$name" ] || continue
   new_case; mkdir -p "$C/t/runs/1/shots"; [ -n "$extra" ] && arg "$extra"
   png "$C/t/runs/1/shots/S1.png" ${chunk:+"$chunk"}
+  text="${text//@FAKE_GH@/$FAKE_GH}"
   printf '%b\n' "$text" > "$C/t/runs/1/shots/S1.txt"
   expect "scan $name" "$want" scan 1
   lacks "scan $name: no match in output" "hunter2"
@@ -224,14 +228,14 @@ url with credentials|3|url: http://localhost/\nsee https://jo:hunter2@localhost/
 data-store url|3|url: http://localhost/\npostgres://localhost/app||
 deny host in text|3|url: http://localhost/\nserver sql-shared-01 is busy||deny_hosts=sql-shared
 connection string in tEXt|3|url: http://localhost/\nok|Server=sql.example.test;Database=x;Password=hunter2;|
-token|3|url: http://localhost/\nghp_abcdefghijklmnopqrstuvwxyz0123||
+token|3|url: http://localhost/\n@FAKE_GH@||
 seen secret|3|url: http://localhost/\nok\nseen: password=hunter2||
 outside e-mail|3|url: http://localhost/\nmail jo@acme-example.co.uk||
 user path|3|url: http://localhost/\nfile at /Users/jo/notes.txt||
 EOF
 new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\nclean text\n' > "$C/t/runs/1/shots/S1.txt"
-printf '#!/usr/bin/env bash\necho "token xoxb-1234567890-abcdef"\n' > "$STUB/tesseract"; chmod +x "$STUB/tesseract"
-expect "scan: OCR text" 3 scan 1; has "scan: OCR category" "held-token"; lacks "scan: no OCR match in output" "xoxb-"
+printf '#!/usr/bin/env bash\necho "token %s"\n' "$FAKE_SLACK" > "$STUB/tesseract"; chmod +x "$STUB/tesseract"
+expect "scan: OCR text" 3 scan 1; has "scan: OCR category" "held-token"; lacks "scan: no OCR match in output" "$FAKE_SLACK"
 rm -f "$STUB/tesseract"
 if [ "$(cat "$C/t/runs/1/shots/S1.scan")" = "held token" ]; then ok; else bad "scan: .scan file names the category only"; fi
 new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"

@@ -104,7 +104,7 @@ publish() {
   rd="$(cd "$rd" && pwd)"; k="$(basename "$rd")"; tdir="$(cd "$rd/../.." && pwd)"
   [ "$(basename "$(dirname "$rd")")" = runs ] || finish error not-a-run-dir
   [ -f "$tdir/trial.args" ] || finish error no-trial-args
-  [ "$(grep -E '^run=' "$tdir/trial.args" | head -n 1 | sed 's/^run=//')" = "$k" ] || [ "$k" = 1 -a -z "$(grep -E '^run=' "$tdir/trial.args")" ] || finish error run-mismatch
+  [ "$(grep -E '^run=' "$tdir/trial.args" | head -n 1 | sed 's/^run=//')" = "$k" ] || { [ "$k" = 1 ] && ! grep -qE '^run=' "$tdir/trial.args"; } || finish error run-mismatch
   repo_info
   # Read the target text first, so every route can swap its placeholders.
   if [ -n "$comment" ]; then gh api "repos/$REPO/issues/comments/$comment" --jq .body > "$WORK/body" 2>/dev/null || finish error read-comment
