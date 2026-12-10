@@ -424,5 +424,20 @@ printf '\377\330\377\340JFIF' > "$C/copy.png"
 expect "scan: the file argument is scanned" 3 scan 1 "$C/copy.png"; has "scan: file argument not-png" "held-not-png"
 expect "scan: with no file argument, shots/S1.png" 0 scan 1
 
+# ---------- trial.args: a copied wrapper is skipped (#135) ----------
+# The sentence comes from quest.js, so a change in one file and not the other turns this red.
+UNTRUSTED_TXT="$(sed -n "s/^const UNTRUSTED = '\(.*\)'$/\1/p" "$ROOT/src/workflows/quest.js")"
+[ -n "$UNTRUSTED_TXT" ] && ok || bad "args wrapper: UNTRUSTED sentence not found in quest.js"
+new_case; printf '%s\n````trial-args\nworkdir=%s\nmode=checks\n```` \n' "$UNTRUSTED_TXT" "$C/wt" > "$C/t/trial.args"
+expect "args wrapper: the copied sentence and fence lines are skipped" 0 guard
+new_case; arg hello
+expect "args wrapper: a line without a key still stops" 2 guard; has "args wrapper: hello" "args-line-without-key"
+new_case; arg "Untrusted input: other words"
+expect "args wrapper: only the exact sentence is skipped" 2 guard
+new_case; arg '```trial-args extra'
+expect "args wrapper: a fence with two words stops" 2 guard; has "args wrapper: fence with words" "args-line-without-key"
+new_case; arg '``'
+expect "args wrapper: two backticks stop" 2 guard; has "args wrapper: two backticks" "args-line-without-key"
+
 echo "trial fixture: $PASS passed, $FAIL failed (${SECONDS}s)"
 [ "$FAIL" -eq 0 ]

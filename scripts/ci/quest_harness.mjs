@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, limitKey }`)()
+const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, argsBlock, limitKey }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -211,6 +211,17 @@ check('refusalAdvice: unknown -> outside_hosts and deny_hosts YAML and --add-hos
 check('refusalAdvice: data-store -> no offer', /sql\.example\.test` \(from `\.env:DB_HOST`\) looks like a database server/.test(adv) && !/add-host sql/.test(adv) && /can never be listed/.test(adv))
 const args_ = P.trialArgsText(Object.assign(CHK(['npm test', 'npm run lint']), { trial: P.resolveCharter({ trial: FULL_T }).charter.trial }), '/tmp/wt', 3)
 check('trialArgsText: workdir, checks, watchdog and run lines', /^workdir=\/tmp\/wt$/m.test(args_) && /^check=npm test$/m.test(args_) && /^check=npm run lint$/m.test(args_) && /^watchdog_seconds=1800$/m.test(args_) && /^run=3$/m.test(args_) && /^allow_hosts=db$/m.test(args_))
+
+// The shared sentences are read from the script text, so a wording change cannot leave a check on a stale copy.
+const U = (text.match(/const UNTRUSTED = '([^']+)'/) || [])[1]
+const G = (text.match(/const GUARD_ERROR_RULE = '([^']+)'/) || [])[1]
+check('shared sentences: UNTRUSTED and GUARD_ERROR_RULE found in quest.js', !!U && !!G)
+const flat = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').replace(/\s+/g, ' ')
+const testerMd = flat('src/trial/tester.md')
+const trialMd = flat('commands/trial.md')
+check('GUARD_ERROR_RULE: the same sentence in tester.md and commands/trial.md', !!G && testerMd.includes(G) && trialMd.includes(G))
+check('commands/trial.md: Step 6 guard-error line; no "exact text" wording in either file', trialMd.includes('When the report says `guard: "error"`, print `status_line`') && !/the exact text from your prompt/.test(testerMd + trialMd))
+check('argsBlock: a line without a key throws', (() => { try { P.argsBlock('workdir=/x\nhello'); return false } catch (e) { return true } })())
 
 const MC = (trial, mode = 'checks') => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial, head: 'a'.repeat(40) })
 check('mergeDecision trial: pass on the PR head -> merge', MC({ status: 'pass', head: 'a'.repeat(40) }).merge)
@@ -629,7 +640,7 @@ const cases_ = [
     const CH = Object.assign({ checks: { commands: ['npm test', 'npm run lint'] } }, MERGE)
     const r = await run(ONE, CH)
     const impl = r.find(/build: implement$/).prompt
-    check('checks: the implementer runs the guard first', /Before anything else, write exactly this text to \/tmp\/cq\/issue-1\/trial\/trial\.args and run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard/.test(impl) && /check=npm run lint/.test(impl))
+    check('checks: the implementer runs the guard first', /Before anything else, write the trial-args lines to \/tmp\/cq\/issue-1\/trial\/trial\.args and run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard/.test(impl) && /check=npm run lint/.test(impl))
     check('checks: one runner, no tester or scribe', r.count(/trial \d+: runner$/) === 1 && !r.has(/tester|scribe/), r.calls.map(c => c.label))
     check('checks: the runner runs before the reviewers, low effort, stall limit', r.idx(/trial 1: runner$/) < r.idx(/build r1: correctness$/) && r.find(/trial 1: runner$/).opts.effort === 'low' && r.find(/trial 1: runner$/).opts.stallMs === 15 * 60 * 1000)
     check('checks: council prompts carry the guard line and the run folder', /trial\.sh guard \/tmp\/cq\/issue-1\/trial/.test(r.find(/build r1: correctness$/).prompt) && /runs\/1\/report\.json/.test(r.find(/build r1: tests$/).prompt))
@@ -638,6 +649,23 @@ const cases_ = [
     check('checks: parliament prompts carry no guard line', !/trial\.sh guard/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
     check('checks: the PR body gets the trial block', /<!-- chaos:trial evidence -->/.test(r.find(/ ship$/).prompt) && /## Trial/.test(r.find(/ ship$/).prompt))
     check('checks: merged on a passing trial', r.q(1).result === 'merged', r.q(1))
+    // #135: the trial.args text is a plain trial-args block, never inside the untrusted-input wrapper.
+    const TK = Object.assign({ checks: { commands: ['npm test', 'npm run lint', 'echo ```x```'] } }, MERGE)
+    const tk = await run(ONE, TK, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]])
+    const wrapW = new RegExp(`${U.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n\`{3,}[^\\n]*\\n[a-z_]+=`)
+    const trialCfg = Object.assign(CHK(TK.checks.commands), { trial: P.resolveCharter({ trial: { mode: 'checks' } }).charter.trial })
+    const blockOf = (re, k) => {
+      const prompt = tk.find(re).prompt
+      const m = prompt.match(/(`{3,})trial-args\n([\s\S]*?)\n\1(?!`)/)
+      return { prompt, m, k }
+    }
+    for (const [re, k] of [[/build: implement$/, 0], [/trial 1: runner$/, 1], [/build r1: correctness$/, 0], [/build fix r1$/, 0]]) {
+      const { prompt, m } = blockOf(re, k)
+      const inner = m ? m[2] : ''
+      check(`trial-args block (${re.source}): own fence, lines equal trialArgsText, key lines only`, !!m && m[1].length > 3 && inner === P.trialArgsText(trialCfg, '/tmp/wt', k) && inner.split('\n').every(l => /^[a-z_]+=/.test(l)) && !wrapW.test(prompt), m && m[1])
+    }
+    check('trial-args block: the wrapper check can catch the bug', wrapW.test(`${U}\n\`\`\`\n${P.trialArgsText(trialCfg, '/tmp/wt', 0)}`))
+    check('fence() still wraps findings: the fixer prompt holds the sentence, a fence line, then the findings', new RegExp(`${U.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n\`\`\`\\n[\\s\\S]*"what": "Bug"`).test(tk.find(/build fix r1$/).prompt))
     const fixed = await run(ONE, CH, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]])
     check('checks: a fix round (head moved) -> one more runner', fixed.calls.slice(0, fixed.idx(/ ship$/)).filter(c => /trial \d+: runner$/.test(c.label)).length === 2 && fixed.idx(/trial 2: runner$/) > fixed.idx(/build r2: diff$/) && fixed.idx(/trial 2: runner$/) < fixed.idx(/build r2: correctness$/), fixed.calls.map(c => c.label))
     check('checks: the fixer prompt carries the guard line', /Run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard|run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard/.test(fixed.find(/build fix r1$/).prompt))
@@ -661,6 +689,10 @@ const cases_ = [
     const scribe = r.find(/build: scribe$/)
     check('full: the scribe runs before the first trial and reads only the issue and plan', scribe && r.idx(/build: scribe$/) < r.idx(/trial 1: tester$/) && /issue-1\/issue\.json/.test(scribe.prompt) && /plans\/plan\.md/.test(scribe.prompt) && !/\/tmp\/wt/.test(scribe.prompt), r.calls.map(c => c.label))
     check('full: the tester gets the scroll and the tester file', /"id": "S1"/.test(r.find(/trial 1: tester$/).prompt) && /src\/trial\/tester\.md/.test(r.find(/trial 1: tester$/).prompt))
+    const tf = await run(ONE, Object.assign({}, FC, { checks: { commands: ['npm test', 'echo ```x```'] } }))
+    const tfp = tf.find(/trial 1: tester$/).prompt
+    const tfm = tfp.match(/(`{3,})trial-args\n([\s\S]*?)\n\1(?!`)/)
+    check('full: the tester gets a trial-args block, not the wrapper', !!tfm && tfm[1].length > 3 && tfm[2].split('\n').every(l => /^[a-z_]+=/.test(l)) && /^check=echo ```x```$/m.test(tfm[2]) && !new RegExp(`${U.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n\`{3,}[^\\n]*\\n[a-z_]+=`).test(tfp))
     check('full: one pictures call after the ship', r.count(/trial: pictures$/) === 1 && r.idx(/trial: pictures$/) > r.idx(/ ship$/))
     check('full: the ship prompt holds the screenshot placeholder', /<!-- chaos:pic S1 -->/.test(r.find(/ ship$/).prompt))
     check('full: merged, the merge agent deletes the pictures', r.q(1).result === 'merged' && /pictures\.sh delete 100/.test(r.find(/after: merge$/).prompt))
@@ -758,6 +790,16 @@ const cases_ = [
     check('guard error: a council reviewer gives a trial:guard finding', /trial:guard/.test(r.find(/build r1: correctness$/).prompt) && !/guard_error/.test(r.find(/build r1: correctness$/).prompt))
     const ge = await run(ONE, CH, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }], [/build fix r1$/, { outcomes: [], guard_error: true }]])
     check('guard error (fixer): stop trial-guard-error, no ship', ge.q(1).result === 'trial-guard-error' && !ge.has(/ ship$/), ge.q(1))
+    const gErr = (sl, extra = {}) => [[/trial 1: runner$/, p => Object.assign(passReport(p, { guard: 'error', checks: [], steps: [], status_line: sl }), extra)]]
+    const g1 = await run(ONE, CH, gErr('TRIAL guard error args-line-without-key\nsecond line'))
+    check('guard error (runner): stop trial-guard-error, first line only, no reviewers or ship', g1.q(1).result === 'trial-guard-error' && g1.q(1).detail.status_line === 'TRIAL guard error args-line-without-key' && !g1.has(/build r1: correctness$| ship$/), g1.q(1))
+    const g2 = await run(ONE, CH, gErr(`${'x'.repeat(290)} ghp_${'a'.repeat(36)}`))
+    check('guard error (runner): a token at the cut is redacted before the cut', g2.q(1).result === 'trial-guard-error' && !/ghp_/.test(g2.q(1).detail.status_line), g2.q(1))
+    const g3 = await run(ONE, CH, [[/trial 1: runner$/, p => { const r = passReport(p, { guard: 'error', checks: [], steps: [] }); delete r.status_line; return r }]])
+    check('guard error (runner): no status_line gives an empty detail', g3.q(1).result === 'trial-guard-error' && g3.q(1).detail.status_line === '', g3.q(1))
+    check('guard error (runner): the prompt holds the guard-error rule', g1.find(/trial 1: runner$/).prompt.includes(G))
+    const g4 = await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })]])
+    check('guard error (tester): trial-guard-error and exactly one trial: down', g4.q(1).result === 'trial-guard-error' && g4.count(/trial: down$/) === 1, g4.q(1))
     const nr = await run(ONE, CH, [], { plugin_root: '' })
     check('no plugin root with an active trial: an error, no agent call', /no-plugin-root/.test(nr.res.error || '') && nr.calls.length === 0, nr.res)
     const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
