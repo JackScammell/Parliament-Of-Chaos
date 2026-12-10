@@ -45,7 +45,8 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
 - `--dry-run`: print the resolved charter, the charter warnings and the start
   stage of each quest. Start no workflow and change nothing.
 - `--charter <path>`: read the charter from a local file instead of the base
-  branch. A local file can never turn a merge on (step 2).
+  branch. A local file can never turn a merge on or change the merge rules
+  (step 2).
 - `--allow-external <n>`: accept issue `<n>` although its author is outside the
   trust list. Give the flag once for each such issue.
 
@@ -98,9 +99,14 @@ pull request branch cannot give itself merge rights.
    answer. Any answer other than yes ends the command. Use `charter_raw = {}`.
    With `--dry-run`, print the same text and go on to step 6 without a question.
 7. **`--charter <path>`.** Read and parse that file instead. Say in the output:
-   "Charter read from the local file `<path>`, not from `<base>`." If the
-   base-branch charter does not set `merge.allowed: true`, set
-   `charter_raw.merge.allowed = false` (a local file cannot turn a merge on).
+   "Charter read from the local file `<path>`, not from `<base>`." The merge
+   rules always come from the base branch (`{}` when it has no charter): replace
+   the whole `merge` mapping of `charter_raw`, and the keys `bot.author`,
+   `bot.round_regex`, `bot.verdict_regex`, `bot.approve_token` and
+   `bot.notes_tokens`, with the base-branch values (remove a key that the base
+   charter does not set). If the base-branch charter does not set
+   `merge.allowed: true`, set `charter_raw.merge.allowed = false`. A local file
+   cannot turn a merge on or loosen when a merge happens.
    Print `pr.skill`, `merge.allowed` and `after.request_review` and ask the
    person to confirm. Any answer other than yes ends the command.
 8. If the number of issues is more than `batch.max_issues`, stop: "This run has
@@ -265,17 +271,21 @@ The script returns
    `{ agent, stage, round }` entry for each grumpy reviewer that returned no
    result and ran again as `general-purpose`. Append one line for each entry
    to the plugin's local activity log, the file `src/hooks/log_event.sh`
-   writes. Nothing is sent anywhere. Get the Claude Code version once with
-   `claude --version 2>/dev/null | awk '{print $1}'` (empty when unknown), then
-   run for each entry:
+   writes. Nothing is sent anywhere.
+
+   The entries come from workflow output. Validate each entry before you put
+   its values in a command: `agent` matches `^grumpy-[a-z-]+$`, `stage` is one
+   of `plan`, `build` or `bot-fix`, and `round` matches `^[0-9]+$`. Skip an
+   entry that fails, and say so in one line. Then run for each valid entry:
 
    ```bash
    umask 077
    DATA_DIR="${CLAUDE_PLUGIN_DATA}"
    LOG_DIR="${DATA_DIR:-${CLAUDE_PROJECT_DIR:-$PWD}/.project-files/.telemetry}/agent-logs"
+   CCV="$(claude --version 2>/dev/null | awk '{print $1}')"
    mkdir -p "$LOG_DIR" 2>/dev/null && [ -w "$LOG_DIR" ] && { jq -cn \
      --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg agent '<agent>' \
-     --arg stage '<stage>' --argjson round <round> --arg ccv '<version>' \
+     --arg stage '<stage>' --argjson round <round> --arg ccv "$CCV" \
      '{schema_version: 1, event: "agent-fallback", type: "agent_fallback",
        session: "", timestamp: $ts, agent: $agent, stage: $stage, round: $round}
       + (if $ccv == "" then {} else {claude_code_version: $ccv} end)' \
@@ -283,7 +293,8 @@ The script returns
    ```
 
    Claude Code fills in the bare `${CLAUDE_PLUGIN_DATA}` token in this command
-   text, and the fallback path is the same one that `log_event.sh` uses. The
+   text. The shell reads the Claude Code version into `CCV` (empty when
+   unknown), so that value is never put in the command text. The fallback path is the same one that `log_event.sh` uses. The
    log is best effort: a failed write prints nothing and does not stop the
    command. `/chaos:agent-usage-stats` counts these events under "Fallbacks".
 3. Print `error` if it is set.
@@ -306,7 +317,8 @@ need them. `docs/quest.md` gives the `git worktree remove` step.
 
 ## Safety
 
-- The charter comes from the base branch. A local file cannot turn a merge on.
+- The charter comes from the base branch. A local file cannot turn a merge on,
+  and cannot change the merge rules or how the bot verdict is read.
 - Only comments from `OWNER`, `MEMBER` or `COLLABORATOR` reach the workflow.
   Issues from other authors need `--allow-external <n>`.
 - The script decides every merge. A pull request that touches
