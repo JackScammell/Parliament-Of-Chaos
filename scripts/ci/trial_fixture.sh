@@ -92,6 +92,9 @@ outside host in url|outside-host-in-test||url=http://api.example.test/\noutside_
 allow host as a public IP|allow-not-local||allow_hosts=203.0.113.7
 p1 second host of a multi-host url|data-store|MONGO_URL=mongodb://localhost:27017,prod-db.example.test:27017/app|
 p1 multi-host url with userinfo|data-store|DATABASE_URL=postgres://u:p@localhost:5432,evil.example.test:5432/app|
+p1 empty port|data-store|DATABASE_URL=postgres://prod.example.test:/db|
+p1 empty port no path|unknown|API=https://prod.example.test:|
+p1 host after an IPv6 host|data-store|DATABASE_URL=postgres://u:p@[::1]:5432,prod.example.test:5432/app|
 p4 tcp: prefix|data-store||prepare=sqlcmd -S tcp:sql.example.test,1433 -Q 'select 1'
 EOF
 new_case; arg allow_hosts=db; echo 203.0.113.9 > "$STUB/getent.db"

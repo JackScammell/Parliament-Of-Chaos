@@ -111,8 +111,8 @@ bare value of a name that ends in `HOST`, `HOSTNAME`, `SERVER`, `ADDR`,
 **Outside hosts** (`trial.outside_hosts`) pass only in config files, variables
 and the `prepare`, `seed`, `start`, `stop` and check commands. They never pass
 in a data-store place (a connection string, a database tool, a database URL
-scheme, or a key or name with `DB`, `DATABASE`, `SQL`, `PG`, `MONGO` or
-`REDIS`), and never in a test address (`url`, `ready`, a `run` command, a
+scheme, or a key or name with `DB` or `PG` as a word, or with `DATABASE`,
+`SQL`, `MONGO` or `REDIS`), and never in a test address (`url`, `ready`, a `run` command, a
 `cli/` file or the scroll).
 
 **It also refuses** a host built from a placeholder (`${...}`, `%...%`); a
@@ -163,7 +163,7 @@ is not local, with the key name.
 | The app is not ready | Fail (`trial:up`); its `app-down` steps add nothing |
 | The report does not match the checks, the scroll or the status line | Fail (`trial:report`) |
 | Mode `checks` with no check commands | Skipped (`skipped: no-checks`); not a pass, and the merge rule allows it |
-| The trial ran on another head than the quest expected | Fail (`trial:report`) |
+| The trial report has no head, or the trial ran on another head than the quest expected | Fail (`trial:report`) |
 | The guard refused | Stop (`trial-refused`) |
 
 ## The pull request block

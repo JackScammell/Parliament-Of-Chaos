@@ -233,10 +233,10 @@ scan_line() { # line ctx source-base keyed(0|1)
     found=1
     if [ "$ds" = 1 ] || printf '%s' "$scheme" | grep -qE "$DS_SCHEMES|(^|:)jdbc:"; then d=1; else d=0; fi
     while IFS= read -r piece; do
-      case "$piece" in ''|*:) continue ;; '['*) piece="${piece%%]*}]" ;; *) piece="${piece%%:*}" ;; esac
+      case "$piece" in '') continue ;; '['*) piece="${piece%%]*}]" ;; *) piece="${piece%%:*}" ;; esac
       classify "$piece" "$d" "$ctx" "$src"
     done < <(printf '%s\n' "$h" | tr ',' '\n')
-  done < <(printf '%s\n' "$line" | sed -E 's#,([A-Za-z][A-Za-z0-9+.-]*://)# \1#g' | grep -oE '[A-Za-z][A-Za-z0-9+.:-]*://[^][:space:]"'"'"'<>;)(]*(\[[^]]*\][^[:space:]"'"'"'<>;,)(]*)?')
+  done < <(printf '%s\n' "$line" | sed -E 's#,([A-Za-z][A-Za-z0-9+.-]*://)# \1#g' | grep -oE '[A-Za-z][A-Za-z0-9+.:-]*://[^][:space:]"'"'"'<>;)(]*(\[[^]]*\][^[:space:]"'"'"'<>;)(]*)?')
   # Pattern 2: connection-string keys (Server=, Data Source=, Host=, ...)
   if printf '%s' "$line" | grep -q ';' || printf '%s' "$line" | grep -qiE '(server|data source)[[:space:]]*='; then
     while IFS= read -r tok; do
