@@ -720,9 +720,11 @@ async function runLoop(q, ctx, angles, opts) {
 // paths relative to the worktree and drop the ones outside it.
 function relFiles(q, list) {
   const out = []
+  const roots = [...new Set([q.wt, q.dir && `${q.dir}/wt`].filter(Boolean).map(r => r.replace(/\/+$/, '') + '/'))]
   for (const f of list || []) {
     let s = String(f)
-    if (q.wt && s.startsWith(q.wt + '/')) s = s.slice(q.wt.length + 1)
+    const root = roots.find(r => s.startsWith(r))
+    if (root) s = s.slice(root.length)
     else if (s.startsWith('/') && q.dir && s.startsWith(q.dir + '/')) continue
     out.push(s.replace(/^\.\//, ''))
   }

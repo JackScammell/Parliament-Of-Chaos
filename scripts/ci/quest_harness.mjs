@@ -713,6 +713,12 @@ const cases_ = [
     check('late: an absolute worktree path and a review file give no check', !absSame.has(/build r4: /) && absSame.count(/build: panel$/) === 1)
     const absNew = await base(['/tmp/wt/src/new.js'])
     check('late: an absolute path to a new file is made relative in the scope', absNew.has(/build r4: correctness$/) && absNew.find(/build r4: correctness$/).prompt.includes('"src/new.js"') && !absNew.find(/build r4: correctness$/).prompt.includes('/tmp/wt/'))
+    const absLater = await base(['src/new.js'], [[/build r4: correctness$/, (p, k) => (k === 1 ? rejNew(p, 9) : { verdict: 'APPROVE', findings: [] })], [/build fix r4$/, { head: H2, outcomes: [], files_touched: ['/tmp/wt/src/other.js', '/tmp/cq/issue-1/reviews/build-r4-parliament.json'] }]])
+    check('late: absolute paths from a check fix are made relative in round 5', absLater.find(/build r5: correctness$/).prompt.includes('Scope: only these files') && absLater.find(/build r5: correctness$/).prompt.includes('"src/new.js","src/other.js"'))
+    const dotSame = await base(['./src/a.js'])
+    check('late: a ./ path to a file the diff held gives no check', !dotSame.has(/build r4: /) && dotSame.count(/build: panel$/) === 1)
+    const slash = await base(['/tmp/wt/src/new.js'], [[/worktree$/, { path: '/tmp/wt/', head: H1, ahead: 0, behind: 0, diverged: false }]])
+    check('late: a worktree path with a trailing slash still gives relative paths', slash.has(/build r4: correctness$/) && slash.find(/build r4: correctness$/).prompt.includes('"src/new.js"'))
     const later = await base(['src/new.js'], [[/build r4: correctness$/, (p, k) => (k === 1 ? rejNew(p, 9) : { verdict: 'APPROVE', findings: [] })], [/build fix r4$/, { head: H2, outcomes: [], files_touched: ['../etc/x'] }]])
     check('late: a bad entry from a check fix drops the scope in round 5 only', later.find(/build r4: correctness$/).prompt.includes('Scope: only these files') && !later.find(/build r5: correctness$/).prompt.includes('Scope: only these files'))
   }],
