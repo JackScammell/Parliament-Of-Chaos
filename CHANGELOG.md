@@ -23,7 +23,9 @@ review a change at the same time, and it now shows how long each stage took.
 - **A late-changed-files check replaces the second full review pass (#129).** When a fix
   changes a file that no full council round read, a short check runs. The council and any
   reviewer whose domain the files touch read only those files. The floor reviewers (security
-  and correctness) read the whole diff. The plan stage has no such check. The review rules
+  and correctness, plus privacy when personal data is involved) read the whole diff. An extra
+  build angle with `floor: true` reads the whole diff too. The check runs once, even at the
+  round cap. The plan stage has no such check. The review rules
   are in `.claude/rules/review-contract.md`, so every command that uses the contract gets
   them.
 - **The tests angle runs mutations in round 1 of the build stage only (#129).** Later rounds,
