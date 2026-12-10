@@ -121,7 +121,6 @@ CI checks the Claude Code download and has tighter permissions and tested versio
   by itself, and refuses to delete a folder that it did not make. It does not link a virtual
   environment with an editable install, and a canary check stops the run if the tests load your
   project from your working folder instead of the copy.
-
 - **`/telemetry-query --agent` and `--group-by agent` now use a real field.** They read
   `agent_type`. A short name such as `grumpy-code-reviewer` also matches the plugin-prefixed
   name. Records without a name group as `(no agent name)`.
