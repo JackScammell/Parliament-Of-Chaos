@@ -2347,7 +2347,8 @@ RETIRED_PHRASES = (
 )
 _GRUMPY_RE = re.compile(r"\bgrumpy-[a-z0-9]+(?:-[a-z0-9]+)*")
 # Rule 7: no code runs the forked commands, so each one must keep the wide-panel
-# cap ({} = loop.max_rounds_wide_panel) and the Known limit consent rule in its text.
+# cap ({} = loop.max_rounds_wide_panel) and the two Known limit rules (High consent,
+# Critical never) in its text.
 FORKED_CAP_PHRASES = {
     "commands/summon-council.md": "the wide-panel cap ({} loop rounds) applies",
     "commands/implement-task-list.md": "the wide-panel cap ({} loop rounds) applies",
@@ -2364,10 +2365,13 @@ FORKED_FLOW_SPLIT = {"commands/summon-council.md": "#### `implement` mode"}
 # The forked commands that build: their build flow must point the builders at the
 # work rules and the Fixer rules (the *(in code)* guards have no code there).
 FORKED_BUILD_PHRASE = "follow its work rules and fixer rules"
-FORKED_BUILD_COMMANDS = ("commands/summon-council.md", "commands/implement-task-list.md")
 # Every command that cites a contract, except the quest (its own code applies the
 # contracts), is a forked command and must have a FORKED_CAP_PHRASES entry.
 FORKED_EXEMPT = frozenset({"commands/quest.md"})
+# The forked commands that cite the build contract: derived, so a new one is covered.
+FORKED_BUILD_COMMANDS = tuple(sorted(
+    p for p, files in CONTRACT_CITES.items() if "build-contract.md" in files and p not in FORKED_EXEMPT
+))
 
 
 def load_quest_contracts(root: Path):
@@ -2390,7 +2394,7 @@ def _norm(text: str) -> str:
 
 def _says(norm: str, want: str) -> bool:
     """True when the normalised text states `want` as a whole phrase: no word
-    character before it and no digit after it, so a cap of 3 does not match 30."""
+    character or hyphen before it and no digit after it, so a cap of 3 does not match 30."""
     return re.search(rf"(?<![\w-]){re.escape(want)}(?!\d)", norm) is not None
 
 
@@ -2502,7 +2506,7 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
                 for p in RETIRED_PHRASES if _norm(p) in norm]
 
     # Rule 5(d): no block in a command body lists 3+ non-floor reviewers or 3+ builders.
-    bodies = dict(commands)
+    bodies = {p: t for p, t in commands.items() if t is not None}  # Rule 4 reports a missing one.
     if CONTRACT_COPY_AGENT in agents:
         bodies[f"agents/{CONTRACT_COPY_AGENT}.md"] = agents[CONTRACT_COPY_AGENT]
     for path in sorted(bodies):
@@ -2539,12 +2543,15 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
                 want = phrase.format(loop[key])
                 if not _says(said, want):
                     out.append((rp, f"the review contract '**Caps:**' bullet does not say {want!r} (loop.{key})"))
-    # Rule 7: the forked commands keep the wide-panel cap and the Known limit consent
-    # rule, and the build flows point the builders at the work rules and Fixer rules.
+    # Rule 7: the forked commands keep the wide-panel cap and the two Known limit
+    # rules, and the build flows point the builders at the work rules and Fixer rules.
+    # Every command loaded here that is not exempt must have a cap phrase entry.
+    for path in sorted(set(commands) - FORKED_EXEMPT - set(FORKED_CAP_PHRASES)):
+        out.append((path, "is a forked command with no FORKED_CAP_PHRASES entry: Rule 7 does not check it"))
     for path, phrase in FORKED_CAP_PHRASES.items():
         text = commands.get(path)
         if text is None:
-            continue
+            continue  # Rule 4 already reports the command as unreadable.
         split = FORKED_FLOW_SPLIT.get(path)
         if split:
             head, sep, tail = text.partition(split)
@@ -2559,6 +2566,8 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
         for flow, part, builds in parts:
             norm = _norm(part)
             where = f" in its {flow}" if flow else ""
+            # The cap value comes from the review machine block. A parse error is
+            # already reported, so skip only the cap phrase; the other phrases still run.
             if review:
                 want = _norm(phrase.format(review["loop"]["max_rounds_wide_panel"]))
                 if not _says(norm, want):
@@ -2622,11 +2631,6 @@ def check_contracts(root: Path, rep: Report) -> None:
         rep.error(path, msg)
 
 
-def _forked_unlisted(cites, exempt, caps) -> list[str]:
-    """The commands that cite a contract, are not exempt and have no Rule 7 cap phrase."""
-    return sorted(set(cites) - set(exempt) - set(caps))
-
-
 def _replay_contract_probes(root: Path, rep: Report) -> None:
     """Check 13's corpus. Each case patches the good base and lists the error
     substrings it expects (empty = none). A set patch ({"set": [keys...],
@@ -2638,11 +2642,6 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
     where = str(CONTRACT_PROBES)
     if not set(CONTRACT_SCAN_GLOBS) >= _CONTRACT_SCAN_REQUIRED:
         rep.error(where, f"check 13 scans too few files: CONTRACT_SCAN_GLOBS lacks {sorted(_CONTRACT_SCAN_REQUIRED - set(CONTRACT_SCAN_GLOBS))}")
-    if _forked_unlisted({"commands/new.md": ()}, FORKED_EXEMPT, FORKED_CAP_PHRASES) != ["commands/new.md"]:
-        rep.error(where, "check 13 rule 7 self-test failed: _forked_unlisted does not catch an unlisted forked command")
-    unlisted = _forked_unlisted(CONTRACT_CITES, FORKED_EXEMPT, FORKED_CAP_PHRASES)
-    if unlisted:
-        rep.error(where, f"check 13 rule 7 does not cover the forked commands {unlisted}: add them to FORKED_CAP_PHRASES")
     qc, err = load_quest_contracts(root)
     try:
         corpus = json.loads((root / CONTRACT_PROBES).read_text(encoding="utf-8"))

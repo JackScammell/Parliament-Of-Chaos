@@ -89,11 +89,9 @@ request. Do not apply the PR round table to a loop round.
   checks the Known limits. There, a High finding from a floor reviewer becomes a Known limit
   only when the person agrees in the session. A Critical finding is never a Known limit: fix
   it, or stop and ask the person. The synthesis lists every High Known limit first, above the
-  Deferred list. Check 13 fails the build when a forked command does not state the wide-panel
-  cap (`max_rounds_wide_panel`) or one of these two Known limit rules. It also fails when the
-  build flow of summon-council or implement-task-list does not tell its builders to follow the
-  Work rules and the Fixer rules. The check looks for the exact phrase only; a reviewer still
-  reads changes to these sentences.
+  Deferred list. In these commands the wide-panel cap and the two Known limit rules are
+  prose only, so they are best-effort. Check 13 keeps the wording present in each command; it
+  does not prove that the session obeys it (see rule 7 in `scripts/ci/conformance.py`).
 
 **Why this loop ends.** The old two-pass rule existed because "iterate until all approve" has no
 fixed point: each fix makes new code, and new code makes new nits. Two things stop that here.
