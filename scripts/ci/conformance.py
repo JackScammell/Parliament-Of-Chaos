@@ -2346,6 +2346,17 @@ RETIRED_PHRASES = (
     "high or critical floor finding becomes a known limit",
 )
 _GRUMPY_RE = re.compile(r"\bgrumpy-[a-z0-9]+(?:-[a-z0-9]+)*")
+# Rule 7: no code runs the forked commands, so each one must keep the wide-panel
+# cap ({} = loop.max_rounds_wide_panel) and the Known limit consent rule in its text.
+FORKED_CAP_PHRASES = {
+    "commands/summon-council.md": "the wide-panel cap ({} loop rounds) applies",
+    "commands/implement-task-list.md": "the wide-panel cap ({} loop rounds) applies",
+    "commands/parliament-review.md": "the wide-panel cap is {}",
+}
+FORKED_LIMIT_PHRASES = (
+    "a high floor finding becomes a known limit only when the user agrees",
+    "a critical finding is never a known limit",
+)
 
 
 def load_quest_contracts(root: Path):
@@ -2511,6 +2522,18 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
                 want = phrase.format(loop[key])
                 if not re.search(rf"(?<![\w-]){re.escape(want)}(?!\d)", said):
                     out.append((rp, f"the review contract '**Caps:**' bullet does not say {want!r} (loop.{key})"))
+    # Rule 7: the forked commands keep the wide-panel cap and the Known limit consent rule.
+    for path, phrase in FORKED_CAP_PHRASES.items():
+        text = commands.get(path)
+        if text is None:
+            continue
+        norm = _norm(text)
+        if review:
+            want = _norm(phrase.format(review["loop"]["max_rounds_wide_panel"]))
+            if want not in norm:
+                out.append((path, f"does not state {want!r} (loop.max_rounds_wide_panel): no code enforces it in a forked command"))
+        out += [(path, f"does not state {p!r}: no code checks Known limits in a forked command")
+                for p in FORKED_LIMIT_PHRASES if p not in norm]
     return out
 
 

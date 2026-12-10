@@ -525,6 +525,10 @@ const cases_ = [
     check('builder docs: role file and the no-spawn sentence', impl.prompt.includes('/tmp/plugin/agents/doc-bard.md') && impl.prompt.includes('Do not start agents and do not send messages to other agents') && impl.prompt.includes('advice only'))
     check('builder docs: each contract work rule once', CONTRACTS.build.work_rules.every(w => impl.prompt.split(w).length === 2))
     check('builder docs: the contract work rules', CONTRACTS.build.work_rules.every(w => impl.prompt.includes(w)))
+    const SENT = 'SENTINEL work rule for the harness.'
+    const sw = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]], { contracts: CC(c => { c.build.work_rules = [SENT] }) })
+    const swImpl = sw.find(/build: implement$/)
+    check('builder docs: a sentinel work rule appears once in the implement prompt', !!swImpl && swImpl.prompt.split(SENT).length === 2, swImpl && swImpl.label)
     const np = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]], { plugin_root: '' })
     check('builder docs: no plugin root -> names the role file', /agents\/doc-bard\.md of the Parliament of Chaos plugin/.test(np.find(/build: implement$/).prompt))
   }],

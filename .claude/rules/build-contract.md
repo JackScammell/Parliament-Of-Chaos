@@ -60,6 +60,10 @@ A rule marked *(in code)* is a guard that `src/workflows/quest.js` writes into t
 itself (with the posting rule). The machine block holds only the other rules, so a quest prompt
 states each rule once. The guards never get replaced by contract text.
 
+The forked commands (summon-council, implement-task-list) run no quest code. There, the
+specialist applies every rule in the list, *(in code)* rules too: each command tells its builders
+to follow this list and the Fixer rules.
+
 A builder runs as a `general-purpose` agent that reads its role file. The harness does not
 apply the `disallowedTools` of that role file to it, so those tool limits are advice only. The
 guards in the prompt are the enforced rules.
