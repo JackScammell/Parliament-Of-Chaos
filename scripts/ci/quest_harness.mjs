@@ -44,6 +44,7 @@ check('matchesLimit: lines 6 apart do not match', !P.matchesLimit(F('Null check 
 check('matchesLimit: higher severity does not match', !P.matchesLimit(F('Null check missing', 'a.js', 10, 'high'), E('KL-1', 'Null check missing', 'a.js', 10, 'medium')))
 check('matchesLimit: other file does not match', !P.matchesLimit(F('Null check missing', 'b.js', 10), E('KL-1', 'Null check missing', 'a.js', 10)))
 check('matchesLimit: plan findings use the section', P.matchesLimit({ what: 'Vague', severity: 'low', where: { section: 'Estimate' } }, { what: 'Vague', severity: 'low', section: 'Estimate' }))
+check('matchesLimit: other plan section does not match', !P.matchesLimit({ what: 'Vague', severity: 'low', where: { section: 'Risks' } }, { what: 'Vague', severity: 'low', section: 'Estimate' }))
 
 const R = (angle, verdict, findings = [], floor = false) => ({ angle, floor, result: verdict === null ? null : { verdict, findings } })
 const LD = (results, limits = [], round = 2, cap = 6) => P.loopDecision({ round, cap, results, limits })
