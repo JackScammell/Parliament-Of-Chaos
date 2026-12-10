@@ -2561,8 +2561,8 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
                 if not _says(norm, want):
                     out.append((path, f"does not state {want!r}{where} (loop.max_rounds_wide_panel): no code enforces it in a forked command"))
             out += [(path, f"does not state {p!r}{where}: no code checks Known limits in a forked command")
-                    for p in FORKED_LIMIT_PHRASES if p not in norm]
-            if builds and path in FORKED_BUILD_COMMANDS and FORKED_BUILD_PHRASE not in norm:
+                    for p in FORKED_LIMIT_PHRASES if not _says(norm, p)]
+            if builds and path in FORKED_BUILD_COMMANDS and not _says(norm, FORKED_BUILD_PHRASE):
                 out.append((path, f"does not state {FORKED_BUILD_PHRASE!r}{where}: no code applies the work rules in a forked command"))
     return out
 
@@ -2619,16 +2619,25 @@ def check_contracts(root: Path, rep: Report) -> None:
         rep.error(path, msg)
 
 
+def _forked_unlisted(cites, exempt, caps) -> list[str]:
+    """The commands that cite a contract, are not exempt and have no Rule 7 cap phrase."""
+    return sorted(set(cites) - set(exempt) - set(caps))
+
+
 def _replay_contract_probes(root: Path, rep: Report) -> None:
-    """Check 13's corpus: each case patches the good base ({"set": [keys...],
-    "value": v} on the base, then {"replace": [old, new], "in": <input>} on the
-    rendered text or on one base command, "in" being its path) and lists the error substrings it expects (empty = none).
-    Every expected substring must match an error, and every error an expected
+    """Check 13's corpus. Each case patches the good base and lists the error
+    substrings it expects (empty = none). A set patch ({"set": [keys...],
+    "value": v}) edits the base. A replace patch ({"replace": [old, new],
+    "in": ...}) edits a rendered input (build_text, review_text, quest_js) or
+    one base.commands text; "in" names the input or the command path. Every
+    expected substring must match an error, and every error an expected
     substring."""
     where = str(CONTRACT_PROBES)
     if not set(CONTRACT_SCAN_GLOBS) >= _CONTRACT_SCAN_REQUIRED:
         rep.error(where, f"check 13 scans too few files: CONTRACT_SCAN_GLOBS lacks {sorted(_CONTRACT_SCAN_REQUIRED - set(CONTRACT_SCAN_GLOBS))}")
-    unlisted = sorted(set(CONTRACT_CITES) - FORKED_EXEMPT - set(FORKED_CAP_PHRASES))
+    if _forked_unlisted({"commands/new.md": ()}, FORKED_EXEMPT, FORKED_CAP_PHRASES) != ["commands/new.md"]:
+        rep.error(where, "check 13 rule 7 self-test failed: _forked_unlisted does not catch an unlisted forked command")
+    unlisted = _forked_unlisted(CONTRACT_CITES, FORKED_EXEMPT, FORKED_CAP_PHRASES)
     if unlisted:
         rep.error(where, f"check 13 rule 7 does not cover the forked commands {unlisted}: add them to FORKED_CAP_PHRASES")
     qc, err = load_quest_contracts(root)
