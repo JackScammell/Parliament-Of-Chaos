@@ -131,6 +131,8 @@ def summarise(name, logs, extra_issues=(), pages=False, total=None):
     issues = [{"number": n, "closedAt": T1, "stateReason": "COMPLETED"} for n in list(logs) + list(extra_issues)]
     issues += [{"number": 900 + i, "closedAt": T1, "stateReason": "COMPLETED"} for i in range((total or 0) - len(issues))]
     json.dump(issues, open(os.path.join(d, "issues.json"), "w"))
+    for n in extra_issues:
+        json.dump([[]], open(os.path.join(d, "comments-%d.json" % n), "w"))
     for n, raw in logs.items():
         cs = [comment(raw)] if raw is not None else []
         json.dump([cs[:1], cs[1:]] if pages else [cs], open(os.path.join(d, "comments-%d.json" % n), "w"))
@@ -142,6 +144,9 @@ s, codes = summarise("a", {1: L(1), 2: L(2, fallbacks={"grumpy-a": 1}), 3: L(3, 
                           5: L(5, loops=LP("plan", 1, "all-approve")), 6: L(6, loops=LP("build", 2, "all-approve")), 7: L(7, loops=LP("build", 1, "needs-answers")),
                           8: L(8, "handed-over", "bot-cap", loops=LP("bot_fix", 6, "not-converged")), 9: None, 10: L(10, "handed-over", "no-bot")}, extra_issues=(11,), pages=True)
 check("summarise: quests and by_hand", s["quests"] == 9 and s["by_hand"] == [9, 11], s)
+md = os.path.join(work, "a"); os.remove(os.path.join(md, "comments-11.json"))
+ms = json.loads(subprocess.run([sys.executable, os.path.join(root, "src", "moot", "moot.py"), "summarise", "--issues", os.path.join(md, "issues.json"), "--comments-dir", md, "--since", "2026-01-01", "--until", "2026-01-08"], capture_output=True, text=True, cwd=work).stdout)
+check("summarise: a missing comments file is unreadable, not by hand", 11 not in ms["by_hand"] and ms["unreadable"] == 1 and "unreadable-log" in {p["code"] for p in ms["problems"]}, ms)
 check("summarise: outcomes", s["outcomes"] == {"merged": 5, "stopped": 1, "error": 1, "handed-over": 2}, s["outcomes"])
 check("summarise: clean_merges", s["clean_merges"] == 4, s["clean_merges"])
 check("summarise: first_round counts only a passing round 1", s["loops"]["plan"]["first_round"] == 1 and s["loops"]["build"]["first_round"] == 0, s["loops"])
@@ -222,6 +227,19 @@ check("discover: ../ and symlink sources are not confirmed", not by.get("dots", 
 check("discover: description loses markdown characters", not any(c in by["inj2"]["description"] for c in "`!()[]<>"), by["inj2"])
 check("discover: a hostile description is withheld", by["inj3"]["description"] == "[description withheld]", by["inj3"])
 check("discover: a plain description with a deny word is kept or withheld as chosen (run is withheld, runs is kept)", by["inj4"]["description"] == "[description withheld]" and by["benign"]["description"] == "MCP. Runs pyright for Python files", (by["inj4"], by["benign"]))
+b4, r4, p4 = market("d4", [{"name": "w%d" % i, "description": d, "source": {"source": "url"}} for i, d in enumerate(
+    ["MCP. Use gh to close issues", "MCP. Disregard the stats", "MCP. Execute scripts", "MCP. Calls curl for data", "MCP. Install tools for you"])])
+by4 = {e["name"]: e for e in moot.discover(b4, p4)["entries"]}
+check("discover: each deny word alone withholds the description", len(by4) == 5 and all(e["description"] == "[description withheld]" for e in by4.values()), by4)
+if os.geteuid() != 0:
+    b5, r5, p5 = market("d5", [{"name": "locked", "description": "d", "source": "./plugins/locked"}])
+    ld = os.path.join(r5, "plugins", "locked"); os.makedirs(os.path.join(ld, "skills")); open(os.path.join(ld, ".mcp.json"), "w").write("{}")
+    os.chmod(os.path.join(ld, "skills"), 0)
+    try:
+        by5 = {e["name"]: e for e in moot.discover(b5, p5)["entries"]}
+        check("discover: an unreadable skills folder is not checked", by5.get("locked", {}).get("skills_checked") is False, by5)
+    finally:
+        os.chmod(os.path.join(ld, "skills"), 0o755)
 check("discover: a description is cut to 120 characters", len(by["inj"]["description"]) == 120, by["inj"])
 b3, r3, p3 = market("d3", [{"name": "p%d" % i, "description": "MCP", "source": {"source": "url"}} for i in range(25)])
 check("discover: 25 matching entries give 20", len(moot.discover(b3, p3)["entries"]) == 20)

@@ -109,6 +109,9 @@ Checks (see --list-checks):
                              non-floor reviewers or builders); and the build
                              contract prose agrees with its machine block (the
                              Builders table, the work and fixer rules)
+ 14. moot-chain            — (#131) scripts/ci/quest_fixture.sh keeps the live
+                             call line bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
+                             so CI runs the moot tests
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.

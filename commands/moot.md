@@ -36,7 +36,7 @@ Run this command in the main session.
 
 - `--since` / `--until`: the window, as `YYYY-MM-DD`. Default: `--until` is today (UTC,
   `date -u +%F`) and `--since` is 7 days before.
-- `--tools`: run only the tools section (step "Tools that could help").
+- `--tools`: run Step 0, then only "Tools that could help". Show the picks in the reply. Skip Steps 1–6 and write no report file. Step 7 still deletes `<tmp>` when one was made.
 
 ## Process
 
@@ -73,10 +73,15 @@ the three fields that `moot.py` reads. It saves no logins, user objects or other
 comments.
 
 ```bash
+set -o pipefail
 gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp \
   | python3 -c 'import json,sys; print(json.dumps([[{k: c.get(k) for k in ("author_association","created_at","body")} for c in p if isinstance(c, dict) and str(c.get("body","")).split("\n",1)[0].rstrip("\r") == "<!-- chaos:quest-log v1 -->"] for p in json.load(sys.stdin)]))' \
-  > <tmp>/comments-<n>.json
+  > <tmp>/comments-<n>.json \
+  || { rm -f <tmp>/comments-<n>.json; echo "moot: could not read the comments of issue <n>"; }
 ```
+
+When the command fails, the file is gone and one line names the issue. `moot.py` counts
+a missing or unreadable comments file as `unreadable-log`, not as done by hand.
 
 The files still hold quest-log text. Step 7 deletes them. If a run stops before
 step 7, the person deletes the leftover moot temp folder.

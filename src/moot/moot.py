@@ -70,7 +70,11 @@ def summarise(issues_path, comments_dir, since, until):
         n = issue.get("number") if isinstance(issue, dict) else None
         if isinstance(n, bool) or not isinstance(n, int) or issue.get("stateReason") in SKIPPED_STATES:
             continue
-        comments = _pages(_load(os.path.join(comments_dir, "comments-{}.json".format(n))))
+        loaded = _load(os.path.join(comments_dir, "comments-{}.json".format(n)))
+        if loaded is None:
+            unreadable += 1
+            continue
+        comments = _pages(loaded)
         log, _valid, bad = parse(comments)
         unreadable += bad
         if log is None:

@@ -981,9 +981,9 @@ async function runLoop(q, ctx, angles, opts) {
   let fullFiles = null
   let lateTouched = []
   for (let round = o.from || 1; ; round++) {
+    ctx.round = round
     budgetCheck()
     ctx.seq++
-    ctx.round = round
     ctx.pos = [STAGE_RANK[ctx.stage], ctx.botRound || 0, ctx.seq]
     if (o.scope) ctx.checkScope = o.scope(touched)
     if (ctx.diff) ctx.files = await writeDiff(q, ctx, round)

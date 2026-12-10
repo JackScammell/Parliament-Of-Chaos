@@ -21,6 +21,8 @@ the logs to show where quest is slow or stuck.
   their round limit, repeat fallbacks, common stop reasons and known limits, with one proposed
   change for each. It also lists LSP and MCP plugins from the local marketplaces that could help.
   It changes nothing. Run it on your own computer each week; it is not a cloud task.
+- **New conformance check 14 (`moot-chain`).** It fails when `scripts/ci/quest_fixture.sh` no
+  longer calls `moot_fixture.sh`.
 
 ## [1.34.0] - 2026-12-10
 
