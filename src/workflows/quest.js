@@ -824,6 +824,8 @@ Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (the full 40-characte
     if (!Array.isArray(fresh.files) || !fresh.files.length) return handOver(q, 'PR file list unknown: needs a person')
     // The REST files list stops at 3000 files, so a larger PR gives a short list.
     if (!Number.isInteger(fresh.changed) || fresh.changed >= 3000) return handOver(q, 'PR file list may be incomplete: needs a person')
+    // A complete list has at least one entry per changed file. A short list (no --paginate, a cut answer) can hide a protected path.
+    if (new Set(fresh.files).size < fresh.changed) return handOver(q, 'PR file list may be incomplete: needs a person')
     // Pin the merge to the full SHA from gh, not a short SHA from an earlier agent.
     q.head = fresh.head
     q.prFiles = fresh.files
@@ -840,7 +842,8 @@ Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
     if (m.merged) { q.outcome = 'merged'; return }
     if (m.checks_failed && m.checks_failed.length) { await handOver(q, `checks failed: ${m.checks_failed.join(', ')}`); throw new Stop('checks-failed', { checks: m.checks_failed }) }
     if (m.behind) {
-      q.head = m.head || q.head
+      // Only a full SHA from the merge agent replaces the known head.
+      q.head = (typeof m.head === 'string' && FULL_SHA.test(m.head)) ? m.head : q.head
       q.pushedHead = q.head
       q.lastPost = m.posted_at || q.lastPost
       reason = await botStage(q)

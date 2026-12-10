@@ -290,7 +290,7 @@ const cases_ = [
     check('merge check: short SHA from the wait matches the full SHA -> merged, pinned to the full SHA', short.q(1).result === 'merged' && new RegExp(`--match-head-commit ${FULL}`).test(short.find(/after: merge$/).prompt), short.q(1))
     const rev = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: FULL })], [/after: merge check$/, { head: 'abc1234', changed: 1, files: ['src/a.js'] }]])
     check('merge check: a short fresh SHA -> no merge', !rev.has(/after: merge$/) && /PR head is not a full SHA/.test(rev.q(1).line), rev.q(1).line)
-    for (const head of [FULL.toUpperCase(), `${FULL} --admin`, '', 42]) {
+    for (const head of [FULL.toUpperCase(), `${FULL} --admin`, `--admin ${FULL}`, '', 42]) {
       const bad = await run(ONE, MERGE, [[/after: merge check$/, { head, changed: 1, files: ['src/a.js'] }]])
       check(`merge check: fresh head ${JSON.stringify(head)} -> no merge`, !bad.has(/after: merge$/) && /PR head is not a full SHA/.test(bad.q(1).line), bad.q(1).line)
     }
@@ -302,6 +302,8 @@ const cases_ = [
     check('merge check: 3000 changed files -> no merge', !big.has(/after: merge$/) && /PR file list may be incomplete/.test(big.q(1).line), big.q(1).line)
     const noCount = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, files: ['src/a.js'] }]])
     check('merge check: no changed-file count -> no merge', !noCount.has(/after: merge$/) && /PR file list may be incomplete/.test(noCount.q(1).line), noCount.q(1).line)
+    const cut = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 40, files: Array.from({ length: 30 }, (_, n) => `src/f${n}.js`) }]])
+    check('merge check: 30 files for 40 changed -> no merge', !cut.has(/after: merge$/) && /PR file list may be incomplete/.test(cut.q(1).line), cut.q(1).line)
   }],
   ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
     const behind = { merged: false, behind: true, head: H1, posted_at: '2026-01-01T01:00:00Z' }
@@ -316,6 +318,9 @@ const cases_ = [
     const check2 = (second) => [/after: merge check$/, (p, k) => (k === 1 ? { head: H1, changed: 1, files: ['src/a.js'] } : second)]
     const fresh2 = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? moved2 : { merged: true })], wait2, check2({ head: H5, changed: 1, files: ['src/a.js'] })])
     check('behind once: the second merge is pinned to the head from the second merge check', fresh2.q(1).result === 'merged' && new RegExp(`--match-head-commit ${H5}`).test(fresh2.calls.filter(c => /after: merge$/.test(c.label))[1].prompt), fresh2.q(1))
+    check('behind once: bot wait 2 looks for the head the behind merge pushed', new RegExp(`for head ${H5}`).test(fresh2.find(/bot wait 2$/).prompt))
+    const badBehind = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? { ...behind, head: `${H5} --admin` } : { merged: true })], wait2, check2({ head: H1, changed: 1, files: ['src/a.js'] })])
+    check('behind once: a behind head that is not a full SHA is not used in bot wait 2', !/--admin/.test(badBehind.find(/bot wait 2$/).prompt) && new RegExp(`for head ${H1}`).test(badBehind.find(/bot wait 2$/).prompt))
     const prot2 = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? moved2 : { merged: true })], wait2, check2({ head: H5, changed: 2, files: ['src/a.js', '.github/workflows/gate.yml'] })])
     check('behind once: a protected file in the second merge check -> no second merge', prot2.count(/after: merge$/) === 1 && prot2.count(/after: merge check$/) === 2 && /touches protected files/.test(prot2.q(1).line), prot2.q(1).line)
     const stale2 = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? moved2 : { merged: true })], wait2, check2({ head: H9, changed: 1, files: ['src/a.js'] })])
