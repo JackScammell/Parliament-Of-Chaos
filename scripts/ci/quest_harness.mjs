@@ -495,6 +495,7 @@ const cases_ = [
     check('council wait: wait 2 names the default branch and issue_comment', w2.includes('issue_comment') && w2.includes('default branch'))
     check('council wait: wait 2 holds the head, the round floor and the time filter', w2.includes(`commit_id is ${H3}`) && w2.includes('the number of reviews by github-actions[bot] on this PR is above 1') && w2.includes('created at or after 2026-01-01T00:00:00Z minus 60 seconds'))
     check('council wait: wait 2 holds the early-exit and skipped rules', w2.includes('only when every matching run has status completed') && w2.includes('Ignore runs whose conclusion is skipped') && w2.includes('at least one matching run that is not skipped'))
+    check('council wait: the push prompt asks for posted_at in UTC ISO form', r.find(/bot r1: push$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
     check('council wait: wait 1 holds the head and the pull_request run, no round floor', w1.includes(`commit_id is ${H1}`) && w1.includes(`pull_request run with headSha ${H1}`) && !w1.includes('above 0') && !w1.includes('created at or after 20'), w1)
   }],
   ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
@@ -505,6 +506,7 @@ const cases_ = [
     check('behind once: the merge check runs again before the second merge', once.count(/after: merge check$/) === 2 && once.calls.filter(c => /after: merge( check)?$/.test(c.label)).map(c => c.label.replace(/^.*after: /, '')).join(',') === 'merge check,merge,merge check,merge')
     check('behind once: wait 2 looks after the rerun comment', /created at or after 2026-01-01T01:00:00Z minus 60 seconds/.test(once.find(/bot wait 2$/).prompt))
     const ow2 = once.find(/bot wait 2$/).prompt
+    check('behind once: the merge prompt asks for posted_at in UTC ISO form', once.find(/after: merge$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
     check('behind once: bot wait 2 has no run-for-head and holds the round floor', !/run for head/.test(ow2) && ow2.includes('the number of reviews by github-actions[bot] on this PR is above 1'))
     // The behind merge pushes a new head; the second merge check must read it again.
     const moved2 = { ...behind, head: H5 }
