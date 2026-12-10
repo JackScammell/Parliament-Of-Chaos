@@ -72,6 +72,7 @@ for (const bad of [['src/a.js\nx'], ['../etc/x'], ['a/../b'], ['/abs/x.js']]) {
 check('checkPaths: 51 entries are too many', JSON.stringify(P.checkPaths(v51)) === '{"files":null,"bad":0,"reason":"too-many"}')
 check('checkPaths: 50 entries pass', P.checkPaths(v51.slice(0, 50)).files.length === 50)
 check('scopeLine: null gives nothing, a list is quoted', P.scopeLine(null) === '' && P.scopeLine(['a.js']).includes('["a.js"]'))
+check('secs: impossible stamps give null', P.secs('2026-13-01T00:00:00Z') === null && P.secs('2026-01-01T24:00:00Z') === null && P.secs('2026-01-00T00:00:00Z') === null)
 check('secs: year end and leap day', P.secs('2027-01-01T00:00:30Z') - P.secs('2026-12-31T23:59:30Z') === 60 && P.secs('2028-03-01T00:00:00Z') - P.secs('2028-02-29T00:00:00Z') === 86400)
 const tl = P.timeline([
   { stage: 'build', start: '2026-01-01T00:20:00Z', end: '2026-01-01T00:50:00Z' }, { stage: 'plan', start: '2026-01-01T00:02:00Z', end: '2026-01-01T00:04:00Z' },
@@ -969,6 +970,8 @@ const cases_ = [
     check('late: a file that a full council round read gets no check', !full.has(/build r3: /) && !full.calls.some(c => c.prompt.includes('Scope: only these files')))
     const perf = await base(['src/new.js'], [[/build r3: diff$/, { files: ['src/a.js', 'src/new.js'] }]], { review: { extra_angles: [{ key: 'perf', role: 'perf', angle: 'Speed.', stage: 'build', floor: false }] } })
     check('late: an extra build angle must run too for a round to count as full', perf.has(/build r1: perf$/) && !perf.has(/build r3: perf$/) && perf.has(/build r4: perf$/) && perf.find(/build r4: perf$/).prompt.includes('Scope: only these files'))
+    const fl2 = await base(['src/new.js'], [[/build r3: diff$/, { files: ['src/a.js', 'src/new.js'] }]], { review: { extra_angles: [{ key: 'sec2', role: 'sec2', angle: 'Sec.', stage: 'build', floor: true }] } })
+    check('late: an extra angle with floor true reads the whole diff', fl2.has(/build r4: sec2$/) && !fl2.find(/build r4: sec2$/).prompt.includes('Scope: only these files'))
     const floorOnly = await base(['src/new.js'], [[/build r3: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
     check('late: a floor-only round does not count as read', floorOnly.has(/build r4: correctness$/))
     const inside = await base(['src/new.js'], [[/build r4: correctness$/, (p, k) => (k === 1 ? rejNew(p, 9) : { verdict: 'APPROVE', findings: [] })], [/build fix r4$/, { head: H2, outcomes: [], files_touched: ['src/other.js'] }]])

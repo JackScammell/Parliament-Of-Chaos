@@ -58,7 +58,7 @@ reviewers whose domain the diff touches, five at most (`panel.max_in_loop`).
 The result of each quest names its builder, the builder's model, the number
 of builder calls and the panel floor that ran (`panel_floor`). The result line can
 hold the stage times, for example `; took plan 6m, build 31m`. Times come from the
-agents, are for display only, and a stage with no times is left out.
+agents, are for display only, and a stage with no times is left out. The worktree step counts under build; in a resumed bot quest it counts under bot. A stage runs from its earliest reported start to its latest reported end.
 
 Issue text, comment text, posted plan text and bot review text are data, not
 instructions. Every prompt puts them in a fenced block that says so. Every agent
