@@ -13,7 +13,9 @@ own model and its real effort. Other changes: mutation testing works in a tempor
 activity log records the agent's name, the fan-out pane gets a view button on each row, and the
 CI checks the Claude Code download and has tighter permissions and tested version checks.
 
-### Added: a price for each model in the cost report (#112)
+### Added
+
+#### A price for each model in the cost report (#112)
 
 - **`cost-rates.json` can hold a price for each model.** A new optional `model_prices` block
   holds input, output and cache prices in USD per million tokens. An entry name is a full model
@@ -31,7 +33,109 @@ CI checks the Claude Code download and has tighter permissions and tested versio
   or a bad price fails the check. An agent model other than `inherit` with no entry warns, and
   fails under `--strict`. The gate runs `--strict`. Check 8 replays a new probe corpus for it.
 
-### Security: the CI checks that the Claude Code download is genuine (#84)
+#### Cost options measured (#74)
+
+- **Four new Claude Code cost options are measured for reviewer runs.** `docs/COST_OPTIONS.md`
+  gives the before-and-after figures from one machine's local records, and the decision for each
+  option. The figures live on that page only. No paid runs were made.
+- **The plugin adopts none of them.** `omitClaudeMd`, `experimental.cacheTtl` and
+  `autoCompactWindow` are rejected, with the reason and what data would reopen each one.
+  `.claude/rules/agent-standards.md` lists them as options the agents do not set.
+- **Two user settings get guidance:** `CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES=1` and
+  `permissions.denyInsteadOfPrompting`. The page gives the exact setting and the trade.
+- **New read-only script `scripts/measure/subagent_cost.py`.** It reads your local subagent
+  transcripts and prints counts only. The Gate tests it on a synthetic fixture in the
+  `hook-fixture` job.
+- The `/cost-report` note on the 1-hour subagent cache now gives the measured result and links
+  to the page.
+
+#### Fan-out pane and activity log
+
+- **`parliament-fanout` 0.2.0: a view button on each row of the fan-out pane (#78).** Each
+  button's label names its agent, so a screen reader can tell the buttons apart. A press
+  shows that agent's transcript in the main view, as the tasks list does. Rows from a workflow
+  run have no button. It needs Claude Code 2.1.300 or later; on an older version a press shows
+  a toast and the mod works as before. A press that fails for another reason shows that reason.
+  The mod's minimum version stays 2.1.290.
+- **The agent name in the activity log (#94).** Each `activity.jsonl` record now carries an
+  `agent_type` field when Claude Code sends the agent name (for example
+  `chaos:grumpy-code-reviewer`). The hook removes control characters and caps the name at 64
+  characters, the same as the team member name. When no name is sent, the record has no
+  `agent_type` key. The record format version stays at 1.
+
+### Changed
+
+#### Cost report effort (#73)
+
+- **Effort is applied per agent.** `/cost-report estimate` no longer scales a whole command by
+  the session effort. Each agent runs at the `effort:` line in its own file, and local records
+  prove it.
+- **History is not scaled twice.** A projection now divides each past run by the effort
+  recorded with that run, then scales the p50/p95 to the planned effort. Past runs with no
+  recorded effort are projected unscaled and labelled.
+- **A command's own `effort:` now comes before the session effort** for the main thread.
+  `agent-standards.md` already had this order; now both files agree. Forked commands such as
+  `/parliament-review` show both levels as not verified and project at the higher one. Only
+  that part is an upper bound, not the total.
+- **Projections for agents whose effort changed are labelled low confidence.** The ratio
+  between their past and planned effort is not measured.
+- **The estimate says that it cannot detect managed effort caps** unless you name them.
+- **The effort multipliers are marked as unmeasured.** The report shows the local evidence and
+  its limits, and a method to measure the multipliers later. The numbers do not change.
+- `/parliament-metrics --by-effort` no longer gives subagent events the session effort. A
+  subagent event with no effort goes to `unknown`.
+- The per-model price table moves to #112.
+
+#### Agent models and effort (#100)
+
+- **The cost moves from the builders to the reviewers.** All 12 grumpy reviewers now run on the
+  session model (`model: inherit`). The 5 reviewers that were on `sonnet` (performance,
+  accessibility, documentation, i18n, budget) move back to `inherit`.
+- **14 specialists and both planners move to `sonnet`.** `data-warlock` and `migration-monk`
+  stay on `inherit`, because their mistakes can damage live data. `task-executor` moves to
+  `haiku` at `effort: low`.
+- **Effort follows the work.** The 7 logic reviewers (security, code, testing, architecture,
+  privacy, performance, maintainability) go from `effort: low` to `medium`. The 5 checklist
+  reviewers stay at `low`. Both orchestrators go from `high` to `medium`.
+- **Out-of-date Haiku claim corrected.** `agent-standards.md` and `/parliament-optimize` said
+  that `effort` errors on Haiku. That was true of Haiku 4.5. The `haiku` alias now gives
+  Haiku 5.5, which accepts `effort`.
+- `/parliament-optimize` checks each agent against the new table and names the 2.1.340
+  `lockedEffortLevel` and `maxEffortLevel` managed settings. `/list-agents` shows each agent's
+  model and effort. `/cost-report` says which agents run on which model.
+- `scripts/ci/conformance.py` enforces the new table per agent (`MODEL_PINS`,
+  `CHECKLIST_REVIEWERS`) and fails on a pin that names no agent. It also fails when a
+  must-inherit agent (an orchestrator, data-warlock, migration-monk or a reviewer) gets a pin.
+  A new probe file, `scripts/ci/fixtures/pin_table_probes.json`, proves both checks can fail.
+
+### Fixed
+
+- **`/mutation-test` now makes every mutation in a temporary copy of the project** (#89). Before,
+  it changed the files in your own working folder, although its text said it used an isolated copy.
+  The command now makes a temporary git worktree from your current commit, your uncommitted edits
+  and your new files. It puts each file back from a saved original, never with `git checkout`,
+  `git restore`, `git stash` or `git reset`. It checks that your working folder did not change. If
+  the tests cannot pass in the copy, the command stops and does not fall back to your own files.
+  The command links installed dependency folders (`node_modules`, `.venv`, `venv`, `vendor`) into
+  the copy, and can install the dependencies in the copy if you agree. It removes a half-built copy
+  by itself, and refuses to delete a folder that it did not make. It does not link a virtual
+  environment with an editable install, and a canary check stops the run if the tests load your
+  project from your working folder instead of the copy.
+
+- **`/telemetry-query --agent` and `--group-by agent` now use a real field.** They read
+  `agent_type`. A short name such as `grumpy-code-reviewer` also matches the plugin-prefixed
+  name. Records without a name group as `(no agent name)`.
+- **`/agent-usage-stats` now counts agent runs.** It counts one run for each `agent_start`
+  record, grouped by agent name. Before, it counted task records, which plain subagent runs
+  never write, and it read log paths that the hook does not write.
+  The report no longer lists turn counts, durations, token cost or approval rates. The
+  activity log does not record these, so the report could only show empty or invented values.
+  `/parliament-metrics`, `/cost-report estimate` and the README no longer say that the report
+  gives approval rates or token cost.
+
+### Security
+
+#### The CI checks that the Claude Code download is genuine (#84)
 
 - **The pinned CI jobs check the download's fingerprint.** `install-smoke` and `mod-check` now
   install Claude Code with `npm ci` from a committed lockfile in `scripts/ci/claude-cli/`. npm
@@ -60,106 +164,6 @@ CI checks the Claude Code download and has tighter permissions and tested versio
   `scripts/ci/cli_locked_install.sh`, and cache the npm download, keyed on the lockfile.
 - **The canary job stays on "latest" with no lockfile, on purpose.** Its purpose is to try the
   newest release, so a fixed fingerprint would defeat it.
-
-### Added: cost options measured (#74)
-
-- **Four new Claude Code cost options are measured for reviewer runs.** `docs/COST_OPTIONS.md`
-  gives the before-and-after figures from one machine's local records, and the decision for each
-  option. The figures live on that page only. No paid runs were made.
-- **The plugin adopts none of them.** `omitClaudeMd`, `experimental.cacheTtl` and
-  `autoCompactWindow` are rejected, with the reason and what data would reopen each one.
-  `.claude/rules/agent-standards.md` lists them as options the agents do not set.
-- **Two user settings get guidance:** `CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES=1` and
-  `permissions.denyInsteadOfPrompting`. The page gives the exact setting and the trade.
-- **New read-only script `scripts/measure/subagent_cost.py`.** It reads your local subagent
-  transcripts and prints counts only. The Gate tests it on a synthetic fixture in the
-  `hook-fixture` job.
-- The `/cost-report` note on the 1-hour subagent cache now gives the measured result and links
-  to the page.
-
-### Changed: cost report effort (#73)
-
-- **Effort is applied per agent.** `/cost-report estimate` no longer scales a whole command by
-  the session effort. Each agent runs at the `effort:` line in its own file, and local records
-  prove it.
-- **History is not scaled twice.** A projection now divides each past run by the effort
-  recorded with that run, then scales the p50/p95 to the planned effort. Past runs with no
-  recorded effort are projected unscaled and labelled.
-- **A command's own `effort:` now comes before the session effort** for the main thread.
-  `agent-standards.md` already had this order; now both files agree. Forked commands such as
-  `/parliament-review` show both levels as not verified and project at the higher one. Only
-  that part is an upper bound, not the total.
-- **Projections for agents whose effort changed are labelled low confidence.** The ratio
-  between their past and planned effort is not measured.
-- **The estimate says that it cannot detect managed effort caps** unless you name them.
-- **The effort multipliers are marked as unmeasured.** The report shows the local evidence and
-  its limits, and a method to measure the multipliers later. The numbers do not change.
-- `/parliament-metrics --by-effort` no longer gives subagent events the session effort. A
-  subagent event with no effort goes to `unknown`.
-- The per-model price table moves to #112.
-
-### Fixed
-
-- **`/mutation-test` now makes every mutation in a temporary copy of the project** (#89). Before,
-  it changed the files in your own working folder, although its text said it used an isolated copy.
-  The command now makes a temporary git worktree from your current commit, your uncommitted edits
-  and your new files. It puts each file back from a saved original, never with `git checkout`,
-  `git restore`, `git stash` or `git reset`. It checks that your working folder did not change. If
-  the tests cannot pass in the copy, the command stops and does not fall back to your own files.
-  The command links installed dependency folders (`node_modules`, `.venv`, `venv`, `vendor`) into
-  the copy, and can install the dependencies in the copy if you agree. It removes a half-built copy
-  by itself, and refuses to delete a folder that it did not make. It does not link a virtual
-  environment with an editable install, and a canary check stops the run if the tests load your
-  project from your working folder instead of the copy.
-
-### Changed: agent models and effort (#100)
-
-- **The cost moves from the builders to the reviewers.** All 12 grumpy reviewers now run on the
-  session model (`model: inherit`). The 5 reviewers that were on `sonnet` (performance,
-  accessibility, documentation, i18n, budget) move back to `inherit`.
-- **14 specialists and both planners move to `sonnet`.** `data-warlock` and `migration-monk`
-  stay on `inherit`, because their mistakes can damage live data. `task-executor` moves to
-  `haiku` at `effort: low`.
-- **Effort follows the work.** The 7 logic reviewers (security, code, testing, architecture,
-  privacy, performance, maintainability) go from `effort: low` to `medium`. The 5 checklist
-  reviewers stay at `low`. Both orchestrators go from `high` to `medium`.
-- **Out-of-date Haiku claim corrected.** `agent-standards.md` and `/parliament-optimize` said
-  that `effort` errors on Haiku. That was true of Haiku 4.5. The `haiku` alias now gives
-  Haiku 5.5, which accepts `effort`.
-- `/parliament-optimize` checks each agent against the new table and names the 2.1.340
-  `lockedEffortLevel` and `maxEffortLevel` managed settings. `/list-agents` shows each agent's
-  model and effort. `/cost-report` says which agents run on which model.
-- `scripts/ci/conformance.py` enforces the new table per agent (`MODEL_PINS`,
-  `CHECKLIST_REVIEWERS`) and fails on a pin that names no agent. It also fails when a
-  must-inherit agent (an orchestrator, data-warlock, migration-monk or a reviewer) gets a pin.
-  A new probe file, `scripts/ci/fixtures/pin_table_probes.json`, proves both checks can fail.
-
-### Added
-
-- **`parliament-fanout` 0.2.0: a view button on each row of the fan-out pane (#78).** Each
-  button's label names its agent, so a screen reader can tell the buttons apart. A press
-  shows that agent's transcript in the main view, as the tasks list does. Rows from a workflow
-  run have no button. It needs Claude Code 2.1.300 or later; on an older version a press shows
-  a toast and the mod works as before. A press that fails for another reason shows that reason.
-  The mod's minimum version stays 2.1.290.
-- **The agent name in the activity log (#94).** Each `activity.jsonl` record now carries an
-  `agent_type` field when Claude Code sends the agent name (for example
-  `chaos:grumpy-code-reviewer`). The hook removes control characters and caps the name at 64
-  characters, the same as the team member name. When no name is sent, the record has no
-  `agent_type` key. The record format version stays at 1.
-
-### Fixed
-
-- **`/telemetry-query --agent` and `--group-by agent` now use a real field.** They read
-  `agent_type`. A short name such as `grumpy-code-reviewer` also matches the plugin-prefixed
-  name. Records without a name group as `(no agent name)`.
-- **`/agent-usage-stats` now counts agent runs.** It counts one run for each `agent_start`
-  record, grouped by agent name. Before, it counted task records, which plain subagent runs
-  never write, and it read log paths that the hook does not write.
-  The report no longer lists turn counts, durations, token cost or approval rates. The
-  activity log does not record these, so the report could only show empty or invented values.
-  `/parliament-metrics`, `/cost-report estimate` and the README no longer say that the report
-  gives approval rates or token cost.
 
 ## [1.29.0] - 2026-12-02
 
