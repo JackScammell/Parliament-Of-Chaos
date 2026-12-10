@@ -5,6 +5,14 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.1] - 2026-12-10
+
+### Changed
+
+- Quest runs nine mechanical steps on Sonnet at effort low, and the bot wait step too when the
+  charter does not allow a merge. The panel choice, the trial tester, the merge check and the
+  judgement steps stay on the session model (#136).
+
 ## [1.34.0] - 2026-12-10
 
 **"One Review Pass"**: `/chaos:quest` reviews faster, because the council and the parliament
@@ -1401,6 +1409,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.34.1]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.0...v1.34.1
 [1.34.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.31.0...v1.32.0
