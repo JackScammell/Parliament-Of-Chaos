@@ -2191,8 +2191,9 @@ def charter_errors(
     yaml_text: str,
     keys: list[str],
     reserved: list[str],
+    *,
+    enums: dict[str, list[str]],
     template: bool = False,
-    enums: dict[str, list[str]] | None = None,
 ) -> list[tuple[str, str]]:
     """Pure check shared by check 12 and its probe corpus (check 8). Returns
     (code, message) pairs; the code is one of CHARTER_ERROR_CODES."""
@@ -2244,7 +2245,7 @@ def charter_errors(
         bad = [w for w in when if w not in CHARTER_MERGE_WHEN] if isinstance(when, list) else [when]
         if bad:
             out.append(("merge-when", f"merge.when values must be in {list(CHARTER_MERGE_WHEN)}, found {bad!r}"))
-    for key, allowed_values in sorted((enums or {}).items()):
+    for key, allowed_values in sorted(enums.items()):
         if key in values and values[key] not in allowed_values:
             out.append(("enum", f"{key} must be one of {allowed_values}, found {values[key]!r}"))
     for key in CHARTER_POSITIVE_INT + ("merge.max_bot_rounds",):
