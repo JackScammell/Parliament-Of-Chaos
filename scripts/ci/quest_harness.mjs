@@ -529,6 +529,7 @@ const cases_ = [
     const sw = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]], { contracts: CC(c => { c.build.work_rules = [SENT] }) })
     const swImpl = sw.find(/build: implement$/)
     check('builder docs: a sentinel work rule appears once in the implement prompt', !!swImpl && swImpl.prompt.split(SENT).length === 2, swImpl && swImpl.label)
+    check('builder docs: only the contract work rules reach the prompt', !!swImpl && CONTRACTS.build.work_rules.every(w => !swImpl.prompt.includes(w)), swImpl && swImpl.label)
     const np = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]], { plugin_root: '' })
     check('builder docs: no plugin root -> names the role file', /agents\/doc-bard\.md of the Parliament of Chaos plugin/.test(np.find(/build: implement$/).prompt))
   }],

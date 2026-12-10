@@ -91,7 +91,7 @@ request. Do not apply the PR round table to a loop round.
   it, or stop and ask the person. The synthesis lists every High Known limit first, above the
   Deferred list. In these commands the wide-panel cap and the two Known limit rules are
   prose only, so they are best-effort. Check 13 keeps the wording present in each command; it
-  does not prove that the session obeys it (see rule 7 in `scripts/ci/conformance.py`).
+  does not prove that the session obeys it.
 
 **Why this loop ends.** The old two-pass rule existed because "iterate until all approve" has no
 fixed point: each fix makes new code, and new code makes new nits. Two things stop that here.

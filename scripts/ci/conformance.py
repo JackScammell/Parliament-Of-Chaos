@@ -2399,7 +2399,7 @@ def _says(norm: str, want: str) -> bool:
 
 
 def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
-                    policy: dict[str, list[str]], commands: dict[str, str], quest_js: str,
+                    policy: dict[str, list[str]], commands: dict[str, str | None], quest_js: str,
                     scan_files: dict[str, str], *, qc) -> list[tuple[str, str]]:
     """Pure check shared by check 13 and its probe corpus (check 8). agents:
     agent name -> file text; commands: path -> text of the four commands;
@@ -2573,9 +2573,10 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
                 if not _says(norm, want):
                     out.append((path, f"does not state {want!r}{where} (loop.max_rounds_wide_panel): no code enforces it in a forked command"))
             out += [(path, f"does not state {p!r}{where}: no code checks Known limits in a forked command")
-                    for p in FORKED_LIMIT_PHRASES if not _says(norm, p)]
-            if builds and path in FORKED_BUILD_COMMANDS and not _says(norm, FORKED_BUILD_PHRASE):
-                out.append((path, f"does not state {FORKED_BUILD_PHRASE!r}{where}: no code applies the work rules in a forked command"))
+                    for p in map(_norm, FORKED_LIMIT_PHRASES) if not _says(norm, p)]
+            build_phrase = _norm(FORKED_BUILD_PHRASE)
+            if builds and path in FORKED_BUILD_COMMANDS and not _says(norm, build_phrase):
+                out.append((path, f"does not state {build_phrase!r}{where}: no code applies the work rules in a forked command"))
     return out
 
 
@@ -2616,8 +2617,15 @@ def check_contracts(root: Path, rep: Report) -> None:
             rep.error(rel(root, path), f"unreadable: {exc}")
             return ""
 
+    def read_or_none(path: Path) -> str | None:
+        # None, not "": Rule 4 reports the command as unreadable and Rule 7 skips it.
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError:
+            return None
+
     agents = {p.stem: read(p) for p in sorted((root / "agents").glob("*.md"))}
-    commands = {c: read(root / c) for c in CONTRACT_CITES}
+    commands = {c: read_or_none(root / c) for c in CONTRACT_CITES}
     scan: dict[str, str] = {}
     for pattern in CONTRACT_SCAN_GLOBS:
         for p in sorted(root.glob(pattern)):

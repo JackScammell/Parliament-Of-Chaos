@@ -63,11 +63,12 @@ states each rule once. The guards never get replaced by contract text.
 The forked commands (summon-council, implement-task-list) run no quest code. There, the
 builder applies every rule in the Work rules list, *(in code)* rules too: each command tells its
 builders to follow the Work rules and the Fixer rules. Check 13 keeps this instruction present;
-see review-contract.md, The loop rule.
+see review-contract.md, The loop rule. In these commands the *(in code)* guards (no push, no
+live SQL, worktree only) are prose only, so they are best-effort: no code enforces them.
 
 A builder runs as a `general-purpose` agent that reads its role file. The harness does not
-apply the `disallowedTools` of that role file to it, so those tool limits are advice only. The
-guards in the prompt are the enforced rules.
+apply the `disallowedTools` of that role file to it, so those tool limits are advice only. In a
+quest, the guards in the prompt are the enforced rules.
 
 ## Fixer rules
 
