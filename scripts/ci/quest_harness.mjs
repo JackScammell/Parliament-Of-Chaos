@@ -719,6 +719,8 @@ const cases_ = [
     check('late: a ./ path to a file the diff held gives no check', !dotSame.has(/build r4: /) && dotSame.count(/build: panel$/) === 1)
     const slash = await base(['/tmp/wt/src/new.js'], [[/worktree$/, { path: '/tmp/wt/', head: H1, ahead: 0, behind: 0, diverged: false }]])
     check('late: a worktree path with a trailing slash still gives relative paths', slash.has(/build r4: correctness$/) && slash.find(/build r4: correctness$/).prompt.includes('"src/new.js"'))
+    const dirWt = await base(['/tmp/cq/issue-1/wt/src/new.js'])
+    check('late: a path under the issue folder worktree is made relative, not dropped', dirWt.has(/build r4: correctness$/) && dirWt.find(/build r4: correctness$/).prompt.includes('"src/new.js"'))
     const later = await base(['src/new.js'], [[/build r4: correctness$/, (p, k) => (k === 1 ? rejNew(p, 9) : { verdict: 'APPROVE', findings: [] })], [/build fix r4$/, { head: H2, outcomes: [], files_touched: ['../etc/x'] }]])
     check('late: a bad entry from a check fix drops the scope in round 5 only', later.find(/build r4: correctness$/).prompt.includes('Scope: only these files') && !later.find(/build r5: correctness$/).prompt.includes('Scope: only these files'))
   }],
