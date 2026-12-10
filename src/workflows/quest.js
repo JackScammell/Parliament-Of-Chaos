@@ -822,7 +822,10 @@ Also return kind: the value after kind= in the hidden "<!-- chaos:quest builder 
 }
 
 async function worktreeStage(q, fetchBase) {
+  // The worktree belongs to the build stage: its time counts under build, and an error here names build.
+  // A resumed bot quest has no stage yet: its worktree time counts under bot.
   if (q.start === 'plan' || q.start === 'capture' || q.start === 'review') q.stage = 'build'
+  else if (!q.stage) q.stage = 'bot'
   const r = await serial(() => timed(q, `${brief(q)}
 Make the worktree for quest #${q.n}. Path: ${q.dir}/wt. Branch: ${q.branchName}. Work from ${A.repo_path}.${fetchBase ? ` First run git -C ${A.repo_path} fetch origin ${q.base}: an earlier quest in this batch merged.` : ''}
 If git worktree list --porcelain shows the branch, reuse that path. Otherwise git worktree add ${q.dir}/wt ${q.branchName} when the branch exists (local or origin/${q.branchName}), else git worktree add -b ${q.branchName} ${q.dir}/wt origin/${q.base}.

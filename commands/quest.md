@@ -344,7 +344,7 @@ The script returns
    ends with a note such as "Reviewer grumpy-security-nag fell back to
    general-purpose 2x." A line can hold a `; took plan 6m, build 31m` part
    (the minutes of each stage that reported times). Print it as it is. Example lines:
-   - `#118 → PR #130 merged after 2 bot rounds; took plan 6m, build 31m`
+   - `#118 → PR #130 merged after 2 bot rounds; took plan 6m, build 31m, ship 2m, bot 40m, after 3m`
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.`
 6. Print `agent_calls` and the run id on one line.

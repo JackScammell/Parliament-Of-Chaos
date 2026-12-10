@@ -17,8 +17,8 @@ parts in the same commit.
 A council is three `general-purpose` reviewers, each with one angle; the words are in the
 machine block. Plan: correctness, risk and scope (`council.plan`). Build: correctness, tests (the
 only angle that may run mutations, in loop round 1 of the build stage only) and standards
-(`council.build`). The bot-fix loop uses the
-build angles. A quest charter can add angles with `review.extra_angles`.
+(`council.build`). The bot-fix loop uses the build angles. A quest charter can add angles with
+`review.extra_angles`.
 
 ## Panel
 
@@ -123,8 +123,9 @@ All four commands use this one method before they start.
    mechanics agents (the session model, effort low).
 2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price
    lookup", and its static defaults when there is no telemetry).
-3. Show two figures: **expected** (one loop for each stage, council and panel together, 3 loop rounds) and **worst case** (every loop
-   at its cap). `activity.jsonl` has no round number, so there is no telemetry median.
+3. Show two figures: **expected** (one loop for each stage, council and panel together, 3 loop
+   rounds) and **worst case** (every loop at its cap). `activity.jsonl` has no round number, so
+   there is no telemetry median.
 4. Print one line:
    `Cost estimate: about <tokens> tokens, <expected USD> (worst case <USD>); <b> builder calls on <models>, <r> review calls on the session model.`
 5. The soft-cap check uses the **worst case**. Over the soft cap: warn and ask to go on. No

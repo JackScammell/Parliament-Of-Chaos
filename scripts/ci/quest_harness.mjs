@@ -711,14 +711,17 @@ const cases_ = [
   ['times: stage times from the agents, shown and never blocking', async () => {
     const T = (a, b) => ({ started_at: `2026-01-01T${a}Z`, at: `2026-01-01T${b}Z` })
     const rules = [[/plan: planner$/, Object.assign({ files: ['src/a.js'], open_questions: 0, kind: 'code' }, T('00:00:00', '00:06:00'))], [/build: implement$/, Object.assign({ ok: true, head_sha: H1 }, T('00:10:00', '00:41:00'))]]
-    const realParse = Date.parse
-    Date.parse = () => { throw new Error('Date.parse in the script') }
+    const RealDate = globalThis.Date
+    const boom = () => { throw new Error('Date in the script') }
+    globalThis.Date = class extends RealDate { constructor() { boom() } static now() { boom() } static parse() { boom() } static UTC() { boom() } }
     let r
-    try { r = await run(ONE, {}, rules) } finally { Date.parse = realParse }
+    try { r = await run(ONE, {}, rules) } finally { globalThis.Date = RealDate }
     check('times: stages and minutes', JSON.stringify(r.q(1).timings.stages.map(s => [s.stage, s.minutes])) === '[["plan",6],["build",31]]', r.q(1).timings)
     check('times: the result line shows them', r.q(1).line.endsWith('; took plan 6m, build 31m'), r.q(1).line)
     const stop = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })], rules[0]])
     check('times: a stopped line holds took once and no ".;"', stop.q(1).line.split('; took plan').length === 2 && !stop.q(1).line.includes('.;') && stop.q(1).line.endsWith('; took plan 6m.'), stop.q(1).line)
+    const fbT = await run(ONE, {}, [rules[0], [/build r1: grumpy-security-nag$/, null]])
+    check('times: took comes before the fallback note', /; took plan 6m\. Reviewer grumpy-security-nag fell back to general-purpose 1x\.$/.test(fbT.q(1).line), fbT.q(1).line)
     const badAt = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code', started_at: '2026-01-01T00:00:00Z', at: 'yesterday' }]])
     check('times: a bad stamp is dropped', badAt.q(1).result === 'handed-over' && !/took/.test(badAt.q(1).line))
     const f = await run(ONE, {}, ALL_FIX)
