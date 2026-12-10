@@ -5,6 +5,23 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.35.0] - 2026-12-10
+
+**"The Moot"**: each quest now leaves a log on its issue, and a new weekly command reads
+the logs to show where quest is slow or stuck.
+
+### Added
+
+- **Quest log (#131).** When a quest run stops, `/chaos:quest` posts one comment on each issue
+  that ran. It holds only numbers and fixed codes: times, review rounds, verdicts, fallbacks,
+  known limits, the stop reason and the PR number. `src/workflows/quest_log.py` checks every
+  value again before the post, so free text cannot reach the comment.
+- **`/chaos:moot` (#131).** Reads the quest logs of the issues closed in the last 7 days (or in
+  a date range) and writes `docs/findings/<until>-moot.md`: slow stages, loops that reached
+  their round limit, repeat fallbacks, common stop reasons and known limits, with one proposed
+  change for each. It also lists LSP and MCP plugins from the local marketplaces that could help.
+  It changes nothing. The weekly start uses `/schedule`; the command tells you how.
+
 ## [1.34.0] - 2026-12-10
 
 **"One Review Pass"**: `/chaos:quest` reviews faster, because the council and the parliament
@@ -1401,6 +1418,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.35.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.0...v1.35.0
 [1.34.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.31.0...v1.32.0

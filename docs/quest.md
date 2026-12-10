@@ -21,6 +21,8 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Stop rules](#stop-rules)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
+- [Quest log](#quest-log)
+- [Moot](#moot)
 - [The charter](#the-charter)
 - [Writing the charter with /chaos:setup-charter](#writing-the-charter-with-chaossetup-charter)
 - [Example charters](#example-charters)
@@ -332,6 +334,80 @@ collaborator) and run the command again. The capture stage reads the answers.
 - At most 3 quests wait for the bot at once while others build.
 - A run may call at most 1,000 agents. A quest that would pass the limit stops
   with `budget`; run the command again for it.
+
+## Quest log
+
+When a quest run stops, `/chaos:quest` posts one **quest log** comment on each
+issue that ran. The first line is `<!-- chaos:quest-log v1 -->`. The comment has
+a short table and one fenced `json` block. The log holds only numbers and fixed
+codes, so it holds no transcript text and no personal data:
+
+- the quest version, the Claude Code version, the start and stop times and the
+  run time in seconds;
+- the issue number, the PR number and the outcome (`merged`, `already-merged`,
+  `handed-over`, `stopped` or `error`);
+- the stop reason as a code, for example `approved`, `bot-cap` or
+  `plan-not-converged`;
+- the rounds and the end reason of each review loop (`plan`, `build`, `bot_fix`),
+  the verdict token of each reviewer in each round, and the bot rounds with their
+  verdicts;
+- the count of fallbacks for each reviewer, the count of known limits, and the
+  seconds each stage took.
+
+There is no `tokens` key: the Workflow result gives no token counts today.
+
+**How the privacy rule works.** The script records the log in an allow-list.
+`src/workflows/quest_log.py render` checks every value again with the same four
+rules and drops what does not fit: a code is `[a-z][a-z0-9-]{0,40}`, a verdict
+token is `[A-Z][A-Z-]{0,39}` (else `OTHER`), a verdict key is
+`[a-z][a-z0-9-]{0,60}` and a fallback agent is `grumpy-[a-z-]+`. The error
+message of a failed quest is never copied. `scripts/ci/fixtures/quest_log_rules.json`
+tests both copies of the rules.
+
+When the Workflow call fails, the command runs `render --stop workflow-error`
+with no `--log`. That log has the versions, the times, `outcome: "error"` and
+`stop_reason: "workflow-error"` only. A resumed run posts a new log, and the
+moot uses the newest log of each issue. There is no log for `--dry-run`, for
+skipped issues, or when the Workflow tool is missing.
+
+## Moot
+
+`/chaos:moot [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--tools]` reads the quest
+logs of the issues closed in the last 7 days, or in the date range given. Only
+logs from `OWNER`, `MEMBER` and `COLLABORATOR` comments count. Closed issues with
+no log show as "done by hand".
+
+It writes the report `docs/findings/<until>-moot.md` and proposes one change for
+each problem. Each proposal has an owner tag: `repo` (a file of this repository)
+or `plugin` (a file of the chaos plugin, raised as an issue on
+`JackScammell/Parliament-Of-Chaos`). The moot never commits the report, never
+changes quest and never installs a plugin.
+
+| Problem code | Fires when |
+|---|---|
+| `slow-stage` | the median of a stage is `SLOW_STAGE_MINUTES` (30, a constant in `src/moot/moot.py`) or more |
+| `loop-cap` | one or more review loops stopped `not-converged` |
+| `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
+| `common-stop` | a stop reason other than `approved`, `known-limits` and `no-bot` appears in 2 or more stopped, handed-over or error quests |
+| `many-limits` | the median of known limits for each quest is 3 or more |
+| `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v` |
+| `window-truncated` | the list of closed issues has 200 entries |
+
+**Tools that could help.** `moot.py discover` reads the marketplace lists under
+`~/.claude/plugins` and proposes at most 5 LSP or MCP plugins for the build,
+review or trial stages. It uses no network, runs no command from a marketplace
+file and skips installed plugins and plugins with more than 5 skills. Marketplace
+text is third-party data: names are checked, Markdown characters are removed from
+descriptions, and a local source must stay inside its marketplace folder. A
+remote entry is marked "Not checked: remote source, review before install". MCP
+servers outside a marketplace are out of scope: there is no trusted list of them
+on this computer.
+
+**Run it each week.** Use `/schedule`, not `/loop`: a `/loop` task stops when the
+session ends. The moot tells you how to create the task and does not create it.
+The task runs in the cloud, so the tools section says "Not checked on this run"
+there. The repository's `.claude/settings.json` must enable the chaos plugin. See
+`commands/moot.md`, "Run it each week".
 
 ## The charter
 
