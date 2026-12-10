@@ -115,7 +115,7 @@ All 69 commands are declared in [`commands/manifest.yaml`](commands/manifest.yam
 | `/scaffold` | Generate convention-compliant boilerplate by reading existing patterns |
 | `/quest <issues...>` | *(experimental)* Take one or more issues from plan to pull request, then through the review bot, under the repository charter. Pushes and opens PRs; merges only when `.github/charter.yml` allows it. See [docs/quest.md](docs/quest.md) |
 | `/setup-charter [--dry-run] [--add-host <host>]` | *(experimental)* Write the repository charter (`.github/charter.yml`) for `/quest`: detects what it can, asks the rest one question at a time, and opens a PR it never merges. `--add-host` adds a host that the trial guard refused (see [docs/trial.md](docs/trial.md)). |
-| `/trial [<pr>]` | *(experimental)* Prove that a change works before review: run every repository check, then a scribe writes a test scroll from the issue and plan and a tester follows it in the running app, with screenshots. Local hosts and made-up data only. `/quest` runs it in its build loop. See [docs/trial.md](docs/trial.md) |
+| `/trial [<pr>] [--issue <n>] [--checks-only] [--post] [--sweep] [--allow-external]` | *(experimental)* Prove that a change works before review: run every repository check, then a scribe writes a test scroll from the issue and plan and a tester follows it in the running app, with screenshots. Local hosts and made-up data only. `/quest` runs it in its build loop. `--allow-external` runs code from outside authors on this computer; see [docs/trial.md](docs/trial.md). |
 
 ### Quality
 

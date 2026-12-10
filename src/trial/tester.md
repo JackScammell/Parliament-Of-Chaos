@@ -68,7 +68,7 @@ Return this object and save it to `<run-dir>/report.json`:
   "head": "<git rev-parse HEAD of the worktree>",
   "guard": "pass",
   "guard_rows": [],
-  "status_line": "TRIAL status pass checks=2/2 shots=1",
+  "status_line": "TRIAL status pass checks=2/2 shots=1 head=<the same 40-character SHA>",
   "browser": "playwright-mcp",
   "checks": [{ "i": 1, "command": "npm test", "status": "pass", "seconds": 41, "first_error": "" }],
   "up": "pass",

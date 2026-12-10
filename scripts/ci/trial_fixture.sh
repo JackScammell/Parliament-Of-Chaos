@@ -223,6 +223,12 @@ expect "status: check 1 pass, check 2 not run" 1 status; has "status: counts" "c
 expect "check: fail row" 1 check 2
 arg run=2; expect "run folder: run 2" 0 guard --new-run
 expect "status: counts only this run" 1 status; has "status: run 2 is empty" "checks=0/2 shots=0"
+has "status: no git workdir gives head=unknown" "head=unknown"
+# The status line carries the workdir HEAD that the script read itself.
+new_case; arg check=true
+git -C "$C/wt" init -q && git -C "$C/wt" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m t
+expect "status: head, check 1" 0 check 1; expect "status: head" 0 status
+has "status: the line ends with the workdir HEAD" "TRIAL status pass checks=1/1 shots=0 head=$(git -C "$C/wt" rev-parse HEAD)"
 
 # ---------- app and checks ----------
 P="$(free_port)"
@@ -247,6 +253,15 @@ expect "up: never ready" 1 up
 if gone 'sleep 61'; then ok; else bad "up: never ready leaves nothing"; pkill -f '^sleep 61'; fi
 new_case; arg "start=true"; arg "ready=true"
 expect "up: detached with no stop" 1 up; has "up: detached reason" "detached-without-stop"
+# A start that fails within 5 s is start-failed, also when a stop is set.
+new_case; arg "start=false"; arg "stop=true"; arg "ready=true"
+expect "up: a start that fails" 1 up; has "up: start-failed reason" "TRIAL up fail start-failed"
+if grep -q "^up${TAB:-	}fail" "$C/t/runs/1/checks.tsv" 2>/dev/null; then ok; else bad "up: start-failed writes an up fail row"; fi
+new_case; arg "start=sleep 69"
+expect "up: no ready key" 1 up; has "up: no-ready reason" "TRIAL up fail no-ready"
+if gone 'sleep 69'; then ok; else bad "up: no-ready stops the app"; pkill -f '^sleep 69'; fi
+new_case; arg "ready=true"
+expect "up: no start key" 2 up; has "up: no-start reason" "TRIAL up error no-start"
 # A detached start with a stop (docker compose up -d / down): up passes, down runs stop.
 new_case; arg "start=true"; arg "stop=touch $C/stopped"; arg "ready=true"
 expect "up: detached with a stop" 0 up; expect "down: runs stop" 0 down
@@ -298,6 +313,8 @@ if gone 'sleep 34'; then ok; else bad "prepare: nothing left"; pkill -f '^sleep 
 new_case; arg "seed=sleep 35 & wait"; arg check_seconds=2; arg ready_seconds=300; arg "start=sleep 64"; arg "ready=true"
 expect "seed: limited by check_seconds" 1 up; has "seed: timeout" "seed-timeout"
 if gone 'sleep 35'; then ok; else bad "seed: timeout leaves nothing"; pkill -f '^sleep 35'; fi
+arg check=true; expect "seed fail: check 1 pass" 0 check 1
+expect "status: a failed seed fails the status" 1 status; has "status: seed fail counts" "TRIAL status fail checks=1/1"
 new_case; arg "seed=sleep 2"; arg check_seconds=60; arg ready_seconds=300; arg "start=sleep 65"; arg "ready=true"
 expect "seed: the min rule never gives zero" 0 up; expect "seed: down" 0 down
 # The caps (580/300): with no cap, ready_seconds=99999 would give the seed a time
@@ -350,6 +367,8 @@ user path|3|url: http://localhost/\nfile at /Users/jo/notes.txt|||user-path|/Use
 no url line|3|Leavers: 3 rows|||no-url|
 about:blank is exempt|0|url: about:blank\nhello||||
 connection string, no secret|3|url: http://localhost/\nHost=db.example.test;Port=5432;|||connection-string|db.example.test
+db tool host flag|3|url: http://localhost/\npsql -h db.example.test -c x|||data-store|db.example.test
+db tool help flag|0|url: http://localhost/\npsql --help||||
 EOF
 new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\nclean text\n' > "$C/t/runs/1/shots/S1.txt"
 printf '#!/usr/bin/env bash\necho "token %s"\n' "$FAKE_SLACK" > "$STUB/tesseract"; chmod +x "$STUB/tesseract"
@@ -363,6 +382,16 @@ new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"
 expect "scan: no S1.txt" 3 scan 1; has "scan: no-text" "held-no-text"
 new_case; mkdir -p "$C/t/runs/1/shots"; printf '\377\330\377\340JFIF' > "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
 expect "scan: a JPEG named .png" 3 scan 1; has "scan: not-png" "held-not-png"
+# Symlinks are held: the scan never follows a link out of the run folder.
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/real.png"; ln -s "$C/real.png" "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
+expect "scan: a symlinked S1.png" 3 scan 1; has "scan: symlinked png" "held-no-file"
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/clean.txt"; ln -s "$C/clean.txt" "$C/t/runs/1/shots/S1.txt"
+expect "scan: a symlinked S1.txt" 3 scan 1; has "scan: symlinked text" "held-no-text"
+# With a file argument, the scan reads that file (the copy that pictures.sh uploads).
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
+printf '\377\330\377\340JFIF' > "$C/copy.png"
+expect "scan: the file argument is scanned" 3 scan 1 "$C/copy.png"; has "scan: file argument not-png" "held-not-png"
+expect "scan: with no file argument, shots/S1.png" 0 scan 1
 
-echo "trial fixture: $PASS passed, $FAIL failed"
+echo "trial fixture: $PASS passed, $FAIL failed (${SECONDS}s)"
 [ "$FAIL" -eq 0 ]

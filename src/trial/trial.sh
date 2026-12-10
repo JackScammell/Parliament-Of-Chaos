@@ -11,8 +11,10 @@
 #   check <i>           run check command i (1-based)
 #   up                  seed, start and wait for ready (with a watchdog)
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
-#   scan <id>           secret scan of shots/S<id>.png before an upload
-#   status              TRIAL status <pass|fail> checks=<p>/<t> shots=<n>
+#   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that
+#                       is uploaded) before an upload
+#   status              TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
+#                       (<sha>: the workdir HEAD, 40 hex, or `unknown`)
 #   down                stop the app this folder started (safe twice)
 #
 # Input: <trial-dir>/trial.args, `key=value` lines (a list repeats its key).
@@ -500,7 +502,7 @@ up_fail() { # reason
   finish fail "$1"
 }
 do_up() {
-  local start seed limit pid rc t c k
+  local start seed limit pid rc t c k code
   UP_START=$(date +%s)
   ensure_run_dir
   do_down   # a left-over app from this folder
@@ -555,7 +557,9 @@ do_up() {
 do_scan() {
   local id="$1" png txt res host url_line text
   case "$id" in ''|*[!A-Za-z0-9_-]*) finish error bad-step-id ;; esac
-  png="$RUN_DIR/shots/S$id.png"; txt="$RUN_DIR/shots/S$id.txt"; res="$RUN_DIR/shots/S$id.scan"
+  # With a second argument, scan that file (the copy that pictures.sh uploads),
+  # so the scanned bytes are the uploaded bytes.
+  png="${2:-$RUN_DIR/shots/S$id.png}"; txt="$RUN_DIR/shots/S$id.txt"; res="$RUN_DIR/shots/S$id.scan"
   held() { echo "held $1" > "$res"; finish refused "held-$1"; }
   [ -d "$RUN_DIR/shots" ] || finish error no-shots
   [ -f "$png" ] && [ ! -L "$png" ] || held no-file
@@ -575,7 +579,7 @@ $(tesseract "$png" stdout 2>/dev/null)"; fi
   printf '%s\n' "$text" | grep -qE '[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]*@' && held url-credentials
   printf '%s\n' "$text" | grep -qiE "($DS_SCHEME_WORDS|jdbc:[a-z]+)://" && held data-store
   printf '%s\n' "$text" | grep -qiE '(^|[;"'"'"'=[:space:]])(server|data source)[[:space:]]*=[^;]+;|(^|[;"'"'"'[:space:]])(host|address|addr|hostname)[[:space:]]*=[^;]+;' && held connection-string
-  printf '%s\n' "$text" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)[[:space:]].*(-h|-S|--host)" && held data-store
+  printf '%s\n' "$text" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]].*)?[[:space:]](-h|-S|--host)" && held data-store
   echo pass > "$res"
   finish pass clean
 }
@@ -609,7 +613,7 @@ case "$CMD" in
     guard_in_run "$id" "$c"
     run_limited "$CHECK_SECONDS" "$RUN_DIR/out/$id.txt" "$c"
     [ "$RL_STATUS" = pass ] && finish pass "run-$id" || finish fail "run-$id-$RL_STATUS" ;;
-  scan) do_scan "${3:-}" ;;
+  scan) do_scan "${3:-}" "${4:-}" ;;
   status)
     total="$(arg_list check | grep -c .)"
     passed=0; bad=0
@@ -619,7 +623,10 @@ case "$CMD" in
     fi
     shots=0; for f in "$RUN_DIR"/shots/S*.png; do [ -f "$f" ] && shots=$((shots + 1)); done
     if [ "$passed" -eq "$total" ] && [ "$bad" -eq 0 ]; then st=pass; else st=fail; fi
-    echo "TRIAL status $st checks=$passed/$total shots=$shots"
+    # The head this script measured, so the merge gate does not rest on a typed value.
+    head="$(git -C "$WORKDIR" rev-parse HEAD 2>/dev/null)"
+    case "$head" in *[!0-9a-f]*|'') head=unknown ;; esac; [ "${#head}" -eq 40 ] || head=unknown
+    echo "TRIAL status $st checks=$passed/$total shots=$shots head=$head"
     [ "$st" = pass ] && exit 0 || exit 1 ;;
   down) do_down; finish pass down ;;
 esac

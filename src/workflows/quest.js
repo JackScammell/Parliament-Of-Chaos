@@ -319,6 +319,15 @@ function refusalAdvice(rows) {
 }
 
 const STEP_CODES = ['no-browser', 'not-isolated', 'external-redirect', 'sign-in', 'refused', 'tool-error', 'app-down']
+// Earlier agents may return a short SHA. The full SHA (checked against FULL_SHA first)
+// matches when it is equal to the known SHA, or when the known SHA has 7 or more
+// characters and the full SHA starts with it.
+function sameSha(full, known) {
+  if (typeof full !== 'string' || typeof known !== 'string') return false
+  return full === known || (known.length >= 7 && full.startsWith(known))
+}
+function sameHead(a, b) { return sameSha(a, b) || sameSha(b, a) }
+
 // The trial result as a review verdict (section 7.2). Every finding is high, with a stable section.
 function trialVerdict(report, mode, scroll, C) {
   if (!report) return null
@@ -347,10 +356,12 @@ function trialVerdict(report, mode, scroll, C) {
       if (m && !ev.some(x => new RegExp(`(?:^|/)S${m[1]}\\.txt$`).test(String(x)))) shape(`screenshot S${m[1]} has no S${m[1]}.txt`)
     }
   }
-  const st = String(report.status_line || '').match(/^TRIAL status (pass|fail) checks=(\d+)\/(\d+) shots=(\d+)$/)
+  // trial.sh prints the HEAD it read itself; the report head must be the same SHA.
+  const st = String(report.status_line || '').match(/^TRIAL status (pass|fail) checks=(\d+)\/(\d+) shots=(\d+) head=([0-9a-f]{40})$/)
   const pngs = new Set(steps.flatMap(s => (Array.isArray(s.evidence) ? s.evidence : []).filter(e => /\.png$/.test(String(e)))))
   if (!st) shape('no status line')
   else if (Number(st[2]) !== checks.filter(c => c.status === 'pass').length || Number(st[3]) !== cmds.length || Number(st[4]) !== pngs.size) shape('the status line counts differ from the report')
+  else if (!sameHead(st[5], String(report.head || ''))) shape('the status line head differs from the report head')
   else if (st[1] === 'fail' && checks.every(c => c.status === 'pass') && report.up !== 'fail') F('trial prepare or seed fails', 'trial:prepare', 'read checks/prepare.log and checks/seed.log')
   checks.forEach(c => { if (c.status !== 'pass') F(`trial check fails: ${cell(cmds[c.i - 1] || c.command || `check ${c.i}`)}`, `trial:check:${c.i}`, c.first_error) })
   if (report.up === 'fail') F('trial app not ready', 'trial:up', 'the app did not answer on the ready address; read checks/up.log')
@@ -360,13 +371,13 @@ function trialVerdict(report, mode, scroll, C) {
     if (s.result === 'fail') F(`trial step ${s.id} fails`, `trial:${s.id}`, `expected: ${(want && want.expect) || ''}; observed: ${s.observed || ''}`)
     else if (s.result === 'blocked' && !(report.up === 'fail' && s.code === 'app-down')) F(`trial step ${s.id} blocked: ${STEP_CODES.includes(s.code) ? s.code : 'tool-error'}`, `trial:${s.id}`, s.observed || '')
   }
-  return { verdict: fs.length ? 'REJECT' : 'APPROVE', findings: fs }
+  return { verdict: fs.length ? 'REJECT' : 'APPROVE', findings: fs, head: st ? st[5] : '' }
 }
 
 // The PR block (section 7.3). No log text, values, paths or hosts.
 function trialMarkdown(trial, C) {
-  const out = ['<!-- chaos:trial evidence -->']
   if (!trial) return ''
+  const out = ['<!-- chaos:trial evidence -->']
   const ev = (trial.evidence || [])[0] || {}
   if (trial.status === 'refused') {
     const keys = [...new Set((trial.guard_rows || []).map(r => String(r.source || '').replace(/^.*[:]/, '').replace(/[^A-Za-z0-9_.-]/g, '')).filter(Boolean))]
@@ -403,7 +414,7 @@ function mergeDecision({ charter, reason, verdict, botRound, files, limits, tria
   if (charter.trial && charter.trial.mode !== 'off') {
     const t = trial || {}
     const skippedOk = t.status === 'skipped' && ['no-checks', 'no-user-paths'].includes(t.skip_reason)
-    const passOnHead = t.status === 'pass' && typeof t.head === 'string' && typeof head === 'string' && (t.head === head || (t.head.length >= 7 && head.startsWith(t.head)))
+    const passOnHead = t.status === 'pass' && typeof t.head === 'string' && typeof head === 'string' && t.head.length >= 7 && sameHead(t.head, head)
     if (!skippedOk && !passOnHead) return { merge: false, why: 'trial not passed on the PR head: needs a person' }
   }
   if (reason === 'known-limits' && !charter.merge.when.includes('known_limits')) return { merge: false, why: '' }
@@ -443,7 +454,7 @@ const S = {
   posted: { type: 'object', properties: { urls: STRS, rev: INT }, required: ['urls'] },
   ok: { type: 'object', properties: { ok: BOOL, note: STR }, required: ['ok'] },
   repost: { type: 'object', properties: { ok: BOOL, note: STR, files: STRS }, required: ['ok', 'files'] },
-  fix: { type: 'object', properties: { head: STR, files_touched: STRS, files: STRS, open_questions: INT, refused: BOOL, guard: { type: 'array', items: GUARD_ROW }, outcomes: { type: 'array', items: { type: 'object', properties: { finding_id: STR, action: { type: 'string', enum: ['fixed', 'limit'] }, kind: { type: 'string', enum: LIMIT_KINDS }, reason: STR }, required: ['finding_id', 'action'] } } }, required: ['outcomes'] },
+  fix: { type: 'object', properties: { head: STR, files_touched: STRS, files: STRS, open_questions: INT, refused: BOOL, guard_error: BOOL, guard: { type: 'array', items: GUARD_ROW }, outcomes: { type: 'array', items: { type: 'object', properties: { finding_id: STR, action: { type: 'string', enum: ['fixed', 'limit'] }, kind: { type: 'string', enum: LIMIT_KINDS }, reason: STR }, required: ['finding_id', 'action'] } } }, required: ['outcomes'] },
   worktree: { type: 'object', properties: { path: STR, head: STR, ahead: INT, behind: INT, diverged: BOOL }, required: ['path'] },
   implement: { type: 'object', properties: { ok: BOOL, head_sha: STR, tests: STR, refused: BOOL, guard: { type: 'array', items: GUARD_ROW } }, required: ['ok'] },
   diff: { type: 'object', properties: { files: STRS, diff_file: STR }, required: ['files'] },
@@ -483,6 +494,11 @@ if (A.version !== 1 || !Array.isArray(A.issues)) {
 const resolved = resolveCharter(A.charter_raw)
 const C = resolved.charter
 const warnings = resolved.warnings.slice()
+// The trial prompts name the trial scripts by the plugin root: never send a literal
+// ${CLAUDE_PLUGIN_ROOT}, which an agent shell may not set (then the guard call fails).
+if (trialActive() && !A.plugin_root) {
+  return { version: 1, error: 'args.plugin_root is missing: the trial needs it to run the guard (no-plugin-root)', quests: [] }
+}
 const RULES = C.writing.rules.length ? `Writing rules for every text you write: ${C.writing.rules.join(' ')}` : ''
 
 // ---------- runtime helpers ----------
@@ -637,7 +653,7 @@ function reviewPrompt(q, ctx, a, round, half) {
   const trialFilesHint = built && half === 'council' && rd && isTrialFilesReviewer(ctx, a)
     ? `\nTrial files: compare ${rd}/report.json with ${rd}/checks.tsv, the logs in ${rd}/checks/ and ${rd}/shots/. A mismatch is a high finding with where.section "trial:report".`
     : ''
-  const guard = built && half === 'council' ? guardLine(q) : ''
+  const guard = built && half === 'council' ? guardLine(q, true) : ''
   return `${brief(q)}
 You are the ${a.role || a.key} on the ${half} for the ${ctx.stage} stage of quest #${q.n}, round ${round}. Target: ${target}
 ${angle ? `Your angle: ${angle}` : 'Review from your own angle as your agent definition says.'}
@@ -677,6 +693,7 @@ Return files_touched (paths you changed)${ctx.stage === 'plan' ? ', files (every
   { label: L(q, `${ctx.stage} fix r${round}`), phase: ctx.phase, schema: S.fix, agentType: 'general-purpose' })
   if (!r) throw new Stop(`${ctx.name}-failed`)
   if (r.refused) throw refusedStop(r.guard)
+  if (r.guard_error) throw new Stop('trial-guard-error')
   if (ctx.stage !== 'plan') q.fixSeq++
   const byId = {}
   for (const o of r.outcomes || []) byId[o.finding_id] = o
@@ -820,22 +837,21 @@ Write the result to ${q.dir}/known-limits.json. Return limits, dropped and max_i
   q.dropped = r.dropped || []
 }
 
-// The sweep runs once per run: worktreeStage sets swept only after an agent call
-// that carried the line came back.
-let swept = false
-function sweepLine() {
-  if (swept || C.trial.mode !== 'full' || C.trial.screenshots !== 'release') return ''
-  return `\nThen run bash ${PICTURES_SH} sweep once (it deletes the trial screenshots of merged and closed PRs); a failure is not a stop.`
+// The screenshot sweep: one call of its own, once per run, before the first worktree.
+// It deletes release assets on GitHub, so its result is checked; a failure is a warning.
+async function sweepStage() {
+  if (C.trial.mode !== 'full' || C.trial.screenshots !== 'release') return
+  const r = await call(`Run cd ${A.repo_path} && bash ${PICTURES_SH} sweep once (Bash timeout 600000). It deletes the trial screenshots of merged and closed PRs of ${A.repo}. Return ok true when its last line starts with "PICTURES sweep ok", and note = that last line. Change nothing else. ${NO_PUSH}`,
+  { label: 'trial: sweep', phase: 'Build', schema: S.ok, agentType: 'general-purpose', effort: 'low' })
+  if (!r || !r.ok) warnings.push(`trial sweep: ${(r && r.note) ? redact(r.note).slice(0, 120) : 'no result'}`)
 }
 async function worktreeStage(q, fetchBase) {
-  let sweep = ''
   const r = await serial(() => callRetry(`${brief(q)}
 Make the worktree for quest #${q.n}. Path: ${q.dir}/wt. Branch: ${q.branchName}. Work from ${A.repo_path}.${fetchBase ? ` First run git -C ${A.repo_path} fetch origin ${q.base}: an earlier quest in this batch merged.` : ''}
 If git worktree list --porcelain shows the branch, reuse that path. Otherwise git worktree add ${q.dir}/wt ${q.branchName} when the branch exists (local or origin/${q.branchName}), else git worktree add -b ${q.branchName} ${q.dir}/wt origin/${q.base}.
-When origin/${q.branchName} exists, compare the worktree HEAD with it: return ahead and behind counts. If only behind, pull with --ff-only; if both, set diverged true and change nothing. ${NO_PUSH}${(sweep = sweepLine())}`,
+When origin/${q.branchName} exists, compare the worktree HEAD with it: return ahead and behind counts. If only behind, pull with --ff-only; if both, set diverged true and change nothing. ${NO_PUSH}`,
   { label: L(q, 'worktree'), phase: 'Build', schema: S.worktree, agentType: 'general-purpose', effort: 'low' }))
   if (!r) throw new Stop('worktree-failed')
-  if (sweep) swept = true
   if (r.diverged) throw new Stop('diverged')
   q.wt = r.path
   if (r.head) q.head = r.head
@@ -843,15 +859,20 @@ When origin/${q.branchName} exists, compare the worktree HEAD with it: return ah
 }
 
 // ---------- /chaos:trial (#120): runtime ----------
-const ROOT = A.plugin_root || '${CLAUDE_PLUGIN_ROOT}'
+// Set whenever the trial is active (the start-up check above).
+const ROOT = A.plugin_root || ''
 const TRIAL_SH = `${ROOT}/src/trial/trial.sh`
 const PICTURES_SH = `${ROOT}/src/trial/pictures.sh`
 // The guard runs when the trial does: mode full, or mode checks with check commands (decision 2).
 function trialActive() { return C.trial.mode === 'full' || (C.trial.mode === 'checks' && C.checks.commands.length > 0) }
 function trialDir(q) { return `${q.dir}/trial` }
-function guardLine(q) {
+// reviewer: a council reviewer returns a verdict, so a guard error becomes a finding there.
+function guardLine(q, reviewer) {
   if (!trialActive()) return ''
-  return `\nTrial guard: run bash ${TRIAL_SH} guard ${trialDir(q)} before you run any check (if ${trialDir(q)}/trial.args is missing, write the text below to it first). On exit 3, change nothing more and return refused true with guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). Do not change files in the trial folder ${trialDir(q)}, except trial.args when it is missing.\n${fence(trialArgsText(C, q.wt, 0))}`
+  const onError = reviewer
+    ? 'run no check and give a high finding with where.section "trial:guard" and the last line of the guard output'
+    : 'run no check, change nothing more and return guard_error true'
+  return `\nTrial guard: run bash ${TRIAL_SH} guard ${trialDir(q)} before you run any check (if ${trialDir(q)}/trial.args is missing, write the text below to it first). On exit 3, change nothing more and return refused true with guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). On any other non-zero exit (a guard error, or a missing script), ${onError}. Never run a check outside the guard. Do not change files in the trial folder ${trialDir(q)}, except trial.args when it is missing.\n${fence(trialArgsText(C, q.wt, 0))}`
 }
 let trialChain = Promise.resolve()
 function trialSerial(fn) { const p = trialChain.then(fn); trialChain = p.catch(() => {}); return p }
@@ -937,7 +958,7 @@ async function trial(ctx) {
   // The merge gate rests on the head the runner measured, not on the script's own value.
   const rh = String(report.head || ''), qh = String(q.head || '')
   if (!rh) v.findings.push({ severity: 'high', what: 'trial report has no head', where: { section: 'trial:report' }, fix: 'the runner must report the worktree HEAD it measured', source: 'trial' })
-  else if (qh && !sameSha(rh, qh) && !sameSha(qh, rh)) v.findings.push({ severity: 'high', what: 'trial ran on another head', where: { section: 'trial:report' }, fix: 'the worktree HEAD differs from the expected head', source: 'trial' })
+  else if (qh && !sameHead(rh, qh)) v.findings.push({ severity: 'high', what: 'trial ran on another head', where: { section: 'trial:report' }, fix: 'the worktree HEAD differs from the expected head', source: 'trial' })
   if (v.findings.length) v.verdict = 'REJECT'
   const steps = (report.steps || [])
   // Blocked: only blocked steps went wrong (no failed step and no failed check).
@@ -949,7 +970,8 @@ async function trial(ctx) {
   const sc = tester ? q.scroll.steps : []
   const summary = `checks ${pass}/${C.checks.commands.length} pass${tester ? `; scroll ${steps.filter(s => s.result === 'pass').length} of ${sc.length} steps pass` : ''}${!tester && full ? (q.scrollFailed ? '; no scroll: scribe failed' : '; no user-facing path changed') : ''}`
   const shots = steps.filter(s => (s.evidence || []).some(e => /\.png$/.test(String(e)))).map(s => s.id)
-  const head = report.head || q.head
+  // The head that trial.sh printed in the status line; trialVerdict checked it against report.head.
+  const head = v.head || report.head || q.head
   return Object.assign(base, {
     head, status, verdict: v.verdict, findings: v.findings, run: k, run_dir: `${trialDir(q)}/runs/${k}`,
     evidence: [{
@@ -1002,9 +1024,10 @@ Run bash ${PICTURES_SH} publish ${q.trial.run_dir} ${q.pr} (Bash timeout 600000)
   { label: L(q, 'trial: pictures'), phase: q.stage === 'ship' ? 'Ship' : 'Bot', schema: S.ok, agentType: 'general-purpose', effort: 'low' })
   if (!r || !r.ok) warnings.push(`#${q.n} trial pictures: ${(r && r.note) ? redact(r.note).slice(0, 120) : 'no result'}`)
 }
-function trialBlockStep(q, n) {
+// lead starts the step: a step number in a numbered prompt ('3b. Replace'), a word in prose ('Then replace').
+function trialBlockStep(q, lead) {
   if (!q.trial || !trialActive() || q.trialBlockHead === q.trial.head) return ''
-  return `${n}. Replace the block between the chaos:trial evidence markers in the PR body (gh pr edit ${q.pr} --body-file) with the block below; if the markers are missing, add it before "## Risks".
+  return `${lead} the block between the chaos:trial evidence markers in the PR body (gh pr edit ${q.pr} --body-file) with the block below; if the markers are missing, add it before "## Risks".
 Trial block:
 ${trialMarkdown(q.trial, C)}
 `
@@ -1014,7 +1037,7 @@ async function buildStage(q) {
   q.stage = 'build'
   if (q.start === 'plan' || q.start === 'capture') {
     const guardFirst = trialActive()
-      ? `\nBefore anything else, write exactly this text to ${trialDir(q)}/trial.args and run bash ${TRIAL_SH} guard ${trialDir(q)}. On exit 3, change nothing and return ok false, refused true and guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source).\n${fence(trialArgsText(C, q.wt, 0))}`
+      ? `\nBefore anything else, write exactly this text to ${trialDir(q)}/trial.args and run bash ${TRIAL_SH} guard ${trialDir(q)}. On exit 3, change nothing and return ok false, refused true and guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). On any other non-zero exit (a guard error, or a missing script), change nothing, run no check and return ok false with tests set to the last line of the guard output.\n${fence(trialArgsText(C, q.wt, 0))}`
       : ''
     const impl = () => callRetry(`${brief(q)}
 You are the implementer for issue #${q.n}. Plan: ${q.dir}/plans/plan.md (approved; follow it exactly). Work only in the worktree ${q.wt} on branch ${q.branchName}. Do not fetch.${guardFirst}
@@ -1143,7 +1166,7 @@ ${fence(open.map(f => ({ id: f.id, severity: f.severity, what: f.what, where: f.
       await fixRound(q, fctx, toFix, q.botRound, `bot round ${q.botRound}`)
       await reviewLoop(q, 'bot-fix', { botRound: q.botRound, since: before, scope: `Scope: only the commits since ${before} that answer ${q.dir}/bot/round-${q.botRound}.md. Re-check only those fixes.` })
     }
-    const tb = trialBlockStep(q, '3b')
+    const tb = trialBlockStep(q, '3b. Replace')
     const p = await callRetry(`${brief(q)}
 Bot round ${q.botRound} on PR #${q.pr}, branch ${q.branchName} in ${q.wt}.
 1. ${toFix.length ? `Push with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop.` : 'There are no new commits; do not push.'}
@@ -1168,10 +1191,12 @@ Return head (the new head, the full 40-character SHA), pushed, on_remote, push_r
 async function pushUnpushed(q) {
   const since = `origin/${q.branchName}`
   await reviewLoop(q, 'bot-fix', { botRound: 0, since, scope: `Scope: only the local commits since ${since}, which were never pushed.` })
-  const tb = trialBlockStep(q, '-')
+  // The body edits come before the re-run comment, so the bot reviews the new body.
+  const tb = trialBlockStep(q, 'Then replace')
   const p = await callRetry(`${brief(q)}
-Push branch ${q.branchName} from ${q.wt} with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). Then replace the block between the chaos:quest known-limits markers in the PR body with the block below (gh pr edit ${q.pr} --body-file). Then post a PR comment on #${q.pr} with exactly "${C.bot.rerun_comment}". ${POSTING_RULE}
-${tb}Known limits block:
+Push branch ${q.branchName} from ${q.wt} with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). Then replace the block between the chaos:quest known-limits markers in the PR body with the block below (gh pr edit ${q.pr} --body-file).
+${tb}Then post a PR comment on #${q.pr} with exactly "${C.bot.rerun_comment}". ${POSTING_RULE}
+Known limits block:
 ${limitsMarkdown(q, true)}
 Return head (the full 40-character SHA), pushed, on_remote, push_rejected and posted_at.`,
   { label: L(q, 'bot: push unpushed'), phase: 'Bot', schema: S.push, agentType: 'general-purpose' })
@@ -1185,13 +1210,6 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and po
 
 // The merge is pinned to a full SHA from gh: 40 lowercase hex characters.
 const FULL_SHA = /^[0-9a-f]{40}$/
-// Earlier agents may return a short SHA. The full SHA (checked against FULL_SHA first)
-// matches when it is equal to the known SHA, or when the known SHA has 7 or more
-// characters and the full SHA starts with it.
-function sameSha(full, known) {
-  if (typeof full !== 'string' || typeof known !== 'string') return false
-  return full === known || (known.length >= 7 && full.startsWith(known))
-}
 
 async function handOver(q, why) {
   const who = C.after.request_review
@@ -1239,12 +1257,15 @@ Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (the full 40-characte
     q.prFiles = fresh.files
     d = decide()
     if (!d.merge) return handOver(q, d.why)
+    const putBlock = retried && q.trialBlockHead !== q.trial.head
+    const delPics = C.trial.mode === 'full' && C.trial.screenshots === 'release'
+    const step4 = `${putBlock ? `first replace the block between the chaos:trial evidence markers in the PR body (gh pr edit ${q.pr} --body-file) with the trial block below, then ` : ''}run gh pr merge ${q.pr} --${C.merge.method} --match-head-commit ${q.head}`
     const m = await callRetry(`${brief(q)}
 Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
 1. Check that the head SHA is still ${q.head} (else return head_changed true) and that the PR is mergeable.
 2. Wait for the required checks with gh pr checks ${q.pr} --watch. If any fail, return their names in checks_failed and stop.
 3. If the PR is behind or conflicts: merge origin/${q.base} in ${q.wt}, run the checks, push (never --force), post "${C.bot.rerun_comment}", and return behind true, head (the full 40-character SHA) and posted_at.
-4. Else ${retried && q.trialBlockHead !== q.trial.head ? `first replace the block between the chaos:trial evidence markers in the PR body (gh pr edit ${q.pr} --body-file) with the trial block below, then ` : ''}run gh pr merge ${q.pr} --${C.merge.method} --match-head-commit ${q.head}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.${C.trial.mode === 'full' && C.trial.screenshots === 'release' ? `\n5. After a merge, run bash ${PICTURES_SH} delete ${q.pr} once; a failure is not a stop.` : ''}${retried && q.trialBlockHead !== q.trial.head ? `\n${POSTING_RULE}\nTrial block:\n${trialMarkdown(q.trial, C)}` : ''}`,
+4. Else ${step4}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.${delPics ? `\n5. After a merge, run bash ${PICTURES_SH} delete ${q.pr} once; a failure is not a stop.` : ''}${putBlock ? `\n${POSTING_RULE}\nTrial block:\n${trialMarkdown(q.trial, C)}` : ''}`,
     { label: L(q, 'after: merge'), phase: 'After', schema: S.merge, agentType: 'general-purpose' })
     if (!m) throw new Stop('merge-failed')
     if (m.merged) { q.outcome = 'merged'; return }
@@ -1341,6 +1362,8 @@ for (const q of quests) {
   else if (q.start === 'closed') { q.outcome = 'stopped'; q.stopReason = 'closed-pr: needs a person' }
   else { q.building = q.start !== 'bot'; if (q.building) building++ }
 }
+
+if (quests.some(q => !q.outcome)) await sweepStage()
 
 // Resumed quests (open PR, or a branch with no PR) start at once; they make no new plan.
 const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start === 'review')).map(q => guard(q, async () => {

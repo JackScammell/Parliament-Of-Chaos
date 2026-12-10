@@ -112,12 +112,17 @@ const allowUrl = RC({ trial: Object.assign({}, FULL_T, { url: 'http://app.local:
 check('trial charter: a url on an allow_hosts name stays full', allowUrl.charter.trial.mode === 'full' && !allowUrl.warnings.length, allowUrl.warnings)
 
 const CC = cmds => ({ checks: { commands: cmds } })
-const rep_ = (o = {}) => Object.assign({ head: 'h', guard: 'pass', guard_rows: [], status_line: 'TRIAL status pass checks=1/1 shots=1', browser: 'playwright-mcp',
-  checks: [{ i: 1, command: 'npm test', status: 'pass', seconds: 3 }], up: 'pass', steps: [{ id: 'S1', result: 'pass', evidence: ['shots/S1.png', 'shots/S1.txt'] }] }, o)
+// trial.sh status ends with head=<40 hex>; withHead adds the report head to a status line that has none.
+const HV = 'c'.repeat(40)
+const withHead = r => (r.status_line && !/ head=/.test(r.status_line) ? Object.assign(r, { status_line: `${r.status_line} head=${r.head}` }) : r)
+const rep_ = (o = {}) => withHead(Object.assign({ head: HV, guard: 'pass', guard_rows: [], status_line: 'TRIAL status pass checks=1/1 shots=1', browser: 'playwright-mcp',
+  checks: [{ i: 1, command: 'npm test', status: 'pass', seconds: 3 }], up: 'pass', steps: [{ id: 'S1', result: 'pass', evidence: ['shots/S1.png', 'shots/S1.txt'] }] }, o))
 const SC = { steps: [{ id: 'S1', from: 'issue', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }
 const TV = (r, scroll = SC, mode = 'full', cmds = ['npm test']) => P.trialVerdict(r, mode, scroll, CC(cmds))
 const secs = v => v.findings.map(f => f.where.section).join()
 check('trialVerdict: all pass -> APPROVE', TV(rep_()).verdict === 'APPROVE')
+const shortHead = TV(rep_({ head: HV.slice(0, 7), status_line: `TRIAL status pass checks=1/1 shots=1 head=${HV}` }))
+check('trialVerdict: the head comes from the status line; a short report head of it passes', TV(rep_()).head === HV && shortHead.verdict === 'APPROVE' && shortHead.head === HV, shortHead)
 check('trialVerdict: steps [] with a reason -> APPROVE', TV(rep_({ steps: [], status_line: 'TRIAL status pass checks=1/1 shots=0' }), { steps: [], no_steps_reason: 'a config change' }).verdict === 'APPROVE')
 const noReason = TV(rep_({ steps: [], status_line: 'TRIAL status pass checks=1/1 shots=0' }), { steps: [], no_steps_reason: '' })
 check('trialVerdict: steps [] with no reason -> REJECT trial:scroll', noReason.verdict === 'REJECT' && secs(noReason) === 'trial:scroll')
@@ -145,6 +150,8 @@ for (const [name, r, scroll] of [
   ['a screenshot with no S1.txt', rep_({ steps: [{ id: 'S1', result: 'pass', evidence: ['shots/S1.png'] }] }), SC],
   ['status line counts differ', rep_({ status_line: 'TRIAL status pass checks=1/1 shots=4' }), SC],
   ['no status line', rep_({ status_line: '' }), SC],
+  ['a status line with no head', rep_({ status_line: 'TRIAL status pass checks=1/1 shots=1 head=unknown' }), SC],
+  ['a status line head that is not the report head', rep_({ status_line: `TRIAL status pass checks=1/1 shots=1 head=${'d'.repeat(40)}` }), SC],
 ]) {
   const v = TV(r, scroll)
   check(`trialVerdict shape: ${name} -> REJECT trial:report`, v.verdict === 'REJECT' && v.findings.some(f => f.where.section === 'trial:report'), v)
@@ -173,6 +180,8 @@ check('trialArgsText: workdir, checks, watchdog and run lines', /^workdir=\/tmp\
 const MC = (trial, mode = 'checks') => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial, head: 'a'.repeat(40) })
 check('mergeDecision trial: pass on the PR head -> merge', MC({ status: 'pass', head: 'a'.repeat(40) }).merge)
 check('mergeDecision trial: pass on a short SHA of the head -> merge', MC({ status: 'pass', head: 'aaaaaaa' }).merge)
+const MS = trial => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial, head: 'aaaaaaa' })
+check('mergeDecision trial: a full trial head on a short PR head -> merge (same rule as sameSha)', MS({ status: 'pass', head: 'a'.repeat(40) }).merge && !MS({ status: 'pass', head: 'b'.repeat(40) }).merge)
 check('mergeDecision trial: pass on another head -> no merge', !MC({ status: 'pass', head: 'b'.repeat(40) }).merge && /trial not passed on the PR head/.test(MC({ status: 'pass', head: 'b'.repeat(40) }).why))
 check('mergeDecision trial: fail -> no merge', !MC({ status: 'fail', head: 'a'.repeat(40) }).merge)
 check('mergeDecision trial: no trial -> no merge', !MC(null).merge)
@@ -217,7 +226,7 @@ const DEFAULT = [
   [/build: scribe$/, { surface: 'web', preconditions: [], steps: [{ id: 'S1', from: 'issue: Done looks like 1', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }],
   [/trial \d+: (runner|tester)$/, p => passReport(p)],
   [/trial: read scroll$/, { steps: [], no_steps_reason: 'missing' }],
-  [/trial: (down|pictures)$/, ok],
+  [/trial: (down|pictures|sweep)$/, ok],
   [/ r\d+: /, { verdict: 'APPROVE', findings: [] }],
 ]
 // A passing trial report for the run in the prompt: one row per check, one step per scroll step.
@@ -227,8 +236,8 @@ function passReport(p, over = {}) {
   const ids = tester ? [...p.matchAll(/"id": "(S\d+)"/g)].map(m => m[1]) : []
   const steps = ids.map(id => ({ id, result: 'pass', evidence: [`shots/${id}.png`, `shots/${id}.txt`] }))
   const head = (p.match(/the expected head is ([0-9a-f]{7,40})/) || [])[1] || H1
-  return Object.assign({ head, guard: 'pass', guard_rows: [], status_line: `TRIAL status pass checks=${n}/${n} shots=${steps.length}`, browser: tester ? 'playwright-mcp' : 'none',
-    checks: Array.from({ length: n }, (_, i) => ({ i: i + 1, command: 'c', status: 'pass', seconds: 1 })), up: tester ? 'pass' : 'skipped', steps }, over)
+  return withHead(Object.assign({ head, guard: 'pass', guard_rows: [], status_line: `TRIAL status pass checks=${n}/${n} shots=${steps.length}`, browser: tester ? 'playwright-mcp' : 'none',
+    checks: Array.from({ length: n }, (_, i) => ({ i: i + 1, command: 'c', status: 'pass', seconds: 1 })), up: tester ? 'pass' : 'skipped', steps }, over))
 }
 
 async function run(issues, charter = {}, rules = [], extra = {}) {
@@ -609,11 +618,17 @@ const cases_ = [
     check('full: one pictures call after the ship', r.count(/trial: pictures$/) === 1 && r.idx(/trial: pictures$/) > r.idx(/ ship$/))
     check('full: the ship prompt holds the screenshot placeholder', /<!-- chaos:pic S1 -->/.test(r.find(/ ship$/).prompt))
     check('full: merged, the merge agent deletes the pictures', r.q(1).result === 'merged' && /pictures\.sh delete 100/.test(r.find(/after: merge$/).prompt))
-    check('full: the worktree agent sweeps once', /pictures\.sh sweep/.test(r.find(/worktree$/).prompt))
+    const sw = r.find(/^trial: sweep$/)
+    check('full: one sweep call of its own, before the first worktree, low effort', r.count(/^trial: sweep$/) === 1 && r.idx(/^trial: sweep$/) < r.idx(/worktree$/) && sw.opts.effort === 'low' && /cd \/tmp\/repo && bash \/tmp\/plugin\/src\/trial\/pictures\.sh sweep/.test(sw.prompt), r.calls.map(c => c.label))
+    check('full: the worktree prompt holds no sweep', !/pictures\.sh sweep/.test(r.find(/worktree$/).prompt))
     const two = await run([{ n: 1 }, { n: 2 }], FC, [[/#1 worktree$/, () => null]])
-    const wt2 = two.find(/#2 worktree$/)
-    check('full: a failed worktree call does not lose the sweep', wt2 && /pictures\.sh sweep/.test(wt2.prompt), two.calls.map(c => c.label))
-    check('full: the sweep runs once after a worktree call came back', /pictures\.sh sweep/.test(r.find(/worktree$/).prompt) && r.count(/worktree$/) === 1)
+    check('full: two quests, one sweep', two.count(/^trial: sweep$/) === 1, two.calls.map(c => c.label))
+    const swFail = await run(ONE, FC, [[/^trial: sweep$/, { ok: false, note: 'PICTURES sweep error repo-view' }]])
+    check('full: a failed sweep is a warning, not a stop', swFail.q(1).result === 'merged' && swFail.res.warnings.some(w => /trial sweep: PICTURES sweep error repo-view/.test(w)), swFail.res.warnings)
+    const swNull = await run(ONE, FC, [[/^trial: sweep$/, null]])
+    check('full: a sweep with no result is a warning', swNull.res.warnings.some(w => /trial sweep: no result/.test(w)), swNull.res.warnings)
+    const chk = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))
+    check('checks mode: no sweep call', !chk.has(/sweep/))
     const bad = await run(ONE, FC, [[/trial: pictures$/, { ok: false, note: 'PICTURES publish error head-mismatch' }]])
     check('full: a pictures failure is a warning, not a stop', bad.q(1).result === 'merged' && bad.res.warnings.some(w => /trial pictures: PICTURES publish error head-mismatch/.test(w)), bad.res.warnings)
     const r2 = await run(ONE, FC, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]])
@@ -685,6 +700,24 @@ const cases_ = [
     check('refused (runner): stop, no reviewers or ship', rn.q(1).result === 'trial-refused' && !rn.has(/build r1: correctness$| ship$/), rn.q(1))
     const fullStop = await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester$/, p => passReport(p, { guard: 'refused', guard_rows: [rows[0]], checks: [], steps: [] })]])
     check('refused (tester): a stop after a trial started runs down once', fullStop.count(/trial: down$/) === 1 && fullStop.q(1).result === 'trial-refused')
+  }],
+  ['trial: a guard error stops the run; no plugin root; the trial block before the re-run comment', async () => {
+    const CH = { checks: { commands: ['npm test'] } }
+    const r = await run(ONE, CH, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]])
+    check('guard error: the implementer runs no check on a guard error', /On any other non-zero exit \(a guard error, or a missing script\), change nothing, run no check and return ok false/.test(r.find(/build: implement$/).prompt))
+    check('guard error: the fixer returns guard_error', /On any other non-zero exit .*return guard_error true\. Never run a check outside the guard\./.test(r.find(/build fix r1$/).prompt))
+    check('guard error: a council reviewer gives a trial:guard finding', /trial:guard/.test(r.find(/build r1: correctness$/).prompt) && !/guard_error/.test(r.find(/build r1: correctness$/).prompt))
+    const ge = await run(ONE, CH, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }], [/build fix r1$/, { outcomes: [], guard_error: true }]])
+    check('guard error (fixer): stop trial-guard-error, no ship', ge.q(1).result === 'trial-guard-error' && !ge.has(/ ship$/), ge.q(1))
+    const nr = await run(ONE, CH, [], { plugin_root: '' })
+    check('no plugin root with an active trial: an error, no agent call', /no-plugin-root/.test(nr.res.error || '') && nr.calls.length === 0, nr.res)
+    const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
+    const up = await run(PR, CH, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }]])
+    const pp = up.find(/bot: push unpushed$/).prompt
+    check('push unpushed: the trial block comes before the re-run comment, as a sentence', pp.indexOf('Then replace the block between the chaos:trial evidence markers') >= 0 && pp.indexOf('chaos:trial evidence markers') < pp.indexOf('exactly "/council"') && !/-\. /.test(pp), pp)
+    const bp = await run(ONE, CH, [[/bot wait \d+$/, bot(k => (k < 2 ? 'REJECT' : 'APPROVE'), k => (k < 2 ? [BF('Problem', 'medium')] : []))]])
+    const b1 = bp.find(/bot r1: push$/).prompt
+    check('bot push: step 3b replaces the trial block before step 4', /\n3b\. Replace the block between the chaos:trial evidence markers/.test(b1) && b1.indexOf('3b. Replace') < b1.indexOf('4. Post a PR comment'), b1)
   }],
 ]
 

@@ -435,7 +435,10 @@ jobs:
       # strings, database-tool host flags, host keys), runs the checks and starts and
       # stops the app in its own process group; this pins the guard table, the app and check
       # time rules and the screenshot scan, with stub docker, podman, getent and tesseract.
+      # Its own time limit: the app and time-out cases sleep (about 2 minutes in all,
+      # the last output line gives the run time), so a hang shows here, not as the job limit.
       - name: Test the /chaos:trial script
+        timeout-minutes: 4
         run: bash scripts/ci/trial_fixture.sh
 
       # #120: src/trial/pictures.sh with a stub gh: one orphan-commit release, held and

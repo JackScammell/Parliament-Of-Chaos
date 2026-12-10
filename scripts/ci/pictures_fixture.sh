@@ -24,7 +24,7 @@ S="$GH_STATE"; echo "$*" >> "$S/log"
 case "$1 $2" in
   "repo view") echo "example/repo $(cat "$S/vis") main"; exit 0 ;;
   "pr view")
-    case "$*" in *headRefOid*) cat "$S/head" ;; *'json body'*) cat "$S/body" ;; *'json state'*) cat "$S/state.$3" 2>/dev/null || echo OPEN ;; esac; exit 0 ;;
+    case "$*" in *headRefOid*) cat "$S/head" ;; *'json author'*) cat "$S/author" 2>/dev/null || echo me ;; *'json body'*) cat "$S/body" ;; *'json state'*) cat "$S/state.$3" 2>/dev/null || echo OPEN ;; esac; exit 0 ;;
   "pr edit") cp "$5" "$S/body"; exit 0 ;;
   "release view") [ -f "$S/release" ] || exit 1; case "$*" in *assets*) cat "$S/assets" 2>/dev/null ;; esac; exit 0 ;;
   "release create") touch "$S/release"; exit 0 ;;
@@ -111,6 +111,15 @@ new_case; pics "$PICS" publish "$T" 12; last_is "not a run dir" "PICTURES publis
 # An upload that does not arrive: the swap text says so, and nothing counts as uploaded.
 new_case; touch "$G/fail-upload"; pics "$PICS" publish "$R" 12; last_is "upload failed: none uploaded" "PICTURES publish ok uploaded=0"
 grep -qF 'S1: the upload failed' "$G/body" && ok || bad "upload failed: the swap text says so"
+# A PR body by another person is never edited, and nothing is uploaded.
+new_case; echo someone-else > "$G/author"; pics "$PICS" publish "$R" 12; last_is "body route: another author's PR" "PICTURES publish error pr-not-ours"
+[ "$(cat "$G/body")" = "$BODY_BEFORE" ] && ok || bad "body route: another author's PR: the body is unchanged"
+grep -qE '^(pr edit|release)' "$G/log" && bad "body route: another author's PR: no edit and no upload" || ok
+# The scan reads the copy that is uploaded, not the file in the trial folder.
+mkdir -p "$WORK/scancopy"; cp "$PICS" "$WORK/scancopy/pictures.sh"
+printf '#!/usr/bin/env bash\necho "$4" >> "%s/scan.log"\nexit 0\n' "$WORK/scancopy" > "$WORK/scancopy/trial.sh"
+new_case; pics "$WORK/scancopy/pictures.sh" publish "$R" 12; last_is "scan copy: ok" "PICTURES publish ok uploaded=1"
+grep -qE '/up/pr12-abc1234-S1\.png$' "$WORK/scancopy/scan.log" && ok || bad "scan copy: the scan reads the uploaded copy" "$(cat "$WORK/scancopy/scan.log" 2>/dev/null)"
 
 # ---------- comment route ----------
 new_case; printf '%s\n' "$BODY_BEFORE" > "$G/comment.77"

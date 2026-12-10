@@ -97,8 +97,9 @@ order, and only when they apply. Each question names the charter key it fills.
 9. "Do you want a CODEOWNERS line for the charter?" Recommended: yes when a
    CODEOWNERS file exists; no when none exists. → (step 4)
 
-The trial questions (`/chaos:trial`). Ask them only when they apply; 11–14,
-17 and 18 recommend the detected value; 15 recommends `none`.
+The trial questions (`/chaos:trial`). Ask them only when they apply; 11–14
+and 17 recommend the detected value; 15 recommends `none`; 18 has no
+recommendation.
 
 10. "How much should a trial do: off, checks only, or checks plus a test in
     the running app?" Recommended: full when a start command and an address

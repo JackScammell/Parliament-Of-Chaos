@@ -8,14 +8,18 @@
 # The last line is always  PICTURES <command> <ok|local|error> <reason>
 #
 # With --comment, the comment must be on PR <pr> and written by the signed-in
-# user; else the script stops with comment-not-on-pr and edits nothing.
+# user; else the script stops with comment-not-on-pr and edits nothing. With no
+# --comment, the PR must be written by the signed-in user; else the script stops
+# with pr-not-ours and edits nothing.
 # publish uploads the screenshots of one trial run to the pre-release
 # `chaos-trial` and swaps the placeholders `<!-- chaos:pic S<id> -->` between
 # the `chaos:trial evidence` markers of the PR body (or of one PR comment).
-# Each picture passes `trial.sh scan` first; a held picture is never uploaded.
+# Each picture is copied first and `trial.sh scan` reads that copy, so the
+# scanned bytes are the uploaded bytes; a held picture is never uploaded.
 # delete removes the assets of one PR; sweep removes the assets of every merged
-# or closed PR. The script runs gh with the person's sign-in and runs no
-# repository code. It never edits or deletes the release itself.
+# or closed PR. A deleted picture can stay in caches and in the PR edit history:
+# rotate a leaked secret. The script runs gh with the person's sign-in and runs
+# no repository code. It never edits or deletes the release itself.
 # Reference: docs/trial.md.
 # ============================================================================
 set -o pipefail
@@ -100,7 +104,7 @@ ensure_release() {
     commit="$DEFAULT"
   fi
   gh release create "$TAG" --target "$commit" --prerelease --latest=false --title "Trial pictures" \
-    --notes "Screenshots from /chaos:trial. Deleted when each PR closes." >/dev/null 2>&1 || finish error release-create
+    --notes "Screenshots from /chaos:trial. Deleted when each PR closes, but a deleted picture can stay in caches and in the PR edit history: rotate a leaked secret, and use screenshots: local where that is not acceptable." >/dev/null 2>&1 || finish error release-create
 }
 
 # Rewrites only the text between the markers of $1 (a file) with the swaps in $2.
@@ -135,7 +139,13 @@ publish() {
     case "${owner%% *}" in */issues/"$pr") ;; *) finish error comment-not-on-pr ;; esac
     [ -n "$me" ] && [ "${owner#* }" = "$me" ] || finish error comment-not-on-pr
     gh api "repos/$REPO/issues/comments/$comment" --jq .body > "$WORK/body" 2>/dev/null || finish error read-comment
-  else gh pr view "$pr" --json body --jq .body > "$WORK/body" 2>/dev/null || finish error read-body; fi
+  else
+    # Only a PR written by the signed-in user, the same rule as for a comment.
+    owner="$(gh pr view "$pr" --json author --jq .author.login 2>/dev/null)" || finish error read-pr
+    me="$(gh api user --jq .login 2>/dev/null)" || finish error read-user
+    [ -n "$me" ] && [ "$owner" = "$me" ] || finish error pr-not-ours
+    gh pr view "$pr" --json body --jq .body > "$WORK/body" 2>/dev/null || finish error read-body
+  fi
   grep -qF -- "$START" "$WORK/body" && grep -qF -- "$END" "$WORK/body" || finish error no-markers
   placeholders="$(awk -v s="$START" -v e="$END" 'index($0,s){b=1;next} index($0,e){b=0} b' "$WORK/body" | grep -oE '<!-- chaos:pic S[A-Za-z0-9_-]+ -->' | sed -E 's/<!-- chaos:pic S([A-Za-z0-9_-]+) -->/\1/')"
   : > "$WORK/swaps"
@@ -163,9 +173,13 @@ publish() {
     id="$(basename "$f" .png)"; id="${id#S}"
     case "$id" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
     if [ -L "$f" ] || [ ! -f "$f" ]; then printf '%s\tS%s: screenshot held back by the secret scan; it stays in the local trial folder.\n' "$id" "$id" >> "$WORK/swaps"; continue; fi
-    if ! bash "$TRIAL" scan "$tdir" "$id" >/dev/null 2>&1; then printf '%s\tS%s: screenshot held back by the secret scan; it stays in the local trial folder.\n' "$id" "$id" >> "$WORK/swaps"; continue; fi
     name="pr$pr-$head7-S$id.png"
-    cp "$f" "$WORK/up/$name"; uploaded="$uploaded $id"
+    # Scan the copy that is uploaded, not the file in the trial folder, which can change after the scan.
+    if ! cp "$f" "$WORK/up/$name" 2>/dev/null || ! bash "$TRIAL" scan "$tdir" "$id" "$WORK/up/$name" >/dev/null 2>&1; then
+      rm -f "$WORK/up/$name"
+      printf '%s\tS%s: screenshot held back by the secret scan; it stays in the local trial folder.\n' "$id" "$id" >> "$WORK/swaps"; continue
+    fi
+    uploaded="$uploaded $id"
   done
   if [ -n "$uploaded" ]; then gh release upload "$TAG" "$WORK"/up/*.png --clobber >/dev/null 2>&1 || echo "WARN upload failed" >&2; fi
   asset_names > "$WORK/assets"

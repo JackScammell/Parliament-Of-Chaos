@@ -170,6 +170,7 @@ is not local, with the key name.
 | A step is blocked (`no-browser`, `not-isolated`, `external-redirect`, `sign-in`, `refused`, `tool-error`) | Fail (`trial:<id>`) |
 | The app is not ready | Fail (`trial:up`); its `app-down` steps add nothing |
 | The report does not match the checks, the scroll or the status line | Fail (`trial:report`) |
+| The status line has no `head=` with a full SHA, or its head is not the report head | Fail (`trial:report`) |
 | Mode `checks` with no check commands | Skipped (`skipped: no-checks`); not a pass, and the merge rule allows it |
 | The trial report has no head, or the trial ran on another head than the quest expected | Fail (`trial:report`) |
 | The guard refused | Stop (`trial-refused`) |
@@ -199,7 +200,12 @@ shows it.
   `example.org`, `example.net`, `*.test`, `*.example`, `*.invalid` and
   `*.localhost`, a URL with a password, a database address, a connection
   string or a deny host. A held screenshot stays in the local trial folder.
-  The patterns are in `src/trial/picture-scan.txt`.
+  The patterns are in `src/trial/picture-scan.txt`. `pictures.sh` copies each
+  screenshot first and scans that copy, so the scanned bytes are the uploaded
+  bytes.
+- **Whose pull request.** `pictures.sh` edits only a pull request body, or a
+  comment, that the signed-in user wrote (`pr-not-ours`,
+  `comment-not-on-pr`).
 - **The tag.** The pre-release points at a commit that no branch contains (it
   holds one `README.md`). `git describe`, version tools and a plain
   `git fetch` do not see it, and with no workflow files in that commit, the
@@ -208,8 +214,10 @@ shows it.
   reacts to releases, tag creation or tag pushes.
 - **Clean-up.** A quest deletes a pull request's screenshots when it merges
   it. `pictures.sh sweep` deletes the screenshots of merged and closed pull
-  requests; it runs at the start of each quest run, before `/chaos:trial
-  --post`, and with `/chaos:trial --sweep`.
+  requests; it runs at the start of each quest run (one call of its own; a
+  failure is a warning), before `/chaos:trial --post`, and with
+  `/chaos:trial --sweep`. A deleted screenshot is not gone everywhere: see
+  known limit 19.
 - **Private and internal repositories** get text only, until a test shows
   that GitHub shows release assets inline there.
 - **Webhooks.** A webhook or GitHub App that reacts to new releases sees the
@@ -264,8 +272,8 @@ of the process), and it is safe to run twice.
    store, or a value built in code, is not caught. Use a local database in a
    container.
 2. The workflow script cannot read files. It checks the report shape and the
-   status line, and a council member compares the files. A tester that fakes
-   both is not caught.
+   status line (which carries the HEAD that `trial.sh` read), and a council
+   member compares the files. A tester that fakes both is not caught.
 3. The scribe is told not to read the code, but it can. In `/chaos:trial` it
    runs in the repository folder.
 4. On a public repository, anyone can see the screenshots; the gates are the
@@ -279,7 +287,9 @@ of the process), and it is safe to run twice.
 8. An app that needs a real sign-in gets blocked steps, unless it has a local
    test sign-in (`trial.tester_notes`).
 9. The implementer, council reviewers and fixers that run checks are told to
-   run the guard first; the script does not enforce it for them.
+   run the guard first, and to run no check when it refuses or fails; the
+   script does not enforce it for them. A quest needs the plugin root for
+   this; without it, a quest with an active trial does not start.
 10. The guard checks settings before the run. It does not block traffic during
     the run, and it cannot tell made-up data from a local copy of live data.
 11. A cancelled workflow leaves the app up until the watchdog. A standalone
@@ -305,3 +315,8 @@ of the process), and it is safe to run twice.
     `DB_HOST`. A host with no scheme in a free command (`curl staging:8080/x`,
     `nc db 5432`, `ssh prod`) is not found. The guard stops mistakes; it is not
     a network block.
+19. Deleting a screenshot does not remove a published picture. GitHub's image
+    cache can keep a copy, and the pull request edit history keeps the old
+    link. If a screenshot showed a secret, rotate the secret; deleting the
+    picture is not enough. Use `trial.screenshots: local` where this risk is
+    not acceptable.
