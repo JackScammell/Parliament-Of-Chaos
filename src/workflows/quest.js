@@ -72,7 +72,7 @@ const ENUM_KEYS = {
 }
 // Caps that keep every trial.sh Bash call below the Bash tool's 600 s (#120 §4.3).
 // A larger value gives the cap itself, with a warning.
-// scripts/ci/trial_fixture.sh reads these caps and the trial.sh caps: keep each key and number together.
+// scripts/ci/trial_fixture.sh checks that these caps and the trial.sh caps give the same values.
 const TRIAL_CAPS = { 'trial.check_seconds': 580, 'trial.ready_seconds': 300 }
 const TRIAL_TAG = 'chaos-trial'
 const MERGE_WHEN = ['plain_approve', 'known_limits']

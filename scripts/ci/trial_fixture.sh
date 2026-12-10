@@ -332,13 +332,22 @@ expect "caps: values at the cap" 0 guard; has "caps: values at the cap stay" "TR
 # One above the cap: this catches a drift in the `-le` test that the assignment does not show.
 new_case; arg check_seconds=581; arg ready_seconds=301; EXTRA="TRIAL_PRINT_LIMITS=1"
 expect "caps: one above the cap" 0 guard; has "caps: one above the cap is capped" "TRIAL limits check=580 ready=300"
-# quest.js TRIAL_CAPS must hold the same caps as trial.sh, so the two never drift apart.
-# Both sides are read by value (key and number), not by the shape of the line, so
-# quotes, spacing, a trailing comma or a trailing comment do not matter.
-# If this fails with sh=[] or js=[], the cap line format changed, not the caps.
-SH_CAPS="$(grep -oE '\|\| (CHECK|READY)_SECONDS=[0-9]+' "$ROOT/src/trial/trial.sh" | sed -E 's/^\|\| CHECK_SECONDS=/check=/; s/^\|\| READY_SECONDS=/ready=/' | sort | tr '\n' ' ')"
-JS_CAPS="$(grep -oE "['\"]trial\.(check|ready)_seconds['\"][[:space:]]*:[[:space:]]*[0-9]+" "$ROOT/src/workflows/quest.js" | sed -E 's/^.trial\.(check|ready)_seconds.[[:space:]]*:[[:space:]]*/\1=/' | sort | tr '\n' ' ')"
-[ "$SH_CAPS" = "check=580 ready=300 " ] && [ "$JS_CAPS" = "$SH_CAPS" ] && ok || bad "caps: trial.sh and quest.js TRIAL_CAPS agree" "sh=[$SH_CAPS] js=[$JS_CAPS]"
+# quest.js must apply the same caps as trial.sh, so the two never drift apart. Both
+# sides are compared by behaviour: each gets 99999 for both keys and reports the
+# values it uses. The shell side prints them through TRIAL_PRINT_LIMITS; the JS side
+# runs resolveCharter from the pure part of quest.js, as quest_harness.mjs does.
+new_case; arg check_seconds=99999; arg ready_seconds=99999; EXTRA="TRIAL_PRINT_LIMITS=1"
+expect "caps: trial.sh limits for the cap comparison" 0 guard
+SH_CAPS="$(printf '%s' "$OUT" | sed -nE 's/.*TRIAL limits (check=[0-9]+ ready=[0-9]+).*/\1/p' | head -n 1)"
+JS_CAPS="$(node --input-type=module -e '
+import { readFileSync } from "node:fs"
+const t = readFileSync(process.argv[1], "utf8")
+const above = t.slice(0, t.indexOf("// ---- quest main ----")).replace("export const meta", "const meta")
+const { resolveCharter } = new Function(`${above}\nreturn { resolveCharter }`)()
+const c = resolveCharter({ trial: { check_seconds: 99999, ready_seconds: 99999 } }).charter.trial
+console.log(`check=${c.check_seconds} ready=${c.ready_seconds}`)
+' "$ROOT/src/workflows/quest.js" 2>&1)"
+[ "$SH_CAPS" = "check=580 ready=300" ] && [ "$JS_CAPS" = "$SH_CAPS" ] && ok || bad "caps: trial.sh and quest.js apply the same caps" "sh=[$SH_CAPS] js=[$JS_CAPS]"
 
 # ---------- scan ----------
 png() { # file [tEXt text]

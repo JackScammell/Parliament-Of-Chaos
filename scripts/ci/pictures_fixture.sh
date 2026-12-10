@@ -204,11 +204,12 @@ rm -f "$G/author"
 pics "$PICS" delete 13; last_is "delete 13" "PICTURES delete ok deleted"
 [ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr12-aaaaaaa-S1.png,pr14-ddddddd-S1.png,pr15-eeeeeee-S1.png," ] && ok || bad "delete 13: only PR 13" "$(tr '\n' ',' < "$G/assets")"
 # PR 14 is OPEN with two assets, and the state look-up for PR 16 fails: the sweep
-# keeps all three. PR 1 is MERGED: its anchor '^pr1-' must not catch the pr14- assets.
-printf 'pr16-fffffff-S1.png\npr14-ddddddd-S2.png\npr1-aaaaaaa-S1.png\n' >> "$G/assets"
+# keeps all three. PR 1 is MERGED: the '-' after the PR number in '^pr1-' must stop
+# the match on the pr14- assets, and the '^' must stop the match on xpr1-aaaaaaa-S1.png.
+printf 'pr16-fffffff-S1.png\npr14-ddddddd-S2.png\npr1-aaaaaaa-S1.png\nxpr1-aaaaaaa-S1.png\n' >> "$G/assets"
 echo MERGED > "$G/state.1"; echo MERGED > "$G/state.12"; echo OPEN > "$G/state.14"; echo CLOSED > "$G/state.15"; echo FAIL > "$G/state.16"
 pics "$PICS" sweep; last_is "sweep" "PICTURES sweep ok swept"
-[ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr14-ddddddd-S1.png,pr14-ddddddd-S2.png,pr16-fffffff-S1.png," ] && ok || bad "sweep: merged and closed PRs only (open PR assets and failed look-up kept)" "$(tr '\n' ',' < "$G/assets")"
+[ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr14-ddddddd-S1.png,pr14-ddddddd-S2.png,pr16-fffffff-S1.png,xpr1-aaaaaaa-S1.png," ] && ok || bad "sweep: merged and closed PRs only (open PR assets, failed look-up and unanchored name kept)" "$(tr '\n' ',' < "$G/assets")"
 
 echo "pictures fixture: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
