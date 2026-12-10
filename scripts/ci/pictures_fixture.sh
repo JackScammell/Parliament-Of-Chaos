@@ -21,10 +21,18 @@ H=abc1234def5678abc1234def5678abc1234def56
 cat > "$STUB/gh" <<'GH'
 #!/usr/bin/env bash
 S="$GH_STATE"; echo "$*" >> "$S/log"
+# state_of <pr>: the PR state from state.<pr> (OPEN when unset); FAIL makes the look-up fail.
+state_of() { local s; s="$(cat "$S/state.$1" 2>/dev/null)"; [ "$s" = FAIL ] && exit 1; echo "${s:-OPEN}"; }
 case "$1 $2" in
   "repo view") echo "example/repo $(cat "$S/vis") main"; exit 0 ;;
   "pr view")
-    case "$*" in *headRefOid*) cat "$S/head" ;; *'json author'*) cat "$S/author" 2>/dev/null || echo me ;; *'json body'*) cat "$S/body" ;; *'json state'*) [ "$(cat "$S/state.$3" 2>/dev/null)" = FAIL ] && exit 1; cat "$S/state.$3" 2>/dev/null || echo OPEN ;; esac; exit 0 ;;
+    case "$*" in
+      *headRefOid*) cat "$S/head" ;;
+      *'json author'*) cat "$S/author" 2>/dev/null || echo me ;;
+      *'json body'*) cat "$S/body" ;;
+      *'json state'*) state_of "$3" ;;
+    esac
+    exit 0 ;;
   "pr edit") cp "$5" "$S/body"; exit 0 ;;
   "release view") [ -f "$S/release" ] || exit 1; case "$*" in *assets*) cat "$S/assets" 2>/dev/null ;; esac; exit 0 ;;
   "release create") touch "$S/release"; exit 0 ;;
@@ -195,11 +203,12 @@ grep -q 'delete-asset' "$G/log" && bad "delete 13: refused delete ran" || ok
 rm -f "$G/author"
 pics "$PICS" delete 13; last_is "delete 13" "PICTURES delete ok deleted"
 [ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr12-aaaaaaa-S1.png,pr14-ddddddd-S1.png,pr15-eeeeeee-S1.png," ] && ok || bad "delete 13: only PR 13" "$(tr '\n' ',' < "$G/assets")"
-# PR 14 is OPEN, and the state look-up for PR 16 fails: the sweep keeps both.
-printf 'pr16-fffffff-S1.png\n' >> "$G/assets"
-echo MERGED > "$G/state.12"; echo OPEN > "$G/state.14"; echo CLOSED > "$G/state.15"; echo FAIL > "$G/state.16"
+# PR 14 is OPEN with two assets, and the state look-up for PR 16 fails: the sweep
+# keeps all three. PR 1 is MERGED: its anchor '^pr1-' must not catch the pr14- assets.
+printf 'pr16-fffffff-S1.png\npr14-ddddddd-S2.png\npr1-aaaaaaa-S1.png\n' >> "$G/assets"
+echo MERGED > "$G/state.1"; echo MERGED > "$G/state.12"; echo OPEN > "$G/state.14"; echo CLOSED > "$G/state.15"; echo FAIL > "$G/state.16"
 pics "$PICS" sweep; last_is "sweep" "PICTURES sweep ok swept"
-[ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr14-ddddddd-S1.png,pr16-fffffff-S1.png," ] && ok || bad "sweep: merged and closed PRs only (open and failed look-up kept)" "$(tr '\n' ',' < "$G/assets")"
+[ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr14-ddddddd-S1.png,pr14-ddddddd-S2.png,pr16-fffffff-S1.png," ] && ok || bad "sweep: merged and closed PRs only (open PR assets and failed look-up kept)" "$(tr '\n' ',' < "$G/assets")"
 
 echo "pictures fixture: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

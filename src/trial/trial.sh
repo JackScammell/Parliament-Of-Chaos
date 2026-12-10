@@ -89,7 +89,8 @@ int_arg() { # key default
 WORKDIR="$(arg_get workdir)"
 [ -n "$WORKDIR" ] && [ -d "$WORKDIR" ] || finish error no-workdir
 WORKDIR="$(cd "$WORKDIR" && pwd)"
-# A value above the maximum gives the maximum.
+# A value above the maximum gives the maximum. scripts/ci/trial_fixture.sh reads the
+# '|| NAME=<n>' cap in the two lines below and the caps in quest.js TRIAL_CAPS: keep that form.
 CHECK_SECONDS="$(int_arg check_seconds 540)"; [ "$CHECK_SECONDS" -le 580 ] || CHECK_SECONDS=580
 READY_SECONDS="$(int_arg ready_seconds 120)"; [ "$READY_SECONDS" -le 300 ] || READY_SECONDS=300
 # Test hook: the CI fixture reads the limits that apply after the caps.

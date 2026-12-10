@@ -333,8 +333,11 @@ expect "caps: values at the cap" 0 guard; has "caps: values at the cap stay" "TR
 new_case; arg check_seconds=581; arg ready_seconds=301; EXTRA="TRIAL_PRINT_LIMITS=1"
 expect "caps: one above the cap" 0 guard; has "caps: one above the cap is capped" "TRIAL limits check=580 ready=300"
 # quest.js TRIAL_CAPS must hold the same caps as trial.sh, so the two never drift apart.
-SH_CAPS="$(sed -nE 's/^CHECK_SECONDS=.*\|\| CHECK_SECONDS=([0-9]+)$/check=\1/p; s/^READY_SECONDS=.*\|\| READY_SECONDS=([0-9]+)$/ready=\1/p' "$ROOT/src/trial/trial.sh" | tr '\n' ' ')"
-JS_CAPS="$(sed -nE "s/^const TRIAL_CAPS = \{ 'trial.check_seconds': ([0-9]+), 'trial.ready_seconds': ([0-9]+) \}$/check=\1 ready=\2 /p" "$ROOT/src/workflows/quest.js")"
+# Both sides are read by value (key and number), not by the shape of the line, so
+# quotes, spacing, a trailing comma or a trailing comment do not matter.
+# If this fails with sh=[] or js=[], the cap line format changed, not the caps.
+SH_CAPS="$(grep -oE '\|\| (CHECK|READY)_SECONDS=[0-9]+' "$ROOT/src/trial/trial.sh" | sed -E 's/^\|\| CHECK_SECONDS=/check=/; s/^\|\| READY_SECONDS=/ready=/' | sort | tr '\n' ' ')"
+JS_CAPS="$(grep -oE "['\"]trial\.(check|ready)_seconds['\"][[:space:]]*:[[:space:]]*[0-9]+" "$ROOT/src/workflows/quest.js" | sed -E 's/^.trial\.(check|ready)_seconds.[[:space:]]*:[[:space:]]*/\1=/' | sort | tr '\n' ' ')"
 [ "$SH_CAPS" = "check=580 ready=300 " ] && [ "$JS_CAPS" = "$SH_CAPS" ] && ok || bad "caps: trial.sh and quest.js TRIAL_CAPS agree" "sh=[$SH_CAPS] js=[$JS_CAPS]"
 
 # ---------- scan ----------
