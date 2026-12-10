@@ -113,6 +113,7 @@ const DEFAULT = [
   [/triage$/, { items: [] }],
   [/: push/, { head: 'h3', pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
   [/(: reply|hand over)$/, ok],
+  [/after: merge check$/, { head: 'h1', files: ['src/a.js'] }],
   [/after: merge$/, { merged: true }],
   [/ r\d+: /, { verdict: 'APPROVE', findings: [] }],
 ]
@@ -163,7 +164,7 @@ const cases_ = [
   ['happy path, merge not allowed: no merge call, one hand-over, no triage', async () => {
     const r = await run(ONE)
     check('happy: handed over', r.q(1).result === 'handed-over', r.q(1))
-    check('happy: no merge call', !r.has(/after: merge/))
+    check('happy: no merge call', !r.has(/after: merge$/))
     check('happy: one hand-over call', r.count(/hand over/) === 1)
     check('bot APPROVE: no triage call', !r.has(/triage/))
   }],
@@ -173,10 +174,10 @@ const cases_ = [
     const tests = r.find(/build r1: tests$/).prompt
     check('tests angle: mutations in a throwaway worktree', tests.includes('git -C /tmp/wt worktree add --detach /tmp/cq/issue-1/mut-r1 HEAD') && !/<wt>|<issue-dir>|<seq>/.test(tests))
     check('parliament prompt: 5-turn budget', /at most 5 turns/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt) && !/at most 5 turns/.test(tests))
-    check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge/) === 1, r.q(1))
+    check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge$/) === 1, r.q(1))
     check('happy merge: result line', r.q(1).line === '#1 → PR #100 merged after 1 bot rounds', r.q(1).line)
     const kl = await run(ONE, { merge: { allowed: true, when: ['known_limits'] } })
-    check('no merge on a plain approve without plain_approve in merge.when', !kl.has(/after: merge/))
+    check('no merge on a plain approve without plain_approve in merge.when', !kl.has(/after: merge$/))
   }],
   ['plan: fixable note -> fixer, round 2 approves', async () => {
     const r = await run(ONE, {}, [[/plan r1: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }]])
@@ -237,16 +238,16 @@ const cases_ = [
     check('bot kl: round 1 push call posts the rerun comment', /exactly "\/council"/.test(r.find(/bot r1: push/).prompt))
     check('bot kl: round 2 replies, merges', r.has(/bot r2: reply$/) && r.q(1).result === 'merged', r.q(1))
     const r2 = await run(ONE, MERGE, rules)
-    check('bot kl: no merge without known_limits in merge.when', !r2.has(/after: merge/) && r2.q(1).stop_reason === 'known-limits')
+    check('bot kl: no merge without known_limits in merge.when', !r2.has(/after: merge$/) && r2.q(1).stop_reason === 'known-limits')
     const r3 = await run(ONE, { merge: { allowed: true, when: ['known_limits'], max_bot_rounds: 1 } }, rules)
-    check('bot kl: no merge above max_bot_rounds', !r3.has(/after: merge/))
+    check('bot kl: no merge above max_bot_rounds', !r3.has(/after: merge$/))
     const r4 = await run(ONE, {}, [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', k => (k === 2 ? [BF(), BF('Fresh problem here')] : [BF()]))], [/triage$/, triageAll('limit')]])
     check('bot kl: a repeat plus a new finding is triaged, not a stop', r4.has(/bot r2: triage$/) && r4.has(/bot r3: reply$/), r4.calls.map(c => c.label))
   }],
   ['bot REJECT with known limits only -> no merge, one hand-over', async () => {
     const r = await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('REJECT', [BF()])], [/triage$/, triageAll('limit')]])
     check('reject kl: stop reason known-limits', r.q(1).stop_reason === 'known-limits', r.q(1))
-    check('reject kl: no merge, one hand-over', !r.has(/after: merge/) && r.count(/hand over/) === 1)
+    check('reject kl: no merge, one hand-over', !r.has(/after: merge$/) && r.count(/hand over/) === 1)
     check('reject kl: line says bot REJECT', /bot REJECT: needs a person/.test(r.q(1).line), r.q(1).line)
   }],
   ['a fixed finding that returns twice -> one more fix, then fix-not-working', async () => {
@@ -256,25 +257,35 @@ const cases_ = [
   }],
   ['merge.max_bot_rounds 2, APPROVE in round 3 -> hand-over requests review', async () => {
     const r = await run(ONE, { merge: { allowed: true, max_bot_rounds: 2 }, after: { request_review: ['example-reviewer'] } }, [[/bot wait \d+$/, bot('APPROVE', [], 3)]])
-    check('max_bot_rounds: no merge', !r.has(/after: merge/))
+    check('max_bot_rounds: no merge', !r.has(/after: merge$/))
     check('max_bot_rounds: hand-over requests the reviewer', /--add-reviewer example-reviewer/.test(r.find(/hand over/).prompt))
   }],
   ['build High recorded as not-a-problem -> no merge, names KL-1', async () => {
     const r = await run(ONE, MERGE, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'high', what: 'Race on save', where: { file: 'src/a.js', line: 9 } }] }], [/build fix r1$/, fixAll('limit')]])
     const ship = r.find(/ ship$/).prompt
     check('high: ship prompt holds the block with KL-1 in full', /chaos:quest known-limits/.test(ship) && /- KL-1 \(build round 1, high\)/.test(ship) && !/<details>/.test(ship))
-    check('high: no merge, hand-over names KL-1', !r.has(/after: merge/) && /high known limit KL-1: needs a person/.test(r.q(1).line), r.q(1).line)
+    check('high: no merge, hand-over names KL-1', !r.has(/after: merge$/) && /high known limit KL-1: needs a person/.test(r.q(1).line), r.q(1).line)
   }],
   ['protected files -> no merge', async () => {
     for (const f of ['.github/charter.yml', '.github/CODEOWNERS', '.github/workflows/gate.yml', '.claude-plugin/plugin.json']) {
       const r = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: 1, verdict: 'APPROVE', findings: [], files: [f], head: 'h1' })]])
-      check(`protected ${f}: no merge`, !r.has(/after: merge/) && /touches protected files/.test(r.q(1).line))
+      check(`protected ${f}: no merge`, !r.has(/after: merge$/) && /touches protected files/.test(r.q(1).line))
     }
+  }],
+  ['merge check: fresh PR file list and head decide again; the merge is pinned to the head', async () => {
+    const ok_ = await run(ONE, MERGE)
+    check('merge check: runs before the merge, merge pins the head', ok_.idx(/after: merge check$/) >= 0 && ok_.idx(/after: merge check$/) < ok_.idx(/after: merge$/) && /--match-head-commit h1/.test(ok_.find(/after: merge$/).prompt))
+    const prot = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', files: ['src/a.js', '.github/workflows/gate.yml'] }]])
+    check('merge check: a protected file in the fresh list -> no merge', !prot.has(/after: merge$/) && /touches protected files/.test(prot.q(1).line), prot.q(1).line)
+    const moved = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h9', files: ['src/a.js'] }]])
+    check('merge check: head moved -> no merge', !moved.has(/after: merge$/) && /head changed before the merge/.test(moved.q(1).line), moved.q(1).line)
+    const none = await run(ONE, MERGE, [[/after: merge check$/, { head: 'h1', files: [] }]])
+    check('merge check: empty fresh list -> no merge', !none.has(/after: merge$/) && /PR file list unknown/.test(none.q(1).line), none.q(1).line)
   }],
   ['bot: critical triaged as a limit -> critical-unfixed', async () => {
     const r = await run(ONE, MERGE, [[/bot wait \d+$/, bot('REJECT', [BF('SQL injection', 'critical')])], [/triage$/, triageAll('limit')]])
     check('bot critical: stopped', r.q(1).result === 'critical-unfixed', r.q(1))
-    check('bot critical: no push or merge', !r.has(/: push|after: merge/))
+    check('bot critical: no push or merge', !r.has(/: push|after: merge$/))
   }],
   ['bot: notes with no findings -> known-limits; changes with no findings -> no stop', async () => {
     const n = await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [])]])
@@ -289,11 +300,11 @@ const cases_ = [
   ['push rejected -> push-failed, no reply', async () => {
     const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF('Off by one', 'medium')])], [/: push/, { head: 'h1', pushed: false, push_rejected: true, on_remote: false }]])
     check('push-failed: result', r.q(1).result === 'push-failed', r.q(1))
-    check('push-failed: no reply or merge', !r.has(/: reply$|after: merge/))
+    check('push-failed: no reply or merge', !r.has(/: reply$|after: merge$/))
   }],
   ['bot wait with no PR file list -> no merge', async () => {
     const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: true, round: 1, verdict: 'APPROVE', findings: [], files: [], head: 'h1' }]])
-    check('no file list: no merge, hand-over says why', !r.has(/after: merge/) && /PR file list unknown/.test(r.q(1).line), r.q(1).line)
+    check('no file list: no merge, hand-over says why', !r.has(/after: merge$/) && /PR file list unknown/.test(r.q(1).line), r.q(1).line)
   }],
   ['bot: reworded repeat accepted by triage -> known-limits, no rerun', async () => {
     const r = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [
@@ -317,7 +328,7 @@ const cases_ = [
   ['bot wait found false -> bot-timeout', async () => {
     const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: false }]])
     check('timeout: result', r.q(1).result === 'bot-timeout', r.q(1))
-    check('timeout: no triage, fix or merge', !r.has(/triage|bot fix|after: merge/))
+    check('timeout: no triage, fix or merge', !r.has(/triage|bot fix|after: merge$/))
   }],
   ['first wait already at round 4 -> bot-cap without a fix', async () => {
     const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF()], 4)]])

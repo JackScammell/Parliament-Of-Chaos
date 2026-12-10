@@ -275,6 +275,7 @@ const S = {
   }, required: ['found', 'files'] },
   triage: { type: 'object', properties: { items: { type: 'array', items: { type: 'object', properties: { finding_id: STR, action: { type: 'string', enum: ['fix', 'limit'] }, repeat_of: STR, kind: { type: 'string', enum: LIMIT_KINDS }, reason: STR }, required: ['finding_id', 'action'] } } }, required: ['items'] },
   push: { type: 'object', properties: { head: STR, pushed: BOOL, on_remote: BOOL, push_rejected: BOOL, posted_at: STR }, required: ['head'] },
+  prcheck: { type: 'object', properties: { head: STR, files: STRS }, required: ['head', 'files'] },
   merge: { type: 'object', properties: { merged: BOOL, behind: BOOL, head_changed: BOOL, not_mergeable: BOOL, checks_failed: STRS, head: STR, posted_at: STR }, required: ['merged'] },
 }
 
@@ -798,14 +799,26 @@ async function afterStage(q, reason) {
     q.stopReason = reason
     const mayMerge = reason === 'approved' || reason === 'known-limits'
     if (mayMerge && (!Array.isArray(q.prFiles) || !q.prFiles.length)) return handOver(q, 'PR file list unknown: needs a person')
-    const d = mergeDecision({ charter: C, reason, verdict: q.botVerdict, botRound: q.botRound, files: (q.prFiles || []).concat(q.realFiles || []), limits: q.limits })
+    const decide = () => mergeDecision({ charter: C, reason, verdict: q.botVerdict, botRound: q.botRound, files: (q.prFiles || []).concat(q.realFiles || []), limits: q.limits })
+    let d = decide()
+    if (!d.merge) return handOver(q, d.why)
+    // The bot-wait file list can be stale. Read the PR head and file list again here, decide
+    // again, and pin the merge to that head with --match-head-commit.
+    const fresh = await callRetry(`${brief(q)}
+Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (gh pr view ${q.pr} --json headRefOid --jq .headRefOid) and files (gh api repos/${A.repo}/pulls/${q.pr}/files --paginate --jq '.[] | .filename, (.previous_filename // empty)', so a renamed file gives its old and new path).`,
+    { label: L(q, 'after: merge check'), phase: 'After', schema: S.prcheck, agentType: 'general-purpose', effort: 'low' })
+    if (!fresh) throw new Stop('merge-failed')
+    if (fresh.head !== q.head) return handOver(q, 'head changed before the merge: needs a person')
+    if (!Array.isArray(fresh.files) || !fresh.files.length) return handOver(q, 'PR file list unknown: needs a person')
+    q.prFiles = fresh.files
+    d = decide()
     if (!d.merge) return handOver(q, d.why)
     const m = await callRetry(`${brief(q)}
 Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
 1. Check that the head SHA is still ${q.head} (else return head_changed true) and that the PR is mergeable.
 2. Wait for the required checks with gh pr checks ${q.pr} --watch. If any fail, return their names in checks_failed and stop.
 3. If the PR is behind or conflicts: merge origin/${q.base} in ${q.wt}, run the checks, push (never --force), post "${C.bot.rerun_comment}", and return behind true, head and posted_at.
-4. Else run gh pr merge ${q.pr} --${C.merge.method}. Never use --admin and never bypass branch protection.`,
+4. Else run gh pr merge ${q.pr} --${C.merge.method} --match-head-commit ${q.head}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.`,
     { label: L(q, 'after: merge'), phase: 'After', schema: S.merge, agentType: 'general-purpose' })
     if (!m) throw new Stop('merge-failed')
     if (m.merged) { q.outcome = 'merged'; return }
