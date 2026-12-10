@@ -304,6 +304,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
 | `budget` | The run reached the agent limit. |
 | `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |
+| `trial-guard-error` | The trial guard stopped with an error (for example, a bad `trial.args` line). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. Read the last guard line (for a runner or tester stop, `detail.status_line` in the quest output), fix the cause, then run the command again. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
 | `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
 

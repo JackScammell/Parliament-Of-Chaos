@@ -5,7 +5,7 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.34.1] - 2026-12-10
+## [1.34.2] - 2026-12-10
 
 ### Changed
 
@@ -13,6 +13,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Models of the mechanical steps"), and the bot wait step too when the charter does not
   allow a merge. The panel choice, the trial tester, the merge check and the judgement steps
   stay on the session model (#136).
+
+## [1.34.1] - 2026-12-10
+
+### Fixed
+
+- **The quest no longer stops at the trial on a copied wrapper (#135).**
+  - The quest gives the `trial.args` text in a plain `trial-args` block,
+    not in the untrusted-input wrapper.
+  - `trial.sh guard` skips a copied untrusted-input line and code fence
+    lines in `trial.args`. Other lines without a key still stop the guard.
+  - The trial report can now say `guard: "error"`. The quest then stops
+    with `trial-guard-error` (with the guard line in
+    `detail.status_line`), and `/chaos:trial` stops and prints the line.
 
 ## [1.34.0] - 2026-12-10
 
@@ -1410,6 +1423,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.34.2]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.1...v1.34.2
 [1.34.1]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.0...v1.34.1
 [1.34.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.32.0...v1.33.0
