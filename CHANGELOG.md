@@ -1317,7 +1317,6 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - **Review Report Export**: Added roadmap specification for exporting review reports to various formats
 
 ### Changed
-[1.33.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.32.0...v1.33.0
 - **Agent Definitions**: Revised all agent role definitions and output structures for clarity, consistency, and conciseness
 - **Senior Council**: Updated task analysis to reference project conventions and standards instead of specific files
 - **Command Optimization**: Optimized `/summon-council` and `/summon-grumpy-reviewer` commands for brevity and token efficiency
@@ -1341,6 +1340,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.33.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.31.0...v1.32.0
 [1.31.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.30.0...v1.31.0
 [1.30.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.29.0...v1.30.0
