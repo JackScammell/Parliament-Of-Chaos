@@ -374,6 +374,7 @@ const cases_ = [
     check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge$/) === 1, r.q(1))
     check('happy merge: result line', r.q(1).line === '#1 → PR #100 merged after 1 bot rounds', r.q(1).line)
     const lg = r.q(1).log
+    check('log (happy merge): verdicts per round come from the real loops', lg.verdicts.some(v => v.stage === 'plan' && v.round === 1 && v.verdicts.correctness === 'APPROVE') && lg.verdicts.some(v => v.stage === 'build' && v.round === 1), lg.verdicts)
     check('log (happy merge): merged, approved, one bot round, APPROVE', lg.outcome === 'merged' && lg.stop_reason === 'approved' && lg.bot_rounds === 1 && lg.bot_verdicts[lg.bot_verdicts.length - 1].verdict === 'APPROVE', lg)
     const kl = await run(ONE, { merge: { allowed: true, when: ['known_limits'] } })
     check('no merge on a plain approve without plain_approve in merge.when', !kl.has(/after: merge$/))

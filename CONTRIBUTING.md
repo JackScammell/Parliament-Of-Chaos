@@ -81,7 +81,7 @@ Parliament-Of-Chaos/
 ├── src/
 │   ├── hooks/                         # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
 │   ├── trial/                         # /trial: trial.sh (the guard, checks, app), pictures.sh, scribe.md, tester.md
-│   ├── moot/                     # /moot: moot.py (quest log numbers and plugin lists)
+│   ├── moot/                          # /moot: moot.py (quest log numbers and plugin lists)
 │   └── workflows/                     # Workflow scripts started by commands (quest.js for /quest)
 ├── reference/                         # NON-EXECUTING Python reference implementation (see reference/README.md)
 │   ├── deliberation/                  # Deliberation engine design study

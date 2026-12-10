@@ -61,8 +61,8 @@ gh issue list --state closed --search "closed:<since>..<until>" --limit 200 \
   --json number,closedAt,stateReason > <tmp>/issues.json
 ```
 
-Do not ask a question when the list has 200 entries: a scheduled run has nobody
-to answer. Go on with the 200 issues. `summarise` adds the problem
+Do not ask a question when the list has 200 entries: the moot asks no
+questions. Go on with the 200 issues. `summarise` adds the problem
 `window-truncated`. It skips issues with the state reason `NOT_PLANNED` or
 `DUPLICATE`.
 
@@ -152,43 +152,13 @@ in quest."
 
 ## Run it each week
 
-Use `/schedule`, not `/loop`. A `/loop` task lives only in an open session and
-stops when the session ends, so it cannot wait a week. The moot does not create
-the task. To create it, run `/schedule` with this text, for each Wednesday at
-09:00 (UK time):
+Run `/chaos:moot` on your own computer each Wednesday, in the local checkout.
+The report is a file in that checkout. The moot does not commit it and creates
+no schedule. A local run can read the marketplace files, so it checks the tools
+section.
 
-```
-Run /chaos:moot. Then commit only docs/findings/<until>-moot.md on a new branch
-moot/<until> and open a draft pull request. Change nothing else.
-```
-
-The task commits the report, not the moot. A `/schedule` task runs in the cloud,
-so it has no marketplace files from your computer: its report says "Not checked
-on this run" for the tools section. Run `/chaos:moot --tools` on your computer
-for that section.
-
-The cloud task works only when the repository's `.claude/settings.json` enables
-the chaos plugin. When `/chaos:moot` is not available, the task stops with one
-line and opens no pull request. Use text like this, and check the key names
-against the Claude Code settings docs first:
-
-```json
-{
-  "extraKnownMarketplaces": {
-    "chaos": { "source": { "source": "github", "repo": "JackScammell/Parliament-Of-Chaos" } }
-  },
-  "enabledPlugins": { "chaos@chaos": true }
-}
-```
-
-Pin the marketplace source to a release tag, so a weekly run does not take
-whatever is on the default branch. Add the ref field that the settings docs name
-(for example `"ref": "v1.35.0"`). When the schema has no ref field, or the
-release has no tag, the task loads the default branch each week: this is a known
-limit.
-
-Give the scheduled task write access to this one repository only, and no other
-secrets.
+Do not use a cloud `/schedule` task: it cannot read the marketplace files on
+this computer. Do not use `/loop`: it stops when the session ends.
 
 ## Related Commands
 

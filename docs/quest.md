@@ -403,11 +403,7 @@ remote entry is marked "Not checked: remote source, review before install". MCP
 servers outside a marketplace are out of scope: there is no trusted list of them
 on this computer.
 
-**Run it each week.** Use `/schedule`, not `/loop`: a `/loop` task stops when the
-session ends. The moot tells you how to create the task and does not create it.
-The task runs in the cloud, so the tools section says "Not checked on this run"
-there. The repository's `.claude/settings.json` must enable the chaos plugin. See
-`commands/moot.md`, "Run it each week".
+**Run it each week.** Run `/chaos:moot` on your own computer each Wednesday. A local run can read the marketplace files, so the tools section is checked. See `commands/moot.md`, "Run it each week".
 
 ## The charter
 

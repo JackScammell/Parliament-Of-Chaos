@@ -20,7 +20,7 @@ the logs to show where quest is slow or stuck.
   a date range) and writes `docs/findings/<until>-moot.md`: slow stages, loops that reached
   their round limit, repeat fallbacks, common stop reasons and known limits, with one proposed
   change for each. It also lists LSP and MCP plugins from the local marketplaces that could help.
-  It changes nothing. The weekly start uses `/schedule`; the command tells you how.
+  It changes nothing. Run it on your own computer each week; it is not a cloud task.
 
 ## [1.34.0] - 2026-12-10
 

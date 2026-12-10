@@ -142,7 +142,7 @@ Parliament-Of-Chaos/
 ├── src/                              # Live plugin sources
 │   ├── hooks/                        # Hook scripts (_common.sh, log_event.sh, notify_teams.sh, log_debate_completion.sh)
 │   ├── trial/                        # /trial: trial.sh (the guard, checks, app), pictures.sh, scribe.md, tester.md
-│   ├── moot/                    # /moot: moot.py (quest log numbers and plugin lists)
+│   ├── moot/                         # /moot: moot.py (quest log numbers and plugin lists)
 │   └── workflows/                    # Workflow scripts started by commands (quest.js for /quest)
 │
 ├── reference/                        # NON-EXECUTING Python reference implementation (see reference/README.md)
@@ -173,7 +173,7 @@ Parliament-Of-Chaos/
 - **`commands/`**: 70 command definitions plus `manifest.yaml` (the source-of-truth registry)
 - **`.claude/rules/`**: Project rules (agent-standards, governance, output-standards) — loaded via the `InstructionsLoaded` hook
 - **`.claude-plugin/`**: Plugin manifest and marketplace metadata (version must stay in sync)
-- **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, the executable code the plugin ships
+- **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, `src/workflows/quest_log.py` and `src/moot/moot.py`, the executable code the plugin ships
 - **`reference/`**: **Non-executing** Python reference implementation of the deliberation system, with its own tests and examples — see `reference/README.md`
 - **`docs/`**: User-facing documentation
 
