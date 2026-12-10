@@ -1,0 +1,180 @@
+---
+description: Prove that a change works before review — run every repository check, then test the change in the running app with made-up data, on this computer only
+effort: medium
+argument-hint: "[<pr>] [--issue <n>] [--checks-only] [--post] [--sweep] [--allow-external]"
+---
+
+# Trial
+
+Prove that a change works. A trial runs every check that the repository has
+(tests, build, lint, golden checks), then tests the change in the running app.
+One agent, the **scribe**, writes the **scroll**: the steps a user takes and
+what the user must see. It reads only the issue and the plan, never the code.
+A second agent, the **tester**, follows the scroll in the app and records pass
+or fail for each step, with screenshots or output.
+
+> **Local only.** A fixed script, `src/trial/trial.sh`, starts and stops the
+> app and runs the checks. Before it runs anything, it refuses every setting
+> that points to another computer. A trial never uses a live system or a
+> shared database server, and its data comes only from the `trial.seed`
+> command (made-up data). See `docs/trial.md`.
+
+Run this command in the main session, so it can ask questions. `/chaos:quest`
+runs the same trial inside its build loop (see `docs/quest.md`).
+
+## Usage
+
+```
+/chaos:trial [<pr>] [--issue <n>] [--checks-only] [--post] [--sweep] [--allow-external]
+```
+
+- No argument: the current checkout. Uncommitted changes count; the report
+  says so.
+- `<pr>`: fetch the pull request head into a temporary worktree.
+- `--issue <n>`: the issue for the scroll.
+- `--checks-only`: run the checks only; no scribe and no app.
+- `--post`: with a PR, post the trial block as a PR comment and put the
+  screenshots on the `chaos-trial` pre-release.
+- `--sweep`: delete the screenshots of merged and closed PRs, then stop.
+- `--allow-external`: accept a PR or issue from an author outside `OWNER`,
+  `MEMBER` and `COLLABORATOR`.
+
+`<plugin_root>` below is `${CLAUDE_PLUGIN_ROOT}`. Run `trial.sh` and
+`pictures.sh` only from there, never from the worktree.
+
+## Process
+
+### Step 1 — Target
+
+- `--sweep`: run `bash <plugin_root>/src/trial/pictures.sh sweep`, print its
+  last line and stop.
+- No argument: the target is the current checkout.
+- `<pr>`: `git fetch origin pull/<p>/head`, then
+  `git worktree add --detach ${TMPDIR:-/tmp}/chaos-trial/<owner>-<repo>/pr-<p>/wt FETCH_HEAD`.
+
+### Step 2 — Trust
+
+Read the PR author and the issue author (`gh pr view <p> --json author,authorAssociation`,
+`gh issue view <n> --json author`, and `gh api repos/<owner>/<repo>/issues/<n> --jq .author_association`).
+An author outside `OWNER`, `MEMBER` and `COLLABORATOR` → stop with "refused:
+external author; run again with --allow-external" unless `--allow-external`
+is given. Keep only comments whose `author_association` is `OWNER`, `MEMBER`
+or `COLLABORATOR` (the `/chaos:quest` trust filter).
+
+### Step 3 — Charter
+
+Read `.github/charter.yml` from the base branch
+(`git show origin/<default>:.github/charter.yml`), never from the worktree.
+Apply the defaults and safe values of `docs/trial.md` ("Keys"). No charter →
+offer `/chaos:setup-charter`; then use mode `checks` with the check commands
+that `/chaos:setup-charter` would detect. Mode `off` → print "trial is off in
+the charter" and stop. `--checks-only` → mode `checks`.
+
+### Step 4 — Issue and plan
+
+The issue is `--issue <n>`, else the PR's closing issues
+(`gh pr view <p> --json closingIssuesReferences`), else the number in the
+branch name, else ask one question: "Which issue does this change close?".
+The plan is the newest trusted comment that starts with
+`<!-- chaos:quest plan rev=` (comment 1 and its Technical detail parts). No
+plan → use the issue only; the report says so.
+
+### Step 5 — Run
+
+The run folder is `${TMPDIR:-/tmp}/chaos-trial/<owner>-<repo>/<branch-or-pr>/`
+(the trial folder). Write `issue.json` (the issue and the trusted comments)
+and `plan.md` into it.
+
+1. Write `trial.args`: `workdir=<target>`, one line for each non-empty
+   `trial.*` key (`key=value`; a list repeats its key), one `check=<command>`
+   line for each `checks.commands` entry, `watchdog_seconds=<max_minutes × 60>`
+   and `run=<k>` (1 on the first run in this folder, then one more each time).
+2. Mode `full` and not `--checks-only`: start the **scribe** with the Agent
+   tool (`general-purpose`). Its prompt: "Read
+   `<plugin_root>/src/trial/scribe.md` first and follow it", the paths of
+   `issue.json` and `plan.md`, the surface and `max_steps`. It runs in this
+   repository folder (known limit 3).
+3. Start the **tester** (mode `full`) or a **runner** (mode `checks`) with the
+   Agent tool. The tester prompt: "Read `<plugin_root>/src/trial/tester.md`
+   first and follow it", the trial folder, the `trial.args` text and the
+   scroll steps. A runner does only `guard --new-run`, `prepare`, each
+   `check <i>`, `status` and `down`, and returns `up: "skipped"` and
+   `steps: []`.
+
+### Step 6 — Refused
+
+When the report says `guard: "refused"`, print the advice for each row of
+`guard.tsv` (`host`, `rule`, `source`), with these exact words:
+
+- `unknown`: "`<host>` (from `<source>`) is not on the charter list. If it is
+  an outside service that holds no data, add it under `trial.outside_hosts`:",
+  then the YAML lines, then the `trial.deny_hosts` lines as the other choice,
+  then "Run `/chaos:setup-charter --add-host <host>`. It opens a charter pull
+  request; a person merges it."
+- `data-store` and `outside-host-as-data-store`: "`<host>` (from `<source>`)
+  looks like a database server. Point `<source>` at a local database. A
+  database server can never be listed." No offer.
+- `outside-host-in-test`: "`<host>` (from `<source>`) is an outside service in
+  a test address. A test address must be local: point `<source>` at the local
+  app."
+- `deny`: "`<host>` (from `<source>`) is on the `trial.deny_hosts` list.
+  Remove it from `<source>`."
+- `placeholder`: "`<source>` builds a host from a placeholder. Write the
+  local host in full."
+- `allow-not-local`: "`<host>` (from `<source>`) is in `trial.allow_hosts`
+  but does not resolve to this computer. Make it resolve to 127.0.0.1, or
+  remove it."
+- `remote-engine`: "The container engine (`<source>`) points to another
+  computer. Switch to the local engine, for example with
+  `docker context use default`."
+- `port-in-use`: "Something already answers on the trial address
+  (`<source>`). Stop it; for a left-over trial app, run
+  `trial.sh down <trial folder>`."
+- `missing-env-file`: "A file in `trial.env_files` (`<source>`) is missing.
+  Add the file, or remove it from the charter."
+
+Then ask one question for each `unknown` host, one at a time: "Add `<host>`
+as an outside service? It must not hold data. (yes / deny / no)". Collect the
+answers and run `/chaos:setup-charter --add-host <host>=outside|deny …` for
+the yes and deny answers. Then say: "Run the trial again after the charter
+pull request merges." A host added this way counts only after a person merges
+that pull request. Nothing goes to GitHub from a refused trial.
+
+### Step 7 — Result
+
+Always run `bash <plugin_root>/src/trial/trial.sh down <trial folder>` at the
+end, also after an error. Then print one line:
+
+`/chaos:trial → checks 3/3 pass; scroll 6 of 7 steps pass (S4 fails); report: <folder>`
+
+Decide the result with the rules of `docs/trial.md` ("How a result counts"):
+a check that fails or times out, a step that fails or is blocked, an app that
+is not ready, or a report that does not match the scroll or the status line
+is a failure. Steps blocked with `app-down` count once, as "app not ready".
+
+With `--post` and a PR:
+
+1. Run `bash <plugin_root>/src/trial/pictures.sh sweep`.
+2. Post the trial block as a PR comment (`gh pr comment <p> --body-file <file>`).
+   The block is the text between `<!-- chaos:trial evidence -->` and
+   `<!-- /chaos:trial evidence -->`: the head SHA (7 characters), the mode, one
+   table row for each check (command and result) and each step (action,
+   expect, result), the scroll in a `<details>` part, and a "Screenshots"
+   `<details>` part with one `<!-- chaos:pic S<n> -->` line for each
+   screenshot. Write no log text, values, paths or hosts in it: show
+   `NAME=value` as `NAME=…`. Before you post, search the text for secrets,
+   tokens, passwords, connection strings, private host names, local user
+   paths and e-mail addresses, and remove them.
+3. Run `bash <plugin_root>/src/trial/pictures.sh publish <run folder> <p> --comment <comment id>`
+   and print its last line.
+
+These verdict and block rules are written rules here; in `/chaos:quest` the
+tested functions `trialVerdict` and `trialMarkdown` apply them (known
+limit 17). The guard, the placeholder swap and the secret scan are in the
+scripts in both routes.
+
+## Related Commands
+
+- `/chaos:quest` — runs the trial in its build loop and blocks the merge until the trial passes on the PR head.
+- `/chaos:setup-charter` — writes the `trial` section, and `--add-host` adds an outside or denied host.
+- `docs/trial.md` — the keys, the guard rules, the screenshots and the known limits.

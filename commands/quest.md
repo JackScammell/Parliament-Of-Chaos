@@ -310,6 +310,13 @@ The script returns
    write prints nothing and does not stop the command.
    `/chaos:agent-usage-stats` counts these events under "Fallbacks".
 3. Print `error` if it is set.
+   **Trial refused.** For each quest whose `result` is `trial-refused`
+   (`/chaos:trial`, #120), print its `detail.advice` text after its line. When
+   `detail.guard` has rows with rule `unknown`, ask once: "Run
+   `/chaos:setup-charter --add-host <h1> --add-host <h2>` now?", with the
+   hosts of the `unknown` rows only. Never offer a `data-store` host. A host
+   added this way counts only after a person merges the charter pull request;
+   then run `/chaos:quest` again.
 4. Print each entry of `warnings` (charter warnings), then each entry of
    `batch_warnings`.
 5. Print one line for each skipped issue (steps 3–5), then the `line` of each
@@ -319,6 +326,7 @@ The script returns
    - `#118 → PR #130 merged after 2 bot rounds`
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.`
+   - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`
 6. Print `agent_calls` and the run id on one line.
 7. Say: "Details for each quest (worktree, issue folder, plan comment links,
    Known limits ids) are in the result. Ask to see them." Print them only when
@@ -342,5 +350,6 @@ need them. `docs/quest.md` gives the `git worktree remove` step.
 ## Related Commands
 
 - `/chaos:setup-charter` — writes `.github/charter.yml` for this repository.
+- `/chaos:trial` — the trial that the build loop runs, also on its own.
 - `/chaos:parliament-review` — the grumpy-reviewer panel the quest uses in its review loops.
 - `/chaos:commit-and-push` — prints git commands and never pushes; use it when you want to push yourself.
