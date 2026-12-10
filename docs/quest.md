@@ -219,10 +219,10 @@ In the bot loop, after each bot review, in this order:
    the wait ends 5 minutes after the last run (and not less than 5 minutes
    after the wait starts), or at `bot.wait_minutes`. With a rerun comment,
    only issue_comment runs created at or after the comment minus 60 seconds
-   count. Without one, a pull_request run for the PR head counts (when the PR
-   after the first bot round of this run, only if created after the newest
-   bot review), or an
-   issue_comment run created at or after the wait start minus 60 seconds.
+   count. Without one, a pull_request run for the PR head counts (after the
+   first bot round of this run, only a run created after the newest bot
+   review), or an issue_comment run created at or after the wait start minus
+   60 seconds.
    Skipped runs are ignored. When the wait ends with no review, the quest
    stops with this rule, `bot-timeout`.
 2. Bot approve → `approved`. Go to After.
