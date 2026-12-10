@@ -875,6 +875,29 @@ const cases_ = [
       check(`inherit: ${re} has no model key`, !!c && !('model' in c.opts) && c.opts.agentType === 'general-purpose', c && c.opts)
     }
   }],
+  ['models: the mechanics steps run on sonnet; the panel, the tester and the judgement steps do not', async () => {
+    const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over']
+    const re = a => new RegExp(`^(#\\d+ )?(${a.join('|')})( \\(retry\\))?$`)
+    const ALL = re(SONNET), WAIT = re(['bot wait \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
+    const wt = [[/worktree( \(retry\))?$/, (p, k) => (k === 1 ? null : { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false })]]
+    const shapes = [[false, await run([{ n: 1, branch: 'issue-1-x' }], { trial: FULL_T }, wt)],
+      [true, await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))],
+      [true, await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])],
+      [false, await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester/, null]])]]
+    const seen = new Set()
+    for (const [merge, r] of shapes) for (const c of r.calls) {
+      if (FIXER.test(c.label)) continue
+      const hit = SONNET.findIndex(a => re([a]).test(c.label))
+      const sonnet = hit >= 0 || (WAIT.test(c.label) && !merge)
+      if (hit >= 0) seen.add(SONNET[hit])
+      if (WAIT.test(c.label)) seen.add(merge ? 'wait, merge allowed' : 'wait')
+      if (sonnet && /\(retry\)$/.test(c.label)) seen.add('retry')
+      if (!sonnet) seen.add(c.label.replace(/^#\d+ /, '').replace(/ \(retry\)$/, '').replace(/\d+/, 'k'))
+      check(`models: ${c.label}`, sonnet ? c.opts.model === 'sonnet' && c.opts.effort === 'low' : !('model' in c.opts), c.opts)
+    }
+    for (const k of [...SONNET, 'wait', 'wait, merge allowed', 'retry', 'build: panel', 'after: merge check', 'trial k: tester'])
+      check(`models: a call was seen for ${k}`, seen.has(k) || (k === 'build: panel' && [...seen].some(x => /: panel$/.test(x))), [...seen])
+  }],
   ['builder: unknown, missing or unsafe kind -> default builder and one warning', async () => {
     for (const kind of ['bogus', undefined, 'constructor', '__proto__']) {
       const r = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind }]])
