@@ -885,8 +885,9 @@ const cases_ = [
       [true, await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))],
       [true, await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])],
       [false, await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester/, null]])],
-      // resolveCharter turns the string 'true' into false, so bot wait must stay on sonnet
+      // resolveCharter turns the string 'true' into false: this pins that coercion (checked below)
       [false, await run(ONE, { merge: { allowed: 'true' } })]]
+    const key = l => l.replace(/^#\d+ /, '').replace(/ \(retry\)$/, '').replace(/^[a-z-]+: panel$/, 'panel').replace(/\d+/g, 'k')
     const seen = new Set()
     for (const [merge, r] of shapes) for (const c of r.calls) {
       if (FIXER.test(c.label)) continue
@@ -895,9 +896,16 @@ const cases_ = [
       if (hit >= 0) seen.add(SONNET[hit])
       if (WAIT.test(c.label)) seen.add(merge ? 'wait, merge allowed' : 'wait')
       if (sonnet && /\(retry\)$/.test(c.label)) seen.add('retry')
-      if (!sonnet) seen.add(c.label.replace(/^#\d+ /, '').replace(/ \(retry\)$/, '').replace(/^[a-z-]+: panel$/, 'panel').replace(/\d+/g, 'k'))
-      check(`models: ${c.label}`, sonnet ? c.opts.model === 'sonnet' && c.opts.effort === 'low' : !('model' in c.opts) && (!LOW.test(c.label) || c.opts.effort === 'low'), c.opts)
+      if (!sonnet) seen.add(key(c.label))
+      if (sonnet) check(`models: ${c.label} on sonnet`, c.opts.model === 'sonnet' && c.opts.effort === 'low', c.opts)
+      else {
+        check(`models: ${c.label} on the session model`, !('model' in c.opts), c.opts)
+        if (LOW.test(c.label)) check(`models: ${c.label} at effort low`, c.opts.effort === 'low', c.opts)
+      }
     }
+    // the string 'true' is not a merge: its bot wait calls stay on sonnet
+    const strWaits = shapes[4][1].calls.filter(c => WAIT.test(c.label))
+    check('models: string true keeps bot wait on sonnet', strWaits.length > 0 && strWaits.every(c => c.opts.model === 'sonnet'), strWaits.map(c => c.opts))
     for (const k of [...SONNET, 'wait', 'wait, merge allowed', 'retry', 'panel', 'after: merge check', 'trial k: tester'])
       check(`models: a call was seen for ${k}`, seen.has(k), [...seen])
   }],

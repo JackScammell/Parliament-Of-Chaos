@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Quest runs nine mechanical steps on Sonnet at effort low (listed in docs/quest.md, "Models of the mechanical steps"), and the bot wait step too when the
-  charter does not allow a merge. The panel choice, the trial tester, the merge check and the
-  judgement steps stay on the session model (#136).
+- Quest runs nine mechanical steps on Sonnet at effort low (listed in docs/quest.md,
+  "Models of the mechanical steps"), and the bot wait step too when the charter does not
+  allow a merge. The panel choice, the trial tester, the merge check and the judgement steps
+  stay on the session model (#136).
 
 ## [1.34.0] - 2026-12-10
 

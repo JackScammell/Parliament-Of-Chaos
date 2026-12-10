@@ -57,7 +57,7 @@ The script runs these stages for each quest:
 
 | Model | Steps |
 |---|---|
-| Sonnet, effort low | `diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over` |
+| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over` |
 | Sonnet when the charter does not allow a merge, else the session model | `bot wait <k>` |
 | Session model | `panel`, `trial <k>: tester`, `after: merge check`, and the judgement steps |
 
