@@ -86,9 +86,10 @@ request. Do not apply the PR round table to a loop round.
   `--all`, parliament-review stops and asks the person before it dispatches.
 - A critical finding is never a Known limit. A High Known limit means a person must merge.
 - In the forked commands (summon-council, implement-task-list, parliament-review), no code
-  checks the Known limits. There, a High or Critical finding from a floor reviewer becomes a
-  Known limit only when the person agrees in the session. The synthesis lists every High Known
-  limit first, above the Deferred list.
+  checks the Known limits. There, a High finding from a floor reviewer becomes a Known limit
+  only when the person agrees in the session. A Critical finding is never a Known limit: fix
+  it, or stop and ask the person. The synthesis lists every High Known limit first, above the
+  Deferred list.
 
 **Why this loop ends.** The old two-pass rule existed because "iterate until all approve" has no
 fixed point: each fix makes new code, and new code makes new nits. Two things stop that here.

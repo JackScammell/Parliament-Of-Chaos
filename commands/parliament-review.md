@@ -49,7 +49,7 @@ The default panel is `panel.default_nine` in `.claude/rules/review-contract.md` 
     - Dispatch the reviewers that are not done (loop rule), **plus the floor**, even when the floor returned a non-blocking verdict last time.
     - **Why the floor is unconditional here**: the fixes are new code that no reviewer has read. If the floor is dispatched only when it rejected, the common path — floor returns `APPROVE-WITH-NOTES`, some other reviewer returns `REJECT`, code is written to satisfy that reviewer — merges code the floor never saw. "Security reviewed the previous revision" does not satisfy `governance.md`'s "Security always wins". The floor is 2–3 members over a small delta — the cheapest part of the run.
     - A floor member that does not report in a re-review forces **`INCOMPLETE`**, exactly as in the first review. It is never dropped and never assumed to still hold its earlier verdict.
-    - A High or Critical floor finding becomes a Known limit only when the user agrees in the session. The synthesis lists every High Known limit first, above Deferred.
+    - A High floor finding becomes a Known limit only when the user agrees in the session. A Critical finding is never a Known limit: fix it, or stop and ask the user. The synthesis lists every High Known limit first, above Deferred.
 
 ## Output
 

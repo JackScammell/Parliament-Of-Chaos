@@ -117,7 +117,9 @@ expect "9 no fan-out-policy.md" 1 "$REVIEW_ERR"
 fresh; edit_rule build-contract.md '"code": "backend-goblin"' '"Code": "backend-goblin"'
 expect "10 a builder kind that is not a name" 1 "$BUILD_ERR: builder kind 'Code' must match"
 fresh; edit_rule build-contract.md '"known-limit", "not-a-problem", ' '"known-limit", '
-expect "11 limit_kinds without not-a-problem" 1 "$BUILD_ERR: limit_kinds must hold cannot-fix, known-limit, not-a-problem"
+expect "11 limit_kinds without not-a-problem" 1 "$BUILD_ERR: limit_kinds must be a list of text that holds cannot-fix, known-limit, not-a-problem"
+fresh; edit_rule build-contract.md '"out-of-scope"]' '"out-of-scope", {}]'
+expect "12 limit_kinds with an entry that is not text" 1 "$BUILD_ERR: limit_kinds must be a list of text that holds cannot-fix, known-limit, not-a-problem"
 
 # ---------- the contracts for the harness: the live extraction ----------
 if ! python3 "$READER" "$ROOT" > "$WORK/contracts.json"; then

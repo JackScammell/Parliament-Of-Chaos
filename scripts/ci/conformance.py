@@ -2540,7 +2540,7 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
             if len(built) >= 3:
                 out.append((path, f"keeps its own copy: one block names {len(built)} builders {built} (point to build-contract.md): {first!r}"))
 
-    # Rule 6: the build contract prose agrees with its machine block.
+    # Rule 6: the build contract prose agrees with its machine block, and so do the review contract caps.
     if build:
         table = dict(re.findall(r"^\|\s*`([a-z0-9-]+)`[^|]*\|\s*([a-z0-9-]+)\s*\|[ \t]*$", _section(build_text, "Builders"), re.M))
         if table != build["builders"]:
@@ -2549,6 +2549,19 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
             bullets = _bullets(_section(build_text, heading))
             out += [(bp, f"{key} entry {rule!r} is not a bullet of the {heading!r} list")
                     for rule in build[key] if _norm(rule) not in bullets]
+    # The review contract '**Caps:**' bullet agrees with the loop caps of its machine block.
+    if review:
+        caps = re.search(r"^- \*\*Caps:\*\*(.*?)(?=^- |^[ \t]*$|\Z)", review_text, re.M | re.S)
+        if not caps:
+            out.append((rp, "the review contract has no '**Caps:**' bullet; it must state the loop caps"))
+        else:
+            said = _norm(caps.group(1))
+            loop = review["loop"]
+            for key, phrase in (("max_rounds", "{} loop rounds"), ("max_fix_rounds", "bot-fix {}"),
+                                ("bot_max_rounds", "bot {}"), ("max_rounds_wide_panel", "a cap of {} loop rounds")):
+                want = phrase.format(loop[key])
+                if not re.search(rf"(?<![\w-]){re.escape(want)}(?!\d)", said):
+                    out.append((rp, f"the review contract '**Caps:**' bullet does not say {want!r} (loop.{key})"))
     return out
 
 
@@ -2636,7 +2649,7 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
                     target[last] = patch["value"]
             inputs = {
                 "build_text": f"{data.get('build_prose', '')}<!-- chaos:build-contract -->\n```json\n{json.dumps(data['build'], indent=1)}\n```\n",
-                "review_text": f"<!-- chaos:review-contract -->\n```json\n{json.dumps(data['review'], indent=1)}\n```\n",
+                "review_text": f"{data.get('review_prose', '')}<!-- chaos:review-contract -->\n```json\n{json.dumps(data['review'], indent=1)}\n```\n",
                 "quest_js": data["quest_js"],
             }
             for patch in case.get("patch", []):

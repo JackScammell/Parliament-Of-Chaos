@@ -92,8 +92,9 @@ def read_contracts(root: Path) -> dict:
 
 
 def check_limit_kinds(kinds: object) -> None:
-    if not isinstance(kinds, list) or not set(CODE_LIMIT_KINDS) <= set(kinds):
-        raise ValueError(f"limit_kinds must hold {', '.join(CODE_LIMIT_KINDS)}")
+    if (not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds)
+            or not set(CODE_LIMIT_KINDS) <= set(kinds)):
+        raise ValueError(f"limit_kinds must be a list of text that holds {', '.join(CODE_LIMIT_KINDS)}")
 
 
 def policy_floor(text: str) -> list[str]:

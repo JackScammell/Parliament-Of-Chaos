@@ -55,7 +55,7 @@ For each task:
 
 3. **Grumpy Review**: Route specialist output through the task-list panel, `panel.task_list` in `.claude/rules/review-contract.md`. The privacy reviewer joins when personal data is present, as the floor in `.claude/rules/fan-out-policy.md` says.
 
-4. **Iterate**: Follow the loop rule in `.claude/rules/review-contract.md`. The specialists answer every `REJECT` finding and every `APPROVE-WITH-NOTES` note: they fix it, or record it as a Known limit with a reason. This panel has more reviewers than `max_in_loop`, so the wide-panel cap (3 loop rounds) applies; at the cap, stop and ask the user. A High or Critical floor finding becomes a Known limit only when the user agrees, and the output lists every High Known limit first.
+4. **Iterate**: Follow the loop rule in `.claude/rules/review-contract.md`. The specialists answer every `REJECT` finding and every `APPROVE-WITH-NOTES` note: they fix it, or record it as a Known limit with a reason. This panel has more reviewers than `max_in_loop`, so the wide-panel cap (3 loop rounds) applies; at the cap, stop and ask the user. A High floor finding becomes a Known limit only when the user agrees. A Critical finding is never a Known limit: fix it, or stop and ask the user. The output lists every High Known limit first.
 
 5. **Mark Complete**: Update tasks.md when the loop passes: every reviewer approves, or every open finding repeats an earlier Known limit
 
