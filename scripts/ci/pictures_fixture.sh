@@ -184,6 +184,11 @@ grep -qE '^release create chaos-trial --target main ' "$G/log" && ok || bad "fal
 # ---------- delete and sweep ----------
 new_case; touch "$G/release"
 printf 'pr12-aaaaaaa-S1.png\npr13-bbbbbbb-S1.png\npr13-ccccccc-S2.png\npr14-ddddddd-S1.png\npr15-eeeeeee-S1.png\nnotes.txt\n' > "$G/assets"
+echo other > "$G/author"
+pics "$PICS" delete 13; last_is "delete 13: not our PR" "PICTURES delete error pr-not-ours"
+grep -q 'delete-asset' "$G/log" && bad "delete 13: refused delete ran" || ok
+[ "$(grep -c '^pr13-' "$G/assets")" = 2 ] && ok || bad "delete 13: refused delete kept the assets"
+rm -f "$G/author"
 pics "$PICS" delete 13; last_is "delete 13" "PICTURES delete ok deleted"
 [ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr12-aaaaaaa-S1.png,pr14-ddddddd-S1.png,pr15-eeeeeee-S1.png," ] && ok || bad "delete 13: only PR 13" "$(tr '\n' ',' < "$G/assets")"
 echo MERGED > "$G/state.12"; echo OPEN > "$G/state.14"; echo CLOSED > "$G/state.15"

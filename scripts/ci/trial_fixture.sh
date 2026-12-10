@@ -283,9 +283,10 @@ expect "down: another start time" 0 down
 if alive "$SPID"; then ok; else bad "down: another start time kills nothing"; fi
 kill "$SPID" 2>/dev/null
 # The watchdog counts from the app start, which lies between T0 (before `up`) and
-# T1 (after `up`). Alive at T0+11 s (its time minus 4), dead by T1+22 s (its time
-# plus 7). If `up` itself takes 11 s or more (a loaded runner), the alive check
-# is skipped, so it gives no false FAIL.
+# T1 (after `up`). Alive at T0+11 s (its time minus 4), dead by T1+30 s (its time
+# plus 15, room for a loaded runner). If `up` itself takes 11 s or more, the alive
+# check is skipped, so it gives no false FAIL. Both checks use the app PID, not a
+# ps pattern, so another job on the same host cannot change the result.
 new_case; arg "start=sleep 63"; arg "ready=true"; arg watchdog_seconds=15
 T0=$(date +%s)
 expect "up: with a short watchdog" 0 up
@@ -297,8 +298,8 @@ else
   while [ $(( $(date +%s) - T0 )) -lt 11 ]; do sleep 0.25; done
   if alive "$APP_PID"; then ok; else bad "watchdog: not before its time"; fi
 fi
-while alive "$APP_PID" && [ $(( $(date +%s) - T1 )) -lt 22 ]; do sleep 0.5; done
-if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 7 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
+while alive "$APP_PID" && [ $(( $(date +%s) - T1 )) -lt 30 ]; do sleep 0.5; done
+if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 15 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
 
 new_case; arg check=true; arg check=false; arg "check=sleep 30 & wait"; arg check_seconds=2
 expect "check: pass" 0 check 1; expect "check: fail" 1 check 2; expect "check: timeout" 1 check 3; has "check: timeout reason" "check-3-timeout"

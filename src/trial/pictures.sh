@@ -205,7 +205,13 @@ write_back() {
 
 case "$CMD" in
   publish) publish "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
-  delete) need_pr "${2:-}"; delete_matching "^pr${2}-[0-9a-f]{7}-"; finish ok deleted ;;
+  delete)
+    need_pr "${2:-}"; repo_info
+    # Only a PR written by the signed-in user, the same rule as for publish.
+    owner="$(gh pr view "$2" --json author --jq .author.login 2>/dev/null)" || finish error read-pr
+    me="$(gh api user --jq .login 2>/dev/null)" || finish error read-user
+    [ -n "$me" ] && [ "$owner" = "$me" ] || finish error pr-not-ours
+    delete_matching "^pr${2}-[0-9a-f]{7}-"; finish ok deleted ;;
   sweep)
     for p in $(asset_names | sed -nE 's/^pr([0-9]+)-[0-9a-f]{7}-.*/\1/p' | sort -u); do
       case "$(gh pr view "$p" --json state --jq .state 2>/dev/null)" in MERGED|CLOSED) delete_matching "^pr$p-[0-9a-f]{7}-" ;; esac

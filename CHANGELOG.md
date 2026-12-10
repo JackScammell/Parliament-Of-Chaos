@@ -28,12 +28,12 @@ only and with made-up data.
   refuses a trial folder that another user on the computer could change.
 - **The trial step in `/chaos:quest`.** The implementer, the fixers and the council run the
   guard first, and run no check when it refuses or fails (`trial-guard-error`). A quest with
-  an active trial needs `plugin_root`. The trial runs after the diff of each round, and its result is one more voice in the loop rule: a failed
-  check or step is a review finding that the build loop fixes. A quest never merges a change
-  whose last trial did not pass on the pull request head; that head comes from the
-  `TRIAL status` line, which `trial.sh` prints with the HEAD it read. A refused setting stops the quest
-  with `trial-refused`. Before Ship, nothing is pushed; in the bot or after stage, the pull
-  request stays open and is not merged.
+  an active trial needs `plugin_root`. The trial runs after the diff of each round, and its
+  result is one more voice in the loop rule: a failed check or step is a review finding that
+  the build loop fixes. A quest never merges a change whose last trial did not pass on the
+  pull request head; that head comes from the `TRIAL status` line, which `trial.sh` prints
+  with the HEAD it read. A refused setting stops the quest with `trial-refused`. Before Ship,
+  nothing is pushed; in the bot or after stage, the pull request stays open and is not merged.
 - **Evidence in the pull request.** The reviewers and the pull request body get the check
   results and the step results. In mode `full`, `src/trial/pictures.sh` puts the screenshots
   on one pre-release, `chaos-trial`, after a secret scan of the uploaded copy, only on a pull
@@ -42,6 +42,8 @@ only and with made-up data.
   history (known limit 19 in `docs/trial.md`).
 - **The `trial` charter section.** `mode` (`off`, `checks` or `full`; default `checks`), the
   app commands, local hosts, outside and denied hosts, and the screenshot setting.
+  The time limits are `check_seconds` (default 540, at most 580) and `ready_seconds`
+  (default 120, at most 300); a larger value gives the cap, with a warning.
   `/chaos:setup-charter` asks questions 10–19 for it and has a new `--add-host` option.
 - **Tests.** `scripts/ci/trial_fixture.sh` and `scripts/ci/pictures_fixture.sh` (in the
   `hook-fixture` job) test the guard, the app and check time rules, the scan and the

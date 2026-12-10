@@ -216,7 +216,10 @@ shows it.
   it. `pictures.sh sweep` deletes the screenshots of merged and closed pull
   requests; it runs at the start of each quest run (one call of its own; a
   failure is a warning), before `/chaos:trial --post`, and with
-  `/chaos:trial --sweep`. A deleted screenshot is not gone everywhere: see
+  `/chaos:trial --sweep`. `pictures.sh delete <pr>` deletes only the
+  screenshots of a pull request that the signed-in user wrote. `sweep` has no
+  author check: it deletes the screenshots of every author, but only for merged
+  and closed pull requests. A deleted screenshot is not gone everywhere: see
   known limit 19.
 - **Private and internal repositories** get text only, until a test shows
   that GitHub shows release assets inline there.
