@@ -317,6 +317,8 @@ const cases_ = [
     check('ahead: review of the local commits before the push', rev >= 0 && rev < r.idx(/bot: push unpushed$/) && r.idx(/bot: push unpushed$/) < r.idx(/bot wait 1$/), r.calls.map(c => c.label))
     check('ahead: review diff is the local commits only', /diff origin\/issue-1-x\.\.HEAD/.test(r.find(/bot-fix r1: diff$/).prompt))
     check('ahead: push replaces the known-limits block', /chaos:quest known-limits/.test(r.find(/bot: push unpushed$/).prompt))
+    const rej = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: 'h5', pushed: false, push_rejected: true, on_remote: false }]])
+    check('ahead: rejected push -> push-failed, no bot wait', rej.q(1).result === 'push-failed' && !rej.has(/bot wait \d+$/), rej.q(1))
     const d = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: 'h5', ahead: 1, behind: 1, diverged: true }]])
     check('diverged: stop, no push and no bot wait', d.q(1).result === 'diverged' && !d.has(/push|bot wait/), d.q(1))
   }],
