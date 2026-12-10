@@ -162,6 +162,10 @@ For each issue that is not skipped:
 3. For each issue that is not skipped, the folder is `<work_dir>/issue-<n>`.
    It is not timestamped, so a second run reuses it. Run
    `mkdir -m 700 -p <dir> <dir>/plans <dir>/reviews <dir>/bot`.
+   `mkdir -p` accepts a folder that another user made first, for example on a
+   shared `/tmp`. So check the folder: run `[ -O <dir> ] && [ ! -L <dir> ]`
+   and check that `stat` shows no group or other write bit. If a check fails,
+   skip the issue with `#<n> → stopped: the issue folder <dir> is not private. Needs a person.`
 4. **Lock.** If `<dir>/lock` exists and is less than 12 hours old, skip the
    issue with `#<n> → skipped: already-running (another quest run holds <dir>/lock).`
    A lock older than 12 hours is stale after a crash: replace it. Otherwise
@@ -267,17 +271,20 @@ The script returns
 
    ```bash
    umask 077
-   LOG_DIR="${CLAUDE_PLUGIN_DATA:-$PWD/.project-files/.telemetry}/agent-logs"
-   mkdir -p "$LOG_DIR" 2>/dev/null && jq -cn \
+   DATA_DIR="${CLAUDE_PLUGIN_DATA}"
+   LOG_DIR="${DATA_DIR:-${CLAUDE_PROJECT_DIR:-$PWD}/.project-files/.telemetry}/agent-logs"
+   mkdir -p "$LOG_DIR" 2>/dev/null && [ -w "$LOG_DIR" ] && { jq -cn \
      --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg agent '<agent>' \
      --arg stage '<stage>' --argjson round <round> --arg ccv '<version>' \
      '{schema_version: 1, event: "agent-fallback", type: "agent_fallback",
-       timestamp: $ts, agent: $agent, stage: $stage, round: $round}
+       session: "", timestamp: $ts, agent: $agent, stage: $stage, round: $round}
       + (if $ccv == "" then {} else {claude_code_version: $ccv} end)' \
-     >> "$LOG_DIR/activity.jsonl" 2>/dev/null || true
+     >> "$LOG_DIR/activity.jsonl"; } 2>/dev/null || true
    ```
 
-   The log is best effort: a failed write prints nothing and does not stop the
+   Claude Code fills in the bare `${CLAUDE_PLUGIN_DATA}` token in this command
+   text, and the fallback path is the same one that `log_event.sh` uses. The
+   log is best effort: a failed write prints nothing and does not stop the
    command. `/chaos:agent-usage-stats` counts these events under "Fallbacks".
 3. Print `error` if it is set.
 4. Print each entry of `warnings` (charter warnings), then each entry of

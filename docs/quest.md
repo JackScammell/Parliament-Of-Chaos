@@ -94,7 +94,8 @@ The grumpy reviewers are plugin agents (`chaos:<name>`) with at most 5 turns. A
 reviewer can use all 5 turns on reads and stop before it returns a result. When
 a grumpy reviewer returns no result, the quest runs the same review **once**
 more as a `general-purpose` agent. That agent first reads the reviewer's role
-file, `agents/<name>.md` in the plugin, then reviews in that role. Only a
+file, `agents/<name>.md` in the plugin, then reviews in that role. It uses
+only Read, Grep and Glob, as the read-only reviewer it replaces does. Only a
 second empty result counts as a failed reviewer, and the loop rule above then
 applies. Council angles and other agents are already `general-purpose`: they
 keep their one plain re-dispatch and get no fallback.
@@ -109,6 +110,11 @@ You can see each fallback in three places:
    fallback (agent, stage, round, and the Claude Code version when known) to
    the plugin's local activity log, `activity.jsonl`. Nothing is sent anywhere.
    `/chaos:agent-usage-stats` counts these events per agent under "Fallbacks".
+   For stage `bot-fix`, the round is the bot round (0 for the review of
+   unpushed commits after a crash), not the inner review round.
+
+The count includes fallbacks that also returned no result; those reviews count
+as failed.
 
 A reviewer that falls back often has a turn budget that is too small for the
 review. In this repository's own build of `/chaos:quest`,
@@ -325,7 +331,7 @@ that skips all permission checks.**
 
 | Where | Commands | Narrow allow rules |
 |---|---|---|
-| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-remote --heads origin`, `mkdir -m 700 -p`, `date -u`, `rm -f <lock>`; after the run, `claude --version` and `jq` for the fallback log | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
+| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-remote --heads origin`, `mkdir -m 700 -p`, `stat` (the issue folder check), `date -u`, `rm -f <lock>`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
 | Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
