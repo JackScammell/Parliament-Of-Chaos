@@ -592,7 +592,7 @@ function reviewPrompt(q, ctx, a, round) {
   return `${brief(q)}
 You are the ${a.role || a.key} on the ${half} for the ${ctx.stage} stage of quest #${q.n}, round ${round}. Target: ${target}
 ${angle ? `Your angle: ${angle}` : 'Review from your own angle as your agent definition says.'}
-${a.floor ? '' : (ctx.scope || '')}${q.trial && q.trial.evidence.length && half === 'parliament' ? `\nTrial evidence:\n${fence(q.trial.evidence)}` : ''}
+${ctx.scope || ''}${a.floor || !ctx.checkScope ? '' : (ctx.scope ? '\n' : '') + ctx.checkScope}${q.trial && q.trial.evidence.length && half === 'parliament' ? `\nTrial evidence:\n${fence(q.trial.evidence)}` : ''}
 ${roundNotes(q, round)}${limitsPrompt(q)}
 Do not edit the target. ${NO_PUSH}
 Verdict: APPROVE, NO-FINDINGS, APPROVE-WITH-NOTES or REJECT. Give each finding a severity (critical, high, medium, low), what, where (file and line, or the plan section) and an exact fix. ${out}${turns}`
@@ -685,7 +685,7 @@ async function runLoop(q, ctx, angles, opts) {
     ctx.seq++
     ctx.round = round
     ctx.pos = [STAGE_RANK[ctx.stage], ctx.botRound || 0, ctx.seq]
-    if (o.scope) ctx.scope = o.scope(touched)
+    if (o.scope) ctx.checkScope = o.scope(touched)
     if (ctx.diff) ctx.files = await writeDiff(q, ctx, round)
     if (o.pickPanel && round === (o.from || 1)) {
       panel = await choosePanel(q, ctx)
@@ -693,8 +693,8 @@ async function runLoop(q, ctx, angles, opts) {
       pending = all
     }
     const run = pending
-    // A full council round: every council angle runs. It reads ctx.files whole.
-    if (ctx.diff && councilKeys.every(k => run.some(a => a.key === k))) { fullFiles = ctx.files; lateTouched = [] }
+    // A full council round: every council angle runs with no check scope. Only the first loop uses fullFiles.
+    if (ctx.diff && !o.scope && councilKeys.every(k => run.some(a => a.key === k))) { fullFiles = ctx.files; lateTouched = [] }
     const res = await parallel(run.map(a => () => reviewOnce(q, ctx, a, round)))
     run.forEach((a, i) => { last[a.key] = res[i] || null })
     const results = all.map(a => ({ angle: a.key, floor: !!a.floor, result: last[a.key] || null }))
@@ -717,7 +717,6 @@ async function runLoop(q, ctx, angles, opts) {
 // line goes to the council and the panel only: the floor reads the whole diff, because the
 // file list comes from the fixer's own report.
 async function lateCheck(q, ctx, council, loop, newFiles) {
-  const base = ctx.scope || ''
   const first = checkPaths(newFiles)
   if (!first.files) log(`#${q.n} ${ctx.stage} late check: scope dropped (${first.bad} bad entries, ${first.reason || 'ok'}); reviewers read the whole diff`)
   const panel = await choosePanel(q, ctx, first.files)
@@ -725,12 +724,11 @@ async function lateCheck(q, ctx, council, loop, newFiles) {
   const scope = touched => {
     const c = checkPaths([...new Set(newFiles.concat(touched))])
     if (!c.files && touched.length && first.files) log(`#${q.n} ${ctx.stage} late check: scope dropped (${c.bad} bad entries, ${c.reason || 'ok'}); reviewers read the whole diff`)
-    const line = scopeLine(c.files)
-    return base && line ? `${base}\n${line}` : (base || line)
+    return scopeLine(c.files)
   }
   try {
     return await runLoop(q, ctx, council.concat(panel, keep), { from: loop.rounds + 1, pickPanel: false, scope })
-  } finally { ctx.scope = base }
+  } finally { ctx.checkScope = '' }
 }
 
 // One loop for council and parliament together. When it passes, a file that a fix changed
