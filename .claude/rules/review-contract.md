@@ -16,8 +16,9 @@ parts in the same commit.
 
 A council is three `general-purpose` reviewers, each with one angle; the words are in the
 machine block. Plan: correctness, risk and scope (`council.plan`). Build: correctness, tests (the
-only angle that may run mutations) and standards (`council.build`). The bot-fix loop uses the
-build angles. A quest charter can add angles with `review.extra_angles`.
+only angle that may run mutations, in loop round 1 of the build stage only) and standards
+(`council.build`). The bot-fix loop uses the build angles. A quest charter can add angles with
+`review.extra_angles`.
 
 ## Panel
 
@@ -74,6 +75,15 @@ request. Do not apply the PR round table to a loop round.
   round 3, only the reviewers that are not done run, plus the floor. From loop round 3, a
   reviewer asks for a change only when the text as written does the wrong thing, and it gives
   the exact replacement text.
+- In loop round 1 the council angles and the panel review at the same time. One fixer gets one
+  combined list of findings.
+- When the loop passes, a file that a fix changed after the last round in which every council
+  angle ran, and that was not in the diff of that round, gets a check, on those files only.
+  The check runs once even when the loop is at its cap; a check that fails at or past the cap
+  stops the quest. The council angles and the panel chosen for those files read only those
+  files. The floor reads the whole diff, because the file list comes from the fixer's own
+  report. An extra build angle with `floor: true` reads the whole diff, like the floor.
+  A plan has no such check.
 - **Caps:** plan and build 6 loop rounds, bot-fix 5, bot 4. A quest charter can change them
   (`loops.*`, `bot.max_rounds`). A panel with more reviewers than `max_in_loop` has a cap of 3
   loop rounds (`max_rounds_wide_panel`): summon-council `implement`, implement-task-list and
@@ -93,8 +103,9 @@ request. Do not apply the PR round table to a loop round.
   prose only, so they are best-effort. Check 13 keeps the wording present in each command; it
   does not prove that the session obeys it.
 
-**Why this loop ends.** The old two-pass rule existed because "iterate until all approve" has no
-fixed point: each fix makes new code, and new code makes new nits. Two things stop that here.
+**Why this loop ends.** The old rule of two full passes existed because "iterate until all
+approve" has no fixed point: each fix makes new code, and new code makes new nits. Two things
+stop that here.
 First, a note that is not fixed becomes a Known limit, and a repeat of an earlier Known limit no
 longer keeps the loop open. Only a new finding at the same or a higher severity can. Second, the
 round cap stops the loop and gives the decision to a person. So the loop ends at all-approve, at
@@ -116,8 +127,9 @@ All four commands use this one method before they start.
    mechanics agents (the session model, effort low).
 2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price
    lookup", and its static defaults when there is no telemetry).
-3. Show two figures: **expected** (3 loop rounds for each loop) and **worst case** (every loop
-   at its cap). `activity.jsonl` has no round number, so there is no telemetry median.
+3. Show two figures: **expected** (one loop for each stage, council and panel together, 3 loop
+   rounds) and **worst case** (every loop at its cap). `activity.jsonl` has no round number, so
+   there is no telemetry median.
 4. Print one line:
    `Cost estimate: about <tokens> tokens, <expected USD> (worst case <USD>); <b> builder calls on <models>, <r> review calls on the session model.`
 5. The soft-cap check uses the **worst case**. Over the soft cap: warn and ask to go on. No
@@ -148,7 +160,7 @@ names) plus `panel.personal_data` differs from it.
     ],
     "build": [
       { "key": "correctness", "role": "correctness reviewer", "angle": "Run the local checks. The code does what the plan says, with no regressions." },
-      { "key": "tests", "role": "testing reviewer (the only angle that may run mutations)", "angle": "Tests prove the change and fail when it breaks. Run at most MUT mutations, one at a time, only in a throwaway worktree: git -C <wt> worktree add --detach <issue-dir>/mut-r<seq> HEAD; mutate and test there; then git -C <wt> worktree remove --force <issue-dir>/mut-r<seq>. Never edit <wt>." },
+      { "key": "tests", "role": "testing reviewer (the only angle that may run mutations)", "angle": "Tests prove the change and fail when it breaks. Run mutations only in round 1 of the build stage, never in the bot-fix stage: at most MUT, one at a time, only in a throwaway worktree: git -C <wt> worktree add --detach <issue-dir>/mut-r<seq> HEAD; mutate and test there; then git -C <wt> worktree remove --force <issue-dir>/mut-r<seq>. In other rounds, re-check only the fixes and your earlier findings. Never edit <wt>." },
       { "key": "standards", "role": "standards, docs and scope reviewer", "angle": "Repository conventions, changelog and docs, nothing outside the plan. No secrets, personal data or local user paths committed." }
     ]
   },
