@@ -16,7 +16,7 @@ Implement a roadmap item's tasks with full Parliament oversight. The senior-coun
 Systematically implement all tasks for a roadmap item with full Parliament oversight:
 - Specialists handle implementation
 - Grumpy reviewers validate quality
-- Iterate on `REJECT` only, bounded to one delta-focused second pass with the full diff as context (`.claude/rules/governance.md`)
+- Builders follow `.claude/rules/build-contract.md`; reviews and the loop follow `.claude/rules/review-contract.md`
 
 ## Arguments
 
@@ -45,36 +45,19 @@ Example:
 
 ### Phase 2: Council Orchestration (Senior-Council Role)
 
+Before the first task, apply "Cost estimate" in `.claude/rules/review-contract.md` for the whole item and print its one line. It is advisory only and never a hard block.
+
 For each task:
 
 1. **Analyse Task**: Determine relevant domains (backend, database, security, UI, etc.)
 
-2. **Summon Specialists**: Invoke appropriate agents:
-   | Domain | Agent |
-   |--------|-------|
-   | Architecture | system-architect |
-   | Database | data-warlock |
-   | API | api-keeper |
-   | Security | security-knight |
-   | Performance | backend-goblin |
-   | Tests | test-prophet |
-   | UI/UX | ui-ux-guru |
-   | Docs | doc-bard |
-   | Dependencies | package-wizard |
-   | Resilience | resilience-tamer |
-   | CI/CD | pipeline-engineer |
+2. **Summon Specialists**: Pick the builder for each kind of change from the Builders table in `.claude/rules/build-contract.md`, and follow its work rules and fixer rules. Ask `system-architect` or `security-knight` for advice when the task needs it.
 
-3. **Grumpy Review**: Route specialist output through ALL grumpy reviewers:
-   - grumpy-code-reviewer
-   - grumpy-standards-enforcer
-   - grumpy-architecture-skeptic
-   - grumpy-maintainability-curmudgeon
-   - grumpy-security-nag
-   - grumpy-performance-troll
+3. **Grumpy Review**: Route specialist output through the task-list panel, `panel.task_list` in `.claude/rules/review-contract.md`. The privacy reviewer joins when personal data is present, as the floor in `.claude/rules/fan-out-policy.md` says.
 
-4. **Iterate**: Address `REJECT` findings, re-route to specialists, and take **one** delta-focused second pass (full diff as context) with the reviewers that rejected, plus the floor. No third pass — remaining Medium/Low findings are Deferred, not merge blocks.
+4. **Iterate**: Follow the loop rule in `.claude/rules/review-contract.md`. The specialists answer every `REJECT` finding and every `APPROVE-WITH-NOTES` note: they fix it, or record it as a Known limit with a reason. This panel has more reviewers than `max_in_loop`, so the wide-panel cap (3 loop rounds) applies; at the cap, stop and ask the user. A High or Critical floor finding becomes a Known limit only when the user agrees, and the output lists every High Known limit first.
 
-5. **Mark Complete**: Update tasks.md once no reviewer holds a `REJECT` (`APPROVE-WITH-NOTES` is merge-ready)
+5. **Mark Complete**: Update tasks.md when the loop passes: every reviewer approves, or every open finding repeats an earlier Known limit
 
 ### Phase 3: Documentation (Task-Executor Role)
 

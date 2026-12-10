@@ -108,6 +108,8 @@ Reasons:
 - The move of most builders to `sonnet` pays for the extra reviewer effort.
 - `scripts/ci/conformance.py` (`MODEL_PINS`) enforces this table. To change a pin, change the
   agent file, this table and `MODEL_PINS` in the same PR.
+- Which specialist builds each kind of change is in `build-contract.md`. The model and effort stay
+  in each agent file and this table.
 
 > **`effort` on the pinned models**: the `haiku` alias gives Haiku 5.5, and the `sonnet` alias
 > gives a current Sonnet (Sonnet 5.5 on Anthropic's API; Sonnet 5 on Bedrock Mantle). All of these

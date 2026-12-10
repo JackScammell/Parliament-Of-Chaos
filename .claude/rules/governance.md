@@ -15,21 +15,17 @@ When reviewers or agents disagree, apply this priority hierarchy:
 - All implementation work must pass through grumpy review before approval
 - Out-of-scope recommendations: log to "Deferred" section, do not block approval
 - Present genuine trade-offs to user when reviewers disagree
-- Only `REJECT` blocks. A reviewer holding Medium or Low findings returns `APPROVE-WITH-NOTES`
-  and the change is merge-ready with those findings recorded — see the four-token vocabulary in
+- Only `REJECT` blocks. A reviewer holding Medium or Low findings returns `APPROVE-WITH-NOTES`.
+  `APPROVE-WITH-NOTES` never blocks a merge; the loop rule in `.claude/rules/review-contract.md`
+  decides when the loop ends — see the four-token vocabulary in
   `.claude/rules/output-standards.md`
 - Severity is capped by category before any verdict is chosen, and "it must land" is never grounds
   for `REJECT`. See **Blocking eligibility** in `.claude/rules/output-standards.md`
-- Iteration is **bounded**: a `REJECT` earns one delta-focused second pass from the reviewers that
-  rejected **plus the floor**, and an invocation never runs a third pass. Anything still open after
-  it is Deferred to the debt register, not a merge block. An unbounded "iterate until all approve" loop
-  has no fixed point, because each round mutates the code and each mutation generates findings the
-  previous round could not have raised. On a PR target, rounds are also counted **across
-  invocations**. See **PR review rounds** below
-- The **floor is unconditional in the second pass** — it reviews the round-1 fixes even when it
-  returned a non-blocking verdict in round 1, because otherwise those fixes merge without security
-  or correctness ever having read them, which "Security always wins" does not permit. Mechanics
-  and full rationale: `commands/parliament-review.md` Process step 5
+- Every fix-and-review loop follows the loop rule in `.claude/rules/review-contract.md`. It ends
+  at all-approve, at known-limits-only, or at the round cap, where it asks a person. The floor
+  re-reviews every loop round, because otherwise fixes merge without security or correctness ever
+  having read them, which "Security always wins" does not permit. On a PR target, PR rounds are
+  also counted **across invocations**. See **PR review rounds** below
 
 ## PR review rounds
 
@@ -50,11 +46,12 @@ and the dispatch prompt.
 
 ### Round counting
 
-On a PR target, the invocation **is** a round. Its number is 1 plus the number of prior Parliament
-reviews already posted on that PR (the counting procedure, including its fallback for reviews posted
-before the round marker existed, is in `parliament-review.md`). A whole invocation is **one** round,
-including any in-session second pass it runs; it posts one marker carrying the final head. The next
-invocation is the next round.
+On a PR target, the invocation **is** a **PR round**. This counter is not the loop round of
+`review-contract.md`. Its number is 1 plus the number of prior Parliament reviews already posted on
+that PR (the counting procedure, including its fallback for reviews posted before the round marker
+existed, is in `parliament-review.md`). A whole invocation is **one** PR round, including all the
+in-session loop rounds it runs; they count as one PR round. It posts one marker carrying the final
+head. The next invocation is the next PR round.
 
 - **Only trusted markers count.** A round is counted only from a review posted by the reviewing
   account. Markers in anyone else's review (including the PR author's) are ignored, because the round
@@ -65,7 +62,7 @@ invocation is the next round.
   not counted: the floor did not run, so the next invocation repeats that round rather than
   advancing past it.
 
-| Round | What can block (`REJECT`) | Everything else |
+| PR round | What can block (`REJECT`) | Everything else |
 | --- | --- | --- |
 | 1 | Critical or High, after the blocking-eligibility caps | Recorded as notes or Deferred |
 | ≥ 2 | **Critical security or data-loss** from anywhere in the PR; any **still-unresolved blocker** from an earlier round; and Critical or High findings **introduced by the changes since the last review** | Deferred |
@@ -83,7 +80,7 @@ invocation is the next round.
   Examples: a new defect in a round-1 fix, a merge that brought in a conflict, or a fix that breaks
   a caller. A defect that round 1 could have seen and did not raise does not qualify, unless it is
   Critical security or data-loss.
-- The floor stays unconditional in every follow-up round, exactly as in the second pass. The floor
+- The floor stays unconditional in every follow-up round, exactly as in every loop round. The floor
   reviews the delta with the full diff as context, and a non-reporting floor member forces
   `INCOMPLETE`.
 - The round number never lowers the severity of a finding. It changes only whether the finding
@@ -95,10 +92,8 @@ A change qualifies for the proportionate tier if it has **fewer than 50 changed 
 (additions plus deletions over the full PR diff, excluding lockfiles and generated files), or if it
 is **docs-only**. It then gets:
 
-- **A single round.** If that round returns `REJECT`, the fix gets a **confirmation** and not a new
-  round, run by the floor plus the reviewer that raised the blocker. The confirmation answers only
-  two questions: is the blocking finding resolved, and does any code added since the last review
-  contain a new Critical or High finding? It raises nothing else.
+- **The loop rule with the floor-only panel.** The loop rule in `.claude/rules/review-contract.md`
+  applies, and only the floor (below) reviews.
 - **The tier is re-measured on every invocation.** Size is taken over the full PR diff each time.
   A PR that has grown out of the tier gets a normal round at its counted round number, with the
   relevance-tiered panel.

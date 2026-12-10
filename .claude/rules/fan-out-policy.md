@@ -2,7 +2,7 @@
 
 This file is the **single source** for the council fan-out policy. `senior-council.md`,
 `parliament-review.md`, and `summon-council.md` **reference** this file — they must not copy
-its rules inline. Amend the policy here and the referencing agents/commands inherit the change.
+its rules inline. `src/workflows/quest.js` uses its floor through `review-contract.md`. Amend the policy here and the referencing agents/commands inherit the change.
 The optional `mods/parliament-fanout` mod mirrors the floor, the orchestrators, and the four-token
 vocabulary for display only, and `scripts/ci/conformance.py` check 10 (`mod-policy-literals`)
 fails the build when its copies drift from this file and `output-standards.md`.
@@ -192,7 +192,8 @@ double-counted during reconciliation.
 vocabulary a member holding a single Low-severity nit had exactly one available verdict:
 `REJECT`. Across a nine-member panel that has no fixed point — each round mutates the code, and
 round N generates nits that did not exist in round N-1. `APPROVE-WITH-NOTES` records the finding
-without blocking the merge, which is what makes the loop terminate. Only `REJECT` blocks; a run
+without blocking the merge, which lets a reviewer record a note without a `REJECT`; the loop's end
+conditions are in `review-contract.md`. Only `REJECT` blocks; a run
 whose members return no `REJECT` is merge-ready with its Medium/Low findings recorded.
 `APPROVE-WITH-NOTES` is a **distinct token**, not a variant spelling of `APPROVE`.
 
