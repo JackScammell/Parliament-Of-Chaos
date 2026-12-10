@@ -304,6 +304,8 @@ const cases_ = [
     check('merge check: no changed-file count -> no merge', !noCount.has(/after: merge$/) && /PR file list may be incomplete/.test(noCount.q(1).line), noCount.q(1).line)
     const cut = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 40, files: Array.from({ length: 30 }, (_, n) => `src/f${n}.js`) }]])
     check('merge check: 30 files for 40 changed -> no merge', !cut.has(/after: merge$/) && /PR file list may be incomplete/.test(cut.q(1).line), cut.q(1).line)
+    const dup = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 2, files: ['src/a.js', 'src/a.js'] }]])
+    check('merge check: a repeated path does not count twice -> no merge', !dup.has(/after: merge$/) && /PR file list may be incomplete/.test(dup.q(1).line), dup.q(1).line)
   }],
   ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
     const behind = { merged: false, behind: true, head: H1, posted_at: '2026-01-01T01:00:00Z' }
