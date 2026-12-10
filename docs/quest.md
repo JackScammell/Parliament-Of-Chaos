@@ -52,6 +52,20 @@ The script runs these stages for each quest:
 | **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`). |
 | **After** | The script decides: merge when the charter allows it and the last trial passed on the pull request head, else hand over to a person (`after.request_review`). |
 
+**Models of the mechanical steps.** The log labels below show which steps run on which model
+(#136). A session on Haiku still runs these steps on Sonnet.
+
+| Model | Steps |
+|---|---|
+| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over` |
+| Sonnet when the charter does not allow a merge, else the session model | `bot wait <k>` |
+| Session model | `panel`, `trial <k>: tester`, `after: merge check`, and the judgement steps |
+
+The panel step sets the personal-data flag, and a miss drops the privacy reviewer. The tester
+judges each scroll step. The merge check copies the file list that the protected-path check
+reads. A bot wait with a merge allowed copies the verdict that a merge can trust. So these four
+keep the session model.
+
 The parliament panel is the floor from the review contract (security and
 correctness, plus privacy when personal data is involved), and up to three more
 reviewers whose domain the diff touches, five at most (`panel.max_in_loop`).
@@ -202,7 +216,8 @@ screenshots.
   command prints the advice (see `docs/trial.md`, "The announced refusal").
 - **Cost.** Mode `checks`: one small runner agent for each code change. Mode
   `full`: one scribe, one tester for each code change and one pictures agent
-  for each body write. Trials run one at a time in a run.
+  for each body write. Trials run one at a time in a run. The runner and the pictures agent
+  run on Sonnet at effort low. The scribe and the tester run on the session model.
 
 ## Stop rules
 

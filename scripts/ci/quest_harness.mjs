@@ -925,6 +925,40 @@ const cases_ = [
       check(`inherit: ${re} has no model key`, !!c && !('model' in c.opts) && c.opts.agentType === 'general-purpose', c && c.opts)
     }
   }],
+  ['models: the mechanics steps run on sonnet; the panel, the tester and the judgement steps do not', async () => {
+    const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over']
+    const re = a => new RegExp(`^(#\\d+ )?(${a.join('|')})( \\(retry\\))?$`)
+    const LOW = /(: panel|after: merge check|bot wait \d+)( \(retry\))?$/
+    const WAIT = re(['bot wait \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
+    const wt = [[/worktree( \(retry\))?$/, (p, k) => (k === 1 ? null : { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false })]]
+    const shapes = [[false, await run([{ n: 1, branch: 'issue-1-x' }], { trial: FULL_T }, wt)],
+      [true, await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))],
+      [true, await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])],
+      [false, await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester/, null]])],
+      // resolveCharter turns the string 'true' into false: this pins that coercion (checked below)
+      [false, await run(ONE, { merge: { allowed: 'true' } })]]
+    const key = l => l.replace(/^#\d+ /, '').replace(/ \(retry\)$/, '').replace(/^[a-z-]+: panel$/, 'panel').replace(/\d+/g, 'k')
+    const seen = new Set()
+    for (const [merge, r] of shapes) for (const c of r.calls) {
+      if (FIXER.test(c.label)) continue
+      const hit = SONNET.findIndex(a => re([a]).test(c.label))
+      const sonnet = hit >= 0 || (WAIT.test(c.label) && !merge)
+      if (hit >= 0) seen.add(SONNET[hit])
+      if (WAIT.test(c.label)) seen.add(merge ? 'wait, merge allowed' : 'wait')
+      if (sonnet && /\(retry\)$/.test(c.label)) seen.add('retry')
+      if (!sonnet) seen.add(key(c.label))
+      if (sonnet) check(`models: ${c.label} on sonnet`, c.opts.model === 'sonnet' && c.opts.effort === 'low', c.opts)
+      else {
+        check(`models: ${c.label} on the session model`, !('model' in c.opts), c.opts)
+        if (LOW.test(c.label)) check(`models: ${c.label} at effort low`, c.opts.effort === 'low', c.opts)
+      }
+    }
+    // the string 'true' is not a merge: its bot wait calls stay on sonnet
+    const strWaits = shapes[4][1].calls.filter(c => WAIT.test(c.label))
+    check('models: string true keeps bot wait on sonnet', strWaits.length > 0 && strWaits.every(c => c.opts.model === 'sonnet'), strWaits.map(c => c.opts))
+    for (const k of [...SONNET, 'wait', 'wait, merge allowed', 'retry', 'panel', 'after: merge check', 'trial k: tester'])
+      check(`models: a call was seen for ${k}`, seen.has(k), [...seen])
+  }],
   ['builder: unknown, missing or unsafe kind -> default builder and one warning', async () => {
     for (const kind of ['bogus', undefined, 'constructor', '__proto__']) {
       const r = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind }]])
