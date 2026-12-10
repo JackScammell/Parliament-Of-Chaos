@@ -5,7 +5,13 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.30.0] - 2026-12-10
+
+**"The Right Price"**: agents now run on the model that suits their job. Reviewers get more
+thinking effort, and most builders move to `sonnet`. The cost report prices each agent at its
+own model and its real effort. Other changes: mutation testing works in a temporary copy, the
+activity log records the agent's name, the fan-out pane gets a view button on each row, and the
+CI checks the Claude Code download and has tighter permissions and tested version checks.
 
 ### Added: a price for each model in the cost report (#112)
 
@@ -1198,6 +1204,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.30.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.29.0...v1.30.0
 [1.29.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.28.0...v1.29.0
 [1.28.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.27.0...v1.28.0
 [1.27.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.26.0...v1.27.0
