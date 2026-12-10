@@ -207,6 +207,7 @@ for a reason, the result line gives that reason:
 | `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
 | `PR file list unknown: needs a person` | The bot wait or the merge check gave no file list. |
 | `PR head is not a full SHA: needs a person` | The merge check did not return 40 lower-case hex characters. |
+| `behind merge head is not a full SHA: needs a person` | The merge agent merged the base branch and pushed, but did not return the new head as 40 lower-case hex characters. |
 | `head changed before the merge: needs a person` | The head from the merge check, or at the merge, is not the head that the bot reviewed. |
 | `PR file list may be incomplete: needs a person` | The merge check gave no changed-file count, a count of 3000 or more, or fewer files than that count. |
 | `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
