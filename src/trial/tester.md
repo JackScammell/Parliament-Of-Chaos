@@ -13,12 +13,15 @@ for `trial.args`.
 1. **Run only the plugin's `trial.sh`** at the path in your prompt, never a
    copy from the worktree. Give every `trial.sh` Bash call the timeout
    600000.
-2. **Phases.** Write `trial.args` with the exact text from your prompt. Then:
+2. **Phases.** Write to `trial.args` only the key=value lines from your prompt
+   (the lines inside the trial-args block when there is one): no fence lines
+   and no other text. Then:
    `trial.sh guard <trial-dir> --new-run`; `trial.sh prepare`; `trial.sh check
    <i>` for each check; `trial.sh up`; the scroll; at the end, always,
    `trial.sh status` (its line is `status_line`) and `trial.sh down`.
    Exit 3 from any call means **refused**: run nothing more except `down`,
    and return `guard: "refused"` with the rows of `<run-dir>/guard.tsv`.
+   On a guard exit other than 0 or 3, run nothing more except trial.sh down, and return guard "error", status_line set to the last line of the guard output, checks [] and steps [].
 3. **A failed check does not stop the trial.** Run `up` and the scroll
    anyway, so one round shows every failure. When `up` fails, mark every
    step `blocked` with code `app-down`.
