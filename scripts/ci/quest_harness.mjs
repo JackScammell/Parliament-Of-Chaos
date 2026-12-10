@@ -272,6 +272,8 @@ if (ti > 0) {
 const body = text.replace('export const meta', 'const meta')
 const AsyncFunction = (async () => {}).constructor
 const main = new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'log', 'phase', 'budget', 'workflow', body)
+// The same script with a tiny agent budget, so that one loop round meets the budget Stop.
+const mainLow = LIMIT => new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'log', 'phase', 'budget', 'workflow', body.replace('const AGENT_LIMIT = 1000', `const AGENT_LIMIT = ${LIMIT}`))
 
 const ok = { ok: true }
 // Fake heads are full 40-character SHAs: the merge check hands over on anything else.
@@ -330,7 +332,7 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
     version: 2, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
     plugin_root: '/tmp/plugin', charter_raw: charter, sequential: false, contracts: CC(),
     issues: issues.map(i => Object.assign({ title: `Issue ${i.n}`, url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, i)),
-  }, extra)
+  }, extra, { main: undefined })
   const RealDate = Date
   const realRandom = Math.random
   globalThis.Date = class extends RealDate {
@@ -339,7 +341,7 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   }
   Math.random = () => { throw new Error('Math.random() in the script') }
   try {
-    const res = await main(args, agent, parallel, pipeline, () => {}, () => {}, { total: null }, null)
+    const res = await (extra.main || main)(args, agent, parallel, pipeline, () => {}, () => {}, { total: null }, null)
     return { res, calls, q: n => res.quests.find(x => x.n === n), has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
   } finally { globalThis.Date = RealDate; Math.random = realRandom }
 }
@@ -434,6 +436,12 @@ const cases_ = [
     check('not converged: no post, worktree or implement', !r.has(/plan: post/) && !r.has(/worktree/) && !r.has(/implement/))
     const pl = r.q(1).log.loops.plan
     check('log (plan never approves): one not-converged plan loop, rounds at the Stop', pl.length === 1 && pl[0].reason === 'not-converged' && pl[0].rounds === 6, r.q(1).log)
+  }],
+  ['budget Stop in a loop: the log has the round that met the budget', async () => {
+    // Limit 41: the plan loop ends, and the first build round meets budgetCheck().
+    const r = await run(ONE, {}, [], { main: mainLow(41) })
+    const bl = r.q(1).log.loops.build
+    check('budget Stop: the build loop is logged with reason budget and rounds 1', r.q(1).result === 'budget' && bl.length === 1 && bl[0].reason === 'budget' && bl[0].rounds === 1, r.q(1).log.loops)
   }],
   ['bot notes recorded as limits -> reply + rerun, round 2 known-limits; merge rules', async () => {
     const rules = [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]]
