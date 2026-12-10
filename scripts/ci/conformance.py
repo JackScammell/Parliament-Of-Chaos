@@ -2357,6 +2357,8 @@ FORKED_LIMIT_PHRASES = (
     "a high floor finding becomes a known limit only when the user agrees",
     "a critical finding is never a known limit",
 )
+# summon-council.md has two flows (plan step 5, implement step 6): each states them.
+FORKED_MIN_COUNT = {"commands/summon-council.md": 2}
 
 
 def load_quest_contracts(root: Path):
@@ -2528,12 +2530,14 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
         if text is None:
             continue
         norm = _norm(text)
+        need = FORKED_MIN_COUNT.get(path, 1)
+        times = "" if need == 1 else f" in each of its {need} flows"
         if review:
             want = _norm(phrase.format(review["loop"]["max_rounds_wide_panel"]))
-            if want not in norm:
-                out.append((path, f"does not state {want!r} (loop.max_rounds_wide_panel): no code enforces it in a forked command"))
-        out += [(path, f"does not state {p!r}: no code checks Known limits in a forked command")
-                for p in FORKED_LIMIT_PHRASES if p not in norm]
+            if norm.count(want) < need:
+                out.append((path, f"does not state {want!r}{times} (loop.max_rounds_wide_panel): no code enforces it in a forked command"))
+        out += [(path, f"does not state {p!r}{times}: no code checks Known limits in a forked command")
+                for p in FORKED_LIMIT_PHRASES if norm.count(p) < need]
     return out
 
 

@@ -33,7 +33,11 @@ models.
   reviewer names, angles or limit kinds in `quest.js`, a retired phrase of the old two-pass
   rule, or one block that lists 3 or more non-floor reviewers or builders. It also fails when
   the build contract prose and its machine block differ (the Builders table, the work and fixer
-  rules), or when the review contract Caps bullet differs from its loop caps. Check 8 replays
+  rules), or when the review contract Caps bullet differs from its loop caps. It also fails
+  when a forked command (`/chaos:summon-council`, `/chaos:implement-task-list`,
+  `/chaos:parliament-review`) does not state the wide-panel cap or the two Known limit rules,
+  because no code enforces them there. `/chaos:summon-council` must state them in both of its
+  flows (plan and implement). Check 8 replays
   the new probe corpus `scripts/ci/fixtures/contract_probes.json` for it.
 
 ### Changed
