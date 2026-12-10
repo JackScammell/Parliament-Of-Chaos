@@ -5,6 +5,32 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.0] - 2026-12-10
+
+**"One Review Pass"**: `/chaos:quest` reviews faster, because the council and the parliament
+review a change at the same time, and it now shows how long each stage took.
+
+### Added
+
+- **Stage times in each quest result (#129).** Each result line shows how long each stage took,
+  for example `; took plan 6m, build 31m`. The agents report the times, which are for display
+  only.
+
+### Changed
+
+- **The council and the parliament review together in round 1 (#129).** One fixer gets one
+  combined list of findings, so the council and the parliament fixer rounds become one.
+- **A late-changed-files check replaces the second full review pass (#129).** When a fix
+  changes a file that no full council round read, a short check runs. The council and any
+  reviewer whose domain the files touch read only those files. The floor reviewers (security
+  and correctness, plus privacy when personal data is involved) read the whole diff. An extra
+  build angle with `floor: true` reads the whole diff too. The check runs once, even at the
+  round cap. The plan stage has no such check. The review rules
+  are in `.claude/rules/review-contract.md`, so every command that uses the contract gets
+  them.
+- **The tests angle runs mutations in round 1 of the build stage only (#129).** Later rounds,
+  and the bot-fix stage, re-check only the fixes (`review.max_mutations` limits round 1).
+
 ## [1.33.0] - 2026-12-10
 
 **"The Trial"**: agents now run a change and check the result before review. Parliament runs
@@ -1375,6 +1401,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.34.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.31.0...v1.32.0
 [1.31.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.30.0...v1.31.0
