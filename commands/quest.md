@@ -376,6 +376,21 @@ If the Workflow tool is not in your tool list, load it with ToolSearch
 stop with: "/chaos:quest needs the Workflow tool, which this Claude Code
 session does not have."
 
+**Name the session** (#142). Skip this paragraph when `charter_raw.session.naming`
+is exactly `false`. Just before the Workflow call, run one command:
+
+```
+bash ${CLAUDE_PLUGIN_ROOT}/src/hooks/name_session.sh --set --data-dir "${CLAUDE_PLUGIN_DATA}" "$CLAUDE_CODE_SESSION_ID" "<repo> · quest #<n>" <start stage> --hold --stage-file <dir>/run-<run_stamp>.log
+```
+
+`<repo>` is the base name of the folder that holds `repo_path`. `<start stage>` is
+`plan`, `capture`, `build` or `bot`, from the step 7b start table. For a batch,
+use `quest #<n> +<m>`, give the earliest start stage of the issues, and pass one
+`--stage-file` for each issue. The command prints nothing. If it fails, go on:
+a session name never stops a run. The stage agents append the stage to the
+stage file, and the `PostToolUse` hook shows it in the tab title
+(`docs/hooks.md`, "Session names").
+
 Call the **Workflow** tool once with:
 - `scriptPath`: `${CLAUDE_PLUGIN_ROOT}/src/workflows/quest.js` (the expanded
   absolute path);
@@ -499,6 +514,12 @@ Display only.
 9. Say: "Details for each quest (worktree, issue folder, plan comment links,
    Known limits ids, and the builder with its model and call count) are in the
    result. Ask to see them." Print them only when the person asks.
+10. **Name the session** (#142). Skip this item when `charter_raw.session.naming` is
+   exactly `false`, or when step 8 did not run the name command. Run
+   `bash ${CLAUDE_PLUGIN_ROOT}/src/hooks/name_session.sh --clear --data-dir "${CLAUDE_PLUGIN_DATA}" "$CLAUDE_CODE_SESSION_ID" "<repo> · quest #<n> · <result>"`.
+   `<result>` is, for example, `PR #138 ready`, `PR #138 merged`, `needs answers` or
+   `stopped`. For a batch, use `quest #<n> +<m>` in the name and `<d> done, <j> stopped` as
+   the result. The command prints nothing, and a failure does not stop the command.
 
 After you merge one pull request of a batch, run `/chaos:quest` again for the
 other open pull requests: the sync step brings them up to date with the base
