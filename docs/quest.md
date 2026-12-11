@@ -393,7 +393,12 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
 | `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
 
-#### Recover from `sync-failed`
+The command itself skips an issue before the script starts, with `closed`,
+`untrusted-author`, `ambiguous-branch`, `pr-by-other`, `folder-not-private` or
+`already-running`. Each result line ends with the next step for a person. The
+quest summary at the start of the run lists these skips too.
+
+### Recover from `sync-failed`
 
 Work in the worktree, not in your main checkout. Use the worktree path from the
 quest result. The default is `${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt`,
@@ -407,11 +412,6 @@ but `TMPDIR` may differ on your computer. `<branch>` is the pull request branch.
    - If it prints two commit IDs, the newest commit is the unpushed merge commit. Run `git -C <worktree> reset --keep HEAD^1`. This removes only that commit and keeps your other commits.
    - If it prints one ID or nothing, there is no merge commit to remove. Do not reset.
 6. Run `/chaos:quest` again.
-
-The command itself skips an issue before the script starts, with `closed`,
-`untrusted-author`, `ambiguous-branch`, `pr-by-other`, `folder-not-private` or
-`already-running`. Each result line ends with the next step for a person. The
-quest summary at the start of the run lists these skips too.
 
 ## A second run continues
 
