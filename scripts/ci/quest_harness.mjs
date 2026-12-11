@@ -150,8 +150,10 @@ check('conflictPlan: CHANGELOG.md and docs/CHANGELOG.md are safe, CHANGELOG.md.b
 check('conflictPlan: a mix splits', rules(cp(['CHANGELOG.md', 'src/a.js'])) === 'CHANGELOG.md changelog' && cp(['CHANGELOG.md', 'src/a.js']).unsafe.join() === 'src/a.js')
 const g1 = cp([PJ_], [vr(PJ_, '1.34.1', '1.34.2', '1.34.2')])
 check('conflictPlan: plugin.json with a good row is safe with the target', rules(g1) === `${PJ_} version` && g1.target === '1.34.3', g1)
-check('conflictPlan: only_version false, no row, a lock file: unsafe', cp([PJ_], [vr(PJ_, '1.34.1', '1.34.2', '1.34.2', false)]).unsafe.length === 1 && cp([PJ_]).unsafe.length === 1 && cp(['package-lock.json']).unsafe.length === 1)
-check('conflictPlan: two version files with different targets are both unsafe', cp(['package.json', PJ_], [vr('package.json', '1.0.0', '1.0.1', '1.0.1'), vr(PJ_, '1.34.1', '1.34.2', '1.34.2')]).unsafe.length === 2)
+const nv = cp([PJ_], [vr(PJ_, '1.34.1', '1.34.2', '1.34.2', false)])
+check('conflictPlan: a version file that is not version-only goes to the code list with a target', nv.unsafe.join() === PJ_ && nv.stop.length === 0 && nv.target === '1.34.3', nv)
+check('conflictPlan: a version file with no row and a lock file stop', cp([PJ_]).stop.join() === PJ_ && cp(['package-lock.json']).stop.join() === 'package-lock.json' && cp(['package-lock.json']).unsafe.length === 0 && cp(['sub/Cargo.lock', 'go.sum']).stop.length === 2)
+check('conflictPlan: two version files with different targets both stop', cp(['package.json', PJ_], [vr('package.json', '1.0.0', '1.0.1', '1.0.1'), vr(PJ_, '1.34.1', '1.34.2', '1.34.2')]).stop.length === 2)
 check('conflictPlan: a bad path makes every file unsafe', cp(['../x', 'CHANGELOG.md']).unsafe.length === 2 && cp(['../x']).safe.length === 0)
 const g2 = cp([], [vr(PJ_, '1.34.2', '1.34.3', '1.34.3')])
 check('conflictPlan: a clean both-bumped version row is still resolved', rules(g2) === `${PJ_} version` && g2.target === '1.34.4', g2)
@@ -498,7 +500,7 @@ const BUILDER_FIXERS = [/build fix r1$/, /bot-fix fix r1$/, /bot fix r1$/]
 const SYPJ = '.claude-plugin/plugin.json'
 const SYROW = { path: SYPJ, fork: '1.34.1', ours: '1.34.2', theirs: '1.34.2', only_version: true }
 const SYCUR = { state: 'current', head: H1 }
-const SYM = { state: 'merged', head: H5, old_head: H1, base_sha: H9, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md', SYPJ], from_base: [], changed_vs_base: [] }
+const SYM = { state: 'merged', head: H5, old_head: H1, base_sha: H9, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md', SYPJ], from_base: [], changed_vs_base: ['src/a.js'] }
 const SYC = { state: 'conflict', old_head: H1, base_sha: H9, files: ['CHANGELOG.md', SYPJ], versions: [SYROW, { path: 'CHANGELOG.md', fork: '1.34.1', ours: '1.34.2', theirs: '1.34.2' }], pr_files: ['src/a.js'], base_files: [SYPJ, 'CHANGELOG.md'], clean: true }
 const SYR = { state: 'merged', head: H5, resolved: ['CHANGELOG.md', SYPJ], from_base: [], version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.2",', '+  "version": "1.34.3",'] }], changelog_removed: [], changed_vs_ours: ['CHANGELOG.md', SYPJ], changed_vs_base: ['CHANGELOG.md', SYPJ] }
 // The first sync: merge answers o; every later one finds the branch current.
@@ -685,7 +687,7 @@ const cases_ = [
     const behind = { merged: false, behind: true }
     const MB2 = { merge: { allowed: true, max_bot_rounds: 2 } }
     // The first sync check finds the branch current; the merge says behind; the second sync merges; later checks find it current.
-    const SM = { state: 'merged', head: H5, old_head: H1, base_sha: H9, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md'], from_base: [], changed_vs_base: [] }
+    const SM = { state: 'merged', head: H5, old_head: H1, base_sha: H9, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md'], from_base: [], changed_vs_base: ['src/a.js'] }
     const syncOnce = [/sync: merge$/, (p, k) => (k === 2 ? SM : { state: 'current', head: H1 })]
     const wait2 = [/bot wait (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: m[1] === '1' ? H1 : H5 })]
     const check2 = (second) => [/after: merge check$/, (p, k) => (k === 1 ? { head: H1, changed: 1, files: ['src/a.js'] } : second)]
@@ -708,8 +710,14 @@ const cases_ = [
     const stale2 = await run(ONE, MB2, [mergeOnce, syncOnce, wait2, check2({ head: H9, changed: 1, files: ['src/a.js'] })])
     check('behind once: a moved head in the second merge check -> no second merge', stale2.count(/after: merge$/) === 1 && /head changed before the merge/.test(stale2.q(1).line), stale2.q(1).line)
     const twice = await run(ONE, MB2, [[/after: merge$/, behind], syncOnce, wait2, ok2])
-    check('behind twice: round 3 is above max_bot_rounds 2 or the sync is current -> hand-over', twice.q(1).result === 'handed-over' && twice.count(/after: merge$/) === 2 && /not mergeable: needs a person/.test(twice.q(1).line), twice.q(1).line)
+    check('behind twice, sync current: the second behind is not mergeable -> hand-over', twice.q(1).result === 'handed-over' && twice.count(/after: merge$/) === 2 && /not mergeable: needs a person/.test(twice.q(1).line), twice.q(1).line)
     check('behind twice: one push, and the second behind meets a current branch', twice.count(/sync: push$/) === 1 && twice.count(/sync: merge$/) === 4, twice.count(/sync: merge$/))
+    // Behind twice with a real second sync: the sync round counts against merge.max_bot_rounds.
+    const SM2 = Object.assign({}, SM, { head: H3, old_head: H5, pr_files: ['src/a.js'] })
+    const wait3 = [/bot wait (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: m[1] === '1' ? H1 : (m[1] === '2' ? H5 : H3) })]
+    const ck3 = [/after: merge check$/, (p, k) => ({ head: k === 1 ? H1 : (k === 2 ? H5 : H3), changed: 1, files: ['src/a.js'] })]
+    const cnt = await run(ONE, MB2, [[/after: merge$/, behind], [/sync: merge$/, (p, k) => (k === 2 ? SM : (k === 4 ? SM2 : { state: 'current', head: H1 }))], wait3, ck3])
+    check('behind twice, two syncs: bot round 3 is above max_bot_rounds 2 -> hand-over', cnt.q(1).result === 'handed-over' && cnt.count(/sync: push$/) === 2 && /bot round 3 is above merge\.max_bot_rounds \(2\)/.test(cnt.q(1).line), cnt.q(1).line)
     const curBehind = await run(ONE, MERGE, [[/after: merge$/, behind]])
     check('merge says behind and the sync says current -> not mergeable: needs a person', curBehind.q(1).result === 'handed-over' && /not mergeable: needs a person/.test(curBehind.q(1).line) && !curBehind.has(/sync: push$/), curBehind.q(1).line)
     const protRes = await run(ONE, MB2, [mergeOnce, [/sync: merge$/, (p, k) => (k === 2 ? { state: 'conflict', old_head: H1, base_sha: H9, files: ['.claude-plugin/plugin.json'], versions: [{ path: '.claude-plugin/plugin.json', fork: '1.0.0', ours: '1.0.1', theirs: '1.0.0', only_version: true }], pr_files: ['src/a.js'], base_files: [], clean: true } : { state: 'current', head: H1 })],
@@ -1177,9 +1185,26 @@ const cases_ = [
     const codeOut = await run(ONE, {}, [onceSync(codeC), [/sync: resolve$/, Object.assign({}, codeR, { changed_vs_ours: ['src/a.js', 'src/z.js'] })]])
     check('code conflict: a file outside the plan -> undo, merge-conflict', codeOut.q(1).result === 'merge-conflict' && codeOut.has(/sync: undo$/) && !codeOut.has(/sync: push$/), codeOut.q(1).line)
     const codeChk = await run(ONE, { checks: { commands: ['npm test'] } }, [onceSync(codeC), [/sync: resolve$/, codeR], [/trial 2: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'x' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]])
-    check('code conflict: failing checks on the resolved merge -> undo, sync-checks-failed, no push', codeChk.q(1).result === 'sync-checks-failed' && codeChk.has(/sync: undo$/) && !codeChk.has(/sync: push$/), codeChk.q(1).line)
-    const noFiles = await run(ONE, {}, [onceSync(Object.assign({}, codeR && SYC, { files: ['src/a.js'], versions: [] })), [/sync: resolve$/, Object.assign({}, codeR, { state: 'conflict', files: [], clean: true })]])
+    check('code conflict: failing checks on the resolved merge -> undo, sync-checks-failed, no push, names the resolved file', codeChk.q(1).result === 'sync-checks-failed' && codeChk.has(/sync: undo$/) && !codeChk.has(/sync: push$/) && codeChk.q(1).line.includes('in resolved src/a.js'), codeChk.q(1).line)
+    const gateC = Object.assign({}, codeC, { files: ['.github/workflows/gate.yml'], pr_files: ['.github/workflows/gate.yml'], base_files: ['.github/workflows/gate.yml'] })
+    const gateR = Object.assign({}, codeR, { resolved: ['.github/workflows/gate.yml'], changed_vs_ours: ['.github/workflows/gate.yml'], changed_vs_base: ['.github/workflows/gate.yml'] })
+    const gate = await run(ONE, { merge: { allowed: true } }, [onceSync(gateC), [/sync: resolve$/, gateR]])
+    check('code conflict in a protected file: push comment warns, hand-over says touches protected files, no merge', gate.find(/sync: push$/).prompt.includes('Quest resolved a conflict in protected files .github/workflows/gate.yml') && gate.count(/after: merge$/) === 0 && /touches protected files/.test(gate.q(1).line), gate.q(1).line)
+    const noFiles = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['src/a.js'], versions: [] })), [/sync: resolve$/, Object.assign({}, codeR, { state: 'conflict', files: [], clean: true })]])
     check('merge-conflict with no reported files still names the planned files', /src\/a\.js/.test(noFiles.q(1).line), noFiles.q(1).line)
+    // No conflicted file, only a both-bumped version row: the stop line falls back to the work paths.
+    const onlyRow = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: [], versions: [{ path: SYPJ, fork: '1.34.1', ours: '1.34.2', theirs: '1.34.3', only_version: true }], base_files: [SYPJ] })), [/sync: resolve$/, { state: 'conflict', files: [], clean: true }]])
+    check('merge-conflict with no files at all falls back to the version row path', onlyRow.q(1).result === 'merge-conflict' && onlyRow.q(1).line.includes(SYPJ), onlyRow.q(1).line)
+    const lock = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['package-lock.json', 'src/a.js'], versions: [], base_files: ['package-lock.json', 'src/a.js'] }))])
+    check('lock file conflict: merge-conflict names it, no resolve call, no push', lock.q(1).result === 'merge-conflict' && lock.q(1).line.includes('package-lock.json') && !lock.has(/sync: resolve$/) && !lock.has(/sync: push$/), lock.q(1).line)
+    const code2 = await run(ONE, {}, [onceSync(Object.assign({}, codeC, { files: ['package.json'], versions: [{ path: 'package.json', fork: '1.0.0', ours: '1.0.1', theirs: '1.0.1', only_version: false }], base_files: ['package.json'] })), [/sync: resolve$/, Object.assign({}, codeR, { resolved: ['package.json'], changed_vs_ours: ['package.json'], changed_vs_base: ['package.json'] })]])
+    const cprompt = code2.find(/sync: resolve$/).prompt
+    check('code conflict in a version file: the prompt fixes the value to the target', cprompt.includes('each version value must read 1.0.2') && code2.has(/sync: push$/), cprompt)
+    const logC = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [{ path: 'CHANGELOG.md', fork: '1.1.0', ours: '1.2.0', theirs: '1.2.0' }] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])
+    const lp = logC.find(/sync: resolve$/).prompt
+    check('both-bumped changelog with no target: the changelog rules and the removed-lines check still apply', lp.includes('changelog files (["CHANGELOG.md"])') && lp.includes('code files ([])'), lp)
+    const lowEf = code.find(/sync: resolve$/), safeEf = (await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])).find(/sync: resolve$/)
+    check('resolve effort: a code conflict drops low effort, a changelog-only resolve keeps it', lowEf.opts.effort !== 'low' && safeEf.opts.effort === 'low', JSON.stringify([lowEf.opts, safeEf.opts]))
     const odd = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['../x\nboom'], versions: [] }))])
     check('bad path: the line says the files could not be read and holds no boom', odd.q(1).line.includes('files that could not be read') && !odd.q(1).line.includes('boom'), odd.q(1).line)
     const R = o => [onceSync(SYC), [/sync: resolve$/, Object.assign({}, SYR, o)]]
@@ -1199,6 +1224,7 @@ const cases_ = [
       ['conflict base_sha not a full SHA', [onceSync(Object.assign({}, SYC, { base_sha: 'origin/main; git push --force' }))], 'sync-failed', false, null],
       ['clean merge: from_base outside the base files', [onceSync(Object.assign({}, SYM, { from_base: ['src/q.js'] }))], 'sync-failed', true, null],
       ['clean merge: changed_vs_base outside the PR files', [onceSync(Object.assign({}, SYM, { changed_vs_base: ['src/q.js'] }))], 'sync-failed', true, null],
+      ['clean merge: changed_vs_base holds a base-only file', [onceSync(Object.assign({}, SYM, { changed_vs_base: ['docs/x.md'] }))], 'sync-failed', true, null],
       ['clean merge: no changed_vs_base', [onceSync(Object.assign({}, SYM, { changed_vs_base: undefined }))], 'sync-failed', true, null],
       ['resolve returns conflict, clean false', [onceSync(SYC), [/sync: resolve$/, Object.assign({}, SYR, { state: 'conflict', files: ['CHANGELOG.md'], clean: false })]], 'merge-conflict', false, 'mid-merge'],
       ['resolve with an empty version diff', R({ version_diff: [{ path: SYPJ, lines: [] }] }), 'merge-conflict', true, null],
@@ -1224,7 +1250,7 @@ const cases_ = [
     check('checks fail (trial off): sync: checks after resolve, undo, the line names gate', o1.q(1).result === 'sync-checks-failed' && o1.idx(/sync: resolve$/) < o1.idx(/sync: checks$/) && o1.has(/sync: undo$/) && o1.q(1).line.includes('gate') && o1.find(/sync: checks$/).prompt.includes('"gate"'), o1.q(1).line)
     const o2 = await run(ONE, OFF, [onceSync(SYM), [/sync: checks( \(retry\))?$/, null]])
     check('checks fail (sync: checks null): stop with no check result', o2.q(1).result === 'sync-checks-failed' && o2.q(1).line.includes('no check result') && o2.has(/sync: undo$/), o2.q(1).line)
-    const sk = await run(ONE, { trial: Object.assign({}, FULL_T, { user_paths: ['src'] }) }, [onceSync(Object.assign({}, SYM, { pr_files: ['docs/x.md'] })), [/trial: read scroll$/, { steps: [], no_steps_reason: 'none' }]])
+    const sk = await run(ONE, { trial: Object.assign({}, FULL_T, { user_paths: ['src'] }) }, [onceSync(Object.assign({}, SYM, { pr_files: ['docs/x.md'], changed_vs_base: ['docs/x.md'] })), [/trial: read scroll$/, { steps: [], no_steps_reason: 'none' }]])
     check('full mode, no commands, no user path: the trial skips and the push goes on', !sk.has(/sync: undo$/) && sk.has(/sync: push$/), sk.q(1))
     const ge = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })]])
     check('trial guard error: undo, trial-guard-error, no push', ge.q(1).result === 'trial-guard-error' && ge.has(/sync: undo$/) && !ge.has(/sync: push$/), ge.q(1))
@@ -1246,6 +1272,8 @@ const cases_ = [
     const always = [/sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]
     const cap = await run(ONE, {}, [always])
     check('sync cap: 3 pushes, then sync-cap; the line notes the syncs', cap.q(1).result === 'sync-cap' && cap.count(/sync: push$/) === 3 && cap.q(1).line.includes('merged main into the branch (syncs: 3)') && cap.q(1).line.includes('Run /chaos:quest again'), cap.q(1).line)
+    const capM = await run(ONE, {}, [always, [/sync: undo$/, { head: H1, clean: true }]])
+    check('sync cap: a merge made by an agent that ignored the check-only prompt is undone', capM.q(1).result === 'sync-cap' && capM.has(/sync: undo$/), capM.q(1).line)
     // After the third sync the base branch stops moving: the check-only sync finds it current and the quest hands over.
     const stops = [/sync: merge$/, (p, k) => (k <= 3 ? Object.assign({}, SYM, { head: String(k + 4).repeat(40) }) : SYCUR)]
     const capOk = await run(ONE, {}, [stops])

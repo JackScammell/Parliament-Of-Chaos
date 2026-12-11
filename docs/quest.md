@@ -261,16 +261,16 @@ another bot round.
      plus this change's bump (`bumpVersion`). The base names are `package.json`, `plugin.json`,
      `marketplace.json`, `pyproject.toml`, `Cargo.toml`, `VERSION` and `version.txt`. A version
      value is the release version of the file only: not a dependency pin, not another plugin
-     entry. A lock file or another version file (for example `.csproj`) is a code file.
+     entry. A lock file (for example `package-lock.json`) always stops with `merge-conflict`. Another version file (for example `.csproj`) is a code file. A listed version file that holds other changes goes to the resolve agent too, with the target version fixed in the prompt; with no target it stops.
    - **Code files** (any other conflicted file): the resolve agent on the session model keeps
      the intent of both sides (owner ruling on #140: try to fix code conflicts). The checks and
-     the new bot round judge the result. A protected file blocks a merge.
+     the new bot round judge the result. A protected file blocks a merge. The resolve agent runs at the default effort; a resolve of changelog and version files only runs at effort low.
 6. The script checks the result: the resolved files are the planned files, the changed version
    lines hold only the old and the new value, and the changelog lost no line. A new bot round
    checks the edit again. A failed check undoes the merge and stops with `merge-conflict`.
 7. The quest stops with `merge-conflict` and names the files when the agent cannot resolve a
    file, when a path cannot be read, or when the script check fails. Failing checks on a
-   resolved merge stop with `sync-checks-failed`. Nothing is pushed.
+   resolved merge stop with `sync-checks-failed` and name the resolved files. Nothing is pushed.
 
 At most `SYNC_MAX` (3) syncs run in one run. After the third, a check-only sync still runs: a
 current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
@@ -355,9 +355,14 @@ for a reason, the result line gives that reason:
 | `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
 | `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above (or it said the pull request was behind and the sync step found it current). |
+| `resolved a conflict in protected files <files>: check them` | The sync step resolved a conflict in a protected file. The merge is blocked, and a PR comment names the files. |
+
+Sync notes in the result line (these are notes, not hand-over reasons):
+
+| Note | Meaning |
+|---|---|
 | `merged <base> into the branch (syncs: <n>)` | The sync step merged the base branch into the branch and pushed it (#140). A stop line after a sync also ends with this note. |
 | `resolved conflicts in <files>` | The sync step resolved a changelog, version-number or code conflict in these files. |
-| `resolved a conflict in protected files <files>: check them` | The sync step resolved a conflict in a protected file. The merge is blocked, and a PR comment names the files. |
 | `protected files updated from <base>: <files>` | The merge brought changes to protected files from the base branch. A note only: the pull request diff does not change for these files. |
 
 These hand-overs keep the stop reason of the bot loop (for example

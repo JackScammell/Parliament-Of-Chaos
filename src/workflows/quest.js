@@ -687,13 +687,16 @@ function bumpVersion(fork, ours, theirs) {
   return (cmp(b, o) >= 0 ? b : o).join('.')
 }
 // files = the conflicted paths; rows = { path, fork, ours, theirs, only_version } for each version file
-// and changelog that changed on both sides. Returns { safe: [{ path, rule }], unsafe: [paths], target }.
+// and changelog that changed on both sides. Returns { safe: [{ path, rule }], unsafe: [paths], stop: [paths], target }.
+// unsafe = code files for the resolve agent. stop = paths that always stop the quest: lock files, and a version file
+// that is not version-only when no single target version is known.
+const LOCK_FILE = /^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|uv\.lock|Gemfile\.lock|composer\.lock|go\.sum)$/
 function conflictPlan(files, rows) {
   const list = Array.isArray(files) ? files : []
   const rs = Array.isArray(rows) ? rows : []
   const both = r => r.fork !== r.ours && r.fork !== r.theirs
   const work = [...new Set(list.concat(rs.filter(both).map(r => r.path)))]
-  if (checkPaths(work).files === null) return { safe: [], unsafe: work, target: null }
+  if (checkPaths(work).files === null) return { safe: [], unsafe: work, stop: [], target: null }
   const inWork = rs.filter(r => work.includes(r.path))
   const vrows = inWork.filter(r => Object.prototype.hasOwnProperty.call(VERSION_FILES, baseName(r.path)))
   const targets = vrows.map(r => bumpVersion(r.fork, r.ours, r.theirs))
@@ -701,16 +704,21 @@ function conflictPlan(files, rows) {
   const target = distinct.length === 1 ? distinct[0] : null
   const safe = []
   const unsafe = []
+  const stop = []
   for (const path of work) {
     const name = baseName(path)
     const row = inWork.find(r => r.path === path)
     if (/^CHANGELOG\.md$/i.test(name)) {
       if (row && both(row) && target === null) unsafe.push(path)
       else safe.push({ path, rule: 'changelog' })
-    } else if (Object.prototype.hasOwnProperty.call(VERSION_FILES, name) && row && row.only_version === true && target !== null) safe.push({ path, rule: 'version' })
-    else unsafe.push(path)
+    } else if (LOCK_FILE.test(name)) stop.push(path)
+    else if (Object.prototype.hasOwnProperty.call(VERSION_FILES, name)) {
+      if (row && row.only_version === true && target !== null) safe.push({ path, rule: 'version' })
+      else if (target !== null) unsafe.push(path)
+      else stop.push(path)
+    } else unsafe.push(path)
   }
-  return { safe, unsafe, target }
+  return { safe, unsafe, stop, target }
 }
 // lines = the + and - lines of git diff -U0 for one version file, read after the merge commit.
 function versionDiffOk(path, lines, theirs, target) {
@@ -1709,8 +1717,9 @@ Hand PR #${q.pr} over to a person.${who.length ? ` Request review with gh pr edi
 
 // ---------- sync with the base branch (#140) ----------
 // Merge the base branch into the PR branch (never rebase, never force-push), check the merge,
-// push it and start a new bot round. Two safe conflict kinds are resolved here (changelog,
-// version numbers); any other conflict stops the quest.
+// push it and start a new bot round. Changelog and version conflicts follow fixed rules; other
+// conflicted files go to the resolve agent (owner ruling on #140). An unreadable path, a lock file,
+// a failed resolve or a failed script check stops the quest.
 const SYNC_MAX = 3
 const MID_NOTE = 'worktree left mid-merge: needs a person'
 const UNPUSHED_NOTE = 'the worktree may hold an unpushed merge commit: needs a person'
@@ -1750,7 +1759,11 @@ ${NO_PUSH}`}`,
   { label: L(q, 'sync: merge'), phase: ph, schema: S.sync, agentType: 'general-purpose', ...MECHANICS_OPTS }, { retry: false }))
   if (!s) throw new Stop('sync-failed')
   if (s.state === 'current') return 'current'
-  if (capped) throw new Stop('sync-cap')
+  if (capped) {
+    // The prompt is check-only; undo a merge that an agent made anyway.
+    if (s.state === 'merged' && FULL_SHA.test(String(s.old_head || ''))) await undoSync(q, String(s.old_head))
+    throw new Stop('sync-cap')
+  }
   const oldHead = String(s.old_head || '')
   if (!FULL_SHA.test(oldHead) || (s.state === 'merged' && !FULL_SHA.test(String(s.head || ''))) || (s.state !== 'merged' && s.state !== 'conflict')) throw new Stop('sync-failed')
   const rows = Array.isArray(s.versions) ? s.versions : []
@@ -1765,28 +1778,34 @@ ${NO_PUSH}`}`,
     // The commit must hold only the base branch changes: from_base within the base files, changed_vs_base within the PR files.
     const fb = Array.isArray(s.from_base) ? s.from_base : null
     const cb = Array.isArray(s.changed_vs_base) ? s.changed_vs_base : null
-    if (!fb || !cb || !fb.every(p => baseFiles.includes(p)) || !cb.every(p => prFiles.includes(p) || baseFiles.includes(p))) { await undoSync(q, oldHead); throw new Stop('sync-failed') }
+    if (!fb || !cb || !fb.every(p => baseFiles.includes(p)) || !cb.every(p => prFiles.includes(p))) { await undoSync(q, oldHead); throw new Stop('sync-failed') }
   } else {
     if (s.clean !== true) throw new Stop('sync-failed', { note: MID_NOTE })
     if (!FULL_SHA.test(String(s.base_sha || ''))) throw new Stop('sync-failed')
     const plan = conflictPlan(s.files, rows)
     // Unreadable paths stop the quest. A code conflict goes to the resolve agent; the checks and the bot round judge the result.
+    if (plan.stop.length) throw new Stop('merge-conflict', { files: plan.stop })
     if (plan.unsafe.length && checkPaths(plan.unsafe).files === null) throw new Stop('merge-conflict', { files: plan.unsafe })
     if (!plan.safe.length && !plan.unsafe.length) throw new Stop('sync-failed')
     const safePaths = plan.safe.map(x => x.path)
     const workPaths = safePaths.concat(plan.unsafe)
     const baseV = [rows.find(x => /^CHANGELOG\.md$/i.test(baseName(x.path))), rows.find(x => Object.prototype.hasOwnProperty.call(VERSION_FILES, baseName(x.path)))].map(x => x && x.theirs).find(v => typeof v === 'string' && SEMVER.test(v))
+    const isLog = path => /^CHANGELOG\.md$/i.test(baseName(path))
     const byRule = rule => plan.safe.filter(x => x.rule === rule).map(x => x.path)
+    // A both-bumped changelog without a target goes to the code list but still gets the changelog rules and the removed-lines check.
+    const logPaths = byRule('changelog').concat(plan.unsafe.filter(isLog))
+    const codePaths = plan.unsafe.filter(x => !isLog(x))
+    const codeVer = codePaths.filter(x => Object.prototype.hasOwnProperty.call(VERSION_FILES, baseName(x)))
     const r = await timed(q, `${brief(q)}
 Resolve the merge of ${q.base} into ${q.branchName} in ${q.wt}. The resolved files are exactly: ${JSON.stringify(plan.safe.concat(plan.unsafe.map(path => ({ path, rule: 'code' }))))}. Change no other file.
 1. Run git -C ${q.wt} merge --no-ff --no-commit ${s.base_sha} (the earlier attempt was aborted). The merge uses ${s.base_sha}, not origin/${q.base}, so a fetch by another quest does not change it.
-2. changelog files (${JSON.stringify(byRule('changelog'))}): keep every line from both sides. The sections of the base branch keep their text and order. This branch's new section goes directly above the newest version section of the base branch. In a shared section the base branch lines come first.${plan.target ? ` This branch's version heading uses ${plan.target}. This branch's compare link goes directly above the newest compare link of the base branch and reads [${plan.target}]: .../compare/${baseV ? `v${baseV}` : 'v<theirs>'}...v${plan.target}, so the link list stays newest first.` : " Keep this branch's compare link text as it is, directly above the newest compare link of the base branch."} Before the commit verify: git diff ${s.base_sha} -- <file> (no HEAD: the base commit against the resolved working file) has no removed line (a line that starts with - and is not ---).
+2. changelog files (${JSON.stringify(logPaths)}): keep every line from both sides. The sections of the base branch keep their text and order. This branch's new section goes directly above the newest version section of the base branch. In a shared section the base branch lines come first.${plan.target ? ` This branch's version heading uses ${plan.target}. This branch's compare link goes directly above the newest compare link of the base branch and reads [${plan.target}]: .../compare/${baseV ? `v${baseV}` : 'v<theirs>'}...v${plan.target}, so the link list stays newest first.` : " Keep this branch's compare link text as it is, directly above the newest compare link of the base branch."} Before the commit verify: git diff ${s.base_sha} -- <file> (no HEAD: the base commit against the resolved working file) has no removed line (a line that starts with - and is not ---).
 3. version files (${JSON.stringify(byRule('version'))}): run git checkout ${s.base_sha} -- <file>, then set each version value to ${plan.target || ''}. Change nothing else. ${VERSION_RULE}
-4. code files (${JSON.stringify(plan.unsafe)}): resolve each conflict by hand. Keep the intent of both sides: this branch's change and the base branch's change both stay. Take a whole side only when the other side's change is already in it. Change nothing else in these files. A file that the base branch deleted or renamed, or that you cannot merge safely, is a failed check.
+4. code files (${JSON.stringify(codePaths)}): resolve each conflict by hand. Keep the intent of both sides: this branch's change and the base branch's change both stay. Take a whole side only when the other side's change is already in it. Change nothing else in these files. A file that the base branch deleted or renamed, or that you cannot merge safely, is a failed check.${codeVer.length ? ` In these code files (${JSON.stringify(codeVer)}) each version value must read ${plan.target}, not the value of either side. ${VERSION_RULE}` : ''}
 5. Verify that no file has a conflict marker (git diff --check, and a search for lines that start with <<<<<<<, ======= or >>>>>>>) and that the resolved set is the planned set. Then commit the merge (git commit --no-edit). On any failed check run git merge --abort and return state "conflict", files and clean.
 6. Return state "merged", head (the full 40-character SHA), resolved (paths), from_base (git diff --name-only ${oldHead} HEAD), and, all read after the commit: version_diff (for each version file { path, lines } from git diff -U0 ${s.base_sha} HEAD -- <file>, the + and - lines only, no header lines), changelog_removed (the - lines, not ---, of git diff ${s.base_sha} HEAD -- <file> for each changelog file), changed_vs_ours (git diff --name-only ${oldHead} HEAD) and changed_vs_base (git diff --name-only ${s.base_sha} HEAD).
 ${NO_PUSH}`,
-    { label: L(q, 'sync: resolve'), phase: ph, schema: S.sync, agentType: 'general-purpose', effort: 'low' }, { retry: false })
+    { label: L(q, 'sync: resolve'), phase: ph, schema: S.sync, agentType: 'general-purpose', ...(plan.unsafe.length ? {} : { effort: 'low' }) }, { retry: false })
     if (!r) throw new Stop('sync-failed')
     if (r.state === 'conflict') throw new Stop('merge-conflict', Object.assign({ files: Array.isArray(r.files) && r.files.length ? r.files : (s.files && s.files.length ? s.files : workPaths) }, r.clean === true ? {} : { note: MID_NOTE }))
     if (!resolveOk({ r, plan, rows, prFiles, baseFiles })) { await undoSync(q, oldHead); throw new Stop('merge-conflict', { files: s.files && s.files.length ? s.files : workPaths }) }
@@ -1807,7 +1826,7 @@ Run each of these commands in ${q.wt}, each in its own call: ${JSON.stringify(C.
     failed = c && Array.isArray(c.failed) ? c.failed : []
     if (c && !failed.length) failed = null
   }
-  if (failed) { q.head = oldHead; await undoSync(q, oldHead); throw new Stop('sync-checks-failed', { checks: failed }) }
+  if (failed) { q.head = oldHead; await undoSync(q, oldHead); throw new Stop('sync-checks-failed', { checks: failed, files: resolved.length ? pathsOf(resolved) : undefined }) }
   const prot = pathsOf(resolved).filter(isProtected)
   const tb = trialBlockStep(q, 'Then replace')
   const p = await timed(q, `${brief(q)}
@@ -1970,7 +1989,8 @@ function resultLineCore(q) {
   if (r === 'sync-checks-failed') {
     const names = ((q.detail && q.detail.checks) || []).map(cell).filter(Boolean)
     const none = trialActive() && q.trial && q.trial.status ? `trial ${q.trial.status}` : 'no check result'
-    return `${head} stopped: checks fail after a merge of ${q.base} (${names.length ? names.join(', ') : none}) (PR #${q.pr}). Needs a person.`
+    const fl = checkPaths((q.detail && q.detail.files) || []).files
+    return `${head} stopped: checks fail after a merge of ${q.base} (${names.length ? names.join(', ') : none})${fl && fl.length ? ` in resolved ${fl.join(', ')}` : ''} (PR #${q.pr}). Needs a person.`
   }
   if (r === 'trial-refused') {
     const hosts = [...new Set(((q.detail && q.detail.guard) || []).map(g => g.host).filter(h => h && h !== '-'))]

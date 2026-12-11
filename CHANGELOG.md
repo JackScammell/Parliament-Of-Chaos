@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   merge is off. It merges the base branch in (never rebase, never force-push), runs the checks,
   pushes and starts a new review bot round. It resolves changelog, version-number and code
   conflicts with an agent on the session model; the checks and the bot round judge the result.
-  It stops when the agent cannot resolve a file (#140).
+  It stops when the agent cannot resolve a file, and always for a lock file (#140).
 - New stop reasons: `merge-conflict`, `sync-checks-failed`, `sync-cap` and `sync-failed` (#140).
 
 ### Changed
