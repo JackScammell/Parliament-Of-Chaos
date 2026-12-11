@@ -75,11 +75,13 @@ if [ "$NAME" = "$WORK_REAL" ] || ! printf '%s' "$NAME" | grep -Eq '^[A-Za-z0-9._
 fi
 REPO_REAL=$(rp "$REPO") || usage "--repo-path does not exist"
 # The work folder and its parent must be ours and not group/other writable.
+# One test for every private folder (same find expression as commands/quest.md Step 5.3).
+is_private() {
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] \
+    && [ -z "$(find "$1" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]
+}
 for d in "$WORK_REAL" "$TMP_REAL/chaos-quest"; do
-  if ! { [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] \
-      && [ -z "$(find "$d" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]; }; then
-    usage "work folder is not private"
-  fi
+  is_private "$d" || usage "work folder is not private: $d (run chmod 700 on it if it is yours)"
 done
 
 REMOVED=0
@@ -97,11 +99,8 @@ while IFS= read -r DIR <&3; do
   case "$ONLY" in " ") ;; *) case "$ONLY" in *" $N "*) ;; *) continue;; esac;; esac
   case "$SKIP" in *" $N "*) keep "in this run"; continue;; esac
 
-  # Rule 2: private folder (same find expression as commands/quest.md Step 5.3).
-  if ! { [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ -O "$DIR" ] \
-      && [ -z "$(find "$DIR" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]; }; then
-    keep "not a private folder"; continue
-  fi
+  # Rule 2: private folder.
+  is_private "$DIR" || { keep "not a private folder"; continue; }
 
   # Rule 3: lock. Another run or a quest Step 5.4 can race this stale-lock takeover
   # (rm -f, then a noclobber write). The two lock checks (rule 9) before the
@@ -194,17 +193,18 @@ EOF2
   fi
 
   # Rules 9, 11, 12: lock check 2, then remove the folder.
+  DONE="worktree and branch removed"; [ -z "$NOTE" ] || DONE="worktree removed"
   if [ "$(cat "$DIR/lock" 2>/dev/null)" != "cleanup-$$" ]; then
-    keep "lock taken by another run"; continue
+    keep "$DONE, lock taken by another run$NOTE"; continue
   fi
   # Last guard before rm -rf. No fixture case reaches it: the folder would have
   # to move between the earlier checks and this line. Do not remove it.
   if [ "$(rp "$DIR")" != "$WORK_REAL/$base" ]; then
-    keep_unlock "worktree and branch removed, folder moved$NOTE"; continue
+    keep_unlock "$DONE, folder moved$NOTE"; continue
   fi
   if ! ERR=$(rm -rf -- "$DIR" 2>&1) || [ -e "$DIR" ]; then
     unlock "$DIR"
-    echo "kept issue-$N: worktree and branch removed, folder remove failed: $(first_line "$ERR")$NOTE"
+    echo "kept issue-$N: $DONE, folder remove failed: $(first_line "$ERR")$NOTE"
     continue
   fi
 

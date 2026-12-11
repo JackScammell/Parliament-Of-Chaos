@@ -520,7 +520,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
-| `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` or `false` stops the cleanup, with a warning. |
+| `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 
 A round, minute or count value that is not a positive whole number falls back to
@@ -645,10 +645,12 @@ line for each folder: `removed issue-<n>: …` or `kept issue-<n>: <reason>`.
 | `uncommitted changes` | Commit and push, or discard, then run again. |
 | `1 commit not on GitHub`, `<k> commits not on GitHub`, `HEAD is not on GitHub` | Push the commits or discard them, then run again. |
 | `lock taken by another run` | Run again later. |
+| `worktree [and branch] removed, lock taken by another run` | Wait for that run, then remove the folder by hand. |
 | `git worktree remove failed: …` | Read the error, then remove the worktree by hand. |
-| `worktree and branch removed, folder remove failed: …` | Remove the folder by hand. |
-| `worktree and branch removed, folder moved` | The issue folder changed place during the run. Check it, then remove it by hand. |
-| `removed` line with `branch <b> kept (not merged locally)` or `branch <b> kept (branch -D failed)` | Check the branch. Run `git branch -D <b>` if it holds no work. |
+| `worktree [and branch] removed, folder remove failed: …` | Remove the folder by hand. |
+| `worktree [and branch] removed, folder moved` | The issue folder changed place during the run. Check it, then remove it by hand. |
+| `The cleanup failed: quest_cleanup.sh: work folder is not private: <d>` | Check the folder, then run `chmod 700 <d>`. |
+| `removed` line with `branch <b> kept (not merged locally)` or `branch <b> kept (branch -D failed)`, or a `kept` line with `worktree removed` and the same suffix | Check the branch. Run `git branch -D <b>` if it holds no work. |
 
 For the other cases (a kept folder, a quest with no PR, or a run where the
 cleanup is off), remove the worktree from your checkout:

@@ -3,7 +3,7 @@
 # Parliament of Chaos - test for src/workflows/quest_cleanup.sh (#141)
 #
 # Runs the cleanup script offline on a temporary repository with a fake gh.
-# Run A: one work folder and 16 cases. Run B: --skip and --only. Run C: usage
+# Run A: one work folder and 16 cases. Run B: --skip and --only. Run D: races and failures with a fake git and rm. Run C: usage
 # errors. Then a drift check between the script and commands/quest.md.
 # Needs bash, git and jq (the fake gh runs the script's real --jq expression).
 # ============================================================================
@@ -55,6 +55,29 @@ fi
 jq -r "${10}" "$GHDIR/$6.json"
 GH
 chmod +x "$WORK/bin/gh"
+
+# Fake git and rm: each one acts only when a marker file in $GHDIR asks for it.
+REAL_GIT="$(command -v git)"; REAL_RM="$(command -v rm)"
+cat > "$WORK/bin/git" <<GITW
+#!/usr/bin/env bash
+# Another run takes the lock between "worktree remove" and the folder removal.
+if [ "\$3 \$4" = "worktree remove" ]; then
+  d="\$(dirname "\$5")"
+  [ -e "\$GHDIR/steal2-\$(basename "\$d")" ] && echo other > "\$d/lock"
+fi
+# "branch -D" fails for a branch with a noD marker.
+if [ "\$3 \$4" = "branch -D" ] && [ -e "\$GHDIR/noD-\$5" ]; then exit 1; fi
+exec "$REAL_GIT" "\$@"
+GITW
+cat > "$WORK/bin/rm" <<RMW
+#!/usr/bin/env bash
+# "rm -rf -- <issue folder>" fails without removing anything when an rmfail marker exists.
+if [ "\$1 \$2" = "-rf --" ] && [ -e "\$GHDIR/rmfail-\$(basename "\$3")" ]; then
+  echo "rm: cannot remove: simulated failure" >&2; exit 1
+fi
+exec "$REAL_RM" "\$@"
+RMW
+chmod +x "$WORK/bin/git" "$WORK/bin/rm"
 
 # mk <n> [nopush]: folder issue-<n>, worktree wt on branch b<n> with one commit.
 mk() {
@@ -169,6 +192,27 @@ line 32 "removed issue-32: worktree, branch b32, folder (PR #132 merged)" "run B
 gone "$WD/issue-32" "run B only 32"
 printf '%s\n' "$OUT" | grep -qF "issue-31:" && fail "run B only 32: issue-31 was not ignored"
 there "$WD/issue-31/wt" "run B only 32"
+
+# ---------- Run D: races and failures that need a fake git or rm ----------
+WD_B="$WD"; WD="$WORK/link/chaos-quest/o-d"; mkdir -p "$WD"; chmod 755 "$WD"
+mk 19; pr 19 MERGED "$(sha 19)"; touch "$WORK/gh/steal2-issue-19"
+mk 21; pr 21 MERGED "$(sha 21)"; touch "$WORK/gh/rmfail-issue-21"
+mk 22; pr 22 MERGED "$(sha 22)"
+G -C "$REPO" push -q origin --delete b22 2>/dev/null; G -C "$REPO" update-ref -d refs/remotes/origin/b22
+touch "$WORK/gh/noD-b22"
+runclean --work-dir "$WD"
+[ "$CODE" = 0 ] && [ ! -s "$WORK/err" ] || fail "run D: exit $CODE or stderr ($(head -c 300 "$WORK/err"))"
+# Case 19: lock check 2 (after the worktree and branch are gone).
+line 19 "kept issue-19: worktree and branch removed, lock taken by another run" "case 19"
+there "$WD/issue-19" "case 19"; gone "$WD/issue-19/wt" "case 19"
+[ "$(cat "$WD/issue-19/lock")" = other ] || fail "case 19: the other run's lock was changed"
+# Case 21: a failed folder removal still releases the lock.
+line 21 "kept issue-21: worktree and branch removed, folder remove failed" "case 21"
+there "$WD/issue-21" "case 21"; gone "$WD/issue-21/lock" "case 21"
+# Case 22: a failed branch -D keeps the branch and the report says so.
+line 22 "removed issue-22: worktree, folder (PR #122 merged); branch b22 kept (branch -D failed)" "case 22"
+branch_exists b22 || fail "case 22: branch b22 is gone"; gone "$WD/issue-22" "case 22"
+WD="$WD_B"
 
 # ---------- Run C: usage errors (exit 2, nothing removed) ----------
 usage_case() {

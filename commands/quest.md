@@ -198,7 +198,7 @@ For each issue that is not skipped:
    quest log in step 9 uses it).
 3. For each issue that is not skipped, the folder is `<work_dir>/issue-<n>`.
    It is not timestamped, so a second run reuses it. Run
-   `mkdir -m 700 -p <dir> <dir>/plans <dir>/reviews <dir>/bot`.
+   `mkdir -m 700 -p "${TMPDIR:-/tmp}/chaos-quest" <work_dir> <dir> <dir>/plans <dir>/reviews <dir>/bot`.
    `mkdir -p` accepts a folder that another user made first, for example on a
    shared `/tmp`. So check the folder: run `[ -O <dir> ] && [ ! -L <dir> ]`
    and check that `find <dir> -maxdepth 0 \( -perm -020 -o -perm -002 \) -print`
