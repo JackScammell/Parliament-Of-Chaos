@@ -245,8 +245,9 @@ G -C "$REPO" worktree unlock "$WD/issue-23/wt"
 # Case 27: SIGTERM during a pass releases the lock and ends the pass (exit 130).
 mk 27; pr 27 MERGED "$(sha 27)"; touch "$WORK/gh/term-issue-27"
 runclean --work-dir "$WD" --only 27
-[ -e "$WORK/gh/termseen-issue-27" ] || fail "case 27: script never reached worktree remove"
-[ -e "$WORK/gh/termsent-issue-27" ] || fail "case 27: fake git found no quest_cleanup.sh process to signal (ps or process-tree depth)"
+if [ ! -e "$WORK/gh/termseen-issue-27" ]; then fail "case 27: script never reached worktree remove"
+elif [ ! -e "$WORK/gh/termsent-issue-27" ]; then fail "case 27: fake git found no quest_cleanup.sh process to signal (ps or process-tree depth)"
+fi
 [ "$CODE" = 130 ] || fail "case 27: exit $CODE, expected 130"
 printf '%s\n' "$OUT" | grep -q '^kept issue-27: interrupted$' || fail "case 27: no interrupted line"
 there "$WD/issue-27" "case 27"; gone "$WD/issue-27/lock" "case 27"
