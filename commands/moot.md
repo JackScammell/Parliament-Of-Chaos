@@ -71,9 +71,8 @@ questions. Go on with the 200 issues. `summarise` adds the problem
 For each issue, run this command. It makes one paginated `gh api` call for
 each issue, one after the other: up to 200 calls for a full window. Use a
 shorter window with `--since` when the run is slow. It keeps only the quest-log
-comments and only
-the three fields that `moot.py` reads. It saves no logins, user objects or other
-comments.
+comments and only the three fields that `moot.py` reads. It saves no logins,
+user objects or other comments.
 
 ```bash
 set -o pipefail

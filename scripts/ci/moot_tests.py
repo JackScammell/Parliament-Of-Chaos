@@ -89,6 +89,8 @@ check("parse: an unreadable older log does not hide the newest valid log", nb[0]
 
 nb = ql.parse([comment(None, body=junk, at="2026-01-05T00:00:00Z"), comment(ok, at="2026-01-03T00:00:00Z"), comment(None, body=junk, at="2026-01-01T00:00:00Z")])
 check("parse: the newest of two unreadable logs hides the valid log", nb[0] is None and nb[1] == 1 and nb[2] == 2, nb)
+nb = ql.parse([comment(None, body=junk, at="2026-01-01T00:00:00Z"), comment(ok, at="2026-01-03T00:00:00Z"), comment(None, body=junk, at="2026-01-05T00:00:00Z")])
+check("parse: oldest-first, the newest unreadable log hides the valid log", nb[0] is None and nb[1] == 1 and nb[2] == 2, nb)
 nb = ql.parse([comment(None, body=junk, at="2026-01-03T00:00:00Z"), comment(ok, at="2026-01-03T00:00:00Z")])
 check("parse: on a time tie the valid log wins", nb[0] is not None and nb[1] == 1 and nb[2] == 1, nb)
 
