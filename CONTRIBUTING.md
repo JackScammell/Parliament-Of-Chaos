@@ -69,18 +69,19 @@ Parliament-Of-Chaos/
 ├── agents/                            # 33 agent definitions (.md files)
 ├── commands/
 │   ├── manifest.yaml                  # Source-of-truth registry for every slash command
-│   └── <69 command .md files>         # Command definitions across 15 categories
+│   └── <70 command .md files>         # Command definitions across 15 categories
 ├── .github/
 │   └── workflows/gate.yml             # "The Gate" — release-blocking CI (see below)
 ├── mods/
 │   └── parliament-fanout/             # The fan-out mod (its own README, hooks and tests)
 ├── scripts/
 │   ├── measure/                       # Read-only measurement scripts (subagent_cost.py, #74)
-│   └── ci/                            # Gate scripts: install_smoke.sh, plugin_list_parse.sh, plugin_list_fixture.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, smoke_manifest_check.sh, smoke_manifest_fixture.sh, hook_fixture.sh, mod_version_check.sh, mod_version_fixture.sh, mod_engines_check.sh, mod_engines_fixture.sh, cli_locked_install.sh, cli_lock_check.sh, cli_lock_fixture.sh, cli_install_fixture.sh, quest_harness.mjs, quest_fixture.sh, trial_fixture.sh, pictures_fixture.sh, conformance.py
+│   └── ci/                            # Gate scripts: install_smoke.sh, plugin_list_parse.sh, plugin_list_fixture.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, smoke_manifest_check.sh, smoke_manifest_fixture.sh, hook_fixture.sh, mod_version_check.sh, mod_version_fixture.sh, mod_engines_check.sh, mod_engines_fixture.sh, cli_locked_install.sh, cli_lock_check.sh, cli_lock_fixture.sh, cli_install_fixture.sh, quest_harness.mjs, quest_fixture.sh, trial_fixture.sh, pictures_fixture.sh, moot_fixture.sh (run by quest_fixture.sh), conformance.py
 │       └── claude-cli/                # CI-only CLI lock folder: package.json, package-lock.json, install-cjs.sha256
 ├── src/
 │   ├── hooks/                         # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
 │   ├── trial/                         # /trial: trial.sh (the guard, checks, app), pictures.sh, scribe.md, tester.md
+│   ├── moot/                          # /moot: moot.py (quest log numbers and plugin lists)
 │   └── workflows/                     # Workflow scripts started by commands (quest.js for /quest)
 ├── reference/                         # NON-EXECUTING Python reference implementation (see reference/README.md)
 │   ├── deliberation/                  # Deliberation engine design study
@@ -108,9 +109,9 @@ it needs `npm`, `node` and `jq`, and it stops with an error if `RUNNER_TEMP` is 
 needs `GITHUB_PATH`). GitHub Actions sets both.
 To test the lock locally, run `cli_lock_fixture.sh` and `cli_install_fixture.sh` (below).
 
-Run the script-based checks locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && bash scripts/ci/plugin_list_fixture.sh && bash scripts/ci/mod_version_fixture.sh && bash scripts/ci/mod_engines_fixture.sh && bash scripts/ci/cli_lock_fixture.sh && bash scripts/ci/cli_install_fixture.sh && bash scripts/ci/subagent_cost_fixture.sh && bash scripts/ci/trial_fixture.sh && bash scripts/ci/pictures_fixture.sh && python3 scripts/ci/conformance.py --strict`.
+Run the script-based checks locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && bash scripts/ci/plugin_list_fixture.sh && bash scripts/ci/mod_version_fixture.sh && bash scripts/ci/mod_engines_fixture.sh && bash scripts/ci/cli_lock_fixture.sh && bash scripts/ci/cli_install_fixture.sh && bash scripts/ci/subagent_cost_fixture.sh && bash scripts/ci/quest_fixture.sh && bash scripts/ci/trial_fixture.sh && bash scripts/ci/pictures_fixture.sh && python3 scripts/ci/conformance.py --strict`.
 This matches CI (strict validate) for every job except `mod-check`. For the mod, also run `claude plugin validate --strict mods/parliament-fanout` and `claude plugin test mods/parliament-fanout` on the mod's CLI pin (`CLAUDE_MOD_CLI_VERSION` in `gate.yml`). `install_smoke.sh` needs the `claude` CLI and `jq`;
-`smoke_manifest_fixture.sh` needs only `jq`; `mod_version_fixture.sh` needs only `git` and `jq`; `mod_engines_fixture.sh` needs only `jq`, `grep` and `sed`; `cli_lock_fixture.sh` and `cli_install_fixture.sh` need only `jq`; `plugin_list_fixture.sh` needs only bash, awk and grep; `subagent_cost_fixture.sh` needs `python3`, and `mkfifo` for its FIFO case (the case is skipped when `mkfifo` is missing); `trial_fixture.sh` needs bash, `curl` and `python3`; `pictures_fixture.sh` needs bash and `python3`. Strict validate alone needs Claude Code 2.1.289 or later.
+`smoke_manifest_fixture.sh` needs only `jq`; `mod_version_fixture.sh` needs only `git` and `jq`; `mod_engines_fixture.sh` needs only `jq`, `grep` and `sed`; `cli_lock_fixture.sh` and `cli_install_fixture.sh` need only `jq`; `plugin_list_fixture.sh` needs only bash, awk and grep; `subagent_cost_fixture.sh` needs `python3`, and `mkfifo` for its FIFO case (the case is skipped when `mkfifo` is missing); `trial_fixture.sh` needs bash, `curl` and `python3`; `pictures_fixture.sh` needs bash and `python3`; `quest_fixture.sh` needs Node 18 or later, `python3` and PyYAML; `moot_fixture.sh` (run by `quest_fixture.sh`) needs `python3` and `git`. Strict validate alone needs Claude Code 2.1.289 or later.
 The full command needs Claude Code 2.1.326 or later (CI uses 2.1.340). With
 `REQUIRE_PLUGIN_VALIDATE=1`, the agent-load check exits 3 on a CLI whose `plugin validate --json`
 report has no agent list. Measured: 2.1.323 has no agent list and 2.1.326 has one. 2.1.324 and

@@ -21,6 +21,8 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Stop rules](#stop-rules)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
+- [Quest log](#quest-log)
+- [Moot](#moot)
 - [The charter](#the-charter)
 - [Writing the charter with /chaos:setup-charter](#writing-the-charter-with-chaossetup-charter)
 - [Example charters](#example-charters)
@@ -364,6 +366,85 @@ collaborator) and run the command again. The capture stage reads the answers.
 - A run may call at most 1,000 agents. A quest that would pass the limit stops
   with `budget`; run the command again for it.
 
+## Quest log
+
+When a quest run stops, `/chaos:quest` posts one **quest log** comment on each
+issue that ran. The first line is `<!-- chaos:quest-log v1 -->`. The comment has
+a short table and one fenced `json` block. The log holds only numbers and fixed
+codes, so it holds no transcript text and no personal data:
+
+- the quest version, the Claude Code version, the start and stop times and the
+  run time in seconds;
+- the issue number, the PR number and the outcome (`merged`, `already-merged`,
+  `handed-over`, `stopped` or `error`);
+- the stop reason as a code, for example `approved`, `bot-cap` or
+  `plan-not-converged`;
+- the rounds and the end reason of each review loop (`plan`, `build`, `bot_fix`),
+  the verdict token of each reviewer in each round, and the bot rounds with their
+  verdicts;
+- the count of fallbacks for each reviewer, the count of known limits, and the
+  seconds each stage took.
+
+There is no `tokens` key: the Workflow result gives no token counts today.
+
+**How the privacy rule works.** The script records the log in an allow-list.
+`src/workflows/quest_log.py render` checks every value again with the same four
+rules and drops what does not fit: a code is `[a-z][a-z0-9-]{0,40}`, a verdict
+token is `[A-Z][A-Z-]{0,39}` (else `OTHER`), a verdict key is
+`[a-z][a-z0-9-]{0,60}` and a fallback agent is `grumpy-[a-z-]+`. The error
+message of a failed quest is never copied. `scripts/ci/fixtures/quest_log_rules.json`
+tests both copies of the rules.
+
+When the Workflow call fails, the command runs `render --stop workflow-error`
+with no `--log`. That log has the versions, the times, `outcome: "error"` and
+`stop_reason: "workflow-error"` only. A resumed run posts a new log, and the
+moot uses the newest log of each issue. There is no log for `--dry-run`, for
+skipped issues, or when the Workflow tool is missing.
+
+## Moot
+
+`/chaos:moot [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--tools]` reads the quest
+logs of the issues closed in the last 7 days, or in the date range given. Only
+logs from `OWNER`, `MEMBER` and `COLLABORATOR` comments count. Closed issues with
+no readable newest log show as "done by hand". Each unreadable log adds 1 to
+`unreadable-log`, newest or not. A comments file that is missing or is not a JSON
+list adds 1 to `unreadable-log` and does not count as "done by hand".
+
+It writes the report `docs/findings/<until>-moot.md` and proposes one change for
+each problem. Each proposal has an owner tag: `repo` (a file of this repository)
+or `plugin` (a file of the chaos plugin, raised as an issue on
+`JackScammell/Parliament-Of-Chaos`). The moot never commits the report, never
+changes quest and never installs a plugin.
+
+| Problem code | Fires when |
+|---|---|
+| `slow-stage` | the median of a stage is `SLOW_STAGE_MINUTES` (30, a constant in `src/moot/moot.py`) or more |
+| `loop-cap` | one or more review loops stopped `not-converged` |
+| `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
+| `common-stop` | a stop reason other than `approved`, `known-limits` and `no-bot` appears in 2 or more stopped, handed-over or error quests |
+| `many-limits` | the median of known limits for each quest is 3 or more |
+| `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
+| `window-truncated` | the list of closed issues has 200 entries |
+
+**Tools that could help.** `moot.py discover` reads the marketplace lists under
+`~/.claude/plugins` and proposes at most 5 LSP or MCP plugins for the build,
+review or trial stages. It uses no network, runs no command from a marketplace
+file and skips installed plugins and plugins with more than 5 skills. Marketplace
+text is third-party data: names are checked, Markdown characters are removed from
+descriptions, a description is cut to 120 characters, and a description
+with an imperative word (ignore, disregard, run, execute, curl, install, fetch, delete,
+rm, write, push, merge, approve, gh) or a non-ASCII letter is shown as
+`[description withheld]`. The word list only reduces risk: the controls are the
+code span and the untrusted-data rule. A local source must stay inside its marketplace folder. A
+remote entry is marked "Not checked: remote source, review before install". MCP
+servers outside a marketplace are out of scope: there is no trusted list of them
+on this computer.
+
+**Run it each week.** Run `/chaos:moot` on your own computer each Wednesday.
+A local run can read the marketplace files, so the tools section is checked.
+Do not use a cloud `/schedule` task: it cannot read the marketplace files on
+this computer. See `commands/moot.md`, "Run it each week".
+
 ## The charter
 
 `.github/charter.yml`, read from the base branch only. Every key is optional.
@@ -479,8 +560,17 @@ that skips all permission checks.**
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
+| Quest log | `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(gh issue comment:*)` |
+| `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
+- The moot makes one `gh api` call for each closed issue. To skip those prompts,
+  allow `Bash(gh api repos/<owner>/<repo>/issues:*)`. That rule also lets the
+  agent edit, close and delete issues and comments in that repository with no
+  prompt (for example `-X DELETE`). Prefer to answer the prompts.
+- `Bash(gh issue comment:*)` lets the agent comment on, or edit its last
+  comment on, any issue in any repository it can reach. To limit it, answer the
+  prompt instead.
 - **To confirm each merge yourself, leave `gh pr merge` out of the allow list.**
   The run then pauses at the merge and waits for your answer.
 - `gh api` reaches the whole GitHub API. Prefer to answer its prompts, or allow

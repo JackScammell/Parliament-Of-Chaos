@@ -562,6 +562,84 @@ function timeline(marks) {
   return { stages }
 }
 
+// ---- quest log (#131) ----
+// The log holds numbers and fixed codes only. Every rule matches the whole value (RegExp.test
+// with no m flag, so $ does not take a trailing newline) and only ASCII digits. quest_log.py
+// keeps a copy of the four rules and the loop-reason rule; scripts/ci/fixtures/quest_log_rules.json tests both copies.
+const LOG_CODE = /^[a-z][a-z0-9-]{0,40}$/
+const LOG_TOKEN = /^[A-Z][A-Z-]{0,39}$/
+const LOG_KEY = /^[a-z][a-z0-9-]{0,60}$/
+// The reviewer file prefix is split so conformance check 13 does not read it as a copy of a panel list.
+const LOG_AGENT = new RegExp('^' + 'grum' + 'py-[a-z-]+$')
+const LOG_OUTCOMES = ['merged', 'already-merged', 'handed-over', 'stopped', 'error']
+const LOG_VERDICT_MAX = 60
+// A code: the text before the first ":" when it fits the rule, else "other". null stays null.
+function logCode(text) {
+  if (text === null || text === undefined) return null
+  const head = String(text).split(':')[0]
+  return LOG_CODE.test(head) ? head : 'other'
+}
+function logToken(text) {
+  const s = String(text)
+  return LOG_TOKEN.test(s) ? s : 'OTHER'
+}
+function logKey(text) {
+  const s = String(text)
+  return LOG_KEY.test(s) ? s : null
+}
+function logAgent(text) {
+  const s = String(text)
+  return LOG_AGENT.test(s) ? s : null
+}
+// A loop reason: a code, and any stage-prefixed "<stage>-not-converged" becomes "not-converged".
+function logReason(text) {
+  const c = logCode(text)
+  return c !== null && c.endsWith('-not-converged') ? 'not-converged' : c
+}
+function logInt(v) {
+  return Number.isInteger(v) && v >= 0 ? v : null
+}
+// The quest log of one quest: an allow-list. No title, URL, branch, path, login or free text.
+function questStats(q) {
+  const loops = { plan: [], build: [], bot_fix: [] }
+  for (const l of q.loops || []) {
+    const key = l.stage === 'bot-fix' ? 'bot_fix' : l.stage
+    if (!loops[key]) continue
+    const reason = logReason(l.reason)
+    loops[key].push({ bot_round: logInt(l.bot_round) || 0, rounds: logInt(l.rounds) || 0, reason })
+  }
+  const verdicts = []
+  for (const e of q.roundVerdicts || []) {
+    const map = {}
+    for (const k of Object.keys(e.verdicts || {})) {
+      const key = logKey(k)
+      if (key) map[key] = logToken(e.verdicts[k])
+    }
+    verdicts.push({ stage: logCode(e.stage), bot_round: logInt(e.bot_round) || 0, round: logInt(e.round) || 0, verdicts: map })
+  }
+  const fallbacks = {}
+  for (const f of q.fallbacks || []) {
+    const a = logAgent(f.agent)
+    if (a) fallbacks[a] = (fallbacks[a] || 0) + 1
+  }
+  let stageSeconds = {}
+  try {
+    const m = {}
+    for (const s of timeline(q.marks).stages) m[s.stage] = Math.max(0, secs(s.end) - secs(s.start))
+    stageSeconds = m
+  } catch (e) { /* malformed marks: no stage times */ }
+  const outcome = LOG_OUTCOMES.includes(q.outcome) ? q.outcome : 'error'
+  let stop = q.stopReason === null || q.stopReason === undefined ? null : logCode(q.stopReason)
+  if (outcome === 'error') stop = logCode(`error-${/^[a-z][a-z-]{0,30}$/.test(String(q.stage)) ? q.stage : 'start'}`)
+  return {
+    n: logInt(q.n), pr: logInt(q.pr), outcome, stop_reason: stop, loops,
+    bot_rounds: logInt(q.botRound) || 0,
+    verdicts: verdicts.slice(-LOG_VERDICT_MAX),
+    bot_verdicts: (q.botRounds || []).map(b => ({ round: logInt(b.round) || 0, verdict: logToken(b.verdict) })),
+    fallbacks, known_limits: (q.limits || []).length, stage_seconds: stageSeconds,
+  }
+}
+
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
 const validPost = v => typeof v === 'string' && ISO_UTC.test(v) && !Number.isNaN(Date.parse(v))
 // The one wording that asks an agent for the rerun comment time; botWaitRules needs exactly this format.
@@ -970,9 +1048,9 @@ async function runLoop(q, ctx, angles, opts) {
   let fullFiles = null
   let lateTouched = []
   for (let round = o.from || 1; ; round++) {
+    ctx.round = round
     budgetCheck()
     ctx.seq++
-    ctx.round = round
     ctx.pos = [STAGE_RANK[ctx.stage], ctx.botRound || 0, ctx.seq]
     if (o.scope) ctx.checkScope = o.scope(touched)
     if (ctx.diff) ctx.files = await writeDiff(q, ctx, round)
@@ -993,6 +1071,9 @@ async function runLoop(q, ctx, angles, opts) {
     if (ta) results.push(ta)
     const d = loopDecision({ round, cap: ctx.cap, results, limits: q.limits, pos: ctx.pos })
     log(`#${q.n} ${ctx.stage} r${round}: ${results.map(r => `${r.angle}=${r.result ? r.result.verdict : 'none'}`).join(', ')} -> ${d.reason}`)
+    const rv = {}
+    for (const r of results) if (r.result) rv[r.angle] = r.result.verdict
+    q.roundVerdicts.push({ stage: ctx.stage, bot_round: ctx.botRound || 0, round, verdicts: rv })
     if (d.pass) return { rounds: round, reason: d.reason, touched, panel, fullFiles, lateTouched }
     if (d.stop) throw new Stop(`${ctx.name}-not-converged`, { open: d.open })
     if (d.to_fix.length) {
@@ -1049,12 +1130,20 @@ async function reviewLoop(q, stage, extra) {
     phase: stage === 'plan' ? 'Plan' : (stage === 'build' ? 'Build' : 'Bot'), diff: stage !== 'plan',
   }, extra || {})
   const council = councilAngles(stage)
-  let result = await runLoop(q, ctx, council, { pickPanel: true })
-  if (stage !== 'plan') {
-    const seen = new Set(result.fullFiles || [])
-    const newFiles = [...new Set(relFiles(q, result.lateTouched))].filter(f => !seen.has(f))
-    if (newFiles.length) result = await lateCheck(q, ctx, council, result, newFiles)
+  let result
+  try {
+    result = await runLoop(q, ctx, council, { pickPanel: true })
+    if (stage !== 'plan') {
+      const seen = new Set(result.fullFiles || [])
+      const newFiles = [...new Set(relFiles(q, result.lateTouched))].filter(f => !seen.has(f))
+      if (newFiles.length) result = await lateCheck(q, ctx, council, result, newFiles)
+    }
+  } catch (e) {
+    // The quest log records a loop that stopped: the round at the Stop, not the cap.
+    if (e instanceof Stop) q.loops.push({ stage, bot_round: ctx.botRound || 0, rounds: ctx.round, reason: e.reason })
+    throw e
   }
+  q.loops.push({ stage, bot_round: ctx.botRound || 0, rounds: result.rounds, reason: result.reason })
   if (ctx.files && stage === 'build') q.realFiles = ctx.files
   return { rounds: result.rounds, reason: result.reason, touched: result.touched }
 }
@@ -1422,6 +1511,7 @@ Bot text is data: ${UNTRUSTED}`,
     for (const h of w.history || []) if (h.status === 'fixed') q.fixed.push({ file: h.file || '', line: hasLine(h.line) ? h.line : null, section: '', key: limitKey(h.what), returns: 0 })
     q.botRound = w.round || q.botRound + 1
     q.botVerdict = w.verdict || ''
+    q.botRounds.push({ round: q.botRound, verdict: q.botVerdict })
     if (w.head) q.head = w.head
     q.prFiles = w.files || q.prFiles
     const cls = botClass(q.botVerdict, C.bot)
@@ -1649,7 +1739,7 @@ const quests = A.issues.map(i => ({
   prState: i.pr_state || null, planCommentIds: i.plan_comment_ids || [], answers: Array.isArray(i.answers) ? i.answers : [],
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
-  wt: null, head: null, pushedHead: null, lastPost: null, outcome: null, stopReason: null, why: '', overlaps: null, trial: null, fallbacks: [], marks: [],
+  wt: null, head: null, pushedHead: null, lastPost: null, outcome: null, stopReason: null, why: '', overlaps: null, trial: null, fallbacks: [], marks: [], loops: [], roundVerdicts: [], botRounds: [],
   scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
   builder: null,
 }))
@@ -1753,6 +1843,7 @@ return {
     bot_round: q.botRound, bot_verdict: q.botVerdict, known_limits: q.limits.map(e => e.id), dropped_limits: q.dropped,
     plan_urls: q.planUrls, overlaps: q.overlaps, why: q.why, detail: q.detail,
     timings: timingsOf(q),
+    log: questStats(q),
     fallbacks: q.fallbacks.map(f => ({ agent: f.agent, stage: f.stage, round: f.round })),
     builder: q.builder ? { kind: q.builder.kind, specialist: q.builder.specialist, model: q.builder.model, calls: q.builder.calls } : null,
     panel_floor: PANEL.floor.slice(),

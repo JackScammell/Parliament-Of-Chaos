@@ -13,6 +13,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
 
+## [1.35.0] - 2026-12-10
+
+**"The Moot"**: each quest now leaves a log on its issue, and a new weekly command reads
+the logs to show where quest is slow or stuck.
+
+### Added
+
+- **Quest log (#131).** When a quest run stops, `/chaos:quest` posts one comment on each issue
+  that ran. It holds only numbers and fixed codes: times, review rounds, verdicts, fallbacks,
+  known limits, the stop reason and the PR number. `src/workflows/quest_log.py` checks every
+  value again before the post, so free text cannot reach the comment.
+- **`/chaos:moot` (#131).** Reads the quest logs of the issues closed in the last 7 days (or in
+  a date range) and writes `docs/findings/<until>-moot.md`: slow stages, loops that reached
+  their round limit, repeat fallbacks, common stop reasons and known limits, with one proposed
+  change for each. It also lists LSP and MCP plugins from the local marketplaces that could help.
+  It changes nothing. Run it on your own computer each week; it is not a cloud task.
+- **New conformance check 14 (`moot-chain`).** It fails when `scripts/ci/quest_fixture.sh` no
+  longer calls `moot_fixture.sh`.
+
 ## [1.34.3] - 2026-12-10
 
 ### Fixed
@@ -1443,6 +1462,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.35.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.3...v1.35.0
 [1.34.3]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.2...v1.34.3
 [1.34.2]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.1...v1.34.2
 [1.34.1]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.0...v1.34.1
