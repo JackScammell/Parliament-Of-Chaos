@@ -13,6 +13,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
 
+## [1.37.0] - 2026-12-11
+
+### Added
+
+- Quest syncs each pull request with the base branch before a hand-over or a merge, also when
+  merge is off. It merges the base branch in (never rebase, never force-push), runs the checks,
+  pushes and starts a new review bot round. It resolves changelog and version-number conflicts by
+  itself and stops on any other conflict (#140).
+- New stop reasons: `merge-conflict`, `sync-checks-failed`, `sync-cap` and `sync-failed` (#140).
+
+### Changed
+
+- The overlap hint in the result line now says `run /chaos:quest #<n> again after #<m> merges`
+  in place of `rebase after #<m> merges` (#140).
+
+### Fixed
+
+- Pull requests stayed behind or in conflict with the base branch when merge was off (#140).
+
 ## [1.36.0] - 2026-12-11
 
 ### Added
@@ -1474,6 +1493,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.37.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.36.0...v1.37.0
 [1.36.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.3...v1.35.0
 [1.34.3]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.2...v1.34.3
