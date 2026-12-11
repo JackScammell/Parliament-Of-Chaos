@@ -66,8 +66,15 @@ if [ "\$3 \$4" = "worktree remove" ]; then
   d="\$(dirname "\$5")"
   [ -e "\$GHDIR/steal2-\$(basename "\$d")" ] && echo other > "\$d/lock"
 fi
-# A term marker: the script gets SIGTERM during "worktree remove" (the pass is the parent of the command substitution).
-if [ "\$3 \$4" = "worktree remove" ] && [ -e "\$GHDIR/term-\$(basename "\$(dirname "\$5")")" ]; then kill -TERM "\$(ps -o ppid= -p "\$PPID" | tr -d " ")"; fi
+# A term marker: the script gets SIGTERM during "worktree remove". Walk up the process tree and signal the highest process that runs quest_cleanup.sh (a command substitution may add a subshell with the same command line; the depth differs between bash versions).
+if [ "\$3 \$4" = "worktree remove" ] && [ -e "\$GHDIR/term-\$(basename "\$(dirname "\$5")")" ]; then
+  p=\$PPID; top=""
+  for _ in 1 2 3 4; do
+    case "\$(ps -o command= -p "\$p")" in *quest_cleanup.sh*) top=\$p;; *) [ -z "\$top" ] || break;; esac
+    p=\$(ps -o ppid= -p "\$p" | tr -d " ")
+  done
+  [ -z "\$top" ] || kill -TERM "\$top"
+fi
 # "branch -D" fails for a branch with a noD marker.
 if [ "\$3 \$4" = "branch -D" ] && [ -e "\$GHDIR/noD-\$5" ]; then exit 1; fi
 exec "$REAL_GIT" "\$@"
@@ -238,6 +245,7 @@ G -C "$REPO" worktree unlock "$WD/issue-23/wt"
 mk 27; pr 27 MERGED "$(sha 27)"; touch "$WORK/gh/term-issue-27"
 runclean --work-dir "$WD" --only 27
 [ "$CODE" = 130 ] || fail "case 27: exit $CODE, expected 130"
+printf '%s\n' "$OUT" | grep -q '^kept issue-27: interrupted$' || fail "case 27: no interrupted line"
 there "$WD/issue-27" "case 27"; gone "$WD/issue-27/lock" "case 27"
 rm -f "$WORK/gh/term-issue-27"
 WD="$WD_B"

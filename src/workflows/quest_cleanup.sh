@@ -13,6 +13,8 @@
 #      <real ${TMPDIR:-/tmp}>/chaos-quest/<name> (name matches ^[A-Za-z0-9._-]+$),
 #      or a <name> folder or chaos-quest folder that is not ours or is
 #      group/other writable
+#  130  interrupted (INT, TERM or HUP): the lock of the current folder is
+#      released and the pass stops; later folders are not checked
 #
 # Keep rules, in order, for each <work_dir>/issue-<n> (other names are ignored):
 #   1  --only: a folder not in the list is ignored. --skip: "in this run"
@@ -41,6 +43,7 @@
 #   removed issue-<n>: worktree, branch <b>, folder (PR #<p> merged|closed)
 #   removed issue-<n>: worktree, folder (PR #<p> merged|closed); branch <b> kept (<why>)
 #   kept issue-<n>: <reason>
+#   kept issue-<n>: interrupted   (printed once, for the folder in work, on exit 130)
 #   kept issue-<n>: worktree and branch removed, lock taken by another run
 #   kept issue-<n>: worktree and branch removed, folder remove failed: <error>
 #   kept issue-<n>: worktree and branch removed, folder moved
@@ -94,15 +97,16 @@ REMOVED=0
 CUR=""
 # An interrupted pass must not leave its lock (it would block the quest for
 # LOCK_MAX_MINUTES). unlock only removes a lock that holds our text.
-trap '[ -z "$CUR" ] || unlock "$CUR"; exit 130' INT TERM HUP
+trap '[ -z "$CUR" ] || { echo "kept ${CUR##*/}: interrupted"; unlock "$CUR"; }; echo "quest_cleanup.sh: interrupted" >&2; exit 130' INT TERM HUP
 
 first_line() { printf '%s' "$1" | sed -n '1p'; }
 # Remove the lock, but only when it still holds our text.
-unlock() { [ "$(cat "$1/lock" 2>/dev/null)" = "cleanup-$$" ] && rm -f "$1/lock"; return 0; }
+unlock() { [ "$(cat "$1/lock" 2>/dev/null)" = "cleanup-$$" ] && rm -f "$1/lock"; CUR=""; return 0; }
 keep() { echo "kept issue-$N: $1"; }
 keep_unlock() { unlock "$DIR"; keep "$1"; }
 
 while IFS= read -r DIR <&3; do
+  CUR=""
   base=${DIR##*/}
   printf '%s' "$base" | grep -Eq '^issue-[0-9]+$' || continue
   N=${base#issue-}
@@ -121,10 +125,10 @@ while IFS= read -r DIR <&3; do
     fi
     rm -f "$DIR/lock"
   fi
+  CUR="$DIR"  # before the write: a signal between the two must still release the lock
   if ! ( set -C; printf 'cleanup-%s\n' $$ > "$DIR/lock" ) 2>/dev/null; then
     keep "locked by a run"; continue
   fi
-  CUR="$DIR"
 
   # Rule 4: worktree (a link is refused: it could point at another worktree).
   WT="$DIR/wt"
