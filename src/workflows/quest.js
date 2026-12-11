@@ -671,6 +671,8 @@ Return found false at once only when every matching run has status completed, th
 const VERSION_FILES = { 'package.json': 1, 'plugin.json': 1, 'marketplace.json': 2, 'pyproject.toml': 1, 'Cargo.toml': 1, VERSION: 1, 'version.txt': 1 }
 const SEMVER = /^\d+\.\d+\.\d+$/
 function baseName(path) { return String(path || '').split('/').pop() }
+function isVersionFile(path) { return Object.prototype.hasOwnProperty.call(VERSION_FILES, baseName(path)) }
+function isChangelog(path) { return /^CHANGELOG\.md$/i.test(baseName(path)) }
 function sameSet(a, b) { return a.length === b.length && a.every(x => b.includes(x)) }
 // fork = the version at the merge base, ours = on this branch, theirs = on the base branch.
 // Returns the version to write, or null when a value is not x.y.z.
@@ -698,7 +700,7 @@ function conflictPlan(files, rows) {
   const work = [...new Set(list.concat(rs.filter(both).map(r => r.path)))]
   if (checkPaths(work).files === null) return { safe: [], unsafe: work, stop: [], target: null }
   const inWork = rs.filter(r => work.includes(r.path))
-  const vrows = inWork.filter(r => Object.prototype.hasOwnProperty.call(VERSION_FILES, baseName(r.path)))
+  const vrows = inWork.filter(r => isVersionFile(r.path))
   const targets = vrows.map(r => bumpVersion(r.fork, r.ours, r.theirs))
   const distinct = [...new Set(targets)]
   const target = distinct.length === 1 ? distinct[0] : null
@@ -708,11 +710,11 @@ function conflictPlan(files, rows) {
   for (const path of work) {
     const name = baseName(path)
     const row = inWork.find(r => r.path === path)
-    if (/^CHANGELOG\.md$/i.test(name)) {
+    if (isChangelog(path)) {
       if (row && both(row) && target === null) unsafe.push(path)
       else safe.push({ path, rule: 'changelog' })
     } else if (LOCK_FILE.test(name)) stop.push(path)
-    else if (Object.prototype.hasOwnProperty.call(VERSION_FILES, name)) {
+    else if (isVersionFile(path)) {
       if (row && row.only_version === true && target !== null) safe.push({ path, rule: 'version' })
       else if (target !== null) unsafe.push(path)
       else stop.push(path)
@@ -723,7 +725,7 @@ function conflictPlan(files, rows) {
 // lines = the + and - lines of git diff -U0 for one version file, read after the merge commit.
 function versionDiffOk(path, lines, theirs, target) {
   const name = baseName(path)
-  if (!Object.prototype.hasOwnProperty.call(VERSION_FILES, name) || !Array.isArray(lines)) return false
+  if (!isVersionFile(path) || !Array.isArray(lines)) return false
   const re = /\.json$/.test(name) ? /^([+-])\s*"version"\s*:\s*"(\d+\.\d+\.\d+)",?\s*$/
     : /\.toml$/.test(name) ? /^([+-])\s*version\s*=\s*"(\d+\.\d+\.\d+)"\s*$/
       : /^([+-])(\d+\.\d+\.\d+)\s*$/
@@ -1789,15 +1791,14 @@ ${NO_PUSH}`}`,
     if (!plan.safe.length && !plan.unsafe.length) throw new Stop('sync-failed')
     const safePaths = plan.safe.map(x => x.path)
     const workPaths = safePaths.concat(plan.unsafe)
-    const baseV = [rows.find(x => /^CHANGELOG\.md$/i.test(baseName(x.path))), rows.find(x => Object.prototype.hasOwnProperty.call(VERSION_FILES, baseName(x.path)))].map(x => x && x.theirs).find(v => typeof v === 'string' && SEMVER.test(v))
-    const isLog = path => /^CHANGELOG\.md$/i.test(baseName(path))
+    const baseV = [rows.find(x => isChangelog(x.path)), rows.find(x => isVersionFile(x.path))].map(x => x && x.theirs).find(v => typeof v === 'string' && SEMVER.test(v))
     const byRule = rule => plan.safe.filter(x => x.rule === rule).map(x => x.path)
     // A both-bumped changelog without a target goes to the code list but still gets the changelog rules and the removed-lines check.
-    const logPaths = byRule('changelog').concat(plan.unsafe.filter(isLog))
-    const codePaths = plan.unsafe.filter(x => !isLog(x))
-    const codeVer = codePaths.filter(x => Object.prototype.hasOwnProperty.call(VERSION_FILES, baseName(x)))
+    const logPaths = byRule('changelog').concat(plan.unsafe.filter(isChangelog))
+    const codePaths = plan.unsafe.filter(x => !isChangelog(x))
+    const codeVer = codePaths.filter(isVersionFile)
     const r = await timed(q, `${brief(q)}
-Resolve the merge of ${q.base} into ${q.branchName} in ${q.wt}. The resolved files are exactly: ${JSON.stringify(plan.safe.concat(plan.unsafe.map(path => ({ path, rule: isLog(path) ? 'changelog' : 'code' }))))}. Change no other file.
+Resolve the merge of ${q.base} into ${q.branchName} in ${q.wt}. The resolved files are exactly: ${JSON.stringify(plan.safe.concat(plan.unsafe.map(path => ({ path, rule: isChangelog(path) ? 'changelog' : 'code' }))))}. Change no other file.
 1. Run git -C ${q.wt} merge --no-ff --no-commit ${s.base_sha} (the earlier attempt was aborted). The merge uses ${s.base_sha}, not origin/${q.base}, so a fetch by another quest does not change it.
 2. changelog files (${JSON.stringify(logPaths)}): keep every line from both sides. The sections of the base branch keep their text and order. This branch's new section goes directly above the newest version section of the base branch. In a shared section the base branch lines come first.${plan.target ? ` This branch's version heading uses ${plan.target}. This branch's compare link goes directly above the newest compare link of the base branch and reads [${plan.target}]: .../compare/${baseV ? `v${baseV}` : 'v<theirs>'}...v${plan.target}, so the link list stays newest first.` : " Keep this branch's compare link text as it is, directly above the newest compare link of the base branch."} Before the commit verify: git diff ${s.base_sha} -- <file> (no HEAD: the base commit against the resolved working file) has no removed line (a line that starts with - and is not ---).
 3. version files (${JSON.stringify(byRule('version'))}): run git checkout ${s.base_sha} -- <file>, then set each version value to ${plan.target || ''}. Change nothing else. ${VERSION_RULE}

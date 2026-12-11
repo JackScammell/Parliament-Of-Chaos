@@ -138,7 +138,8 @@ All four commands use this one method before they start.
    every expected Sonnet call. When the charter does not allow a merge, bot wait counts once for
    each expected bot round (worst case: `bot.max_rounds`), not once in all. The other commands
    keep the line as it is. The expected <m> counts one `sync: merge` for each quest (two for a
-   resumed pull request). The worst case counts (`SYNC_MAX` + 1) × `sync: merge` and
+   resumed pull request). The worst case counts (`SYNC_MAX` + 1) × `sync: merge` (when the charter allows a merge:
+   (2 × `SYNC_MAX` + 2) × `sync: merge`, because each behind answer from the merge step adds one sync) and
    `SYNC_MAX` × (`sync: checks` + `sync: push` + one bot wait) for each quest. `sync: resolve`
    runs on the session model, up to `SYNC_MAX` times.
 5. The soft-cap check uses the **worst case**. Over the soft cap: warn and ask to go on. No
