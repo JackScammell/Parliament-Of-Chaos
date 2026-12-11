@@ -375,9 +375,9 @@ skipped issues, or when the Workflow tool is missing.
 `/chaos:moot [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--tools]` reads the quest
 logs of the issues closed in the last 7 days, or in the date range given. Only
 logs from `OWNER`, `MEMBER` and `COLLABORATOR` comments count. Closed issues with
-no readable newest log show as "done by hand"; an unreadable newest log also
-counts as `unreadable-log`. A comments file that is missing or is not a JSON list
-counts only as `unreadable-log`, not as "done by hand".
+no readable newest log show as "done by hand". Each unreadable log adds 1 to
+`unreadable-log`, newest or not. A comments file that is missing or is not a JSON
+list adds 1 to `unreadable-log` and does not count as "done by hand".
 
 It writes the report `docs/findings/<until>-moot.md` and proposes one change for
 each problem. Each proposal has an owner tag: `repo` (a file of this repository)
