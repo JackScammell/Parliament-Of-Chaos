@@ -420,7 +420,7 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
       counts.set(re, k)
       const out = typeof v === 'function' ? v(prompt, k, m) : JSON.parse(JSON.stringify(v))
       // #134 stub guard: a wait or rerun stub never returns read fields, so a missed re-point cannot pass on the read default.
-      if (/bot (wait|rerun) \d+/.test(label) && out && ['verdict', 'findings', 'files', 'round', 'history'].some(f => f in out)) { failures++; cases++; console.log(`FAIL stub guard: ${label} returns a read field`) }
+      if (/bot (wait|rerun) \d+/.test(label) && out) check(`stub guard: ${label} returns no read field`, !['verdict', 'findings', 'files', 'round', 'history'].some(f => f in out), out)
       return out
     }
     throw new Error(`no fake answer for label ${label}`)
@@ -634,7 +634,7 @@ const cases_ = [
     check('council wait: a valid posted_at writes no log line', !r.log.some(l => l.includes('is not UTC ISO')))
     const rb = await run(ONE, {}, ALL_FIX.concat([[/bot r1: push$/, { head: H3, pushed: true, posted_at: 'x; rm -rf /' }]]))
     const bw2 = rb.find(/bot wait 2$/).prompt
-    check('council wait: a bad posted_at is logged and the prompt uses the wait start', rb.log.some(l => l.includes('is not UTC ISO; using the wait start')) && bw2.includes('created at or after the time you started this wait minus 60 seconds') && !bw2.includes('rm -rf'), bw2)
+    check('council wait: a bad posted_at is logged and the prompt uses the wait start', rb.log.some(l => l.includes('is not UTC ISO; the wait uses its start time')) && bw2.includes('created at or after the time you started this wait minus 60 seconds') && !bw2.includes('rm -rf'), bw2)
     check('council wait: wait 1 holds the head and the pull_request run, no round floor', w1.includes(`commit_id is ${H1}`) && w1.includes(`pull_request run with headSha ${H1}`) && !w1.includes('above 0') && !w1.includes('created at or after 20'), w1)
   }],
   ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
@@ -1155,7 +1155,7 @@ const cases_ = [
       [true, await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))],
       [true, await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])],
       [false, await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester/, null]])],
-      // resolveCharter turns the string 'true' into false: this pins that coercion (checked below)
+      // the string 'true' is not a merge (resolveCharter coerces it to false); kept as one more model shape
       [false, await run(ONE, { merge: { allowed: 'true' } })],
       // #134: no bot run starts on the first wait, so the rerun step runs too
       [true, await run(ONE, MERGE, [[/bot wait 1$/, { found: false, no_run: true, reviews: 0 }]])]]

@@ -676,8 +676,8 @@ function rerunAllowed({ reviews, botRound, maxRounds, head, rerunFor, reruns }) 
   if (Math.max(reviews, botRound) >= maxRounds) return false
   return !head || rerunFor !== head
 }
-// Every step that posts the re-run comment calls this after it sets q.head.
-function notePost(q, postedAt, head = q.head) {
+// Every step that posts the re-run comment records the post time and the head that got it.
+function notePost(q, postedAt, head) {
   q.lastPost = postedAt || q.lastPost
   q.rerunFor = head || q.rerunFor
 }
@@ -1518,7 +1518,7 @@ async function botStage(q) {
     q.waits++
     await enterWait()
     let w
-    if (q.lastPost && !validPost(q.lastPost)) log(`#${q.n} bot wait: posted_at ${JSON.stringify(q.lastPost).slice(0, 40)} is not UTC ISO; using the wait start`)
+    if (q.lastPost && !validPost(q.lastPost)) log(`#${q.n} bot wait: posted_at ${JSON.stringify(q.lastPost).slice(0, 40)} is not UTC ISO; the wait uses its start time and the read uses the newest-on-head rule only`)
     try {
       w = await timed(q, `${brief(q)}
 Wait for the review bot on PR #${q.pr} of ${A.repo}. The bot is ${C.bot.author}; its workflow is ${C.bot.workflow}.
@@ -1544,7 +1544,6 @@ Return posted (true only when the comment is on the PR) and ${POSTED_AT}.`,
     // The id comes from the wait agent: it goes into a command, so it must be a GitHub review id.
     const rid = String(w.review_id ?? '')
     if (!/^[0-9]{1,20}$/.test(rid)) { log(`#${q.n} bot wait: no numeric review id`); throw new Stop('bot-failed') }
-    if (q.lastPost && !validPost(q.lastPost)) log(`#${q.n} bot read: no valid posted_at; newest-on-head rule only`)
     const first = !q.historyDone
     const r = await timed(q, `${brief(q)}
 Read the bot review on PR #${q.pr} of ${A.repo}. The bot is ${C.bot.author}; its review body matches /${C.bot.round_regex}/ and the verdict matches /${C.bot.verdict_regex}/. Another agent found review ${rid}; that id is a hint, so check it.
@@ -1628,7 +1627,7 @@ Return head (the new head, the full 40-character SHA), pushed, on_remote, push_r
     if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
     q.head = p.head || q.head
     q.pushedHead = q.head
-    notePost(q, p.posted_at)
+    notePost(q, p.posted_at, q.head)
   }
 }
 
@@ -1650,7 +1649,7 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
   q.head = p.head || q.head
   q.pushedHead = q.head
-  notePost(q, p.posted_at)
+  notePost(q, p.posted_at, q.head)
 }
 
 // The merge is pinned to a full SHA from gh: 40 lowercase hex characters.
@@ -1721,7 +1720,7 @@ Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
       if (typeof m.head !== 'string' || !FULL_SHA.test(m.head)) return handOver(q, 'behind merge head is not a full SHA: needs a person')
       q.head = m.head
       q.pushedHead = q.head
-      notePost(q, m.posted_at)
+      notePost(q, m.posted_at, q.head)
       reason = await botStage(q)
       if (reason === 'bot-timeout') throw new Stop('bot-timeout')
       continue
