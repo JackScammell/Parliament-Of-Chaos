@@ -24,7 +24,7 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "workflows"))
-from quest_log import TRUSTED, _has_marker, parse  # noqa: E402
+from quest_log import TRUSTED, has_marker, parse  # noqa: E402
 
 SLOW_STAGE_MINUTES = 30
 MANY_LIMITS = 3
@@ -73,6 +73,9 @@ def summarise(issues_path, comments_dir, since, until):
             continue
         loaded = _load(os.path.join(comments_dir, "comments-{}.json".format(n)))
         if loaded is None:
+            unreadable += 1
+            continue
+        if not isinstance(loaded, list):
             unreadable += 1
             continue
         comments = _pages(loaded)
@@ -287,7 +290,7 @@ def filter_comments(pages):
     for p in pages if isinstance(pages, list) else []:
         out.append([{k: c.get(k) for k in ("author_association", "created_at", "body")}
                     for c in (p if isinstance(p, list) else []) if isinstance(c, dict) and c.get("author_association") in TRUSTED
-                    and _has_marker(c.get("body"))])
+                    and has_marker(c.get("body"))])
     return out
 
 

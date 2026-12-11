@@ -193,13 +193,13 @@ def render(raw, started, stopped, quest_version, cc_version):
         MARKER, table(o), json.dumps(o, indent=2))
 
 
-def _has_marker(body):
+def has_marker(body):
     return isinstance(body, str) and body.split("\n", 1)[0].rstrip("\r") == MARKER
 
 
 def parse_log(body):
     """The checked log of one comment body, or None when the comment is not a readable log."""
-    if not _has_marker(body):
+    if not has_marker(body):
         return None
     m = BLOCK.search(body)
     if not m:
@@ -214,22 +214,30 @@ def parse_log(body):
 
 
 def parse(comments):
-    """(newest valid log or None, count of valid logs, count of unreadable logs)."""
-    best, best_at, valid, bad = None, "", 0, 0
+    """(newest valid log or None, count of valid logs, count of unreadable logs).
+
+    When the newest log comment is unreadable, the result is None: an older valid log
+    is not shown as current.
+    """
+    best, best_at, valid, bad, bad_at = None, "", 0, 0, None
     for c in _list(comments):
         if not isinstance(c, dict) or c.get("author_association") not in TRUSTED:
             continue
         body = c.get("body")
-        if not _has_marker(body):
+        if not has_marker(body):
             continue
         log = parse_log(body)
+        at = c.get("created_at") if isinstance(c.get("created_at"), str) else ""
         if log is None:
             bad += 1
+            if bad_at is None or at >= bad_at:
+                bad_at = at
             continue
         valid += 1
-        at = c.get("created_at") if isinstance(c.get("created_at"), str) else ""
         if best is None or at >= best_at:
             best, best_at = log, at
+    if bad_at is not None and bad_at > best_at:
+        best = None
     return best, valid, bad
 
 

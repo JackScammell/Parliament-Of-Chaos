@@ -81,6 +81,18 @@ v2 = render(ok).replace('"v": 1', '"v": 2')
 junk = ql.MARKER + "\n```json\n{not json\n```\n"
 check("parse: v 2 and bad json are unreadable", ql.parse([comment(None, body=v2), comment(None, body=junk)]) == (None, 0, 2))
 
+# the newest log is unreadable: an older valid log is not shown as current
+nb = ql.parse([comment(ok, at="2026-01-03T00:00:00Z"), comment(None, body=junk, at="2026-01-04T00:00:00Z")])
+check("parse: an unreadable newest log hides the older valid log", nb[0] is None and nb[1] == 1 and nb[2] == 1, nb)
+nb = ql.parse([comment(None, body=junk, at="2026-01-03T00:00:00Z"), comment(ok, at="2026-01-04T00:00:00Z")])
+check("parse: an unreadable older log does not hide the newest valid log", nb[0] is not None and nb[2] == 1, nb)
+
+# quest.md names what the post step runs (text presence)
+qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
+for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
+               "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
+    check("quest.md names %s" % needle, needle in qm)
+
 # summarise
 # filter-comments (the Step 3 filter of commands/moot.md)
 fc_in = [[{"user": {"login": "someone"}, "author_association": "OWNER", "created_at": "2026-01-02T00:00:00Z",
@@ -155,6 +167,10 @@ d = os.path.join(work, "ur"); os.makedirs(d)
 json.dump([{"number": 1, "stateReason": "COMPLETED"}], open(os.path.join(d, "issues.json"), "w"))
 json.dump([[comment(None, body=junk)]], open(os.path.join(d, "comments-1.json"), "w"))
 ur = moot.summarise(os.path.join(d, "issues.json"), d, "2026-01-01", "2026-01-08")
+json.dump({"not": "a list"}, open(os.path.join(d, "comments-1.json"), "w"))
+nl = moot.summarise(os.path.join(d, "issues.json"), d, "2026-01-01", "2026-01-08")
+check("unreadable-log: a comments file that is not a list is unreadable, not by hand", nl["by_hand"] == [] and nl["unreadable"] == 1, nl)
+json.dump([[comment(None, body=junk)]], open(os.path.join(d, "comments-1.json"), "w"))
 check("unreadable-log: a bad log fires and the issue is done by hand", [p["code"] for p in ur["problems"]] == ["unreadable-log"] and ur["by_hand"] == [1], ur)
 
 # discover
