@@ -485,6 +485,8 @@ Display only.
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.` (no stage reported times, so no `took` part)
    - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`
+   - `#123 → stopped: merge-conflict with main in src/a.js (PR #132). Merge main into the branch by hand, then run /chaos:quest again.`
+   - `#124 → stopped: checks fail after a merge of main (npm test) (PR #133). Needs a person.`
 7. **Clean up merged quests.** Run this after the locks are removed (item 1).
    The script keeps a folder with a lock younger than the lock age limit, so this
    run's own lock would keep it. Skip it with `--no-cleanup`, `--dry-run` or a
@@ -499,9 +501,12 @@ Display only.
    Known limits ids, and the builder with its model and call count) are in the
    result. Ask to see them." Print them only when the person asks.
 
-A worktree stays while its PR is open, because a later bot round or a person
-may need it. The next run removes it after the PR is merged or closed (step 5a).
-`docs/quest.md` gives the manual `git worktree remove` step for other cases.
+After you merge one pull request of a batch, run `/chaos:quest` again for the
+other open pull requests: the sync step brings them up to date with the base
+branch. A worktree stays while its PR is open, because a later bot round or a
+person may need it. The next run removes it after the PR is merged or closed
+(step 5a). `docs/quest.md` gives the manual `git worktree remove` step for other
+cases.
 
 ## Safety
 
