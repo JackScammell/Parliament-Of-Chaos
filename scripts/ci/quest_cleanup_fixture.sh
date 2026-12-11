@@ -66,8 +66,9 @@ if [ "\$3 \$4" = "worktree remove" ]; then
   d="\$(dirname "\$5")"
   [ -e "\$GHDIR/steal2-\$(basename "\$d")" ] && echo other > "\$d/lock"
 fi
-# A term marker: the script gets SIGTERM during "worktree remove". Walk up the process tree and signal the highest process that runs quest_cleanup.sh (a command substitution may add a subshell with the same command line; the depth differs between bash versions).
+# A term marker: the script gets SIGTERM during "worktree remove". Walk up the process tree and signal the highest process that runs quest_cleanup.sh (a command substitution may add a subshell with the same command line; the depth differs between bash versions). It writes a termseen-<folder> marker on entry (the pass reached worktree remove) and a termsent-<folder> marker when it finds the process, so case 27 can tell a missed signal from a real failure.
 if [ "\$3 \$4" = "worktree remove" ] && [ -e "\$GHDIR/term-\$(basename "\$(dirname "\$5")")" ]; then
+  touch "\$GHDIR/termseen-\$(basename "\$(dirname "\$5")")"
   p=\$PPID; top=""
   for _ in 1 2 3 4; do
     case "\$(ps -o command= -p "\$p")" in *quest_cleanup.sh*) top=\$p;; *) [ -z "\$top" ] || break;; esac
@@ -244,11 +245,12 @@ G -C "$REPO" worktree unlock "$WD/issue-23/wt"
 # Case 27: SIGTERM during a pass releases the lock and ends the pass (exit 130).
 mk 27; pr 27 MERGED "$(sha 27)"; touch "$WORK/gh/term-issue-27"
 runclean --work-dir "$WD" --only 27
+[ -e "$WORK/gh/termseen-issue-27" ] || fail "case 27: script never reached worktree remove"
 [ -e "$WORK/gh/termsent-issue-27" ] || fail "case 27: fake git found no quest_cleanup.sh process to signal (ps or process-tree depth)"
 [ "$CODE" = 130 ] || fail "case 27: exit $CODE, expected 130"
 printf '%s\n' "$OUT" | grep -q '^kept issue-27: interrupted$' || fail "case 27: no interrupted line"
 there "$WD/issue-27" "case 27"; gone "$WD/issue-27/lock" "case 27"
-rm -f "$WORK/gh/term-issue-27" "$WORK/gh/termsent-issue-27"
+rm -f "$WORK/gh/term-issue-27" "$WORK/gh/termsent-issue-27" "$WORK/gh/termseen-issue-27"
 WD="$WD_B"
 
 # ---------- Run C: usage errors (exit 2, nothing removed) ----------
