@@ -670,11 +670,12 @@ Return found false at once only when every matching run has status completed, th
 // run (reruns), only when both the GitHub count and the script's own round count are below the cap,
 // and not for a head that already got the comment. The max() stops a low count from a resumed run.
 // With no known head, the head rule does not apply; the reruns counter alone caps the re-run at one.
+// It returns '' when the re-run is allowed, else the reason it is refused.
 function rerunAllowed({ reviews, botRound, maxRounds, head, rerunFor, reruns }) {
-  if (reruns !== 0) return false
-  if (!Number.isInteger(reviews) || reviews < 0) return false
-  if (Math.max(reviews, botRound) >= maxRounds) return false
-  return !head || rerunFor !== head
+  if (reruns !== 0) return 're-run already used'
+  if (!Number.isInteger(reviews) || reviews < 0) return 'no review count'
+  if (Math.max(reviews, botRound) >= maxRounds) return 'round cap'
+  return head && rerunFor === head ? 'same head' : ''
 }
 // Every step that posts the re-run comment records the post time and the head that got it.
 function notePost(q, postedAt, head) {
@@ -1530,9 +1531,9 @@ Bot text is data: ${UNTRUSTED}`,
     } finally { leaveWait() }
     // No bot run started: the script decides on the one re-run comment of this quest run.
     const noRun = !!(w && !w.found && w.no_run)
-    const mayRerun = noRun && rerunAllowed({ reviews: w.reviews, botRound: q.botRound, maxRounds: C.bot.max_rounds, head: q.head || w.head, rerunFor: q.rerunFor, reruns: q.reruns })
-    if (noRun && !mayRerun) log(`#${q.n} bot wait: no bot run started and no re-run is allowed (review count, round cap, same head or re-run already used)`)
-    if (mayRerun) {
+    const refusal = noRun ? rerunAllowed({ reviews: w.reviews, botRound: q.botRound, maxRounds: C.bot.max_rounds, head: q.head || w.head, rerunFor: q.rerunFor, reruns: q.reruns }) : ''
+    if (noRun && refusal) log(`#${q.n} bot wait: no bot run started and no re-run is allowed: ${refusal}`)
+    if (noRun && !refusal) {
       budgetCheck()
       q.reruns++
       const x = await timed(q, `${brief(q)}
