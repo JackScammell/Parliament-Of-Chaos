@@ -57,8 +57,7 @@ Quest run: 2 quests, parallel where files allow
 Skipped: #120 (closed), #121 (pr-by-other)
 ```
 
-The cost estimate line follows the summary. With `--dry-run`, the header starts
-with `Quest dry run:` and the run stops after the cost line.
+With `--dry-run`, the header starts with `Quest dry run:`.
 
 The script runs these stages for each quest:
 
@@ -351,7 +350,7 @@ quest summary at the start of the run lists these skips too.
 
 Run `/chaos:quest` again with the same issue numbers. Each quest starts from the
 state it finds. Keep this table in step with Step 7b item 5 in
-`commands/quest.md` (a check in `quest_harness.mjs` compares them):
+`commands/quest.md` (a check in `quest_harness.mjs` compares the Start and Reason columns):
 
 | State found | Start | Reason |
 |---|---|---|
@@ -362,8 +361,8 @@ state it finds. Keep this table in step with Step 7b item 5 in
 | Plan comment, no branch | Capture, then Build | `plan rev <k>, no branch` |
 | Nothing | Plan | `no plan, branch or PR yet` |
 
-When the branch already has a worktree, the second run reuses it. The quest summary at the start of a run shows the start
-stage of each quest.
+When the branch already has a worktree, the second run reuses it. The quest
+summary at the start of a run shows the start stage of each quest.
 
 The bot round count comes from GitHub, so a second run does not reset it. The
 issue folder is not timestamped, so a second run reuses it. A lock file in the

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exists, the work line is the first point of its "In short" section. Skipped issues are listed with
   their reasons. `--dry-run` prints the same summary. The start-stage table moves into the new
   Step 7b, and the skip results use the tokens `closed` and `folder-not-private`.
+  A quest harness check keeps the start-stage table and the skip tokens in step with
+  `docs/quest.md`.
 
 ## [1.34.3] - 2026-12-10
 
