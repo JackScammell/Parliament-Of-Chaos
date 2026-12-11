@@ -137,9 +137,10 @@ All four commands use this one method before they start.
    `/chaos:quest` adds `, <m> mechanics agent calls on Sonnet` before the full stop. <m> counts
    every expected Sonnet call. When the charter does not allow a merge, bot wait counts once for
    each expected bot round (worst case: `bot.max_rounds`), not once in all. The other commands
-   keep the line as it is. The expected <m> counts one `sync: merge` for each quest. The worst
-   case counts `SYNC_MAX` × (`sync: merge` + `sync: checks` + `sync: push` + one bot wait) for
-   each quest.
+   keep the line as it is. The expected <m> counts one `sync: merge` for each quest (two for a
+   resumed pull request). The worst case counts (`SYNC_MAX` + 1) × `sync: merge` and
+   `SYNC_MAX` × (`sync: checks` + `sync: push` + one bot wait) for each quest. `sync: resolve`
+   runs on the session model, up to `SYNC_MAX` times.
 5. The soft-cap check uses the **worst case**. Over the soft cap: warn and ask to go on. No
    history: say "estimate unavailable — proceed?". Never a hard block. Skip the check below the
    small-run size threshold.

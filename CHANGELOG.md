@@ -19,12 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Quest syncs each pull request with the base branch before a hand-over or a merge, also when
   merge is off. It merges the base branch in (never rebase, never force-push), runs the checks,
-  pushes and starts a new review bot round. It resolves changelog and version-number conflicts by
-  itself and stops on any other conflict (#140).
+  pushes and starts a new review bot round. It resolves changelog, version-number and code
+  conflicts with an agent on the session model; the checks and the bot round judge the result.
+  It stops when the agent cannot resolve a file (#140).
 - New stop reasons: `merge-conflict`, `sync-checks-failed`, `sync-cap` and `sync-failed` (#140).
 
 ### Changed
 
+- With merge on, the merge step no longer merges the base branch itself when the pull request is
+  behind. The sync step does it. The hand-over reason `behind merge head is not a full SHA` is
+  gone (#140).
 - The overlap hint in the result line now says `run /chaos:quest #<n> again after #<m> merges`
   in place of `rebase after #<m> merges` (#140).
 

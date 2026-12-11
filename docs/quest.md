@@ -254,20 +254,27 @@ another bot round.
    each command of `checks.commands` runs. A failure undoes the local merge and stops with
    `sync-checks-failed`.
 4. The quest pushes, posts the rerun comment and waits for a new bot round.
-5. Two kinds of conflict are resolved by the quest:
-   - **Changelog files** (`CHANGELOG.md`): keep the lines of both sides.
+5. These conflicts are resolved by the quest:
+   - **Changelog files** (a file named `CHANGELOG.md` in any folder, for example
+     `docs/CHANGELOG.md`): keep the lines of both sides.
    - **Version files**: take the base branch file and set the version value to the higher value
      plus this change's bump (`bumpVersion`). The base names are `package.json`, `plugin.json`,
      `marketplace.json`, `pyproject.toml`, `Cargo.toml`, `VERSION` and `version.txt`. A version
      value is the release version of the file only: not a dependency pin, not another plugin
-     entry. Lock files and other version files (for example `.csproj`) always stop.
+     entry. A lock file or another version file (for example `.csproj`) is a code file.
+   - **Code files** (any other conflicted file): the resolve agent on the session model keeps
+     the intent of both sides (owner ruling on #140: try to fix code conflicts). The checks and
+     the new bot round judge the result. A protected file blocks a merge.
 6. The script checks the result: the resolved files are the planned files, the changed version
    lines hold only the old and the new value, and the changelog lost no line. A new bot round
    checks the edit again. A failed check undoes the merge and stops with `merge-conflict`.
-7. Any other conflict stops with `merge-conflict` and names the files. Nothing is pushed.
+7. The quest stops with `merge-conflict` and names the files when the agent cannot resolve a
+   file, when a path cannot be read, or when the script check fails. Failing checks on a
+   resolved merge stop with `sync-checks-failed`. Nothing is pushed.
 
-At most `SYNC_MAX` (3) syncs run in one run: then the quest stops with `sync-cap`. A resolved
-conflict in a protected file blocks a merge.
+At most `SYNC_MAX` (3) syncs run in one run. After the third, a check-only sync still runs: a
+current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
+resolved conflict in a protected file blocks a merge.
 
 ## Stop rules
 
@@ -326,8 +333,8 @@ agent then checks that the required checks are green and runs
 if the head moves after the check. It never uses `--admin`. If the pull request
 is behind, the merge agent changes nothing and reports it; the sync step
 (see "Behind or in conflict with the base branch") merges the base branch, runs
-the checks, pushes and posts the rerun comment. **That counts as a bot round.** A bot note that becomes a known
-limit also needs one more bot round to confirm. So with
+the checks, pushes and posts the rerun comment. **That counts as a bot round.** A bot note
+that becomes a known limit also needs one more bot round to confirm. So with
 `merge.max_bot_rounds: 2`, a pull request that is behind, or that has new notes,
 after round 2 does not merge: the quest hands over.
 
@@ -349,7 +356,7 @@ for a reason, the result line gives that reason:
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
 | `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above (or it said the pull request was behind and the sync step found it current). |
 | `merged <base> into the branch (syncs: <n>)` | The sync step merged the base branch into the branch and pushed it (#140). A stop line after a sync also ends with this note. |
-| `resolved conflicts in <files>` | The sync step resolved a changelog or version-number conflict in these files. |
+| `resolved conflicts in <files>` | The sync step resolved a changelog, version-number or code conflict in these files. |
 | `resolved a conflict in protected files <files>: check them` | The sync step resolved a conflict in a protected file. The merge is blocked, and a PR comment names the files. |
 | `protected files updated from <base>: <files>` | The merge brought changes to protected files from the base branch. A note only: the pull request diff does not change for these files. |
 
@@ -368,9 +375,9 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `fix-not-working` | A fixed bot finding returned a third time. |
 | `bot-cap` | The bot round limit was reached with open findings. |
 | `bot-timeout` | No bot review within `bot.wait_minutes`. |
-| `merge-conflict` | The base branch conflicts with the branch in a file that is not a changelog or a version file, or a resolved conflict failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
+| `merge-conflict` | The base branch conflicts with the branch and the resolve agent could not resolve it, a path could not be read, or the resolved merge failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
 | `sync-checks-failed` | The checks failed on the merge commit of the base branch. The merge was undone and nothing was pushed. |
-| `sync-cap` | The base branch moved 3 times in one run (`SYNC_MAX`). Run `/chaos:quest` again. |
+| `sync-cap` | The quest ran `SYNC_MAX` (3) syncs in one run and the base branch moved again. Run `/chaos:quest` again. |
 | `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Check the worktree, then run `/chaos:quest` again. |
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
