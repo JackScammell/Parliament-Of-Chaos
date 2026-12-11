@@ -603,7 +603,7 @@ const cases_ = [
     check('merge check: no result -> merge-failed after one re-dispatch, no merge', nul.q(1).result === 'merge-failed' && nul.count(/after: merge check/) === 2 && !nul.has(/after: merge$/), nul.q(1))
     const FULL = 'abc1234' + 'd'.repeat(33)
     const short = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1234' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
-    check('merge check: short SHA from the wait matches the full SHA -> merged, pinned to the full SHA', short.q(1).result === 'merged' && new RegExp(`--match-head-commit ${FULL}`).test(short.find(/after: merge$/).prompt), short.q(1))
+    check('merge check: short SHA from the bot read matches the full SHA -> merged, pinned to the full SHA', short.q(1).result === 'merged' && new RegExp(`--match-head-commit ${FULL}`).test(short.find(/after: merge$/).prompt), short.q(1))
     const rev = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: FULL })], [/after: merge check$/, { head: 'abc1234', changed: 1, files: ['src/a.js'] }]])
     check('merge check: a short fresh SHA -> no merge', !rev.has(/after: merge$/) && /PR head is not a full SHA/.test(rev.q(1).line), rev.q(1).line)
     for (const head of [FULL.toUpperCase(), `${FULL} --admin`, `--admin ${FULL}`, '', 42]) {
@@ -702,7 +702,8 @@ const cases_ = [
     const wp = r.calls.filter(c => /bot wait \d+$/.test(c.label)).map(c => c.prompt), rp = r.calls.filter(c => /bot rerun \d+$/.test(c.label))
     check('rerun path: one rerun, no retry, then a second wait and a read', rp.length === 1 && !r.has(/bot rerun \d+ \(retry\)$/) && r.count(/bot wait \d+$/) === 2 && r.count(/bot read \d+$/) === 1 && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
     check('rerun path: the second wait looks after posted_at', wp[1].includes(`created at or after ${PO} minus 60 seconds`))
-    check('wait prompts: no post rule, no post order, the --jq projection and the no-body rule', wp.every(t => !t.includes(POSTING_TEXT) && /Do not post anything/.test(t) && t.includes('Never print a review body or a comment body')))
+    // The wait prompt keeps the re-run comment text for the run search only, so the check is no POSTING_RULE text, not 'no sentinel'.
+    check('wait prompts: no post rule, no post order, the --jq projection and the no-body rule', wp.every(t => !t.includes(POSTING_TEXT) && /Do not post anything/.test(t) && t.includes('Never print a review body or a comment body') && t.includes('never run gh pr comment, gh pr review, gh api -X POST/PATCH/PUT/DELETE or git push')))
     check('rerun prompt: the comment exactly once, with the posting rule', (rp[0].prompt.match(/rerun-sentinel-134/g) || []).length === 1 && rp[0].prompt.includes(POSTING_TEXT))
     for (const [n, x] of [['null', null], ['posted false', { posted: false }]]) {
       const f = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, x]])
@@ -729,10 +730,21 @@ const cases_ = [
     check('no rerun when the review count is at the cap', cap.count(/bot rerun/) === 0 && cap.q(1).result === 'bot-timeout', cap.calls.map(c => c.label))
     const nr = await run(ONE, C1, [[/bot wait 1$/, { found: false, no_run: true }]])
     check('no rerun when the wait gives no review count', nr.count(/bot rerun/) === 0 && nr.q(1).result === 'bot-timeout', nr.calls.map(c => c.label))
-    for (const [n, id] of [['injected text', 'r1; rm -rf /'], ['missing', undefined], ['letters', 'r1']]) {
+    for (const [n, id] of [['injected text', 'r1; rm -rf /'], ['missing', undefined], ['letters', 'r1'], ['21 digits', '1'.repeat(21)]]) {
       const bad = await run(ONE, C1, [[/bot wait 1$/, { found: true, head: H1, review_id: id, reviews: 1 }]])
       check(`bad review id (${n}): bot-failed, no bot read`, bad.q(1).result === 'bot-failed' && bad.count(/bot read/) === 0, bad.calls.map(c => c.label))
     }
+    // A bad posted_at: the read prompt leaves out the time check and the script logs it once.
+    const bp = await run(ONE, C1, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: 'yesterday' }]])
+    check('bad posted_at: the read prompt has no time check, the log says newest-on-head rule only', !bp.find(/bot read 2$/).prompt.includes('is after') && bp.log.some(l => l.includes('newest-on-head rule only')), bp.log)
+    const fr = await run(ONE, C1, [[/bot read \d+$/, bot('APPROVE', [])]])
+    check('fresh quest: no newest-on-head log line when posted_at is unset', !fr.log.some(l => l.includes('newest-on-head rule only')), fr.log)
+    // q.head comes from the read, never from the wait hint.
+    const hd = await run(ONE, MERGE, [[/bot wait 1$/, { found: true, head: H2, review_id: '101', reviews: 1 }], [/bot read 1$/, bot('APPROVE', [])]])
+    check('head from the read, not the wait: merged, pinned to the read head', hd.q(1).result === 'merged' && hd.find(/after: merge$/).prompt.includes(`--match-head-commit ${H1}`), hd.q(1))
+    // A re-run with no posted_at: the second wait falls back to the wait-start rule.
+    const np = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true }]])
+    check('rerun without posted_at: the second wait uses the wait-start rule', np.find(/bot wait 2$/).prompt.includes('created at or after the time you started this wait minus 60 seconds'), np.calls.map(c => c.label))
     for (const [n, x] of [['found false', { found: false }], ['null', null]]) {
       const f = await run(ONE, {}, [[/bot read \d+( \(retry\))?$/, x]])
       check(`read ${n}: bot-failed, no triage`, f.q(1).result === 'bot-failed' && !f.has(/triage/), f.q(1))
@@ -1329,7 +1341,7 @@ const cases_ = [
     check('times: end before start gives 0', P.timeline([{ stage: 'plan', start: '2026-01-01T00:10:00Z', end: '2026-01-01T00:05:00Z' }]).stages[0].minutes === 0)
     check('times: a bad stamp is dropped', badAt.q(1).result === 'handed-over' && !/took/.test(badAt.q(1).line))
     const bw = await run(ONE, {}, [[/bot read \d+$/, (p, k) => Object.assign(bot('APPROVE', [])(p, k), T('01:00:00', '01:12:00'))]])
-    check('times: a bot wait counts under bot', bw.q(1).timings.stages.some(s => s.stage === 'bot' && s.minutes === 12), bw.q(1).timings)
+    check('times: a bot read counts under bot', bw.q(1).timings.stages.some(s => s.stage === 'bot' && s.minutes === 12), bw.q(1).timings)
     const bn = await run(ONE, {}, [[/bot wait 1$/, null]])
     check('times: a bot wait that returns null runs once and times out', bn.count(/bot wait 1$/) === 1 && bn.q(1).result === 'bot-timeout', bn.q(1))
     const rv = await run([{ n: 1, branch: 'issue-1-x' }], {}, [[/worktree$/, Object.assign({ path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }, T('00:00:00', '00:04:00'))],
