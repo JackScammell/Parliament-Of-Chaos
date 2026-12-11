@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunAllowed, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -349,7 +349,7 @@ check('botWaitRules 8: month 13 does not throw and takes the wait-start fallback
 const w5d = BW(2, '2026-01-01T00:00:00+00:00'), w5e = BW(2, '2026-01-01 00:00:00')
 check('botWaitRules 5b: an offset or space-separated time takes the wait-start fallback', [w5d, w5e].every(w => hasAll(w, ['created at or after the time you started this wait minus 60 seconds']) && hasNone(w, ['2026-01-01'])), [w5d, w5e])
 const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: LP, bot: { ...BOTD, wait_minutes: 17, max_rounds: 3, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
-check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for up to 17 minutes', 'is below 3']) && hasNone(wa, ['github-actions[bot]', '/council', 'for up to 60 minutes', 'below 4']), wa)
+check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for up to 17 minutes', 'no_run true', 'Do not post anything']) && hasNone(wa, ['github-actions[bot]', '/council', 'for up to 60 minutes', 'below 4']), wa)
 
 const wb = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: null, bot: { ...BOTD, author: 'my-app[bot]' } })
 check('botWaitRules 9b: custom author in the pull_request clause', wb.includes('submitted_at of the newest review by my-app[bot] on this PR') && !wb.includes('github-actions[bot]'), wb)
@@ -383,7 +383,10 @@ const DEFAULT = [
   [/build: implement$/, { ok: true, head_sha: H1 }],
   [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1 }],
   [/rebuild$/, { limits: [], dropped: [], max_id: 0 }],
-  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H1 })],
+  // The wait step returns a hint only (#134); the read step returns the verdict, findings and files.
+  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: H1, review_id: `r${m[1]}`, reviews: Number(m[1]) })],
+  [/bot rerun \d+$/, { posted: true, posted_at: '2026-01-01T00:10:00Z' }],
+  [/bot read (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H1 })],
   [/triage$/, { items: [] }],
   [/: push/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
   [/(: reply|hand over)$/, ok],
@@ -415,7 +418,10 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
       if (!m) continue
       const k = (counts.get(re) || 0) + 1
       counts.set(re, k)
-      return typeof v === 'function' ? v(prompt, k, m) : JSON.parse(JSON.stringify(v))
+      const out = typeof v === 'function' ? v(prompt, k, m) : JSON.parse(JSON.stringify(v))
+      // #134 stub guard: a wait or rerun stub never returns read fields, so a missed re-point cannot pass on the read default.
+      if (/bot (wait|rerun) \d+/.test(label) && out && ['verdict', 'findings', 'files', 'round', 'history'].some(f => f in out)) { failures++; cases++; console.log(`FAIL stub guard: ${label} returns a read field`) }
+      return out
     }
     throw new Error(`no fake answer for label ${label}`)
   }
@@ -451,7 +457,7 @@ const BF = (what = 'Name is unclear', sev = 'low') => ({ severity: sev, what, wh
 // One REJECT, then APPROVE: one fixer call in each of the build, bot and bot-fix stages.
 const rejOnce = (p, k) => (k === 1 ? { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap in the code', where: { file: 'src/a.js', line: 3 } }] } : { verdict: 'APPROVE', findings: [] })
 const ALL_FIX = [[/build r\d+: correctness$/, rejOnce], [/bot-fix r\d+: correctness$/, rejOnce],
-  [/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]]
+  [/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]]
 const BUILDER_FIXERS = [/build fix r1$/, /bot-fix fix r1$/, /bot fix r1$/]
 const NO_PUSH_TEXT = 'Do not push. Do not call gh except where this prompt says so.'
 const POSTING_TEXT = 'Posting rule: before you write anything to GitHub'
@@ -514,7 +520,7 @@ const cases_ = [
     check('fallback: no plugin root -> names the role file', /agents\/grumpy-security-nag\.md of the Parliament of Chaos plugin/.test(both.find(/\(fallback\)$/).prompt))
     const two = await run(ONE, {}, [[/r1: grumpy-security-nag$/, null]])
     check('fallback: counted per agent across stages', /Reviewer grumpy-security-nag fell back to general-purpose 2x\.$/.test(two.q(1).line), two.q(1).line)
-    const bf = await run(ONE, {}, [[/bot wait \d+$/, bot(k => (k < 3 ? 'REJECT' : 'APPROVE'), k => (k < 3 ? [BF(`Problem ${k}`, 'medium')] : []))], [/bot-fix r1: grumpy-security-nag$/, null]])
+    const bf = await run(ONE, {}, [[/bot read \d+$/, bot(k => (k < 3 ? 'REJECT' : 'APPROVE'), k => (k < 3 ? [BF(`Problem ${k}`, 'medium')] : []))], [/bot-fix r1: grumpy-security-nag$/, null]])
     check('fallback: a bot-fix fallback records the bot round', JSON.stringify(bf.q(1).fallbacks.map(f => f.stage + f.round)) === '["bot-fix1","bot-fix2"]', bf.q(1).fallbacks)
   }],
   ['round 3 dispatches only angles not done, plus the floor', async () => {
@@ -544,7 +550,7 @@ const cases_ = [
     check('log (budget): outcome stopped, stop reason budget', r.q(1).log.outcome === 'stopped' && r.q(1).log.stop_reason === 'budget', r.q(1).log)
   }],
   ['bot notes recorded as limits -> reply + rerun, round 2 known-limits; merge rules', async () => {
-    const rules = [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]]
+    const rules = [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]]
     const r = await run(ONE, MERGE_KL, rules)
     check('bot kl: no fix call', !r.has(/bot fix/))
     check('bot kl: round 1 push call posts the rerun comment', /exactly "\/council"/.test(r.find(/bot r1: push/).prompt))
@@ -553,22 +559,22 @@ const cases_ = [
     check('bot kl: no merge without known_limits in merge.when', !r2.has(/after: merge$/) && r2.q(1).stop_reason === 'known-limits')
     const r3 = await run(ONE, { merge: { allowed: true, when: ['known_limits'], max_bot_rounds: 1 } }, rules)
     check('bot kl: no merge above max_bot_rounds', !r3.has(/after: merge$/))
-    const r4 = await run(ONE, {}, [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', k => (k === 2 ? [BF(), BF('Fresh problem here')] : [BF()]))], [/triage$/, triageAll('limit')]])
+    const r4 = await run(ONE, {}, [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', k => (k === 2 ? [BF(), BF('Fresh problem here')] : [BF()]))], [/triage$/, triageAll('limit')]])
     check('bot kl: a repeat plus a new finding is triaged, not a stop', r4.has(/bot r2: triage$/) && r4.has(/bot r3: reply$/), r4.calls.map(c => c.label))
   }],
   ['bot REJECT with known limits only -> no merge, one hand-over', async () => {
-    const r = await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('REJECT', [BF()])], [/triage$/, triageAll('limit')]])
+    const r = await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('REJECT', [BF()])], [/triage$/, triageAll('limit')]])
     check('reject kl: stop reason known-limits', r.q(1).stop_reason === 'known-limits', r.q(1))
     check('reject kl: no merge, one hand-over', !r.has(/after: merge$/) && r.count(/hand over/) === 1)
     check('reject kl: line says bot REJECT', /bot REJECT: needs a person/.test(r.q(1).line), r.q(1).line)
   }],
   ['a fixed finding that returns twice -> one more fix, then fix-not-working', async () => {
-    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF('Off by one in loop', 'medium')])]])
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF('Off by one in loop', 'medium')])]])
     check('fix-not-working: two fix calls', r.count(/bot fix r\d+$/) === 2, r.calls.map(c => c.label))
     check('fix-not-working: result', r.q(1).result === 'fix-not-working', r.q(1))
   }],
   ['merge.max_bot_rounds 2, APPROVE in round 3 -> hand-over requests review', async () => {
-    const r = await run(ONE, { merge: { allowed: true, max_bot_rounds: 2 }, after: { request_review: ['example-reviewer'] } }, [[/bot wait \d+$/, bot('APPROVE', [], 3)]])
+    const r = await run(ONE, { merge: { allowed: true, max_bot_rounds: 2 }, after: { request_review: ['example-reviewer'] } }, [[/bot read \d+$/, bot('APPROVE', [], 3)]])
     check('max_bot_rounds: no merge', !r.has(/after: merge$/))
     check('max_bot_rounds: hand-over requests the reviewer', /--add-reviewer example-reviewer/.test(r.find(/hand over/).prompt))
   }],
@@ -580,7 +586,7 @@ const cases_ = [
   }],
   ['protected files -> no merge', async () => {
     for (const f of ['.github/charter.yml', '.github/CODEOWNERS', '.github/workflows/gate.yml', '.claude-plugin/plugin.json']) {
-      const r = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: 1, verdict: 'APPROVE', findings: [], files: [f], head: H1 })]])
+      const r = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: 1, verdict: 'APPROVE', findings: [], files: [f], head: H1 })]])
       check(`protected ${f}: no merge`, !r.has(/after: merge$/) && /touches protected files/.test(r.q(1).line))
     }
   }],
@@ -596,17 +602,17 @@ const cases_ = [
     const nul = await run(ONE, MERGE, [[/after: merge check/, null]])
     check('merge check: no result -> merge-failed after one re-dispatch, no merge', nul.q(1).result === 'merge-failed' && nul.count(/after: merge check/) === 2 && !nul.has(/after: merge$/), nul.q(1))
     const FULL = 'abc1234' + 'd'.repeat(33)
-    const short = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1234' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
+    const short = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1234' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
     check('merge check: short SHA from the wait matches the full SHA -> merged, pinned to the full SHA', short.q(1).result === 'merged' && new RegExp(`--match-head-commit ${FULL}`).test(short.find(/after: merge$/).prompt), short.q(1))
-    const rev = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: FULL })], [/after: merge check$/, { head: 'abc1234', changed: 1, files: ['src/a.js'] }]])
+    const rev = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: FULL })], [/after: merge check$/, { head: 'abc1234', changed: 1, files: ['src/a.js'] }]])
     check('merge check: a short fresh SHA -> no merge', !rev.has(/after: merge$/) && /PR head is not a full SHA/.test(rev.q(1).line), rev.q(1).line)
     for (const head of [FULL.toUpperCase(), `${FULL} --admin`, `--admin ${FULL}`, '', 42]) {
       const bad = await run(ONE, MERGE, [[/after: merge check$/, { head, changed: 1, files: ['src/a.js'] }]])
       check(`merge check: fresh head ${JSON.stringify(head)} -> no merge`, !bad.has(/after: merge$/) && /PR head is not a full SHA/.test(bad.q(1).line), bad.q(1).line)
     }
-    const other = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1235' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
+    const other = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1235' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
     check('merge check: a different short SHA -> no merge', !other.has(/after: merge$/) && /head changed before the merge/.test(other.q(1).line), other.q(1).line)
-    const tiny = await run(ONE, MERGE, [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
+    const tiny = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
     check('merge check: a SHA prefix under 7 characters -> no merge', !tiny.has(/after: merge$/) && /head changed before the merge/.test(tiny.q(1).line), tiny.q(1).line)
     const big = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 3000, files: ['src/a.js'] }]])
     check('merge check: 3000 changed files -> no merge', !big.has(/after: merge$/) && /PR file list may be incomplete/.test(big.q(1).line), big.q(1).line)
@@ -643,7 +649,7 @@ const cases_ = [
     check('behind once: bot wait 2 has no run-for-head and holds the round floor', !/run for head/.test(ow2) && ow2.includes('the number of reviews by github-actions[bot] on this PR is above 1'))
     // The behind merge pushes a new head; the second merge check must read it again.
     const moved2 = { ...behind, head: H5 }
-    const wait2 = [/bot wait (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: m[1] === '1' ? H1 : H5 })]
+    const wait2 = [/bot read (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: m[1] === '1' ? H1 : H5 })]
     const check2 = (second) => [/after: merge check$/, (p, k) => (k === 1 ? { head: H1, changed: 1, files: ['src/a.js'] } : second)]
     const fresh2 = await run(ONE, MB2, [[/after: merge$/, (p, k) => (k === 1 ? moved2 : { merged: true })], wait2, check2({ head: H5, changed: 1, files: ['src/a.js'] })])
     check('behind once: the second merge is pinned to the head from the second merge check', fresh2.q(1).result === 'merged' && new RegExp(`--match-head-commit ${H5}`).test(fresh2.calls.filter(c => /after: merge$/.test(c.label))[1].prompt), fresh2.q(1))
@@ -684,34 +690,70 @@ const cases_ = [
     const tw = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 0, behind: 0, diverged: false, started_at: '2026-01-01T00:00:00Z', at: '2026-01-01T00:04:00Z' }]])
     check('resumed bot quest: worktree time counts under bot', JSON.stringify((tw.q(1).timings || { stages: [] }).stages.map(s => [s.stage, s.minutes])) === '[["bot",4]]', tw.q(1).timings)
   }],
+  ['bot rerun: the script decides on one re-run comment; the read checks the review (#134)', async () => {
+    const SENT = '/rerun-sentinel-134', NR = { found: false, no_run: true, reviews: 0 }, PO = '2026-01-01T00:10:00Z'
+    const C1 = { bot: { rerun_comment: SENT } }
+    const RA = o => P.rerunAllowed(Object.assign({ reviews: 0, botRound: 0, maxRounds: 4, head: H1, rerunFor: null, reruns: 0 }, o))
+    check('rerunAllowed: one allowed row', RA({}) === true)
+    for (const [n, o] of [['reviews 1.5', { reviews: 1.5 }], ['reviews -1', { reviews: -1 }], ['reviews missing', { reviews: undefined }], ['reviews at the cap', { reviews: 4 }], ['low reviews, botRound at the cap', { reviews: 0, botRound: 4 }], ['rerunFor is the head', { rerunFor: H1 }], ['reruns 1', { reruns: 1 }]])
+      check(`rerunAllowed: ${n} -> false`, RA(o) === false)
+    const r = await run(ONE, C1, [[/bot wait 1$/, NR]])
+    const wp = r.calls.filter(c => /bot wait \d+$/.test(c.label)).map(c => c.prompt), rp = r.calls.filter(c => /bot rerun \d+$/.test(c.label))
+    check('rerun path: one rerun, no retry, then a second wait and a read', rp.length === 1 && !r.has(/bot rerun \d+ \(retry\)$/) && r.count(/bot wait \d+$/) === 2 && r.count(/bot read \d+$/) === 1 && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
+    check('rerun path: the second wait looks after posted_at', wp[1].includes(`created at or after ${PO} minus 60 seconds`))
+    check('wait prompts: no post rule, no post order, the --jq projection and the no-body rule', wp.every(t => !t.includes(POSTING_TEXT) && /Do not post anything/.test(t) && t.includes('Never print a review body or a comment body')))
+    check('rerun prompt: the comment exactly once, with the posting rule', (rp[0].prompt.match(/rerun-sentinel-134/g) || []).length === 1 && rp[0].prompt.includes(POSTING_TEXT))
+    for (const [n, x] of [['null', null], ['posted false', { posted: false }]]) {
+      const f = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, x]])
+      check(`rerun ${n}: bot-timeout, one rerun call, no second wait, no read`, f.q(1).result === 'bot-timeout' && f.count(/bot rerun \d+/) === 1 && !f.has(/bot wait 2$/) && !f.has(/bot read/) && !f.has(/triage/), f.calls.map(c => c.label))
+    }
+    const res = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], C1, [[/worktree$/, { path: '/tmp/wt', ahead: 0, behind: 0, diverged: false }], [/bot wait \d+$/, (p, k) => Object.assign({}, NR, { head: k === 1 ? H2 : H3 })]])
+    check('resume with no head, a new head on each wait: one rerun, then bot-timeout', res.count(/bot rerun \d+$/) === 1 && res.q(1).result === 'bot-timeout', res.calls.map(c => c.label))
+    const rr = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true }]])
+    check('rerun then a read with changes: the next read prompt keeps the rerun posted_at', rr.find(/bot read 3$/).prompt.includes(`is after ${PO}`), rr.calls.map(c => c.label))
+    check('history: only in the first bot read, also when a rerun came first', /rebuild the history/.test(rr.find(/bot read 2$/).prompt) && !/rebuild the history/.test(rr.find(/bot read 3$/).prompt))
+    // No rerun after a post of the same head, whichever step posted it.
+    const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
+    const none = (n, x) => check(`no rerun: ${n}`, x.count(/bot rerun/) === 0 && x.q(1).result === 'bot-timeout', x.calls.map(c => c.label))
+    none('after the bot push step', await run(ONE, C1, [[/bot wait 1$/, { found: true, head: H1, review_id: 'r1', reviews: 1 }], [/bot read 1$/, bot('REJECT', [BF('P', 'medium')])], [/bot wait 2$/, { ...NR, reviews: 1 }]]))
+    none('after pushUnpushed', await run(PR, C1, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot wait 1$/, { ...NR, reviews: 0 }]]))
+    none('after the behind merge', await run(ONE, { bot: { rerun_comment: SENT }, merge: { allowed: true } }, [[/after: merge$/, { merged: false, behind: true, head: H5, posted_at: PO }], [/bot wait 2$/, NR]]))
+    // The read prompt.
+    const rd = (await run(PR, C1, [[/worktree$/, { path: '/tmp/wt', ahead: 0, behind: 0, diverged: false }]])).calls.find(c => /bot read 1$/.test(c.label)).prompt
+    check('read prompt: review id, headRefOid, newest rule, untrusted text; no head from the wait', rd.includes('review r1') && rd.includes('headRefOid') && rd.includes('newest review') && rd.includes(U) && !rd.includes(H1))
+    for (const [n, x] of [['found false', { found: false }], ['null', null]]) {
+      const f = await run(ONE, {}, [[/bot read \d+( \(retry\))?$/, x]])
+      check(`read ${n}: bot-failed, no triage`, f.q(1).result === 'bot-failed' && !f.has(/triage/), f.q(1))
+    }
+  }],
   ['bot: critical triaged as a limit -> critical-unfixed', async () => {
-    const r = await run(ONE, MERGE, [[/bot wait \d+$/, bot('REJECT', [BF('SQL injection', 'critical')])], [/triage$/, triageAll('limit')]])
+    const r = await run(ONE, MERGE, [[/bot read \d+$/, bot('REJECT', [BF('SQL injection', 'critical')])], [/triage$/, triageAll('limit')]])
     check('bot critical: stopped', r.q(1).result === 'critical-unfixed', r.q(1))
     check('bot critical: no push or merge', !r.has(/: push|after: merge$/))
   }],
   ['bot: notes with no findings -> known-limits; changes with no findings -> no stop', async () => {
-    const n = await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [])]])
+    const n = await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [])]])
     check('notes empty: known-limits, merged, no triage', n.q(1).stop_reason === 'known-limits' && n.q(1).result === 'merged' && !n.has(/triage/), n.q(1))
-    const c = await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('REJECT', [])]])
+    const c = await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('REJECT', [])]])
     check('changes empty: runs to bot-cap', c.q(1).stop_reason === 'bot-cap' && c.has(/bot wait 2$/), c.q(1))
   }],
   ['merge.max_bot_rounds 2, APPROVE in round 2 -> merged', async () => {
-    const r = await run(ONE, { merge: { allowed: true, max_bot_rounds: 2 } }, [[/bot wait \d+$/, bot('APPROVE', [], 2)]])
+    const r = await run(ONE, { merge: { allowed: true, max_bot_rounds: 2 } }, [[/bot read \d+$/, bot('APPROVE', [], 2)]])
     check('max_bot_rounds boundary: merged', r.q(1).result === 'merged', r.q(1))
   }],
   ['push rejected -> push-failed, no reply', async () => {
-    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF('Off by one', 'medium')])], [/: push/, { head: H1, pushed: false, push_rejected: true, on_remote: false }]])
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF('Off by one', 'medium')])], [/: push/, { head: H1, pushed: false, push_rejected: true, on_remote: false }]])
     check('push-failed: result', r.q(1).result === 'push-failed', r.q(1))
     check('push-failed: no reply or merge', !r.has(/: reply$|after: merge$/))
   }],
   ['bot wait with no PR file list -> no merge', async () => {
-    const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: true, round: 1, verdict: 'APPROVE', findings: [], files: [], head: H1 }]])
+    const r = await run(ONE, MERGE, [[/bot read \d+$/, { found: true, round: 1, verdict: 'APPROVE', findings: [], files: [], head: H1 }]])
     check('no file list: no merge, hand-over says why', !r.has(/after: merge$/) && /PR file list unknown/.test(r.q(1).line), r.q(1).line)
   }],
   ['bot: reworded repeat accepted by triage -> known-limits, no rerun', async () => {
     const r = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [
       [/bot: rebuild$/, { limits: [{ id: 'KL-3', severity: 'low', what: 'Old thing', file: 'src/a.js', line: 40 }], dropped: [], max_id: 3 }],
-      [/bot wait \d+$/, bot('REJECT', [BF('Reworded old thing')])],
+      [/bot read \d+$/, bot('REJECT', [BF('Reworded old thing')])],
       [/triage$/, p => ({ items: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'limit', repeat_of: 'KL-3', kind: 'known-limit', reason: 'r' })) })]])
     check('triage repeat: stop reason known-limits', r.q(1).stop_reason === 'known-limits', r.q(1))
     check('triage repeat: reply, no push or second wait', r.has(/bot r1: reply$/) && !r.has(/: push|bot wait 2/), r.calls.map(c => c.label))
@@ -733,7 +775,7 @@ const cases_ = [
     check('timeout: no triage, fix or merge', !r.has(/triage|bot fix|after: merge$/))
   }],
   ['first wait already at round 4 -> bot-cap without a fix', async () => {
-    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF()], 4)]])
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF()], 4)]])
     check('bot-cap: stop reason', r.q(1).stop_reason === 'bot-cap', r.q(1))
     check('bot-cap: no triage or fix', !r.has(/triage|bot fix/))
     check('bot-cap: line lists the open finding', /bot round limit \(4\) reached with 1 open finding \(src\/a\.js:12\)/.test(r.q(1).line), r.q(1).line)
@@ -741,7 +783,7 @@ const cases_ = [
   ['resumed quest with a PR: rebuild first, feeds triage; dropped entry', async () => {
     const r = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [
       [/bot: rebuild$/, { limits: [{ id: 'KL-3', severity: 'low', what: 'Old thing', file: 'src/z.js', line: 5 }], dropped: ['KL-2'], max_id: 3 }],
-      [/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), [BF('New thing')])], [/triage$/, triageAll('limit')]])
+      [/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), [BF('New thing')])], [/triage$/, triageAll('limit')]])
     check('resume: first call is the rebuild', r.calls[0].label === '#1 bot: rebuild', r.calls[0].label)
     check('resume: triage prompt holds KL-3', /KL-3/.test(r.find(/triage/).prompt))
     check('resume: new id after the highest seen, KL-2 dropped', r.q(1).known_limits.join() === 'KL-3,KL-4' && r.q(1).dropped_limits.join() === 'KL-2', r.q(1))
@@ -886,10 +928,10 @@ const cases_ = [
     check('late scroll: the scribe runs once before the round-1 trial, then the tester', late.count(/build: scribe$/) === 1 && late.idx(/build: scribe$/) > late.idx(/build r1: diff$/) && late.idx(/build: scribe$/) < late.idx(/trial 2: tester$/), late.calls.map(c => c.label))
     const noCheck = await run(ONE, Object.assign({ trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) }, MERGE))
     check('user_paths with no checks: skipped no-user-paths, merge allowed', !noCheck.has(/trial \d+:/) && noCheck.q(1).result === 'merged', noCheck.q(1))
-    const bfx = await run(ONE, Object.assign({}, FC, MERGE), [[/build r1: diff$/, { files: ['src/app/page.js'] }], [/bot wait \d+$/, (p, k) => Object.assign(bot(k < 2 ? 'REJECT' : 'APPROVE', k < 2 ? [BF('Problem', 'medium')] : [])(p, k), { files: ['src/app/page.js', 'src/b.js'] })], [/bot-fix r1: diff$/, { files: ['src/b.js'] }]])
+    const bfx = await run(ONE, Object.assign({}, FC, MERGE), [[/build r1: diff$/, { files: ['src/app/page.js'] }], [/bot read \d+$/, (p, k) => Object.assign(bot(k < 2 ? 'REJECT' : 'APPROVE', k < 2 ? [BF('Problem', 'medium')] : [])(p, k), { files: ['src/app/page.js', 'src/b.js'] })], [/bot-fix r1: diff$/, { files: ['src/b.js'] }]])
     const bfxRound = bfx.calls.slice(bfx.idx(/bot-fix r1: diff$/), bfx.idx(/bot r1: push$/)).map(c => c.label)
     check('user_paths: a bot-fix outside user_paths still runs the tester (whole-PR files)', bfx.idx(/bot-fix r1: diff$/) >= 0 && bfxRound.some(l => /trial \d+: tester$/.test(l)) && !bfxRound.some(l => /trial \d+: runner$/.test(l)), bfx.calls.map(c => c.label))
-    const bfn = await run(ONE, Object.assign({}, FC, MERGE), [[/build r1: diff$/, { files: ['src/b.js'] }], [/bot wait \d+$/, (p, k) => Object.assign(bot(k < 2 ? 'REJECT' : 'APPROVE', k < 2 ? [BF('Problem', 'medium')] : [])(p, k), { files: ['src/b.js'] })], [/bot-fix r1: diff$/, { files: ['src/app/new.js'] }]])
+    const bfn = await run(ONE, Object.assign({}, FC, MERGE), [[/build r1: diff$/, { files: ['src/b.js'] }], [/bot read \d+$/, (p, k) => Object.assign(bot(k < 2 ? 'REJECT' : 'APPROVE', k < 2 ? [BF('Problem', 'medium')] : [])(p, k), { files: ['src/b.js'] })], [/bot-fix r1: diff$/, { files: ['src/app/new.js'] }]])
     const bfnRound = bfn.calls.slice(bfn.idx(/bot-fix r1: diff$/), bfn.idx(/bot r1: push$/)).map(c => c.label)
     check('user_paths: a bot-fix that adds a user_paths file runs the tester (fix files kept)', bfn.idx(/bot-fix r1: diff$/) >= 0 && bfnRound.some(l => /trial \d+: tester$/.test(l)), bfn.calls.map(c => c.label))
   }],
@@ -912,7 +954,7 @@ const cases_ = [
   }],
   ['trial: pre-merge re-trial on a moved PR head', async () => {
     const CH = Object.assign({ checks: { commands: ['npm test'] } }, MERGE)
-    const moved = [[/bot wait \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, { head: H5, changed: 1, files: ['src/a.js'] }]]
+    const moved = [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, { head: H5, changed: 1, files: ['src/a.js'] }]]
     const r = await run(ONE, CH, moved)
     check('re-trial: one more runner before the merge, whose block goes in the merge prompt', r.idx(/trial 2: runner$/) > r.idx(/bot wait 1$/) && r.idx(/trial 2: runner$/) < r.idx(/after: merge$/) && /chaos:trial evidence[\s\S]*`5555555`/.test(r.find(/after: merge$/).prompt) && r.q(1).result === 'merged', r.calls.map(c => c.label))
     const gBot = await run(ONE, CH, moved.concat([[/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })]]))
@@ -968,7 +1010,7 @@ const cases_ = [
     const up = await run(PR, CH, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }]])
     const pp = up.find(/bot: push unpushed$/).prompt
     check('push unpushed: the trial block comes before the re-run comment, as a sentence', pp.indexOf('Then replace the block between the chaos:trial evidence markers') >= 0 && pp.indexOf('chaos:trial evidence markers') < pp.indexOf('exactly "/council"') && !/-\. /.test(pp), pp)
-    const bp = await run(ONE, CH, [[/bot wait \d+$/, bot(k => (k < 2 ? 'REJECT' : 'APPROVE'), k => (k < 2 ? [BF('Problem', 'medium')] : []))]])
+    const bp = await run(ONE, CH, [[/bot read \d+$/, bot(k => (k < 2 ? 'REJECT' : 'APPROVE'), k => (k < 2 ? [BF('Problem', 'medium')] : []))]])
     const b1 = bp.find(/bot r1: push$/).prompt
     check('bot push: step 3b replaces the trial block before step 4', /\n3b\. Replace the block between the chaos:trial evidence markers/.test(b1) && b1.indexOf('3b. Replace') < b1.indexOf('4. Post a PR comment'), b1)
   }],
@@ -1034,12 +1076,12 @@ const cases_ = [
   ['builder: a resumed quest reads the kind back from the builder marker', async () => {
     const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
     const rules = [[/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, kind: 'docs' }],
-      [/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]]
+      [/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]]
     const r = await run(PR, {}, rules)
     check('resume docs: the rebuild asks for the builder marker', r.find(/bot: rebuild$/).prompt.includes('<!-- chaos:quest builder kind=... -->'))
     check('resume docs: the bot fix runs as doc-bard', r.find(/bot fix r1$/).prompt.includes('/tmp/plugin/agents/doc-bard.md'), r.calls.map(c => c.label))
     check('resume docs: no warning', !r.res.warnings.some(x => /builder kind|plan kind/.test(x)), r.res.warnings)
-    const none = await run(PR, {}, [[/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]])
+    const none = await run(PR, {}, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]])
     const w = none.res.warnings.filter(x => /kind/.test(x))
     check('resume, no marker: default builder, a resume warning', none.q(1).builder.kind === CONTRACTS.build.default_kind && w.length === 1 && /resumed quest, plan kind not recorded/.test(w[0]), w)
     const fresh = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]])
@@ -1047,9 +1089,9 @@ const cases_ = [
   }],
   ['contracts: the loop caps come from review-contract.md', async () => {
     const two = c => { c.review.loop.bot_max_rounds = 2 }
-    const r = await run(ONE, {}, [[/bot wait \d+$/, bot('REJECT', [BF()], 2)]], { contracts: CC(two) })
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF()], 2)]], { contracts: CC(two) })
     check('contract cap: bot-cap at the contract bot_max_rounds', r.q(1).stop_reason === 'bot-cap' && /bot round limit \(2\)/.test(r.q(1).line), r.q(1))
-    const ch = await run(ONE, { bot: { max_rounds: 3 } }, [[/bot wait \d+$/, bot('REJECT', [BF()], 3)]], { contracts: CC(two) })
+    const ch = await run(ONE, { bot: { max_rounds: 3 } }, [[/bot read \d+$/, bot('REJECT', [BF()], 3)]], { contracts: CC(two) })
     check('contract cap: a charter value still wins', /bot round limit \(3\)/.test(ch.q(1).line), ch.q(1).line)
     const rej = re => [re, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { file: 'src/a.js', line: 3, section: 'x' } }] })]
     const plan = await run(ONE, {}, [rej(/plan r\d+: correctness$/)], { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
@@ -1082,23 +1124,31 @@ const cases_ = [
   ['models: the mechanics steps run on sonnet; the panel, the tester and the judgement steps do not', async () => {
     const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over']
     const re = a => new RegExp(`^(#\\d+ )?(${a.join('|')})( \\(retry\\))?$`)
-    const LOW = /(: panel|after: merge check|bot wait \d+)( \(retry\))?$/
-    const WAIT = re(['bot wait \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
+    const LOW = /(: panel|after: merge check)( \(retry\))?$/
+    const WAIT = re(['bot wait \\d+', 'bot rerun \\d+']), READ = re(['bot read \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
     const wt = [[/worktree( \(retry\))?$/, (p, k) => (k === 1 ? null : { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false })]]
     const shapes = [[false, await run([{ n: 1, branch: 'issue-1-x' }], { trial: FULL_T }, wt)],
       [true, await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))],
-      [true, await run(ONE, MERGE_KL, [[/bot wait \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])],
+      [true, await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])],
       [false, await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester/, null]])],
       // resolveCharter turns the string 'true' into false: this pins that coercion (checked below)
-      [false, await run(ONE, { merge: { allowed: 'true' } })]]
+      [false, await run(ONE, { merge: { allowed: 'true' } })],
+      // #134: no bot run starts on the first wait, so the rerun step runs too
+      [true, await run(ONE, MERGE, [[/bot wait 1$/, { found: false, no_run: true, reviews: 0 }]])]]
     const key = l => l.replace(/^#\d+ /, '').replace(/ \(retry\)$/, '').replace(/^[a-z-]+: panel$/, 'panel').replace(/\d+/g, 'k')
     const seen = new Set()
     for (const [merge, r] of shapes) for (const c of r.calls) {
       if (FIXER.test(c.label)) continue
+      // #134: bot wait and bot rerun run on haiku at effort low; bot read runs on opus with the session effort
+      if (WAIT.test(c.label) || READ.test(c.label)) {
+        const w = WAIT.test(c.label)
+        seen.add(c.label.replace(/^#\d+ /, '').replace(/\d+/, 'k').replace(/ \(retry\)$/, ''))
+        check(`models: ${c.label} on ${w ? 'haiku at effort low' : 'opus'}`, w ? c.opts.model === 'haiku' && c.opts.effort === 'low' : c.opts.model === 'opus' && !('effort' in c.opts), c.opts)
+        continue
+      }
       const hit = SONNET.findIndex(a => re([a]).test(c.label))
-      const sonnet = hit >= 0 || (WAIT.test(c.label) && !merge)
+      const sonnet = hit >= 0
       if (hit >= 0) seen.add(SONNET[hit])
-      if (WAIT.test(c.label)) seen.add(merge ? 'wait, merge allowed' : 'wait')
       if (sonnet && /\(retry\)$/.test(c.label)) seen.add('retry')
       if (!sonnet) seen.add(key(c.label))
       if (sonnet) check(`models: ${c.label} on sonnet`, c.opts.model === 'sonnet' && c.opts.effort === 'low', c.opts)
@@ -1107,10 +1157,7 @@ const cases_ = [
         if (LOW.test(c.label)) check(`models: ${c.label} at effort low`, c.opts.effort === 'low', c.opts)
       }
     }
-    // the string 'true' is not a merge: its bot wait calls stay on sonnet
-    const strWaits = shapes[4][1].calls.filter(c => WAIT.test(c.label))
-    check('models: string true keeps bot wait on sonnet', strWaits.length > 0 && strWaits.every(c => c.opts.model === 'sonnet'), strWaits.map(c => c.opts))
-    for (const k of [...SONNET, 'wait', 'wait, merge allowed', 'retry', 'panel', 'after: merge check', 'trial k: tester'])
+    for (const k of [...SONNET, 'bot wait k', 'bot rerun k', 'bot read k', 'retry', 'panel', 'after: merge check', 'trial k: tester'])
       check(`models: a call was seen for ${k}`, seen.has(k), [...seen])
   }],
   ['builder: unknown, missing or unsafe kind -> default builder and one warning', async () => {
@@ -1240,7 +1287,7 @@ const cases_ = [
     check('late: a bad entry from a check fix drops the scope in round 5 only', later.find(/build r4: correctness$/).prompt.includes('Scope: only these files') && !later.find(/build r5: correctness$/).prompt.includes('Scope: only these files'))
   }],
   ['late check: the bot-fix loop runs it too', async () => {
-    const rules = extra => [[/bot wait \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')],
+    const rules = extra => [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')],
       [/bot-fix r[12]: grumpy-code-reviewer$/, rejNew], [/bot-fix fix r2$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]].concat(extra)
     const r = await run(ONE, {}, rules([]))
     check('bot-fix: round 4 reads the new file', r.calls.filter(c => /bot-fix r4: (correctness|grumpy-security-nag)$/.test(c.label)).length === 2 && r.calls.filter(c => /bot-fix r4: (?!diff|grumpy-)/.test(c.label)).every(c => c.prompt.includes('"src/new.js"')) && r.calls.filter(c => /bot-fix r4: grumpy-/.test(c.label)).every(c => !c.prompt.includes('Scope: only these files') && c.prompt.includes('Scope: only the commits since')))
@@ -1269,7 +1316,7 @@ const cases_ = [
     const badAt = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code', started_at: '2026-01-01T00:00:00Z', at: 'yesterday' }]])
     check('times: end before start gives 0', P.timeline([{ stage: 'plan', start: '2026-01-01T00:10:00Z', end: '2026-01-01T00:05:00Z' }]).stages[0].minutes === 0)
     check('times: a bad stamp is dropped', badAt.q(1).result === 'handed-over' && !/took/.test(badAt.q(1).line))
-    const bw = await run(ONE, {}, [[/bot wait \d+$/, (p, k) => Object.assign(bot('APPROVE', [])(p, k), T('01:00:00', '01:12:00'))]])
+    const bw = await run(ONE, {}, [[/bot read \d+$/, (p, k) => Object.assign(bot('APPROVE', [])(p, k), T('01:00:00', '01:12:00'))]])
     check('times: a bot wait counts under bot', bw.q(1).timings.stages.some(s => s.stage === 'bot' && s.minutes === 12), bw.q(1).timings)
     const bn = await run(ONE, {}, [[/bot wait 1$/, null]])
     check('times: a bot wait that returns null runs once and times out', bn.count(/bot wait 1$/) === 1 && bn.q(1).result === 'bot-timeout', bn.q(1))
