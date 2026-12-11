@@ -17,6 +17,12 @@ CLEAN charter version: 1\nmerge:\n  allowed: true\n  when: [plain_approve, known
 CLEAN charter
 CLEAN charter merge:\n  max_bot_rounds: null\nbot:\n  wait_minutes: 30\n  max_rounds: 3
 CLEAN charter cleanup:\n  after_merge: false
+# The session section (#142): the hook reads session.naming with awk. Fixture case 18 compares it with PyYAML.
+CLEAN charter session:\n  naming: false
+CLEAN charter session:\n  naming: "false"
+CLEAN charter session:\n  naming: false  # off
+CLEAN charter session: {naming: false}
+CLEAN charter session:\n  naming: no
 CLEAN charter lexicon: {}\ndungeon_master: 1
 # trial is a real section since #120: its unknown keys warn.
 unknown-key charter trial:\n  anything: goes

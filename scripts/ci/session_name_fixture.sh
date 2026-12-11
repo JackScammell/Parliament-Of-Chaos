@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# Tests for src/hooks/name_session.sh and name_session_tool.sh (#142).
+# Pure bash and jq, plus PyYAML for case 18 only. Fake cmux, tmux and zellij
+# programs record their argv. No network and no real terminal. Every case runs
+# under `env -i`, so no inherited CMUX_*, TMUX, ZELLIJ or CLAUDE_* value reaches it.
+# Run by hand or from hook_fixture.sh (the Gate job runs that one).
+set -u
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+HOOK="$REPO_ROOT/src/hooks/name_session.sh"
+TOOL="$REPO_ROOT/src/hooks/name_session_tool.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+command -v jq >/dev/null 2>&1 || { echo "ERROR: jq is required" >&2; exit 2; }
+
+PASS=0; FAILS=0; SKIPS=0
+ok() { PASS=$((PASS + 1)); echo "  ok: $*"; }
+bad() { FAILS=$((FAILS + 1)); echo "FAIL: $*" >&2; }
+check() { local label="$1"; shift; if "$@"; then ok "$label"; else bad "$label"; fi; }
+
+FAKEBIN="$TMP/fakebin"; mkdir -p "$FAKEBIN"
+cat > "$FAKEBIN/.fake" <<'EOS'
+#!/bin/bash
+line="$(basename "$0")"
+for a in "$@"; do line="$line|$a"; done
+printf '%s\n' "$line" >> "$FAKE_LOG"
+EOS
+for t in cmux tmux zellij; do cp "$FAKEBIN/.fake" "$FAKEBIN/$t"; chmod +x "$FAKEBIN/$t"; done
+ln -s "$(command -v jq)" "$FAKEBIN/jq"
+DATA="$TMP/data"; LOG="$TMP/fake.log"; mkdir -p "$DATA"
+CMUX=(CMUX_SOCKET_PATH=/x CMUX_SURFACE_ID=surf1 CMUX_WORKSPACE_ID=ws1 CMUX_BUNDLED_CLI_PATH="$FAKEBIN/cmux")
+TMUXE=(TMUX=/tmp/x,1,0 TMUX_PANE=%7)
+ZELE=(ZELLIJ=0)
+
+# mkrepo <dir> <branch>: a temp repository on the given branch.
+mkrepo() {
+  mkdir -p "$1"
+  git -C "$1" -c user.name=t -c user.email=t@t init -q -b main
+  git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i
+  [ "$2" = main ] || git -C "$1" checkout -q -b "$2"
+}
+# payload <event> <sid> <cwd> [prompt] [command_name] [command_args]
+payload() {
+  jq -nc --arg e "$1" --arg s "$2" --arg c "$3" --arg p "${4:-}" --arg n "${5:-}" --arg a "${6:-}" \
+    '{hook_event_name: $e, session_id: $s, cwd: $c, prompt: $p, command_name: $n, command_args: $a}'
+}
+
+RC=0; OUT="$TMP/out"; ERR="$TMP/err"
+# run <script> <payload> [VAR=value ...]: sealed run; sets RC; stdout in $OUT, stderr in $ERR.
+run() {
+  local script="$1" pl="$2"; shift 2
+  printf '%s' "$pl" > "$TMP/pl.json"
+  env -i PATH="$FAKEBIN:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CLAUDE_PLUGIN_DATA="$DATA" FAKE_LOG="$LOG" "$@" \
+    bash "$script" < "$TMP/pl.json" > "$OUT" 2> "$ERR"
+  RC=$?
+}
+# runc <args...> [VAR=value ...]: sealed command-mode run. Variables go first via ENVX.
+ENVX=()
+runc() {
+  env -i PATH="$FAKEBIN:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CLAUDE_PLUGIN_DATA="$DATA" FAKE_LOG="$LOG" ${ENVX[@]+"${ENVX[@]}"} \
+    bash "$HOOK" "$@" > "$OUT" 2> "$ERR"
+  RC=$?
+}
+# base checks after every run: exit 0, no stderr, stdout empty or one terminalSequence line.
+base_ok() {
+  [ "$RC" -eq 0 ] && [ ! -s "$ERR" ] || return 1
+  [ ! -s "$OUT" ] && return 0
+  [ "$(wc -l < "$OUT" | tr -d ' ')" -eq 1 ] && jq -e 'keys == ["terminalSequence"]' "$OUT" >/dev/null
+}
+# named <label> <name>: the run renamed to <name>, byte for byte.
+named() {
+  local want got
+  want="$(printf '\033]2;%s\a\033]1;%s\a' "$2" "$2")"
+  got="$(jq -r '.terminalSequence // empty' "$OUT" 2>/dev/null)"
+  if base_ok && [ "$got" = "$want" ]; then ok "$1"; else bad "$1 (want '$2', got '$(printf '%s' "$got" | cat -v)')"; fi
+}
+silent() { if base_ok && [ ! -s "$OUT" ]; then ok "$1"; else bad "$1 (rc=$RC out=$(head -c 120 "$OUT") err=$(head -c 120 "$ERR"))"; fi; }
+logged() { if grep -qxF -- "$2" "$LOG" 2>/dev/null; then ok "$1"; else bad "$1 (want '$2' in: $(cat "$LOG" 2>/dev/null | tr '\n' ';'))"; fi; }
+nolog() { if [ ! -e "$LOG" ]; then ok "$1"; else bad "$1 (argv log exists: $(tr '\n' ';' < "$LOG"))"; fi; }
+fresh() { rm -f "$LOG"; }
+SEP='·'
+
+echo "== session-name-fixture"
+R="$TMP/proj"; mkrepo "$R" fix/135-x
+M="$TMP/mainrepo"; mkrepo "$M" main
+
+# 1. cmux: SessionStart on a quest branch.
+fresh; run "$HOOK" "$(payload SessionStart c1 "$R")" "${CMUX[@]}"
+named "1 cmux: SessionStart names the tab" "proj $SEP #135"
+logged "1 cmux: rename-tab argv" "cmux|rename-tab|--surface|surf1|--|proj $SEP #135"
+
+# 2. tmux, Zellij and an option-like repo name.
+fresh; run "$HOOK" "$(payload SessionStart c2 "$R")" "${TMUXE[@]}"
+logged "2 tmux: exact argv with the pane" "tmux|rename-window|-t|%7|--|proj $SEP #135"
+fresh; run "$HOOK" "$(payload SessionStart c2z "$R")" "${ZELE[@]}"
+logged "2 zellij: rename-tab argv" "zellij|action|rename-tab|proj $SEP #135"
+mkrepo "$TMP/-x" fix/135-x
+fresh; run "$HOOK" "$(payload SessionStart c2d "$TMP/-x")" "${TMUXE[@]}" "${ZELE[@]}" "${CMUX[@]}"
+logged "2 tmux: an option-like repo name follows --" "tmux|rename-window|-t|%7|--|-x $SEP #135"
+logged "2 zellij: an option-like repo name gets a lead mark" "zellij|action|rename-tab|$SEP -x $SEP #135"
+
+# 3. /chaos: commands, Stop, a later prompt.
+fresh; run "$HOOK" "$(payload UserPromptExpansion c3 "$M" "" chaos:trial 135)" "${CMUX[@]}"
+named "3 expansion: trial #135 running" "mainrepo $SEP trial #135 $SEP running"
+logged "3 expansion: cmux status set" "cmux|set-status|chaos|running|--workspace|ws1"
+run "$HOOK" "$(payload Stop c3 "$M")"
+named "3 stop: waiting" "mainrepo $SEP trial #135 $SEP waiting"
+check "3 stop: the state file stays" test -f "$DATA/session-name/c3.json"
+run "$HOOK" "$(payload UserPromptSubmit c3 "$M" "please write the release notes now")"
+named "3 a plain prompt replaces the command name" "mainrepo $SEP please write the release notes"
+run "$HOOK" "$(payload UserPromptExpansion c3b "$M" "" chaos:trial '#135 136 137')"
+named "3 expansion: more numbers" "mainrepo $SEP trial #135 +2 $SEP running"
+run "$HOOK" "$(payload UserPromptExpansion c3c "$M" "" chaos:trial 'the login')"
+named "3 expansion: no number" "mainrepo $SEP trial $SEP running"
+
+# 4. Prompts on main.
+run "$HOOK" "$(payload UserPromptSubmit c4 "$M" "please write the release notes now")"
+named "4 prompt: first five words" "mainrepo $SEP please write the release notes"
+run "$HOOK" "$(payload UserPromptSubmit c4b "$M" "ok")"; silent "4 prompt: a short prompt renames nothing"
+run "$HOOK" "$(payload UserPromptSubmit c4c "$M" "please open /etc/passwd https://example.com/x sk-live-abc123 and fix everything")"
+named "4 prompt: path, URL and token words are dropped" "mainrepo $SEP please open and fix everything"
+run "$HOOK" "$(payload UserPromptSubmit c4d "$M" "please fix the record for Jane Smith")"
+named "4 prompt: capitalised names are dropped" "mainrepo $SEP please fix the record for"
+run "$HOOK" "$(payload UserPromptSubmit c4e "$M" "please write the release notes now")" CHAOS_SESSION_NAMING=branch
+silent "4 prompt: CHAOS_SESSION_NAMING=branch uses no request words"
+run "$HOOK" "$(payload UserPromptSubmit c4f "$R" "please write the release notes now")"
+named "4 prompt: the branch number wins" "proj $SEP #135"
+run "$HOOK" "$(payload UserPromptSubmit c4g "$M" "/chaos:quest 135")"; silent "4 prompt: a slash line is skipped"
+
+# 5. Command mode and the stage relay.
+SF="$TMP/chaos-quest/c5"; mkdir -p "$SF"; F5="$SF/run-20261211T1000.log"; : > "$F5"
+fresh; ENVX=("${CMUX[@]}"); runc --set --data-dir "$DATA" c5 "proj $SEP quest #135" capture --hold --stage-file "$F5"; ENVX=()
+check "5 set: exit 0, no output" bash -c '[ "$1" -eq 0 ] && [ ! -s "$2" ] && [ ! -s "$3" ]' _ "$RC" "$OUT" "$ERR"
+check "5 set: relay state written, folder is private" bash -c '[ -f "$1/c5.relay.json" ] && [ "$(stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1")" = 700 ]' _ "$DATA/session-name"
+logged "5 set: cmux renamed at once" "cmux|rename-tab|--surface|surf1|--|proj $SEP quest #135 $SEP capture"
+run "$TOOL" "$(payload PostToolUse c5 "$R")"; named "5 tool: start stage shown" "proj $SEP quest #135 $SEP capture"
+printf 'build\n' >> "$F5"; run "$TOOL" "$(payload PostToolUse c5 "$R")"; named "5 tool: build" "proj $SEP quest #135 $SEP build"
+printf 'sk-live-abc\nsecret\n' >> "$F5"; run "$TOOL" "$(payload PostToolUse c5 "$R")"; silent "5 tool: a line that is not a stage changes nothing"
+printf 'ship\t2026-12-10T10:00:00Z\n' >> "$F5"; run "$TOOL" "$(payload PostToolUse c5 "$R")"; named "5 tool: ship with a time" "proj $SEP quest #135 $SEP ship"
+G1="$SF/run-20261211T1001.log"; G2="$SF/run-20261211T1002.log"; printf 'plan\n' > "$G1"; printf 'build\n' > "$G2"
+runc --set --data-dir "$DATA" c5b "proj $SEP quest #1 +1" plan --hold --stage-file "$G1" --stage-file "$G2"
+run "$TOOL" "$(payload PostToolUse c5b "$R")"; named "5 tool: the earliest stage of two files" "proj $SEP quest #1 +1 $SEP plan"
+run "$HOOK" "$(payload Stop c5 "$R")"; silent "5 stop: a held state is left alone"
+run "$HOOK" "$(payload UserPromptSubmit c5 "$R" "please write the release notes now")"; silent "5 prompt: a held state is not renamed"
+runc --clear --data-dir "$DATA" c5 "proj $SEP quest #135 $SEP PR #138 ready"
+run "$TOOL" "$(payload PostToolUse c5 "$R")"; named "5 clear: the result name" "proj $SEP quest #135 $SEP PR #138 ready"
+check "5 clear: the state moved to the hook name" bash -c '[ -f "$1/c5.json" ] && [ ! -e "$1/c5.relay.json" ]' _ "$DATA/session-name"
+run "$HOOK" "$(payload Stop c5 "$R")"; silent "5 stop after clear: no waiting, no done"
+check "5 clear: stage stays done" bash -c '[ "$(jq -r .stage "$1")" = done ]' _ "$DATA/session-name/c5.json"
+
+# 6. Off switches.
+fresh; run "$HOOK" "$(payload SessionStart c6 "$R")" "${CMUX[@]}" CHAOS_SESSION_NAMING=0; silent "6 off: env 0"; nolog "6 off: env 0 calls no tool"
+fresh; run "$HOOK" "$(payload SessionStart c6e "$R")" "${CMUX[@]}" CHAOS_SESSION_NAMING=off; silent "6 off: env off"
+OFFR="$TMP/offrepo"; mkrepo "$OFFR" fix/135-x; mkdir -p "$OFFR/.github"; printf 'session:\n  naming: false\n' > "$OFFR/.github/charter.yml"
+fresh; run "$HOOK" "$(payload SessionStart c6c "$OFFR")" "${CMUX[@]}"; silent "6 off: charter session.naming false"; nolog "6 off: charter calls no tool"
+printf 'other:\n  naming: false\n' > "$OFFR/.github/charter.yml"
+run "$HOOK" "$(payload SessionStart c6d "$OFFR")" "${CMUX[@]}"; named "6 on: a naming key in another section does not turn it off" "offrepo $SEP #135"
+fresh; D6="$TMP/data6"; ENVX=(CHAOS_SESSION_NAMING=0 "${CMUX[@]}"); runc --set --data-dir "$D6" c6f "x $SEP y" plan --hold; ENVX=()
+check "6 off: --set writes no file and calls no tool" bash -c '[ ! -e "$1" ] && [ ! -e "$2" ]' _ "$D6" "$LOG"
+
+# 7. No tool env: only the escape is printed.
+fresh; run "$HOOK" "$(payload SessionStart c7 "$R")"; named "7 no tool: escape only" "proj $SEP #135"; nolog "7 no tool: the argv log does not exist"
+
+# 8. A hanging tool is killed; a fast tool does not slow the hook.
+HANG="$TMP/hang"; mkdir -p "$HANG"
+printf '#!/bin/bash\necho $$ > "%s/hang.pid"\nsleep 30\n' "$TMP" > "$HANG/cmux"; chmod +x "$HANG/cmux"
+printf '{"hook_event_name":"SessionStart","session_id":"c8","cwd":"%s"}' "$R" > "$TMP/pl8.json"
+hookcap() { env -i PATH="$FAKEBIN:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CLAUDE_PLUGIN_DATA="$DATA" FAKE_LOG="$LOG" "$@" bash "$HOOK" < "$TMP/pl8.json" 2>&1; }
+SECONDS=0; cap="$(hookcap CMUX_SOCKET_PATH=/x CMUX_SURFACE_ID=s CMUX_BUNDLED_CLI_PATH="$HANG/cmux")"; d=$SECONDS
+check "8 hang: the hook ends in 5 seconds or less" test "$d" -le 5
+pid="$(cat "$TMP/hang.pid" 2>/dev/null)"; gone=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || { gone=1; break; }; sleep 0.1; done
+check "8 hang: the tool process is gone" test "$gone" -eq 1
+slow=0
+for _ in 1 2; do SECONDS=0; cap="$(hookcap "${CMUX[@]}")"; [ "$SECONDS" -ge 2 ] || { slow=0; break; }; slow=1; done
+check "8 fast: the capture of a fast tool ends in 1 second or less" test "$slow" -eq 0
+
+# 9. Control characters.
+BR="$TMP/ctl"; mkrepo "$BR" "$(printf 'fx-\xc2\x9d-\xc2\x9c-\xe2\x80\xae-end')"
+fresh; run "$HOOK" "$(payload SessionStart c9 "$BR")" "${CMUX[@]}" "${TMUXE[@]}"
+check "9 branch: no C1 or bidi byte in the output or argv" bash -c '! LC_ALL=C grep -q -e $'"'"'\xc2\x9d'"'"' -e $'"'"'\xc2\x9c'"'"' -e $'"'"'\xe2\x80\xae'"'"' "$1" "$2"; ! LC_ALL=C grep -q -e "u009d" -e "u202e" "$1"' _ "$LOG" "$OUT"
+run "$HOOK" "$(payload UserPromptSubmit c9b "$M" "$(printf 'please\xc2\x9d fix \xe2\x80\xaethe\x1b[31m thing now')")"
+check "9 prompt: no control byte in the title" bash -c '! jq -r .terminalSequence "$1" | LC_ALL=C grep -q -e $'"'"'\xc2\x9d'"'"' -e $'"'"'\xe2\x80\xae'"'"' && [ -s "$1" ]' _ "$OUT"
+LONG="$TMP/$(printf 'a%.0s' $(seq 1 80))"; mkrepo "$LONG" fix/135-x
+run "$HOOK" "$(payload SessionStart c9c "$LONG")"
+check "9 title: 60 characters or fewer" bash -c '[ "$(jq -r .terminalSequence "$1" | sed "s/.*]2;//; s/.].*//" | wc -m | tr -d " ")" -le 62 ]' _ "$OUT"
+
+# 10. Bad ids, data dirs and stage files.
+D10="$TMP/data10"; fresh
+runc --set --data-dir "$D10" "../x" "a $SEP b" plan --hold; check "10 set: a bad session id writes nothing" test ! -e "$D10"
+run "$HOOK" "$(payload SessionStart '../x' "$R")" CLAUDE_PLUGIN_DATA="$D10"; check "10 hook: a bad session id writes nothing and renames nothing" bash -c '[ ! -e "$1" ] && [ ! -s "$2" ]' _ "$D10" "$OUT"
+runc --set --data-dir "relative/dir" c10 "a $SEP b" plan --hold; check "10 set: a relative data dir writes nothing" test ! -e relative
+runc --set --data-dir "$TMP/a/../b" c10 "a $SEP b" plan --hold; check "10 set: a data dir with .. writes nothing" test ! -e "$TMP/b"
+mkdir -p "$TMP/other"; : > "$TMP/other/run-x.log"; : > "$SF/notalog.txt"
+runc --set --data-dir "$D10" c10 "a $SEP b" plan --hold --stage-file "$TMP/other/run-x.log"; check "10 set: a stage file outside the quest folder is refused" test ! -e "$D10"
+runc --set --data-dir "$D10" c10 "a $SEP b" plan --hold --stage-file "$SF/notalog.txt"; check "10 set: a stage file not named run-*.log is refused" test ! -e "$D10"
+F10="$SF/run-20261211T1010.log"; : > "$F10"; runc --set --data-dir "$D10" c10 "a $SEP b" plan --hold --stage-file "$F10"
+printf 'ship\n' > "$TMP/other/real.log"; rm -f "$F10"; ln -s "$TMP/other/real.log" "$F10"
+run "$TOOL" "$(payload PostToolUse c10 "$R")" CLAUDE_PLUGIN_DATA="$D10"; named "10 tool: a swapped symlink is skipped" "a $SEP b $SEP plan"
+
+# 11. A worktree keeps the repository name.
+git -C "$M" worktree add -q -b fix/135-x "$TMP/wtree" >/dev/null 2>&1
+run "$HOOK" "$(payload SessionStart c11 "$TMP/wtree")"; named "11 worktree: the main repository name" "mainrepo $SEP #135"
+
+# 12. Zellij is not called by a stage change.
+fresh; ZF="$SF/run-20261211T1012.log"; : > "$ZF"
+ENVX=("${ZELE[@]}"); runc --set --data-dir "$DATA" c12 "proj $SEP quest #1" plan --hold --stage-file "$ZF"; ENVX=()
+rm -f "$LOG"; printf 'build\n' >> "$ZF"; run "$TOOL" "$(payload PostToolUse c12 "$R")" "${ZELE[@]}"
+check "12 zellij: a stage change does not call zellij" bash -c '! grep -q zellij "$1" 2>/dev/null' _ "$LOG"
+
+# 13. A held state is not renamed by a prompt.
+runc --set --data-dir "$DATA" c13 "proj $SEP quest #1" plan --hold
+run "$HOOK" "$(payload UserPromptSubmit c13 "$M" "please write the release notes now")"; silent "13 held: a five-word prompt renames nothing"
+
+# 14. The quest command writes its own state.
+run "$HOOK" "$(payload UserPromptExpansion c14 "$M" "" chaos:quest 135)"
+check "14 expansion: chaos:quest writes no state" bash -c 'ls "$1"/c14* >/dev/null 2>&1 && exit 1; exit 0' _ "$DATA/session-name"; silent "14 expansion: chaos:quest renames nothing"
+
+# 15. An old state is ignored and removed.
+runc --set --data-dir "$DATA" c15 "proj $SEP quest #1" plan --hold
+python3 -c 'import os,sys,time; t=time.time()-13*3600; os.utime(sys.argv[1],(t,t))' "$DATA/session-name/c15.relay.json"
+run "$TOOL" "$(payload PostToolUse c15 "$R")"; silent "15 old state: renames nothing"
+check "15 old state: removed" test ! -e "$DATA/session-name/c15.relay.json"
+
+# 16. The PostToolUse fast exit.
+REC="$TMP/rec"; mkdir -p "$REC"; RLOG="$TMP/rec.log"
+printf '#!/bin/bash\necho jq >> "%s"\nexec "%s" "$@"\n' "$RLOG" "$(command -v jq)" > "$REC/jq"; printf '#!/bin/bash\necho git >> "%s"\nexec /usr/bin/git "$@"\n' "$RLOG" > "$REC/git"; chmod +x "$REC/jq" "$REC/git"
+D16="$TMP/data16"; mkdir -p "$D16"
+runrec() { printf '%s' "$1" > "$TMP/pl.json"; shift; SECONDS=0; env -i PATH="$REC:$FAKEBIN:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CLAUDE_PLUGIN_DATA="$D16" FAKE_LOG="$LOG" bash "$TOOL" < "$TMP/pl.json" > "$OUT" 2> "$ERR"; RC=$?; }
+rm -f "$RLOG"; runrec "$(payload PostToolUse c16 "$R")"
+check "16 fast exit: no state folder, no jq, no git, no output" bash -c '[ ! -e "$1" ] && [ ! -s "$2" ] && [ ! -s "$3" ]' _ "$RLOG" "$OUT" "$ERR"
+mkdir -p "$D16/session-name"; printf '{"name":"x","stage":"","hold":false}' > "$D16/session-name/c16.json"
+rm -f "$RLOG"; runrec "$(payload PostToolUse c16 "$R")"
+check "16 fast exit: a hook state alone, no jq, no git" bash -c '[ ! -e "$1" ] && [ ! -s "$2" ]' _ "$RLOG" "$OUT"
+printf '{"name":"x","stage":"plan","hold":true,"stage_files":[],"sent":""}' > "$D16/session-name/other.relay.json"
+rm -f "$RLOG"; runrec "$(payload PostToolUse c16 "$R")"
+check "16 other session: one jq call, no git, no output, under 2 seconds" bash -c '[ "$(grep -c jq "$1")" -eq 1 ] && ! grep -q git "$1" && [ ! -s "$2" ] && [ "$3" -le 1 ]' _ "$RLOG" "$OUT" "$SECONDS"
+
+# 17. --data-dir and CLAUDE_PLUGIN_DATA reach the same state file.
+D17="$TMP/data17"; ENVX=(CLAUDE_PLUGIN_DATA=); runc --set --data-dir "$D17" c17 "proj $SEP quest #1" plan --hold; ENVX=()
+check "17 set with --data-dir wrote the state" test -f "$D17/session-name/c17.relay.json"
+run "$TOOL" "$(payload PostToolUse c17 "$R")" CLAUDE_PLUGIN_DATA="$D17"; named "17 the hook finds the same file" "proj $SEP quest #1 $SEP plan"
+
+# 19. Only CLAUDE_PROJECT_DIR is set.
+P19="$TMP/proj19"; mkdir -p "$P19"
+ENVX=(CLAUDE_PLUGIN_DATA= CLAUDE_PROJECT_DIR="$P19"); runc --set --data-dir "" c19 "proj $SEP quest #1" plan --hold; ENVX=()
+check "19 set wrote under the project telemetry folder" test -f "$P19/.project-files/.telemetry/session-name/c19.relay.json"
+run "$TOOL" "$(payload PostToolUse c19 "$R")" CLAUDE_PLUGIN_DATA= CLAUDE_PROJECT_DIR="$P19"; named "19 the hook uses the same file" "proj $SEP quest #1 $SEP plan"
+SECONDS=0; env -i PATH="$FAKEBIN:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" bash "$TOOL" < <(sleep 3; echo x) > "$OUT" 2> "$ERR"; RC=$?
+check "19 no base: the tool exits 0 with no output and does not read stdin" bash -c '[ "$1" -eq 0 ] && [ ! -s "$2" ] && [ ! -s "$3" ] && [ "$4" -le 1 ]' _ "$RC" "$OUT" "$ERR" "$SECONDS"
+
+# 20. The stage lists match.
+TS="$(sed -n "s/^const TIMED_STAGES = \[\(.*\)\].*/\1/p" "$REPO_ROOT/src/workflows/quest.js" | tr -d "'," )"
+SS="$(sed -n 's/^STAGES="\(.*\)"/\1/p' "$HOOK")"
+miss=0; for s in $TS; do case " $SS " in *" $s "*) ;; *) miss=1 ;; esac; done
+check "20 stage lists: both lists are found and STAGES holds every TIMED_STAGES word" bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$3" -eq 0 ]' _ "$TS" "$SS" "$miss"
+
+# 18. The charter reader agrees with PyYAML on every session probe.
+if python3 -c 'import yaml' 2>/dev/null; then
+  PR="$TMP/probes"; mkdir -p "$PR"
+  python3 - "$REPO_ROOT/scripts/ci/fixtures/charter_probes.txt" "$PR" <<'EOP'
+import sys, yaml
+n = 0
+for line in open(sys.argv[1]):
+    line = line.rstrip("\n")
+    if not line or line.startswith("#"):
+        continue
+    parts = line.split(" ", 2)
+    if len(parts) < 3 or parts[1] != "charter" or not parts[2].startswith("session:"):
+        continue
+    text = parts[2].replace("\\n", "\n") + "\n"
+    d = yaml.safe_load(text) or {}
+    s = d.get("session")
+    off = isinstance(s, dict) and s.get("naming") is False
+    open("%s/%d.yml" % (sys.argv[2], n), "w").write(text)
+    open("%s/%d.off" % (sys.argv[2], n), "w").write("1" if off else "0")
+    n += 1
+open(sys.argv[2] + "/count", "w").write(str(n))
+EOP
+  cnt="$(cat "$PR/count")"; check "18 drift: there are session probes" test "$cnt" -ge 5
+  PRR="$TMP/probe-repo"; mkrepo "$PRR" fix/135-x; mkdir -p "$PRR/.github"
+  i=0
+  while [ "$i" -lt "$cnt" ]; do
+    cp "$PR/$i.yml" "$PRR/.github/charter.yml"; run "$HOOK" "$(payload SessionStart "p18-$i" "$PRR")"
+    if [ -s "$OUT" ]; then got=0; else got=1; fi
+    check "18 drift: probe $i, reader says off=$got, PyYAML says off=$(cat "$PR/$i.off")" test "$got" = "$(cat "$PR/$i.off")"
+    i=$((i + 1))
+  done
+elif [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
+  bad "18 drift: PyYAML is missing in CI (the job needs an 'Ensure PyYAML' step)"
+else
+  SKIPS=$((SKIPS + 1)); echo "SKIP: 18 drift: PyYAML is not installed"
+fi
+
+echo
+if [ "$FAILS" -gt 0 ]; then
+  echo "session-name-fixture: FAILED ($FAILS failed, $PASS passed, $SKIPS skipped)" >&2
+  exit 1
+fi
+if [ "$SKIPS" -gt 0 ]; then echo "session-name-fixture: PASSED WITH SKIPS ($PASS passed, $SKIPS skipped: case 18 not run)"; exit 0; fi
+echo "session-name-fixture: PASSED ($PASS checks, case 18 ran)"

@@ -90,7 +90,7 @@ charter_off() {
 read_payload() {
   local line
   line="$(jq -r '
-    def s: (. // "") | tostring | gsub("[\u0001-\u001f\u007f-\u009f  ]"; " ");
+    def s: (. // "") | tostring | gsub("[\u0001-\u001f\u007f-\u009f\u2028\u2029]"; " ");
     [(.hook_event_name | s), (.session_id | s), (.cwd | s), (.prompt | s | .[0:400]),
      (.command_name | s), (.command_args | s | .[0:200]), (.source | s)] | join("\u001f")' 2>/dev/null)" || return 1
   [ -n "$line" ] || return 1
@@ -127,10 +127,11 @@ branch_label() {
 
 # task_from_prompt <prompt>: the first 5 plain words, or nothing (fewer than 3).
 task_from_prompt() {
-  printf '%s' "$1" | jq -rR '
+  # $q is a single quote and $b a backtick: passed as arguments so the program has no quote inside it.
+  printf '%s' "$1" | jq -rR --arg q "'" --arg b '`' '
     split(" ") | map(select(length > 0)
-      | sub("^[(\"'`]+"; "") | sub("[.,;:!?)\"'`]+$"; ""))
-    | map(select(test("^[A-Za-z][A-Za-z'-]{0,19}$")))
+      | sub("^[(\"\($q)\($b)]+"; "") | sub("[.,;:!?)\"\($q)\($b)]+$"; ""))
+    | map(select(test("^[A-Za-z][A-Za-z\($q)-]{0,19}$")))
     | map(select(test("^(sk|pk|rk|ghp|gho|ghs|ghu|xox[a-z]?|akia|eyj|npm|glpat)[-_]"; "i") | not))
     | map(select(([match("-"; "g")] | length) <= 2))
     | (.[0:1] + (.[1:] | map(select(test("^[A-Z]") | not))))
@@ -141,7 +142,7 @@ task_from_prompt() {
 # The name part is cut first; the stage part stays. Stage "" and "done" add nothing.
 title_of() {
   jq -rn --arg n "$1" --arg s "$2" '
-    def clean: gsub("[\u0001-\u001f\u007f-\u009f  ‪-‮⁦-⁩]"; "");
+    def clean: gsub("[\u0001-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]"; "");
     ($n | clean) as $n | ($s | clean) as $s
     | (if $s == "" or $s == "done" then "" else " · " + $s end) as $suf
     | (60 - ($suf | length)) as $room
