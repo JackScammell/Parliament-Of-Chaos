@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
 
+## [1.36.0] - 2026-12-11
+
+### Added
+
+- **/chaos:quest: a summary of each quest before the run (#143).** Before the run starts, the
+  command prints the issue, one line about the work and the start stage for each quest. When a plan
+  exists, the work line is the first point of its "In short" section. Skipped issues are listed with
+  their reasons. `--dry-run` prints the same summary. The start-stage table moves into the new
+  Step 7b, and the skip results use the tokens `closed` and `folder-not-private`.
+  A quest harness check keeps the start-stage table and the skip tokens in step with
+  `docs/quest.md`.
+
 ## [1.35.0] - 2026-12-10
 
 **"The Moot"**: each quest now leaves a log on its issue, and a new weekly command reads
@@ -1462,6 +1474,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.36.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.3...v1.35.0
 [1.34.3]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.2...v1.34.3
 [1.34.2]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.1...v1.34.2
