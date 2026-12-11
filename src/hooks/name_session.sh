@@ -170,14 +170,17 @@ stage_rank() {
 }
 
 # stage_file_ok <path>: a regular file (no symlink) named run-*.log whose real
-# folder is under the real ${TMPDIR:-/tmp}/chaos-quest/.
+# folder is under the real ${TMPDIR:-/tmp}/chaos-quest/. The file, folder and
+# root must be owned by the current user (no spoofing on a shared /tmp).
 stage_file_ok() {
   local p="$1" root dir
   case "$p" in /*) ;; *) return 1 ;; esac
   case "${p##*/}" in run-*.log) ;; *) return 1 ;; esac
-  [ -f "$p" ] && [ ! -L "$p" ] || return 1
+  [ -f "$p" ] && [ ! -L "$p" ] && [ -O "$p" ] || return 1
   root="$(cd "${TMPDIR:-/tmp}/chaos-quest" 2>/dev/null && pwd -P)" || return 1
   dir="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || return 1
+  # the file, its folder and the root must belong to the current user
+  [ -O "$dir" ] && [ -O "$root" ] || return 1
   case "$dir/" in "$root"/*) return 0 ;; esac
   return 1
 }
