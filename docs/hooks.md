@@ -80,7 +80,7 @@ Hooks are configured in the `hooks` section of your settings file:
 | Event | Trigger | Common Uses |
 |-------|---------|-------------|
 | `Notification` | Claude displays a notification | Alert when waiting for input |
-| `Stop` | Claude stops executing | Alert when task completes |
+| `Stop` | Claude stops executing | Alert when task completes; terminal tab name (see "Session names") |
 | `StopFailure` | Turn ends due to API error (rate limit, auth) | Error recovery, incident alerts |
 | `TaskCompleted` | Agent finishes a task | Progress tracking |
 | `SubagentStart` | New sub-agent spawned | Activity monitoring |
@@ -93,7 +93,7 @@ Hooks are configured in the `hooks` section of your settings file:
 | `PermissionDenied` | Auto mode denies a tool call | Denial diagnostics |
 | `TaskCreated` | Task created | Fan-out dispatch tracking |
 | `PreToolUse` | Before a tool is executed | Validation, logging (not wired by Parliament) |
-| `PostToolUse` | After a tool completes | Auditing, notifications |
+| `PostToolUse` | After a tool completes | Auditing, notifications; terminal tab name (see "Session names") |
 | `PostToolUseFailure` | After a tool call fails | Failure-latency telemetry |
 
 ### Matcher Patterns
@@ -392,6 +392,9 @@ When installed via the marketplace, Parliament of Chaos hook scripts are stored 
   log_event.sh              # Unified telemetry logger -> activity.jsonl
   notify_teams.sh           # Teams notification script
   log_debate_completion.sh  # Debate completion logging (agent-level Stop hook)
+  name_session.sh           # Session names: terminal tab name
+  name_session_tool.sh      # Session names: PostToolUse entry
+  _session_dir.sh           # Session names: state folder helper (sourced)
 ```
 
 ### Configuration Files
@@ -462,6 +465,10 @@ One record type does not come from a hook: after a run, `/chaos:quest` appends `
 
 The plugin gives each Claude Code session a name in the terminal tab. The name tells you which repository and which task the session is on. The scripts are `src/hooks/name_session.sh` and `src/hooks/name_session_tool.sh` (#142).
 
+### Wiring
+
+`SessionStart`, `UserPromptSubmit`, `UserPromptExpansion` and `Stop` run `name_session.sh`. `PostToolUse` (matcher `Bash`) runs `name_session_tool.sh`. Each entry has `"timeout": 5` and is not async, because `terminalSequence` needs a synchronous hook. A `SessionStart` with the source `compact` or `resume` keeps a live quest state; `startup` and `clear` drop it.
+
 ### Name format
 
 | When | Name |
@@ -469,7 +476,7 @@ The plugin gives each Claude Code session a name in the terminal tab. The name t
 | A session starts | `<repo> · #<n>` on a branch such as `fix/135-...`; `<repo>` on `main`, `master` or `development`; else `<repo> · <branch, 30 characters at most>` |
 | A prompt (not a slash command) | `<repo> · #<n>` when the branch has an issue number. Otherwise `<repo> · <first 5 plain words>` |
 | A `/chaos:` command | `<repo> · <command> <target> · running`, then `· waiting` when the turn ends. `<target>` is the first number in the arguments, plus `+<k>` for more |
-| `/chaos:quest` | `<repo> · quest #<n> · <stage>`, with the stage `plan`, `capture`, `build`, `ship`, `bot` or `after`. At the end: `<repo> · quest #<n> · <result>` |
+| `/chaos:quest` | `<repo> · quest #<n> · <stage>`, with the stage `plan`, `capture`, `build`, `ship`, `bot` or `after` (`capture` shows only as a start stage; no agent writes a `capture` line). At the end: `<repo> · quest #<n> · <result>` |
 
 `<repo>` is the name of the repository folder, also in a worktree. The name has 60 characters at most: the task part is cut first. The format of the stage line that the quest agents write is in the header comment of `src/hooks/name_session.sh`.
 
@@ -495,15 +502,15 @@ Each call has a 2 second limit and its output goes to `/dev/null`. A missing or 
 
 - `CHAOS_SESSION_NAMING=0` (or `false` or `off`) turns all of it off, also the `--set` and `--clear` calls.
 - `CHAOS_SESSION_NAMING=branch` never uses the words of a request. The name comes from the branch and from `/chaos:` commands only.
-- The charter key `session.naming: false` turns the hook off for a repository (`docs/quest.md`). The hook has no YAML parser. It reads only the top-level `session:` block, and accepts `false`, `no` and `off` in any case, an optional trailing `# comment`, and the flow form `session: {naming: false}`. A quoted `"false"` is text and does not turn naming off. `scripts/ci/session_name_fixture.sh` (case 18) compares this reader with PyYAML.
+- The charter key `session.naming: false` turns the hook off for a repository (`docs/quest.md`). The hook has no YAML parser. It reads only the top-level `session:` block, and accepts `false`, `no` and `off` in lower case, Title case or upper case (for example `false`, `False`, `FALSE`), an optional trailing `# comment`, and the flow form `session: {naming: false}`. Only a key directly under `session:` counts. A quoted `"false"` is text and does not turn naming off. `scripts/ci/session_name_fixture.sh` (case 20) compares this reader with PyYAML.
 
 ### Privacy
 
-The first words of a request can reach the tab title, and a terminal such as cmux can keep the tab name. The plugin keeps only plain words (letters, a hyphen or an apostrophe, 20 characters at most). It drops paths, code, numbers, URLs and secret-shaped words. It drops a word that starts with a capital letter, unless it is the first word, to cut down on personal names. It logs nothing and sends nothing over the network.
+The first words of a request can reach the tab title, and a terminal such as cmux can keep the tab name. This is the default. Sensitive lowercase words can still show, for example in a screen share. Set `CHAOS_SESSION_NAMING=branch` to use no request words. The plugin keeps only plain words (letters, a hyphen or an apostrophe, 20 characters at most). It drops paths, code, numbers, URLs and secret-shaped words. It drops a word that starts with a capital letter, unless it is the first word, to cut down on personal names. It logs nothing and sends nothing over the network.
 
 ### State folder
 
-State is in `<base>/session-name/`, where `<base>` is `CLAUDE_PLUGIN_DATA`, else `$CLAUDE_PROJECT_DIR/.project-files/.telemetry`. With neither, no file is written and the quest stage relay is off. Hook mode writes `<session id>.json`. The quest command writes `<session id>.relay.json`. The file holds the name, the stage and the stage files, never the text of a prompt. A file older than 12 hours is ignored and removed. The state folder is private (mode 700).
+State is in `<base>/session-name/`, where `<base>` is `CLAUDE_PLUGIN_DATA`, else `$CLAUDE_PROJECT_DIR/.project-files/.telemetry`. With neither, no file is written and the quest stage relay is off. Hook mode writes `<session id>.json`. The quest command writes `<session id>.relay.json`. The file holds the name (which can hold up to 5 plain words of a request, see "Privacy"), the stage and the stage files. It never holds the full prompt. The data folder must exist: the scripts create only the last folder, `session-name`, and refuse a symlink there or a folder that another user owns. A file older than 12 hours is ignored and removed. The state folder is private (mode 700).
 
 `PostToolUse` runs on every `Bash` call, so `name_session_tool.sh` exits after one shell glob when the folder holds no `*.relay.json` file. It reads no stdin and runs no `jq` and no `git`.
 
@@ -517,6 +524,9 @@ State is in `<base>/session-name/`, where `<base>` is `CLAUDE_PLUGIN_DATA`, else
 - A name from a `/chaos:` command changes as soon as the next prompt gives a new name, also a long answer to a question of the command.
 - The Bash tool and the hook can see different `TMPDIR` values. Then the stage file check refuses the file and the stage stays at the start stage.
 - While a quest runs, each `Bash` call in each session that shares the data folder reads its payload and runs one `jq` (12 hours at most).
+- The quest command passes `$CLAUDE_CODE_SESSION_ID` and `${CLAUDE_PLUGIN_DATA}`. If the Bash tool does not export them, the relay is not written and the stage does not show (the command prints nothing on purpose).
+- If a quest stops without reaching its last step, the held state stays for 12 hours and a typed prompt does not rename the tab until then. A new session start drops it.
+- The quest asks one permission prompt for each stage change unless you accept the rule for the session.
 - The stage depends on the agents. An agent that does not run the `printf` leaves the stage as it was: the name is late, not wrong. A line that is not a stage word is ignored.
 - `/chaos:quest` shows the stage with `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'`. No narrow permission rule for only this form is confirmed (see `docs/quest.md`, "Permissions").
 - The hook state folder is created inside an existing data folder only. Hook mode does not create the data folder.

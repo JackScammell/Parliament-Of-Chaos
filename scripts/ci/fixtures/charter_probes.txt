@@ -17,7 +17,7 @@ CLEAN charter version: 1\nmerge:\n  allowed: true\n  when: [plain_approve, known
 CLEAN charter
 CLEAN charter merge:\n  max_bot_rounds: null\nbot:\n  wait_minutes: 30\n  max_rounds: 3
 CLEAN charter cleanup:\n  after_merge: false
-# The session section (#142): the hook reads session.naming with awk. Fixture case 18 compares it with PyYAML.
+# The session section (#142): the hook reads session.naming with awk. Fixture case 20 compares it with PyYAML.
 CLEAN charter session:\n  naming: false
 CLEAN charter session:\n  naming: "false"
 CLEAN charter session:\n  naming: false  # off
@@ -71,3 +71,4 @@ positive-int charter trial:\n  check_seconds: 0
 CLEAN template version: 1\nmerge:\n  allowed: false\ntrial:\n  mode: checks\n  screenshots: release\n  allow_hosts: []\n  outside_hosts: []\n  deny_hosts: []
 template-trial template version: 1\nmerge:\n  allowed: false\ntrial:\n  allow_hosts: [prod.example.test]
 template-trial template version: 1\nmerge:\n  allowed: false\ntrial:\n  mode: full
+unknown-key charter session:\n  sub:\n    naming: false

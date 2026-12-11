@@ -8,7 +8,9 @@
 #   Base rule: the given dir when it is not empty (command mode: --data-dir);
 #   else CLAUDE_PLUGIN_DATA; else $CLAUDE_PROJECT_DIR/.project-files/.telemetry.
 #   The base must be absolute and have no "..". A given dir that fails the
-#   checks does not fall back to the environment.
+#   checks does not fall back to the environment. The state folder and, for the
+#   project fallback, its .telemetry parent must not be symlinks, and an existing
+#   state folder must belong to the user (a cloned repository cannot redirect it).
 session_state_dir() {
   local given="${1:-}" base=""
   if [ -n "$given" ]; then
@@ -21,5 +23,9 @@ session_state_dir() {
   [ -n "$base" ] || return 1
   case "$base" in /*) ;; *) return 1 ;; esac
   case "$base" in *..*) return 1 ;; esac
-  printf '%s\n' "${base%/}/session-name"
+  base="${base%/}"
+  if [ -z "$given" ] && [ -z "${CLAUDE_PLUGIN_DATA:-}" ] && [ -L "$base" ]; then return 1; fi
+  [ ! -L "$base/session-name" ] || return 1
+  [ ! -e "$base/session-name" ] || [ -O "$base/session-name" ] || return 1
+  printf '%s\n' "$base/session-name"
 }

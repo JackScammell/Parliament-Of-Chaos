@@ -19,8 +19,9 @@
 # OFF SWITCHES: CHAOS_SESSION_NAMING=0|false|off turns everything off.
 #   CHAOS_SESSION_NAMING=branch never uses the words of a request. The charter
 #   key session.naming: false turns the hook off (the reader accepts the PyYAML
-#   1.1 false words false/no/off in any case, an optional trailing comment, and
-#   the flow form "session: {naming: false}"; a quoted "false" is text).
+#   1.1 false words false/no/off in lower case, Title case or upper case, an
+#   optional trailing comment, and the flow form "session: {naming: false}"; a
+#   quoted "false" is text; only a key directly under session: counts).
 #
 # STATE FOLDER: <base>/session-name, from session_state_dir (_session_dir.sh).
 #   <session id>.json        written by hook mode
@@ -36,7 +37,7 @@
 #
 # STAGE LINE FORMAT: a stage file is a run-<stamp>.log file under
 #   ${TMPDIR:-/tmp}/chaos-quest/. A line is "<stage>" or "<stage><TAB><ISO time>".
-#   The stage is one word of STAGES. quest.js stageLogLine() writes the line.
+#   The stage is one word of STAGES. quest.js stageLogLine() builds the printf instruction; the stage agent appends the line.
 #   read_stage trims white space, reads the first field only, and uses the
 #   newest line that holds a stage word; every other line is ignored. The shown
 #   stage is the earliest stage across all stage files.
@@ -54,6 +55,11 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=_session_dir.sh
 . "$SELF_DIR/_session_dir.sh"
 
+# Globals (each is set by the function named):
+#   PIDS        bg, run_bounded        SDIR       hook_main, command_main
+#   ZELLIJ_OK   hook_main, command_main    SENT_TITLE apply_name
+#   SID         read_payload, command_main
+#   ST_*        state_read (read by ev_prompt, ev_stop, ev_tool, ev_start)
 PIDS=""
 SDIR=""
 ZELLIJ_OK=0
@@ -73,7 +79,7 @@ charter_off() {
     function isfalse(v) { sub(/^[ \t]+/, "", v); sub(/[ \t]*#.*$/, "", v); sub(/[ \t\r]+$/, "", v)
       return (v ~ /^(false|False|FALSE|no|No|NO|off|Off|OFF)$/) }
     /^session:/ {
-      insess = 1
+      insess = 1; ind = ""
       rest = $0; sub(/^session:[ \t]*/, "", rest)
       if (rest ~ /^\{.*\}/ && match(rest, /naming:[ \t]*[^,}]*/)) {
         v = substr(rest, RSTART, RLENGTH); sub(/^naming:/, "", v)
@@ -81,7 +87,11 @@ charter_off() {
       }
       next }
     /^[^ \t#]/ { insess = 0 }
-    insess && /^[ \t]+naming:/ { v = $0; sub(/^[ \t]+naming:/, "", v); if (isfalse(v)) off = 1 }
+    insess && /^[ \t]+[^ \t#]/ {
+      match($0, /^[ \t]+/)
+      if (ind == "") ind = RLENGTH
+      if (RLENGTH == ind && $0 ~ /^[ \t]+naming:/) { v = $0; sub(/^[ \t]+naming:/, "", v); if (isfalse(v)) off = 1 }
+    }
     END { exit off ? 0 : 1 }' "$f" 2>/dev/null
 }
 
@@ -212,8 +222,8 @@ state_write() {
   shift 6
   [ -n "$SDIR" ] || return 0
   if [ ! -d "$SDIR" ]; then
-    [ "$CREATE_DIR" = 1 ] || [ -d "${SDIR%/*}" ] || return 0
-    mkdir -m 700 -p "$SDIR" 2>/dev/null || return 0
+    [ -d "${SDIR%/*}" ] || return 0
+    mkdir -m 700 "$SDIR" 2>/dev/null || return 0
   fi
   if [ "$#" -gt 0 ]; then files="$(printf '%s\n' "$@" | jq -R . | jq -sc .)"; fi
   if [ "$kind" = relay ]; then target="$SDIR/$SID.relay.json"; other="$SDIR/$SID.json"
@@ -228,11 +238,10 @@ state_write() {
     rm -f "$tmp"
   fi
 }
-CREATE_DIR=0
 
 state_sweep() {
   [ -d "$SDIR" ] || return 0
-  find "$SDIR" -maxdepth 1 -type f -name '*.json' -mmin +$((STATE_TTL_HOURS * 60)) -delete 2>/dev/null
+  find "$SDIR" -maxdepth 1 -type f \( -name '*.json' -o -name '.tmp.*' \) -mmin +$((STATE_TTL_HOURS * 60)) -delete 2>/dev/null
 }
 
 # ---------------------------------------------------------------- sending
@@ -304,6 +313,12 @@ apply_name() {
 # ---------------------------------------------------------------- hook events
 ev_start() {
   local repo="$1" branch="$2" label name
+  # compact and resume keep the same session id: a live quest relay stays as it is.
+  # startup and clear start a new run, so a left-over relay of this id is dropped.
+  case "$SOURCE" in
+    startup | clear) ;;
+    *) if state_read && [ "$ST_KIND" = relay ]; then apply_name "$ST_NAME" "$ST_STAGE"; return 0; fi ;;
+  esac
   label="$(branch_label "$branch")"
   name="$repo"; [ -n "$label" ] && name="$repo · $label"
   state_sweep
@@ -316,7 +331,7 @@ ev_expansion() {
   case "$CMD_NAME" in chaos:*) cmd="${CMD_NAME#chaos:}" ;; *) return 0 ;; esac
   [ "$cmd" = quest ] && return 0
   [[ "$cmd" =~ ^[a-z0-9-]{1,40}$ ]] || return 0
-  nums="$(printf '%s\n' "$CMD_ARGS" | grep -oE '[0-9]+' | head -n 20)"
+  nums="$(printf '%s\n' "$CMD_ARGS" | tr ' \t' '\n\n' | grep -E '^#?[0-9]+$' | tr -d '#' | head -n 20)"
   first="$(printf '%s\n' "$nums" | head -n 1)"
   count="$(printf '%s\n' "$nums" | grep -c .)"
   target=""
@@ -371,15 +386,15 @@ ev_tool() {
 $ST_FILES
 EOF
   [ -n "$best" ] && shown="$best"
-  if [ -n "$ST_FILES" ]; then
-    # a relay with stage files stays a relay, with the same files
+  if [ "$ST_STAGE" != done ]; then
+    # a live relay (stage is not "done") stays a relay, with the same files
     if [ "$(title_of "$ST_NAME" "$shown")" != "$ST_SENT" ] || [ "$shown" != "$ST_STAGE" ]; then
       apply_name "$ST_NAME" "$shown" || return 0
       state_write relay "$ST_NAME" "$shown" "$ST_START" "$ST_HOLD" "$SENT_TITLE" "${orig[@]}"
     fi
     return 0
   fi
-  # after --clear: send the final title once, then take the fast exit again
+  # after --clear (stage "done"): send the final title once, then take the fast exit again
   if [ "$(title_of "$ST_NAME" "$shown")" != "$ST_SENT" ]; then
     apply_name "$ST_NAME" "$shown" || return 0
   else
@@ -433,7 +448,7 @@ command_main() {
   sid="${pos[0]:-}"; name="${pos[1]:-}"
   valid_sid "$sid" || return 0
   [ -n "$name" ] || return 0
-  SID="$sid"; CREATE_DIR=1; ZELLIJ_OK=1
+  SID="$sid"; ZELLIJ_OK=1
   SDIR="$(session_state_dir "$data")" || SDIR=""
   case "$mode" in
     --set)

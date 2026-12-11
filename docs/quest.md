@@ -552,7 +552,7 @@ this computer. See `commands/moot.md`, "Run it each week".
 
 ## Session names
 
-A quest shows its stage in the terminal tab (#142): `<repo> · quest #<n> · <stage>`. The stages are `plan`, `capture`, `build`, `ship`, `bot` and `after`. At the end the name shows the result, for example `PR #138 ready`, `PR #138 merged`, `needs answers` or `stopped`. The command calls `src/hooks/name_session.sh` in steps 8 and 9. Each stage agent appends its stage to the run log, and the `PostToolUse` hook shows it. The stage-line format is in the header comment of `src/hooks/name_session.sh`. `docs/hooks.md`, "Session names", has the terminals, the editor settings and the switches. The charter key `session.naming: false` turns it off.
+A quest shows its stage in the terminal tab (#142): `<repo> · quest #<n> · <stage>`. The stages are listed in `docs/hooks.md`, "Session names". At the end the name shows the result, for example `PR #138 ready`, `PR #138 merged`, `needs answers` or `stopped`. The command calls `src/hooks/name_session.sh` in steps 8 and 9. The agent of each stage change appends its stage to the run log, and the `PostToolUse` hook shows it. `capture` shows only as a start stage; no agent writes a `capture` line. Expect one permission prompt for each stage change unless you accept it for the session. The stage-line format is in the header comment of `src/hooks/name_session.sh`. `docs/hooks.md`, "Session names", has the terminals, the editor settings and the switches. The charter key `session.naming: false` turns it off.
 
 ## The charter
 

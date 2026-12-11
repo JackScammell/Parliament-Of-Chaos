@@ -32,7 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Known limits: Claude Code can replace the title (set `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`);
   whether a sub-agent hook sends `terminalSequence` is not confirmed; Zellij renames the focused
   tab; the cmux workspace is not renamed; with no `CLAUDE_PLUGIN_DATA` and no `CLAUDE_PROJECT_DIR`
-  the stage relay is off; no narrow permission rule for the stage-line `printf` is confirmed.
+  the stage relay is off; no narrow permission rule for the stage-line `printf` is confirmed;
+  different `TMPDIR` values in the Bash tool and the hook stop the stage; other sessions run one `jq`
+  during a quest; a long answer can replace a command name; the stage depends on the agents; the data
+  folder must exist. Full list: `docs/hooks.md`, "Session names", "Known limits".
 
 ## [1.37.0] - 2026-12-11
 

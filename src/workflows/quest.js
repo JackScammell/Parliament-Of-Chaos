@@ -65,7 +65,7 @@ const CHARTER_KEYS = [
   'writing.rules',
   'batch.max_issues',
   'cleanup.after_merge',
-  'session.naming',
+  'session.naming', // also read by awk in src/hooks/name_session.sh charter_off(); keep it a plain top-level bool (fixture case 20)
   'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
   'trial.check_seconds', 'trial.max_minutes', 'trial.url', 'trial.env_files', 'trial.pass_env', 'trial.allow_hosts',
   'trial.outside_hosts', 'trial.deny_hosts', 'trial.user_paths', 'trial.browser', 'trial.screenshots', 'trial.tester_notes', 'trial.max_steps',
@@ -925,9 +925,15 @@ function mark(q, r) {
 }
 // Stage-level calls use timed() in place of callRetry(): it adds the clock text and the two
 // optional schema fields, then records the times. retry false calls the agent once.
+const announced = new Map()
 async function timed(q, prompt, opts, { fb = null, tally = null, retry = true } = {}) {
   const o = opts.schema ? Object.assign({}, opts, { schema: Object.assign({}, opts.schema, { properties: Object.assign({}, opts.schema.properties, { started_at: STR, at: STR }) }) }) : opts
-  const stageLine = stageLogLine(q.dir, runStamp, q.stage)
+  // One stage line for each change of stage in an issue folder: reviewers and later calls of the same stage get none.
+  let stageLine = ''
+  if (announced.get(q.dir) !== q.stage) {
+    stageLine = stageLogLine(q.dir, runStamp, q.stage)
+    if (stageLine) announced.set(q.dir, q.stage)
+  }
   const p = `${prompt}\n${CLOCK}${stageLine ? ` ${stageLine}` : ''}`
   const r = retry ? await callRetry(p, o, fb, tally) : await call(p, o, tally)
   mark(q, r)

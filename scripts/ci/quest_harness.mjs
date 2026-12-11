@@ -536,6 +536,14 @@ const POSTING_TEXT = 'Posting rule: before you write anything to GitHub'
 
 const cases_ = [
   ['happy path, merge not allowed: no merge call, one hand-over, no triage', async () => {
+    {
+      const sl = await run(ONE)
+      const lines = sl.calls.filter(c => c.prompt.includes("printf '%s\\n'"))
+      check('stage line: a build agent prompt asks for the build stage line', lines.some(c => c.prompt.includes("printf '%s\\n' 'build' >> '/tmp/cq/issue-1/run-20260101T0900.log'")), lines.map(c => c.label))
+      check('stage line: one line for each change of stage, none for the later calls of a stage', lines.every((c, i) => lines.findIndex(d => d.prompt.match(/printf '%s\\n' '(\w+)'/)[1] === c.prompt.match(/printf '%s\\n' '(\w+)'/)[1]) === i), lines.map(c => c.label))
+      const nb = await run(ONE, {}, [], { run_stamp: 'bad' })
+      check('stage line: a bad run_stamp sends no stage line and warns', !nb.calls.some(c => c.prompt.includes("printf '%s\\n'")) && nb.res.warnings.some(w => /args\.run_stamp is not a stamp/.test(w)), nb.res.warnings)
+    }
     const r = await run(ONE)
     check('happy: handed over', r.q(1).result === 'handed-over', r.q(1))
     check('happy: no merge call', !r.has(/after: merge$/))
