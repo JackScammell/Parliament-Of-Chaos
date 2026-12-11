@@ -22,7 +22,7 @@
 #                          (bash, git, jq, awk, grep, sed, curl, python3, node)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py) and the quest
 #                          workflow-script harness (scripts/ci/quest_fixture.sh)
-#                          (python3 + pyyaml, node)
+#                          (python3 + pyyaml, node, jq)
 #
 # The two pinned jobs (install-smoke, mod-check) install the CLI with `npm ci` from the
 # committed lockfile in scripts/ci/claude-cli (#84), so npm checks the sha512 fingerprint of

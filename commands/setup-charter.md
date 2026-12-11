@@ -225,6 +225,8 @@ writing:
   rules: []                          # free-text rules given to every agent that writes text
 batch:
   max_issues: 3
+cleanup:
+  after_merge: true                  # remove a finished quest's worktree, branch and folder
 trial:                               # /chaos:trial; reference: docs/trial.md
   mode: checks                       # off | checks | full
   surface: web                       # web | api | cli

@@ -13,7 +13,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
 
-## [1.36.1] - 2026-12-11
+## [1.37.0] - 2026-12-11
+
+### Added
+
+- **/chaos:quest: cleanup of finished quests (#141).** A new script,
+  `src/workflows/quest_cleanup.sh`, removes the worktree, the local branch and the issue folder
+  of each quest whose pull request is merged or closed. The command runs it at the start of a run
+  (new Step 5a) and, for merged quests, at the end (Step 9). It keeps a folder with changes not yet
+  committed, commits not on GitHub (for a closed PR that was not merged: a HEAD that is not the PR head), an open pull request or a current lock. It never runs
+  `git worktree remove --force`, runs `git branch -D` only for a merged pull request whose head
+  equals the local branch tip, and never deletes a remote branch. The new flag `--no-cleanup` skips it for one run.
+  The new charter key `cleanup.after_merge` (default `true`) stops it for a repository. The
+  quest lock is now written with noclobber. To run it without prompts, allow
+  `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`.
+- Quest syncs each pull request with the base branch before a hand-over or a merge, also when
+  merge is off. It merges the base branch in (never rebase, never force-push), runs the checks,
+  pushes and starts a new review bot round. It resolves changelog, version-number and code
+  conflicts with an agent on the session model; the checks and the bot round judge the result.
+  It stops when the agent cannot resolve a file, and always for a lock file (#140).
+- New stop reasons: `merge-conflict`, `sync-checks-failed`, `sync-cap` and `sync-failed` (#140).
 
 ### Changed
 
@@ -29,6 +48,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `review-contract.md` say the same.
 - **`agent-standards.md`: one exception to "no model above the session model".** The
   `/chaos:quest` bot read is pinned to Opus by owner decision (#134).
+- With merge on, the merge step no longer merges the base branch itself when the pull request is
+  behind. The sync step does it. The hand-over reason `behind merge head is not a full SHA` is
+  gone (#140).
+- The overlap hint in the result line now says `run /chaos:quest #<n> again after #<m> merges`
+  in place of `rebase after #<m> merges` (#140).
+
+### Fixed
+
+- Pull requests stayed behind or in conflict with the base branch when merge was off (#140).
 
 ## [1.36.0] - 2026-12-11
 
@@ -1491,7 +1519,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
-[1.36.1]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.36.0...v1.36.1
+[1.37.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.36.0...v1.37.0
 [1.36.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.3...v1.35.0
 [1.34.3]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.2...v1.34.3

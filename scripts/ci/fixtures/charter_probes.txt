@@ -16,6 +16,7 @@
 CLEAN charter version: 1\nmerge:\n  allowed: true\n  when: [plain_approve, known_limits]\n  max_bot_rounds: 2\n  method: squash
 CLEAN charter
 CLEAN charter merge:\n  max_bot_rounds: null\nbot:\n  wait_minutes: 30\n  max_rounds: 3
+CLEAN charter cleanup:\n  after_merge: false
 CLEAN charter lexicon: {}\ndungeon_master: 1
 # trial is a real section since #120: its unknown keys warn.
 unknown-key charter trial:\n  anything: goes

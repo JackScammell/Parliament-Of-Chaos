@@ -18,6 +18,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Reviewer fallback](#reviewer-fallback)
 - [Known limits](#known-limits)
 - [The trial](#the-trial)
+- [Behind or in conflict with the base branch](#behind-or-in-conflict-with-the-base-branch)
 - [Stop rules](#stop-rules)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
@@ -27,7 +28,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Writing the charter with /chaos:setup-charter](#writing-the-charter-with-chaossetup-charter)
 - [Example charters](#example-charters)
 - [Permissions](#permissions)
-- [After a run: remove the worktrees](#after-a-run-remove-the-worktrees)
+- [After a run: cleanup](#after-a-run-cleanup)
 
 ## How a quest runs
 
@@ -77,16 +78,16 @@ The script runs these stages for each quest:
 
 | Model | Steps |
 |---|---|
-| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over` |
+| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over`, `sync: merge`, `sync: checks`, `sync: undo`, `sync: push` |
 | Haiku, effort low | `bot wait <k>`, `bot rerun <k>` |
 | Opus, session effort | `bot read <k>` |
-| Session model | `panel`, `trial <k>: tester`, `after: merge check`, and the judgement steps |
+| Session model | `panel`, `trial <k>: tester`, `after: merge check`, `sync: resolve`, and the judgement steps |
 
 The panel step sets the personal-data flag, and a miss drops the privacy reviewer. The tester
 judges each scroll step. The merge check copies the file list that the protected-path check
-reads. So these three keep the session model. The bot wait only reports that a review is there
-and its id. The Opus read checks the author, the head and the newest review before it reads the
-verdict (#134).
+reads. The conflict resolve step edits files. So these four keep the session model. The bot
+wait only reports that a review is there and its id. The Opus read checks the author, the head
+and the newest review before it reads the verdict (#134).
 
 The parliament panel is the floor from the review contract (security and
 correctness, plus privacy when personal data is involved), and up to three more
@@ -241,6 +242,42 @@ screenshots.
   for each body write. Trials run one at a time in a run. The runner and the pictures agent
   run on Sonnet at effort low. The scribe and the tester run on the session model.
 
+## Behind or in conflict with the base branch
+
+The sync step (#140) runs before a hand-over or a merge, whether `merge.allowed` is true or
+false. It also runs when a bot wait times out and at the start of a second run on an open pull
+request. A hand-over at the bot round limit (`bot-cap`) does not sync, because a sync starts
+another bot round.
+
+1. The step fetches the base branch. When the branch already holds it, the step does nothing.
+2. Else it merges the base branch in (`git merge --no-ff`). It never rebases and never
+   force-pushes.
+3. A clean merge goes to the checks. The trial runs on the merge commit when it is active, else
+   each command of `checks.commands` runs. A failure undoes the local merge and stops with
+   `sync-checks-failed`.
+4. The quest pushes, posts the rerun comment and waits for a new bot round.
+5. These conflicts are resolved by the quest:
+   - **Changelog files** (a file named `CHANGELOG.md` in any folder, for example
+     `docs/CHANGELOG.md`): keep the lines of both sides.
+   - **Version files**: take the base branch file and set the version value to the higher value
+     plus this change's bump (`bumpVersion`). The base names are `package.json`, `plugin.json`,
+     `marketplace.json`, `pyproject.toml`, `Cargo.toml`, `VERSION` and `version.txt`. A version
+     value is the release version of the file only: not a dependency pin, not another plugin
+     entry. A lock file (for example `package-lock.json`) always stops with `merge-conflict`. Another version file (for example `.csproj`) is a code file. A listed version file that holds other changes goes to the resolve agent too, with the target version fixed in the prompt; with no target it stops.
+   - **Code files** (any other conflicted file): the resolve agent on the session model keeps
+     the intent of both sides (owner ruling on #140: try to fix code conflicts). The checks and
+     the new bot round judge the result. A protected file blocks a merge. The resolve agent runs at the default effort; a resolve of changelog and version files only runs at effort low.
+6. The script checks the result: the resolved files are the planned files, the changed version
+   lines hold only the old and the new value, and the changelog lost no line. A new bot round
+   checks the edit again. A failed check undoes the merge and stops with `merge-conflict`.
+7. The quest stops with `merge-conflict` and names the files when the agent cannot resolve a
+   file, when a path cannot be read, or when the script check fails. Failing checks on a
+   resolved merge stop with `sync-checks-failed` and name the resolved files. Nothing is pushed.
+
+At most `SYNC_MAX` (3) syncs run in one run. After the third, a check-only sync still runs: a
+current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
+resolved conflict in a protected file blocks a merge.
+
 ## Stop rules
 
 In the bot loop, after each bot review, in this order:
@@ -308,9 +345,10 @@ fewer files than the changed-file count, the quest also hands over. The merge
 agent then checks that the required checks are green and runs
 `gh pr merge --match-head-commit <head>` with the full SHA, so the merge fails
 if the head moves after the check. It never uses `--admin`. If the pull request
-is behind, it merges the base branch, runs the checks, pushes and posts the
-rerun comment. **That counts as a bot round.** A bot note that becomes a known
-limit also needs one more bot round to confirm. So with
+is behind, the merge agent changes nothing and reports it; the sync step
+(see "Behind or in conflict with the base branch") merges the base branch, runs
+the checks, pushes and posts the rerun comment. **That counts as a bot round.** A bot note
+that becomes a known limit also needs one more bot round to confirm. So with
 `merge.max_bot_rounds: 2`, a pull request that is behind, or that has new notes,
 after round 2 does not merge: the quest hands over.
 
@@ -326,12 +364,20 @@ for a reason, the result line gives that reason:
 | `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
 | `PR file list unknown: needs a person` | The bot read or the merge check gave no file list. |
 | `PR head is not a full SHA: needs a person` | The merge check did not return 40 lower-case hex characters. |
-| `behind merge head is not a full SHA: needs a person` | The merge agent merged the base branch and pushed, but did not return the new head as 40 lower-case hex characters. |
 | `head changed before the merge: needs a person` | The head from the merge check, or at the merge, is not the head that the bot reviewed. |
 | `PR file list may be incomplete: needs a person` | The merge check gave no changed-file count, a count of 3000 or more, or fewer files than that count. |
 | `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
-| `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above. |
+| `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above (or it said the pull request was behind and the sync step found it current). |
+| `resolved a conflict in protected files <files>: check them` | The sync step resolved a conflict in a protected file. The merge is blocked, and a PR comment names the files. |
+
+Sync notes in the result line (these are notes, not hand-over reasons):
+
+| Note | Meaning |
+|---|---|
+| `merged <base> into the branch (syncs: <n>)` | The sync step merged the base branch into the branch and pushed it (#140). A stop line after a sync also ends with this note. |
+| `resolved conflicts in <files>` | The sync step resolved a changelog, version-number or code conflict in these files. |
+| `protected files updated from <base>: <files>` | The merge brought changes to protected files from the base branch. A note only: the pull request diff does not change for these files. |
 
 These hand-overs keep the stop reason of the bot loop (for example
 `approved`). Only `checks failed` changes it, to `checks-failed`.
@@ -348,6 +394,10 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `fix-not-working` | A fixed bot finding returned a third time. |
 | `bot-cap` | The bot round limit was reached with open findings. |
 | `bot-timeout` | No bot review within `bot.wait_minutes`. |
+| `merge-conflict` | The base branch conflicts with the branch in a lock file or in a version file with no target version, the resolve agent could not resolve it, a path could not be read, or the resolved merge failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
+| `sync-checks-failed` | The checks failed on the merge commit of the base branch. The merge was undone and nothing was pushed. |
+| `sync-cap` | The quest ran `SYNC_MAX` (3) syncs in one run and the base branch moved again. Run `/chaos:quest` again. |
+| `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Nothing is lost. Follow [Recover from `sync-failed`](#recover-from-sync-failed). |
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
@@ -361,6 +411,21 @@ The command itself skips an issue before the script starts, with `closed`,
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `folder-not-private` or
 `already-running`. Each result line ends with the next step for a person. The
 quest summary at the start of the run lists these skips too.
+
+### Recover from `sync-failed`
+
+Work in the worktree, not in your main checkout. Use the worktree path from the
+quest result. The default is `${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt`,
+but `TMPDIR` may differ on your computer. `<branch>` is the pull request branch.
+
+1. Run `git -C <worktree> status`.
+2. If it shows a merge in progress, run `git -C <worktree> merge --abort`. Then go to step 6.
+3. If the merge is done, run `git -C <worktree> log --oneline origin/<branch>..HEAD`.
+4. If step 3 prints nothing, all commits are pushed. Do not reset. Go to step 6.
+5. Otherwise run `git -C <worktree> log -1 --format=%P`.
+   - If it prints two commit IDs, the newest commit is the unpushed merge commit. Run `git -C <worktree> reset --keep HEAD^1`. This removes only that commit and keeps your other commits.
+   - If it prints one ID or nothing, there is no merge commit to remove. Do not reset.
+6. Run `/chaos:quest` again.
 
 ## A second run continues
 
@@ -395,7 +460,9 @@ collaborator) and run the command again. The capture stage reads the answers.
   quest in order.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
-  `overlaps #<m>: rebase after #<m> merges`. The quest does not stack branches.
+  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
+  stack branches. After you merge one pull request of a batch, run `/chaos:quest`
+  again: the sync step brings the other pull requests up to date.
 - The runtime runs about 6 agents at a time in one workflow; extra calls wait.
   One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
   Raise it only when your Claude Code version runs more agents at a time.
@@ -534,6 +601,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
+| `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 
 A round, minute or count value that is not a positive whole number falls back to
@@ -591,13 +659,14 @@ that skips all permission checks.**
 
 | Where | Commands | Narrow allow rules |
 |---|---|---|
-| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `git ls-remote --heads origin`, `mkdir -m 700 -p`, `stat` (the issue folder check), `date -u`, `rm -f <lock>`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
+| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `git ls-remote --heads origin`, `mkdir -m 700 -p`, `find <dir> -maxdepth 0 -perm …` (the issue folder check), `date -u`, `rm -f <lock>` and the lock write `( set -C; printf … > <lock> )`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
 | Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(gh issue comment:*)` |
+| Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
@@ -615,15 +684,59 @@ that skips all permission checks.**
 - `Bash(gh api graphql:*)` allows every GraphQL query and mutation, not only
   `resolveReviewThread`. Allow it only when you accept that, or leave it out
   and answer each prompt.
+- Allowing `quest_cleanup.sh` allows the removals in it. The script accepts only
+  a work folder under `${TMPDIR:-/tmp}/chaos-quest/`, but any `--repo-path`.
 - `/chaos:setup-charter` needs `gh repo view`, `gh pr list`, `gh api`,
   `git fetch`, `git show`, `git worktree add` and `git worktree remove`,
   `git push -u origin <branch>` and `gh pr create`. It never needs `gh pr merge`.
 
-## After a run: remove the worktrees
+## After a run: cleanup
 
-The worktrees stay after a run, because a later bot round or a person may need
-them. When a quest's pull request is merged or closed, remove its worktree from
-your checkout:
+A quest leaves a worktree, a local branch and an issue folder. The cleanup
+removes all three when the quest's pull request is merged or closed. No agent
+and no model do this: the main session runs the shipped script
+[`src/workflows/quest_cleanup.sh`](../src/workflows/quest_cleanup.sh).
+
+- **At the start of a run** (Step 5a of the command), for the folders of earlier
+  runs. A folder of this run is never touched.
+- **At the end of a run** (Step 9), for each quest of this run whose PR is merged.
+- **Stop it** for one run with `--no-cleanup`. Stop it for the
+  repository with `cleanup.after_merge: false` in the charter. `--dry-run`
+  also skips it.
+
+The script keeps a folder with changes not yet committed, commits not on
+GitHub (for a closed PR that was not merged: a HEAD that is not the PR head), an open PR or a current lock. It never runs `git worktree remove --force`.
+It runs `git branch -D` only for a merged PR whose head equals the local branch
+tip. It never deletes a remote branch. Only `wt` is checked: mutation worktrees
+(`mut-r<seq>`) in the folder are removed without checks. Files that `.gitignore` matches are removed with the worktree.
+The rules and the output format are in the header of the script. It prints one
+line for each folder: `removed issue-<n>: …` or `kept issue-<n>: <reason>`.
+
+| `kept` reason | What to do |
+|---|---|
+| `in this run` | Nothing. The end of the run or the next run deals with it. |
+| `not a private folder` | Check who made the folder, then remove it by hand. |
+| `locked by a run` | Wait for that run. Remove a lock older than the lock age limit (`LOCK_MAX_MINUTES` in `quest_cleanup.sh`) by hand only if no run is active. |
+| `no worktree` | Use the manual step below, when the quest is finished. |
+| `not a worktree of <repo_path>` | Check the folder, then use the manual step below. |
+| `detached HEAD` | Use the manual step below. |
+| `PR state unknown (gh failed)` | Run `gh auth status`, then run again. |
+| `no PR` | Use the manual step below, when the quest is finished. |
+| `PR #<p> is open` | Nothing. The next run after a merge or close removes it. |
+| `uncommitted changes` | Commit and push, or discard, then run again. |
+| `1 commit not on GitHub`, `<k> commits not on GitHub`, `HEAD is not on GitHub` | Push the commits or discard them, then run again. |
+| `HEAD is not the closed PR head` | The PR is closed, not merged, and the worktree holds other commits. A push does not help, because a closed PR head does not follow pushes. Check the branch, then use the manual step below if the work is not needed. |
+| `interrupted` | The pass got INT, TERM or HUP (exit 130). The lock is released. Run again. If the next run prints `no worktree` for the same issue, remove the folder by hand (manual step below). |
+| `lock taken by another run` | Run again later. |
+| `worktree [and branch] removed, lock taken by another run` | Wait for that run, then remove the folder by hand. |
+| `git worktree remove failed: …` | Read the error, then remove the worktree by hand. |
+| `worktree [and branch] removed, folder remove failed: …` | Remove the folder by hand. |
+| `worktree [and branch] removed, folder moved` | The issue folder changed place during the run. Check it, then remove it by hand. |
+| `The cleanup failed: quest_cleanup.sh: work folder is not private: <d>` | Check the folder, then run `chmod 700 <d>`. |
+| `removed` line with `branch <b> kept (not merged locally)` or `branch <b> kept (branch -D failed)`, or a `kept` line with `worktree removed` and the same suffix | Check the branch. Run `git branch -D <b>` if it holds no work. |
+
+For the other cases (a kept folder, a quest with no PR, or a run where the
+cleanup is off), remove the worktree from your checkout:
 
 ```
 git worktree remove "${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt"

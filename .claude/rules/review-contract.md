@@ -125,8 +125,9 @@ All four commands use this one method before they start.
 1. Count the planned agent calls by role: builders and fixers (the model in each builder's
    agent file, `build-contract.md`), council angles and reviewers (the session model), and
    mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`,
-   except the panel choice, the trial tester and the merge check, which use the session model;
-   bot wait and bot rerun run on Haiku at effort low, and bot read runs on Opus at the session effort).
+   except the panel choice, the trial tester, the merge check and `sync: resolve`, which use the
+   session model; bot wait and bot rerun run on Haiku at effort low, and bot read runs on Opus at
+   the session effort).
 2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price
    lookup", and its static defaults when there is no telemetry).
 3. Show two figures: **expected** (one loop for each stage, council and panel together, 3 loop
@@ -138,7 +139,13 @@ All four commands use this one method before they start.
    calls on Opus` before the full stop. <m> counts every expected Sonnet call.
    <d> is one for each expected bot round (worst case: `bot.max_rounds`). <w> is one bot wait for
    each expected bot round. The worst case adds one bot rerun call and one more bot wait to <w>
-   in each quest run: a re-run happens at most once in a run. The other commands keep the line as it is.
+   in each quest run: a re-run happens at most once in a run. The expected <m> counts one
+   `sync: merge` for each quest (two for a resumed pull request). The worst case counts
+   (`SYNC_MAX` + 1) × `sync: merge` (when the charter allows a merge: (2 × `SYNC_MAX` + 2) ×
+   `sync: merge`, because each behind answer from the merge step adds one sync) and `SYNC_MAX` ×
+   (`sync: checks` + `sync: push`) in <m> for each quest, and each sync adds one bot wait to <w>
+   and one bot read to <d>. `sync: resolve` runs on the session model, up to `SYNC_MAX` times.
+   The other commands keep the line as it is.
 5. The soft-cap check uses the **worst case**. Over the soft cap: warn and ask to go on. No
    history: say "estimate unavailable — proceed?". Never a hard block. Skip the check below the
    small-run size threshold.
