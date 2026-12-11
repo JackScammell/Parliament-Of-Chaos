@@ -18,6 +18,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Reviewer fallback](#reviewer-fallback)
 - [Known limits](#known-limits)
 - [The trial](#the-trial)
+- [Behind or in conflict with the base branch](#behind-or-in-conflict-with-the-base-branch)
 - [Stop rules](#stop-rules)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
@@ -77,14 +78,14 @@ The script runs these stages for each quest:
 
 | Model | Steps |
 |---|---|
-| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over` |
+| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over`, `sync: merge`, `sync: checks`, `sync: undo`, `sync: push` |
 | Sonnet when the charter does not allow a merge, else the session model | `bot wait <k>` |
-| Session model | `panel`, `trial <k>: tester`, `after: merge check`, and the judgement steps |
+| Session model | `panel`, `trial <k>: tester`, `after: merge check`, `sync: resolve`, and the judgement steps |
 
 The panel step sets the personal-data flag, and a miss drops the privacy reviewer. The tester
 judges each scroll step. The merge check copies the file list that the protected-path check
-reads. A bot wait with a merge allowed copies the verdict that a merge can trust. So these four
-keep the session model.
+reads. A bot wait with a merge allowed copies the verdict that a merge can trust. The conflict
+resolve step edits files. So these five keep the session model.
 
 The parliament panel is the floor from the review contract (security and
 correctness, plus privacy when personal data is involved), and up to three more
@@ -239,6 +240,35 @@ screenshots.
   for each body write. Trials run one at a time in a run. The runner and the pictures agent
   run on Sonnet at effort low. The scribe and the tester run on the session model.
 
+## Behind or in conflict with the base branch
+
+The sync step (#140) runs before a hand-over or a merge, whether `merge.allowed` is true or
+false. It also runs when a bot wait times out and at the start of a second run on an open pull
+request. A hand-over at the bot round limit (`bot-cap`) does not sync, because a sync starts
+another bot round.
+
+1. The step fetches the base branch. When the branch already holds it, the step does nothing.
+2. Else it merges the base branch in (`git merge --no-ff`). It never rebases and never
+   force-pushes.
+3. A clean merge goes to the checks. The trial runs on the merge commit when it is active, else
+   each command of `checks.commands` runs. A failure undoes the local merge and stops with
+   `sync-checks-failed`.
+4. The quest pushes, posts the rerun comment and waits for a new bot round.
+5. Two kinds of conflict are resolved by the quest:
+   - **Changelog files** (`CHANGELOG.md`): keep the lines of both sides.
+   - **Version files**: take the base branch file and set the version value to the higher value
+     plus this change's bump (`bumpVersion`). The base names are `package.json`, `plugin.json`,
+     `marketplace.json`, `pyproject.toml`, `Cargo.toml`, `VERSION` and `version.txt`. A version
+     value is the release version of the file only: not a dependency pin, not another plugin
+     entry. Lock files and other version files (for example `.csproj`) always stop.
+6. The script checks the result: the resolved files are the planned files, the changed version
+   lines hold only the old and the new value, and the changelog lost no line. A new bot round
+   checks the edit again. A failed check undoes the merge and stops with `merge-conflict`.
+7. Any other conflict stops with `merge-conflict` and names the files. Nothing is pushed.
+
+At most `SYNC_MAX` (3) syncs run in one run: then the quest stops with `sync-cap`. A resolved
+conflict in a protected file blocks a merge.
+
 ## Stop rules
 
 In the bot loop, after each bot review, in this order:
@@ -294,8 +324,9 @@ fewer files than the changed-file count, the quest also hands over. The merge
 agent then checks that the required checks are green and runs
 `gh pr merge --match-head-commit <head>` with the full SHA, so the merge fails
 if the head moves after the check. It never uses `--admin`. If the pull request
-is behind, it merges the base branch, runs the checks, pushes and posts the
-rerun comment. **That counts as a bot round.** A bot note that becomes a known
+is behind, the merge agent changes nothing and reports it; the sync step
+(see "Behind or in conflict with the base branch") merges the base branch, runs
+the checks, pushes and posts the rerun comment. **That counts as a bot round.** A bot note that becomes a known
 limit also needs one more bot round to confirm. So with
 `merge.max_bot_rounds: 2`, a pull request that is behind, or that has new notes,
 after round 2 does not merge: the quest hands over.
@@ -312,12 +343,15 @@ for a reason, the result line gives that reason:
 | `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
 | `PR file list unknown: needs a person` | The bot wait or the merge check gave no file list. |
 | `PR head is not a full SHA: needs a person` | The merge check did not return 40 lower-case hex characters. |
-| `behind merge head is not a full SHA: needs a person` | The merge agent merged the base branch and pushed, but did not return the new head as 40 lower-case hex characters. |
 | `head changed before the merge: needs a person` | The head from the merge check, or at the merge, is not the head that the bot reviewed. |
 | `PR file list may be incomplete: needs a person` | The merge check gave no changed-file count, a count of 3000 or more, or fewer files than that count. |
 | `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
-| `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above. |
+| `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above (or it said the pull request was behind and the sync step found it current). |
+| `merged <base> into the branch (syncs: <n>)` | The sync step merged the base branch into the branch and pushed it (#140). A stop line after a sync also ends with this note. |
+| `resolved conflicts in <files>` | The sync step resolved a changelog or version-number conflict in these files. |
+| `resolved a conflict in protected files <files>: check them` | The sync step resolved a conflict in a protected file. The merge is blocked, and a PR comment names the files. |
+| `protected files updated from <base>: <files>` | The merge brought changes to protected files from the base branch. A note only: the pull request diff does not change for these files. |
 
 These hand-overs keep the stop reason of the bot loop (for example
 `approved`). Only `checks failed` changes it, to `checks-failed`.
@@ -334,6 +368,10 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `fix-not-working` | A fixed bot finding returned a third time. |
 | `bot-cap` | The bot round limit was reached with open findings. |
 | `bot-timeout` | No bot review within `bot.wait_minutes`. |
+| `merge-conflict` | The base branch conflicts with the branch in a file that is not a changelog or a version file, or a resolved conflict failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
+| `sync-checks-failed` | The checks failed on the merge commit of the base branch. The merge was undone and nothing was pushed. |
+| `sync-cap` | The base branch moved 3 times in one run (`SYNC_MAX`). Run `/chaos:quest` again. |
+| `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Check the worktree, then run `/chaos:quest` again. |
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
@@ -381,7 +419,9 @@ collaborator) and run the command again. The capture stage reads the answers.
   quest in order.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
-  `overlaps #<m>: rebase after #<m> merges`. The quest does not stack branches.
+  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
+  stack branches. After you merge one pull request of a batch, run `/chaos:quest`
+  again: the sync step brings the other pull requests up to date.
 - The runtime runs about 6 agents at a time in one workflow; extra calls wait.
   One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
   Raise it only when your Claude Code version runs more agents at a time.
