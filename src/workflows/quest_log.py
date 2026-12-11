@@ -217,7 +217,7 @@ def parse(comments):
     """(newest valid log or None, count of valid logs, count of unreadable logs).
 
     When the newest log comment is unreadable, the result is None: an older valid log
-    is not shown as current.
+    is not shown as current. On a time tie the valid log wins.
     """
     best, best_at, valid, bad, bad_at = None, "", 0, 0, None
     for c in _list(comments):

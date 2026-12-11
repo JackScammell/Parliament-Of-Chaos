@@ -375,7 +375,8 @@ skipped issues, or when the Workflow tool is missing.
 `/chaos:moot [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--tools]` reads the quest
 logs of the issues closed in the last 7 days, or in the date range given. Only
 logs from `OWNER`, `MEMBER` and `COLLABORATOR` comments count. Closed issues with
-no log show as "done by hand".
+no readable newest log show as "done by hand"; an unreadable newest log also
+counts as `unreadable-log`.
 
 It writes the report `docs/findings/<until>-moot.md` and proposes one change for
 each problem. Each proposal has an owner tag: `repo` (a file of this repository)
@@ -527,10 +528,13 @@ that skips all permission checks.**
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
-| Quest log (#131) | `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(gh issue comment:*)` |
-| `/chaos:moot` (#131) | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh issue list:*)`, `Bash(gh api repos:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
+| Quest log | `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(gh issue comment:*)` |
+| `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
+- The moot makes one `gh api` call for each closed issue. To skip those prompts,
+  allow `Bash(gh api repos/<owner>/<repo>/issues:*)`. That rule also allows write
+  calls to the issues of that repository.
 - **To confirm each merge yourself, leave `gh pr merge` out of the allow list.**
   The run then pauses at the merge and waits for your answer.
 - `gh api` reaches the whole GitHub API. Prefer to answer its prompts, or allow

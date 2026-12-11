@@ -87,6 +87,11 @@ check("parse: an unreadable newest log hides the older valid log", nb[0] is None
 nb = ql.parse([comment(None, body=junk, at="2026-01-03T00:00:00Z"), comment(ok, at="2026-01-04T00:00:00Z")])
 check("parse: an unreadable older log does not hide the newest valid log", nb[0] is not None and nb[2] == 1, nb)
 
+nb = ql.parse([comment(None, body=junk, at="2026-01-05T00:00:00Z"), comment(ok, at="2026-01-03T00:00:00Z"), comment(None, body=junk, at="2026-01-01T00:00:00Z")])
+check("parse: the newest of two unreadable logs hides the valid log", nb[0] is None and nb[1] == 1 and nb[2] == 2, nb)
+nb = ql.parse([comment(None, body=junk, at="2026-01-03T00:00:00Z"), comment(ok, at="2026-01-03T00:00:00Z")])
+check("parse: on a time tie the valid log wins", nb[0] is not None and nb[1] == 1 and nb[2] == 1, nb)
+
 # quest.md names what the post step runs (text presence)
 qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",

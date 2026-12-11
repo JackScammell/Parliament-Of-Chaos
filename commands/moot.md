@@ -68,7 +68,10 @@ questions. Go on with the 200 issues. `summarise` adds the problem
 
 ### Step 3 — Read the comments
 
-For each issue, run this command. It makes one paginated `gh api` call for each issue, one after the other: up to 200 calls for a full window. Use a shorter window with `--since` when the run is slow. It keeps only the quest-log comments and only
+For each issue, run this command. It makes one paginated `gh api` call for
+each issue, one after the other: up to 200 calls for a full window. Use a
+shorter window with `--since` when the run is slow. It keeps only the quest-log
+comments and only
 the three fields that `moot.py` reads. It saves no logins, user objects or other
 comments.
 
@@ -96,7 +99,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/src/moot/moot.py" summarise \
 ```
 
 `summarise` counts only quest logs from `OWNER`, `MEMBER` or `COLLABORATOR`
-comments. An issue with no such log counts under `by_hand`.
+comments. An issue with no readable newest log counts under `by_hand`; when that
+log is unreadable, it also counts as `unreadable-log`.
 
 It prints a stats JSON: `quests`, `by_hand` (issues with no log), `outcomes`,
 `clean_merges`, `stages`, `loops`, `bot_cap`, `fallbacks`, `stop_reasons`,
