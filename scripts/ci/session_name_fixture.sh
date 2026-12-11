@@ -353,4 +353,4 @@ if [ "$FAILS" -gt 0 ]; then
   exit 1
 fi
 if [ "$SKIPS" -gt 0 ]; then echo "session-name-fixture: PASSED WITH SKIPS ($PASS passed, $SKIPS skipped: see SKIP lines)"; exit 0; fi
-echo "session-name-fixture: PASSED ($PASS checks, case 20 ran)"
+echo "session-name-fixture: PASSED ($PASS checks, all cases ran, none skipped)"
