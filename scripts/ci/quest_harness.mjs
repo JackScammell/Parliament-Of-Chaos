@@ -707,6 +707,7 @@ const cases_ = [
     check('rerun prompt: the comment exactly once, with the posting rule', (rp[0].prompt.match(/rerun-sentinel-134/g) || []).length === 1 && rp[0].prompt.includes(POSTING_TEXT))
     for (const [n, x] of [['null', null], ['posted false', { posted: false }]]) {
       const f = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, x]])
+      check(`rerun ${n}: the log names the reason`, f.log.some(l => l.includes('bot rerun:')), f.log)
       check(`rerun ${n}: bot-timeout, one rerun call, no second wait, no read`, f.q(1).result === 'bot-timeout' && f.count(/bot rerun \d+/) === 1 && !f.has(/bot wait 2$/) && !f.has(/bot read/) && !f.has(/triage/), f.calls.map(c => c.label))
     }
     const res = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], C1, [[/worktree$/, { path: '/tmp/wt', ahead: 0, behind: 0, diverged: false }], [/bot wait \d+$/, (p, k) => Object.assign({}, NR, { head: k === 1 ? H2 : H3 })]])
@@ -722,11 +723,12 @@ const cases_ = [
     none('after the behind merge', await run(ONE, { bot: { rerun_comment: SENT }, merge: { allowed: true } }, [[/after: merge$/, { merged: false, behind: true, head: H5, posted_at: PO }], [/bot wait 2$/, NR]]))
     // The read prompt.
     const rd = (await run(PR, C1, [[/worktree$/, { path: '/tmp/wt', ahead: 0, behind: 0, diverged: false }]])).calls.find(c => /bot read 1$/.test(c.label)).prompt
-    check('read prompt: review id, headRefOid, newest rule, untrusted text; no head from the wait', rd.includes('review 101') && rd.includes('headRefOid') && rd.includes('newest review') && rd.includes(U) && !rd.includes(H1))
+    check('read prompt: review id, headRefOid, newest rule, untrusted text; no head from the wait', rd.includes('review 101') && rd.includes('headRefOid') && rd.includes('newest review') && /Check that review 101 is by \S+/.test(rd) && rd.includes(U) && !rd.includes(H1))
     const rh = (await run(ONE, C1)).find(/bot read 1$/).prompt
     check('read prompt: with a known head, the fetched head must equal it', rh.includes(`It must equal ${H1}`), rh)
     // Wiring at the call site: the cap, a missing count, a bad review id.
     const cap = await run(ONE, { bot: { rerun_comment: SENT, max_rounds: 2 } }, [[/bot wait 1$/, { found: false, no_run: true, reviews: 2 }]])
+    check('no rerun at the cap: the log names the reason', cap.log.some(l => l.includes('no re-run is allowed')), cap.log)
     check('no rerun when the review count is at the cap', cap.count(/bot rerun/) === 0 && cap.q(1).result === 'bot-timeout', cap.calls.map(c => c.label))
     const nr = await run(ONE, C1, [[/bot wait 1$/, { found: false, no_run: true }]])
     check('no rerun when the wait gives no review count', nr.count(/bot rerun/) === 0 && nr.q(1).result === 'bot-timeout', nr.calls.map(c => c.label))
