@@ -41,6 +41,23 @@ with the Workflow tool. The script's args are version 2: they carry the
 contracts in `contracts`, because the script cannot read files. Bad or missing
 contracts stop the run before any agent starts.
 
+Before it starts the workflow, it prints a summary of each quest (the issue, one
+line about the work and the start stage) and the issues that it skips.
+`--dry-run` prints the same summary and stops. For example:
+
+```
+Quest run: 2 quests, parallel where files allow
+#118 Make the bot wait shorter
+     Work: Cut the wait between two bot rounds from 10 minutes to 5.
+     Start: Plan (no plan, branch or PR yet)
+#119 Fix the trial settings file
+     Work: The trial reads the settings file from the worktree, not from the main checkout. (plan rev 3)
+     Start: Bot (PR #140, branch fix/119-trial-settings)
+Skipped: #120 (closed), #121 (pr-by-other)
+```
+
+With `--dry-run`, the header starts with `Quest dry run:`.
+
 The script runs these stages for each quest:
 
 | Stage | What happens |
@@ -323,23 +340,27 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
 | `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
 
-The command itself skips an issue before the script starts, with
-`untrusted-author`, `ambiguous-branch`, `pr-by-other`, `already-running`, a
-closed issue, or an issue folder that is not private. Each result line ends with
-the next step for a person.
+The command itself skips an issue before the script starts, with `closed`,
+`untrusted-author`, `ambiguous-branch`, `pr-by-other`, `folder-not-private` or
+`already-running`. Each result line ends with the next step for a person. The
+quest summary at the start of the run lists these skips too.
 
 ## A second run continues
 
 Run `/chaos:quest` again with the same issue numbers. Each quest starts from the
 state it finds:
 
-| State found | Start at |
-|---|---|
-| Merged pull request | nothing: `already merged: PR #<p>` |
-| Open pull request (by you) | Bot (the worktree is reused) |
-| Remote branch, no pull request | Build review loop, then Ship |
-| Plan comment, no branch | Capture, then Build |
-| Nothing | Plan |
+| State found | Start | Reason |
+|---|---|---|
+| Merged pull request | nothing | `already merged: PR #<p>` |
+| Closed, unmerged pull request | nothing | `closed-pr: needs a person` |
+| Open pull request (by you) | Bot | `PR #<p>, branch <branch>` |
+| Remote branch, no pull request | Build review loop, then Ship | `branch <branch>` |
+| Plan comment, no branch | Capture, then Build | `plan rev <k>, no branch` |
+| Nothing | Plan | `no plan, branch or PR yet` |
+
+The worktree is reused. The quest summary at the start of a run shows the start
+stage of each quest.
 
 The bot round count comes from GitHub, so a second run does not reset it. The
 issue folder is not timestamped, so a second run reuses it. A lock file in the
