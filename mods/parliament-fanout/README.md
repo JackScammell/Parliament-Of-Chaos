@@ -9,7 +9,7 @@ and under the runs it draws a burn-up of your 5-hour usage window.
 The pane is a display. It never changes, delays, or refuses anything: every hook passes its
 event on unchanged, and the orchestrator's tally remains the record.
 
-It is a separate plugin from `chaos`, with its own version (0.2.0). Installing or updating one
+It is a separate plugin from `chaos`, with its own version (0.2.1). Installing or updating one
 does not install or update the other.
 
 ## Install

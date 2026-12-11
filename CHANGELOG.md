@@ -5,6 +5,14 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`parliament-fanout` 0.2.1: a slow mod test no longer fails the Gate at random.** The
+  seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
+  test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
+
 ## [1.34.3] - 2026-12-10
 
 ### Fixed
