@@ -223,7 +223,7 @@ if [ -d /tmp ] && [ ! -O /tmp ]; then
   D10b="$TMP/data10b"; mkdir -p "$D10b"; ENVX=(TMPDIR="$TMP/own"); runc --set --data-dir "$D10b" c10b "a $SEP b" plan --hold --stage-file "$OT/run-x.log"; ENVX=()
   silent "10 set: a refused root prints nothing"
   check "10 set: a stage file under a root not owned by the user is refused" test ! -e "$D10b/session-name/c10b.relay.json"; rm -rf "$OT"
-elif [ -n "${CI:-}" ]; then bad "10 owner refusal skipped in CI: /tmp is owned by the current user"
+elif [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then bad "10 owner refusal skipped in CI: /tmp is owned by the current user"
 else SKIPS=$((SKIPS + 1)); echo "SKIP: 10 owner refusal: /tmp is owned by the current user"; fi
 
 # 11. A worktree keeps the repository name.
