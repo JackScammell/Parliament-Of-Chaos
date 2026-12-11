@@ -466,6 +466,8 @@ BOM_SCAN_GLOBS = (
     # example charters are copied into user repositories.
     "src/workflows/**/*.js",
     "src/workflows/**/*.py",
+    # #141: the quest cleanup script.
+    "src/workflows/**/*.sh",
     "docs/examples/charter/*.yml",
     # #131: the moot script and the quest log rule fixtures.
     "src/moot/**/*.py",

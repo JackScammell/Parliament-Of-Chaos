@@ -36,6 +36,8 @@ const DEFAULTS = {
   after: { request_review: [], mark_ready: true },
   writing: { rules: [] },
   batch: { max_issues: 3 },
+  // cleanup.after_merge: used by commands/quest.md Step 2.5, 5a and 9, not by this script; listed so resolveCharter validates it (#141).
+  cleanup: { after_merge: true },
   trial: {
     mode: 'checks', surface: 'web', prepare: '', seed: '', start: '', stop: '', ready: '', ready_seconds: 120, check_seconds: 540,
     max_minutes: 30, url: '', env_files: [], pass_env: [], allow_hosts: [], outside_hosts: [], deny_hosts: [], user_paths: [],
@@ -60,6 +62,7 @@ const CHARTER_KEYS = [
   'after.request_review', 'after.mark_ready',
   'writing.rules',
   'batch.max_issues',
+  'cleanup.after_merge',
   'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
   'trial.check_seconds', 'trial.max_minutes', 'trial.url', 'trial.env_files', 'trial.pass_env', 'trial.allow_hosts',
   'trial.outside_hosts', 'trial.deny_hosts', 'trial.user_paths', 'trial.browser', 'trial.screenshots', 'trial.tester_notes', 'trial.max_steps',
@@ -68,6 +71,7 @@ const RESERVED_KEYS = ['lexicon', 'dungeon_master'] // #124, #125: no warning
 const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the loop rule is fixed
 const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
   'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps']
+const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge']
 // bot.* values go into agent shell commands: no leading dash (option injection), no "..", no quotes or spaces.
 const BOT_SHELL = {
   'bot.author': [/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(\[bot\])?$/, 'a GitHub login'],
@@ -173,8 +177,8 @@ function loopDecision({ round, cap, results, limits, pos }) {
 }
 
 function checkValue(key, v, def, warn) {
-  if (key === 'merge.allowed') {
-    if (v !== true && v !== false) warn(`charter: merge.allowed must be exactly true or false; ${JSON.stringify(v)} counts as false`)
+  if (STRICT_BOOL_KEYS.includes(key)) {
+    if (v !== true && v !== false) warn(`charter: ${key} must be exactly true or false; ${JSON.stringify(v)} counts as false`)
     return v === true
   }
   if (key === 'merge.max_bot_rounds') {

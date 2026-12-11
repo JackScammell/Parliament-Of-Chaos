@@ -19,6 +19,9 @@
 # template resolves with no warnings and with merge.allowed false.
 #
 # It also runs moot_fixture.sh (#131): the tests of quest_log.py and moot.py.
+#
+# The cleanup (#141): it runs `scripts/ci/quest_cleanup_fixture.sh`, which tests
+# `src/workflows/quest_cleanup.sh` on a temporary repository with a fake `gh`.
 # ============================================================================
 set -uo pipefail
 
@@ -38,6 +41,9 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 FAIL=0
+
+# ---------- the quest cleanup script (#141) ----------
+bash "$SCRIPT_DIR/quest_cleanup_fixture.sh" || FAIL=1
 
 # ---------- quest_contracts.py on a temporary plugin root ----------
 # fresh: a copy of the two contracts, fan-out-policy.md (the floor) and the agent files,
