@@ -383,7 +383,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `merge-conflict` | The base branch conflicts with the branch in a lock file or in a version file with no target version, the resolve agent could not resolve it, a path could not be read, or the resolved merge failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
 | `sync-checks-failed` | The checks failed on the merge commit of the base branch. The merge was undone and nothing was pushed. |
 | `sync-cap` | The quest ran `SYNC_MAX` (3) syncs in one run and the base branch moved again. Run `/chaos:quest` again. |
-| `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Work in the worktree (`${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt`), not in your main checkout. Run `git -C <worktree> status`. If it shows a merge in progress, run `git -C <worktree> merge --abort`. If the merge is done, run `git -C <worktree> log --oneline origin/<branch>..HEAD` (`<branch>` is the pull request branch). If it prints nothing, all commits are pushed: do not reset. Otherwise run `git -C <worktree> log -1 --format=%P`. If it prints two commit IDs, the newest commit is the unpushed merge commit: run `git -C <worktree> reset --keep HEAD^1` to remove only that commit and keep your other commits. If it prints one ID or nothing, there is no merge commit to remove: do not reset. Then run `/chaos:quest` again. |
+| `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Nothing is lost. Follow [Recover from `sync-failed`](#recover-from-sync-failed). |
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
@@ -392,6 +392,21 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `trial-guard-error` | The trial guard stopped with an error (for example, a bad `trial.args` line). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. Read the last guard line (for a runner or tester stop, `detail.status_line` in the quest output), fix the cause, then run the command again. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
 | `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
+
+#### Recover from `sync-failed`
+
+Work in the worktree, not in your main checkout. Use the worktree path from the
+quest result. The default is `${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt`,
+but `TMPDIR` may differ on your computer. `<branch>` is the pull request branch.
+
+1. Run `git -C <worktree> status`.
+2. If it shows a merge in progress, run `git -C <worktree> merge --abort`. Then go to step 6.
+3. If the merge is done, run `git -C <worktree> log --oneline origin/<branch>..HEAD`.
+4. If step 3 prints nothing, all commits are pushed. Do not reset. Go to step 6.
+5. Otherwise run `git -C <worktree> log -1 --format=%P`.
+   - If it prints two commit IDs, the newest commit is the unpushed merge commit. Run `git -C <worktree> reset --keep HEAD^1`. This removes only that commit and keeps your other commits.
+   - If it prints one ID or nothing, there is no merge commit to remove. Do not reset.
+6. Run `/chaos:quest` again.
 
 The command itself skips an issue before the script starts, with `closed`,
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `folder-not-private` or
