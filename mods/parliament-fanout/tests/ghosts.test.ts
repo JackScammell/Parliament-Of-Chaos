@@ -421,6 +421,8 @@ describe('seam-safe cells', () => {
     ...verdicts.map(verdict => member(type, { status: 'done', verdict })),
   ]
 
+  // This test draws every look at every tick: about 5 s on a CI runner, near bun's 5 s default.
+  // Give it 30 s so a slow runner does not fail it.
   test('no look, accessory, crown, tick or death age draws an upper half that can show a seam', () => {
     const START = 100
     for (const type of types) {
@@ -431,7 +433,7 @@ describe('seam-safe cells', () => {
       for (let age = 0; age < SETTLE_TICKS.failed + 2; age++) frames.push(ghostFrame(looks, SLOT_COLUMNS * looks.length, START + age, { endedAt }))
       for (const frame of frames) looks.forEach((m, slot) => expect([m.type, m.attempts[0]?.status, ...seams(frame, slot)]).toEqual([m.type, m.attempts[0]?.status]))
     }
-  })
+  }, 30_000)
 
   test('the seam detector catches both kinds of seam', () => {
     const bad = (top: number[], bottom: number[]): Frame => {
