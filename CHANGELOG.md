@@ -5,6 +5,16 @@ All notable changes to Parliament of Chaos will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.35.0] - 2026-12-11
+
+### Added
+
+- **/chaos:quest: a summary of each quest before the run (#143).** Before the run starts, the
+  command prints the issue, one line about the work and the start stage for each quest. When a plan
+  exists, the work line is the first point of its "In short" section. Skipped issues are listed with
+  their reasons. `--dry-run` prints the same summary. The start-stage table moves into the new
+  Step 7b, and the skip results use the tokens `closed` and `folder-not-private`.
+
 ## [1.34.3] - 2026-12-10
 
 ### Fixed
@@ -1435,6 +1445,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.35.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.3...v1.35.0
 [1.34.3]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.2...v1.34.3
 [1.34.2]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.1...v1.34.2
 [1.34.1]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.0...v1.34.1
