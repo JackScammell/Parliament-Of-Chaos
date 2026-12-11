@@ -384,7 +384,7 @@ const DEFAULT = [
   [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1 }],
   [/rebuild$/, { limits: [], dropped: [], max_id: 0 }],
   // The wait step returns a hint only (#134); the read step returns the verdict, findings and files.
-  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: H1, review_id: `r${m[1]}`, reviews: Number(m[1]) })],
+  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
   [/bot rerun \d+$/, { posted: true, posted_at: '2026-01-01T00:10:00Z' }],
   [/bot read (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H1 })],
   [/triage$/, { items: [] }],
@@ -697,6 +697,7 @@ const cases_ = [
     check('rerunAllowed: one allowed row', RA({}) === true)
     for (const [n, o] of [['reviews 1.5', { reviews: 1.5 }], ['reviews -1', { reviews: -1 }], ['reviews missing', { reviews: undefined }], ['reviews at the cap', { reviews: 4 }], ['low reviews, botRound at the cap', { reviews: 0, botRound: 4 }], ['rerunFor is the head', { rerunFor: H1 }], ['reruns 1', { reruns: 1 }]])
       check(`rerunAllowed: ${n} -> false`, RA(o) === false)
+    check('rerunAllowed: no head -> true (the reruns counter caps it)', RA({ head: null }) === true)
     const r = await run(ONE, C1, [[/bot wait 1$/, NR]])
     const wp = r.calls.filter(c => /bot wait \d+$/.test(c.label)).map(c => c.prompt), rp = r.calls.filter(c => /bot rerun \d+$/.test(c.label))
     check('rerun path: one rerun, no retry, then a second wait and a read', rp.length === 1 && !r.has(/bot rerun \d+ \(retry\)$/) && r.count(/bot wait \d+$/) === 2 && r.count(/bot read \d+$/) === 1 && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
@@ -715,12 +716,23 @@ const cases_ = [
     // No rerun after a post of the same head, whichever step posted it.
     const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
     const none = (n, x) => check(`no rerun: ${n}`, x.count(/bot rerun/) === 0 && x.q(1).result === 'bot-timeout', x.calls.map(c => c.label))
-    none('after the bot push step', await run(ONE, C1, [[/bot wait 1$/, { found: true, head: H1, review_id: 'r1', reviews: 1 }], [/bot read 1$/, bot('REJECT', [BF('P', 'medium')])], [/bot wait 2$/, { ...NR, reviews: 1 }]]))
+    none('after the bot push step', await run(ONE, C1, [[/bot wait 1$/, { found: true, head: H1, review_id: '101', reviews: 1 }], [/bot read 1$/, bot('REJECT', [BF('P', 'medium')])], [/bot wait 2$/, { ...NR, reviews: 1 }]]))
     none('after pushUnpushed', await run(PR, C1, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot wait 1$/, { ...NR, reviews: 0 }]]))
     none('after the behind merge', await run(ONE, { bot: { rerun_comment: SENT }, merge: { allowed: true } }, [[/after: merge$/, { merged: false, behind: true, head: H5, posted_at: PO }], [/bot wait 2$/, NR]]))
     // The read prompt.
     const rd = (await run(PR, C1, [[/worktree$/, { path: '/tmp/wt', ahead: 0, behind: 0, diverged: false }]])).calls.find(c => /bot read 1$/.test(c.label)).prompt
-    check('read prompt: review id, headRefOid, newest rule, untrusted text; no head from the wait', rd.includes('review r1') && rd.includes('headRefOid') && rd.includes('newest review') && rd.includes(U) && !rd.includes(H1))
+    check('read prompt: review id, headRefOid, newest rule, untrusted text; no head from the wait', rd.includes('review 101') && rd.includes('headRefOid') && rd.includes('newest review') && rd.includes(U) && !rd.includes(H1))
+    const rh = (await run(ONE, C1)).find(/bot read 1$/).prompt
+    check('read prompt: with a known head, the fetched head must equal it', rh.includes(`It must equal ${H1}`), rh)
+    // Wiring at the call site: the cap, a missing count, a bad review id.
+    const cap = await run(ONE, { bot: { rerun_comment: SENT, max_rounds: 2 } }, [[/bot wait 1$/, { found: false, no_run: true, reviews: 2 }]])
+    check('no rerun when the review count is at the cap', cap.count(/bot rerun/) === 0 && cap.q(1).result === 'bot-timeout', cap.calls.map(c => c.label))
+    const nr = await run(ONE, C1, [[/bot wait 1$/, { found: false, no_run: true }]])
+    check('no rerun when the wait gives no review count', nr.count(/bot rerun/) === 0 && nr.q(1).result === 'bot-timeout', nr.calls.map(c => c.label))
+    for (const [n, id] of [['injected text', 'r1; rm -rf /'], ['missing', undefined], ['letters', 'r1']]) {
+      const bad = await run(ONE, C1, [[/bot wait 1$/, { found: true, head: H1, review_id: id, reviews: 1 }]])
+      check(`bad review id (${n}): bot-failed, no bot read`, bad.q(1).result === 'bot-failed' && bad.count(/bot read/) === 0, bad.calls.map(c => c.label))
+    }
     for (const [n, x] of [['found false', { found: false }], ['null', null]]) {
       const f = await run(ONE, {}, [[/bot read \d+( \(retry\))?$/, x]])
       check(`read ${n}: bot-failed, no triage`, f.q(1).result === 'bot-failed' && !f.has(/triage/), f.q(1))
