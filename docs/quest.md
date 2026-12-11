@@ -383,7 +383,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `merge-conflict` | The base branch conflicts with the branch in a lock file or in a version file with no target version, the resolve agent could not resolve it, a path could not be read, or the resolved merge failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
 | `sync-checks-failed` | The checks failed on the merge commit of the base branch. The merge was undone and nothing was pushed. |
 | `sync-cap` | The quest ran `SYNC_MAX` (3) syncs in one run and the base branch moved again. Run `/chaos:quest` again. |
-| `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Check the worktree, then run `/chaos:quest` again. |
+| `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Check the worktree: run `git status`. If it shows a merge in progress, run `git merge --abort`. If the merge is done but not pushed, run `git reset --hard origin/<branch>`. Then run `/chaos:quest` again. |
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
