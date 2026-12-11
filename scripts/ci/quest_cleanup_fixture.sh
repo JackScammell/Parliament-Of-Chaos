@@ -73,7 +73,7 @@ if [ "\$3 \$4" = "worktree remove" ] && [ -e "\$GHDIR/term-\$(basename "\$(dirna
     case "\$(ps -o command= -p "\$p")" in *quest_cleanup.sh*) top=\$p;; *) [ -z "\$top" ] || break;; esac
     p=\$(ps -o ppid= -p "\$p" | tr -d " ")
   done
-  [ -z "\$top" ] || kill -TERM "\$top"
+  if [ -n "\$top" ]; then touch "\$GHDIR/termsent-\$(basename "\$(dirname "\$5")")"; kill -TERM "\$top"; fi
 fi
 # "branch -D" fails for a branch with a noD marker.
 if [ "\$3 \$4" = "branch -D" ] && [ -e "\$GHDIR/noD-\$5" ]; then exit 1; fi
@@ -244,10 +244,11 @@ G -C "$REPO" worktree unlock "$WD/issue-23/wt"
 # Case 27: SIGTERM during a pass releases the lock and ends the pass (exit 130).
 mk 27; pr 27 MERGED "$(sha 27)"; touch "$WORK/gh/term-issue-27"
 runclean --work-dir "$WD" --only 27
+[ -e "$WORK/gh/termsent-issue-27" ] || fail "case 27: fake git found no quest_cleanup.sh process to signal (ps or process-tree depth)"
 [ "$CODE" = 130 ] || fail "case 27: exit $CODE, expected 130"
 printf '%s\n' "$OUT" | grep -q '^kept issue-27: interrupted$' || fail "case 27: no interrupted line"
 there "$WD/issue-27" "case 27"; gone "$WD/issue-27/lock" "case 27"
-rm -f "$WORK/gh/term-issue-27"
+rm -f "$WORK/gh/term-issue-27" "$WORK/gh/termsent-issue-27"
 WD="$WD_B"
 
 # ---------- Run C: usage errors (exit 2, nothing removed) ----------

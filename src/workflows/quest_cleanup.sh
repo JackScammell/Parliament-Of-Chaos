@@ -95,6 +95,7 @@ done
 
 REMOVED=0
 CUR=""
+N=""  # set before CUR is, but the trap runs under set -u: keep it defined
 # An interrupted pass must not leave its lock (it would block the quest for
 # LOCK_MAX_MINUTES). unlock only removes a lock that holds our text.
 trap '[ -z "$CUR" ] || { echo "kept issue-$N: interrupted"; unlock "$CUR"; }; echo "quest_cleanup.sh: interrupted" >&2; exit 130' INT TERM HUP
