@@ -41,9 +41,10 @@ with the Workflow tool. The script's args are version 2: they carry the
 contracts in `contracts`, because the script cannot read files. Bad or missing
 contracts stop the run before any agent starts.
 
-Before it starts the workflow, it prints a summary of each quest (the issue, one
+Before the cost line, it prints a summary of each quest (the issue, one
 line about the work and the start stage) and the issues that it skips.
-`--dry-run` prints the same summary and stops. For example:
+`--dry-run` prints the charter, the charter warnings, the same summary and the
+cost line, then stops. For example:
 
 ```
 Quest run: 2 quests, parallel where files allow
@@ -56,7 +57,8 @@ Quest run: 2 quests, parallel where files allow
 Skipped: #120 (closed), #121 (pr-by-other)
 ```
 
-With `--dry-run`, the header starts with `Quest dry run:`.
+The cost estimate line follows the summary. With `--dry-run`, the header starts
+with `Quest dry run:` and the run stops after the cost line.
 
 The script runs these stages for each quest:
 
@@ -348,7 +350,8 @@ quest summary at the start of the run lists these skips too.
 ## A second run continues
 
 Run `/chaos:quest` again with the same issue numbers. Each quest starts from the
-state it finds:
+state it finds. Keep this table in step with Step 7b item 5 in
+`commands/quest.md` (a check in `quest_harness.mjs` compares them):
 
 | State found | Start | Reason |
 |---|---|---|
@@ -359,7 +362,7 @@ state it finds:
 | Plan comment, no branch | Capture, then Build | `plan rev <k>, no branch` |
 | Nothing | Plan | `no plan, branch or PR yet` |
 
-The worktree is reused. The quest summary at the start of a run shows the start
+When the branch already has a worktree, the second run reuses it. The quest summary at the start of a run shows the start
 stage of each quest.
 
 The bot round count comes from GitHub, so a second run does not reset it. The
