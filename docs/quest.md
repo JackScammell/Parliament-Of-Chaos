@@ -24,6 +24,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Many issues in one run](#many-issues-in-one-run)
 - [Quest log](#quest-log)
 - [Moot](#moot)
+- [Session names](#session-names)
 - [The charter](#the-charter)
 - [Writing the charter with /chaos:setup-charter](#writing-the-charter-with-chaossetup-charter)
 - [Example charters](#example-charters)
@@ -549,6 +550,10 @@ A local run can read the marketplace files, so the tools section is checked.
 Do not use a cloud `/schedule` task: it cannot read the marketplace files on
 this computer. See `commands/moot.md`, "Run it each week".
 
+## Session names
+
+A quest shows its stage in the terminal tab (#142): `<repo> · quest #<n> · <stage>`. The stages are `plan`, `capture`, `build`, `ship`, `bot` and `after`. At the end the name shows the result, for example `PR #138 ready`, `PR #138 merged`, `needs answers` or `stopped`. The command calls `src/hooks/name_session.sh` in steps 8 and 9. Each stage agent appends its stage to the run log, and the `PostToolUse` hook shows it. The stage-line format is in the header comment of `src/hooks/name_session.sh`. `docs/hooks.md`, "Session names", has the terminals, the editor settings and the switches. The charter key `session.naming: false` turns it off.
+
 ## The charter
 
 `.github/charter.yml`, read from the base branch only. Every key is optional.
@@ -569,6 +574,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `branch.pattern` | `issue-{n}-{slug}` | Branch name. `{slug}` comes from the title (40 characters at most). |
 | `plan.detect` | `^\*\*Plan for #{n}` | First line of a plan comment that was posted by hand. The quest's own marker also counts. |
 | `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. |
+| `session.naming` | `true` | `false` stops the session names (the tab title) for this repository. See "Session names". |
 | `loops.max_rounds` | `6` | Plan and build review loops. |
 | `loops.max_fix_rounds` | `5` | Bot-fix review loop. |
 | `review.max_mutations` | `5` | Mutations the tests angle may run in loop round 1 of the build; never more than 15. |
@@ -659,17 +665,23 @@ that skips all permission checks.**
 
 | Where | Commands | Narrow allow rules |
 |---|---|---|
-| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `git ls-remote --heads origin`, `mkdir -m 700 -p`, `find <dir> -maxdepth 0 -perm …` (the issue folder check), `date -u`, `rm -f <lock>` and the lock write `( set -C; printf … > <lock> )`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
+| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `git ls-remote --heads origin`, `mkdir -m 700 -p`, `find <dir> -maxdepth 0 -perm …` (the issue folder check), `date -u`, `rm -f <lock>` and the lock write `( set -C; printf … > <lock> )`, and the session name `bash <plugin root>/src/hooks/name_session.sh --set …` and `--clear …`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)`, `Bash(bash /<absolute plugin root>/src/hooks/name_session.sh:*)` |
 | Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
+| Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(gh issue comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
+- The stage line is a `printf` with a redirect. Answer the prompt, or accept that a
+  missed line only makes the stage in the tab title late. Never grant a bare
+  `Bash(printf:*)`: with a redirect it can write any file. No narrow rule that
+  matches only the append form to `<TMPDIR>/chaos-quest/*/run-*.log` is
+  confirmed, so the row stays "none".
 - The moot makes one `gh api` call for each closed issue. To skip those prompts,
   allow `Bash(gh api repos/<owner>/<repo>/issues:*)`. That rule also lets the
   agent edit, close and delete issues and comments in that repository with no

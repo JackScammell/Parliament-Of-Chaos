@@ -337,6 +337,7 @@ Then use `/roadmap-item-scope` to expand items into specs and tasks, and `/imple
 - **Teams/Slack/Discord**: Webhook notifications via `/parliament-webhook`
 - **Activity Logging**: All events logged to `${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jsonl` (falls back to `.project-files/.telemetry/`)
 - **Security Hardened**: Path validation, HTTPS enforcement, secrets gitignored
+- **Session Names**: each session names its terminal tab `<repo> · <task>`; `/chaos:quest` adds its stage (see [docs/hooks.md](docs/hooks.md))
 
 ### Context Optimisation
 - **70% Token Reduction**: Accurate token counting, dynamic pruning, and deduplication
