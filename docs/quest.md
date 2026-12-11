@@ -79,13 +79,15 @@ The script runs these stages for each quest:
 | Model | Steps |
 |---|---|
 | Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over`, `sync: merge`, `sync: checks`, `sync: undo`, `sync: push` |
-| Sonnet when the charter does not allow a merge, else the session model | `bot wait <k>` |
+| Haiku, effort low | `bot wait <k>`, `bot rerun <k>` |
+| Opus, session effort | `bot read <k>` |
 | Session model | `panel`, `trial <k>: tester`, `after: merge check`, `sync: resolve`, and the judgement steps |
 
 The panel step sets the personal-data flag, and a miss drops the privacy reviewer. The tester
 judges each scroll step. The merge check copies the file list that the protected-path check
-reads. A bot wait with a merge allowed copies the verdict that a merge can trust. The conflict
-resolve step edits files. So these five keep the session model.
+reads. The conflict resolve step edits files. So these four keep the session model. The bot
+wait only reports that a review is there and its id. The Opus read checks the author, the head
+and the newest review before it reads the verdict (#134).
 
 The parliament panel is the floor from the review contract (security and
 correctness, plus privacy when personal data is involved), and up to three more
@@ -294,9 +296,21 @@ In the bot loop, after each bot review, in this order:
    count. Without one, a pull_request run for the PR head counts (after the
    first bot round of this run, only a run created after the newest bot
    review), or an issue_comment run created at or after the wait start minus
-   60 seconds.
+   60 seconds. The bot wait (Haiku) only reports that a review is there and its id.
+   Then the bot read (Opus) checks the review and returns the verdict, the findings and
+   the PR file list.
    Skipped runs are ignored. When the wait ends with no review, the quest
    stops with this rule, `bot-timeout`.
+
+   If no bot run starts within 10 minutes, the script (not the wait agent)
+   decides on the rerun comment. It posts the comment at most once in each
+   quest run, and only when both the bot review count on GitHub and the quest's
+   own round count are below `bot.max_rounds`, and the quest did not already
+   post the comment for this head. A resumed quest counts the reviews on
+   GitHub. After the comment, the quest waits again. A stop at `bot-timeout`
+   after no bot run started writes one log line with the reason: no re-run was
+   allowed (no review count, round cap, same head or re-run already used), or
+   the re-run comment was not posted (or the re-run step gave no result).
 2. Bot approve → `approved`. Go to After.
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
@@ -321,7 +335,7 @@ In the bot loop, after each bot review, in this order:
 
 Just before a merge, an agent reads the pull request head and its file list
 again, and the script decides again with that list. The file list from the last
-bot wait can be out of date after a fix push or a merge of the base branch. The
+bot read can be out of date after a fix push or a merge of the base branch. The
 merge check must return the full SHA: 40 lower-case hex characters. If it does
 not, the quest hands over. If the head moved, the quest hands over. A short SHA
 from an earlier agent matches when it has 7 or more characters and the full SHA
@@ -345,10 +359,10 @@ for a reason, the result line gives that reason:
 | Result line text | Meaning |
 |---|---|
 | `high known limit <id>: needs a person` | A Known limits entry is `high` or `critical`. |
-| `touches protected files: needs a person` | The file list from the bot wait or the merge check, or the files that the build changed, has a protected path. |
+| `touches protected files: needs a person` | The file list from the bot read or the merge check, or the files that the build changed, has a protected path. |
 | `bot <verdict>: needs a person` | The stop was `known-limits`, but the last bot verdict asks for changes. |
 | `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
-| `PR file list unknown: needs a person` | The bot wait or the merge check gave no file list. |
+| `PR file list unknown: needs a person` | The bot read or the merge check gave no file list. |
 | `PR head is not a full SHA: needs a person` | The merge check did not return 40 lower-case hex characters. |
 | `head changed before the merge: needs a person` | The head from the merge check, or at the merge, is not the head that the bot reviewed. |
 | `PR file list may be incomplete: needs a person` | The merge check gave no changed-file count, a count of 3000 or more, or fewer files than that count. |
@@ -372,7 +386,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 
 | Reason | Meaning |
 |---|---|
-| `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
+| `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `bot-failed` also means that the bot read could not confirm the review: the wait gave no numeric review id, or the review was not by the bot, not on the current PR head, not the newest bot review on that head, or not after the last re-run comment. Run `/chaos:quest` again. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
 | `ship-failed` | The pull request was not opened. Run the command again to continue from the pushed branch. |
 | `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. |
 | `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. |

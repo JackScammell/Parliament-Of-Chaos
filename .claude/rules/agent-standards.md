@@ -124,7 +124,8 @@ Reasons:
 > `sonnet` builders do not move, which turns the intended cost gradient upside down
 > (guide-don't-ship: Parliament sets no such default). Claude Code 2.1.339 made Claude less likely
 > to choose a costlier model than the session's when it launches a subagent. That change agrees
-> with this table: no agent asks for a model above the session model. A pin is reversible in one
+> with this table: no agent asks for a model above the session model, except the `/chaos:quest` bot read,
+> which is pinned to Opus by owner decision (#134). A pin is reversible in one
 > frontmatter line. Since v2.1.247 a first-call model 404 falls back to the session chain instead
 > of killing the subagent, which matters on Bedrock/Vertex/Foundry where the id spelling differs.
 

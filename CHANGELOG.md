@@ -36,6 +36,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **/chaos:quest: a cheaper model while the quest waits for the bot (#134).** The bot wait now
+  runs on Haiku at effort low, also when `merge.allowed` is true. This reverses the #136 rule for
+  this one step. The wait only reports that a review is there, with its id. A new bot read step on
+  Opus gives the verdict, the findings and the PR file list. It checks that the review is by the
+  bot, is on the current PR head and is the newest such review, so a wrong id from the wait stops
+  the quest with `bot-failed` and never reaches a merge.
+- **/chaos:quest: the script decides on the rerun comment.** The wait step no longer posts it. When
+  no bot run starts within 10 minutes, the script posts it through one short Haiku call, at most
+  once in each quest run, and only below `bot.max_rounds`. The cost estimate, `docs/quest.md` and
+  `review-contract.md` say the same.
+- **`agent-standards.md`: one exception to "no model above the session model".** The
+  `/chaos:quest` bot read is pinned to Opus by owner decision (#134).
 - With merge on, the merge step no longer merges the base branch itself when the pull request is
   behind. The sync step does it. The hand-over reason `behind merge head is not a full SHA` is
   gone (#140).
