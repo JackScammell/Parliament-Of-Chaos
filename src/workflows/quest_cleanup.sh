@@ -22,7 +22,9 @@
 #   5  detached HEAD
 #   6  PR state: gh failed, no PR, or an open PR (merged first, then closed)
 #   7  uncommitted changes (files that .gitignore matches go with the worktree)
-#   8  commits not on GitHub (HEAD is not the PR head, and not at the upstream)
+#   8  commits not on GitHub (HEAD is not the PR head, and not at the upstream).
+#      A closed PR that was not merged has no merge to vouch for the upstream
+#      ref, so there HEAD must equal the PR head: "HEAD is not the closed PR head".
 #      Known limit: the upstream is the local tracking ref. No fetch with prune
 #      runs, so a remote branch deleted after the merge can hide a commit.
 #   9  lock taken by another run (checked before each removal)
@@ -89,6 +91,10 @@ for d in "$WORK_REAL" "$TMP_REAL/chaos-quest"; do
 done
 
 REMOVED=0
+CUR=""
+# An interrupted pass must not leave its lock (it would block the quest for
+# LOCK_MAX_MINUTES). unlock only removes a lock that holds our text.
+trap '[ -z "$CUR" ] || unlock "$CUR"; exit 130' INT TERM HUP
 
 first_line() { printf '%s' "$1" | sed -n '1p'; }
 # Remove the lock, but only when it still holds our text.
@@ -118,6 +124,7 @@ while IFS= read -r DIR <&3; do
   if ! ( set -C; printf 'cleanup-%s\n' $$ > "$DIR/lock" ) 2>/dev/null; then
     keep "locked by a run"; continue
   fi
+  CUR="$DIR"
 
   # Rule 4: worktree (a link is refused: it could point at another worktree).
   WT="$DIR/wt"
@@ -160,6 +167,9 @@ EOF2
   # Rule 8: commits not on GitHub.
   HEAD_SHA=$(git -C "$WT" rev-parse HEAD)
   if [ "$HEAD_SHA" != "$PRHEAD" ]; then
+    if [ "$PRSTATE" != MERGED ]; then
+      keep_unlock "HEAD is not the closed PR head"; continue
+    fi
     if git -C "$WT" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
       K=$(git -C "$WT" rev-list --count '@{u}..HEAD')
       if [ "$K" != 0 ]; then

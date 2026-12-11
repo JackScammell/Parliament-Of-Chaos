@@ -66,6 +66,8 @@ if [ "\$3 \$4" = "worktree remove" ]; then
   d="\$(dirname "\$5")"
   [ -e "\$GHDIR/steal2-\$(basename "\$d")" ] && echo other > "\$d/lock"
 fi
+# A term marker: the script gets SIGTERM during "worktree remove" (the pass is the parent of the command substitution).
+if [ "\$3 \$4" = "worktree remove" ] && [ -e "\$GHDIR/term-\$(basename "\$(dirname "\$5")")" ]; then kill -TERM "\$(ps -o ppid= -p "\$PPID" | tr -d " ")"; fi
 # "branch -D" fails for a branch with a noD marker.
 if [ "\$3 \$4" = "branch -D" ] && [ -e "\$GHDIR/noD-\$5" ]; then exit 1; fi
 exec "$REAL_GIT" "\$@"
@@ -116,6 +118,7 @@ mk 5; pr 5 MERGED "$(sha 5)"
 G -C "$REPO" push -q origin --delete b5 2>/dev/null; G -C "$REPO" update-ref -d refs/remotes/origin/b5
 G -C "$REPO" merge-base --is-ancestor b5 main && fail "setup case 5: b5 is already merged into main"
 mk 6 nopush; pr 6 CLOSED "$(sha 6)"
+mk 26; pr 26 CLOSED "$MAIN_SHA"
 mk 7; pr 7 MERGED "$(sha 7)"; echo 20261210T0000 > "$WD/issue-7/lock"
 mk 17; pr 17 MERGED "$(sha 17)"; echo old > "$WD/issue-17/lock"; touch -t 202001010000 "$WD/issue-17/lock"
 mkdir -m 700 -p "$WD/issue-8"
@@ -151,6 +154,7 @@ line 5 "removed issue-5: worktree, branch b5, folder (PR #105 merged)" "case 5"
 branch_exists b5 && fail "case 5: branch b5 still exists"; gone "$WD/issue-5" "case 5"
 line 6 "branch b6 kept (not merged locally)" "case 6"; line 6 "removed issue-6" "case 6"
 branch_exists b6 || fail "case 6: branch b6 is gone"; gone "$WD/issue-6" "case 6"
+line 26 "kept issue-26: HEAD is not the closed PR head" "case 26 (closed, stale upstream)"; there "$WD/issue-26/wt" "case 26"; gone "$WD/issue-26/lock" "case 26"
 line 7 "kept issue-7: locked by a run" "case 7"
 [ "$(cat "$WD/issue-7/lock")" = 20261210T0000 ] || fail "case 7: the fresh lock changed"; there "$WD/issue-7/wt" "case 7"
 line 17 "removed issue-17" "case 7 (stale lock)"; gone "$WD/issue-17" "case 7 (stale lock)"
@@ -198,6 +202,13 @@ gone "$WD/issue-32" "run B only 32"
 printf '%s\n' "$OUT" | grep -qF "issue-31:" && fail "run B only 32: issue-31 was not ignored"
 there "$WD/issue-31/wt" "run B only 32"
 
+# One pass: a skipped folder and a finished folder together.
+mk 33; pr 33 MERGED "$(sha 33)"
+runclean --work-dir "$WD" --skip 31
+[ "$CODE" = 0 ] && [ ! -s "$WORK/err" ] || fail "run B mixed: exit $CODE or stderr"
+line 31 "kept issue-31: in this run" "run B mixed"; there "$WD/issue-31/wt" "run B mixed"
+line 33 "removed issue-33: worktree, branch b33, folder (PR #133 merged)" "run B mixed"; gone "$WD/issue-33" "run B mixed"
+
 # ---------- Run D: races and failures that need a fake git or rm ----------
 WD_B="$WD"; WD="$WORK/link/chaos-quest/o-d"; mkdir -p "$WD"; chmod 755 "$WD"
 mk 19; pr 19 MERGED "$(sha 19)"; touch "$WORK/gh/steal2-issue-19"
@@ -223,6 +234,12 @@ line 23 "kept issue-23: git worktree remove failed" "case 23"
 there "$WD/issue-23/wt" "case 23"; gone "$WD/issue-23/lock" "case 23"
 branch_exists b23 || fail "case 23: branch b23 is gone"
 G -C "$REPO" worktree unlock "$WD/issue-23/wt"
+# Case 27: SIGTERM during a pass releases the lock and ends the pass (exit 130).
+mk 27; pr 27 MERGED "$(sha 27)"; touch "$WORK/gh/term-issue-27"
+runclean --work-dir "$WD" --only 27
+[ "$CODE" = 130 ] || fail "case 27: exit $CODE, expected 130"
+there "$WD/issue-27" "case 27"; gone "$WD/issue-27/lock" "case 27"
+rm -f "$WORK/gh/term-issue-27"
 WD="$WD_B"
 
 # ---------- Run C: usage errors (exit 2, nothing removed) ----------
