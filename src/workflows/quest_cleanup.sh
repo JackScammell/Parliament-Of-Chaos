@@ -101,8 +101,9 @@ trap '[ -z "$CUR" ] || { echo "kept ${CUR##*/}: interrupted"; unlock "$CUR"; }; 
 
 first_line() { printf '%s' "$1" | sed -n '1p'; }
 # Remove the lock, but only when it still holds our text.
-unlock() { [ "$(cat "$1/lock" 2>/dev/null)" = "cleanup-$$" ] && rm -f "$1/lock"; CUR=""; return 0; }
-keep() { echo "kept issue-$N: $1"; }
+unlock() { [ "$(cat "$1/lock" 2>/dev/null)" = "cleanup-$$" ] && rm -f "$1/lock"; return 0; }
+# keep and the removal below end the trap coverage for the folder (CUR).
+keep() { CUR=""; echo "kept issue-$N: $1"; }
 keep_unlock() { unlock "$DIR"; keep "$1"; }
 
 while IFS= read -r DIR <&3; do
@@ -222,10 +223,12 @@ EOF2
   fi
   if ! ERR=$(rm -rf -- "$DIR" 2>&1) || [ -e "$DIR" ]; then
     unlock "$DIR"
+    CUR=""
     echo "kept issue-$N: $DONE, folder remove failed: $(first_line "$ERR")$NOTE"
     continue
   fi
 
+  CUR=""  # the folder is gone: a late signal must not report it as kept
   # Report.
   REMOVED=$((REMOVED + 1))
   if [ -z "$NOTE" ]; then

@@ -624,7 +624,7 @@ and no model do this: the main session runs the shipped script
   also skips it.
 
 The script keeps a folder with changes not yet committed, commits not on
-GitHub, an open PR or a current lock. It never runs `git worktree remove --force`.
+GitHub (for a closed PR that was not merged: a HEAD that is not the PR head), an open PR or a current lock. It never runs `git worktree remove --force`.
 It runs `git branch -D` only for a merged PR whose head equals the local branch
 tip. It never deletes a remote branch. Only `wt` is checked: mutation worktrees
 (`mut-r<seq>`) in the folder are removed without checks. Files that `.gitignore` matches are removed with the worktree.
@@ -645,7 +645,7 @@ line for each folder: `removed issue-<n>: …` or `kept issue-<n>: <reason>`.
 | `uncommitted changes` | Commit and push, or discard, then run again. |
 | `1 commit not on GitHub`, `<k> commits not on GitHub`, `HEAD is not on GitHub` | Push the commits or discard them, then run again. |
 | `HEAD is not the closed PR head` | The PR is closed, not merged, and the worktree holds other commits. A push does not help, because a closed PR head does not follow pushes. Check the branch, then use the manual step below if the work is not needed. |
-| `interrupted` | The pass got INT, TERM or HUP (exit 130). The lock is released. Run again. |
+| `interrupted` | The pass got INT, TERM or HUP (exit 130). The lock is released. Run again. If the next run prints `no worktree` for the same issue, remove the folder by hand (manual step below). |
 | `lock taken by another run` | Run again later. |
 | `worktree [and branch] removed, lock taken by another run` | Wait for that run, then remove the folder by hand. |
 | `git worktree remove failed: …` | Read the error, then remove the worktree by hand. |

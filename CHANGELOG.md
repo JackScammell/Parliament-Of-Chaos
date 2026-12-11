@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `src/workflows/quest_cleanup.sh`, removes the worktree, the local branch and the issue folder
   of each quest whose pull request is merged or closed. The command runs it at the start of a run
   (new Step 5a) and, for merged quests, at the end (Step 9). It keeps a folder with changes not yet
-  committed, commits not on GitHub, an open pull request or a current lock. It never runs
+  committed, commits not on GitHub (for a closed PR that was not merged: a HEAD that is not the PR head), an open pull request or a current lock. It never runs
   `git worktree remove --force`, runs `git branch -D` only for a merged pull request whose head
   equals the local branch tip, and never deletes a remote branch. The new flag `--no-cleanup` skips it for one run.
   The new charter key `cleanup.after_merge` (default `true`) stops it for a repository. The
