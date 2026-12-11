@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# ============================================================================
+# Parliament of Chaos - test for src/workflows/quest_cleanup.sh (#141)
+#
+# Runs the cleanup script offline on a temporary repository with a fake gh.
+# Run A: one work folder and 16 cases. Run B: --skip and --only. Run C: usage
+# errors. Then a drift check between the script and commands/quest.md.
+# Needs bash, git and jq (the fake gh runs the script's real --jq expression).
+# ============================================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+CLEAN="$ROOT/src/workflows/quest_cleanup.sh"
+QUEST_MD="$ROOT/commands/quest.md"
+
+command -v jq >/dev/null 2>&1 || { echo "ERROR: jq not found; the cleanup fixture needs jq for the fake gh" >&2; exit 2; }
+
+WORK="$(mktemp -d)"
+trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
+FAIL=0
+fail() { echo "FAIL quest_cleanup: $*"; FAIL=1; }
+
+# A local git config (signing, hooks, templates) must not change the result.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
+G() { git -c init.defaultBranch=main "$@"; }
+
+mkdir -p "$WORK/real" "$WORK/bin" "$WORK/gh"
+ln -s "$WORK/real" "$WORK/link"
+WD="$WORK/link/chaos-quest/o-r"
+mkdir -p "$WD"
+
+G init -q --bare "$WORK/origin.git"
+G clone -q "$WORK/origin.git" "$WORK/repo" 2>/dev/null
+REPO="$WORK/repo"
+echo base > "$REPO/f.txt"; G -C "$REPO" add f.txt; G -C "$REPO" commit -qm base
+G -C "$REPO" push -q origin main 2>/dev/null
+MAIN_SHA="$(G -C "$REPO" rev-parse HEAD)"
+G init -q "$WORK/repo2"; G -C "$WORK/repo2" commit -q --allow-empty -m base
+
+# The fake gh takes exactly the call the script makes, and runs its --jq text.
+JQ_EXPR='.[] | select(.isCrossRepository | not) | "\(.number) \(.state) \(.headRefOid)"'
+grep -qF -- "$JQ_EXPR" "$CLEAN" || fail "the script no longer holds the jq expression the fake gh expects"
+cat > "$WORK/bin/gh" <<'GH'
+#!/usr/bin/env bash
+if [ "$#" -ne 10 ] || [ "$1 $2 $3 $4 $5 $7 $8 $9" != "pr list --state all --head --json number,state,headRefOid,isCrossRepository --jq" ] \
+   || [ "${10}" != "$JQ_EXPR" ]; then
+  echo "unexpected gh call: $*" >&2; exit 99
+fi
+[ -e "$GHDIR/$6.fail" ] && exit 1
+[ -e "$GHDIR/$6.json" ] || { echo "[]" > "$GHDIR/$6.json"; }
+jq -r "${10}" "$GHDIR/$6.json"
+GH
+chmod +x "$WORK/bin/gh"
+
+# mk <n> [nopush]: folder issue-<n>, worktree wt on branch b<n> with one commit.
+mk() {
+  local d="$WD/issue-$1"
+  mkdir -m 700 -p "$d"
+  G -C "$REPO" worktree add -q -b "b$1" "$d/wt" main
+  echo "$1" > "$d/wt/c$1.txt"; G -C "$d/wt" add .; G -C "$d/wt" commit -qm "c$1"
+  [ "${2:-}" = nopush ] || G -C "$d/wt" push -q -u origin "b$1" 2>/dev/null
+}
+sha() { G -C "$WD/issue-$1/wt" rev-parse HEAD; }
+# pr <n> <STATE> <head sha> [cross]
+pr() {
+  jq -n --argjson n "$((100 + $1))" --arg s "$2" --arg h "$3" --argjson c "${4:-false}" \
+    '[{number:$n,state:$s,headRefOid:$h,isCrossRepository:$c}]' > "$WORK/gh/b$1.json"
+}
+# runclean <args...>: output in $OUT, exit code in $CODE.
+runclean() {
+  OUT="$(TMPDIR="$WORK/link" GHDIR="$WORK/gh" JQ_EXPR="$JQ_EXPR" PATH="$WORK/bin:$PATH" bash "$CLEAN" --repo-path "$REPO" "$@" 2>"$WORK/err")"
+  CODE=$?
+}
+# line <n> <text>: the output line for issue-<n> holds the text.
+line() { printf '%s\n' "$OUT" | grep -F -- "issue-$1:" | grep -qF -- "$2" || fail "$3: issue-$1 line lacks '$2' (got: $(printf '%s\n' "$OUT" | grep -F -- "issue-$1:"))"; }
+gone() { [ ! -e "$1" ] || fail "$2: $1 still exists"; }
+there() { [ -e "$1" ] || fail "$2: $1 is gone"; }
+wt_listed() { G -C "$REPO" worktree list --porcelain | grep -qF -- "$1"; }
+branch_exists() { G -C "$REPO" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
+
+# ---------- Run A ----------
+mk 1; pr 1 MERGED "$(sha 1)"
+G -C "$REPO" worktree add -q --detach "$WD/issue-1/mut-r1" main
+mk 2; pr 2 MERGED "$(sha 2)"; echo x > "$WD/issue-2/wt/dirty.txt"
+mk 3; pr 3 OPEN "$(sha 3)"
+mk 4; pr 4 MERGED "$(sha 4)"; echo y > "$WD/issue-4/wt/l.txt"; G -C "$WD/issue-4/wt" add .; G -C "$WD/issue-4/wt" commit -qm local
+mk 5; pr 5 MERGED "$(sha 5)"
+G -C "$REPO" push -q origin --delete b5 2>/dev/null; G -C "$REPO" update-ref -d refs/remotes/origin/b5
+G -C "$REPO" merge-base --is-ancestor b5 main && fail "setup case 5: b5 is already merged into main"
+mk 6 nopush; pr 6 CLOSED "$(sha 6)"
+mk 7; pr 7 MERGED "$(sha 7)"; echo 20261210T0000 > "$WD/issue-7/lock"
+mk 17; pr 17 MERGED "$(sha 17)"; echo old > "$WD/issue-17/lock"; touch -t 202001010000 "$WD/issue-17/lock"
+mkdir -m 700 -p "$WD/issue-8"
+mk 9; touch "$WORK/gh/b9.fail"
+mk 10; pr 10 MERGED "$(sha 10)"; mv "$WD/issue-10" "$WORK/target10"; ln -s "$WORK/target10" "$WD/issue-10"
+mk 20; pr 20 MERGED "$(sha 20)"; chmod 770 "$WD/issue-20"
+mkdir -m 700 -p "$WD/issue-11"; G -C "$WORK/repo2" worktree add -q -b b11 "$WD/issue-11/wt"; pr 11 MERGED "$MAIN_SHA"
+mk 12; pr 12 MERGED "$(sha 12)"; G -C "$WD/issue-12/wt" checkout -q --detach
+mk 13 nopush; pr 13 MERGED "$MAIN_SHA"
+mk 14; pr 14 MERGED "$MAIN_SHA"
+mk 15; pr 15 CLOSED "$(sha 15)" true
+mk 16; pr 16 MERGED "$(sha 16)"; mkdir -p "$WD/issue-16/sub"; echo z > "$WD/issue-16/sub/f"; chmod 500 "$WD/issue-16/sub"
+
+runclean --work-dir "$WD"
+[ "$CODE" = 0 ] || fail "run A: exit $CODE ($(head -c 300 "$WORK/err"))"
+[ ! -s "$WORK/err" ] || fail "run A: stderr: $(head -c 300 "$WORK/err")"
+
+line 1 "removed issue-1: worktree, branch b1, folder (PR #101 merged)" "case 1"
+gone "$WD/issue-1" "case 1"; branch_exists b1 && fail "case 1: branch b1 still exists"
+wt_listed "issue-1/wt" && fail "case 1: wt still listed"; wt_listed "issue-1/mut-r1" && fail "case 1: mut-r1 still listed"
+line 2 "kept issue-2: uncommitted changes" "case 2"
+there "$WD/issue-2/wt" "case 2"; branch_exists b2 || fail "case 2: branch gone"; gone "$WD/issue-2/lock" "case 2"
+line 3 "kept issue-3: PR #103 is open" "case 3"; gone "$WD/issue-3/lock" "case 3"; there "$WD/issue-3/wt" "case 3"
+line 4 "kept issue-4: 1 commit not on GitHub" "case 4"; gone "$WD/issue-4/lock" "case 4"; there "$WD/issue-4/wt" "case 4"
+line 5 "removed issue-5: worktree, branch b5, folder (PR #105 merged)" "case 5"
+branch_exists b5 && fail "case 5: branch b5 still exists"; gone "$WD/issue-5" "case 5"
+line 6 "branch b6 kept (not merged locally)" "case 6"; line 6 "removed issue-6" "case 6"
+branch_exists b6 || fail "case 6: branch b6 is gone"; gone "$WD/issue-6" "case 6"
+line 7 "kept issue-7: locked by a run" "case 7"
+[ "$(cat "$WD/issue-7/lock")" = 20261210T0000 ] || fail "case 7: the fresh lock changed"; there "$WD/issue-7/wt" "case 7"
+line 17 "removed issue-17" "case 7 (stale lock)"; gone "$WD/issue-17" "case 7 (stale lock)"
+line 8 "kept issue-8: no worktree" "case 8"
+line 9 "kept issue-9: PR state unknown" "case 9"; gone "$WD/issue-9/lock" "case 9"; there "$WD/issue-9/wt" "case 9"
+line 10 "kept issue-10: not a private folder" "case 10 (link)"; there "$WORK/target10/wt" "case 10"
+line 20 "kept issue-20: not a private folder" "case 10 (mode 770)"; there "$WD/issue-20/wt" "case 10"
+line 11 "kept issue-11: not a worktree of" "case 11"; there "$WD/issue-11/wt" "case 11"
+line 12 "kept issue-12: detached HEAD" "case 12"; there "$WD/issue-12/wt" "case 12"
+line 13 "kept issue-13: HEAD is not on GitHub" "case 13"; there "$WD/issue-13/wt" "case 13"; branch_exists b13 || fail "case 13: branch gone"
+line 14 "removed issue-14" "case 14"; gone "$WD/issue-14" "case 14"
+line 15 "kept issue-15: no PR" "case 15"; there "$WD/issue-15/wt" "case 15"
+if [ "$(id -u)" = 0 ]; then
+  echo "SKIP case 16: root ignores folder modes"
+else
+  line 16 "folder remove failed" "case 16"
+  gone "$WD/issue-16/wt" "case 16"; branch_exists b16 && fail "case 16: branch b16 still exists"; gone "$WD/issue-16/lock" "case 16"
+fi
+chmod -R u+w "$WD/issue-16" 2>/dev/null
+
+# ---------- Run B: --skip and --only ----------
+WD="$WORK/link/chaos-quest/o-s"; mkdir -p "$WD"
+mk 31; pr 31 MERGED "$(sha 31)"
+runclean --work-dir "$WD" --skip 31
+line 31 "kept issue-31: in this run" "run B skip"; there "$WD/issue-31/wt" "run B skip"
+runclean --work-dir "$WD" --only 99
+[ -z "$OUT" ] || fail "run B only: expected no output, got: $OUT"; there "$WD/issue-31/wt" "run B only"
+
+# ---------- Run C: usage errors (exit 2, nothing removed) ----------
+usage_case() {
+  local name="$1"; shift
+  runclean "$@"
+  [ "$CODE" = 2 ] || fail "run C $name: exit $CODE, expected 2"
+  there "$WD/issue-31/wt" "run C $name"; wt_listed "issue-31/wt" || fail "run C $name: worktree record is gone"
+}
+usage_case "no --work-dir"
+usage_case "outside TMPDIR" --work-dir "$WORK/repo"
+usage_case "--skip abc" --work-dir "$WD" --skip abc
+usage_case "no name part" --work-dir "$WORK/link/chaos-quest"
+usage_case "dotdot" --work-dir "$WD/.."
+
+# ---------- Drift check ----------
+STEP54="$(awk '/^4\. \*\*Lock\.\*\*/{f=1} f&&/^5\. /{exit} f' "$QUEST_MD")"
+[ -n "$STEP54" ] || fail "drift: Step 5.4 not found in commands/quest.md"
+[ "$(printf '%s\n' "$STEP54" | grep -cF '12 hours (`LOCK_MAX_MINUTES=720`')" = 1 ] || fail "drift: Step 5.4 must hold the marker '12 hours (\`LOCK_MAX_MINUTES=720\`' once"
+[ "$(printf '%s\n' "$STEP54" | grep -cE '[0-9]+ hours')" = 1 ] || fail "drift: Step 5.4 must hold the number of hours once"
+grep -qx 'LOCK_MAX_MINUTES=720' "$CLEAN" || fail "drift: the script lacks the line LOCK_MAX_MINUTES=720"
+for f in "$QUEST_MD" "$CLEAN"; do
+  grep -qF -- '\( -perm -020 -o -perm -002 \)' "$f" || fail "drift: $f lacks the private-folder find expression"
+done
+
+[ "$FAIL" = 0 ] && echo "quest_cleanup_fixture: all cases passed"
+exit "$FAIL"
