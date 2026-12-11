@@ -72,9 +72,6 @@ def summarise(issues_path, comments_dir, since, until):
         if isinstance(n, bool) or not isinstance(n, int) or issue.get("stateReason") in SKIPPED_STATES:
             continue
         loaded = _load(os.path.join(comments_dir, "comments-{}.json".format(n)))
-        if loaded is None:
-            unreadable += 1
-            continue
         if not isinstance(loaded, list):
             unreadable += 1
             continue

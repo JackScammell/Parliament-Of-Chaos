@@ -3,7 +3,7 @@
 
 Run by moot_fixture.sh: moot_tests.py ROOT WORK. Made-up data only, no network.
 """
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 root, work = sys.argv[1:]
 sys.path.insert(0, os.path.join(root, "src", "workflows"))
 sys.path.insert(0, os.path.join(root, "src", "moot"))
@@ -92,6 +92,10 @@ check("parse: the newest of two unreadable logs hides the valid log", nb[0] is N
 nb = ql.parse([comment(None, body=junk, at="2026-01-01T00:00:00Z"), comment(ok, at="2026-01-03T00:00:00Z"), comment(None, body=junk, at="2026-01-05T00:00:00Z")])
 check("parse: oldest-first, the newest unreadable log hides the valid log", nb[0] is None and nb[1] == 1 and nb[2] == 2, nb)
 nb = ql.parse([comment(None, body=junk, at="2026-01-03T00:00:00Z"), comment(ok, at="2026-01-03T00:00:00Z")])
+nb = ql.parse([{**comment(ok), "created_at": None}, comment(None, body=junk, at="2026-01-04T00:00:00Z")])
+check("parse: a dated unreadable log hides an undated valid log", nb == (None, 1, 1), nb)
+nb = ql.parse([comment(ok, at="2026-01-04T00:00:00Z"), {**comment(None, body=junk), "created_at": None}])
+check("parse: an undated unreadable log does not hide a dated valid log", nb[0] is not None and nb[2] == 1, nb)
 check("parse: on a time tie the valid log wins", nb[0] is not None and nb[1] == 1 and nb[2] == 1, nb)
 
 # quest.md names what the post step runs (text presence)
@@ -99,6 +103,14 @@ qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
                "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
     check("quest.md names %s" % needle, needle in qm)
+# the flags quest.md names must be the flags the parser accepts
+m = re.search(r'quest_log\.py" render(.*?)> <dir>/quest-log\.md', qm, re.S)
+doc_flags = re.findall(r"--[a-z-]+", m.group(1)) if m else []
+check("quest.md: the render step names five flags", sorted(doc_flags) == ["--cc-version", "--log", "--quest-version", "--started", "--stopped"], doc_flags)
+dr = cli(*[x for f in doc_flags for x in (f, lf if f == "--log" else "2026-01-01T00:00:00Z")])
+check("quest.md: the render step flags are accepted by quest_log.py", dr.returncode == 0 and bool(m), dr.stderr)
+sr = cli("--stop", "workflow-error")
+check("quest.md: --stop workflow-error is accepted by quest_log.py", "--stop workflow-error" in qm and sr.returncode == 0, sr.stderr)
 
 # summarise
 # filter-comments (the Step 3 filter of commands/moot.md)
@@ -174,11 +186,19 @@ d = os.path.join(work, "ur"); os.makedirs(d)
 json.dump([{"number": 1, "stateReason": "COMPLETED"}], open(os.path.join(d, "issues.json"), "w"))
 json.dump([[comment(None, body=junk)]], open(os.path.join(d, "comments-1.json"), "w"))
 ur = moot.summarise(os.path.join(d, "issues.json"), d, "2026-01-01", "2026-01-08")
+check("unreadable-log: a bad log fires and the issue is done by hand", [p["code"] for p in ur["problems"]] == ["unreadable-log"] and ur["by_hand"] == [1], ur)
+# a comments file that is not a list (own folder)
+d = os.path.join(work, "nl"); os.makedirs(d)
+json.dump([{"number": 1, "stateReason": "COMPLETED"}], open(os.path.join(d, "issues.json"), "w"))
 json.dump({"not": "a list"}, open(os.path.join(d, "comments-1.json"), "w"))
 nl = moot.summarise(os.path.join(d, "issues.json"), d, "2026-01-01", "2026-01-08")
 check("unreadable-log: a comments file that is not a list is unreadable, not by hand", nl["by_hand"] == [] and nl["unreadable"] == 1, nl)
-json.dump([[comment(None, body=junk)]], open(os.path.join(d, "comments-1.json"), "w"))
-check("unreadable-log: a bad log fires and the issue is done by hand", [p["code"] for p in ur["problems"]] == ["unreadable-log"] and ur["by_hand"] == [1], ur)
+# an older valid log under a newer unreadable one: by hand AND unreadable
+d = os.path.join(work, "hid"); os.makedirs(d)
+json.dump([{"number": 1, "stateReason": "COMPLETED"}], open(os.path.join(d, "issues.json"), "w"))
+json.dump([[comment(ok, at="2026-01-03T00:00:00Z"), comment(None, body=junk, at="2026-01-04T00:00:00Z")]], open(os.path.join(d, "comments-1.json"), "w"))
+hid = moot.summarise(os.path.join(d, "issues.json"), d, "2026-01-01", "2026-01-08")
+check("unreadable-log: a newer unreadable log puts the issue by hand and counts once", hid["by_hand"] == [1] and hid["unreadable"] == 1 and hid["quests"] == 0, hid)
 
 # discover
 def market(name, plugins, files=()):

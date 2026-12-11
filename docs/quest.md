@@ -376,7 +376,8 @@ skipped issues, or when the Workflow tool is missing.
 logs of the issues closed in the last 7 days, or in the date range given. Only
 logs from `OWNER`, `MEMBER` and `COLLABORATOR` comments count. Closed issues with
 no readable newest log show as "done by hand"; an unreadable newest log also
-counts as `unreadable-log`.
+counts as `unreadable-log`. A comments file that is missing or is not a JSON list
+counts only as `unreadable-log`, not as "done by hand".
 
 It writes the report `docs/findings/<until>-moot.md` and proposes one change for
 each problem. Each proposal has an owner tag: `repo` (a file of this repository)
@@ -533,8 +534,9 @@ that skips all permission checks.**
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
 - The moot makes one `gh api` call for each closed issue. To skip those prompts,
-  allow `Bash(gh api repos/<owner>/<repo>/issues:*)`. That rule also allows write
-  calls to the issues of that repository.
+  allow `Bash(gh api repos/<owner>/<repo>/issues:*)`. That rule also lets the
+  agent edit, close and delete issues and comments in that repository with no
+  prompt (for example `-X DELETE`). Prefer to answer the prompts.
 - **To confirm each merge yourself, leave `gh pr merge` out of the allow list.**
   The run then pauses at the merge and waits for your answer.
 - `gh api` reaches the whole GitHub API. Prefer to answer its prompts, or allow

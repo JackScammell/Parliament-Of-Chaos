@@ -99,10 +99,11 @@ python3 "${CLAUDE_PLUGIN_ROOT}/src/moot/moot.py" summarise \
 
 `summarise` counts only quest logs from `OWNER`, `MEMBER` or `COLLABORATOR`
 comments. An issue with no readable newest log counts under `by_hand`; when that
-log is unreadable, it also counts as `unreadable-log`.
+log is unreadable, it also counts as `unreadable-log`. A comments file that is
+missing or is not a JSON list counts only as `unreadable-log`, not under `by_hand`.
 
-It prints a stats JSON: `quests`, `by_hand` (issues with no log), `outcomes`,
-`clean_merges`, `stages`, `loops`, `bot_cap`, `fallbacks`, `stop_reasons`,
+It prints a stats JSON: `quests`, `by_hand` (issues with no readable newest log),
+`outcomes`, `clean_merges`, `stages`, `loops`, `bot_cap`, `fallbacks`, `stop_reasons`,
 `known_limits` and `problems`. A problem is `{ code, detail }`. The codes and
 thresholds are in `docs/quest.md`, "Moot". The limit for a slow stage is the
 constant `SLOW_STAGE_MINUTES` at the top of `moot.py`.

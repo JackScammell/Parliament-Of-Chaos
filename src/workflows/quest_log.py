@@ -214,7 +214,7 @@ def parse_log(body):
 
 
 def parse(comments):
-    """(newest valid log or None, count of valid logs, count of unreadable logs).
+    """(newest log when it is valid, else None; count of valid logs; count of unreadable logs).
 
     When the newest log comment is unreadable, the result is None: an older valid log
     is not shown as current. On a time tie the valid log wins.
