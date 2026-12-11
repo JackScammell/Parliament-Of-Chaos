@@ -13,6 +13,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
 
+## [1.37.0] - 2026-12-11
+
+### Added
+
+- **/chaos:quest: cleanup of finished quests (#141).** A new script,
+  `src/workflows/quest_cleanup.sh`, removes the worktree, the local branch and the issue folder
+  of each quest whose pull request is merged or closed. The command runs it at the start of a run
+  (new Step 5a) and, for merged quests, at the end (Step 9). It keeps a folder with changes not yet
+  committed, commits not on GitHub, an open pull request or a current lock. It never uses
+  `--force` and never deletes a remote branch. The new flag `--no-cleanup` skips it for one run.
+  The new charter key `cleanup.after_merge` (default `true`) stops it for a repository. The
+  quest lock is now written with noclobber. To run it without prompts, allow
+  `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`.
+
 ## [1.36.0] - 2026-12-11
 
 ### Added
@@ -1474,6 +1488,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.37.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.36.0...v1.37.0
 [1.36.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.3...v1.35.0
 [1.34.3]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.2...v1.34.3

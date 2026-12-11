@@ -27,7 +27,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Writing the charter with /chaos:setup-charter](#writing-the-charter-with-chaossetup-charter)
 - [Example charters](#example-charters)
 - [Permissions](#permissions)
-- [After a run: remove the worktrees](#after-a-run-remove-the-worktrees)
+- [After a run: cleanup](#after-a-run-cleanup)
 
 ## How a quest runs
 
@@ -520,6 +520,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
+| `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` or `false` stops the cleanup, with a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 
 A round, minute or count value that is not a positive whole number falls back to
@@ -584,6 +585,7 @@ that skips all permission checks.**
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(gh issue comment:*)` |
+| Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `git worktree list`, `git status`, `git rev-list`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
@@ -601,15 +603,52 @@ that skips all permission checks.**
 - `Bash(gh api graphql:*)` allows every GraphQL query and mutation, not only
   `resolveReviewThread`. Allow it only when you accept that, or leave it out
   and answer each prompt.
+- Allowing `quest_cleanup.sh` allows the removals in it. The script accepts only
+  a work folder under `${TMPDIR:-/tmp}/chaos-quest/`, but any `--repo-path`.
 - `/chaos:setup-charter` needs `gh repo view`, `gh pr list`, `gh api`,
   `git fetch`, `git show`, `git worktree add` and `git worktree remove`,
   `git push -u origin <branch>` and `gh pr create`. It never needs `gh pr merge`.
 
-## After a run: remove the worktrees
+## After a run: cleanup
 
-The worktrees stay after a run, because a later bot round or a person may need
-them. When a quest's pull request is merged or closed, remove its worktree from
-your checkout:
+A quest leaves a worktree, a local branch and an issue folder. The cleanup
+removes all three when the quest's pull request is merged or closed. No agent
+and no model do this: the main session runs the shipped script
+[`src/workflows/quest_cleanup.sh`](../src/workflows/quest_cleanup.sh).
+
+- **At the start of a run** (Step 5a of the command), for the folders of earlier
+  runs. A folder of this run is never touched.
+- **At the end of a run** (Step 9), for each quest of this run whose PR is merged.
+- **Turn it off** for one run with `--no-cleanup`. Turn it off for the
+  repository with `cleanup.after_merge: false` in the charter. `--dry-run`
+  also skips it.
+
+The script keeps a folder with changes not yet committed, commits not on
+GitHub, an open PR or a current lock. It never uses `--force` and never deletes
+a remote branch. Files that `.gitignore` matches are removed with the worktree.
+The rules and the output format are in the header of the script. It prints one
+line for each folder: `removed issue-<n>: …` or `kept issue-<n>: <reason>`.
+
+| `kept` reason | What to do |
+|---|---|
+| `in this run` | Nothing. The end of the run or the next run deals with it. |
+| `not a private folder` | Check who made the folder, then remove it by hand. |
+| `locked by a run` | Wait for that run. Remove a lock older than 12 hours by hand only if no run is active. |
+| `no worktree` | Use the manual step below, when the quest is finished. |
+| `not a worktree of <repo_path>` | Check the folder, then use the manual step below. |
+| `detached HEAD` | Use the manual step below. |
+| `PR state unknown (gh failed)` | Run `gh auth status`, then run again. |
+| `no PR` | Use the manual step below, when the quest is finished. |
+| `PR #<p> is open` | Nothing. The next run after a merge or close removes it. |
+| `uncommitted changes` | Commit and push, or discard, then run again. |
+| `1 commit not on GitHub`, `<k> commits not on GitHub`, `HEAD is not on GitHub` | Push the commits or discard them, then run again. |
+| `lock taken by another run` | Run again later. |
+| `git worktree remove failed: …` | Read the error, then remove the worktree by hand. |
+| `worktree and branch removed, folder remove failed: …` | Remove the folder by hand. |
+| `removed` line with `branch <b> kept (not merged locally)` | Check the branch. Run `git branch -D <b>` if it holds no work. |
+
+For the other cases (a kept folder, a quest with no PR, or a run where the
+cleanup is off), remove the worktree from your checkout:
 
 ```
 git worktree remove "${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt"
