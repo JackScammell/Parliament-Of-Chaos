@@ -257,7 +257,7 @@ check('Step 7b start table: same (Start, Reason) pairs, same order, as docs/ques
 const SKIP_TOKEN = '[A-Za-z][A-Za-z0-9-]*'
 const steps3to5Text = questRaw.slice(questRaw.indexOf('### Step 3'), questRaw.indexOf('### Step 6'))
 // This pattern must match the result-line format in commands/quest.md steps 3-5.
-const resultLine = /`#<n> \u2192 (?:skipped|stopped): ([A-Za-z][A-Za-z0-9-]*)/
+const resultLine = new RegExp('`#<n> \u2192 (?:skipped|stopped): (' + SKIP_TOKEN + ')')
 const resultTokens = new Set([...steps3to5Text.matchAll(new RegExp(resultLine.source, 'g'))].map(m => m[1]))
 const looseLines = steps3to5Text.split('\n').filter(l => /\u2192 (?:skipped|stopped):/.test(l))
 const item6 = step7b.slice(step7b.indexOf('6. **Skipped line.**'), step7b.indexOf('7. **Untrusted text.**'))
@@ -266,7 +266,7 @@ const docsPara = docsRaw.slice(docsRaw.indexOf('The command itself skips an issu
 const docsTokens = new Set([...docsPara.slice(0, docsPara.indexOf('Each result line')).matchAll(new RegExp('`(' + SKIP_TOKEN + ')`', 'g'))].map(m => m[1]))
 const same = (x, y) => x.size === y.size && [...x].every(t => y.has(t))
 const diff = (x, y) => [...x].filter(t => !y.has(t))
-check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 6 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
+check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 6 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 6) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
 check('commands/trial.md: Step 6 guard-error line; no "exact text" wording in either file', trialMd.includes('When the report says `guard: "error"`, print `status_line`') && !/the exact text from your prompt/.test(testerMd + trialMd))
 check('argsBlock: a line without a key throws a named Stop', (() => { try { P.argsBlock('workdir=/x\nhello'); return false } catch (e) { return e.constructor.name === 'Stop' && e.reason === 'trial-guard-error' } })())
 check('argsBlock: the fence is longer than the longest backtick run', P.argsBlock('check=a ` ` ``b').startsWith('```trial-args\n') && P.argsBlock('check=```x```').startsWith('````trial-args\n'))
