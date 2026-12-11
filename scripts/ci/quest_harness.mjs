@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunAllowed, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -693,11 +693,11 @@ const cases_ = [
   ['bot rerun: the script decides on one re-run comment; the read checks the review (#134)', async () => {
     const SENT = '/rerun-sentinel-134', NR = { found: false, no_run: true, reviews: 0 }, PO = '2026-01-01T00:10:00Z'
     const C1 = { bot: { rerun_comment: SENT } }
-    const RA = o => P.rerunAllowed(Object.assign({ reviews: 0, botRound: 0, maxRounds: 4, head: H1, rerunFor: null, reruns: 0 }, o))
-    check('rerunAllowed: one allowed row', RA({}) === '')
+    const RA = o => P.rerunRefusal(Object.assign({ reviews: 0, botRound: 0, maxRounds: 4, head: H1, rerunFor: null, reruns: 0 }, o))
+    check('rerunRefusal: one allowed row', RA({}) === '')
     for (const [n, o, why] of [['reviews 1.5', { reviews: 1.5 }, 'no review count'], ['reviews -1', { reviews: -1 }, 'no review count'], ['reviews missing', { reviews: undefined }, 'no review count'], ['reviews at the cap', { reviews: 4 }, 'round cap'], ['low reviews, botRound at the cap', { reviews: 0, botRound: 4 }, 'round cap'], ['rerunFor is the head', { rerunFor: H1 }, 'same head'], ['reruns 1', { reruns: 1 }, 're-run already used']])
-      check(`rerunAllowed: ${n} -> ${why}`, RA(o) === why)
-    check('rerunAllowed: no head -> true (the reruns counter caps it)', RA({ head: null }) === '')
+      check(`rerunRefusal: ${n} -> ${why}`, RA(o) === why)
+    check('rerunRefusal: no head -> allowed (the reruns counter caps it)', RA({ head: null }) === '')
     const r = await run(ONE, C1, [[/bot wait 1$/, NR]])
     const wp = r.calls.filter(c => /bot wait \d+$/.test(c.label)).map(c => c.prompt), rp = r.calls.filter(c => /bot rerun \d+$/.test(c.label))
     check('rerun path: one rerun, no retry, then a second wait and a read', rp.length === 1 && !r.has(/bot rerun \d+ \(retry\)$/) && r.count(/bot wait \d+$/) === 2 && r.count(/bot read \d+$/) === 1 && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
@@ -735,6 +735,8 @@ const cases_ = [
     const nr = await run(ONE, C1, [[/bot wait 1$/, { found: false, no_run: true }]])
     check('no rerun without a review count: the log names the reason', nr.log.some(l => l.includes('no re-run is allowed: no review count')), nr.log)
     check('no rerun when the wait gives no review count', nr.count(/bot rerun/) === 0 && nr.q(1).result === 'bot-timeout', nr.calls.map(c => c.label))
+    const ru = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true, posted_at: PO }], [/bot wait 2$/, { ...NR, reviews: 1 }]])
+    check('no second rerun: the log names the reason', ru.count(/bot rerun/) === 1 && ru.q(1).result === 'bot-timeout' && ru.log.some(l => l.includes('no re-run is allowed: re-run already used')), ru.log)
     for (const [n, id] of [['injected text', 'r1; rm -rf /'], ['missing', undefined], ['letters', 'r1'], ['21 digits', '1'.repeat(21)]]) {
       const bad = await run(ONE, C1, [[/bot wait 1$/, { found: true, head: H1, review_id: id, reviews: 1 }]])
       check(`bad review id (${n}): bot-failed, no bot read`, bad.q(1).result === 'bot-failed' && bad.count(/bot read/) === 0, bad.calls.map(c => c.label))

@@ -273,7 +273,7 @@ In the bot loop, after each bot review, in this order:
    GitHub. After the comment, the quest waits again. A stop at `bot-timeout`
    after no bot run started writes one log line with the reason: no re-run was
    allowed (no review count, round cap, same head or re-run already used), or
-   the re-run comment was not posted.
+   the re-run comment was not posted (or the re-run step gave no result).
 2. Bot approve → `approved`. Go to After.
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
