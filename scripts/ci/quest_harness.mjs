@@ -1222,6 +1222,7 @@ const cases_ = [
       ['undo returns clean false', R({ resolved: [] }).concat([[/sync: undo$/, { head: H1, clean: false }]]), 'sync-failed', true, 'unpushed merge commit'],
       ['old_head not a full SHA', [onceSync(Object.assign({}, SYM, { old_head: 'HEAD~1' }))], 'sync-failed', false, null],
       ['conflict base_sha not a full SHA', [onceSync(Object.assign({}, SYC, { base_sha: 'origin/main; git push --force' }))], 'sync-failed', false, null],
+      ['conflict with no files and no rows', [onceSync(Object.assign({}, SYC, { files: [], versions: [] }))], 'sync-failed', false, null],
       ['clean merge: from_base outside the base files', [onceSync(Object.assign({}, SYM, { from_base: ['src/q.js'] }))], 'sync-failed', true, null],
       ['clean merge: changed_vs_base outside the PR files', [onceSync(Object.assign({}, SYM, { changed_vs_base: ['src/q.js'] }))], 'sync-failed', true, null],
       ['clean merge: changed_vs_base holds a base-only file', [onceSync(Object.assign({}, SYM, { changed_vs_base: ['docs/x.md'] }))], 'sync-failed', true, null],
@@ -1235,6 +1236,8 @@ const cases_ = [
       const r = await run(ONE, {}, rules)
       check(`bad result (${name}): ${reason}, undo ${undo}, no push, no wait 2`, r.q(1).result === reason && r.has(/sync: undo$/) === undo && !r.has(/sync: push$/) && !r.has(/bot wait 2$/) && (!text || r.q(1).line.includes(text)), r.q(1).line)
     }
+    const nf = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: [], versions: [] }))])
+    check('conflict with no files and no rows: no resolve call', !nf.has(/sync: resolve$/))
     const bs = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { base_sha: 'origin/main; git push --force' }))])
     check('conflict base_sha not a full SHA: no resolve call', !bs.has(/sync: resolve$/))
   }],
@@ -1254,6 +1257,8 @@ const cases_ = [
     check('full mode, no commands, no user path: the trial skips and the push goes on', !sk.has(/sync: undo$/) && sk.has(/sync: push$/), sk.q(1))
     const ge = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })]])
     check('trial guard error: undo, trial-guard-error, no push', ge.q(1).result === 'trial-guard-error' && ge.has(/sync: undo$/) && !ge.has(/sync: push$/), ge.q(1))
+    const geU = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })], [/sync: undo$/, { head: H9, clean: true }]])
+    check('trial guard error and a failed undo: sync-failed with the unpushed note wins', geU.q(1).result === 'sync-failed' && geU.q(1).line.includes('unpushed merge commit') && !geU.has(/sync: push$/), geU.q(1).line)
     for (const [name, push, undo] of [['rejected', { push_rejected: true }, true], ['not on the remote', { push_rejected: false, on_remote: false }, true], ['another head', { head: H9, pushed: true, on_remote: true }, false]]) {
       const r = await run(ONE, {}, [onceSync(SYM), [/sync: push$/, Object.assign({ head: H5 }, push)]])
       check(`push ${name}: push-failed, undo ${undo}, no wait 2, no hand-over`, r.q(1).result === 'push-failed' && r.has(/sync: undo$/) === undo && !r.has(/bot wait 2$/) && !r.has(/hand over$/), r.q(1))
