@@ -747,7 +747,7 @@ SN_RC="${PIPESTATUS[0]}"
 set -e
 [ "$SN_RC" -eq 0 ] || fail "session_name_fixture.sh failed"
 if grep -q "^session-name-fixture: PASSED WITH SKIPS" "$SN_LOG"; then
-  SKIPPED=$((SKIPPED + 1)); SKIP_LABELS="${SKIP_LABELS:+$SKIP_LABELS, }session-names-case-20 (PyYAML missing)"
+  SKIPPED=$((SKIPPED + 1)); SKIP_LABELS="${SKIP_LABELS:+$SKIP_LABELS, }session-names (see SKIP lines)"
 fi
 rm -f "$SN_LOG"
 

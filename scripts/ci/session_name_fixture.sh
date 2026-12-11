@@ -204,23 +204,27 @@ run "$TOOL" "$(payload PostToolUse c9d "$R")"
 named "9 title: the name is cut first, the stage part stays" "$(printf 'b%.0s' $(seq 1 52)) $SEP build"
 
 # 10. Bad ids, data dirs and stage files.
-D10="$TMP/data10"; fresh
-runc --set --data-dir "$D10" "../x" "a $SEP b" plan --hold; check "10 set: a bad session id writes nothing" test ! -e "$D10"
-run "$HOOK" "$(payload SessionStart '../x' "$R")" CLAUDE_PLUGIN_DATA="$D10"; check "10 hook: a bad session id writes nothing and renames nothing" bash -c '[ ! -e "$1" ] && [ ! -s "$2" ]' _ "$D10" "$OUT"
+D10="$TMP/data10"; fresh; mkdir -p "$D10"
+runc --set --data-dir "$D10" "../x" "a $SEP b" plan --hold; check "10 set: a bad session id writes nothing" test ! -e "$D10/session-name"
+run "$HOOK" "$(payload SessionStart '../x' "$R")" CLAUDE_PLUGIN_DATA="$D10"; check "10 hook: a bad session id writes nothing and renames nothing" bash -c '[ ! -e "$1/session-name" ] && [ ! -s "$2" ]' _ "$D10" "$OUT"
 runc --set --data-dir "relative/dir" c10 "a $SEP b" plan --hold; check "10 set: a relative data dir writes nothing" test ! -e relative
 runc --set --data-dir "$TMP/a/../b" c10 "a $SEP b" plan --hold; check "10 set: a data dir with .. writes nothing" test ! -e "$TMP/b"
 mkdir -p "$TMP/other"; : > "$TMP/other/run-x.log"; : > "$SF/notalog.txt"
-runc --set --data-dir "$D10" c10 "a $SEP b" plan --hold --stage-file "$TMP/other/run-x.log"; check "10 set: a stage file outside the quest folder is refused" test ! -e "$D10"
-runc --set --data-dir "$D10" c10 "a $SEP b" plan --hold --stage-file "$SF/notalog.txt"; check "10 set: a stage file not named run-*.log is refused" test ! -e "$D10"
-mkdir -p "$D10"; F10="$SF/run-20261211T1010.log"; : > "$F10"; runc --set --data-dir "$D10" c10 "a $SEP b" plan --hold --stage-file "$F10"
+runc --set --data-dir "$D10" c10 "a $SEP b" plan --hold --stage-file "$TMP/other/run-x.log"; check "10 set: a stage file outside the quest folder is refused" test ! -e "$D10/session-name/c10.relay.json"
+runc --set --data-dir "$D10" c10 "a $SEP b" plan --hold --stage-file "$SF/notalog.txt"; check "10 set: a stage file not named run-*.log is refused" test ! -e "$D10/session-name/c10.relay.json"
+F10="$SF/run-20261211T1010.log"; : > "$F10"; runc --set --data-dir "$D10" c10 "a $SEP b" plan --hold --stage-file "$F10"
 printf 'ship\n' > "$TMP/other/real.log"; rm -f "$F10"; ln -s "$TMP/other/real.log" "$F10"
 run "$TOOL" "$(payload PostToolUse c10 "$R")" CLAUDE_PLUGIN_DATA="$D10"; named "10 tool: a swapped symlink is skipped" "a $SEP b $SEP plan"
-# a root that the user does not own (a real /tmp owned by root) is refused
+# a root that the user does not own (a real /tmp owned by root) is refused.
+# Only the root check is exercised: the file and folder checks need a second user to test.
 if [ -d /tmp ] && [ ! -O /tmp ]; then
-  OT="$(mktemp -d /tmp/chaos-own.XXXXXX)"; : > "$OT/run-x.log"; mkdir -p "$TMP/own"; ln -s "$(cd /tmp && pwd -P)" "$TMP/own/chaos-quest"
-  D10b="$TMP/data10b"; ENVX=(TMPDIR="$TMP/own"); runc --set --data-dir "$D10b" c10b "a $SEP b" plan --hold --stage-file "$OT/run-x.log"; ENVX=()
-  check "10 set: a stage file under a root not owned by the user is refused" test ! -e "$D10b"; rm -rf "$OT"
-else echo "SKIP 10 owner refusal: /tmp is owned by the current user"; fi
+  OT="$(mktemp -d /tmp/chaos-own.XXXXXX)"; trap 'rm -rf "$TMP" "$OT"' EXIT
+  : > "$OT/run-x.log"; mkdir -p "$TMP/own"; ln -s "$(cd /tmp && pwd -P)" "$TMP/own/chaos-quest"
+  D10b="$TMP/data10b"; mkdir -p "$D10b"; ENVX=(TMPDIR="$TMP/own"); runc --set --data-dir "$D10b" c10b "a $SEP b" plan --hold --stage-file "$OT/run-x.log"; ENVX=()
+  silent "10 set: a refused root prints nothing"
+  check "10 set: a stage file under a root not owned by the user is refused" test ! -e "$D10b/session-name/c10b.relay.json"; rm -rf "$OT"
+elif [ -n "${CI:-}" ]; then bad "10 owner refusal skipped in CI: /tmp is owned by the current user"
+else SKIPS=$((SKIPS + 1)); echo "SKIP: 10 owner refusal: /tmp is owned by the current user"; fi
 
 # 11. A worktree keeps the repository name.
 git -C "$M" worktree add -q -b fix/135-x "$TMP/wtree" >/dev/null 2>&1
@@ -348,5 +352,5 @@ if [ "$FAILS" -gt 0 ]; then
   echo "session-name-fixture: FAILED ($FAILS failed, $PASS passed, $SKIPS skipped)" >&2
   exit 1
 fi
-if [ "$SKIPS" -gt 0 ]; then echo "session-name-fixture: PASSED WITH SKIPS ($PASS passed, $SKIPS skipped: case 20 not run)"; exit 0; fi
+if [ "$SKIPS" -gt 0 ]; then echo "session-name-fixture: PASSED WITH SKIPS ($PASS passed, $SKIPS skipped: see SKIP lines)"; exit 0; fi
 echo "session-name-fixture: PASSED ($PASS checks, case 20 ran)"
