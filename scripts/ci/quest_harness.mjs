@@ -145,6 +145,13 @@ const empty = RC({})
 check('charter: {} gives every default', JSON.stringify(empty.charter) === JSON.stringify(P.DEFAULTS) && !empty.warnings.length)
 check('charter: {} keeps merge.allowed false', empty.charter.merge.allowed === false)
 check('charter: "true" is not true', RC({ merge: { allowed: 'true' } }).charter.merge.allowed === false)
+for (const [label, raw, want, warns] of [
+  ['{}', {}, true, 0], ['true', { cleanup: { after_merge: true } }, true, 0], ['false', { cleanup: { after_merge: false } }, false, 0],
+  ["'no'", { cleanup: { after_merge: 'no' } }, false, 1], ["'false'", { cleanup: { after_merge: 'false' } }, false, 1],
+]) {
+  const r = RC(raw)
+  check(`charter: cleanup.after_merge ${label} -> ${want}, ${warns} warning(s)`, r.charter.cleanup.after_merge === want && r.warnings.length === warns, r.warnings)
+}
 check('charter: max_mutations 40 -> 15', RC({ review: { max_mutations: 40 } }).charter.review.max_mutations === 15)
 const foo = RC({ foo: 1 })
 check('charter: unknown key gives one warning', foo.warnings.length === 1, foo.warnings)

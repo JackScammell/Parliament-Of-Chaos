@@ -1,7 +1,7 @@
 ---
 description: Take one or more issues from plan to pull request, then through the review bot, under the repository charter
 effort: high
-argument-hint: "<issue links or numbers...> [--sequential] [--dry-run] [--charter <path>] [--allow-external <n>]"
+argument-hint: "<issue links or numbers...> [--sequential] [--dry-run] [--charter <path>] [--allow-external <n>] [--no-cleanup]"
 ---
 
 # Quest
@@ -25,7 +25,7 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
 
 ```
 /chaos:quest <issue links or numbers...> [--sequential] [--dry-run]
-             [--charter <path>] [--allow-external <n>]
+             [--charter <path>] [--allow-external <n>] [--no-cleanup]
 ```
 
 **Examples**:
@@ -49,6 +49,7 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
   (step 2).
 - `--allow-external <n>`: accept issue `<n>` although its author is outside the
   trust list. Give the flag once for each such issue.
+- `--no-cleanup`: skip the cleanup of finished quests (step 5a and step 9) for this run.
 
 ## Process
 
@@ -89,6 +90,11 @@ pull request branch cannot give itself merge rights.
    - `batch.max_issues`: a positive whole number, else `3`.
    - `merge.allowed`: true only when the value is exactly the boolean `true`.
      The text `"true"` or `yes` counts as false.
+   - `cleanup.after_merge`: the cleanup (step 5a and step 9) runs when the key is
+     missing or is exactly the boolean `true`. Any other value, also the text
+     `"false"` or `no`, stops the cleanup for this run. Print one line that says so.
+     The workflow script (`quest.js`) also gives a charter warning for a value
+     that is not a boolean.
    - `pr.skill`: text, else empty (plain `gh`).
    - `after.request_review`: a list of logins, else empty.
 6. **No charter on the base branch.** Print:
@@ -195,12 +201,17 @@ For each issue that is not skipped:
    `mkdir -m 700 -p <dir> <dir>/plans <dir>/reviews <dir>/bot`.
    `mkdir -p` accepts a folder that another user made first, for example on a
    shared `/tmp`. So check the folder: run `[ -O <dir> ] && [ ! -L <dir> ]`
-   and check that `stat` shows no group or other write bit. If a check fails,
+   and check that `find <dir> -maxdepth 0 \( -perm -020 -o -perm -002 \) -print`
+   prints nothing. `src/workflows/quest_cleanup.sh` uses the same check. Change
+   both together. If a check fails,
    skip the issue with `#<n> → stopped: folder-not-private (the issue folder <dir> is not private). Needs a person.`
-4. **Lock.** If `<dir>/lock` exists and is less than 12 hours old, skip the
-   issue with `#<n> → skipped: already-running (another quest run holds <dir>/lock).`
-   A lock older than 12 hours is stale after a crash: replace it. Otherwise
-   write `run_stamp` to `<dir>/lock`. With `--dry-run`, do not write the lock.
+4. **Lock.** If `<dir>/lock` exists and is younger than the lock age limit,
+   skip the issue with `#<n> → skipped: already-running (another quest run holds <dir>/lock).`
+   A lock older than the lock age limit is stale after a crash: remove it with
+   `rm -f`. Then write the lock with `( set -C; printf '%s\n' <run_stamp> > <dir>/lock )`.
+   If that write fails, skip the issue as `already-running`. With `--dry-run`,
+   do not write the lock. The lock age limit is 12 hours (`LOCK_MAX_MINUTES=720`
+   in `src/workflows/quest_cleanup.sh`). Change both together.
 5. Write `<dir>/issue.json`: the issue object from step 3 with only the
    trusted comments, plus `"author_association"` and `"dropped_comments": <count>`.
 6. Write `<dir>/brief.md`: the repository, the base branch, `repo_path`, the
@@ -208,13 +219,34 @@ For each issue that is not skipped:
    writing rules (`writing.rules`) as a list.
 7. Touch `<dir>/run-<run_stamp>.log`.
 
+### Step 5a — Clean up finished quests
+
+Run this step after Step 5 (the folders of this run exist and are locked) and
+before Step 6.
+
+1. Skip the step with `--dry-run`, `--no-cleanup` or a `cleanup.after_merge`
+   value that is not `true` (step 2.5). Print one line, for example
+   `Cleanup: skipped (dry run).`
+2. Run `bash "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_cleanup.sh" --repo-path <repo_path> --work-dir <work_dir> --skip <n> ...`
+   with one `--skip` for each issue that this run locked in step 5.
+3. Issues that steps 3–5 skipped (closed, untrusted, stopped, already running)
+   get no `--skip`. The script's own PR and lock checks decide for them. A closed
+   issue whose PR is merged is thus cleaned when a person names it again.
+4. Print each output line of the script. A non-zero exit prints one line
+   ("The cleanup failed: <stderr>") and the run continues.
+
+The script removes the worktree, the local branch and the issue folder of each
+finished quest (its PR is merged or closed). It keeps a folder with uncommitted
+changes, commits not on GitHub, an open PR or a current lock. `docs/quest.md`
+gives the keep rules.
+
 ### Step 6 — `--dry-run`
 
 With `--dry-run`, print and stop here (start no workflow):
 
 - The charter source and `charter_raw` as YAML.
 - Warnings you can see without the script: keys outside the charter reference
-  in `docs/quest.md`, `merge.allowed` that is not a boolean, and the removed
+  in `docs/quest.md`, `merge.allowed` or `cleanup.after_merge` that is not a boolean, and the removed
   keys `review.pass` and `stop.on_repeat`. Say that the full list of warnings
   comes from the script at run time.
 - The quest summary (step 7b) and the cost line (step 7a), in the order of Step 7b item 8.
@@ -453,13 +485,23 @@ Display only.
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.` (no stage reported times, so no `took` part)
    - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`
-7. Print `agent_calls` and the run id on one line.
-8. Say: "Details for each quest (worktree, issue folder, plan comment links,
+7. **Clean up merged quests.** Run this after the locks are removed (item 1).
+   The script keeps a folder with a lock younger than the lock age limit, so this
+   run's own lock would keep it. Skip it with `--no-cleanup`, `--dry-run` or a
+   `cleanup.after_merge` value that is not `true`. For each quest whose `result`
+   is `merged` or `already-merged`, run
+   `bash "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_cleanup.sh" --repo-path <repo_path> --work-dir <work_dir> --only <n>`
+   and print its lines. The script checks the PR state itself: it does not trust
+   the workflow result. A non-zero exit prints one line ("The cleanup failed:
+   <stderr>") and the command goes on.
+8. Print `agent_calls` and the run id on one line.
+9. Say: "Details for each quest (worktree, issue folder, plan comment links,
    Known limits ids, and the builder with its model and call count) are in the
    result. Ask to see them." Print them only when the person asks.
 
-The worktrees stay after the run, because a later bot round or a person may
-need them. `docs/quest.md` gives the `git worktree remove` step.
+A worktree stays while its PR is open, because a later bot round or a person
+may need it. The next run removes it after the PR is merged or closed (step 5a).
+`docs/quest.md` gives the manual `git worktree remove` step for other cases.
 
 ## Safety
 
@@ -472,6 +514,9 @@ need them. `docs/quest.md` gives the `git worktree remove` step.
   `.github/charter.yml`, `.github/workflows/**`, a `CODEOWNERS` file or
   `.claude-plugin/**` is never merged by a quest.
 - Nothing in this command runs SQL against a shared or live server.
+- The cleanup never uses `--force` and never deletes a remote branch. It keeps a
+  folder with changes not yet committed or commits not on GitHub. Files that
+  `.gitignore` matches are removed with the worktree.
 
 ## Related Commands
 
