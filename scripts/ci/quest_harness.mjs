@@ -543,6 +543,8 @@ const cases_ = [
       check('stage line: one line for each change of stage, none for the later calls of a stage', lines.every((c, i) => lines.findIndex(d => d.prompt.match(/printf '%s\\n' '(\w+)'/)[1] === c.prompt.match(/printf '%s\\n' '(\w+)'/)[1]) === i), lines.map(c => c.label))
       const nb = await run(ONE, {}, [], { run_stamp: 'bad' })
       check('stage line: a bad run_stamp sends no stage line and warns', !nb.calls.some(c => c.prompt.includes("printf '%s\\n'")) && nb.res.warnings.some(w => /args\.run_stamp is not a stamp/.test(w)), nb.res.warnings)
+      const two = await run([{ n: 1 }, { n: 2 }])
+      check('stage line: each issue folder gets its own build stage line', [1, 2].every(n => two.calls.some(c => c.prompt.includes(`printf '%s\\n' 'build' >> '/tmp/cq/issue-${n}/run-20260101T0900.log'`))), two.calls.map(c => c.label))
     }
     const r = await run(ONE)
     check('happy: handed over', r.q(1).result === 'handed-over', r.q(1))

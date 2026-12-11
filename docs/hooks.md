@@ -467,7 +467,7 @@ The plugin gives each Claude Code session a name in the terminal tab. The name t
 
 ### Wiring
 
-`SessionStart`, `UserPromptSubmit`, `UserPromptExpansion` and `Stop` run `name_session.sh`. `PostToolUse` (matcher `Bash`) runs `name_session_tool.sh`. Each entry has `"timeout": 5` and is not async, because `terminalSequence` needs a synchronous hook. A `SessionStart` with the source `compact` or `resume` keeps a live quest state; `startup` and `clear` drop it.
+`SessionStart`, `UserPromptSubmit`, `UserPromptExpansion` and `Stop` run `name_session.sh`. `PostToolUse` (matcher `Bash`) runs `name_session_tool.sh`. Each entry has `"timeout": 5` and is not async, because `terminalSequence` needs a synchronous hook. A `SessionStart` with the source `compact` or `resume` keeps a live quest state; `startup` and `clear` drop a live quest state; every other source keeps it.
 
 ### Name format
 
@@ -529,7 +529,7 @@ State is in `<base>/session-name/`, where `<base>` is `CLAUDE_PLUGIN_DATA`, else
 - The quest asks one permission prompt for each stage change unless you accept the rule for the session.
 - The stage depends on the agents. An agent that does not run the `printf` leaves the stage as it was: the name is late, not wrong. A line that is not a stage word is ignored.
 - `/chaos:quest` shows the stage with `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'`. No narrow permission rule for only this form is confirmed (see `docs/quest.md`, "Permissions").
-- The hook state folder is created inside an existing data folder only. Hook mode does not create the data folder.
+- The hook state folder is created inside an existing data folder only. Neither mode creates the data folder. The scripts create only the last folder, `session-name`, inside an existing data folder.
 
 ---
 

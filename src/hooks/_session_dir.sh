@@ -24,7 +24,12 @@ session_state_dir() {
   case "$base" in /*) ;; *) return 1 ;; esac
   case "$base" in *..*) return 1 ;; esac
   base="${base%/}"
-  if [ -z "$given" ] && [ -z "${CLAUDE_PLUGIN_DATA:-}" ] && [ -L "$base" ]; then return 1; fi
+  if [ -z "$given" ] && [ -z "${CLAUDE_PLUGIN_DATA:-}" ]; then
+    local proj real
+    proj="$(cd "$CLAUDE_PROJECT_DIR" 2>/dev/null && pwd -P)" || return 1
+    real="$(cd "$base" 2>/dev/null && pwd -P)" || return 1
+    [ "$real" = "$proj/.project-files/.telemetry" ] || return 1
+  fi
   [ ! -L "$base/session-name" ] || return 1
   [ ! -e "$base/session-name" ] || [ -O "$base/session-name" ] || return 1
   printf '%s\n' "$base/session-name"

@@ -383,7 +383,10 @@ is exactly `false`. Just before the Workflow call, run one command:
 bash ${CLAUDE_PLUGIN_ROOT}/src/hooks/name_session.sh --set --data-dir "${CLAUDE_PLUGIN_DATA}" "$CLAUDE_CODE_SESSION_ID" '<repo> · quest #<n>' <start stage> --hold --stage-file <dir>/run-<run_stamp>.log
 ```
 
-`<repo>` is the base name of `repo_path` (for example `Parliament-Of-Chaos`), the same name that the hook gives. Put the name in single quotes and write an embedded single quote as `'\''`. The run log from step 5 item 7 must already exist: the command writes nothing when a stage file is missing. `<start stage>` is
+`<repo>` is the base name of `repo_path` (for example `Parliament-Of-Chaos`), the
+same name that the hook gives. Put the name in single quotes and write an embedded
+single quote as `'\''`. The run log from step 5 item 7 must already exist: the
+command writes nothing when a stage file is missing. `<start stage>` is
 `plan`, `capture`, `build` or `bot`, from the step 7b start table. For a batch,
 use `quest #<n> +<m>`, give the earliest start stage of the issues, and pass one
 `--stage-file` for each issue. The command prints nothing. If it fails, go on:
@@ -519,7 +522,9 @@ Display only.
    `bash ${CLAUDE_PLUGIN_ROOT}/src/hooks/name_session.sh --clear --data-dir "${CLAUDE_PLUGIN_DATA}" "$CLAUDE_CODE_SESSION_ID" '<repo> · quest #<n> · <result>'`.
    `<result>` is, for example, `PR #138 ready`, `PR #138 merged`, `needs answers` or
    `stopped`. For a batch, use `quest #<n> +<m>` in the name and `<d> done, <j> stopped` as
-   the result. The command prints nothing, and a failure does not stop the command. Run it on every exit after step 8, also when the Workflow call fails or the run stops (the result is then `stopped`).
+   the result. The command prints nothing, and a failure does not stop the command.
+   Run it on every exit after step 8, also when the Workflow call fails or the run
+   stops (the result is then `stopped`).
 
 After you merge one pull request of a batch, run `/chaos:quest` again for the
 other open pull requests: the sync step brings them up to date with the base

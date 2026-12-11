@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests for src/hooks/name_session.sh and name_session_tool.sh (#142).
-# Pure bash and jq, plus PyYAML for case 20 only. Fake cmux, tmux and zellij
+# Pure bash and jq, plus PyYAML for case 20 only. Case numbers are cited in docs/hooks.md, quest.js and
+# hook_fixture.sh: do not renumber. Fake cmux, tmux and zellij
 # programs record their argv. No network and no real terminal. Every case runs
 # under `env -i`, so no inherited CMUX_*, TMUX, ZELLIJ or CLAUDE_* value reaches it.
 # Run by hand or from hook_fixture.sh (the Gate job runs that one).
@@ -45,19 +46,21 @@ payload() {
     '{hook_event_name: $e, session_id: $s, cwd: $c, prompt: $p, command_name: $n, command_args: $a}'
 }
 
+# sealed <VAR=value ...> <cmd...>: the one sealed env prefix. Callers pass CLAUDE_PLUGIN_DATA themselves.
+sealed() { env -i PATH="${SEALED_PATH:-$FAKEBIN:/usr/bin:/bin}" HOME="$TMP" TMPDIR="$TMP" FAKE_LOG="$LOG" "$@"; }
 RC=0; OUT="$TMP/out"; ERR="$TMP/err"
 # run <script> <payload> [VAR=value ...]: sealed run; sets RC; stdout in $OUT, stderr in $ERR.
 run() {
   local script="$1" pl="$2"; shift 2
   printf '%s' "$pl" > "$TMP/pl.json"
-  env -i PATH="$FAKEBIN:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CLAUDE_PLUGIN_DATA="$DATA" FAKE_LOG="$LOG" "$@" \
+  sealed CLAUDE_PLUGIN_DATA="$DATA" "$@" \
     bash "$script" < "$TMP/pl.json" > "$OUT" 2> "$ERR"
   RC=$?
 }
 # runc <args...> [VAR=value ...]: sealed command-mode run. Variables go first via ENVX.
 ENVX=()
 runc() {
-  env -i PATH="$FAKEBIN:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CLAUDE_PLUGIN_DATA="$DATA" FAKE_LOG="$LOG" ${ENVX[@]+"${ENVX[@]}"} \
+  sealed CLAUDE_PLUGIN_DATA="$DATA" ${ENVX[@]+"${ENVX[@]}"} \
     bash "$HOOK" "$@" > "$OUT" 2> "$ERR"
   RC=$?
 }
@@ -174,7 +177,7 @@ fresh; run "$HOOK" "$(payload SessionStart c7 "$R")"; named "7 no tool: escape o
 HANG="$TMP/hang"; mkdir -p "$HANG"
 printf '#!/bin/bash\necho $$ > "%s/hang.pid"\nsleep 30\n' "$TMP" > "$HANG/cmux"; chmod +x "$HANG/cmux"
 printf '{"hook_event_name":"SessionStart","session_id":"c8","cwd":"%s"}' "$R" > "$TMP/pl8.json"
-hookcap() { env -i PATH="$FAKEBIN:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CLAUDE_PLUGIN_DATA="$DATA" FAKE_LOG="$LOG" "$@" bash "$HOOK" < "$TMP/pl8.json" 2>&1; }
+hookcap() { sealed CLAUDE_PLUGIN_DATA="$DATA" "$@" bash "$HOOK" < "$TMP/pl8.json" 2>&1; }
 SECONDS=0; cap="$(hookcap CMUX_SOCKET_PATH=/x CMUX_SURFACE_ID=s CMUX_BUNDLED_CLI_PATH="$HANG/cmux")"; d=$SECONDS
 check "8 hang: the hook ends in 5 seconds or less" test "$d" -le 5
 pid="$(cat "$TMP/hang.pid" 2>/dev/null)"; gone=0
@@ -232,7 +235,7 @@ check "14 expansion: chaos:quest writes no state" bash -c 'ls "$1"/c14* >/dev/nu
 
 # 15. An old state is ignored and removed.
 runc --set --data-dir "$DATA" c15 "proj $SEP quest #1" plan --hold
-python3 -c 'import os,sys,time; t=time.time()-13*3600; os.utime(sys.argv[1],(t,t))' "$DATA/session-name/c15.relay.json"
+touch -t "$(date -v-13H +%Y%m%d%H%M 2>/dev/null || date -d '13 hours ago' +%Y%m%d%H%M)" "$DATA/session-name/c15.relay.json"
 run "$TOOL" "$(payload PostToolUse c15 "$R")"; silent "15 old state: renames nothing"
 check "15 old state: removed" test ! -e "$DATA/session-name/c15.relay.json"
 
@@ -240,7 +243,7 @@ check "15 old state: removed" test ! -e "$DATA/session-name/c15.relay.json"
 REC="$TMP/rec"; mkdir -p "$REC"; RLOG="$TMP/rec.log"
 printf '#!/bin/bash\necho jq >> "%s"\nexec "%s" "$@"\n' "$RLOG" "$(command -v jq)" > "$REC/jq"; printf '#!/bin/bash\necho git >> "%s"\nexec /usr/bin/git "$@"\n' "$RLOG" > "$REC/git"; chmod +x "$REC/jq" "$REC/git"
 D16="$TMP/data16"; mkdir -p "$D16"
-runrec() { printf '%s' "$1" > "$TMP/pl.json"; shift; SECONDS=0; env -i PATH="$REC:$FAKEBIN:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CLAUDE_PLUGIN_DATA="$D16" FAKE_LOG="$LOG" bash "$TOOL" < "$TMP/pl.json" > "$OUT" 2> "$ERR"; RC=$?; }
+runrec() { printf '%s' "$1" > "$TMP/pl.json"; shift; SECONDS=0; SEALED_PATH="$REC:$FAKEBIN:/usr/bin:/bin" sealed CLAUDE_PLUGIN_DATA="$D16" bash "$TOOL" < "$TMP/pl.json" > "$OUT" 2> "$ERR"; RC=$?; }
 rm -f "$RLOG"; runrec "$(payload PostToolUse c16 "$R")"
 check "16 fast exit: no state folder, no jq, no git, no output" bash -c '[ ! -e "$1" ] && [ ! -s "$2" ] && [ ! -s "$3" ]' _ "$RLOG" "$OUT" "$ERR"
 mkdir -p "$D16/session-name"; printf '{"name":"x","stage":"","hold":false}' > "$D16/session-name/c16.json"
@@ -256,13 +259,17 @@ check "17 set with --data-dir wrote the state" test -f "$D17/session-name/c17.re
 run "$TOOL" "$(payload PostToolUse c17 "$R")" CLAUDE_PLUGIN_DATA="$D17"; named "17 the hook finds the same file" "proj $SEP quest #1 $SEP plan"
 
 # 18. Only CLAUDE_PROJECT_DIR is set.
-P19="$TMP/proj19"; mkdir -p "$P19/.project-files/.telemetry"
-ENVX=(CLAUDE_PLUGIN_DATA= CLAUDE_PROJECT_DIR="$P19"); runc --set --data-dir "" c19 "proj $SEP quest #1" plan --hold; ENVX=()
-check "18 set wrote under the project telemetry folder" test -f "$P19/.project-files/.telemetry/session-name/c19.relay.json"
-run "$TOOL" "$(payload PostToolUse c19 "$R")" CLAUDE_PLUGIN_DATA= CLAUDE_PROJECT_DIR="$P19"; named "18 the hook uses the same file" "proj $SEP quest #1 $SEP plan"
-SECONDS=0; env -i PATH="$FAKEBIN:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" bash "$TOOL" < <(sleep 3; echo x) > "$OUT" 2> "$ERR"; RC=$?
+P18="$TMP/proj19"; mkdir -p "$P18/.project-files/.telemetry"
+ENVX=(CLAUDE_PLUGIN_DATA= CLAUDE_PROJECT_DIR="$P18"); runc --set --data-dir "" c18 "proj $SEP quest #1" plan --hold; ENVX=()
+check "18 set wrote under the project telemetry folder" test -f "$P18/.project-files/.telemetry/session-name/c18.relay.json"
+run "$TOOL" "$(payload PostToolUse c18 "$R")" CLAUDE_PLUGIN_DATA= CLAUDE_PROJECT_DIR="$P18"; named "18 the hook uses the same file" "proj $SEP quest #1 $SEP plan"
+SECONDS=0; sealed bash "$TOOL" < <(sleep 3; echo x) > "$OUT" 2> "$ERR"; RC=$?
 check "18 no base: the tool exits 0 with no output and does not read stdin" bash -c '[ "$1" -eq 0 ] && [ ! -s "$2" ] && [ ! -s "$3" ] && [ "$4" -le 2 ]' _ "$RC" "$OUT" "$ERR" "$SECONDS"
 
+# 18b. A symlinked .project-files is refused: nothing is written outside the project.
+P18b="$TMP/proj18b"; mkdir -p "$P18b" "$TMP/out18b/.telemetry"; ln -s "$TMP/out18b" "$P18b/.project-files"
+ENVX=(CLAUDE_PLUGIN_DATA= CLAUDE_PROJECT_DIR="$P18b"); runc --set --data-dir "" c18b "a $SEP b" plan --hold; ENVX=()
+check "18 set: a symlinked .project-files is not written" bash -c '[ -z "$(ls -A "$1")" ]' _ "$TMP/out18b/.telemetry"
 # 19. The stage lists match.
 TS="$(sed -n "s/^const TIMED_STAGES = \[\(.*\)\].*/\1/p" "$REPO_ROOT/src/workflows/quest.js" | tr -d "'," )"
 SS="$(sed -n 's/^STAGES="\(.*\)"/\1/p' "$HOOK")"
@@ -281,6 +288,7 @@ check "21 startup: a left-over relay is dropped" bash -c '[ ! -e "$1/c21.relay.j
 # A stage file that does not exist yet: --set writes nothing (quest.md step 5 touches the file first).
 runc --set --data-dir "$DATA" c21b "proj $SEP quest #1" plan --hold --stage-file "$SF/run-20261211T1022.log"
 check "21 set: a missing stage file writes no state" test ! -e "$DATA/session-name/c21b.relay.json"
+check "21 set: a missing stage file is a silent no-op" bash -c '[ "$1" -eq 0 ] && [ ! -s "$2" ] && [ ! -s "$3" ]' _ "$RC" "$OUT" "$ERR"
 # A data dir that does not exist is not created.
 runc --set --data-dir "$TMP/no/such/dir" c21c "a $SEP b" plan --hold; check "21 set: a missing data dir is not created" test ! -e "$TMP/no"
 # A symlinked state folder is refused.
@@ -288,7 +296,7 @@ D21="$TMP/data21"; mkdir -p "$D21" "$TMP/elsewhere"; ln -s "$TMP/elsewhere" "$D2
 runc --set --data-dir "$D21" c21d "a $SEP b" plan --hold; check "21 set: a symlinked state folder is not written" bash -c '[ -z "$(ls -A "$1")" ]' _ "$TMP/elsewhere"
 # The sweep removes an old temp file.
 D21b="$TMP/data21b"; mkdir -p "$D21b/session-name"; : > "$D21b/session-name/.tmp.abc123"
-python3 -c 'import os,sys,time; t=time.time()-13*3600; os.utime(sys.argv[1],(t,t))' "$D21b/session-name/.tmp.abc123"
+touch -t "$(date -v-13H +%Y%m%d%H%M 2>/dev/null || date -d '13 hours ago' +%Y%m%d%H%M)" "$D21b/session-name/.tmp.abc123"
 run "$HOOK" "$(payload SessionStart c21e "$R")" CLAUDE_PLUGIN_DATA="$D21b"; check "21 sweep: an old .tmp file is removed" test ! -e "$D21b/session-name/.tmp.abc123"
 
 # 20. The charter reader agrees with PyYAML on every session probe.
@@ -317,7 +325,7 @@ EOP
   PRR="$TMP/probe-repo"; mkrepo "$PRR" fix/135-x; mkdir -p "$PRR/.github"
   i=0
   while [ "$i" -lt "$cnt" ]; do
-    cp "$PR/$i.yml" "$PRR/.github/charter.yml"; run "$HOOK" "$(payload SessionStart "p18-$i" "$PRR")"
+    cp "$PR/$i.yml" "$PRR/.github/charter.yml"; run "$HOOK" "$(payload SessionStart "p20-$i" "$PRR")"
     if [ -s "$OUT" ]; then got=0; else got=1; fi
     check "20 drift: probe $i, reader says off=$got, PyYAML says off=$(cat "$PR/$i.off")" test "$got" = "$(cat "$PR/$i.off")"
     i=$((i + 1))
@@ -325,7 +333,7 @@ EOP
 elif [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
   bad "20 drift: PyYAML is missing in CI (the job needs an 'Ensure PyYAML' step)"
 else
-  SKIPS=$((SKIPS + 1)); echo "SKIP: 18 drift: PyYAML is not installed"
+  SKIPS=$((SKIPS + 1)); echo "SKIP: 20 drift: PyYAML is not installed"
 fi
 
 echo
