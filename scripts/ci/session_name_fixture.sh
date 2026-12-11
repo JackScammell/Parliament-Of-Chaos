@@ -133,6 +133,7 @@ run "$HOOK" "$(payload UserPromptSubmit c4e "$M" "please write the release notes
 silent "4 prompt: CHAOS_SESSION_NAMING=branch uses no request words"
 run "$HOOK" "$(payload UserPromptSubmit c4f "$R" "please write the release notes now")"
 named "4 prompt: the branch number wins" "proj $SEP #135"
+run "$HOOK" "$(payload UserPromptSubmit c4f "$R" "please write the release notes now")"; silent "4 prompt: the same name again sends nothing"
 run "$HOOK" "$(payload UserPromptSubmit c4g "$M" "/chaos:quest 135")"; silent "4 prompt: a slash line is skipped"
 run "$HOOK" "$(payload UserPromptSubmit c4h "$M" "please rotate sk-live-abcdef for the deploy")"
 named "4 prompt: a letter-only secret-shaped word is dropped" "mainrepo $SEP please rotate for the deploy"
@@ -190,7 +191,7 @@ check "8 fast: a fast tool: one of two runs ends in under 2 seconds" test "$slow
 # 9. Control characters.
 BR="$TMP/ctl"; mkrepo "$BR" "$(printf 'fx-\xc2\x9d-\xc2\x9c-\xe2\x80\xae-end')"
 fresh; run "$HOOK" "$(payload SessionStart c9 "$BR")" "${CMUX[@]}" "${TMUXE[@]}"
-check "9 branch: no C1 or bidi byte in the output or argv" bash -c '! LC_ALL=C grep -q -e $'"'"'\xc2\x9d'"'"' -e $'"'"'\xc2\x9c'"'"' -e $'"'"'\xe2\x80\xae'"'"' "$1" "$2"; ! LC_ALL=C grep -q -e "u009d" -e "u202e" "$1"' _ "$LOG" "$OUT"
+check "9 branch: no C1 or bidi byte in the output or argv" bash -c '[ -s "$1" ] && [ -s "$2" ] && ! LC_ALL=C grep -q -e $'"'"'\xc2\x9d'"'"' -e $'"'"'\xc2\x9c'"'"' -e $'"'"'\xe2\x80\xae'"'"' "$1" "$2" && ! LC_ALL=C grep -q -e "u009d" -e "u202e" "$2"' _ "$LOG" "$OUT"
 run "$HOOK" "$(payload UserPromptSubmit c9b "$M" "$(printf 'please\xc2\x9d fix \xe2\x80\xaethe\x1b[31m thing now')")"
 check "9 prompt: no control byte in the title" bash -c '! jq -r .terminalSequence "$1" | LC_ALL=C grep -q -e $'"'"'\xc2\x9d'"'"' -e $'"'"'\xe2\x80\xae'"'"' && [ -s "$1" ]' _ "$OUT"
 LONG="$TMP/$(printf 'a%.0s' $(seq 1 80))"; mkrepo "$LONG" fix/135-x

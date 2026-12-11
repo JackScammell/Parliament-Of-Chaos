@@ -8,9 +8,11 @@
 #   Base rule: the given dir when it is not empty (command mode: --data-dir);
 #   else CLAUDE_PLUGIN_DATA; else $CLAUDE_PROJECT_DIR/.project-files/.telemetry.
 #   The base must be absolute and have no "..". A given dir that fails the
-#   checks does not fall back to the environment. The state folder and, for the
-#   project fallback, its .telemetry parent must not be symlinks, and an existing
-#   state folder must belong to the user (a cloned repository cannot redirect it).
+#   checks does not fall back to the environment. For the project fallback, the
+#   real path of the base must be $CLAUDE_PROJECT_DIR/.project-files/.telemetry,
+#   so a symlink in .project-files or .telemetry is refused. The state folder
+#   must not be a symlink, and an existing state folder must belong to the user
+#   (a cloned repository cannot redirect it).
 session_state_dir() {
   local given="${1:-}" base=""
   if [ -n "$given" ]; then
