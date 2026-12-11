@@ -3,8 +3,9 @@
 # Parliament of Chaos - test for src/workflows/quest_cleanup.sh (#141)
 #
 # Runs the cleanup script offline on a temporary repository with a fake gh.
-# Run A: one work folder and 16 cases. Run B: --skip and --only. Run D: races and failures with a fake git and rm. Run C: usage
-# errors. Then a drift check between the script and commands/quest.md.
+# Run A: one work folder and 16 cases. Run B: --skip and --only.
+# Run D: races and failures with a fake git and rm. Run C: usage errors.
+# Then a drift check between the script and commands/quest.md.
 # Needs bash, git and jq (the fake gh runs the script's real --jq expression).
 # ============================================================================
 set -uo pipefail

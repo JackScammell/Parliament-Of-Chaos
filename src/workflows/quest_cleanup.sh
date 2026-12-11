@@ -28,8 +28,9 @@
 #   9  lock taken by another run (checked before each removal)
 #  10  git worktree remove failed
 #  11  folder moved (its real path changed before the folder removal; the
-#      worktree and branch are already removed)
-#  12  folder remove failed (the worktree and branch are already removed)
+#      worktree, and the branch unless it is kept, are already removed)
+#  12  folder remove failed (the worktree, and the branch unless it is kept,
+#      are already removed)
 #
 # Only <work_dir>/issue-<n>/wt is checked (rules 7 and 8). Other worktrees in
 # the folder (mut-r<seq>) are removed with the folder without a check.
@@ -38,8 +39,11 @@
 #   removed issue-<n>: worktree, branch <b>, folder (PR #<p> merged|closed)
 #   removed issue-<n>: worktree, folder (PR #<p> merged|closed); branch <b> kept (<why>)
 #   kept issue-<n>: <reason>
+#   kept issue-<n>: worktree and branch removed, lock taken by another run
 #   kept issue-<n>: worktree and branch removed, folder remove failed: <error>
 #   kept issue-<n>: worktree and branch removed, folder moved
+#   (when the branch stays, these three say "worktree removed" and end with
+#   "; branch <b> kept (<why>)")
 #
 # Never runs git worktree remove --force. Runs git branch -D only for a merged
 # PR whose head equals the local branch tip. Never deletes a remote branch.
