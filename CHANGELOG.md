@@ -24,6 +24,40 @@ the logs to show where quest is slow or stuck.
 - **New conformance check 14 (`moot-chain`).** It fails when `scripts/ci/quest_fixture.sh` no
   longer calls `moot_fixture.sh`.
 
+## [1.34.3] - 2026-12-10
+
+### Fixed
+
+- **/chaos:quest: the bot wait finds a `/council` round (#132).** The wait now watches for the bot
+  review, not the bot run, so a `/council` round no longer waits about 10 extra minutes after the
+  bot posts its review. If every bot run ends with no review, the wait ends 5 minutes after the
+  last run. A `bot.author`, `bot.workflow` or `bot.rerun_comment` value that does not match its
+  pattern now gives a warning and the default. These values go into shell commands, so the check
+  blocks option injection and quotes. Check your charter: a `bot.author` with an underscore, or a
+  `bot.rerun_comment` with capital letters, was accepted before and now gives the warning.
+
+## [1.34.2] - 2026-12-10
+
+### Changed
+
+- Quest runs nine mechanical steps on Sonnet at effort low (listed in docs/quest.md,
+  "Models of the mechanical steps"), and the bot wait step too when the charter does not
+  allow a merge. The panel choice, the trial tester, the merge check and the judgement steps
+  stay on the session model (#136).
+
+## [1.34.1] - 2026-12-10
+
+### Fixed
+
+- **The quest no longer stops at the trial on a copied wrapper (#135).**
+  - The quest gives the `trial.args` text in a plain `trial-args` block,
+    not in the untrusted-input wrapper.
+  - `trial.sh guard` skips a copied untrusted-input line and code fence
+    lines in `trial.args`. Other lines without a key still stop the guard.
+  - The trial report can now say `guard: "error"`. The quest then stops
+    with `trial-guard-error` (with the guard line in
+    `detail.status_line`), and `/chaos:trial` stops and prints the line.
+
 ## [1.34.0] - 2026-12-10
 
 **"One Review Pass"**: `/chaos:quest` reviews faster, because the council and the parliament
@@ -1420,7 +1454,10 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
-[1.35.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.0...v1.35.0
+[1.35.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.3...v1.35.0
+[1.34.3]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.2...v1.34.3
+[1.34.2]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.1...v1.34.2
+[1.34.1]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.0...v1.34.1
 [1.34.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.31.0...v1.32.0

@@ -54,6 +54,20 @@ The script runs these stages for each quest:
 | **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`). |
 | **After** | The script decides: merge when the charter allows it and the last trial passed on the pull request head, else hand over to a person (`after.request_review`). |
 
+**Models of the mechanical steps.** The log labels below show which steps run on which model
+(#136). A session on Haiku still runs these steps on Sonnet.
+
+| Model | Steps |
+|---|---|
+| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over` |
+| Sonnet when the charter does not allow a merge, else the session model | `bot wait <k>` |
+| Session model | `panel`, `trial <k>: tester`, `after: merge check`, and the judgement steps |
+
+The panel step sets the personal-data flag, and a miss drops the privacy reviewer. The tester
+judges each scroll step. The merge check copies the file list that the protected-path check
+reads. A bot wait with a merge allowed copies the verdict that a merge can trust. So these four
+keep the session model.
+
 The parliament panel is the floor from the review contract (security and
 correctness, plus privacy when personal data is involved), and up to three more
 reviewers whose domain the diff touches, five at most (`panel.max_in_loop`).
@@ -204,7 +218,8 @@ screenshots.
   command prints the advice (see `docs/trial.md`, "The announced refusal").
 - **Cost.** Mode `checks`: one small runner agent for each code change. Mode
   `full`: one scribe, one tester for each code change and one pictures agent
-  for each body write. Trials run one at a time in a run.
+  for each body write. Trials run one at a time in a run. The runner and the pictures agent
+  run on Sonnet at effort low. The scribe and the tester run on the session model.
 
 ## Stop rules
 
@@ -212,6 +227,21 @@ In the bot loop, after each bot review, in this order:
 
 1. No review within `bot.wait_minutes` → `bot-timeout`. Run the command again
    to continue from the open pull request.
+
+   How the bot wait works: the quest watches for the bot review, not the bot
+   run, because a `/council` run is an issue_comment run on the default
+   branch, so its head SHA is never the PR head. After the first bot round of
+   this run, the wait also needs the number of bot reviews on the pull request
+   to rise above the last round count. If every bot run ends with no review,
+   the wait ends 5 minutes after the last run (and not less than 5 minutes
+   after the wait starts), or at `bot.wait_minutes`. With a rerun comment,
+   only issue_comment runs created at or after the comment minus 60 seconds
+   count. Without one, a pull_request run for the PR head counts (after the
+   first bot round of this run, only a run created after the newest bot
+   review), or an issue_comment run created at or after the wait start minus
+   60 seconds.
+   Skipped runs are ignored. When the wait ends with no review, the quest
+   stops with this rule, `bot-timeout`.
 2. Bot approve → `approved`. Go to After.
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
@@ -291,6 +321,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
 | `budget` | The run reached the agent limit. |
 | `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |
+| `trial-guard-error` | The trial guard stopped with an error (for example, a bad `trial.args` line). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. Read the last guard line (for a runner or tester stop, `detail.status_line` in the quest output), fix the cause, then run the command again. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
 | `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
 
@@ -448,14 +479,14 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `pr.labels` | `[]` | Labels to add. |
 | `issue.skill` | `""` | A skill that raises issues, for later commands. |
 | `bot.enabled` | `true` | `false` skips the Bot stage (stop reason `no-bot`). |
-| `bot.workflow` | `review-bot.yml` | The bot's workflow file. |
-| `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. |
+| `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
+| `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
 | `bot.round_regex` | `Review bot` | A bot review body matches this. |
 | `bot.verdict_regex` | `\*\*Verdict:\*\*\s*([A-Z-]+)` | Reads the verdict token. If the bot puts a mark before the token, use `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)`. |
 | `bot.approve_token` | `APPROVE` | The approve verdict. |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
-| `bot.rerun_comment` | `/council` | The comment that starts the bot again. |
+| `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
 | `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. |
