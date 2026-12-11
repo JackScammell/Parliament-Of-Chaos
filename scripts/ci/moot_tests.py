@@ -201,6 +201,12 @@ json.dump([{"number": 1, "stateReason": "COMPLETED"}], open(os.path.join(d, "iss
 json.dump([[comment(ok, at="2026-01-03T00:00:00Z"), comment(None, body=junk, at="2026-01-04T00:00:00Z")]], open(os.path.join(d, "comments-1.json"), "w"))
 hid = moot.summarise(os.path.join(d, "issues.json"), d, "2026-01-01", "2026-01-08")
 check("unreadable-log: a newer unreadable log puts the issue by hand and counts once", hid["by_hand"] == [1] and hid["unreadable"] == 1 and hid["quests"] == 0 and [p["code"] for p in hid["problems"]] == ["unreadable-log"], hid)
+# an older unreadable log under a newer valid one: the quest counts, not by hand
+d = os.path.join(work, "newok"); os.makedirs(d)
+json.dump([{"number": 1, "stateReason": "COMPLETED"}], open(os.path.join(d, "issues.json"), "w"))
+json.dump([[comment(None, body=junk, at="2026-01-03T00:00:00Z"), comment(ok, at="2026-01-04T00:00:00Z")]], open(os.path.join(d, "comments-1.json"), "w"))
+nk = moot.summarise(os.path.join(d, "issues.json"), d, "2026-01-01", "2026-01-08")
+check("unreadable-log: an older unreadable log under a newer valid one counts the quest", nk["by_hand"] == [] and nk["quests"] == 1 and nk["unreadable"] == 1, nk)
 
 # discover
 def market(name, plugins, files=()):
