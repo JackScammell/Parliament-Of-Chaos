@@ -260,7 +260,7 @@ check "17 set with --data-dir wrote the state" test -f "$D17/session-name/c17.re
 run "$TOOL" "$(payload PostToolUse c17 "$R")" CLAUDE_PLUGIN_DATA="$D17"; named "17 the hook finds the same file" "proj $SEP quest #1 $SEP plan"
 
 # 18. Only CLAUDE_PROJECT_DIR is set.
-P18="$TMP/proj19"; mkdir -p "$P18/.project-files/.telemetry"
+P18="$TMP/proj18"; mkdir -p "$P18/.project-files/.telemetry"
 ENVX=(CLAUDE_PLUGIN_DATA= CLAUDE_PROJECT_DIR="$P18"); runc --set --data-dir "" c18 "proj $SEP quest #1" plan --hold; ENVX=()
 check "18 set wrote under the project telemetry folder" test -f "$P18/.project-files/.telemetry/session-name/c18.relay.json"
 run "$TOOL" "$(payload PostToolUse c18 "$R")" CLAUDE_PLUGIN_DATA= CLAUDE_PROJECT_DIR="$P18"; named "18 the hook uses the same file" "proj $SEP quest #1 $SEP plan"
@@ -276,29 +276,6 @@ TS="$(sed -n "s/^const TIMED_STAGES = \[\(.*\)\].*/\1/p" "$REPO_ROOT/src/workflo
 SS="$(sed -n 's/^STAGES="\(.*\)"/\1/p' "$HOOK")"
 miss=0; for s in $TS; do case " $SS " in *" $s "*) ;; *) miss=1 ;; esac; done
 check "19 stage lists: both lists are found and STAGES holds every TIMED_STAGES word" bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$3" -eq 0 ]' _ "$TS" "$SS" "$miss"
-
-# 21. More rules.
-# A quest relay survives a compaction; a new start drops it.
-F21="$SF/run-20261211T1021.log"; : > "$F21"
-runc --set --data-dir "$DATA" c21 "proj $SEP quest #1" plan --hold --stage-file "$F21"
-run "$HOOK" "$(jq -nc --arg s c21 --arg c "$R" '{hook_event_name:"SessionStart",session_id:$s,cwd:$c,source:"compact"}')"
-check "21 compact: the relay state stays" bash -c '[ -f "$1/c21.relay.json" ] && [ "$(jq -r .hold "$1/c21.relay.json")" = true ]' _ "$DATA/session-name"
-printf 'ship\n' >> "$F21"; run "$TOOL" "$(payload PostToolUse c21 "$R")"; named "21 compact: the stage still changes" "proj $SEP quest #1 $SEP ship"
-run "$HOOK" "$(jq -nc --arg s c21 --arg c "$R" '{hook_event_name:"SessionStart",session_id:$s,cwd:$c,source:"startup"}')"
-check "21 startup: a left-over relay is dropped" bash -c '[ ! -e "$1/c21.relay.json" ] && [ -f "$1/c21.json" ]' _ "$DATA/session-name"
-# A stage file that does not exist yet: --set writes nothing (quest.md step 5 touches the file first).
-runc --set --data-dir "$DATA" c21b "proj $SEP quest #1" plan --hold --stage-file "$SF/run-20261211T1022.log"
-check "21 set: a missing stage file writes no state" test ! -e "$DATA/session-name/c21b.relay.json"
-check "21 set: a missing stage file is a silent no-op" bash -c '[ "$1" -eq 0 ] && [ ! -s "$2" ] && [ ! -s "$3" ]' _ "$RC" "$OUT" "$ERR"
-# A data dir that does not exist is not created.
-runc --set --data-dir "$TMP/no/such/dir" c21c "a $SEP b" plan --hold; check "21 set: a missing data dir is not created" test ! -e "$TMP/no"
-# A symlinked state folder is refused.
-D21="$TMP/data21"; mkdir -p "$D21" "$TMP/elsewhere"; ln -s "$TMP/elsewhere" "$D21/session-name"
-runc --set --data-dir "$D21" c21d "a $SEP b" plan --hold; check "21 set: a symlinked state folder is not written" bash -c '[ -z "$(ls -A "$1")" ]' _ "$TMP/elsewhere"
-# The sweep removes an old temp file.
-D21b="$TMP/data21b"; mkdir -p "$D21b/session-name"; : > "$D21b/session-name/.tmp.abc123"
-touch -t "$(date -v-13H +%Y%m%d%H%M 2>/dev/null || date -d '13 hours ago' +%Y%m%d%H%M)" "$D21b/session-name/.tmp.abc123"
-run "$HOOK" "$(payload SessionStart c21e "$R")" CLAUDE_PLUGIN_DATA="$D21b"; check "21 sweep: an old .tmp file is removed" test ! -e "$D21b/session-name/.tmp.abc123"
 
 # 20. The charter reader agrees with PyYAML on every session probe.
 if python3 -c 'import yaml' 2>/dev/null; then
@@ -336,6 +313,29 @@ elif [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
 else
   SKIPS=$((SKIPS + 1)); echo "SKIP: 20 drift: PyYAML is not installed"
 fi
+
+# 21. More rules.
+# A quest relay survives a compaction; a new start drops it.
+F21="$SF/run-20261211T1021.log"; : > "$F21"
+runc --set --data-dir "$DATA" c21 "proj $SEP quest #1" plan --hold --stage-file "$F21"
+run "$HOOK" "$(jq -nc --arg s c21 --arg c "$R" '{hook_event_name:"SessionStart",session_id:$s,cwd:$c,source:"compact"}')"
+check "21 compact: the relay state stays" bash -c '[ -f "$1/c21.relay.json" ] && [ "$(jq -r .hold "$1/c21.relay.json")" = true ]' _ "$DATA/session-name"
+printf 'ship\n' >> "$F21"; run "$TOOL" "$(payload PostToolUse c21 "$R")"; named "21 compact: the stage still changes" "proj $SEP quest #1 $SEP ship"
+run "$HOOK" "$(jq -nc --arg s c21 --arg c "$R" '{hook_event_name:"SessionStart",session_id:$s,cwd:$c,source:"startup"}')"
+check "21 startup: a left-over relay is dropped" bash -c '[ ! -e "$1/c21.relay.json" ] && [ -f "$1/c21.json" ]' _ "$DATA/session-name"
+# A stage file that does not exist yet: --set writes nothing (quest.md step 5 touches the file first).
+runc --set --data-dir "$DATA" c21b "proj $SEP quest #1" plan --hold --stage-file "$SF/run-20261211T1022.log"
+check "21 set: a missing stage file writes no state" test ! -e "$DATA/session-name/c21b.relay.json"
+check "21 set: a missing stage file is a silent no-op" bash -c '[ "$1" -eq 0 ] && [ ! -s "$2" ] && [ ! -s "$3" ]' _ "$RC" "$OUT" "$ERR"
+# A data dir that does not exist is not created.
+runc --set --data-dir "$TMP/no/such/dir" c21c "a $SEP b" plan --hold; check "21 set: a missing data dir is not created" test ! -e "$TMP/no"
+# A symlinked state folder is refused.
+D21="$TMP/data21"; mkdir -p "$D21" "$TMP/elsewhere"; ln -s "$TMP/elsewhere" "$D21/session-name"
+runc --set --data-dir "$D21" c21d "a $SEP b" plan --hold; check "21 set: a symlinked state folder is not written" bash -c '[ -z "$(ls -A "$1")" ]' _ "$TMP/elsewhere"
+# The sweep removes an old temp file.
+D21b="$TMP/data21b"; mkdir -p "$D21b/session-name"; : > "$D21b/session-name/.tmp.abc123"
+touch -t "$(date -v-13H +%Y%m%d%H%M 2>/dev/null || date -d '13 hours ago' +%Y%m%d%H%M)" "$D21b/session-name/.tmp.abc123"
+run "$HOOK" "$(payload SessionStart c21e "$R")" CLAUDE_PLUGIN_DATA="$D21b"; check "21 sweep: an old .tmp file is removed" test ! -e "$D21b/session-name/.tmp.abc123"
 
 echo
 if [ "$FAILS" -gt 0 ]; then
