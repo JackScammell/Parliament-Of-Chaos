@@ -3,7 +3,7 @@
 # Parliament of Chaos - test for src/workflows/quest_cleanup.sh (#141)
 #
 # Runs the cleanup script offline on a temporary repository with a fake gh.
-# Run A: one work folder and 16 cases. Run B: --skip and --only.
+# Run A: one work folder, one folder for each case (see the case labels). Run B: --skip and --only.
 # Run D: races and failures with a fake git and rm. Run C: usage errors.
 # Then a drift check between the script and commands/quest.md.
 # Needs bash, git and jq (the fake gh runs the script's real --jq expression).
@@ -133,6 +133,8 @@ mkdir -m 700 "$WD/issue-abc" "$WD/notes"
 G -C "$REPO" worktree add -q -b b41 "$WORK/other41" main
 mkdir -m 700 "$WD/issue-41"; ln -s "$WORK/other41" "$WD/issue-41/wt"
 mk 16; pr 16 MERGED "$(sha 16)"; mkdir -p "$WD/issue-16/sub"; echo z > "$WD/issue-16/sub/f"; chmod 500 "$WD/issue-16/sub"
+mk 24; jq -n --arg h "$(sha 24)" '[{number:224,state:"CLOSED",headRefOid:$h,isCrossRepository:false},{number:124,state:"MERGED",headRefOid:$h,isCrossRepository:false}]' > "$WORK/gh/b24.json"
+mk 25; jq -n --arg h "$(sha 25)" '[{number:125,state:"MERGED",headRefOid:$h,isCrossRepository:false},{number:225,state:"OPEN",headRefOid:$h,isCrossRepository:false}]' > "$WORK/gh/b25.json"
 
 runclean --work-dir "$WD"
 [ "$CODE" = 0 ] || fail "run A: exit $CODE ($(head -c 300 "$WORK/err"))"
@@ -168,6 +170,8 @@ line 41 "kept issue-41: no worktree" "case 41 (wt is a link)"; there "$WORK/othe
 gone "$WD/issue-41/lock" "case 41"
 printf '%s\n' "$OUT" | grep -qE 'issue-abc|notes' && fail "case 42: names that are not issue-<n> were not ignored"
 there "$WD/issue-abc" "case 42"; there "$WD/notes" "case 42"
+line 24 "removed issue-24: worktree, branch b24, folder (PR #124 merged)" "case 24 (merged before closed)"
+line 25 "kept issue-25: PR #225 is open" "case 25 (open first)"; there "$WD/issue-25/wt" "case 25"
 if [ "$(id -u)" = 0 ]; then
   echo "SKIP case 16: root ignores folder modes"
 else
@@ -199,6 +203,7 @@ WD_B="$WD"; WD="$WORK/link/chaos-quest/o-d"; mkdir -p "$WD"; chmod 755 "$WD"
 mk 19; pr 19 MERGED "$(sha 19)"; touch "$WORK/gh/steal2-issue-19"
 mk 21; pr 21 MERGED "$(sha 21)"; touch "$WORK/gh/rmfail-issue-21"
 mk 22; pr 22 MERGED "$(sha 22)"
+mk 23; pr 23 MERGED "$(sha 23)"; G -C "$REPO" worktree lock "$WD/issue-23/wt"
 G -C "$REPO" push -q origin --delete b22 2>/dev/null; G -C "$REPO" update-ref -d refs/remotes/origin/b22
 touch "$WORK/gh/noD-b22"
 runclean --work-dir "$WD"
@@ -213,6 +218,11 @@ there "$WD/issue-21" "case 21"; gone "$WD/issue-21/lock" "case 21"
 # Case 22: a failed branch -D keeps the branch and the report says so.
 line 22 "removed issue-22: worktree, folder (PR #122 merged); branch b22 kept (branch -D failed)" "case 22"
 branch_exists b22 || fail "case 22: branch b22 is gone"; gone "$WD/issue-22" "case 22"
+# Case 23: a locked worktree makes git worktree remove fail; nothing is removed.
+line 23 "kept issue-23: git worktree remove failed" "case 23"
+there "$WD/issue-23/wt" "case 23"; gone "$WD/issue-23/lock" "case 23"
+branch_exists b23 || fail "case 23: branch b23 is gone"
+G -C "$REPO" worktree unlock "$WD/issue-23/wt"
 WD="$WD_B"
 
 # ---------- Run C: usage errors (exit 2, nothing removed) ----------
