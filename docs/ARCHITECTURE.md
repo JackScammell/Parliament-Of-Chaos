@@ -52,7 +52,7 @@ commands/              # 70 slash-command definitions + manifest.yaml (the regis
 src/hooks/             # Bash hook scripts (log_event.sh, notify_teams.sh, _common.sh, …)
 src/trial/             # /trial scripts (trial.sh guard + app, pictures.sh) and the scribe and tester instructions
 src/moot/              # /moot: moot.py (quest log numbers and plugin lists)
-src/workflows/         # Workflow scripts started by commands (quest.js for /quest; quest_log.py posts the quest log)
+src/workflows/         # Workflow scripts started by commands (quest.js for /quest; quest_log.py posts the quest log; quest_cleanup.sh removes finished quests)
 .claude/rules/         # Governance loaded via the InstructionsLoaded hook
   governance.md, agent-standards.md, output-standards.md, fan-out-policy.md,
   build-contract.md, review-contract.md   # shared build and review rules (#127)

@@ -578,7 +578,7 @@ that skips all permission checks.**
 
 | Where | Commands | Narrow allow rules |
 |---|---|---|
-| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `git ls-remote --heads origin`, `mkdir -m 700 -p`, `stat` (the issue folder check), `date -u`, `rm -f <lock>`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
+| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `git ls-remote --heads origin`, `mkdir -m 700 -p`, `find <dir> -maxdepth 0 -perm …` (the issue folder check), `date -u`, `rm -f <lock>` and the lock write `( set -C; printf … > <lock> )`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)` |
 | Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
@@ -619,13 +619,15 @@ and no model do this: the main session runs the shipped script
 - **At the start of a run** (Step 5a of the command), for the folders of earlier
   runs. A folder of this run is never touched.
 - **At the end of a run** (Step 9), for each quest of this run whose PR is merged.
-- **Turn it off** for one run with `--no-cleanup`. Turn it off for the
+- **Stop it** for one run with `--no-cleanup`. Stop it for the
   repository with `cleanup.after_merge: false` in the charter. `--dry-run`
   also skips it.
 
 The script keeps a folder with changes not yet committed, commits not on
-GitHub, an open PR or a current lock. It never uses `--force` and never deletes
-a remote branch. Files that `.gitignore` matches are removed with the worktree.
+GitHub, an open PR or a current lock. It never runs `git worktree remove --force`.
+It runs `git branch -D` only for a merged PR whose head equals the local branch
+tip. It never deletes a remote branch. Only `wt` is checked: mutation worktrees
+(`mut-r<seq>`) in the folder are removed without checks. Files that `.gitignore` matches are removed with the worktree.
 The rules and the output format are in the header of the script. It prints one
 line for each folder: `removed issue-<n>: …` or `kept issue-<n>: <reason>`.
 
@@ -633,7 +635,7 @@ line for each folder: `removed issue-<n>: …` or `kept issue-<n>: <reason>`.
 |---|---|
 | `in this run` | Nothing. The end of the run or the next run deals with it. |
 | `not a private folder` | Check who made the folder, then remove it by hand. |
-| `locked by a run` | Wait for that run. Remove a lock older than 12 hours by hand only if no run is active. |
+| `locked by a run` | Wait for that run. Remove a lock older than the lock age limit (`LOCK_MAX_MINUTES` in `quest_cleanup.sh`) by hand only if no run is active. |
 | `no worktree` | Use the manual step below, when the quest is finished. |
 | `not a worktree of <repo_path>` | Check the folder, then use the manual step below. |
 | `detached HEAD` | Use the manual step below. |
@@ -645,7 +647,8 @@ line for each folder: `removed issue-<n>: …` or `kept issue-<n>: <reason>`.
 | `lock taken by another run` | Run again later. |
 | `git worktree remove failed: …` | Read the error, then remove the worktree by hand. |
 | `worktree and branch removed, folder remove failed: …` | Remove the folder by hand. |
-| `removed` line with `branch <b> kept (not merged locally)` | Check the branch. Run `git branch -D <b>` if it holds no work. |
+| `worktree and branch removed, folder moved` | The issue folder changed place during the run. Check it, then remove it by hand. |
+| `removed` line with `branch <b> kept (not merged locally)` or `branch <b> kept (branch -D failed)` | Check the branch. Run `git branch -D <b>` if it holds no work. |
 
 For the other cases (a kept folder, a quest with no PR, or a run where the
 cleanup is off), remove the worktree from your checkout:

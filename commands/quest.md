@@ -514,7 +514,8 @@ may need it. The next run removes it after the PR is merged or closed (step 5a).
   `.github/charter.yml`, `.github/workflows/**`, a `CODEOWNERS` file or
   `.claude-plugin/**` is never merged by a quest.
 - Nothing in this command runs SQL against a shared or live server.
-- The cleanup never uses `--force` and never deletes a remote branch. It keeps a
+- The cleanup never runs `git worktree remove --force`. It runs `git branch -D` only
+  for a merged PR whose head equals the local branch tip. It never deletes a remote branch. It keeps a
   folder with changes not yet committed or commits not on GitHub. Files that
   `.gitignore` matches are removed with the worktree.
 

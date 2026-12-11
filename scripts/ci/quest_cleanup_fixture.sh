@@ -29,7 +29,7 @@ G() { git -c init.defaultBranch=main "$@"; }
 mkdir -p "$WORK/real" "$WORK/bin" "$WORK/gh"
 ln -s "$WORK/real" "$WORK/link"
 WD="$WORK/link/chaos-quest/o-r"
-mkdir -p "$WD"
+mkdir -p "$WD"; chmod 755 "$WORK/link/chaos-quest" "$WD"
 
 G init -q --bare "$WORK/origin.git"
 G clone -q "$WORK/origin.git" "$WORK/repo" 2>/dev/null
@@ -49,6 +49,8 @@ if [ "$#" -ne 10 ] || [ "$1 $2 $3 $4 $5 $7 $8 $9" != "pr list --state all --head
   echo "unexpected gh call: $*" >&2; exit 99
 fi
 [ -e "$GHDIR/$6.fail" ] && exit 1
+# A .steal file names a folder: another run takes its lock during this call.
+[ -e "$GHDIR/$6.steal" ] && echo other > "$(cat "$GHDIR/$6.steal")/lock"
 [ -e "$GHDIR/$6.json" ] || { echo "[]" > "$GHDIR/$6.json"; }
 jq -r "${10}" "$GHDIR/$6.json"
 GH
@@ -101,6 +103,11 @@ mk 12; pr 12 MERGED "$(sha 12)"; G -C "$WD/issue-12/wt" checkout -q --detach
 mk 13 nopush; pr 13 MERGED "$MAIN_SHA"
 mk 14; pr 14 MERGED "$MAIN_SHA"
 mk 15; pr 15 CLOSED "$(sha 15)" true
+mk 18; pr 18 MERGED "$(sha 18)"; echo "$WD/issue-18" > "$WORK/gh/b18.steal"
+touch "$WD/issue-40"
+mkdir -m 700 "$WD/issue-abc" "$WD/notes"
+G -C "$REPO" worktree add -q -b b41 "$WORK/other41" main
+mkdir -m 700 "$WD/issue-41"; ln -s "$WORK/other41" "$WD/issue-41/wt"
 mk 16; pr 16 MERGED "$(sha 16)"; mkdir -p "$WD/issue-16/sub"; echo z > "$WD/issue-16/sub/f"; chmod 500 "$WD/issue-16/sub"
 
 runclean --work-dir "$WD"
@@ -130,6 +137,13 @@ line 12 "kept issue-12: detached HEAD" "case 12"; there "$WD/issue-12/wt" "case 
 line 13 "kept issue-13: HEAD is not on GitHub" "case 13"; there "$WD/issue-13/wt" "case 13"; branch_exists b13 || fail "case 13: branch gone"
 line 14 "removed issue-14" "case 14"; gone "$WD/issue-14" "case 14"
 line 15 "kept issue-15: no PR" "case 15"; there "$WD/issue-15/wt" "case 15"
+line 18 "kept issue-18: lock taken by another run" "case 18"; there "$WD/issue-18/wt" "case 18"
+[ "$(cat "$WD/issue-18/lock")" = other ] || fail "case 18: the other run's lock was changed"
+line 40 "kept issue-40: not a private folder" "case 40 (not a directory)"
+line 41 "kept issue-41: no worktree" "case 41 (wt is a link)"; there "$WORK/other41" "case 41"; wt_listed "other41" || fail "case 41: target record is gone"
+gone "$WD/issue-41/lock" "case 41"
+printf '%s\n' "$OUT" | grep -qE 'issue-abc|notes' && fail "case 42: names that are not issue-<n> were not ignored"
+there "$WD/issue-abc" "case 42"; there "$WD/notes" "case 42"
 if [ "$(id -u)" = 0 ]; then
   echo "SKIP case 16: root ignores folder modes"
 else
@@ -140,11 +154,21 @@ chmod -R u+w "$WD/issue-16" 2>/dev/null
 
 # ---------- Run B: --skip and --only ----------
 WD="$WORK/link/chaos-quest/o-s"; mkdir -p "$WD"
+chmod 755 "$WD"
 mk 31; pr 31 MERGED "$(sha 31)"
 runclean --work-dir "$WD" --skip 31
+[ "$CODE" = 0 ] && [ ! -s "$WORK/err" ] || fail "run B skip: exit $CODE or stderr"
 line 31 "kept issue-31: in this run" "run B skip"; there "$WD/issue-31/wt" "run B skip"
 runclean --work-dir "$WD" --only 99
+[ "$CODE" = 0 ] && [ ! -s "$WORK/err" ] || fail "run B only 99: exit $CODE or stderr"
 [ -z "$OUT" ] || fail "run B only: expected no output, got: $OUT"; there "$WD/issue-31/wt" "run B only"
+mk 32; pr 32 MERGED "$(sha 32)"
+runclean --work-dir "$WD" --only 32
+[ "$CODE" = 0 ] && [ ! -s "$WORK/err" ] || fail "run B only 32: exit $CODE or stderr"
+line 32 "removed issue-32: worktree, branch b32, folder (PR #132 merged)" "run B only 32"
+gone "$WD/issue-32" "run B only 32"
+printf '%s\n' "$OUT" | grep -qF "issue-31:" && fail "run B only 32: issue-31 was not ignored"
+there "$WD/issue-31/wt" "run B only 32"
 
 # ---------- Run C: usage errors (exit 2, nothing removed) ----------
 usage_case() {
@@ -158,12 +182,18 @@ usage_case "outside TMPDIR" --work-dir "$WORK/repo"
 usage_case "--skip abc" --work-dir "$WD" --skip abc
 usage_case "no name part" --work-dir "$WORK/link/chaos-quest"
 usage_case "dotdot" --work-dir "$WD/.."
+usage_case "nested name" --work-dir "$WD/issue-31"
+usage_case "--only abc" --work-dir "$WD" --only abc
+mkdir -p "$WORK/link/chaos-quest/o-w"; chmod 770 "$WORK/link/chaos-quest/o-w"
+usage_case "work folder mode 770" --work-dir "$WORK/link/chaos-quest/o-w"
+OUT="$(TMPDIR="$WORK/link" GHDIR="$WORK/gh" JQ_EXPR="$JQ_EXPR" PATH="$WORK/bin:$PATH" bash "$CLEAN" --repo-path "$WORK/nope" --work-dir "$WD" 2>/dev/null)"; CODE=$?
+[ "$CODE" = 2 ] || fail "run C missing repo path: exit $CODE, expected 2"
 
 # ---------- Drift check ----------
 STEP54="$(awk '/^4\. \*\*Lock\.\*\*/{f=1} f&&/^5\. /{exit} f' "$QUEST_MD")"
 [ -n "$STEP54" ] || fail "drift: Step 5.4 not found in commands/quest.md"
 [ "$(printf '%s\n' "$STEP54" | grep -cF '12 hours (`LOCK_MAX_MINUTES=720`')" = 1 ] || fail "drift: Step 5.4 must hold the marker '12 hours (\`LOCK_MAX_MINUTES=720\`' once"
-[ "$(printf '%s\n' "$STEP54" | grep -cE '[0-9]+ hours')" = 1 ] || fail "drift: Step 5.4 must hold the number of hours once"
+[ "$(printf '%s\n' "$STEP54" | grep -oE '[0-9]+ hours' | wc -l | tr -d ' ')" = 1 ] || fail "drift: Step 5.4 must hold the number of hours once"
 grep -qx 'LOCK_MAX_MINUTES=720' "$CLEAN" || fail "drift: the script lacks the line LOCK_MAX_MINUTES=720"
 for f in "$QUEST_MD" "$CLEAN"; do
   grep -qF -- '\( -perm -020 -o -perm -002 \)' "$f" || fail "drift: $f lacks the private-folder find expression"

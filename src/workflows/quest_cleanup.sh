@@ -10,24 +10,40 @@
 #   0  a pass ran (also when it kept every folder)
 #   2  usage error: a missing --repo-path or --work-dir, a --skip/--only value
 #      that is not a whole number, or a --work-dir whose real path is not
-#      <real ${TMPDIR:-/tmp}>/chaos-quest/<name> (name matches ^[A-Za-z0-9._-]+$)
+#      <real ${TMPDIR:-/tmp}>/chaos-quest/<name> (name matches ^[A-Za-z0-9._-]+$),
+#      or a <name> folder or chaos-quest folder that is not ours or is
+#      group/other writable
 #
 # Keep rules, in order, for each <work_dir>/issue-<n> (other names are ignored):
 #   1  --only: a folder not in the list is ignored. --skip: "in this run"
 #   2  not a private folder (not a directory, a link, not ours, group/other write)
 #   3  a lock younger than LOCK_MAX_MINUTES: "locked by a run"
-#   4  no wt folder, or wt is not a worktree of <repo_path>
+#   4  no wt folder, wt is a link, or wt is not a worktree of <repo_path>
 #   5  detached HEAD
 #   6  PR state: gh failed, no PR, or an open PR (merged first, then closed)
 #   7  uncommitted changes (files that .gitignore matches go with the worktree)
 #   8  commits not on GitHub (HEAD is not the PR head, and not at the upstream)
+#      Known limit: the upstream is the local tracking ref. No fetch with prune
+#      runs, so a remote branch deleted after the merge can hide a commit.
 #   9  lock taken by another run (checked before each removal)
+#  10  git worktree remove failed
+#  11  folder moved (its real path changed before the folder removal; the
+#      worktree and branch are already removed)
+#  12  folder remove failed (the worktree and branch are already removed)
+#
+# Only <work_dir>/issue-<n>/wt is checked (rules 7 and 8). Other worktrees in
+# the folder (mut-r<seq>) are removed with the folder without a check.
 #
 # Output, one line for each folder:
 #   removed issue-<n>: worktree, branch <b>, folder (PR #<p> merged|closed)
+#   removed issue-<n>: worktree, folder (PR #<p> merged|closed); branch <b> kept (<why>)
 #   kept issue-<n>: <reason>
+#   kept issue-<n>: worktree and branch removed, folder remove failed: <error>
+#   kept issue-<n>: worktree and branch removed, folder moved
 #
-# Never uses --force. Never deletes a remote branch. Needs bash 3.2+, git, gh.
+# Never runs git worktree remove --force. Runs git branch -D only for a merged
+# PR whose head equals the local branch tip. Never deletes a remote branch.
+# Needs bash 3.2+, git, gh.
 
 # Must match commands/quest.md Step 5.4 (12 hours). Change both together.
 LOCK_MAX_MINUTES=720
@@ -58,6 +74,13 @@ if [ "$NAME" = "$WORK_REAL" ] || ! printf '%s' "$NAME" | grep -Eq '^[A-Za-z0-9._
   usage "--work-dir must be under ${TMP_REAL}/chaos-quest/<name>"
 fi
 REPO_REAL=$(rp "$REPO") || usage "--repo-path does not exist"
+# The work folder and its parent must be ours and not group/other writable.
+for d in "$WORK_REAL" "$TMP_REAL/chaos-quest"; do
+  if ! { [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] \
+      && [ -z "$(find "$d" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]; }; then
+    usage "work folder is not private"
+  fi
+done
 
 REMOVED=0
 
@@ -74,13 +97,15 @@ while IFS= read -r DIR <&3; do
   case "$ONLY" in " ") ;; *) case "$ONLY" in *" $N "*) ;; *) continue;; esac;; esac
   case "$SKIP" in *" $N "*) keep "in this run"; continue;; esac
 
-  # 2. Private folder (same find expression as commands/quest.md Step 5.3).
+  # Rule 2: private folder (same find expression as commands/quest.md Step 5.3).
   if ! { [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ -O "$DIR" ] \
       && [ -z "$(find "$DIR" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]; }; then
     keep "not a private folder"; continue
   fi
 
-  # 3. Lock.
+  # Rule 3: lock. Another run or a quest Step 5.4 can race this stale-lock takeover
+  # (rm -f, then a noclobber write). The two lock checks (rule 9) before the
+  # removals are the real guard. Do not remove them.
   if [ -e "$DIR/lock" ]; then
     if [ -n "$(find "$DIR/lock" -mmin -$LOCK_MAX_MINUTES 2>/dev/null)" ]; then
       keep "locked by a run"; continue
@@ -91,9 +116,9 @@ while IFS= read -r DIR <&3; do
     keep "locked by a run"; continue
   fi
 
-  # 4. Worktree.
+  # Rule 4: worktree (a link is refused: it could point at another worktree).
   WT="$DIR/wt"
-  [ -d "$WT" ] || { keep_unlock "no worktree"; continue; }
+  [ -d "$WT" ] && [ ! -L "$WT" ] || { keep_unlock "no worktree"; continue; }
   WT_REAL=$(rp "$WT")
   found=0
   while IFS= read -r line; do
@@ -105,11 +130,11 @@ $(git -C "$REPO_REAL" worktree list --porcelain 2>/dev/null)
 EOF2
   [ "$found" = 1 ] || { keep_unlock "not a worktree of $REPO"; continue; }
 
-  # 5. Branch.
+  # Rule 5: branch.
   BR=$(git -C "$WT" symbolic-ref --short -q HEAD)
   [ -n "$BR" ] || { keep_unlock "detached HEAD"; continue; }
 
-  # 6. Pull request (an open PR first: its branch is still in use).
+  # Rule 6: pull request (an open PR first: its branch is still in use).
   if ! PRS=$(cd "$REPO_REAL" && gh pr list --state all --head "$BR" \
       --json number,state,headRefOid,isCrossRepository \
       --jq '.[] | select(.isCrossRepository | not) | "\(.number) \(.state) \(.headRefOid)"' 2>/dev/null); then
@@ -121,15 +146,15 @@ EOF2
   PR=$(printf '%s\n' "$PRS" | awk '$2=="MERGED"{print; exit}')
   [ -n "$PR" ] || PR=$(printf '%s\n' "$PRS" | awk '$2=="CLOSED"{print; exit}')
   [ -n "$PR" ] || { keep_unlock "no PR"; continue; }
-  set -- $PR; PRN=$1; PRSTATE=$2; PRHEAD=$3
+  read -r PRN PRSTATE PRHEAD <<<"$PR"
   WORD=closed; [ "$PRSTATE" = MERGED ] && WORD=merged
 
-  # 7. Uncommitted changes.
+  # Rule 7: uncommitted changes.
   if [ -n "$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null)" ]; then
     keep_unlock "uncommitted changes"; continue
   fi
 
-  # 8. Commits not on GitHub.
+  # Rule 8: commits not on GitHub.
   HEAD_SHA=$(git -C "$WT" rev-parse HEAD)
   if [ "$HEAD_SHA" != "$PRHEAD" ]; then
     if git -C "$WT" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
@@ -144,35 +169,38 @@ EOF2
     fi
   fi
 
-  # 9. Lock check 1.
+  # Rule 9: lock check 1.
   if [ "$(cat "$DIR/lock" 2>/dev/null)" != "cleanup-$$" ]; then
     keep "lock taken by another run"; continue
   fi
 
-  # 10. Remove the worktree.
+  # Rule 10: remove the worktree.
   if ! ERR=$(git -C "$REPO_REAL" worktree remove "$WT" 2>&1); then
     keep_unlock "git worktree remove failed: $(first_line "$ERR")"; continue
   fi
 
-  # 11. Remove the branch.
+  # Branch removal.
   NOTE=""
   if ! git -C "$REPO_REAL" branch -d "$BR" >/dev/null 2>&1; then
     # Second guard. Step 8 already proves HEAD == headRefOid when -d fails (no
     # upstream ref, or an upstream ref without the tip). No fixture case can
-    # reach this line. Do not remove it without that proof.
+    # make this check false for a MERGED PR. Case 5 reaches the -D line (-d
+    # fails, the PR is MERGED, the tip matches). Keep the check.
     if [ "$PRSTATE" = MERGED ] && [ "$(git -C "$REPO_REAL" rev-parse "refs/heads/$BR")" = "$PRHEAD" ]; then
-      git -C "$REPO_REAL" branch -D "$BR" >/dev/null 2>&1
+      git -C "$REPO_REAL" branch -D "$BR" >/dev/null 2>&1 || NOTE="; branch $BR kept (branch -D failed)"
     else
       NOTE="; branch $BR kept (not merged locally)"
     fi
   fi
 
-  # 12. Lock check 2 and remove the folder.
+  # Rules 9, 11, 12: lock check 2, then remove the folder.
   if [ "$(cat "$DIR/lock" 2>/dev/null)" != "cleanup-$$" ]; then
     keep "lock taken by another run"; continue
   fi
+  # Last guard before rm -rf. No fixture case reaches it: the folder would have
+  # to move between the earlier checks and this line. Do not remove it.
   if [ "$(rp "$DIR")" != "$WORK_REAL/$base" ]; then
-    keep_unlock "folder moved"; continue
+    keep_unlock "worktree and branch removed, folder moved$NOTE"; continue
   fi
   if ! ERR=$(rm -rf -- "$DIR" 2>&1) || [ -e "$DIR" ]; then
     unlock "$DIR"
@@ -180,7 +208,7 @@ EOF2
     continue
   fi
 
-  # 13.
+  # Report.
   REMOVED=$((REMOVED + 1))
   if [ -z "$NOTE" ]; then
     echo "removed issue-$N: worktree, branch $BR, folder (PR #$PRN $WORD)"
@@ -189,6 +217,6 @@ EOF2
   fi
 done 3< <(ls -d "$WORK_REAL"/issue-* 2>/dev/null | awk -F'issue-' '{print $NF "\t" $0}' | sort -n | cut -f2-)
 
-# 14. Prune the records of worktrees that rm -rf took away (mut-r<seq>).
+# Prune the records of worktrees that rm -rf took away (mut-r<seq>).
 [ "$REMOVED" -eq 0 ] || git -C "$REPO_REAL" worktree prune 2>/dev/null
 exit 0
