@@ -523,6 +523,8 @@ State is in `<base>/session-name/`, where `<base>` is `CLAUDE_PLUGIN_DATA`, else
 - The cmux workspace is not renamed, only the tab.
 - A name from a `/chaos:` command changes as soon as the next prompt gives a new name, also a long answer to a question of the command.
 - The Bash tool and the hook can see different `TMPDIR` values. Then the stage file check refuses the file and the stage stays at the start stage.
+- The stage file check refuses a run log, its folder or the `${TMPDIR:-/tmp}/chaos-quest` folder when another user owns it. Then the stage stays at the start stage, with no message. On a shared `/tmp` only the owner of that folder sees the stage; a per-user `TMPDIR` removes the limit.
+- The ownership check covers the file, its own folder and the root, not the folders between them, and it does not check the folder mode.
 - While a quest runs, each `Bash` call in each session that shares the data folder reads its payload and runs one `jq` (12 hours at most).
 - The quest command passes `$CLAUDE_CODE_SESSION_ID` and `${CLAUDE_PLUGIN_DATA}`. If the Bash tool does not export them, the relay is not written and the stage does not show (the command prints nothing on purpose).
 - If a quest stops without reaching its last step, the held state stays for 12 hours and a typed prompt does not rename the tab until then. A new session start drops it.
