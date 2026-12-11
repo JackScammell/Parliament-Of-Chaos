@@ -36,7 +36,7 @@
       "name": "parliament-fanout",
       "source": "./mods/parliament-fanout",
       "description": "Optional Claude Code mod: a live pane of every subagent the session runs, drawn as animated pixel ghosts, with Parliament fan-out verdicts and the floor rule tallied for chaos: members, and a 5-hour usage burn-up.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": {
         "name": "Jack Scammell",
         "url": "https://github.com/JackScammell"
