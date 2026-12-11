@@ -97,7 +97,7 @@ REMOVED=0
 CUR=""
 # An interrupted pass must not leave its lock (it would block the quest for
 # LOCK_MAX_MINUTES). unlock only removes a lock that holds our text.
-trap '[ -z "$CUR" ] || { echo "kept ${CUR##*/}: interrupted"; unlock "$CUR"; }; echo "quest_cleanup.sh: interrupted" >&2; exit 130' INT TERM HUP
+trap '[ -z "$CUR" ] || { echo "kept issue-$N: interrupted"; unlock "$CUR"; }; echo "quest_cleanup.sh: interrupted" >&2; exit 130' INT TERM HUP
 
 first_line() { printf '%s' "$1" | sed -n '1p'; }
 # Remove the lock, but only when it still holds our text.
@@ -222,10 +222,7 @@ EOF2
     keep_unlock "$DONE, folder moved$NOTE"; continue
   fi
   if ! ERR=$(rm -rf -- "$DIR" 2>&1) || [ -e "$DIR" ]; then
-    unlock "$DIR"
-    CUR=""
-    echo "kept issue-$N: $DONE, folder remove failed: $(first_line "$ERR")$NOTE"
-    continue
+    keep_unlock "$DONE, folder remove failed: $(first_line "$ERR")$NOTE"; continue
   fi
 
   CUR=""  # the folder is gone: a late signal must not report it as kept
