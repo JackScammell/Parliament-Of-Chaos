@@ -421,7 +421,9 @@ describe('seam-safe cells', () => {
     ...verdicts.map(verdict => member(type, { status: 'done', verdict })),
   ]
 
-  test('no look, accessory, crown, tick or death age draws an upper half that can show a seam', () => {
+  // This test draws every look at every tick: about 5 s on a CI runner, near bun's 5 s default.
+  // Give it 30 s so a slow runner does not fail it.
+  test('no look, accessory, crown, tick or death age draws an upper half that can show a seam', { timeoutMs: 30_000 }, () => {
     const START = 100
     for (const type of types) {
       const looks = looksOf(type)

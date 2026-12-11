@@ -1,6 +1,6 @@
 # Usage Guide
 
-This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 69 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
+This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 70 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
 
 ## Commands Overview
 
@@ -64,6 +64,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/telemetry-query` | Ad-hoc telemetry reads | Filtering `activity.jsonl` by event/agent/time |
 | `/parliament-metrics` | Metrics dashboard | Cost, latency, SLO, trend panels |
 | `/cost-report` | Cost estimate or retrospective | Soft-cap budget management |
+| `/moot` | Weekly report from the quest logs of closed issues ([details](quest.md#moot)) | Finding slow or stuck quest stages |
 | `/session-snapshot` | Checkpoint/resume primitive | Creating snapshots for `/debate-replay` |
 | `/docs-audit` | Doc drift detector | Finding stale references, fabricated claims |
 | `/settings-audit` | Permissions/secrets/flags audit | Reviewing `.claude/settings.json` hygiene |
@@ -86,7 +87,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/agent-usage-stats` | Per-agent usage dashboard | Identifying workhorses and retirement candidates |
 | `/parliament-doctor` | Manifest reconciliation | Detecting orphans, ghosts, hidden skills, driverless agents |
 | `/list-agents` | Show all 33 agents by category | Discovering available agents |
-| `/list-commands` | Show all 69 commands by category | Discovering available commands |
+| `/list-commands` | Show all 70 commands by category | Discovering available commands |
 | `/explain-agent <agent>` | Detailed agent explanation | Understanding agent capabilities |
 | `/version` | Plugin version and metadata | Checking installed version |
 | `/readme` | Display full README | Quick reference in session |

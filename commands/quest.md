@@ -188,6 +188,8 @@ For each issue that is not skipped:
 
 1. `work_dir` = `${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>` (no trailing slash).
 2. `run_stamp` = the output of `date -u +%Y%m%dT%H%M`. The script has no clock.
+   Also keep `started_at` = the output of `date -u +%Y-%m-%dT%H:%M:%SZ` (the
+   quest log in step 9 uses it).
 3. For each issue that is not skipped, the folder is `<work_dir>/issue-<n>`.
    It is not timestamped, so a second run reuses it. Run
    `mkdir -m 700 -p <dir> <dir>/plans <dir>/reviews <dir>/bot`.
@@ -369,7 +371,34 @@ Display only.
    step 5 when the run fails or returns an `error`. The script cannot remove
    the locks itself, because it has no file access and does not know which
    agent is the last one.
-2. **Log the reviewer fallbacks.** Each quest has a `fallbacks` list: one
+2. **Post the quest log** (#131). For each quest that ran, post one comment
+   on its issue with only numbers and fixed codes (no transcript text, no
+   personal data). Quests that did not run get no log: `--dry-run`, issues
+   skipped in steps 3–5 (closed, untrusted author, lock held, folder not
+   private), and a missing Workflow tool.
+   1. Run `umask 077`. Write only the `log` object of the quest to
+      `<dir>/quest-log.json`, where `<dir>` is its issue folder. Never write the
+      whole Workflow result to a file: it holds worktree paths.
+   2. Read the quest version from `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`
+      and the Claude Code version with `claude --version | awk '{print $1}'`.
+   3. Run:
+      ```bash
+      python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_log.py" render \
+        --log <dir>/quest-log.json --started <started_at> \
+        --stopped "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --quest-version <quest version> --cc-version <Claude Code version> > <dir>/quest-log.md
+      ```
+      `render` checks every value again and drops what does not fit its rule.
+   4. Run `gh issue comment <n> --body-file <dir>/quest-log.md`. A failed post
+      prints one line and does not stop the command.
+   5. When the Workflow call fails or returns `error`, run `render` with
+      `--stop workflow-error` and no `--log` for each issue that went into
+      `issues`. That log holds the versions, the times, `outcome: "error"` and
+      `stop_reason: "workflow-error"` only.
+
+   A resumed run posts a new log. `/chaos:moot` reads the newest one. See
+   "Quest log" in `docs/quest.md`.
+3. **Log the reviewer fallbacks.** Each quest has a `fallbacks` list: one
    `{ agent, stage, round }` entry for each grumpy reviewer that returned no
    result and ran again as `general-purpose`. Append one line for each entry
    to the plugin's local activity log, the file `src/hooks/log_event.sh`
@@ -403,7 +432,7 @@ Display only.
    is the same one that `log_event.sh` uses. The log is best effort: a failed
    write prints nothing and does not stop the command.
    `/chaos:agent-usage-stats` counts these events under "Fallbacks".
-3. Print `error` if it is set.
+4. Print `error` if it is set.
    **Trial refused.** For each quest whose `result` is `trial-refused`
    (`/chaos:trial`, #120), print its `detail.advice` text after its line. When
    `detail.guard` has rows with rule `unknown`, ask once: "Run
@@ -411,9 +440,9 @@ Display only.
    hosts of the `unknown` rows only. Never offer a `data-store` host. A host
    added this way counts only after a person merges the charter pull request;
    then run `/chaos:quest` again.
-4. Print each entry of `warnings` (charter warnings), then each entry of
+5. Print each entry of `warnings` (charter warnings), then each entry of
    `batch_warnings`.
-5. Print one line for each skipped issue (steps 3–5), then the `line` of each
+6. Print one line for each skipped issue (steps 3–5), then the `line` of each
    quest, in the order the person gave. When a reviewer fell back, its line
    ends with a note such as "Reviewer grumpy-security-nag fell back to
    general-purpose 2x." A line can hold a `; took plan 6m, build 31m` part
@@ -424,8 +453,8 @@ Display only.
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.` (no stage reported times, so no `took` part)
    - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`
-6. Print `agent_calls` and the run id on one line.
-7. Say: "Details for each quest (worktree, issue folder, plan comment links,
+7. Print `agent_calls` and the run id on one line.
+8. Say: "Details for each quest (worktree, issue folder, plan comment links,
    Known limits ids, and the builder with its model and call count) are in the
    result. Ask to see them." Print them only when the person asks.
 
@@ -450,5 +479,6 @@ need them. `docs/quest.md` gives the `git worktree remove` step.
 - `.claude/rules/build-contract.md` — which specialist builds each kind of change, and the build and fix rules.
 - `.claude/rules/review-contract.md` — the council angles, the panel, the loop rule and the cost estimate.
 - `/chaos:trial` — the trial that the build loop runs, also on its own.
+- `/chaos:moot` — reads the quest logs of closed issues and writes a weekly report.
 - `/chaos:parliament-review` — the grumpy-reviewer panel the quest uses in its review loops.
 - `/chaos:commit-and-push` — prints git commands and never pushes; use it when you want to push yourself.

@@ -17,6 +17,8 @@
 # after "<!-- chaos:charter-template -->" into JSON (python3 + PyYAML, which the
 # conformance job installs) and passes it to the harness, which checks that the
 # template resolves with no warnings and with merge.allowed false.
+#
+# It also runs moot_fixture.sh (#131): the tests of quest_log.py and moot.py.
 # ============================================================================
 set -uo pipefail
 
@@ -148,4 +150,5 @@ else
 fi
 
 node "$HARNESS" "${EXTRA[@]}" || FAIL=1
+bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1
 exit "$FAIL"

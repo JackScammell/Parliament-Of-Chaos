@@ -1,0 +1,77 @@
+{
+  "n": 7,
+  "pr": 42,
+  "outcome": "handed-over",
+  "stop_reason": "approved",
+  "loops": {
+    "plan": [
+      {
+        "bot_round": 0,
+        "rounds": 2,
+        "reason": "all-approve"
+      }
+    ],
+    "build": [
+      {
+        "bot_round": 0,
+        "rounds": 1,
+        "reason": "known-limits-only"
+      }
+    ],
+    "bot_fix": [
+      {
+        "bot_round": 1,
+        "rounds": 1,
+        "reason": "all-approve"
+      }
+    ]
+  },
+  "bot_rounds": 2,
+  "verdicts": [
+    {
+      "stage": "plan",
+      "bot_round": 0,
+      "round": 1,
+      "verdicts": {
+        "correctness": "REJECT",
+        "grumpy-security-nag": "APPROVE"
+      }
+    },
+    {
+      "stage": "plan",
+      "bot_round": 0,
+      "round": 2,
+      "verdicts": {
+        "correctness": "APPROVE",
+        "grumpy-security-nag": "APPROVE-WITH-NOTES"
+      }
+    },
+    {
+      "stage": "bot-fix",
+      "bot_round": 1,
+      "round": 1,
+      "verdicts": {
+        "correctness": "APPROVE"
+      }
+    }
+  ],
+  "bot_verdicts": [
+    {
+      "round": 1,
+      "verdict": "REJECT"
+    },
+    {
+      "round": 2,
+      "verdict": "APPROVE"
+    }
+  ],
+  "fallbacks": {
+    "grumpy-security-nag": 1
+  },
+  "known_limits": 2,
+  "stage_seconds": {
+    "plan": 360,
+    "build": 2400,
+    "bot": 600
+  }
+}
