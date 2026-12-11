@@ -1763,11 +1763,11 @@ ${NO_PUSH}`}`,
   if (s.state === 'current') return 'current'
   if (capped) {
     // The prompt is check-only; undo a merge that an agent made anyway.
-    if (s.state === 'merged' && FULL_SHA.test(String(s.old_head || ''))) await undoSync(q, String(s.old_head))
+    if (s.state === 'merged') { if (!FULL_SHA.test(String(s.old_head || ''))) throw new Stop('sync-failed', { note: UNPUSHED_NOTE }); await undoSync(q, String(s.old_head)) }
     throw new Stop('sync-cap')
   }
   const oldHead = String(s.old_head || '')
-  if (!FULL_SHA.test(oldHead) || (s.state === 'merged' && !FULL_SHA.test(String(s.head || ''))) || (s.state !== 'merged' && s.state !== 'conflict')) throw new Stop('sync-failed')
+  if (!FULL_SHA.test(oldHead) || (s.state === 'merged' && !FULL_SHA.test(String(s.head || ''))) || (s.state !== 'merged' && s.state !== 'conflict')) throw new Stop('sync-failed', s.state === 'merged' ? { note: UNPUSHED_NOTE } : {})
   const rows = Array.isArray(s.versions) ? s.versions : []
   const prFiles = Array.isArray(s.pr_files) ? s.pr_files : []
   const baseFiles = Array.isArray(s.base_files) ? s.base_files : []

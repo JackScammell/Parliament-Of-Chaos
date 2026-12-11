@@ -702,7 +702,7 @@ const cases_ = [
     check('behind once: bot wait 2 has no run-for-head, looks for the merge head and holds the round floor', !/run for head/.test(ow2) && new RegExp(`commit_id is ${H5}`).test(ow2) && ow2.includes('the number of reviews by github-actions[bot] on this PR is above 1'))
     check('behind once: the second merge is pinned to the merge head', new RegExp(`--match-head-commit ${H5}`).test(once.calls.filter(c => /after: merge$/.test(c.label))[1].prompt))
     const badHead = await run(ONE, MB2, [mergeOnce, [/sync: merge$/, (p, k) => (k === 2 ? { ...SM, head: `${H5} --admin` } : { state: 'current', head: H1 })], wait2, ok2])
-    check('behind once: a sync head that is not a full SHA -> sync-failed, no push, no bot wait 2', badHead.q(1).result === 'sync-failed' && !badHead.has(/sync: push$/) && !badHead.has(/bot wait 2$/), badHead.q(1))
+    check('behind once: a sync head that is not a full SHA -> sync-failed, no push, no bot wait 2', badHead.q(1).result === 'sync-failed' && !badHead.has(/sync: push$/) && !badHead.has(/bot wait 2$/) && badHead.q(1).line.includes('unpushed merge commit'), badHead.q(1))
     const noHead = await run(ONE, MB2, [mergeOnce, [/sync: merge$/, (p, k) => (k === 2 ? { ...SM, head: undefined } : { state: 'current', head: H1 })], wait2, ok2])
     check('behind once: a sync with no head -> sync-failed, no bot wait 2', noHead.q(1).result === 'sync-failed' && !noHead.has(/bot wait 2$/), noHead.q(1))
     const prot2 = await run(ONE, MB2, [mergeOnce, syncOnce, wait2, check2({ head: H5, changed: 2, files: ['src/a.js', '.github/workflows/gate.yml'] })])
@@ -1220,7 +1220,7 @@ const cases_ = [
       ['resolve changed_vs_base outside the plan', R({ changed_vs_base: ['src/y.js'] }), 'merge-conflict', true, null],
       ['undo returns another head', R({ resolved: [] }).concat([[/sync: undo$/, { head: H9, clean: true }]]), 'sync-failed', true, 'unpushed merge commit'],
       ['undo returns clean false', R({ resolved: [] }).concat([[/sync: undo$/, { head: H1, clean: false }]]), 'sync-failed', true, 'unpushed merge commit'],
-      ['old_head not a full SHA', [onceSync(Object.assign({}, SYM, { old_head: 'HEAD~1' }))], 'sync-failed', false, null],
+      ['old_head not a full SHA', [onceSync(Object.assign({}, SYM, { old_head: 'HEAD~1' }))], 'sync-failed', false, 'unpushed merge commit'],
       ['conflict base_sha not a full SHA', [onceSync(Object.assign({}, SYC, { base_sha: 'origin/main; git push --force' }))], 'sync-failed', false, null],
       ['conflict with no files and no rows', [onceSync(Object.assign({}, SYC, { files: [], versions: [] }))], 'sync-failed', false, null],
       ['clean merge: from_base outside the base files', [onceSync(Object.assign({}, SYM, { from_base: ['src/q.js'] }))], 'sync-failed', true, null],
@@ -1234,12 +1234,9 @@ const cases_ = [
     ]
     for (const [name, rules, reason, undo, text] of cases) {
       const r = await run(ONE, {}, rules)
+      if (/no files and no rows|base_sha not a full SHA/.test(name)) check(`${name}: no resolve call`, !r.has(/sync: resolve$/))
       check(`bad result (${name}): ${reason}, undo ${undo}, no push, no wait 2`, r.q(1).result === reason && r.has(/sync: undo$/) === undo && !r.has(/sync: push$/) && !r.has(/bot wait 2$/) && (!text || r.q(1).line.includes(text)), r.q(1).line)
     }
-    const nf = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: [], versions: [] }))])
-    check('conflict with no files and no rows: no resolve call', !nf.has(/sync: resolve$/))
-    const bs = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { base_sha: 'origin/main; git push --force' }))])
-    check('conflict base_sha not a full SHA: no resolve call', !bs.has(/sync: resolve$/))
   }],
   ['sync: failed checks, failed push, timeouts and the cap', async () => {
     const CK = { checks: { commands: ['npm test'] } }
