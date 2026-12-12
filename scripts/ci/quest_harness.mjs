@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -78,6 +78,19 @@ const tl = P.timeline([
   { stage: 'build', start: '2026-01-01T00:20:00Z', end: '2026-01-01T00:50:00Z' }, { stage: 'plan', start: '2026-01-01T00:02:00Z', end: '2026-01-01T00:04:00Z' },
   { stage: 'bot', start: '2026-01-01T01:00:00Z', end: '2026-01-01T01:10:00Z' }, { stage: 'plan', start: '2026-01-01T00:00:00Z', end: '2026-01-01T00:03:00Z' },
   { stage: 'build', start: '2026-01-01T00:10:00Z', end: '2026-01-01T00:30:00Z' }, { stage: 'ship', start: 'bad', end: 'worse' }])
+// ---------- stage line and session.naming (#142) ----------
+for (const st of P.TIMED_STAGES) {
+  check(`stageLogLine: ${st} gives the printf sentence`, P.stageLogLine('/tmp/chaos-quest/o-r/issue-1', '20261211T1000', st) === `Also run \`printf '%s\\n' '${st}' >> '/tmp/chaos-quest/o-r/issue-1/run-20261211T1000.log'\`.`)
+}
+check('stageLogLine: a path with a quote is quoted', P.stageLogLine("/tmp/it's/issue-1", '20261211T1000', 'build').includes(`'/tmp/it'\\''s/issue-1/run-20261211T1000.log'`))
+check('stageLogLine: an unknown stage gives an empty string', P.stageLogLine('/tmp/x', '20261211T1000', 'capture') === '')
+check('stageLogLine: a bad stamp gives an empty string', P.stageLogLine('/tmp/x', '2026-12-11', 'build') === '' && P.stageLogLine('/tmp/x', undefined, 'build') === '')
+check('stageLogLine: a relative path gives an empty string', P.stageLogLine('tmp/x', '20261211T1000', 'build') === '')
+{
+  const sn = P.resolveCharter({ session: { naming: false } })
+  check('resolveCharter: session.naming false is kept with no warning', sn.charter.session.naming === false && sn.warnings.length === 0, sn.warnings)
+  check('resolveCharter: session.naming defaults to true', P.resolveCharter({}).charter.session.naming === true)
+}
 check('timeline: stages in order, earliest start to latest end, empty ones left out',
   JSON.stringify(tl.stages) === JSON.stringify([{ stage: 'plan', start: '2026-01-01T00:00:00Z', end: '2026-01-01T00:04:00Z', minutes: 4 }, { stage: 'build', start: '2026-01-01T00:10:00Z', end: '2026-01-01T00:50:00Z', minutes: 40 }, { stage: 'bot', start: '2026-01-01T01:00:00Z', end: '2026-01-01T01:10:00Z', minutes: 10 }]), tl)
 
@@ -523,6 +536,16 @@ const POSTING_TEXT = 'Posting rule: before you write anything to GitHub'
 
 const cases_ = [
   ['happy path, merge not allowed: no merge call, one hand-over, no triage', async () => {
+    {
+      const sl = await run(ONE)
+      const lines = sl.calls.filter(c => c.prompt.includes("printf '%s\\n'"))
+      check('stage line: a build agent prompt asks for the build stage line', lines.some(c => c.prompt.includes("printf '%s\\n' 'build' >> '/tmp/cq/issue-1/run-20260101T0900.log'")), lines.map(c => c.label))
+      check('stage line: one line for each change of stage, none for the later calls of a stage', lines.every((c, i) => lines.findIndex(d => d.prompt.match(/printf '%s\\n' '(\w+)'/)[1] === c.prompt.match(/printf '%s\\n' '(\w+)'/)[1]) === i), lines.map(c => c.label))
+      const nb = await run(ONE, {}, [], { run_stamp: 'bad' })
+      check('stage line: a bad run_stamp sends no stage line and warns', !nb.calls.some(c => c.prompt.includes("printf '%s\\n'")) && nb.res.warnings.some(w => /args\.run_stamp is not a stamp/.test(w)), nb.res.warnings)
+      const two = await run([{ n: 1 }, { n: 2 }])
+      check('stage line: each issue folder gets its own build stage line', [1, 2].every(n => two.calls.some(c => c.prompt.includes(`printf '%s\\n' 'build' >> '/tmp/cq/issue-${n}/run-20260101T0900.log'`))), two.calls.map(c => c.label))
+    }
     const r = await run(ONE)
     check('happy: handed over', r.q(1).result === 'handed-over', r.q(1))
     check('happy: no merge call', !r.has(/after: merge$/))

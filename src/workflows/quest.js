@@ -38,6 +38,8 @@ const DEFAULTS = {
   batch: { max_issues: 3 },
   // cleanup.after_merge: used by commands/quest.md Step 2.5, 5a and 9, not by this script; listed so resolveCharter validates it (#141).
   cleanup: { after_merge: true },
+  // session.naming: used by commands/quest.md steps 8 and 9 and by src/hooks/name_session.sh, not by this script; listed so resolveCharter validates it (#142).
+  session: { naming: true },
   trial: {
     mode: 'checks', surface: 'web', prepare: '', seed: '', start: '', stop: '', ready: '', ready_seconds: 120, check_seconds: 540,
     max_minutes: 30, url: '', env_files: [], pass_env: [], allow_hosts: [], outside_hosts: [], deny_hosts: [], user_paths: [],
@@ -63,6 +65,7 @@ const CHARTER_KEYS = [
   'writing.rules',
   'batch.max_issues',
   'cleanup.after_merge',
+  'session.naming', // also read by awk in src/hooks/name_session.sh charter_off(); keep it a plain top-level bool (fixture case 20)
   'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
   'trial.check_seconds', 'trial.max_minutes', 'trial.url', 'trial.env_files', 'trial.pass_env', 'trial.allow_hosts',
   'trial.outside_hosts', 'trial.deny_hosts', 'trial.user_paths', 'trial.browser', 'trial.screenshots', 'trial.tester_notes', 'trial.max_steps',
@@ -535,6 +538,13 @@ function scopeLine(files) {
 // math only: no Date.
 const STAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/
 const TIMED_STAGES = ['plan', 'build', 'ship', 'bot', 'after']
+// The stage line (#142): the sentence that tells a stage agent to append the stage to the run log.
+// src/hooks/name_session.sh reads it (see its header comment). Empty when any value is not safe.
+function stageLogLine(dir, stamp, stage) {
+  if (!TIMED_STAGES.includes(stage) || !/^\d{8}T\d{4}$/.test(String(stamp)) || typeof dir !== 'string' || !dir.startsWith('/')) return ''
+  const q = s => `'${String(s).replace(/'/g, "'\\''")}'`
+  return `Also run \`printf '%s\\n' ${q(stage)} >> ${q(`${dir}/run-${stamp}.log`)}\`.`
+}
 function secs(stamp) {
   const m = STAMP.exec(String(stamp))
   if (!m) return null
@@ -875,6 +885,9 @@ const S = {
 const resolved = resolveCharter(A.charter_raw)
 const C = resolved.charter
 const warnings = resolved.warnings.slice()
+// #142: the run stamp names the run log that the stage lines go to; a bad stamp leaves them out.
+const runStamp = /^\d{8}T\d{4}$/.test(String(A.run_stamp)) ? String(A.run_stamp) : ''
+if (!runStamp) warnings.push('args.run_stamp is not a stamp (YYYYMMDDTHHMM); the session name shows no stage')
 // The trial prompts name the trial scripts by the plugin root: never send a literal
 // ${CLAUDE_PLUGIN_ROOT}, which an agent shell may not set (then the guard call fails).
 if (trialActive() && !A.plugin_root) {
@@ -912,9 +925,16 @@ function mark(q, r) {
 }
 // Stage-level calls use timed() in place of callRetry(): it adds the clock text and the two
 // optional schema fields, then records the times. retry false calls the agent once.
+const announced = new Map()
 async function timed(q, prompt, opts, { fb = null, tally = null, retry = true } = {}) {
   const o = opts.schema ? Object.assign({}, opts, { schema: Object.assign({}, opts.schema, { properties: Object.assign({}, opts.schema.properties, { started_at: STR, at: STR }) }) }) : opts
-  const p = `${prompt}\n${CLOCK}`
+  // One stage line for each change of stage in an issue folder: reviewers and later calls of the same stage get none.
+  let stageLine = ''
+  if (announced.get(q.dir) !== q.stage) {
+    stageLine = stageLogLine(q.dir, runStamp, q.stage)
+    if (stageLine) announced.set(q.dir, q.stage)
+  }
+  const p = `${prompt}\n${CLOCK}${stageLine ? ` ${stageLine}` : ''}`
   const r = retry ? await callRetry(p, o, fb, tally) : await call(p, o, tally)
   mark(q, r)
   return r

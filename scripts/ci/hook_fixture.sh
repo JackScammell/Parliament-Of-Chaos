@@ -737,6 +737,20 @@ STUB
   fi
 fi
 
+# --- Session names (#142) ---------------------------------------------------
+# Chained here, not in the Gate workflow: .github/workflows/ is a protected path.
+# fail() adds to FAILURES, so a failing suite is never hidden. Case 20 needs PyYAML.
+SN_LOG="$(mktemp)"
+set +e
+bash "$REPO_ROOT/scripts/ci/session_name_fixture.sh" 2>&1 | tee "$SN_LOG"
+SN_RC="${PIPESTATUS[0]}"
+set -e
+[ "$SN_RC" -eq 0 ] || fail "session_name_fixture.sh failed"
+if grep -q "^session-name-fixture: PASSED WITH SKIPS" "$SN_LOG"; then
+  SKIPPED=$((SKIPPED + 1)); SKIP_LABELS="${SKIP_LABELS:+$SKIP_LABELS, }session-names (see SKIP lines)"
+fi
+rm -f "$SN_LOG"
+
 # --- Verdict ----------------------------------------------------------------
 echo
 # The verdict must never claim coverage the run did not execute (testing-tyrant,
@@ -751,11 +765,11 @@ if [ "$SKIPPED" -gt 0 ]; then
   echo "hook-fixture: PASSED WITH SKIPS — $SKIPPED case group(s) NOT run: $SKIP_LABELS" \
        "(see the SKIP line(s) above for why). Everything that ran passed:" \
        "${#EVENTS[@]} events, allowlist rejection, rotation, permissions, output silence on" \
-       "healthy paths. This is NOT full coverage; CI (ubuntu-latest, non-root, no .env)" \
+       "healthy paths, session names. This is NOT full coverage; CI (ubuntu-latest, non-root, no .env)" \
        "runs every case group."
   exit 0
 fi
 echo "hook-fixture: PASSED (${#EVENTS[@]} events, allowlist rejection, rotation, permissions," \
      "silent output on healthy paths and <= ${MAX_HOOK_OUTPUT_BYTES}B on degraded ones," \
-     "unwritable-dir degradation, notify_teams via stubbed curl incl. curl invocation shape;" \
-     "0 skipped)"
+     "unwritable-dir degradation, notify_teams via stubbed curl incl. curl invocation shape," \
+     "session names via session_name_fixture.sh; 0 skipped)"

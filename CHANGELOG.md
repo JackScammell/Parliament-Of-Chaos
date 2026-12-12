@@ -13,6 +13,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
 
+## [1.38.0] - 2026-12-11
+
+### Added
+
+- **Session names: every Claude Code session names its terminal tab (#142).** A new hook,
+  `src/hooks/name_session.sh`, names the tab `<repo> · <task>`. It runs on `SessionStart`,
+  `UserPromptSubmit`, `UserPromptExpansion` and `Stop`, and (through the fast-exit entry
+  `src/hooks/name_session_tool.sh`) on `PostToolUse` for `Bash` calls. The task is the issue
+  number of the branch (`#135`), else the first 5 plain words of the request. A `/chaos:` command
+  names the tab `<repo> · <command> <target> · running`. `/chaos:quest` shows its stage
+  (`plan`, `capture`, `build`, `ship`, `bot`, `after`) and its result; the quest agents append the
+  stage to the run log (`stageLogLine()` in `quest.js`). Claude Code writes the title for the hook
+  (the `terminalSequence` field), and the hook also calls cmux, tmux and Zellij. Turn it off with
+  `CHAOS_SESSION_NAMING=0` or the charter key `session.naming: false`;
+  `CHAOS_SESSION_NAMING=branch` never uses the words of a request. See `docs/hooks.md`,
+  "Session names". New test: `scripts/ci/session_name_fixture.sh`, chained from `hook_fixture.sh`.
+  Known limits: Claude Code can replace the title (set `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`);
+  whether a sub-agent hook sends `terminalSequence` is not confirmed; Zellij renames the focused
+  tab; the cmux workspace is not renamed; with no `CLAUDE_PLUGIN_DATA` and no `CLAUDE_PROJECT_DIR`
+  the stage relay is off; no narrow permission rule for the stage-line `printf` is confirmed;
+  different `TMPDIR` values in the Bash tool and the hook stop the stage; other sessions run one `jq`
+  during a quest; a long answer can replace a command name; the stage depends on the agents; the data
+  folder must exist. Full list: `docs/hooks.md`, "Session names", "Known limits".
+
 ## [1.37.0] - 2026-12-11
 
 ### Added
@@ -1519,6 +1543,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.38.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.37.0...v1.38.0
 [1.37.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.36.0...v1.37.0
 [1.36.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.34.3...v1.35.0
