@@ -259,6 +259,13 @@ commands:
     skill_surface: true
     effort: medium
     category: codebase-analysis
+  - name: scry
+    status: experimental
+    owner: senior-council
+    skill_surface: true
+    effort: medium
+    category: codebase-analysis
+    notes: "Sweeps a folder and writes docs/findings/<date>-<subject>.md, grouped into patterns with a ward draft for each; fixes nothing (#122)."
 
   # --- Discovery ---
   - name: list-agents

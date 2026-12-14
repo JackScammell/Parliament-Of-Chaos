@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/chaos:scry` (#122), experimental.** Sweeps a folder and writes `docs/findings/<date>-<subject>.md`: an "In short" section, then findings grouped into patterns with a count for each, and a `ward` draft for each pattern. Fixes nothing, never commits, opens no pull request. Optional Confluence copy (charter key `scry.confluence_space`). `/chaos:moot` now uses the shared report format in `src/findings/`. A PEM private-key block is now redacted in `redact()`. `ward` now treats a `sensitive` value that is present and not a JSON boolean as sensitive (fail closed), so `/chaos:quest` can drop more rows on a public repo. A missing or null value counts as false.
 - **/chaos:quest: accept a draft plan at the round limit (#159).** When the plan loop
   stops at the round limit (`plan-not-converged`), the quest now posts the plan as a
   draft plan. The first line is `<!-- chaos:quest plan-draft rev=<k> parts=<m> -->`, so
@@ -56,6 +57,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:trial guard: example and template config copies (#154).** The guard now skips a
+  config file whose name holds `.example.`, `.sample.`, `.template.` or `-template.` (for example
+  `appsettings.example.json`) and lists it. It scans the copy when another file names it. Docs
+  and root CI/CD files do not count, and a symlink is always scanned.
+- **/chaos:quest: bare `off` in `trial.mode` (#154).** The warning now says that YAML reads a bare
+  `off` as `false` and tells the person to write `"off"` in quotes. Quest prints it before the
+  launch. The mode stays `checks`. The charter template writes `"off"` in quotes.
+- **/chaos:quest: bot verdict default (#154).** The default `bot.verdict_regex` now allows a mark,
+  such as an emoji, before the token.
 - **/chaos:quest: plan reviewers read `origin/<base>` (#158).** The plan stage reads a
   read-only detached worktree of the base branch, not the local checkout. The quest
   warns when the checkout is behind.
@@ -69,6 +79,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`parliament-fanout` 0.2.1: a slow mod test no longer fails the Gate at random.** The
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
+
+### Changed
+
+- **/chaos:setup-charter: fewer and better questions (#154).** It asks question 16 once for each
+  server name, keeps the server names that the person typed, finds branch names such as
+  `fix/issue-12-…`, lists every pull request skill, and does not recommend `checks` after a `deny`
+  or `data-store` row.
 
 ## [1.38.0] - 2026-12-11
 

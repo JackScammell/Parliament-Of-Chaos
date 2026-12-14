@@ -29,7 +29,7 @@ const DEFAULTS = {
   issue: { skill: '' },
   bot: {
     enabled: true, workflow: 'review-bot.yml', author: 'github-actions[bot]', round_regex: 'Review bot',
-    verdict_regex: '\\*\\*Verdict:\\*\\*\\s*([A-Z-]+)', approve_token: 'APPROVE', notes_tokens: ['APPROVE-WITH-NOTES'],
+    verdict_regex: '\\*\\*Verdict:\\*\\*[^A-Za-z\\n]*([A-Z][A-Z-]+)', approve_token: 'APPROVE', notes_tokens: ['APPROVE-WITH-NOTES'],
     fix_policy: '', rerun_comment: '/council', wait_minutes: 60, max_rounds: 4,
   },
   merge: { allowed: false, when: ['plain_approve'], max_bot_rounds: null, method: 'merge' },
@@ -73,7 +73,7 @@ const CHARTER_KEYS = [
   'trial.check_seconds', 'trial.max_minutes', 'trial.url', 'trial.env_files', 'trial.pass_env', 'trial.allow_hosts',
   'trial.outside_hosts', 'trial.deny_hosts', 'trial.user_paths', 'trial.browser', 'trial.screenshots', 'trial.tester_notes', 'trial.max_steps',
 ]
-const RESERVED_KEYS = ['lexicon', 'dungeon_master'] // #124, #125: no warning
+const RESERVED_KEYS = ['lexicon', 'dungeon_master', 'scry'] // #124, #125: no warning. #122: scry is read by commands/scry.md
 const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the loop rule is fixed
 const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
   'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps']
@@ -88,6 +88,13 @@ const ENUM_KEYS = {
   'plan.open_questions': ['stop', 'build_on_defaults'], 'merge.method': ['merge', 'squash', 'rebase'],
   'trial.mode': ['off', 'checks', 'full'], 'trial.surface': ['web', 'api', 'cli'],
   'trial.browser': ['auto', 'playwright-mcp', 'playwright-cli', 'none'], 'trial.screenshots': ['release', 'local'],
+}
+// trial.mode only. A bare off in YAML is the boolean false; a bare on or yes is true.
+// Gives the clear warning text for a boolean, or '' for any other value. def is the default mode.
+function trialModeBoolHint(v, def) {
+  if (v === false) return `charter: trial.mode is the boolean false (YAML reads a bare off as false); write "off" in quotes; using ${def}`
+  if (v === true) return `charter: trial.mode is the boolean true; it must be one of ${ENUM_KEYS['trial.mode'].join(', ')}; using ${def}`
+  return ''
 }
 // Caps that keep every trial.sh Bash call below the Bash tool's 600 s (#120 §4.3).
 // A larger value gives the cap itself, with a warning.
@@ -280,7 +287,8 @@ function checkValue(key, v, def, warn) {
   }
   if (ENUM_KEYS[key]) {
     if (ENUM_KEYS[key].includes(v)) return v
-    warn(`charter: ${key} must be one of ${ENUM_KEYS[key].join(', ')}; using ${def}`)
+    const msg = `charter: ${key} must be one of ${ENUM_KEYS[key].join(', ')}; using ${def}`
+    warn(key === 'trial.mode' ? (trialModeBoolHint(v, def) || msg) : msg)
     return def
   }
   if (key === 'merge.when') {
@@ -402,6 +410,7 @@ function argsBlock(text) {
 // Text that may go to GitHub: no values, addresses, user paths, e-mail addresses or tokens.
 function redact(s) {
   return String(s || '')
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '<secret>')
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
     .replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…')
     .replace(/(\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s/\\]+/g, '<path>')

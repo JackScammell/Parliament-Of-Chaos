@@ -109,6 +109,11 @@ pull request branch cannot give itself merge rights.
      `"false"` or `no`, stops the cleanup for this run. Print one line that says so.
      The workflow script (`quest.js`) also gives a charter warning for a value
      that is not a boolean.
+   - `trial.mode`: if it is a boolean, print one line before the launch. For `false`:
+     `charter: trial.mode is the boolean false (YAML reads a bare off as false); write "off" in quotes; using checks`.
+     For `true`:
+     `charter: trial.mode is the boolean true; it must be one of off, checks, full; using checks`.
+     The script gives the same warning at the end of the run (Step 9, item 5).
    - `ward.enabled` (#121): the ward pass runs only when the value is exactly the
      boolean `true`. A missing key, the text `"true"` or `yes`, and any other value
      count as false.

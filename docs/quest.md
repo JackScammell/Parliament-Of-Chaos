@@ -576,7 +576,7 @@ no readable newest log show as "done by hand". Each unreadable log adds 1 to
 `unreadable-log`, newest or not. A comments file that is missing or is not a JSON
 list adds 1 to `unreadable-log` and does not count as "done by hand".
 
-It writes the report `docs/findings/<until>-moot.md` and proposes one change for
+It writes the report `docs/findings/<until>-moot.md` in the shared report format (`src/findings/TEMPLATE.md`, also used by `/chaos:scry`) and proposes one change for
 each problem. Each proposal has an owner tag: `repo` (a file of this repository)
 or `plugin` (a file of the chaos plugin, raised as an issue on
 `JackScammell/Parliament-Of-Chaos`). The moot never commits the report, never
@@ -645,7 +645,7 @@ the same unfixed finding and does not count again. The threshold is
 privacy reviewer, its severity is `critical` or `high`, its source is empty, its
 title or text holds a security word (for example authorization, token or
 injection; the full list is `SENSITIVE_WORDS` in `src/ward/ward.py`, matched as whole
-words), or the model marks it. A sensitive finding keeps no file, line or
+words), or the model marks it (a `sensitive` value that is present, not null and not a JSON boolean also counts: fail closed). A sensitive finding keeps no file, line or
 text, and an issue shows only its kind, the count and the targets. Unless `gh
 repo view` says `PRIVATE` or `INTERNAL`, sensitive findings are dropped before
 they are stored.
@@ -703,6 +703,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `branch.pattern` | `issue-{n}-{slug}` | Branch name. `{slug}` comes from the title (40 characters at most). |
 | `plan.detect` | `^\*\*Plan for #{n}` | First line of a plan comment that was posted by hand. The quest's own marker also counts. |
 | `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. |
+| `scry.confluence_space` | empty | Read by `/chaos:scry` only (`commands/scry.md`), not by quest. A Confluence space key such as `DD`. Empty or missing means no Confluence copy. See `docs/scry.md`. |
 | `ward.enabled` | `false` | `true` turns the ward pass on. Any value other than `true` keeps it off. See "Ward". |
 | `session.naming` | `true` | `false` stops the session names (the tab title) for this repository. See "Session names". |
 | `loops.max_rounds` | `6` | Plan and build review loops. |
@@ -722,7 +723,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
 | `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
 | `bot.round_regex` | `Review bot` | A bot review body matches this. |
-| `bot.verdict_regex` | `\*\*Verdict:\*\*\s*([A-Z-]+)` | Reads the verdict token. If the bot puts a mark before the token, use `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)`. |
+| `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. With `--charter` and no base charter, the default applies. |
 | `bot.approve_token` | `APPROVE` | The approve verdict. |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |

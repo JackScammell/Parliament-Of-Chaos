@@ -84,7 +84,7 @@ quest, the guards in the prompt are the enforced rules.
 
 ## Cost estimate
 
-The cost estimate is one method for all four commands. It is in `review-contract.md`, "Cost
+The cost estimate is one method for all five commands. It is in `review-contract.md`, "Cost
 estimate". Builder and fixer calls are priced at the model in each builder's agent file.
 
 ## Machine block

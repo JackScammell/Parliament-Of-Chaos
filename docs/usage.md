@@ -1,6 +1,6 @@
 # Usage Guide
 
-This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 70 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
+This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 71 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
 
 ## Commands Overview
 
@@ -22,6 +22,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/debate-replay <session>` | Deterministic replay of a past debate | Regression-testing the deliberation engine |
 | `/debate-analytics` | Analytics dashboard | Tracking deliberation patterns |
 | `/onboard-codebase` | Parallel codebase analysis | Onboarding to undocumented codebases |
+| `/scry` | *(experimental)* Sweep a folder for problems and write a report, grouped into patterns, to `docs/findings/`. Fixes nothing ([details](scry.md)) | Finding repeated problems before raising `ward` issues |
 
 ### Developer workflow, quality, and release
 
@@ -87,7 +88,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/agent-usage-stats` | Per-agent usage dashboard | Identifying workhorses and retirement candidates |
 | `/parliament-doctor` | Manifest reconciliation | Detecting orphans, ghosts, hidden skills, driverless agents |
 | `/list-agents` | Show all 33 agents by category | Discovering available agents |
-| `/list-commands` | Show all 70 commands by category | Discovering available commands |
+| `/list-commands` | Show all 71 commands by category | Discovering available commands |
 | `/explain-agent <agent>` | Detailed agent explanation | Understanding agent capabilities |
 | `/version` | Plugin version and metadata | Checking installed version |
 | `/readme` | Display full README | Quick reference in session |

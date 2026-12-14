@@ -1,9 +1,10 @@
 # Parliament of Chaos Review Contract
 
 This file is the **single source** for how Parliament reviews work and when a review loop
-ends. Four commands use it: `/chaos:quest` (plan, build and bot-fix loops),
-`/chaos:summon-council` (both modes), `/chaos:implement-task-list` and
-`/chaos:parliament-review`. They point to this file and do not keep their own copy.
+ends. Five commands point to this file and keep no copy. Four of them use it for the loop rule:
+`/chaos:quest` (plan, build and bot-fix loops), `/chaos:summon-council` (both modes),
+`/chaos:implement-task-list` and `/chaos:parliament-review`. `/chaos:scry` uses only the panel
+and the cost estimate, and has no review loop.
 `scripts/ci/conformance.py` check 13 (`contracts`) fails the build when a command keeps a copy.
 The rules for building are in `build-contract.md`. How a fan-out is dispatched and tallied stays
 in `fan-out-policy.md`.
@@ -136,7 +137,8 @@ one PR round.
 
 ## Cost estimate
 
-All four commands use this one method before they start.
+All five commands use this one method before they start: `/chaos:quest`, `/chaos:summon-council`,
+`/chaos:implement-task-list`, `/chaos:parliament-review` and `/chaos:scry`.
 
 1. Count the planned agent calls by role (a bot-fix loop: `panel.bot_fix_max_in_loop` reviewers in all, the floor
    included, plus the 3 council angles, counted as a code fix in both figures): builders and fixers (the model in each builder's

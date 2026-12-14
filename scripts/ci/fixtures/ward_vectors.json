@@ -47,6 +47,14 @@
   {
    "input": "Look İhttps://x.y/z now",
    "expected": "Look İ<address> now"
+  },
+  {
+   "input": "Key -----BEGIN RSA PRIVATE KEY-----\nMIIabc\ndef-----END RSA PRIVATE KEY----- here",
+   "expected": "Key <secret> here"
+  },
+  {
+   "input": "Cut -----BEGIN PRIVATE KEY-----\nMIIabc",
+   "expected": "Cut <secret>"
   }
  ],
  "limit_key": [

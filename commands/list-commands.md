@@ -22,7 +22,7 @@ Display all Parliament of Chaos slash commands grouped by category.
 - **Deliberation**: debate-topic, debate-analytics
 - **Developer Workflow**: pre-commit-check, commit-and-push, format-code, lint-fix, run-tests, security-scan, clean-imports, update-dependencies, dead-code-sweep, update-docs, analyse-queries, git-workflow, scaffold, quest, setup-charter, trial
 - **Operations**: parliament-optimize, parliament-webhook, parliament-loop, parliament-monitor, changelog-review, incident, infra-review, retro
-- **Codebase Analysis**: onboard-codebase
+- **Codebase Analysis**: onboard-codebase, scry
 - **Discovery**: list-agents, explain-agent, list-commands, version, readme, changelog
 - **Plugins**: plugin-install, plugin-list
 - **Hygiene**: parliament-doctor
@@ -48,7 +48,7 @@ Display all Parliament of Chaos slash commands grouped by category.
 ## Operations (8)
 | Command | Description |
 
-## Codebase Analysis (1)
+## Codebase Analysis (2)
 | Command | Description |
 
 ## Discovery (6)
