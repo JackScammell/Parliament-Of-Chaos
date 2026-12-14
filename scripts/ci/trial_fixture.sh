@@ -55,7 +55,7 @@ free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",
 alive() { kill -0 "$1" 2>/dev/null; }
 # left <text>: a process whose command starts with <text> still runs. No grep -q:
 # with pipefail, grep -q can close the pipe early and ps then fails the pipeline.
-left() { ps -A -o command= | grep -- "^$1" >/dev/null; }
+left() { ps -A -o command= | grep -E -- "^$1( .*)?$" >/dev/null; }
 # gone <text>: polls up to 5 s until no process whose command starts with <text> runs.
 gone() { local _; for _ in $(seq 1 20); do left "$1" || return 0; sleep 0.25; done; return 1; }
 

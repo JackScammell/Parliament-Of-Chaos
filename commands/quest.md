@@ -244,7 +244,7 @@ For each issue that is not skipped:
       folder, else `rm -rf <folder>`. Then run `git -C <repo_path> worktree prune`.
    5. Make: run `git -C <repo_path> worktree add --detach <folder> <sha>`, then
       `chmod -R a-w <folder>`.
-   6. Sweep: run `find <work_dir> -maxdepth 1 -name 'plan-base-*' -mmin +<limit>`,
+   6. Sweep: run `find <resolved work_dir> -maxdepth 1 -name 'plan-base-*' -mmin +<limit>`,
       where `<limit>` is the lock age limit (Step 5 item 4). Run the privacy check on
       each folder, then remove it as in 8.4. If a removal fails, print one line
       and go on.
