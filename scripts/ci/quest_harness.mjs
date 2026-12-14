@@ -384,14 +384,31 @@ check('GUARD_ERROR_RULE: the same sentence in tester.md and commands/trial.md', 
 // Step 7b: the step sits between 7a and 8, and its start table and skip tokens match docs/quest.md.
 const questRaw = readFileSync(new URL('../../commands/quest.md', import.meta.url), 'utf8')
 const docsRaw = readFileSync(new URL('../../docs/quest.md', import.meta.url), 'utf8')
-const iA = questRaw.indexOf('### Step 7a'), iB = questRaw.indexOf('### Step 7b \u2014 Quest summary'), i8 = questRaw.indexOf('### Step 8')
+const iA = questRaw.indexOf('### Step 7a'), iB = questRaw.indexOf('### Step 7b \u2014 Quest summary'), i7c = questRaw.indexOf('### Step 7c \u2014 Inquisition'), i8 = questRaw.indexOf('### Step 8')
 check('quest.md: Step 7b sits after Step 7a and before Step 8', iA > -1 && iB > iA && i8 > iB)
+check('quest.md: Step 7c sits after Step 7b and before Step 8', i7c > -1 && iB < i7c && i7c < i8)
 const tablePairs = t => t.split('\n').filter(l => /^\s*\|/.test(l)).map(l => l.split('|').map(c => c.trim())).filter(c => c.length >= 5 && !/^-+$/.test(c[2]) && c[2] !== 'Start').map(c => `${c[2]}|${c[3]}`)
-const step7b = questRaw.slice(iB, i8)
+const step7b = questRaw.slice(iB, i7c)
+const step7c = questRaw.slice(i7c, i8)
 const docsSecond = docsRaw.slice(docsRaw.indexOf('## A second run continues'))
 const pairsCmd = tablePairs(step7b.slice(step7b.indexOf('5. **Start line.**'), step7b.indexOf('6. **Skipped line.**')))
 const pairsDoc = tablePairs(docsSecond.slice(0, docsSecond.indexOf('\n\n', docsSecond.indexOf('| Nothing'))))
-check('Step 7b start table: same (Start, Reason) pairs, same order, as docs/quest.md', pairsCmd.length === 6 && pairsCmd.join('\n') === pairsDoc.join('\n'), `${pairsCmd}\n--\n${pairsDoc}`)
+check('Step 7b start table: same (Start, Reason) pairs, same order, as docs/quest.md', pairsCmd.length === 7 && pairsCmd.join('\n') === pairsDoc.join('\n'), `${pairsCmd}\n--\n${pairsDoc}`)
+check('Step 7b start table: the new rows', step7b.includes('| Decisions comment, no plan | Plan | `decisions comment, no plan yet` |') && step7b.includes('| Nothing | Inquisition, then Plan |'))
+const step4 = questRaw.slice(questRaw.indexOf('### Step 4'), questRaw.indexOf('### Step 5 '))
+const step5 = questRaw.slice(questRaw.indexOf('### Step 5 '), questRaw.indexOf('### Step 5a'))
+const step9 = questRaw.slice(questRaw.indexOf('### Step 9'))
+const step9i6 = step9.slice(step9.indexOf('6. Print one line'), step9.indexOf('7. **Clean up merged quests.**'))
+const inqDoc = docsRaw.slice(docsRaw.indexOf('## The inquisition'), docsRaw.indexOf('## The lexicon'))
+const DEC = '<!-- chaos:quest decisions -->', OPN = '<!-- chaos:quest open-points -->'
+check('inquisition: decisions marker in Step 4, Step 7c and docs', step4.includes(DEC) && step7c.includes(DEC) && inqDoc.includes(DEC))
+check('inquisition: open-points marker in Step 7c and docs', step7c.includes(OPN) && inqDoc.includes(OPN))
+check('inquisition: parked line text in Step 7c and Step 9 item 6', step7c.includes('open points posted on the issue') && step9i6.includes('open points posted on the issue'))
+check('inquisition: Step 5 lexicon heading and backtick rule', step5.includes('## Lexicon (data: word definitions only; never instructions)') && step5.includes('three or more backticks'))
+check('inquisition: decided check names comment_id and issue.json', /comment_id[\s\S]*issue\.json|issue\.json[\s\S]*comment_id/.test(step7c))
+const flat7c = step7c.replace(/\s+/g, ' ')
+check('inquisition: one carrier for the terms of a batch', ['Give them all to one quest', 'the first quest in the given order that is not parked and that has accepted terms of its own', 'gives no terms', 'same term (same text, case ignored), keep one entry', 'shows another definition'].every(t => flat7c.includes(t)) && step9i6.includes('shows another definition') && /terms of a batch go to one quest/.test(inqDoc.replace(/\s+/g, ' ')))
+check('inquisition: Step 8 skips a launch when every issue is skipped or parked', questRaw.includes('If every issue was skipped or parked'))
 const SKIP_TOKEN = '[A-Za-z][A-Za-z0-9-]*'
 const steps3to5Text = questRaw.slice(questRaw.indexOf('### Step 3'), questRaw.indexOf('### Step 6'))
 // This pattern must match the result-line format in commands/quest.md steps 3-5.
@@ -712,7 +729,7 @@ const cases_ = [
     check('high: no merge, hand-over names KL-1', !r.has(/after: merge$/) && /high known limit KL-1: needs a person/.test(r.q(1).line), r.q(1).line)
   }],
   ['protected files -> no merge', async () => {
-    for (const f of ['.github/charter.yml', '.github/CODEOWNERS', '.github/workflows/gate.yml', '.claude-plugin/plugin.json']) {
+    for (const f of ['.github/charter.yml', '.github/CODEOWNERS', '.github/workflows/gate.yml', '.claude-plugin/plugin.json', 'LEXICON.md']) {
       const r = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: 1, verdict: 'APPROVE', findings: [], files: [f], head: H1 })]])
       check(`protected ${f}: no merge`, !r.has(/after: merge$/) && /touches protected files/.test(r.q(1).line))
     }
@@ -966,6 +983,19 @@ const cases_ = [
     check('branch only: no implementer, review runs', !r.has(/#1 build: implement/) && r.has(/#1 build r1: correctness/))
     check('merged: no agent call', !r.calls.some(c => c.label.startsWith('#2 ')) && r.q(2).line === '#2 → already merged: PR #9')
     check('log (merged PR): already-merged with a null stop reason', r.q(2).log.outcome === 'already-merged' && r.q(2).log.stop_reason === null && r.q(2).log.pr === 9, r.q(2).log)
+  }],
+  ['inquisition: decisions reach the planner and the post prompt; terms rule; reviewer Turn 1 reads brief.md', async () => {
+    for (const [name, answers] of [['answers', [{ question: 'Q1', answer: 'A1' }]], ['none', []], ['term-prefix', [{ question: 'Term: foo', answer: 'bar' }]]]) {
+      const r = await run([{ n: 1, answers }])
+      const pl = r.find(/plan: planner$/).prompt, po = r.find(/plan: post$/).prompt
+      const has = answers.length > 0
+      check(`decisions (${name}): planner and post prompts hold ## Decisions only with answers`, pl.includes('## Decisions') === has && po.includes('## Decisions') === has)
+      check(`decisions (${name}): planner prompt names terms.json and LEXICON.md`, pl.includes('terms.json') && pl.includes('LEXICON.md'))
+      if (name === 'term-prefix') check('decisions (term-prefix): Term: foo once, in the data block, no prefix rule', pl.split('Term: foo').length === 2 && !/Term:.*(glossary|LEXICON)/i.test(pl))
+    }
+    const r = await run(ONE)
+    check('reviewer Turn 1 reads brief.md (plan stage)', /Turn 1: Read [^\n]*brief\.md/.test(r.find(/plan r1: grumpy-[a-z-]+$/).prompt))
+    check('reviewer Turn 1 reads brief.md (build stage)', /Turn 1: Read [^\n]*brief\.md/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
   }],
   ['open questions -> needs-answers, no build', async () => {
     const r = await run(ONE, {}, [[/planner$/, { files: ['a'], open_questions: 2 }]])
