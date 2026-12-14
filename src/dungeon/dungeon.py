@@ -20,9 +20,9 @@ import re
 import sys
 
 LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9 ._:/-]{0,48}[A-Za-z0-9._:/-])?")
-TOKEN_RE = re.compile(r"#?[1-9][0-9]{0,6}")
 SAFE_PATH = re.compile(r"[A-Za-z0-9._@+/-]+")  # the checkPaths rule of src/workflows/quest.js
-NUM = r"[1-9][0-9]{0,8}"
+NUM = r"[1-9][0-9]{0,6}"  # one limit for refs and for typed answers
+TOKEN_RE = re.compile("#?" + NUM)
 DEPENDS_RE = re.compile(r"(?<![A-Za-z0-9_])(?:depends[ \t]+on|blocked[ \t]+by)[ \t]+#(" + NUM + r")(?![A-Za-z0-9_])", re.I)
 MENTION_RE = re.compile(r"(?<![A-Za-z0-9_])#(" + NUM + r")(?![A-Za-z0-9_])")
 HARD_CAP = 30
@@ -63,6 +63,7 @@ def validate_plan(data) -> None:
     need(isinstance(data.get("in_progress", []), list) and all(isinstance(p, dict) and isint(p.get("n")) for p in data.get("in_progress", [])),
          '"in_progress" must be a list of objects with a whole number "n"')
     int_list(data.get("external", []), '"external"')
+    int_list(data.get("not_looked_at", []), '"not_looked_at"')
 
 
 def load(path: str):
@@ -227,10 +228,14 @@ def plan(data: dict, max_batch: int) -> dict:
     order_reasons = {}
     for n in live:
         parts = ["needs #%d first" % d for d in sorted(graph[n]) if d in node_of]
-        sharing = sorted(m for m in live if m != n and file_group[m] == file_group[n])
-        joined = sorted(m for m in members[node_of[n]] if m != n and m not in sharing)
+        group = sorted(m for m in live if m != n and file_group[m] == file_group[n])
+        sharing = sorted({s["b"] if s["a"] == n else s["a"] for s in shares if n in (s["a"], s["b"])})
+        indirect = [m for m in group if m not in sharing]
+        joined = sorted(m for m in members[node_of[n]] if m != n and m not in group)
         if sharing and sources[n] != "none":
             parts.append("shares files with " + ", ".join("#%d" % m for m in sharing))
+        if indirect and sources[n] != "none":
+            parts.append("same file group as " + ", ".join("#%d" % m for m in indirect))
         if joined:
             parts.append("joined by dependencies with " + ", ".join("#%d" % m for m in joined))
         if n in reasons:
@@ -269,6 +274,7 @@ def check(data: dict, answer, max_batch: int) -> dict:
     held = {h["n"]: h["reason"] for h in result["held"]}
     progress = {p["n"]: p.get("pr") for p in data.get("in_progress", [])}
     cands = {c["n"]: c for c in data["candidates"]}
+    skipped = set(data.get("not_looked_at", []))
     warnings = []
     if len(order) > max_batch:
         warnings.append("%d issues is more than the batch size %d" % (len(order), max_batch))
@@ -277,6 +283,8 @@ def check(data: dict, answer, max_batch: int) -> dict:
             warnings.append("#%d is held: %s" % (n, held[n]))
         if n in progress:
             warnings.append("#%d is in progress: PR #%s" % (n, progress[n]))
+        elif n in skipped and n not in cands:
+            warnings.append("#%d was not looked at (beyond --max): /chaos:quest checks it again" % n)
         elif n not in cands:
             warnings.append("#%d is not in the ready list: /chaos:quest checks it again" % n)
     pos = {n: i for i, n in enumerate(order)}

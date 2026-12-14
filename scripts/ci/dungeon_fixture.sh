@@ -129,14 +129,21 @@ node --input-type=module -e '
 import { readFileSync } from "node:fs"
 const t = readFileSync(process.argv[1], "utf8")
 const above = t.slice(0, t.indexOf("// ---- quest main ----")).replace("export const meta", "const meta")
-const { resolveCharter } = new Function(`${above}\nreturn { resolveCharter }`)()
+const { resolveCharter, checkPaths } = new Function(`${above}\nreturn { resolveCharter, checkPaths }`)()
 const cases = JSON.parse(readFileSync(process.argv[2], "utf8")).find(c => c.cmd === "label").label_files
 let bad = 0
 for (const [content, keep] of cases) {
   const r = resolveCharter({ dungeon_master: content })
   const got = r.charter.dungeon_master.ready_label
   const want = keep ? content.ready_label : "ready"
-  if (got !== want || content.ready_label !== undefined && (r.warnings.length === 1) === keep) { bad = 1; console.log(`FAIL label parity: ${JSON.stringify(content)} gave ${JSON.stringify(got)} with ${r.warnings.length} warnings`) }
+  const wantWarnings = (keep || content.ready_label === undefined) ? 0 : 1
+  if (got !== want || r.warnings.length !== wantWarnings) { bad = 1; console.log(`FAIL label parity: ${JSON.stringify(content)} gave ${JSON.stringify(got)} with ${r.warnings.length} warnings`) }
+}
+// Path parity: quest.js checkPaths keeps or drops each list as dungeon.py plan does (the "8" cases).
+const gen = n => Array.from({ length: n }, (_, i) => `d/f${i}.md`)
+const pathCases = [[["a/../b"], false], [["/etc/x"], false], [["a b"], false], [gen(51), false], [gen(50), true], [["src/a-b_c.md", "d/e@1+2"], true]]
+for (const [list, keep] of pathCases) {
+  if ((checkPaths(list).files !== null) !== keep) { bad = 1; console.log(`FAIL path parity: ${JSON.stringify(list).slice(0, 60)} expected keep=${keep}`) }
 }
 process.exit(bad)
 ' "$ROOT/src/workflows/quest.js" "$ROOT/scripts/ci/fixtures/dungeon_cases.json" || FAIL=1
@@ -178,7 +185,7 @@ fi
 
 # The agent that guesses files must not have the shell, the edit tools or the web.
 AGENT="$ROOT/agents/system-architect.md"
-for t in Bash Edit Write WebFetch WebSearch; do
+for t in Bash Edit Write NotebookEdit Task Agent SendMessage WebFetch WebSearch; do
   sed -n '/^disallowedTools:/,/^---$/p' "$AGENT" | grep -qx "  - $t" || { echo "FAIL agents/system-architect.md must disallow $t"; FAIL=1; }
 done
 

@@ -487,7 +487,9 @@ work.
   issues share files with it and which issues are related. It asks one question.
   You answer yes, no, or a new list of issue numbers in order. Nothing starts
   without your yes. After yes it starts `/chaos:quest` with only batch 1, in the
-  approved order. Run the command again for the next batch.
+  approved order. Run the command again for the next batch. A typed list that
+  names an issue outside the ready list gets a warning. So does a listed issue
+  that needs a ready issue that is not in the list.
 - **Arguments.** `--dry-run` shows the proposal and stops. `--max <k>` looks at
   no more than `k` issues (a whole number, at most 30; the default is
   `min(30, 3 × batch.max_issues)`).
@@ -501,20 +503,16 @@ work.
   `blocked by #n`). Issues that name the same file form a group; a group stays in
   one batch and runs in order. A group larger than `batch.max_issues` is cut into
   consecutive batches in order, and each cut says "after #n". A mention only
-  shows a relation. This grouping is
-  advice only: the quest groups again from its real plan files, and its grouping
-  wins.
+  shows a relation. This grouping is advice only: the quest groups again from
+  its real plan files, and its grouping wins.
 - **No stacked pull requests.** Issues that share files run in order in one
   quest run, and each pull request starts from the base branch. Real stacked
   pull requests are not supported.
 - **Files.** The planned files come from a trusted quest plan comment. For an
-  issue without a plan, one agent (`chaos:system-architect`, no shell, no web)
-  guesses the files from the issue text and the file list. That is the cost:
-  one agent for each selected issue without a plan. The agent definition
-  disallows the web tools (`WebFetch`, `WebSearch`) as well as the shell and
-  edit tools. A person-typed list that names an issue outside the ready list
-  gets a warning, and so does a listed issue that needs a ready issue which is
-  not in the list.
+  issue without a plan, one agent (`chaos:system-architect`) guesses the files
+  from the issue text and the file list. Its definition disallows the shell, the
+  edit tools and the web tools (`WebFetch`, `WebSearch`). That is the cost: one
+  agent for each selected issue without a plan.
 
 ## Quest log
 

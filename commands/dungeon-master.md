@@ -102,7 +102,7 @@ For each selected issue that is not held:
 
 ### Step 10 — Plan the batches
 
-Write to `<dungeon dir>/plan.json` the object `{"candidates": [{"n", "title", "body_refs", "files", "files_source", "open_deps"}], "in_progress": [{"n": <int>, "pr": <int>}], "external": [<int>]}`. The candidates are the selected issues. `select`, `plan` and `check` exit 2 with one line on stderr when the top key is missing or an entry has the wrong type. Run `python3 "${CLAUDE_PLUGIN_ROOT}/src/dungeon/dungeon.py" plan --in <dungeon dir>/plan.json --max-batch <batch.max_issues>`. It prints `batches`, `held`, `shares`, `related`, `order_reasons`, `sources` and `notes`. Save this output to `<dungeon dir>/proposal.json` with the Write tool.
+Write to `<dungeon dir>/plan.json` the object `{"candidates": [{"n", "title", "body_refs", "files", "files_source", "open_deps"}], "in_progress": [{"n": <int>, "pr": <int>}], "external": [<int>], "not_looked_at": [<int>]}`. The candidates are the selected issues. `not_looked_at` is the `not_looked_at` list that `select` printed (open issues left out by `--max`). `select`, `plan` and `check` exit 2 with one line on stderr when the top key is missing or an entry has the wrong type. Run `python3 "${CLAUDE_PLUGIN_ROOT}/src/dungeon/dungeon.py" plan --in <dungeon dir>/plan.json --max-batch <batch.max_issues>`. It prints `batches`, `held`, `shares`, `related`, `order_reasons`, `sources` and `notes`. Save this output to `<dungeon dir>/proposal.json` with the Write tool.
 
 The order rules:
 

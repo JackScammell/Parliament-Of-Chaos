@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   key. `/chaos:setup-charter` asks for the label. Issues that share files run in order in
   one quest run; real stacked pull requests are not built.
 
+### Changed
+
+- **system-architect has no web tools (#125).** The agent definition now also disallows
+  `WebFetch` and `WebSearch`, because `/chaos:dungeon-master` gives it issue text to read.
+  Every command that uses this agent loses web access through it. Known limit: a small
+  dedicated read-only agent for the file guess would avoid this; it is a follow-up.
+
 ### Fixed
 
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now
