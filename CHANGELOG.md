@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest: batches build in parallel when quests share only append-only files (#156).**
+  `CHANGELOG.md` no longer makes two quests wait for each other. The new charter key
+  `batch.append_only` names more such paths. When quests still run in order, the run logs the
+  files that caused it before the build and returns them as `order_reasons`. The new option
+  `--parallel` builds every quest at once.
+
 ### Fixed
 
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now

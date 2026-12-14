@@ -1,7 +1,7 @@
 ---
 description: Take one or more issues from plan to pull request, then through the review bot, under the repository charter
 effort: high
-argument-hint: "<issue links or numbers...> [--sequential] [--dry-run] [--charter <path>] [--allow-external <n>] [--no-cleanup]"
+argument-hint: "<issue links or numbers...> [--sequential] [--parallel] [--dry-run] [--charter <path>] [--allow-external <n>] [--no-cleanup]"
 ---
 
 # Quest
@@ -24,7 +24,7 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
 ## Usage
 
 ```
-/chaos:quest <issue links or numbers...> [--sequential] [--dry-run]
+/chaos:quest <issue links or numbers...> [--sequential] [--parallel] [--dry-run]
              [--charter <path>] [--allow-external <n>] [--no-cleanup]
 ```
 
@@ -42,6 +42,9 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
 - `<issue links or numbers...>` (required): issue numbers (`118`), `#118`,
   `owner/repo#118` or issue URLs. All issues must be in the current repository.
 - `--sequential`: run the quests one after the other, in the order given.
+- `--parallel`: build every quest at the same time, even when plans share files.
+  Merge the pull requests one at a time; the sync step brings the others up to date.
+  Do not use it with `--sequential`.
 - `--dry-run`: print the resolved charter, the charter warnings, the quest
   summary (step 7b) and the cost line. Start no workflow and change nothing.
 - `--charter <path>`: read the charter from a local file instead of the base
@@ -68,6 +71,8 @@ repository, `<base>` is its default branch, and `<n>` is an issue number.
    "All issues in one quest run must be in this repository (`<repo>`). Run
    `/chaos:quest` from the other repository for `<arg>`." Start nothing.
 4. If there are no issue arguments, print the usage block and stop.
+5. If both `--parallel` and `--sequential` are present, stop with one line:
+   "Use `--parallel` or `--sequential`, not both." Start nothing.
 
 ### Step 2 — Read the charter from the base branch
 
@@ -281,7 +286,7 @@ the existing step numbers stable.
    - Branch, PR and `pr_state`: step 4.
    - Skips and stops with reasons: steps 3, 4 and 5.
 2. **Header line.** `Quest run: <k> quests, parallel where files allow`, or
-   `..., sequential` with `--sequential`. Write `1 quest` when `<k>` is 1. `<k>`
+   `..., sequential` with `--sequential`, or `..., all parallel` with `--parallel`. Write `1 quest` when `<k>` is 1. `<k>`
    counts the issues that steps 3–5 did not skip or stop, including the issues
    whose start is "nothing". With `--dry-run`, the line starts `Quest dry run:`.
 3. **One block for each quest**, in the order the person gave:
@@ -359,6 +364,7 @@ starts no agent:
   charter_raw: { /* step 2, as parsed */ },
   contracts: { build: { /* ... */ }, review: { /* ... */ } },  // step 2a: paste the output exactly, with no edits
   sequential: false,                 // true with --sequential
+  parallel: false,                   // true with --parallel
   issues: [{
     n: 118, title: '...', url: '...',
     plan_comment_ids: [], plan_rev: null, plan_parts: null,
@@ -490,7 +496,8 @@ Display only.
    added this way counts only after a person merges the charter pull request;
    then run `/chaos:quest` again.
 5. Print each entry of `warnings` (charter warnings), then each entry of
-   `batch_warnings`.
+   `batch_warnings`, then the files in each entry of `order_reasons` that has
+   `files` (they name why quests run in order).
 6. Print one line for each skipped issue (steps 3–5), then the `line` of each
    quest, in the order the person gave. When a reviewer fell back, its line
    ends with a note such as "Reviewer grumpy-security-nag fell back to

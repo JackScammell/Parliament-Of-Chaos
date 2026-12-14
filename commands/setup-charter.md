@@ -225,6 +225,7 @@ writing:
   rules: []                          # free-text rules given to every agent that writes text
 batch:
   max_issues: 3
+  append_only: []                    # exact paths that quests only add to, such as a changelog; CHANGELOG.md is always included
 cleanup:
   after_merge: true                  # remove a finished quest's worktree, branch and folder
 trial:                               # /chaos:trial; reference: docs/trial.md
