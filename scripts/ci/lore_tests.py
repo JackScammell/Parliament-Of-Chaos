@@ -193,6 +193,16 @@ put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cac
     rec("2026-12-01T09:00:01Z", "widget cache elsewhere", cwd="/other/repo")])
 code, o, se = search(proj)
 check("turn of another folder not kept", "inside" in json.dumps(o) and "elsewhere" not in json.dumps(o), o)
+check("a turn that is one token over the raw cut is dropped", lore.turn_of(json.loads(rec("2026-12-01T09:00:00Z", "x" * 20001))) is None)
+nocwd = json.loads(rec("2026-12-01T09:01:00Z", "widget cache nocwd")); del nocwd["cwd"]
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache inside"), json.dumps(nocwd)])
+code, o, se = search(proj)
+check("a turn with no cwd stays in an in-scope file", "nocwd" in json.dumps(o), o)
+fx = [{"pts": p, "id": "s%d" % p} for p in (3, 9, 5)]
+kept = []
+for f in fx:
+    kept.append(f); lore.keep_top(kept, 2); assert len(kept) <= 2
+check("keep_top bounds the list and drops the worst", sorted(x["pts"] for x in kept) == [5, 9], kept)
 put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "<my-widget> fails to render, widget cache"),
     rec("2026-12-01T09:00:01Z", "<some-tag a=1>machine text widget cache</some-tag>")])
 code, o, se = search(proj)

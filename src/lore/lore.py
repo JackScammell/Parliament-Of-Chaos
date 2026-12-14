@@ -230,6 +230,8 @@ def turn_of(rec):
     if len(full) > RAW_CHARS and not full[RAW_CHARS].isspace() and not raw[-1].isspace():
         # the cut splits a token: drop it, so no partial secret reaches redact()
         raw = raw.rsplit(None, 1)[0] if len(raw.split(None, 1)) > 1 else ""
+    if not raw.strip():
+        return None
     return ("person" if t == "user" else "agent", redact(raw)[:KEEP_CHARS])
 
 
@@ -325,6 +327,13 @@ def clean(text):
     return text[:TURN_CHARS]
 
 
+def keep_top(found, limit):
+    """Keep memory bounded: when found holds more than limit sessions, drop the worst."""
+    if len(found) > limit:
+        found.sort(key=lambda x: (-x["pts"], x["id"]))
+        found.pop()
+
+
 def cmd_search(a):
     subject = check_subject(a.subject)
     limit = check_limit(a.limit)
@@ -378,9 +387,7 @@ def cmd_search(a):
                 s.update(pts=pts, hits=hits, branch=branch, id=n[:-6])
                 matched += 1
                 found.append(s)
-                if len(found) > limit:   # keep memory bounded: drop the worst session
-                    found.sort(key=lambda x: (-x["pts"], x["id"]))
-                    found.pop()
+                keep_top(found, limit)
     if stats["out_of_scope"] and not stats["in_scope"]:
         warn("no file had a working folder inside this repository: Claude Code may have changed its format")
     if stats["records"] and stats["unknown_records"] / float(stats["records"]) > UNKNOWN_WARN:
