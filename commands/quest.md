@@ -245,9 +245,9 @@ For each issue that is not skipped:
       where `<limit>` is the lock age limit (item 4). Run the privacy check on
       each folder, then remove it as in 4. If a removal fails, print one line
       and go on.
-   7. If any of items 1-5 fails, print one line and send no `plan_base_sha`. A
-      sweep failure (item 6) never does this. The
-      workflow then reads the local checkout and warns.
+   7. If any of items 1-5 fails, print one line and send no `plan_base_sha`. The
+      workflow then reads the local checkout and warns. A sweep failure
+      (item 6) does not stop `plan_base_sha`.
 
 ### Step 5a — Clean up finished quests
 
