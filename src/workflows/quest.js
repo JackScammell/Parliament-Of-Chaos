@@ -392,16 +392,18 @@ function scrubPaths(s) {
     .replace(/(?<![A-Za-z0-9._-])(\/private\/|\/tmp\/|\/var\/folders\/)\S*/g, '<path>')
 }
 // keepAssign (#154, Known limits text): leave NAME=value alone, so max_fix_rounds=2 stays readable. Assignments whose name looks like a secret are still removed.
-const SECRET_NAME = '(?:pass(?:word|wd)?|pwd|secret|token|key|credential|auth)'
-// The colon form uses a narrower list than SECRET_NAME: 'key:' and 'auth:' occur in normal prose.
+// One list of secret words (plural allowed, except token so max_tokens stays). secretName() is the only test that uses it.
+const SECRET_WORD = /^(?:pass(?:words?|wd)?|pwd|secrets?|token|keys?|credentials?|auth)$/i
+// Glued names with no separator: DBPASSWORD, apikey, DBKEY, dbpass, secretkey. 'bypass' and 'compass' stay.
+const SECRET_GLUED = /pass(?:word|wd)|secret|credential|^(?:api|secret|private|access|db|auth|encryption|signing)key$|^(?:db|my|app|user|admin|root|sql)pass$/i
+function secretName(n) {
+  const words = n.replace(/([a-z0-9])([A-Z])/g, '$1_$2').split(/[_-]+/)
+  return words.some(w => SECRET_WORD.test(w)) || SECRET_GLUED.test(n)
+}
 const SECRET_COLON = '(?:password|pwd|secret|token|api[_-]?key)'
 function redact(s, keepAssign) {
   const t = String(s || '').replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
-  const names = new RegExp(`\\b((?:[A-Za-z0-9]+_)*${SECRET_NAME}(?:_[A-Za-z0-9]+)*)\\s*=\\s*\\S+`, 'gi')
-  // Must match SECRET_NAME (pass family, pwd, secret, token, key, credential): edit both lists together.
-  // Glued names: camelCase (dbPassword, authToken) and all-capitals (DBPASSWORD) and lowercase glued (dbpass, secretkey). Case-sensitive, so monkey=1 stays; token is left out of the lowercase branch so max_tokens stays.
-  const camel = /\b([a-z][a-z0-9]*(?:Pass(?:word|wd)?|Pwd|Secret|Token|Key|Credential|Auth)(?:[A-Z0-9][A-Za-z0-9]*)?|[A-Z0-9]*(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|KEY)|[a-z0-9]*(?:password|passwd|pass|credential)|[a-z0-9]*secret[a-z0-9]*)\s*=\s*\S+/g
-  return scrubPaths(keepAssign ? t.replace(names, '$1=…').replace(camel, '$1=…') : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
+  return scrubPaths(keepAssign ? t.replace(/\b([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*\S+/g, (m, n) => secretName(n) ? `${n}=…` : m) : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<e-mail>')
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '<secret>')
     .replace(new RegExp(`${SECRET_COLON}\\s*[:=]\\s*\\S+`, 'gi'), (m) => m.replace(/\s*[:=][\s\S]*$/, '=…'))
