@@ -125,7 +125,13 @@ repository, so no charter key changes it. In short:
   passes.
 - In round 1 the council angles and the panel review at the same time. One fixer
   gets one combined list of findings.
-- From round 3, only the reviewers that are not done run again, plus the floor.
+- From round 2, only a reviewer with an open Medium or higher finding, a `REJECT`, or no usable
+  result runs again, plus the floor. A reviewer that does not run again is recorded as `CLOSED`,
+  never as an approval. When the floor approves and every other reviewer approved or closed, the
+  loop passes as `closed-approve`.
+- From round 3, the loop stops when every open finding is Low (`low-only`). The quest writes each
+  Low to Known limits with the reason "Low, after round N". A `REJECT` never triggers this stop.
+  With a cap below 3, the stop starts at the cap.
 - When the loop passes, a file that a fix changed after the last round in which
   every council angle ran, and that was not in the diff of that round, gets a
   check, on those files only. The check runs once even when the loop is at its
@@ -509,7 +515,8 @@ codes, so it holds no transcript text and no personal data:
 - the rounds and the end reason of each review loop (`plan`, `build`, `bot_fix`),
   the verdict token of each reviewer in each round, and the bot rounds with their
   verdicts;
-- the count of fallbacks for each reviewer, the count of known limits, and the
+- the count of fallbacks for each reviewer, the count of known limits, the count of
+  automatic Low limits (`low_limits`), and the
   seconds each stage took.
 
 There is no `tokens` key: the Workflow result gives no token counts today.
@@ -549,7 +556,7 @@ changes quest and never installs a plugin.
 | `loop-cap` | one or more review loops stopped `not-converged` |
 | `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
 | `common-stop` | a stop reason other than `approved`, `known-limits` and `no-bot` appears in 2 or more stopped, handed-over or error quests |
-| `many-limits` | the median of known limits for each quest is 3 or more |
+| `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0 |
 | `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
 | `window-truncated` | the list of closed issues has 200 entries |
 

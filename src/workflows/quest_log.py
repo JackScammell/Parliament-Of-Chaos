@@ -130,6 +130,7 @@ def clean_log(raw):
                          for e in _list(raw.get("bot_verdicts")) if isinstance(e, dict)],
         "fallbacks": fallbacks,
         "known_limits": _int(raw.get("known_limits")) or 0,
+        "low_limits": _int(raw.get("low_limits")) or 0,
         "stage_seconds": seconds,
     }
 

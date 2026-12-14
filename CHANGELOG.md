@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `batch.append_only` names more such paths. When quests still run in order, the run logs the
   files that caused it before the build and returns them as `order_reasons`. The new option
   `--parallel` builds every quest at once.
+- **/chaos:quest: review loops stop on Low-only findings (#155).** From loop round 3
+  (`low_stop_from_round`), a plan, build or bot-fix loop stops when every open finding
+  is Low (`low-only`). The quest writes each Low to Known limits with the reason
+  "Low, after round N". A `REJECT` never triggers the stop, and a cap below 3 moves
+  the stop to the cap. From loop round 2 (`rerun_from_round` is now 2), a reviewer
+  runs again only with an open Medium or higher finding, a `REJECT`, or no usable
+  result; the floor always runs. A reviewer that does not run again is recorded as
+  `CLOSED`, never as an approval, and a loop that ends this way passes as
+  `closed-approve`. The quest log has a new `low_limits` count, and /chaos:moot no
+  longer counts automatic Low limits toward `many-limits`.
 
 ### Fixed
 
