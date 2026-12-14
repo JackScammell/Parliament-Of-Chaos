@@ -173,11 +173,8 @@ def clean_row(r):
         path = ward.check_path(f.get("file") or "")
         need(path, "bad file")
         out.append((path, ward.check_line(f.get("line"))))
-    sv = r.get("sensitive")
-    # A value that is not a boolean (for example the string "true") fails closed: the row stays, as sensitive.
-    odd = sv is not None and not isinstance(sv, bool)
     return {"key": key, "title": title, "guard": r["guard"], "severity": r["severity"], "files": out,
-            "summary": re.sub(r"[\r\n]+", " ", str(r.get("summary") or "")), "sensitive": odd or is_sensitive(r)}
+            "summary": re.sub(r"[\r\n]+", " ", str(r.get("summary") or "")), "sensitive": is_sensitive(r)}
 
 
 def group(rows):
