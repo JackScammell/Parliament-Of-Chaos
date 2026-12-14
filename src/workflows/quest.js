@@ -871,6 +871,7 @@ function groupQuests(ready, { sequential = false, parallel = false, appendOnly =
       for (let e = k - 1; e >= 0 && !via; e--) if (shared(g[e], g[k]).length) via = g[e]
       if (via) { reasons.push({ n: g[k].n, after: g[k - 1].n, via: via.n, files: show(shared(via, g[k])) }); continue }
       const later = g.slice(k + 1).find(l => shared(g[k], l).length)
+      if (!later) { reasons.push({ n: g[k].n, after: g[k - 1].n }); continue }
       reasons.push({ n: g[k].n, after: g[k - 1].n, via: later.n, files: show(shared(g[k], later)), linked: true })
     }
   }
@@ -882,6 +883,7 @@ function reasonLine(r) {
   if (r.reason === 'no file list') return `#${r.n} has no planned file list: every quest runs in order`
   if (r.reason === 'sequential') return `#${r.n} runs after #${r.after} (--sequential)`
   const fl = (r.files || []).join(', ')
+  if (r.via === undefined) return `#${r.n} runs after #${r.after}`
   if (r.linked) return `#${r.n} runs after #${r.after} (linked through #${r.via}: shares ${fl})`
   if (r.via !== r.after) return `#${r.n} runs after #${r.after} (shares ${fl} with #${r.via})`
   return `#${r.n} runs after #${r.after} (shares ${fl})`
@@ -2258,13 +2260,14 @@ await parallel(groups.map(g => async () => {
     prev = q
   }
 }))
+await Promise.all(resumed)
 // --parallel: q may hand over before an earlier quest that shares a path merges, so keep the hint (#156).
+// Runs after every outcome is final. The hint stays when the sharer merged: q was built without it and needs a re-run.
 // overlapWith is empty unless parallel won; the guard keeps the build loop's prev.n value in the default case.
 for (const q of ready) {
   const w = overlapWith[q.n]
   if (A.parallel && !A.sequential && w && w.length && notMerged(q)) q.overlaps = w[w.length - 1]
 }
-await Promise.all(resumed)
 
 // After the build: warn when two quests change the same file that their plans did not name.
 const batchWarnings = []
