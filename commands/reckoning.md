@@ -121,7 +121,7 @@ group exactly one proposal:
 
 ### Step 4 — Write the report
 
-Get a new path. It never overwrites a report (`-2`, `-3` for more runs on one day):
+Get the final path. It never overwrites a report (`-2`, `-3` for more runs on one day):
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/src/findings/findings.py" name --root <repo root> \
@@ -130,7 +130,11 @@ python3 "${CLAUDE_PLUGIN_ROOT}/src/findings/findings.py" name --root <repo root>
 
 `<date>` is the `date` value of the JSON. Check it against `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`
 (the `YYYY-MM-DD` form) before the path is built. It is never the full time,
-which holds `:`. Make the folder with `mkdir -p docs/findings`.
+which holds `:`.
+
+**Write the draft to `<tmp>/report.md`, never to the repository.** The final path
+is used only in step 5, after both checks pass. A failed or stopped run then
+leaves nothing in the working tree.
 
 Read the first line, `## In short` and `## Data` rules in
 `${CLAUDE_PLUGIN_ROOT}/src/findings/TEMPLATE.md`. Reckoning keeps its own middle
@@ -149,25 +153,32 @@ sections. Do not call `findings.py render`. Write these parts, in this order:
    holds exactly `{"v": 1, "producer": "reckoning", "subject": "reckoning",
    "date": "<date>", "window": "<window>", "sessions_read": n, "candidates": n,
    "truncated": true|false, "skipped": n}`. Copy the values from the JSON of step 2.
-   When `truncated` is true, say in `## In short` that more corrections exist than were read.
+   When `truncated` is true, the script ended the window early so that no correction is skipped.
+   Say in `## In short` that more corrections exist, and name the window end (`until` as `YYYY-MM-DD`).
+   On a default run, say: "Run /chaos:reckoning again to read the rest." On a custom run, say: "Run
+   /chaos:reckoning --since <window end> --until <your until> to read the rest. Part of the last day can show twice."
    When the window starts before the oldest record, say so in one bullet: Claude Code deletes old records.
 
 ### Step 5 — Check the report
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/src/lore/lore.py" check-report \
-  --report <report> --excerpts <tmp>/corrections.json
-python3 "${CLAUDE_PLUGIN_ROOT}/src/findings/findings.py" check <report>
+  --report <tmp>/report.md --excerpts <tmp>/corrections.json
+python3 "${CLAUDE_PLUGIN_ROOT}/src/findings/findings.py" check <tmp>/report.md
 ```
 
 `check-report` blocks copied text, paths, e-mail addresses, secrets, session ids,
 phone numbers, NI numbers and full dates. It prints line numbers and rule codes
-only. When either command exits 1, delete the report, keep the marker as it is,
-print the rule codes and stop. Rewrite the report only when the person asks.
+only. When either command exits 1, keep the marker as it is, print the rule codes
+and stop. The draft is only in `<tmp>`, and `rm -rf <tmp>` removes it. Rewrite the
+report only when the person asks.
+
+Only when both commands exit 0, make the folder with `mkdir -p docs/findings` and
+copy the draft to the final path: `cp -n <tmp>/report.md <final path>`.
 
 ### Step 6 — Finish
 
-On exit 0 and a default run, move the marker to the `until` value of the JSON of step 2:
+After the copy and on a default run, move the marker to the `until` value of the JSON of step 2:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/src/lore/lore.py" marker set --repo <owner>/<repo> --until <until>
@@ -175,7 +186,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/src/lore/lore.py" marker set --repo <owner>/<repo
 
 On a custom run, skip `marker set` and print: "This run used --since or --until, so the marker did not move."
 
-Print the report path and these two lines:
+Print the final report path and these two lines:
 
 - "Read the report for names and other personal data before you commit it. Code does not detect them."
 - "Choose what to act on. Reckoning changes nothing else."

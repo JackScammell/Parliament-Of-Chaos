@@ -302,7 +302,11 @@ proj = home("c2")
 many = lambda n: [x for i in range(n) for x in (agent("2026-12-01T%02d:%02d:00Z" % (i // 60, i % 60)), rec("2026-12-01T%02d:%02d:30Z" % (i // 60, i % 60), "no " + "w" * 400 if i == 0 else "no %d" % i))]
 put(proj, "-work-demo", SID + ".jsonl", many(201))
 code, o, se = corr(proj)
-check("201 give 200 newest first, truncated", o and len(o["items"]) == 200 and o["truncated"] is True and o["candidates"] == 201 and "w" * 10 not in json.dumps(o["items"]), o and (len(o["items"]), o["truncated"]))
+check("201 give the 200 oldest (newest first), truncated, window ends at the first dropped one",
+      o and len(o["items"]) == 200 and o["truncated"] is True and o["candidates"] == 200 and o["until"] == "2026-12-01T03:20:30Z"
+      and o["window"].endswith("2026-12-01") and o["items"][-1]["text"].startswith("no w") and "no 200" not in json.dumps(o["items"]), o and (len(o["items"]), o["truncated"], o["until"]))
+code, o2, se = corr(proj, since=o["until"])
+check("the next run from until reads the dropped record: none lost, none twice", code == 0 and [i["text"] for i in o2["items"]] == ["no 200"] and o2["truncated"] is False, o2)
 put(proj, "-work-demo", SID + ".jsonl", many(200))
 code, o, se = corr(proj)
 check("200 give truncated false; 400 characters cut to 300 or fewer", o and len(o["items"]) == 200 and o["truncated"] is False and max(len(i["text"]) for i in o["items"]) == 300, o and o["truncated"])
@@ -336,16 +340,31 @@ check("unknown format warning", code == 0 and "unknown type" in se, se)
 
 # 7 A session that spans the run start: earlier records now, later records on the next run; none lost, none twice.
 proj = home("c5")
-put(proj, "-work-demo", SID + ".jsonl", [agent("2026-12-01T09:00:00Z"), rec("2026-12-01T09:00:01Z", "no, early"), agent("2026-12-01T09:00:02Z"), rec("2026-12-02T09:00:01Z", "no, late")])
+put(proj, "-work-demo", SID + ".jsonl", [agent("2026-12-01T09:00:00Z"), rec("2026-12-01T09:00:01Z", "no, early"), agent("2026-12-01T11:59:59Z"),
+    rec("2026-12-01T12:00:00Z", "no, on the cut"), agent("2026-12-01T12:00:01Z"), rec("2026-12-02T09:00:01Z", "no, late")])
 code, o1, se = corr(proj, since="2026-12-01", until="2026-12-01T12:00:00")
 code, o2, se = corr(proj, since="2026-12-01T12:00:00", until="2026-12-03")
-check("spanning session: nothing lost, nothing twice", [i["text"] for i in o1["items"]] == ["no, early"] and [i["text"] for i in o2["items"]] == ["no, late"], (o1, o2))
+check("spanning session: nothing lost, nothing twice", [i["text"] for i in o1["items"]] == ["no, early"] and [i["text"] for i in o2["items"]] == ["no, late", "no, on the cut"], (o1, o2))
+check("a record on the cut time is in the later window only", sum(i["text"] == "no, on the cut" for i in o1["items"] + o2["items"]) == 1 and "no, on the cut" in [i["text"] for i in o2["items"]])
 code, o3, se = corr(proj, since="2026-12-02", until="2026-12-02")
-check("an interrupt before the window still pairs with the next turn", code == 0 and [i["text"] for i in o3["items"]] == ["no, late"], o3)
+check("a cue after an agent turn from before the window still counts", code == 0 and [i["text"] for i in o3["items"]] == ["no, late"], o3)
+proj = home("c5b")
+put(proj, "-work-demo", SID + ".jsonl", [agent("2026-12-01T09:00:00Z"), rec("2026-12-01T09:00:01Z", "[Request interrupted by user]"), rec("2026-12-02T09:00:01Z", "go left")])
+code, o3, se = corr(proj, since="2026-12-02", until="2026-12-02")
+check("an interrupt before the window still pairs with the next turn", code == 0 and pairs(o3) == [("interrupted", "go left")], o3)
+proj = home("c5c")
+put(proj, "-work-demo", SID + ".jsonl", [agent("2026-12-01T09:00:00Z"), rec("2026-12-01T09:00:01Z", "please continue"), rec("2026-12-01T09:00:02Z", "no, wait")])
+code, o3, se = corr(proj)
+check("a cue in a second person turn with no agent turn between is not counted", code == 0 and o3["items"] == [], o3)
+proj = home("c5d")
+for sid in ("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"):
+    put(proj, "-work-demo", sid + ".jsonl", [agent("2026-12-01T09:00:00Z", uuid="u-a"), rec("2026-12-01T09:00:01Z", "no, copied", uuid="u-b")])
+code, o3, se = corr(proj)
+check("the same record in two session files counts once", code == 0 and [i["text"] for i in o3["items"]] == ["no, copied"] and o3["sessions_read"] == 2, o3)
 
 # 6 Marker.
 data = os.path.join(work, "plugin-data"); shutil.rmtree(data, ignore_errors=True); os.makedirs(data)
-def marker(*args, env=None):
+def marker(*args):
     return run("marker", *args, "--repo", "acme/demo", "--data-dir", data)
 code, so, se = marker("get")
 check("first run: 30 days and a warning", code == 0 and "first run" in se and 29 * 86400 < time.time() - calendar.timegm(time.strptime(so.strip(), "%Y-%m-%dT%H:%M:%SZ")) < 31 * 86400, (so, se))
@@ -355,6 +374,7 @@ marker("set", "--until", "2026-12-01T10:00:00Z")
 check("set moves forward only", marker("get")[1].strip() == "2026-12-05T10:00:00Z")
 mp = os.path.join(data, "reckoning", "acme", "demo.json")
 check("modes 600 and 700", oct(os.stat(mp).st_mode & 0o777) == "0o600" and oct(os.stat(os.path.dirname(mp)).st_mode & 0o777) == "0o700" and json.load(open(mp)) == {"v": 1, "until": "2026-12-05T10:00:00Z"})
+check("marker lock file is mode 600", oct(os.stat(mp + ".lock").st_mode & 0o777) == "0o600")
 check("store folder has a .gitignore", os.path.exists(os.path.join(data, "reckoning", ".gitignore")))
 open(mp, "w").write("{not json")
 code, so, se = marker("get")
@@ -416,7 +436,7 @@ check("clean report exits 0", code == 0, (so, se))
 chk(report())
 check("findings.py check passes on the clean report", subprocess.run([sys.executable, FINDINGS, "check", rp], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0)
 for name, canary in (("8 words, other case", "PLEASE NEVER DELETE THE PRODUCTION DATABASE WITHOUT ASKING ME"), ("line breaks and punctuation", "Please, never delete\nthe production-database; without “asking” me"),
-                     ("curly apostrophe fold", "please never delete the production database without asking me first.")):
+                     ("trailing punctuation", "please never delete the production database without asking me first.")):
     code, so, se = chk(report(patterns="### Title\n\n" + canary))
     check("canary %s exits 1 with rule copy" % name, code == 1 and "copy" in so, so)
     check("failure output holds no canary text", "database" not in so.lower() and "database" not in se.lower())
@@ -428,15 +448,16 @@ check("apostrophes fold on both sides", code == 1 and "copy" in so, so)
 json.dump({"items": [{"text": CANARY}]}, open(excerpt, "w"))
 shapes = {"home path": "/Users/someone/work", "e-mail": "a@example.test", "url": "https://example.test/x", "token": "ghp_abcdefghijklmnop",
           "NAME=value": "KEY=value", "session id": SID, "phone": "+44 7700 900123", "phone plain": "07700 900123", "NI number": "AB123456C",
-          "ISO date": "2026-11-14", "DD/MM/YYYY": "14/11/2026", "DD-MM-YYYY": "14-11-2026", "DD.MM.YYYY": "14.11.2026", "D Month YYYY": "14 November 2026",
+          "NI spaced": "AB 12 34 56 C", "phone dots": "07700.900.123", "DD/MM/YY": "born 14/11/90", "ISO date": "2026-11-14", "DD/MM/YYYY": "14/11/2026", "DD-MM-YYYY": "14-11-2026", "DD.MM.YYYY": "14.11.2026", "D Month YYYY": "14 November 2026",
           "Month D, YYYY": "November 14, 2026", "ordinal": "1st Dec 2026"}
 want = {"home path": "redact", "e-mail": "redact", "url": "redact", "token": "redact", "NAME=value": "redact", "session id": "session", "phone": "phone", "phone plain": "phone",
-        "NI number": "ni"}
+        "NI number": "ni", "NI spaced": "ni", "phone dots": "phone"}
 for name, val in shapes.items():
     code, so, se = chk(report(patterns="### Title\n\nSee %s here." % val))
     check("%s in Patterns exits 1" % name, code == 1, so)
     check("%s has its rule code" % name, want.get(name, "date") in rules(report(patterns="### Title\n\nSee %s here." % val)), so)
     check("%s output holds no value" % name, val not in so)
+check("version numbers pass", chk(report(patterns="### T\n\nPython 3.12.10 and 1.2.3.4"))[0] == 0)
 check("full date in In short exits 1 with rule date", rules(report(short="- Seen on 14 November 2026.")) == {"date"})
 check("month ranges pass, with or without to", chk(report(patterns="### T\n\n2026-11 - 2026-12 and 2026-11 to 2026-12"))[0] == 0)
 check("KEY=value in Patterns gives rule redact", rules(report(patterns="### T\n\nKEY=value")) == {"redact"})

@@ -35,8 +35,8 @@ import os
 import re
 import stat
 import subprocess
-import tempfile
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -503,7 +503,7 @@ def rejected_id(rec):
 
 
 def read_corrections(path, trees, since_ts, until_ts, stats):
-    """(in scope?, candidates) for one file; scope is None when the file cannot be read. Candidate: (timestamp, signal, text, agent action)."""
+    """(in scope?, candidates) for one file; scope is None when the file cannot be read. Candidate: (timestamp, signal, text, agent action, record uuid or None)."""
     fh = open_regular(path)
     if fh is None:
         stats["unreadable"] += 1
@@ -523,10 +523,7 @@ def read_corrections(path, trees, since_ts, until_ts, stats):
                 continue
             ts, t = ts[:19], rec.get("type")
             emit = since_ts <= ts < until_ts
-
-            def add(sig, text):
-                if emit:
-                    cands.append((ts, sig, text[:CAND_CHARS], action))
+            uid = rec.get("uuid") if isinstance(rec.get("uuid"), str) else None
             if t == "assistant":
                 names = [b for b in tool_blocks(rec) if b.get("type") == "tool_use"]
                 for b in names:
@@ -540,30 +537,34 @@ def read_corrections(path, trees, since_ts, until_ts, stats):
                 if rid is not None:
                     nm = tools.get(rid)
                     action = nm if isinstance(nm, str) and TOOL_NAME.fullmatch(nm) else "tool call"
-                    add("tool-rejected", "")
+                    if emit:
+                        cands.append((ts, "tool-rejected", "", action, uid))
                     skip_int = True          # the interrupt record that follows is the same event
                 pending = False
             elif t == "user":
                 msg = rec.get("message")
                 raw = text_of(msg.get("content")) if isinstance(msg, dict) else None
                 if raw is not None and raw.lstrip().startswith("[Request interrupted"):
-                    pending, skip_int = not skip_int, False
+                    if skip_int:
+                        skip_int = False    # interrupt after a rejection: same event, skip
+                    else:
+                        pending = True      # plain interrupt: the next person turn is the correction
                     continue
                 turn = turn_of(rec)
                 if turn is None:
                     continue
-                if pending:
-                    add("interrupted", turn[1])
-                elif after_agent and CUE.search(turn[1].replace("’", "'").replace("‘", "'")):
-                    add("cue", turn[1])
+                sig = "interrupted" if pending else (
+                    "cue" if after_agent and CUE.search(turn[1].replace("’", "'").replace("‘", "'")) else None)
+                if sig and emit:
+                    cands.append((ts, sig, turn[1][:CAND_CHARS], action, uid))
                 after_agent = pending = skip_int = False
     return scope, cands
 
 
 def cmd_corrections(a):
+    start = time.gmtime(time.time() - DEFAULT_DAYS * 86400)
     since_ts, since_day = check_when(a.since, "--since") if a.since else (
-        time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - DEFAULT_DAYS * 86400)),
-        time.strftime("%Y-%m-%d", time.gmtime(time.time() - DEFAULT_DAYS * 86400)))
+        time.strftime("%Y-%m-%dT%H:%M:%S", start), time.strftime("%Y-%m-%d", start))
     until_ts, until_day = check_when(a.until, "--until", end=True) if a.until else (utc_now(), utc_now()[:10])
     need(since_ts < until_ts, "--since must be before --until")
     try:
@@ -573,7 +574,7 @@ def cmd_corrections(a):
     need(trees, "the worktrees file holds no path")
     root = Path(a.root).expanduser() if a.root else Path.home() / ".claude" / "projects"
     since_epoch = calendar.timegm(time.strptime(since_ts, "%Y-%m-%dT%H:%M:%S")) - 86400
-    stats, found, label = new_stats(), [], 0
+    stats, found, label, seen = new_stats(), [], 0, set()
     for n, p in session_files(root, trees):
         if too_old(p, since_epoch, stats):
             continue
@@ -585,21 +586,40 @@ def cmd_corrections(a):
             continue
         stats["in_scope"] += 1
         label += 1
-        found.extend((c, "s%d" % label) for c in cands)
+        for c in cands:
+            if c[4] is not None:        # a resumed or forked session can copy records into a new file
+                if c[4] in seen:
+                    continue
+                seen.add(c[4])
+            found.append((c, "s%d" % label))
     format_warnings(stats)
-    found.sort(key=lambda x: x[0][0], reverse=True)    # newest first
+    found.sort(key=lambda x: x[0][0])                  # oldest first
+    truncated = len(found) > MAX_CANDIDATES
+    if truncated:
+        # Keep the oldest records and end the window at the first dropped one, so the marker
+        # (which moves to "until") never skips a dropped correction: the next run reads it.
+        cut = found[MAX_CANDIDATES][0][0]
+        kept = [f for f in found if f[0][0] < cut]
+        if not kept:                                   # more than 200 in one second: keep that second
+            cut = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(calendar.timegm(time.strptime(cut, "%Y-%m-%dT%H:%M:%S")) + 1))
+            kept = found[:MAX_CANDIDATES]
+        found, until_ts = kept, cut
+        until_cut = cut[:10]
+    else:
+        until_cut = until_day
+    found.reverse()                                    # newest first
     items = [{"session": lab, "month": c[0][:7], "signal": c[1], "text": redact(c[2]), "action": c[3]}
-             for c, lab in found[:MAX_CANDIDATES]]
+             for c, lab in found]
     skipped = sum(stats[k] for k in ("unreadable", "bad_lines", "long_lines", "unknown_records", "old_mtime"))
-    cap = lambda n: min(n, 1000000)
-    out = {"v": 1, "since": since_ts + "Z", "until": until_ts + "Z", "window": "%s - %s" % (since_day, until_day),
-           "date": until_day, "sessions_read": cap(stats["in_scope"]), "candidates": cap(len(found)),
-           "truncated": len(found) > MAX_CANDIDATES, "skipped": cap(skipped),
+    out = {"v": 1, "since": since_ts + "Z", "until": until_ts + "Z", "window": "%s - %s" % (since_day, until_cut),
+           "date": until_day, "sessions_read": min(stats["in_scope"], 1000000), "candidates": min(len(found), 1000000),
+           "truncated": truncated, "skipped": min(skipped, 1000000),
            "skipped_detail": {k: stats[k] for k in ("unreadable", "bad_lines", "long_lines", "unknown_records",
                                                    "old_mtime", "out_of_scope")},
            "items": items}
     write_out(a.out, json.dumps(out, ensure_ascii=False))
-    print("lore: %d corrections in %d sessions, %d written" % (len(found), stats["in_scope"], len(items)))
+    print("lore: %d corrections in %d sessions%s" % (len(found), stats["in_scope"],
+          ", window cut at %s: run again to read the rest" % until_ts if truncated else ""))
     return 0
 
 
@@ -684,6 +704,21 @@ def marker_read(path):
     return data["until"]
 
 
+def open_lock(path):
+    """Take an exclusive lock on <marker>.lock so two runs cannot move the marker back. None where fcntl is missing."""
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    try:
+        fd = os.open(path + ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError as e:
+        raise Bad("cannot lock the marker: %s" % e.strerror)
+    fh = os.fdopen(fd, "w")
+    fcntl.flock(fh, fcntl.LOCK_EX)
+    return fh
+
+
 def cmd_marker(a):
     key = check_key(a.repo)
     first = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - DEFAULT_DAYS * 86400))
@@ -699,20 +734,25 @@ def cmd_marker(a):
     need(a.until[:19] <= time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() + 300)), "--until is in the future")
     top = marker_dirs(a.data_dir, True)
     path = marker_path(top, key, True)
-    old = marker_read(path)
-    until = max(old, a.until) if old else a.until          # the marker only moves forward
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".marker-")
+    lock = open_lock(path)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"v": 1, "until": until}, f)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except OSError as e:
+        old = marker_read(path)
+        until = max(old, a.until) if old else a.until          # the marker only moves forward
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".marker-")
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise Bad("cannot write the marker: %s" % e.strerror)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "until": until}, f)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except OSError as e:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise Bad("cannot write the marker: %s" % e.strerror)
+    finally:
+        if lock is not None:
+            lock.close()
     print("lore: marker is %s" % until)
     return 0
 
@@ -724,8 +764,8 @@ MARKER_LINE = "<!-- chaos:findings v1 producer=reckoning subject=reckoning -->"
 TITLE_LINE = re.compile(r"# Reckoning: reckoning report, [0-9]{4}-[0-9]{2}-[0-9]{2}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 YEAR_MONTH = re.compile(r"\b[0-9]{4}-(?:0[1-9]|1[0-2])(?:-[0-9]{2})?\b")
-PHONE = re.compile(r"\+?[0-9][0-9 ()-]{8,}[0-9]")
-NI = re.compile(r"\b[A-CEGHJ-PR-TW-Z]{2}[0-9]{6}[A-D]\b", re.I)
+PHONE = re.compile(r"\+?[0-9][0-9 ().-]{8,}[0-9]")
+NI = re.compile(r"\b[A-CEGHJ-PR-TW-Z]{2}\s?[0-9]{2}\s?[0-9]{2}\s?[0-9]{2}\s?[A-D]\b", re.I)
 _D, _M = r"(?:0?[1-9]|[12][0-9]|3[01])", r"(?:0?[1-9]|1[0-2])"
 _MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
           r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
@@ -733,7 +773,8 @@ FULL_DATES = [re.compile(p, re.I) for p in (
     r"\b[0-9]{4}-%s-%s\b" % (_M, _D),
     r"\b%s([-./])%s\1[0-9]{4}\b" % (_D, _M),
     r"\b%s(?:st|nd|rd|th)?\s+(?:of\s+)?%s\.?,?\s+[0-9]{4}\b" % (_D, _MONTH),
-    r"\b%s\.?\s+%s(?:st|nd|rd|th)?,?\s+[0-9]{4}\b" % (_MONTH, _D))]
+    r"\b%s\.?\s+%s(?:st|nd|rd|th)?,?\s+[0-9]{4}\b" % (_MONTH, _D),
+    r"\b%s([-/])%s\1[0-9]{2}\b" % (_D, _M))]       # DD/MM/YY (dots are left out: 3.12.10 is a version)
 DATA_KEYS = {"v", "producer", "subject", "date", "window", "sessions_read", "candidates", "truncated", "skipped"}
 DATA_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 DATA_WINDOW = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} - [0-9]{4}-[0-9]{2}-[0-9]{2}")
