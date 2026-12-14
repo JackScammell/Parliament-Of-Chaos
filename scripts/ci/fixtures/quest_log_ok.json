@@ -68,6 +68,10 @@
   "fallbacks": {
     "grumpy-security-nag": 1
   },
+  "crashes": {
+    "grumpy-code-reviewer": 1
+  },
+  "unpushed_fixes": true,
   "known_limits": 2,
   "low_limits": 0,
   "stage_seconds": {
