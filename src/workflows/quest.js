@@ -1126,7 +1126,7 @@ function loadLimits(q, list) {
     q.limits.push({
       id, stage: raw.stage || 'earlier', round: raw.round || 0, pos: [-1, 0, 0], source: raw.source || '', severity: raw.severity,
       file: raw.file || '', line: hasLine(raw.line) ? raw.line : null, section: raw.section || '', key: raw.key || limitKey(raw.what),
-      what: raw.what, kind: raw.kind || 'known-limit', reason: raw.reason || '', auto_low: raw.auto_low === true, blocks_merge: raw.blocks_merge === true || rank(raw.severity) >= SEVERITY_RANK.high || (raw.kind === 'out-of-scope' && blocksMergeFrom(raw.source)),
+      what: raw.what, kind: raw.kind || 'known-limit', reason: raw.reason || '', auto_low: raw.auto_low === true, blocks_merge: raw.blocks_merge === true || rank(raw.severity) >= SEVERITY_RANK.high || (raw.kind === 'out-of-scope' && (!raw.source || blocksMergeFrom(raw.source))),
     })
     q.nextKl = Math.max(q.nextKl, k + 1)
   }

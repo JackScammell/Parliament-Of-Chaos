@@ -2647,6 +2647,11 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
                 want = phrase.format(loop[key])
                 if not _says(said, want):
                     out.append((rp, f"the review contract '**Caps:**' bullet does not say {want!r} (loop.{key})"))
+        # The Panel section states the bot-fix panel cap in prose; it must match panel.bot_fix_max_in_loop.
+        cap_said = _norm(review_text)
+        want = f"`panel.bot_fix_max_in_loop` is {review['panel']['bot_fix_max_in_loop']}"
+        if not _says(cap_said, _norm(want)):
+            out.append((rp, f"the review contract does not say {want!r} (panel.bot_fix_max_in_loop)"))
     # Rule 7: the forked commands keep the wide-panel cap and the two Known limit
     # rules, and the build flows point the builders at the work rules and Fixer rules.
     # Every command loaded here that is not exempt must have a cap phrase entry.

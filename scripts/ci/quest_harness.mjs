@@ -1850,6 +1850,8 @@ const cases_ = [
     check('#157 resume: an out-of-scope Medium from the security reviewer keeps the block when the agent drops the flag', !rb2.has(/after: merge$/) && /from grumpy-security-nag: needs a person/.test(rb2.q(1).line), rb2.q(1).line)
     const rb3 = await resume({ source: 'grumpy-code-reviewer' })
     check('#157 resume: the same entry with no block and no security source does not block', rb3.has(/after: merge$/), rb3.q(1).line)
+    const rb4 = await resume({})
+    check('#157 resume: an out-of-scope Medium with no source and no flag fails closed and needs a person', !rb4.has(/after: merge$/) && /known limit KL-1[^\n]*needs a person/.test(rb4.q(1).line), rb4.q(1).line)
   }],
   ['times: stage times from the agents, shown and never blocking', async () => {
     const T = (a, b) => ({ started_at: `2026-01-01T${a}Z`, at: `2026-01-01T${b}Z` })
