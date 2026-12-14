@@ -100,7 +100,7 @@ Checks (see --list-checks):
                              can edit, and both frontmatter readers agree on its
                              model and effort; every panel name is a grumpy
                              reviewer, the floor matches fan-out-policy.md and
-                             the verdicts match output-standards.md; the four
+                             the verdicts match output-standards.md; the five
                              commands cite the contracts they use; no command
                              keeps its own copy (no reviewer names, angles,
                              panel lists or limit kinds in quest.js, and its
@@ -110,9 +110,10 @@ Checks (see --list-checks):
                              contract prose agrees with its machine block (the
                              Builders table, the work and fixer rules)
  14. fixture-chain         — (#131, #121) scripts/ci/quest_fixture.sh keeps the live
-                             call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1
-                             and bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1,
-                             so CI runs the moot and ward tests
+                             call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
+                             bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
+                             bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1,
+                             so CI runs the moot, ward and findings tests
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -476,6 +477,10 @@ BOM_SCAN_GLOBS = (
     # #121: the ward script and its procedure file.
     "src/ward/**/*.py",
     "src/ward/*.md",
+    # #122: the shared findings report format and its script.
+    "src/findings/*.py",
+    "src/findings/*.md",
+    "scripts/ci/fixtures/findings_*.json",
 )
 
 # Check 7: the B6 verdict vocabulary (output-standards.md, fan-out-policy.md B6).
@@ -1723,14 +1728,18 @@ def _replay_fixture_chain_probes(rep: Report) -> None:
     call line live; a missing file gives one error."""
     moot = 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1'
     ward = 'bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1'
+    find = 'bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1'
     cases = (
-        ("the call lines", moot + "\n" + ward + "\n", 0),
-        ("a commented moot call", "# " + moot + "\n" + ward + "\n", 1),
-        ("a moot call without || FAIL=1", 'bash "$SCRIPT_DIR/moot_fixture.sh"\n' + ward + "\n", 1),
-        ("a missing moot call", ward + "\n", 1),
-        ("a commented ward call", moot + "\n# " + ward + "\n", 1),
-        ("a ward call without || FAIL=1", moot + '\nbash "$SCRIPT_DIR/ward_fixture.sh"\n', 1),
-        ("a missing ward call", moot + "\n", 1),
+        ("the call lines", moot + "\n" + ward + "\n" + find + "\n", 0),
+        ("a commented moot call", "# " + moot + "\n" + ward + "\n" + find + "\n", 1),
+        ("a moot call without || FAIL=1", 'bash "$SCRIPT_DIR/moot_fixture.sh"\n' + ward + "\n" + find + "\n", 1),
+        ("a missing moot call", ward + "\n" + find + "\n", 1),
+        ("a commented ward call", moot + "\n# " + ward + "\n" + find + "\n", 1),
+        ("a ward call without || FAIL=1", moot + '\nbash "$SCRIPT_DIR/ward_fixture.sh"\n' + find + "\n", 1),
+        ("a missing ward call", moot + "\n" + find + "\n", 1),
+        ("a commented findings call", moot + "\n" + ward + "\n# " + find + "\n", 1),
+        ("a findings call without || FAIL=1", moot + "\n" + ward + '\nbash "$SCRIPT_DIR/findings_fixture.sh"\n', 1),
+        ("a missing findings call", moot + "\n" + ward + "\n", 1),
         ("no file", None, 1),
     )
     for name, body, want_errors in cases:
@@ -2449,6 +2458,7 @@ CONTRACT_CITES = {
     "commands/summon-council.md": ("build-contract.md", "review-contract.md"),
     "commands/implement-task-list.md": ("build-contract.md", "review-contract.md"),
     "commands/parliament-review.md": ("review-contract.md",),
+    "commands/scry.md": ("review-contract.md",),
 }
 # Rule 5(d) scans these bodies; the forked commands run as senior-council.
 CONTRACT_COPY_AGENT = "senior-council"
@@ -2480,8 +2490,9 @@ FORKED_FLOW_SPLIT = {"commands/summon-council.md": "#### `implement` mode"}
 # work rules and the Fixer rules (the *(in code)* guards have no code there).
 FORKED_BUILD_PHRASE = "follow its work rules and fixer rules"
 # Every command that cites a contract, except the quest (its own code applies the
-# contracts), is a forked command and must have a FORKED_CAP_PHRASES entry.
-FORKED_EXEMPT = frozenset({"commands/quest.md"})
+# contracts) and scry (it cites only the cost estimate and has no review loop), is a
+# forked command and must have a FORKED_CAP_PHRASES entry.
+FORKED_EXEMPT = frozenset({"commands/quest.md", "commands/scry.md"})
 # The forked commands that cite the build contract: derived, so a new one is covered.
 FORKED_BUILD_COMMANDS = tuple(sorted(
     p for p, files in CONTRACT_CITES.items() if "build-contract.md" in files and p not in FORKED_EXEMPT
@@ -2516,7 +2527,7 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
                     policy: dict[str, list[str]], commands: dict[str, str | None], quest_js: str,
                     scan_files: dict[str, str], *, qc) -> list[tuple[str, str]]:
     """Pure check shared by check 13 and its probe corpus (check 8). agents:
-    agent name -> file text; commands: path -> text of the four commands;
+    agent name -> file text; commands: path -> text of the five commands;
     scan_files: path -> text of every file rule 5(c) scans. Returns
     (path, message) pairs."""
     out: list[tuple[str, str]] = []
@@ -2715,7 +2726,7 @@ _CONTRACT_SCAN_REQUIRED = frozenset({
 
 
 def check_contracts(root: Path, rep: Report) -> None:
-    """The four commands use the two contracts and keep no copy of them."""
+    """The five commands use the two contracts and keep no copy of them."""
     qc, err = load_quest_contracts(root)
     if err:
         rep.error(str(QUEST_CONTRACTS_PY), err)
@@ -2755,10 +2766,11 @@ def check_contracts(root: Path, rep: Report) -> None:
 
 MOOT_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
 WARD_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
+FINDINGS_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
 
 
 def check_fixture_chain(root: Path, rep: Report) -> None:
-    """#131, #121: quest_fixture.sh runs moot_fixture.sh and ward_fixture.sh, so CI runs their tests."""
+    """#131, #121, #122: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh and findings_fixture.sh, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
         text = path.read_text(encoding="utf-8")
@@ -2769,6 +2781,8 @@ def check_fixture_chain(root: Path, rep: Report) -> None:
         rep.error(rel(root, path), "quest_fixture.sh no longer runs moot_fixture.sh")
     if not WARD_CALL.search(text):
         rep.error(rel(root, path), "quest_fixture.sh no longer runs ward_fixture.sh")
+    if not FINDINGS_CALL.search(text):
+        rep.error(rel(root, path), "quest_fixture.sh no longer runs findings_fixture.sh")
 
 
 def _replay_contract_probes(root: Path, rep: Report) -> None:
@@ -2851,8 +2865,8 @@ CHECKS = [
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
-    ("contracts", "the four commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh and ward_fixture.sh", check_fixture_chain),
+    ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
+    ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh and findings_fixture.sh", check_fixture_chain),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 

@@ -37,7 +37,8 @@
       "commands/quest.md": "Uses build-contract.md and review-contract.md.\n",
       "commands/summon-council.md": "Uses build-contract.md and review-contract.md. Plan mode: When the panel is wide, the wide-panel cap (3 loop rounds) applies. A High floor finding becomes a Known limit only when the user agrees. A Critical finding is never a Known limit.\n\n#### `implement` mode\n\nFollow its work rules and fixer rules. When the panel is wide, the wide-panel cap (3 loop rounds) applies. A High floor finding becomes a Known limit only when the user agrees. A Critical finding is never a Known limit.\n",
       "commands/implement-task-list.md": "Uses build-contract.md and review-contract.md. Follow its work rules and fixer rules. When the panel is wide, the wide-panel cap (3 loop rounds) applies. A High floor finding becomes a Known limit only when the user agrees. A Critical finding is never a Known limit.\n",
-      "commands/parliament-review.md": "Uses review-contract.md. Stop and ask (the wide-panel cap is 3). A High floor finding becomes a Known limit only when the user agrees. A Critical finding is never a Known limit.\n"
+      "commands/parliament-review.md": "Uses review-contract.md. Stop and ask (the wide-panel cap is 3). A High floor finding becomes a Known limit only when the user agrees. A Critical finding is never a Known limit.\n",
+      "commands/scry.md": "Uses review-contract.md for the panel and the cost estimate. Scry has no review loop.\n"
     },
     "quest_js": "const DEFAULTS = {\n  loops: { max_rounds: 6, max_fix_rounds: 5 },\n  bot: {\n    enabled: true, max_rounds: 4,\n  },\n}\n// ---- quest main ----\nconst PANEL = REVIEW.panel\n",
     "scan_files": {"commands/quest.md": "The loop rule is in review-contract.md."}
@@ -58,6 +59,7 @@
     {"case": "3: a personal_data that differs", "patch": [{"set": ["review", "panel", "personal_data"], "value": "grumpy-testing-tyrant"}], "expect": ["panel.floor + panel.personal_data"]},
     {"case": "3: a panel name that is not a reviewer", "patch": [{"set": ["review", "panel", "task_list"], "value": ["backend-goblin"]}], "expect": ["panel name 'backend-goblin' is not a grumpy reviewer"]},
     {"case": "3: verdicts in another order", "patch": [{"set": ["review", "verdicts"], "value": ["APPROVE", "REJECT", "APPROVE-WITH-NOTES", "NO-FINDINGS"]}], "expect": ["verdicts ['APPROVE', 'REJECT'"]},
+    {"case": "4: scry.md with no review-contract citation", "patch": [{"replace": ["Uses review-contract.md for", "No citation for"], "in": "commands/scry.md"}], "expect": ["commands/scry.md: does not cite review-contract.md"]},
     {"case": "4: parliament-review.md with no review-contract citation", "patch": [{"replace": ["Uses review-contract.md.", "No citation."], "in": "commands/parliament-review.md"}], "expect": ["commands/parliament-review.md: does not cite review-contract.md"]},
     {"case": "5a: a PARLIAMENT list", "patch": [{"replace": ["// ---- quest main ----", "// ---- quest main ----\nconst PARLIAMENT = ['a']"], "in": "quest_js"}], "expect": ["keeps its own copy: declaration PARLIAMENT"]},
     {"case": "5a: grumpy- in a template literal", "patch": [{"replace": ["const PANEL = REVIEW.panel", "const PANEL = `grumpy-x`"], "in": "quest_js"}], "expect": ["keeps its own copy: 'grumpy-' text"]},
