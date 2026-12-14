@@ -394,7 +394,7 @@ check('resolveCharter: trial.mode true -> checks and one warning, no off advice'
 const badMode = P.resolveCharter({ trial: { mode: 'fast' } })
 check('resolveCharter: trial.mode "fast" gives the generic enum warning', badMode.charter.trial.mode === 'checks' && badMode.warnings.length === 1 && badMode.warnings[0] === 'charter: trial.mode must be one of off, checks, full; using checks', badMode.warnings)
 const badSurface = P.resolveCharter({ trial: { surface: false } })
-check('resolveCharter: a bad non-trial enum gets the generic warning only', badSurface.warnings.length === 1 && badSurface.warnings[0] === `charter: trial.surface must be one of web, api, cli; using ${P.DEFAULTS.trial.surface}`, badSurface.warnings)
+check('resolveCharter: a bad enum other than trial.mode gets the generic warning only', badSurface.warnings.length === 1 && badSurface.warnings[0] === `charter: trial.surface must be one of web, api, cli; using ${P.DEFAULTS.trial.surface}`, badSurface.warnings)
 const badMerge = P.resolveCharter({ merge: { method: 'foo' } })
 check('resolveCharter: merge.method "foo" gets the generic warning', badMerge.warnings.length === 1 && badMerge.warnings[0] === `charter: merge.method must be one of merge, squash, rebase; using ${P.DEFAULTS.merge.method}`, badMerge.warnings)
 const quotedOff = P.resolveCharter({ trial: { mode: 'off' } })
