@@ -151,6 +151,8 @@ src = os.path.join(d, "t.md")
 open(src, "w").write("Title /Users/zed/p bob@example.invalid\ntoken ghp_abcdefghij1234567890\nkey=secretvalue\n" + ward.MARKER % "missing-check" + "\n")
 W(d, "scrub", "--in", src, "--out", src + ".out"); out = open(src + ".out").read()
 check("scrub removes text but keeps the marker line", not re.search(r"ghp_|bob@|/Users/zed|secretvalue", out) and out.rstrip("\n").endswith(ward.MARKER % "missing-check"), out)
+open(src, "w").write("ask @alice and @acme/team\n"); W(d, "scrub", "--in", src, "--out", src + ".out"); out = open(src + ".out").read()
+check("scrub breaks @mentions", "@alice" not in out and "@acme/team" not in out, out)
 check("body of an unknown key exits 2", W(d, "body", "--key", "no-such-key")[0] == 2)
 
 # 7. modes and symlinks

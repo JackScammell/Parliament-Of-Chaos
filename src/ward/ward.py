@@ -93,8 +93,8 @@ def limit_key(what):
 
 
 def scrub_text(text):
-    """redact() on every line, except a valid marker line."""
-    return "\n".join(l if MARKER_RE.fullmatch(l) else redact(l) for l in text.split("\n"))
+    """redact() on every line, except a valid marker line. An @mention gets a zero-width space, so a post pings nobody."""
+    return "\n".join(l if MARKER_RE.fullmatch(l) else re.sub(r"(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", "@\u200b", redact(l)) for l in text.split("\n"))
 
 
 # ---- checks ---------------------------------------------------------------
