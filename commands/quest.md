@@ -682,7 +682,8 @@ Display only.
 
    After the `line` of the carrier quest (step 7c item 8), print one more line:
    - when its result has a PR: `  carries LEXICON.md terms for #<m>, #<k>; a person merges PR #<p> (LEXICON.md is protected).`
-   - when its result has no PR: `  terms for #<m>, #<k> not added: run /chaos:quest again or add them to LEXICON.md by hand.` A second run adds them only when the carrier started at "Inquisition, then Plan"; after a posted Decisions comment, add them by hand.
+   - when its result has no PR and its `plan_urls` is not empty: `  terms for #<m>, #<k> not added: run /chaos:quest again; the posted plan adds them.`
+   - when its result has no PR and its `plan_urls` is empty: `  terms for #<m>, #<k> not added: add them to LEXICON.md by hand (the next run does not ask them again).`
    - then, for each conflict line that step 7c item 8 kept, that line indented by
      two spaces, in both cases (`"<term>": #<other>'s Decisions comment shows another definition; use the one from #<kept>.`).
 7. **Clean up merged quests.** Run this after the locks are removed (item 1).
