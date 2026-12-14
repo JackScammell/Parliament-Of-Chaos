@@ -119,7 +119,7 @@ check("sensitive \"true\" string: row skipped", err.count("skipped") == 1 and "s
 o = render([row(key="hardcoded-key", source="grumpy-ops", severity="medium", title="Hard-coded API key in settings", summary="Key literal", files=[{"file": "src/settings.py", "line": 12}])], vis="PUBLIC")[1]
 check("api key wording: location hidden", "src/settings.py" not in o, o[:400])
 code, o, err, _ = render([row()], extra=["--subject", "My_Report.md"])
-check("render slugs the subject", code == 0, err)
+check("render slugs the subject", code == 0 and data(o)["subject"] == "my-report-md" and "subject=my-report-md -->" in o.splitlines()[0] and findings.slug("My_Report.md") == "my-report-md", err or o[:300])
 
 # 5. redaction
 bad = "tok ghp_abcdefghij1234567890 mail a.b@example.invalid /Users/zed/x NAME=val https://x.invalid/p -----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----"
