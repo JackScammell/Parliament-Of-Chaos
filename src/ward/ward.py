@@ -78,12 +78,23 @@ def warn(msg):
 def redact(s):
     """Port of redact() in src/workflows/quest.js. Shared vectors: scripts/ci/fixtures/ward_vectors.json."""
     s = "" if s is None else str(s)
+    s = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)", "<secret>", s)
     s = re.sub(r"[a-z][a-z0-9+.-]*://[^%s]+" % WS, "<address>", s, flags=re.I | re.A)
     s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^%s]+" % WS, r"\1=…", s, flags=re.A)
     s = re.sub(r"(/Users/|/home/|[A-Za-z]:\\Users\\)[^%s/\\]+" % WS, "<path>", s)
     s = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "<e-mail>", s)
     s = re.sub(r"\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)", "<secret>", s, flags=re.A)
     return re.sub(r"(password|pwd|secret|token|api[_-]?key)[%s]*[:=][%s]*[^%s]+" % (WS, WS, WS), r"\1=…", s, flags=re.I | re.A)
+
+
+def cell(s):
+    """Port of cell() in src/workflows/quest.js: text for one Markdown table cell or one line."""
+    return re.sub(r"[\r\n]+", " ", redact(s).replace("|", "\\|").replace("`", "'"))[:200]
+
+
+def marker_line(key):
+    """The hidden marker line of a ward issue (#121). Pure: no file work."""
+    return MARKER % key
 
 
 def limit_key(what):
@@ -282,6 +293,11 @@ def sensitive_row(r):
             or bool(SENSITIVE_WORDS.search("%s %s" % (r.get("title") or "", r.get("summary") or ""))))
 
 
+def is_sensitive(r):
+    """The sensitive test of #121, for other commands (#122)."""
+    return sensitive_row(r)
+
+
 def clean_row(r):
     need(isinstance(r, dict), "row is not an object")
     key = r.get("key")
@@ -451,7 +467,7 @@ def cmd_body(a):
             where = e.get("file", "") + (":%s" % e["line"] if e.get("line") is not None and e.get("file") else "")
             lines.append("- %s%s (%s, %s): %s" % (e["target"], ", " + where if where else "", e.get("severity", ""), e.get("source", ""), e.get("summary", "")))
     print(scrub_text("\n".join(lines)))
-    print(MARKER % a.key)
+    print(marker_line(a.key))
 
 
 def cmd_scrub(a):

@@ -208,6 +208,7 @@ check('charter: max_mutations 40 -> 15', RC({ review: { max_mutations: 40 } }).c
 const foo = RC({ foo: 1 })
 check('charter: unknown key gives one warning', foo.warnings.length === 1, foo.warnings)
 check('charter: reserved key gives no warning', RC({ lexicon: {}, dungeon_master: {} }).warnings.length === 0)
+check('charter: scry key gives no warning (#122)', RC({ scry: { confluence_space: 'DD' } }).warnings.length === 0)
 check('charter: trial is no longer reserved: an unknown trial key gives one warning', RC({ trial: { scroll: 'x' } }).warnings.length === 1)
 check('charter: review.pass gives one warning', RC({ review: { pass: 'plain' } }).warnings.length === 1)
 check('charter: stop.on_repeat gives one warning', RC({ stop: { on_repeat: true } }).warnings.length === 1)
