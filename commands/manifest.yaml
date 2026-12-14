@@ -23,7 +23,7 @@
 #     the toolset-gaps plan — see .project-files/toolset-gaps-debate.md.
 
 version: 1
-updated: 2026-12-10
+updated: 2026-12-14
 
 categories:
   - id: project-planning
@@ -219,6 +219,13 @@ commands:
     effort: medium
     category: developer-workflow
     notes: "Runs every repo check, then a scribe writes a test scroll from the issue and plan and a tester follows it in the running app; local hosts and made-up data only (src/trial/trial.sh guard)."
+  - name: dungeon-master
+    status: experimental
+    owner: senior-council
+    skill_surface: true
+    effort: medium
+    category: developer-workflow
+    notes: "Lists the open issues assigned to you with the ready label and proposes the next batch for /chaos:quest in a safe order; starts nothing without your yes (#125)."
 
   # --- Operations ---
   - name: parliament-optimize

@@ -57,6 +57,7 @@ not from the working tree.
 | Branch protection | `gh api repos/<owner>/<repo>/branches/<default>/protection`. A 403 or 404 means "not known". Required reviews > 0 → the recommended answer to question 3 stays No, and says why. | (recommendation only) |
 | Branch names in use | `gh pr list --state merged --limit 20 --json headRefName`. If most of the names match one of `issue-{n}-{slug}`, `fix/{n}-{slug}` or `feature/issue-{n}-{slug}`, use that pattern; else the default. | `branch.pattern` |
 | The person | `gh api user --jq .login` | `pr.assignee` (shown at step 3; the person can change it there) |
+| The ready label | `gh label list --json name --limit 200`. A `ready` label exists → the default. Else question 20. | `dungeon_master.ready_label` |
 | A CODEOWNERS file | `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` on the default branch | (step 4) |
 | Trial start and stop (`/chaos:trial`) | `package.json` scripts `dev` or `start` → `npm run dev` / `npm start`; a compose file → `docker compose up -d` / `docker compose down`; one `*.csproj` with a web SDK → `dotnet run --project <path>`; `manage.py` → `python manage.py runserver 127.0.0.1:8000`. A detached start (compose) needs the stop command. | `trial.start`, `trial.stop` |
 | Trial address | `applicationUrl` in `Properties/launchSettings.json`, `PORT` in `.env.example`, else the framework default (`http://127.0.0.1:3000/`, `:5000`, `:8000`). Local addresses only. | `trial.url`, `trial.ready` |
@@ -132,10 +133,11 @@ recommendation.
     add: "Anyone can see these screenshots." On a private repository, say:
     "Pictures on a private repository are not tested yet, so this repository
     gets local screenshots." → `trial.screenshots`
+20. "Which label marks an issue as ready for `/chaos:dungeon-master`?"
+    Recommended: `ready`. → `dungeon_master.ready_label`
 
 Later commands add their questions to this list and their keys to the template
-below, under the reserved keys `lexicon` and `dungeon_master`
-(`/chaos:dungeon-master`).
+below, under the reserved key `lexicon`.
 
 **Add-host mode** (`--add-host <host>[=outside|=deny]`, repeatable). Use
 change mode without the question "Which rule do you want to change?".
@@ -249,7 +251,9 @@ trial:                               # /chaos:trial; reference: docs/trial.md
   screenshots: release               # release | local
   tester_notes: []
   max_steps: 25
-# Reserved for later commands: lexicon, dungeon_master (/chaos:dungeon-master)
+dungeon_master:
+  ready_label: ready                 # the label that /chaos:dungeon-master looks for
+# Reserved for later commands: lexicon
 ```
 
 ### Step 4 — CODEOWNERS (optional)
