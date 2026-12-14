@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -143,6 +143,7 @@ check('loopDecision: a carried CLOSED result with an approving floor passes clos
 const ck = LD([CL('a'), R('b', 'APPROVE-WITH-NOTES', [repeat])], [kl1], 3)
 check('loopDecision: a carried CLOSED result plus a limit repeat passes known-limits-only', ck.pass && ck.reason === 'known-limits-only', ck)
 const forged = LD([{ angle: 'a', floor: false, result: { verdict: 'CLOSED', findings: [] } }], [], 3)
+check('lowOnly: all Low is true; empty list is true; Medium and missing severity are false', P.lowOnly([{ severity: 'low' }]) === true && P.lowOnly([]) === true && P.lowOnly([{ severity: 'medium' }]) === false && P.lowOnly([{ what: 'x' }]) === false)
 check('loopDecision: a CLOSED verdict with no carried mark is not done', !forged.pass, forged)
 
 // ---------- quest log (#131): the four rules and questStats ----------
@@ -1592,7 +1593,7 @@ const cases_ = [
     const v2 = s9.q(1).log.verdicts.find(v => v.stage === 'plan' && v.round === 2)
     check('9: the round-2 record shows correctness CLOSED, never APPROVE', v2 && v2.verdicts.correctness === 'CLOSED', v2)
     const post9 = s9.find(/plan: post$/).prompt
-    check('9: the plan post header counts the closed reviewers', post9.includes('1 reviewers closed on Low findings') && !post9.includes('undefined'), post9.slice(-700))
+    check('9: the plan post header counts the closed reviewers', post9.includes('1 closed on Low findings') && !post9.includes('undefined'), post9.slice(-700))
     // 10: the #124 shape. A floor reviewer gives a new Low every round; the stop comes at round 3.
     const s10 = await run(ONE, {}, [[/plan r\d+: grumpy-code-reviewer$/, lowNew]])
     check('10: the fixer runs in rounds 1 and 2, not in round 3', s10.has(/plan fix r1$/) && s10.has(/plan fix r2$/) && !s10.has(/plan fix r3$/) && !s10.has(/plan r4: /))
@@ -1604,6 +1605,8 @@ const cases_ = [
     // 10d: a limit that the fixer writes is not an automatic Low limit.
     const s10d = await run(ONE, {}, [[/plan r1: correctness$/, awnOne], [/plan fix r1$/, fixAll('limit')]])
     check('10d: a fixer limit counts in known_limits, not in low_limits', s10d.q(1).log.known_limits === 1 && s10d.q(1).log.low_limits === 0, s10d.q(1).log)
+    const s10e = await run(ONE, {}, [[/plan r1: correctness$/, awnOne], [/plan fix r1$/, (p, k) => { const r = fixAll('limit')(p, k); r.outcomes.forEach(o => { o.reason = 'Low, after round 1' }); return r }]])
+    check('10e: a fixer limit with the reserved reason text is not an automatic Low limit', s10e.q(1).log.known_limits === 1 && s10e.q(1).log.low_limits === 0, s10e.q(1).log)
     // 10b: a non-floor reviewer with only Lows closes; the loop does not wait for round 3.
     const s10b = await run(ONE, {}, [[/plan r\d+: correctness$/, lowNew]])
     check('10b: closed-approve at round 2 with correctness=CLOSED, no round 3', JSON.stringify(s10b.q(1).log.loops.plan.map(l => [l.rounds, l.reason])) === '[[2,"closed-approve"]]' && !s10b.has(/plan r3: /) && s10b.log.some(l => /plan r2:.*correctness=CLOSED/.test(l)), s10b.q(1).log.loops)
@@ -1619,6 +1622,7 @@ const cases_ = [
     const late = (cc, extra = []) => run(ONE, {}, [[/build r\d+: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]].concat(extra), cc ? { contracts: CC(cc) } : {})
     const l2 = await late(null)
     check('11b (rerun from 2): a late check runs: two panel picks, scoped council in round 4, low-only in round 4', l2.count(/build: panel$/) === 2 && l2.has(/build r4: correctness$/) && l2.find(/build r4: correctness$/).prompt.includes('Scope: only these files') && l2.q(1).log.loops.build.some(l => l.reason === 'low-only' && l.rounds === 4), l2.q(1).log.loops)
+    check('11b: the late low-only Known limit holds the real round 4', l2.q(1).known_limits.some(l => l.reason === 'Low, after round 4'), l2.q(1).known_limits)
     const l3 = await late(c => { c.review.loop.rerun_from_round = 3 }, [[/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
     check('11b (rerun from 3): round 2 is a full round, so no late check', l3.count(/build: panel$/) === 1 && !l3.has(/build r4: /), l3.calls.map(c => c.label))
     const rc2 = l2.calls.filter(c => /build (r\d+: (?!diff)|: panel)/.test(c.label)).length, rc3 = l3.calls.filter(c => /build (r\d+: (?!diff)|: panel)/.test(c.label)).length

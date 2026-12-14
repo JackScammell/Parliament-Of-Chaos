@@ -114,7 +114,7 @@ def summarise(issues_path, comments_dir, since, until):
         if q["stop_reason"] is not None:
             stops[q["stop_reason"]] = stops.get(q["stop_reason"], 0) + 1
     # The automatic Low limits (reason "Low, after round N") do not count toward many-limits.
-    limits = [q["known_limits"] - q.get("low_limits", 0) for q in qs]
+    limits = [max(0, q["known_limits"] - min(q.get("low_limits", 0), q["known_limits"])) for q in qs]
     limit_median = statistics.median(limits) if limits else 0
     problems = []
     for stage, s in stages.items():

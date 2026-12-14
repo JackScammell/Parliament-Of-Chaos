@@ -158,7 +158,7 @@ function botClass(verdict, bot) {
   return 'changes'
 }
 
-// True when every finding is Low. An unknown or missing severity counts as Medium (rank).
+// True when every finding is Low (an empty list is true; callers check for findings first). An unknown or missing severity counts as Medium (rank).
 function lowOnly(fs) { return fs.every(f => rank(f.severity) === SEVERITY_RANK.low) }
 
 // The loop rule (decision 4). results: [{ angle, floor, result }] with the latest result of
@@ -172,11 +172,10 @@ function loopDecision({ round, cap, results, limits, pos, lowFrom }) {
   const closedAngles = []
   let allApprove = (results || []).length > 0
   let allOk = allApprove
-  let anyCarried = false
   let vacuous = !(results || []).length
   let rejected = false
   for (const r of results || []) {
-    if (r.result && r.result.carried) { anyCarried = true; allApprove = false; if (r.floor) rerun.push(r.angle); continue }
+    if (r.result && r.result.carried) { allApprove = false; continue }
     const cls = r.result ? reviewerClass(r.result.verdict) : 'none'
     if (cls === 'approve') { if (r.floor) rerun.push(r.angle); continue }
     allApprove = false
@@ -194,14 +193,14 @@ function loopDecision({ round, cap, results, limits, pos, lowFrom }) {
     else closedAngles.push(r.angle)
   }
   const base = { stop: false, open: [], to_fix: [], rerun_angles: rerun, closed_angles: closedAngles }
-  if (allApprove) return Object.assign({ pass: true, reason: 'all-approve' }, base)
-  if (allOk) return Object.assign({ pass: true, reason: 'closed-approve' }, base)
-  if (!vacuous && !open.length) return Object.assign({ pass: true, reason: 'known-limits-only' }, base)
-  if (round >= Math.min(lowFrom || 3, cap) && !vacuous && !rejected && open.length && lowOnly(open)) {
+  if (allApprove) return Object.assign({}, base, { pass: true, reason: 'all-approve' })
+  if (allOk) return Object.assign({}, base, { pass: true, reason: 'closed-approve' })
+  if (!vacuous && !open.length) return Object.assign({}, base, { pass: true, reason: 'known-limits-only' })
+  if (round >= Math.min(lowFrom, cap) && !vacuous && !rejected && open.length && lowOnly(open)) {
     return Object.assign({}, base, { pass: true, reason: 'low-only', to_limit: open })
   }
   const stop = round >= cap
-  return { pass: false, stop, reason: stop ? 'not-converged' : 'another-round', open, to_fix: open, rerun_angles: rerun, closed_angles: closedAngles }
+  return Object.assign({}, base, { pass: false, stop, reason: stop ? 'not-converged' : 'another-round', open, to_fix: open })
 }
 
 function checkValue(key, v, def, warn) {
@@ -703,7 +702,7 @@ function questStats(q) {
     verdicts: verdicts.slice(-LOG_VERDICT_MAX),
     bot_verdicts: (q.botRounds || []).map(b => ({ round: logInt(b.round) || 0, verdict: logToken(b.verdict) })),
     fallbacks, known_limits: (q.limits || []).length,
-    low_limits: (q.limits || []).filter(l => String(l.reason || '').startsWith(LOW_LIMIT_REASON)).length, stage_seconds: stageSeconds,
+    low_limits: (q.limits || []).filter(l => l.auto_low === true).length, stage_seconds: stageSeconds,
   }
 }
 
@@ -1066,7 +1065,7 @@ function addLimit(q, f, outcome, ctx) {
     id: `KL-${q.nextKl++}`, stage: ctx.stage, round: ctx.round, bot_round: ctx.botRound || 0, pos: ctx.pos,
     source: f.source || 'bot', severity: f.severity, file: w.file || '', line: hasLine(w.line) ? w.line : null,
     section: w.section || '', key: limitKey(f.what), what: f.what,
-    kind: BUILD.limit_kinds.includes(outcome.kind) ? outcome.kind : 'known-limit', reason: outcome.reason || '',
+    kind: BUILD.limit_kinds.includes(outcome.kind) ? outcome.kind : 'known-limit', reason: outcome.reason || '', auto_low: outcome.auto_low === true,
     blocks_merge: rank(f.severity) >= SEVERITY_RANK.high,
   }
   q.limits.push(e)
@@ -1274,7 +1273,7 @@ async function runLoop(q, ctx, angles, opts) {
     q.roundVerdicts.push({ stage: ctx.stage, bot_round: ctx.botRound || 0, round, verdicts: rv })
     if (d.pass) {
       // Low findings that end the loop become Known limits; no fixer call, no extra round.
-      if (d.reason === 'low-only') for (const f of d.to_limit) addLimit(q, f, { kind: 'known-limit', reason: `${LOW_LIMIT_REASON} ${round}` }, ctx)
+      if (d.reason === 'low-only') for (const f of d.to_limit) addLimit(q, f, { kind: 'known-limit', reason: `${LOW_LIMIT_REASON} ${round}`, auto_low: true }, ctx)
       const closed = Object.values(last).filter(r => r && r.carried).length
       return { rounds: round, reason: d.reason, touched, panel, fullFiles, lateTouched, closed }
     }
@@ -1371,7 +1370,7 @@ Return files (the exact repository paths you plan to change), open_questions (th
   const rounds = loop.rounds
   const header = loop.reason === 'all-approve' ? `(all reviewers approve after ${rounds} rounds)`
     : loop.reason === 'low-only' ? `(stopped at round ${rounds} with only Low findings open; ${q.limits.length} known limits)`
-    : loop.reason === 'closed-approve' ? `(floor approves after ${rounds} rounds; ${loop.closed} reviewers closed on Low findings)`
+    : loop.reason === 'closed-approve' ? `(reviewers approve after ${rounds} rounds; ${loop.closed} closed on Low findings; ${q.limits.length} known limits)`
     : `(reviewers approve; ${q.limits.length} known limits)`
   const posted = await timed(q, `${brief(q)}
 Post the approved plan ${q.dir}/plans/plan.md to issue #${q.n} of ${A.repo}.
