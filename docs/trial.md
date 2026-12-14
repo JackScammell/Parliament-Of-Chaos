@@ -126,7 +126,9 @@ socket folder (a `host=` value that starts with `/` or `@`), and each
    - Limits: the reference check is not complete. It does not detect a name
      that code builds at run time, a wildcard such as `appsettings*.json`, a
      reference held only in a symlinked file or folder, or a load from outside
-     the repository (for example a CD step). The guard then skips the copy.
+     the repository (for example a CD step). In these cases code loads the
+     copy, but the guard still skips it. The scan reads a symlink target. The
+     reference search does not follow symlinks.
 2. Variables that the commands get: every `trial.pass_env` variable.
 3. Commands: `prepare`, `seed`, `start`, `stop`, `ready`, `url`, each check,
    each `run` command and each `cli/` file that a `run` command names.
