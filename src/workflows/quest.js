@@ -209,7 +209,9 @@ function checkValue(key, v, def, warn) {
   }
   if (ENUM_KEYS[key]) {
     if (ENUM_KEYS[key].includes(v)) return v
-    warn(key === 'trial.mode' && trialModeBoolHint(v, def) || `charter: ${key} must be one of ${ENUM_KEYS[key].join(', ')}; using ${def}`)
+    warn(key === 'trial.mode'
+      ? (trialModeBoolHint(v, def) || `charter: ${key} must be one of ${ENUM_KEYS[key].join(', ')}; using ${def}`)
+      : `charter: ${key} must be one of ${ENUM_KEYS[key].join(', ')}; using ${def}`)
     return def
   }
   if (key === 'merge.when') {

@@ -112,7 +112,13 @@ socket folder (a `host=` value that starts with `/` or `@`), and each
    `*.adoc`, `docs/`) and these CI/CD pipeline files do not
    count as a reference: `.github/workflows/*`, `.azure-pipelines/*`,
    `.gitlab-ci.yml`, `Jenkinsfile`, `bitbucket-pipelines.yml` and a root
-   `azure-pipelines*.yml`. A symlink is always scanned. If the reference check
+   `azure-pipelines*.yml`. A symlink is always scanned, even when its target
+   is outside the worktree. The guard reads and scans that target. A dangling
+   symlink is dropped without a message. The check looks for the bare file
+   name only, so a sibling example copy that names the file also counts as a
+   reference, and the guard scans the copy. This is the safe direction. Each
+   example copy starts one search of the worktree, so a large repository with
+   many copies makes the guard slower. If the reference check
    fails, the guard scans the copy. The reference check is not complete. It
    does not detect a name that code builds at run time, a wildcard such as
    `appsettings*.json`, a reference held only in a symlinked file or folder, or
