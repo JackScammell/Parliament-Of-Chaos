@@ -310,11 +310,26 @@ expect "status: after three checks" 1 status
 has "status: checks line pass" "TRIAL checks 1:pass:"; has "status: checks line fail" " 2:fail:"; has "status: checks line timeout" " 3:timeout:"
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status fail checks=1/3" ]; then ok; else bad "status: last line stays the status line" "$OUT"; fi
 # A re-run replaces the row of a check: the last row counts.
-new_case; arg "check=test -f $C/flag"
+new_case; arg "check=test -f $C/flag || { sleep 2; false; }"
 expect "rerun: run 1 fails" 1 check 1; touch "$C/flag"; expect "rerun: run 2 passes" 0 check 1
 expect "rerun: status passes" 0 status
-if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+'; then ok; else bad "rerun: one checks entry, last row" "$OUT"; fi
+if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[01]'; then ok; else bad "rerun: one checks entry, last row" "$OUT"; fi
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status pass checks=1/1" ]; then ok; else bad "rerun: status uses the last row" "$OUT"; fi
+# The seconds come from the third column of checks.tsv, exactly.
+new_case; arg check=true; arg check=true
+expect "seconds: check 1" 0 check 1
+printf '1\tpass\t133\n2\tfail\t7\n' > "$C/t/runs/1/checks.tsv"
+expect "seconds: status" 1 status
+if printf '%s\n' "$OUT" | grep -qx 'TRIAL checks 1:pass:133 2:fail:7'; then ok; else bad "seconds: exact values from checks.tsv" "$OUT"; fi
+# A non-numeric seconds column prints x, never 0.
+printf '1\tpass\t\n2\tfail\tabc\n' > "$C/t/runs/1/checks.tsv"
+expect "seconds: bad column status" 1 status
+if printf '%s\n' "$OUT" | grep -qx 'TRIAL checks 1:pass:x 2:fail:x'; then ok; else bad "seconds: non-numeric prints x" "$OUT"; fi
+# A gap in the check indexes: no phantom entry, order kept.
+new_case; arg check=true; arg check=true; arg check=true
+expect "gap: check 1" 0 check 1; expect "gap: check 3" 0 check 3
+expect "gap: status" 1 status
+if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+ 3:pass:[0-9]+'; then ok; else bad "gap: no entry for check 2" "$OUT"; fi
 # An empty run: the checks line is bare.
 new_case
 expect "status: empty run" 0 status

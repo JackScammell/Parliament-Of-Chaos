@@ -628,8 +628,20 @@ case "$CMD" in
       # One pass: the last row of each key counts. Prints "<passed> <bad> <entries>",
       # where entries are j:status:seconds for numeric keys in order (no sort needed).
       read -r passed bad entries <<EOF_STATUS
-$(awk -F'\t' '{s[$1]=$2; t[$1]=$3} END{p=0; b=0; m=0; for (k in s) { if (s[k]!="pass") b++; if (k ~ /^[0-9]+$/) { if (s[k]=="pass") p++; if (k+0>m) m=k+0 } } e=""; for (j=1; j<=m; j++) if (j in s) e=e (e==""?"":" ") j ":" s[j] ":" (t[j]+0); print p, b, e}' "$RUN_DIR/checks.tsv")
+$(awk -F'\t' '
+  { s[$1] = $2; t[$1] = $3 }
+  END {
+    p = 0; b = 0; m = 0
+    for (k in s) {
+      if (s[k] != "pass") b++
+      if (k ~ /^[0-9]+$/) { if (s[k] == "pass") p++; if (k + 0 > m) m = k + 0 }
+    }
+    e = ""
+    for (j = 1; j <= m; j++) if (j in s) e = e (e == "" ? "" : " ") j ":" s[j] ":" (t[j] ~ /^[0-9]+$/ ? t[j] : "x")
+    print p, b, e
+  }' "$RUN_DIR/checks.tsv")
 EOF_STATUS
+      : "${passed:=0}" "${bad:=1}"
     fi
     shots=0; for f in "$RUN_DIR"/shots/S*.png; do [ -f "$f" ] && shots=$((shots + 1)); done
     if [ "$passed" -eq "$total" ] && [ "$bad" -eq 0 ]; then st=pass; else st=fail; fi

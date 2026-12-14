@@ -191,8 +191,12 @@ The time column comes from the `TRIAL checks` line that `trial.sh status` prints
 before its last line, for example `TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:pass:9`.
 Each entry is `<index>:<status>:<seconds>`. The last run of a check counts, and
 `prepare`, `seed` and `up` are left out. With no checks the line is bare
-`TRIAL checks`. A `-` in the time column means that the line was missing or could
-not be read. Then the quest prints one warning, and the check result still counts.
+`TRIAL checks`. A `-` in the time column means that the line was missing, could
+not be read (bad grammar or a repeated index), or had no entry for that check. Only a
+missing or unreadable line gives the one warning. The check result still counts.
+For a check that did not pass, the quest keeps the first line of `first_error`,
+redacts it, changes `<` and `>` to `'`, changes backticks to `'` and cuts it to 200
+characters. If it is empty, the fix text is `read checks/<i>.log`.
 
 ## Screenshots
 

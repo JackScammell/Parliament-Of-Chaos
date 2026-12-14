@@ -323,13 +323,16 @@ check('trialVerdict: an extra index in the line is no finding', extraIdx.verdict
 const lessIdx = TV(rep_({ checks: [{ i: 1, status: 'pass' }, { i: 2, status: 'pass' }], status_line: 'TRIAL status pass checks=2/2 shots=1', checks_line: 'TRIAL checks 1:pass:3' }), SC, 'full', ['a', 'b'])
 check('trialVerdict: an index the line lacks gives seconds null', lessIdx.verdict === 'APPROVE' && lessIdx.checks[0].seconds === 3 && lessIdx.checks[1].seconds === null, lessIdx)
 const noKey = rep_(); delete noKey.checks_line
-for (const [name, r] of [['a missing key', noKey], ['an empty value', rep_({ checks_line: '' })], ['a bad line', rep_({ checks_line: 'TRIAL checks 1:pass:x' })], ['a repeated index', rep_({ checks_line: 'TRIAL checks 1:pass:3 1:fail:4' })]]) {
+for (const [name, r] of [['a missing key', noKey], ['an empty value', rep_({ checks_line: '' })], ['a bad line', rep_({ checks_line: 'TRIAL checks 1:pass:x' })], ['a repeated index', rep_({ checks_line: 'TRIAL checks 1:pass:3 1:fail:4' })], ['both lines in checks_line', rep_({ checks_line: `TRIAL checks 1:pass:3\nTRIAL status pass checks=1/1 shots=1 head=${HV}` })]]) {
   const v = TV(r)
   check(`trialVerdict: ${name} in checks_line -> APPROVE, seconds null, line not ok`, v.verdict === 'APPROVE' && v.checks[0].seconds === null && v.checks_line_ok === false, v)
 }
+const lineFail = TV(rep_({ checks_line: 'TRIAL checks 1:fail:3' }))
+check('trialVerdict: the checks line status never decides the result', lineFail.verdict === 'APPROVE' && lineFail.checks[0].status === 'pass' && lineFail.checks[0].seconds === 3, lineFail)
 const both = TV(rep_({ status_line: `TRIAL checks 1:pass:3\nTRIAL status pass checks=1/1 shots=1 head=${HV}` }))
 check('trialVerdict: both lines pasted into status_line -> APPROVE and the head', both.verdict === 'APPROVE' && both.head === HV && !both.findings.some(f => /no status line/.test(f.what)), both)
 const fe = (first_error, status = 'fail') => TV(rep_({ checks: [{ i: 1, status, first_error }], status_line: 'TRIAL status fail checks=0/1 shots=1' }))
+check('trialVerdict: backticks in first_error are removed', !fe('` ` ` x').checks[0].first_error.includes('`'), fe('` ` ` x').checks[0])
 check('trialVerdict: a pass has first_error empty', TV(rep_({ checks: [{ i: 1, status: 'pass', first_error: 'ignored' }] })).checks[0].first_error === '')
 check('trialVerdict: a fail keeps first_error', fe('boom').findings[0].fix === 'boom')
 check('trialVerdict: a timeout with no first_error reads the log', fe('', 'timeout').findings[0].fix === 'read checks/1.log')

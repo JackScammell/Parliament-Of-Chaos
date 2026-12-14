@@ -18,7 +18,8 @@ for `trial.args`.
    and no other text. Then:
    `trial.sh guard <trial-dir> --new-run`; `trial.sh prepare`; `trial.sh check
    <i>` for each check; `trial.sh up`; the scroll; at the end, always,
-   `trial.sh status` (its last line is `status_line`; the line before it is `checks_line`) and `trial.sh down`.
+   `trial.sh status` (its last line is `status_line`; the line before it is
+   `checks_line`) and `trial.sh down`.
    Exit 3 from any call means **refused**: run nothing more except `down`,
    and return `guard: "refused"` with the rows of `<run-dir>/guard.tsv`.
    On a guard exit other than 0 or 3, run nothing more except trial.sh
@@ -73,7 +74,7 @@ Return this object and save it to `<run-dir>/report.json`:
   "head": "<git rev-parse HEAD of the worktree>",
   "guard": "pass",
   "guard_rows": [],
-  "status_line": "TRIAL status pass checks=2/2 shots=1 head=<the same 40-character SHA>",
+  "status_line": "TRIAL status pass checks=1/1 shots=1 head=<the same 40-character SHA>",
   "checks_line": "TRIAL checks 1:pass:41",
   "browser": "playwright-mcp",
   "checks": [{ "i": 1, "command": "npm test", "status": "pass", "first_error": "" }],
@@ -83,7 +84,7 @@ Return this object and save it to `<run-dir>/report.json`:
 ```
 
 - One `checks` row for each check, with its index `i` from 1.
-- `checks_line` is the `TRIAL checks` line from `trial.sh status`, verbatim. `first_error` is `""` for a check that passed.
+- `checks_line` is the `TRIAL checks` line from `trial.sh status`, verbatim. Leave `seconds` out of each `checks` row; the quest ignores it and reads the times from `checks_line`. `first_error` is `""` for a check that passed.
 - One `steps` row for each scroll step, with the scroll's id. No other ids.
 - `first_error` and `observed` are one short line each, with no values,
   passwords, hosts or user paths.

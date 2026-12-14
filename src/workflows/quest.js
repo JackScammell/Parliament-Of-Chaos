@@ -380,10 +380,10 @@ function trialChecks(report) {
   const rows = checks.map(c => {
     let fe = ''
     if (c.status !== 'pass') {
-      fe = redact(String(c.first_error || '').split('\n')[0].replace(/[<>]/g, "'")).trim().slice(0, 200)
+      fe = redact(String(c.first_error || '').split('\n')[0].replace(/[<>]/g, "'").replace(/`/g, "'")).trim().slice(0, 200)
       if (!fe) fe = `read checks/${c.i}.log`
     }
-    return { i: c.i, status: c.status, seconds: ok && secs.has(c.i) ? secs.get(c.i) : null, first_error: fe }
+    return { i: c.i, command: c.command, status: c.status, seconds: ok && secs.has(c.i) ? secs.get(c.i) : null, first_error: fe }
   })
   return { rows, line_ok: ok }
 }
@@ -417,6 +417,7 @@ function trialVerdict(report, mode, scroll, C) {
       if (m && !ev.some(x => new RegExp(`(?:^|/)S${m[1]}\\.txt$`).test(String(x)))) shape(`screenshot S${m[1]} has no S${m[1]}.txt`)
     }
   }
+  // An agent may paste the TRIAL checks line too; the status line is always the last line.
   // trial.sh prints the HEAD it read itself; the report head must be the same SHA.
   const st = String(report.status_line || '').trim().split('\n').pop().match(/^TRIAL status (pass|fail) checks=(\d+)\/(\d+) shots=(\d+) head=([0-9a-f]{40})$/)
   const pngs = new Set(steps.flatMap(s => (Array.isArray(s.evidence) ? s.evidence : []).filter(e => /\.png$/.test(String(e)))))
@@ -424,7 +425,7 @@ function trialVerdict(report, mode, scroll, C) {
   else if (Number(st[2]) !== checks.filter(c => c.status === 'pass').length || Number(st[3]) !== cmds.length || Number(st[4]) !== pngs.size) shape('the status line counts differ from the report')
   else if (!sameHead(st[5], String(report.head || ''))) shape('the status line head differs from the report head')
   else if (st[1] === 'fail' && checks.every(c => c.status === 'pass') && report.up !== 'fail') F('trial prepare or seed fails', 'trial:prepare', 'read checks/prepare.log and checks/seed.log')
-  tc.rows.forEach(c => { if (c.status !== 'pass') F(`trial check fails: ${cell(cmds[c.i - 1] || (checks.find(x => x.i === c.i) || {}).command || `check ${c.i}`)}`, `trial:check:${c.i}`, c.first_error) })
+  tc.rows.forEach(c => { if (c.status !== 'pass') F(`trial check fails: ${cell(cmds[c.i - 1] || c.command || `check ${c.i}`)}`, `trial:check:${c.i}`, c.first_error) })
   if (report.up === 'fail') F('trial app not ready', 'trial:up', 'the app did not answer on the ready address; read checks/up.log')
   if (mode === 'full' && sc && !sc.length && !String(scroll.no_steps_reason || '').trim()) F('trial scroll has no steps and no reason', 'trial:scroll', 'the scribe must write steps or a reason')
   for (const s of steps) {
@@ -900,7 +901,7 @@ const S = {
   trialReport: { type: 'object', properties: {
     head: STR, guard: { type: 'string', enum: ['pass', 'refused', 'error'] }, guard_rows: { type: 'array', items: GUARD_ROW }, status_line: STR, checks_line: STR,
     browser: { type: 'string', enum: ['playwright-mcp', 'playwright-cli', 'none'] },
-    checks: { type: 'array', items: { type: 'object', properties: { i: INT, command: STR, status: { type: 'string', enum: ['pass', 'fail', 'timeout'] }, seconds: INT, first_error: STR }, required: ['i', 'status', 'first_error'] } },
+    checks: { type: 'array', items: { type: 'object', properties: { i: INT, command: STR, status: { type: 'string', enum: ['pass', 'fail', 'timeout'] }, first_error: STR }, required: ['i', 'status', 'first_error'] } },
     up: { type: 'string', enum: ['pass', 'fail', 'skipped'] },
     steps: { type: 'array', items: { type: 'object', properties: { id: STR, result: { type: 'string', enum: ['pass', 'fail', 'blocked'] }, code: STR, observed: STR, evidence: STRS, retried: BOOL }, required: ['id', 'result'] } },
   }, required: ['head', 'guard', 'checks', 'steps'] },
