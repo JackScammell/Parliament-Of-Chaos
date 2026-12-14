@@ -35,7 +35,7 @@ The `trial` section of `.github/charter.yml`. Every key is optional. With no
 
 | Key | Default | Meaning |
 |---|---|---|
-| `trial.mode` | `checks` | `off`, `checks` (run `checks.commands`) or `full` (the checks, then the scroll in the running app). Mode `checks` with no check commands runs nothing (`skipped: no-checks`). |
+| `trial.mode` | `checks` | `"off"` (write it in quotes: a bare `off` is the YAML boolean `false`, and quest then uses `checks` with a warning), `checks` (run `checks.commands`) or `full` (the checks, then the scroll in the running app). Mode `checks` with no check commands runs nothing (`skipped: no-checks`). |
 | `trial.surface` | `web` | `web`, `api` or `cli`: how the tester reaches the app. |
 | `trial.prepare` | `""` | A command before the checks, for example `npm ci`. |
 | `trial.seed` | `""` | A command that loads **made-up** data. |
@@ -103,7 +103,16 @@ socket folder (a `host=` value that starts with `/` or `@`), and each
    `"scripts"` of `package.json`, in every folder of the worktree at any depth
    (not under `node_modules`, `.git`, `bin` or `obj`); the .NET user secrets
    file of each `<UserSecretsId>` in a `*.csproj` at any depth; then each
-   `trial.env_files` entry. Whole-line comments are skipped.
+   `trial.env_files` entry. Whole-line comments are skipped. A copy whose
+   name holds `.example.`, `.sample.`, `.template.` or `-template.` before the
+   last extension (for example `appsettings.example.json`, any case) is
+   skipped and listed as `skipped (example or template)`, unless another file
+   in the worktree names it. The guard then scans it and prints
+   `scanned (referenced by <file>)`. Docs files (`*.md`, `*.markdown`, `*.rst`,
+   `*.adoc`, `docs/`) and CI/CD pipeline files at the repository root do not
+   count as a reference. A symlink is always scanned. If the reference check
+   fails, the guard scans the copy. A name that code builds at run time is not
+   detected.
 2. Variables that the commands get: every `trial.pass_env` variable.
 3. Commands: `prepare`, `seed`, `start`, `stop`, `ready`, `url`, each check,
    each `run` command and each `cli/` file that a `run` command names.

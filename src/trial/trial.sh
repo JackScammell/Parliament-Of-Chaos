@@ -337,11 +337,46 @@ config_files() {
     -o -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o -name 'compose*.yml' -o -name 'compose*.yaml' \
     -o -iname web.config -o -iname app.config -o -name local.settings.json -o -name package.json -o -name '*.csproj' \) -print 2>/dev/null
 }
+# example_copy <file> -> 0 when the base name holds .example. .sample. .template. or -template.
+# before the last extension, any case (appsettings.example.json, appsettings.cd-template.json).
+example_copy() {
+  case "$(lower "$(basename "$1")")" in *.example.*|*.sample.*|*.template.*|*-template.*) return 0 ;; esac
+  return 1
+}
+# reference_hit <file> -> prints a line and returns 0 when the file must be scanned.
+# The reference check gates only the infix skip. One grep over the worktree (a symlink met
+# during the walk is not followed). Docs and CI/CD pipeline files do not count: they never
+# load config in checks mode. A grep error (exit above 1) fails closed.
+reference_hit() {
+  local f="$1" base hits rc rel p first="" lp
+  base="$(basename "$f")"; rel="$(relpath "$f")"
+  hits="$(grep -rliF --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=bin --exclude-dir=obj \
+    -e "$base" -- "$WORKDIR" 2>/dev/null)"; rc=$?
+  if [ "$rc" -gt 1 ]; then echo "  scanned (reference check failed): $rel"; return 0; fi
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    p="$(relpath "$p")"
+    [ "$p" = "$rel" ] && continue
+    lp="$(lower "$p")"
+    case "$lp" in *.md|*.markdown|*.rst|*.adoc|docs/*) continue ;; esac
+    case "$p" in .github/workflows/*|.azure-pipelines/*|.gitlab-ci.yml|Jenkinsfile|bitbucket-pipelines.yml) continue ;; esac
+    case "$p" in */*) ;; azure-pipelines*.yml) continue ;; esac
+    first="$p"; break
+  done <<HITS
+$hits
+HITS
+  [ -n "$first" ] || return 1
+  echo "  scanned (referenced by $first): $rel"
+  return 0
+}
 guard_config_files() {
   local f id sec
   while IFS= read -r f; do
     [ -f "$f" ] || continue
     case "$f" in *.example|*.sample|*.template) continue ;; esac
+    if [ ! -L "$f" ] && example_copy "$f"; then
+      if ! reference_hit "$f"; then echo "  skipped (example or template): $(relpath "$f")"; continue; fi
+    fi
     case "$(basename "$f")" in
       package.json)
         awk '/"scripts"[[:space:]]*:/{on=1} on{print} on&&/}/{exit}' "$f" > "$ROWS.pkg"
