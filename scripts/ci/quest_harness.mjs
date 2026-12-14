@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -202,6 +202,24 @@ check('lowOnly: all Low is true; empty list is true; Medium and missing severity
 check('loopDecision: a missing lowFrom throws', (() => { try { P.loopDecision({ round: 3, cap: 6, results: [], limits: [], pos: [0, 0, 0] }); return false } catch (e) { return /lowFrom required/.test(e.message) } })())
 const forged = LD([{ angle: 'a', floor: false, result: { verdict: 'CLOSED', findings: [] } }], [], 3)
 check('loopDecision: a CLOSED verdict with no carried mark is not done', !forged.pass, forged)
+
+// #157: the bot-fix scope filter and the council gate.
+const FS = (sev, file, extra = {}) => Object.assign({ id: `f-${sev}-${file || 'none'}`, severity: sev, what: `Problem in ${file}`, where: file === undefined ? { section: 's' } : { file, line: 1 } }, extra)
+const fs1 = P.fixScope({ verdict: 'REJECT', findings: [FS('medium', 'src/a.js'), FS('medium', 'src/b.js')] }, ['src/a.js'])
+check('fixScope: a Medium in another file goes to out; one in a fix file stays', fs1.out.length === 1 && fs1.out[0].where.file === 'src/b.js' && fs1.result.findings.length === 1 && fs1.result.findings[0].where.file === 'src/a.js' && fs1.result.verdict === 'REJECT' && !('scoped_from' in fs1.result), fs1)
+const fs2 = P.fixScope({ verdict: 'REJECT', findings: [FS('high', 'src/b.js'), FS('critical', 'src/c.js'), FS('low', 'src/d.js')] }, ['src/a.js'])
+check('fixScope: High and Critical in another file stay', fs2.result.findings.length === 2 && fs2.out.length === 1 && fs2.out[0].severity === 'low', fs2)
+const fs3 = P.fixScope({ verdict: 'REJECT', findings: [FS('medium', undefined), { severity: 'medium', what: 'No where', where: {} }] }, ['src/a.js'])
+check('fixScope: a finding with no file, or only a section, stays', fs3.result.findings.length === 2 && fs3.out.length === 0, fs3)
+const fs4 = P.fixScope({ verdict: 'REJECT', findings: [FS('medium', 'src/b.js')] }, ['src/a.js'])
+check('fixScope: all findings out gives APPROVE with scoped_from REJECT', fs4.result.verdict === 'APPROVE' && fs4.result.scoped_from === 'REJECT' && fs4.result.findings.length === 0, fs4)
+const fs5 = P.fixScope({ verdict: 'REJECT', findings: [] }, ['src/a.js'])
+check('fixScope: a REJECT with no findings stays REJECT, no scoped_from', fs5.result.verdict === 'REJECT' && !('scoped_from' in fs5.result) && fs5.out.length === 0, fs5)
+const cc = P.codeChange
+check('codeChange: docs only = false, tests only = false', !cc(['CHANGELOG.md', 'README.md', 'docs/quest.md']) && !cc(['tests/a.test.js', 'src/a.spec.ts', 'scripts/ci/quest_harness.mjs', 'scripts/ci/x_fixture.sh', 'scripts/ci/fixtures/a.json', 'tests/test_x.py']))
+check('codeChange: commands/x.md, .github/workflows/x.yml, docs/CODEOWNERS, one .js and an empty list = true', cc(['commands/x.md']) && cc(['agents/x.md']) && cc(['.claude/rules/x.md']) && cc(['.github/workflows/x.yml']) && cc(['docs/CODEOWNERS']) && cc(['docs/a.md', 'src/a.js']) && cc([]) && cc(undefined))
+check('normPath: .. is resolved, a .. that leaves the root stays (#157)', P.normPath('src/x/../a.js') === 'src/a.js' && P.normPath('src/../src/a.js') === 'src/a.js' && P.normPath('../docs/x.md') === '../docs/x.md' && cc(['../docs/x.md']))
+check('codeChange: ./ and .. segments are resolved (#157)', cc(['./docs/x.md']) === false && cc(['docs/../src/a.js']) && cc(['tests/../src/a.js']) && cc(['docs/../docs/x.md']) === false)
 
 // ---------- quest log (#131): the four rules and questStats ----------
 const FX = n => JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/${n}`, import.meta.url)), 'utf8'))
@@ -537,6 +555,8 @@ check('mergeDecision trial: mode off -> merge with no trial', MC(null, 'off').me
 check('mergeDecision trial: pass on an empty or 6-char head -> no merge', !MC({ status: 'pass', head: '' }).merge && !MC({ status: 'pass', head: 'aaaaaa' }).merge)
 const MD = (allowed, trial) => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial, head: 'a'.repeat(40) })
 check('mergeDecision trial: merge.allowed false and an old trial -> empty reason', JSON.stringify(MD(false, { status: 'pass', head: 'b'.repeat(40) })) === JSON.stringify({ merge: false, why: '' }))
+const mdLim = blocks_merge => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true, when: ['plain_approve', 'known_limits'] } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [{ id: 'KL-1', severity: 'medium', kind: 'out-of-scope', blocks_merge }], trial: { status: 'pass', head: 'a'.repeat(40) }, head: 'a'.repeat(40) })
+check('mergeDecision: a Medium limit with blocks_merge needs a person, one without does not (#157)', !mdLim(true).merge && /needs a person/.test(mdLim(true).why) && mdLim(false).merge)
 
 // ---------- botWaitRules ----------
 const HW = 'a'.repeat(40)
@@ -683,6 +703,7 @@ const fixAll = action => (p, k) => ({ head: H2, files_touched: [], outcomes: [..
 const triageAll = action => p => ({ items: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'known-limit', reason: 'r' })) })
 const bot = (verdict, findings, round) => (p, k) => ({ found: true, round: round || k, verdict: typeof verdict === 'function' ? verdict(k) : verdict, findings: typeof findings === 'function' ? findings(k) : findings, files: ['src/a.js'], head: H1 })
 const BF = (what = 'Name is unclear', sev = 'low') => ({ severity: sev, what, where: { file: 'src/a.js', line: 12 }, comment_id: 'c1' })
+const botRules = extra => [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')]].concat(extra)
 // One REJECT, then APPROVE: one fixer call in each of the build, bot and bot-fix stages.
 const rejOnce = (p, k) => (k === 1 ? { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap in the code', where: { file: 'src/a.js', line: 3 } }] } : { verdict: 'APPROVE', findings: [] })
 const ALL_FIX = [[/build r\d+: correctness$/, rejOnce], [/bot-fix r\d+: correctness$/, rejOnce],
@@ -1482,6 +1503,7 @@ const cases_ = [
       ['a builder with no effort', c => { delete c.build.builders.code.effort }],
       ['loop.rerun_from_round 0', c => { c.review.loop.rerun_from_round = 0 }],
       ['panel.max_in_loop -1', c => { c.review.panel.max_in_loop = -1 }],
+      ['panel.bot_fix_max_in_loop 0', c => { c.review.panel.bot_fix_max_in_loop = 0 }],
       ['loop.max_fix_rounds "3"', c => { c.review.loop.max_fix_rounds = '3' }],
       ['loop.bot_max_rounds 0', c => { c.review.loop.bot_max_rounds = 0 }],
       ['loop.max_rounds_wide_panel 1.5', c => { c.review.loop.max_rounds_wide_panel = 1.5 }],
@@ -1550,8 +1572,8 @@ const cases_ = [
     const rej = re => [re, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { file: 'src/a.js', line: 3, section: 'x' } }] })]
     const plan = await run(ONE, {}, [rej(/plan r\d+: correctness$/)], { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
     check('contract cap: the plan stops at loop.max_rounds 2', plan.q(1).result === 'plan-not-converged' && plan.has(/plan r2: correctness$/) && !plan.has(/plan r3: /), plan.q(1))
-    const fix = await run(ONE, {}, [rej(/bot-fix r\d+: correctness$/), ALL_FIX[2]], { contracts: CC(c => { c.review.loop.max_fix_rounds = 2 }) })
-    check('contract cap: bot-fix stops at loop.max_fix_rounds 2', fix.has(/bot-fix r2: correctness$/) && !fix.has(/bot-fix r3: /) && /not-converged/.test(fix.q(1).result), fix.q(1))
+    const fix = await run(ONE, {}, [rej(/bot-fix r\d+: correctness$/), ALL_FIX[2]], { contracts: CC(c => { c.review.loop.max_fix_rounds = 3 }) })
+    check('contract cap: bot-fix stops at loop.max_fix_rounds 3', fix.has(/bot-fix r3: correctness$/) && !fix.has(/bot-fix r4: /) && /not-converged/.test(fix.q(1).result), fix.q(1))
   }],
   ['builder: a captured plan of kind docs -> doc-bard, no warning', async () => {
     const r = await run([{ n: 1, plan_comment_ids: [5] }], {}, [
@@ -1864,9 +1886,10 @@ const cases_ = [
     check('10c: correctness runs in rounds 2 and 3 and no loop passes low-only or closed-approve', s10c.has(/plan r2: correctness$/) && s10c.has(/plan r3: correctness$/) && !s10c.q(1).log.loops.plan.some(l => l.reason === 'low-only' || l.reason === 'closed-approve'), s10c.q(1).log.loops)
     check('10c: the loop ends at the cap as not-converged', s10c.q(1).log.loops.plan.length > 0 && s10c.q(1).log.loops.plan.every(l => l.reason === 'not-converged') && s10c.q(1).result === 'plan-not-converged', [s10c.q(1).log.loops, s10c.q(1).result])
     // 11: the bot-fix loop uses the same rule.
-    const botRules = extra => [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')]].concat(extra)
-    const s11 = await run(ONE, {}, botRules([[/bot-fix r\d+: grumpy-code-reviewer$/, lowNew]]))
-    check('11: the bot-fix loop passes low-only at round 3', s11.q(1).log.loops.bot_fix.some(l => l.reason === 'low-only' && l.rounds === 3) && !s11.has(/bot-fix r4: /), s11.q(1).log.loops)
+    // The Low finding is in a fix file (src/a.js): the scope filter keeps it. The default cap is 2, so the stop is at round 2 (#157, test 15).
+    const lowFix = (p, k) => ({ verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: `Low wording gap ${'abcdefgh'[k]}`, where: { file: 'src/a.js', line: k * 20 } }] })
+    const s11 = await run(ONE, {}, botRules([[/bot-fix r\d+: grumpy-code-reviewer$/, lowFix]]))
+    check('11: the bot-fix loop passes low-only at round 2 (the default cap), the Lows go to Known limits', s11.q(1).log.loops.bot_fix.some(l => l.reason === 'low-only' && l.rounds === 2) && !s11.has(/bot-fix r3: /) && s11.q(1).log.known_limits >= 1, s11.q(1).log)
     // 11b: late-check cost. The round-1 fixer reports a new file outside the round-1 diff.
     const late = (cc, extra = []) => run(ONE, {}, [[/build r\d+: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]].concat(extra), cc ? { contracts: CC(cc) } : {})
     const l2 = await late(null)
@@ -1958,15 +1981,129 @@ const cases_ = [
     check('late: a bad entry from a check fix drops the scope in round 5 only', later.find(/build r4: correctness$/).prompt.includes('Scope: only these files') && !later.find(/build r5: correctness$/).prompt.includes('Scope: only these files'))
   }],
   ['late check: the bot-fix loop runs it too', async () => {
+    // The fix files: the diff of round 3 on holds the fixer's commit too (the real since..HEAD does).
+    const BOTH = [/bot-fix r[3-9]: diff$/, { files: ['src/a.js', 'src/new.js'] }]
+    const rejIn = file => (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Problem in ${file} ${k}`, where: { file, line: 20 } }] })
     const rules = extra => [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')],
-      [/bot-fix r[12]: grumpy-code-reviewer$/, rejNew], [/bot-fix fix r2$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]].concat(extra)
-    const r = await run(ONE, {}, rules([]))
+      [/bot-fix r[12]: grumpy-code-reviewer$/, rejIn('src/a.js')], [/bot-fix fix r2$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], BOTH].concat(extra)
+    const r = await run(ONE, { loops: { max_fix_rounds: 5 } }, rules([]))
     check('bot-fix: round 4 reads the new file', r.calls.filter(c => /bot-fix r4: (correctness|grumpy-security-nag)$/.test(c.label)).length === 2 && r.calls.filter(c => /bot-fix r4: (?!diff|grumpy-)/.test(c.label)).every(c => c.prompt.includes('"src/new.js"')) && r.calls.filter(c => /bot-fix r4: grumpy-/.test(c.label)).every(c => !c.prompt.includes('Scope: only these files') && c.prompt.includes('Scope: only the commits since')))
-    const cap = await run(ONE, { loops: { max_fix_rounds: 3 } }, rules([[/bot-fix r4: correctness$/, rejNew]]))
+    const cap = await run(ONE, { loops: { max_fix_rounds: 3 } }, rules([[/bot-fix r4: correctness$/, rejIn('src/new.js')]]))
     check('bot-fix: a failed check at the cap stops', cap.q(1).result === 'botfix-not-converged', cap.q(1))
     const bf = cap.q(1).log.loops.bot_fix
     check('log (bot-fix cap): the last loop is not-converged at round 4 for bot round 1 or more', bf.length > 0 && bf[bf.length - 1].reason === 'not-converged' && bf[bf.length - 1].rounds === 4 && bf[bf.length - 1].bot_round >= 1, bf)
     check('log (bot-fix cap): verdicts carry each round and the bot round', [1, 2, 3, 4].every(n => cap.q(1).log.verdicts.some(v => v.stage === 'bot-fix' && v.bot_round >= 1 && v.round === n)), cap.q(1).log.verdicts)
+  }],
+  ['bot-fix #157: scope filter, council gate, panel and cap', async () => {
+    const med = (file, what = 'Shared problem') => ({ severity: 'medium', what, where: { file, line: 20 } })
+    const rv = (...findings) => ({ verdict: 'REJECT', findings })
+    const klCount = r => (r.find(/bot r1: push$/).prompt.match(/<!-- kl id=/g) || []).length
+    // 6: one Medium in the fix file, one in another file.
+    const s6 = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/a.js', 'In the fix'), med('src/other.js', 'Old code'))]]))
+    const fix6 = s6.find(/bot-fix fix r1$/).prompt
+    const push6 = s6.find(/bot r1: push$/).prompt
+    check('#157 6: the fixer gets only the in-scope finding', fix6.includes('grumpy-code-reviewer-r1-1') && !fix6.includes('grumpy-code-reviewer-r1-2'), fix6)
+    check('#157 6: the PR body has one out-of-scope entry with the reviewer', klCount(s6) === 1 && /Old code\. Reason: outside the bot-fix diff/.test(push6) && /\(bot-fix round 1, medium, from grumpy-code-reviewer\)/.test(push6), push6)
+    // 7: only a Medium outside the fix files.
+    const s7 = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/other.js', 'Old code'))]]))
+    check('#157 7: no fixer call, the loop is all-approve, the entry is in the PR body', !s7.has(/bot-fix fix r1$/) && s7.q(1).log.loops.bot_fix.some(l => l.reason === 'all-approve') && klCount(s7) === 1, s7.q(1).log.loops)
+    check('#157 7: the quest log keeps the reviewer own verdict', s7.q(1).log.verdicts.some(v => v.stage === 'bot-fix' && v.round === 1 && v.verdicts['grumpy-code-reviewer'] === 'REJECT'), s7.q(1).log.verdicts)
+    check('#157 7: the round log line shows the scoped verdict', s7.log.some(l => /bot-fix r1:.*grumpy-code-reviewer=APPROVE\(scoped from REJECT\)/.test(l)), s7.log)
+    // 8: dedupe across reviewers and rounds.
+    const same = [/bot-fix r[12]: grumpy-(code-reviewer|security-nag)$/, (p, k) => rv(med('src/other.js', 'Same old problem'))]
+    const s8 = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/other.js', 'Same old problem'), med('src/a.js', 'In the fix'))], same]))
+    check('#157 8: two reviewers and two rounds give one out-of-scope entry', s8.has(/bot-fix r2: /) && klCount(s8) === 1, s8.q(1).log.loops)
+    // 9: paths.
+    const at = file => run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med(file, 'Path case'))]]))
+    const p1 = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med('./src/a.js', 'Dot path'), med('/tmp/wt/src/a.js', 'Absolute path'))]]))
+    const f1 = p1.find(/bot-fix fix r1$/).prompt
+    check('#157 9: ./ and absolute finding paths stay in scope', f1.includes('grumpy-code-reviewer-r1-1') && f1.includes('grumpy-code-reviewer-r1-2') && klCount(p1) === 0, f1)
+    const p2 = await run(ONE, {}, botRules([[/bot-fix r1: diff$/, { files: ['/tmp/wt/src/a.js'] }], [/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/a.js', 'Relative path'))]]))
+    check('#157 9: an absolute diff path matches a relative finding path', p2.find(/bot-fix fix r1$/).prompt.includes('grumpy-code-reviewer-r1-1') && klCount(p2) === 0)
+    const p3 = await at('/tmp/cq/issue-1/plans/plan.md')
+    check('#157 9: a path that relFiles drops stays open, no entry', p3.has(/bot-fix fix r1$/) && p3.find(/bot-fix fix r1$/).prompt.includes('grumpy-code-reviewer-r1-1') && klCount(p3) === 0)
+    check('#157 9: a dropped path keeps its original text in the fixer prompt', p3.find(/bot-fix fix r1$/).prompt.includes('/tmp/cq/issue-1/plans/plan.md'), p3.find(/bot-fix fix r1$/).prompt)
+    // High stays open in another file.
+    const hi = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv({ severity: 'high', what: 'Caller breaks', where: { file: 'src/other.js', line: 3 } })]]))
+    check('#157: a High in another file stays open for the fixer', hi.has(/bot-fix fix r1$/) && klCount(hi) === 0)
+    // 10: a docs-only fix: no council, the floor runs, no late check.
+    const s10 = await run(ONE, {}, botRules([[/bot-fix r1: diff$/, { files: ['docs/x.md'] }]]))
+    check('#157 10: a docs-only fix runs no council angle', !s10.has(/bot-fix r\d+: (correctness|tests|standards)$/), s10.calls.map(c => c.label))
+    check('#157 10: the floor runs, the loop passes in round 1, no late check', s10.has(/bot-fix r1: grumpy-security-nag$/) && s10.has(/bot-fix r1: grumpy-code-reviewer$/) && !s10.has(/bot-fix r2: /) && s10.q(1).log.loops.bot_fix.every(l => l.rounds === 1), s10.q(1).log.loops)
+    const s10f = await run(ONE, {}, botRules([[/bot-fix r\d+: diff$/, { files: ['docs/x.md'] }], [/bot-fix r1: grumpy-code-reviewer$/, rv(med('docs/x.md', 'Doc gap'))], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }]]))
+    check('#157 10: a gated docs-only round counts as full, no late check', s10f.has(/bot-fix r2: grumpy-code-reviewer$/) && !s10f.has(/bot-fix r3: /), s10f.calls.map(c => c.label))
+    // Through the gate: a protected path in an absolute form runs the council.
+    const co = await run(ONE, {}, botRules([[/bot-fix r1: diff$/, { files: ['/tmp/wt/docs/CODEOWNERS'] }]]))
+    check('#157 5: an absolute docs/CODEOWNERS diff path runs the council', co.has(/bot-fix r1: correctness$/))
+    // 11: docs-only round 1, the fixer touches code, the council runs in round 2.
+    const s11 = await run(ONE, {}, botRules([[/bot-fix r1: diff$/, { files: ['docs/x.md'] }], [/bot-fix r1: grumpy-code-reviewer$/, rv(med('docs/x.md', 'Doc gap'))], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
+    check('#157 11: the council runs in round 2 after a code fix', !s11.has(/bot-fix r1: correctness$/) && s11.has(/bot-fix r2: correctness$/) && s11.has(/bot-fix r2: tests$/), s11.calls.map(c => c.label))
+    // 12: the panel.
+    const wide = [/bot-fix: panel$/, { agents: ['grumpy-testing-tyrant', 'grumpy-budget-hawk', 'grumpy-performance-troll'], personal_data: false }]
+    const s12 = await run(ONE, {}, botRules([wide]))
+    check('#157 12: the bot-fix panel is the floor plus 1', s12.calls.filter(c => /bot-fix r1: grumpy-/.test(c.label)).length === 3 && /Return none when the floor is enough/.test(s12.find(/bot-fix: panel$/).prompt) && /up to 1 more reviewers/.test(s12.find(/bot-fix: panel$/).prompt), s12.calls.map(c => c.label))
+    const s12b = await run(ONE, {}, botRules([wide]), { contracts: CC(c => { c.review.panel.bot_fix_max_in_loop = 1 }) })
+    check('#157 12: bot_fix_max_in_loop 1 gives the floor only', s12b.calls.filter(c => /bot-fix r1: grumpy-/.test(c.label)).length === 2, s12b.calls.map(c => c.label))
+    const b12 = await run(ONE, {}, [[/build: panel$/, { agents: ['grumpy-testing-tyrant', 'grumpy-budget-hawk', 'grumpy-performance-troll'], personal_data: false }]])
+    check('#157 12: the build panel keeps max_in_loop', b12.calls.filter(c => /build r1: grumpy-/.test(c.label)).length === 5, b12.calls.map(c => c.label))
+    // 13: the default cap is 2.
+    const rejA = (p, k) => rv(med('src/a.js', `Gap ${'abcdefghij'[k]}`))
+    const s13 = await run(ONE, {}, botRules([[/bot-fix r\d+: correctness$/, rejA]]))
+    check('#157 13: the default cap stops after round 2', s13.q(1).result === 'botfix-not-converged' && s13.has(/bot-fix r2: correctness$/) && !s13.has(/bot-fix r3: /), s13.q(1))
+    // 14, 14b: a late check at round 3 under the default cap.
+    const lateRules = extra => botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/a.js', 'Gap one'))], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/bot-fix r[3-9]: diff$/, { files: ['src/a.js', 'src/new.js'] }]].concat(extra))
+    const s14 = await run(ONE, {}, lateRules([[/bot-fix r3: correctness$/, rv(med('src/new.js', 'Late gap'))]]))
+    check('#157 14: a late-check Medium in the new file stops at round 3', s14.q(1).result === 'botfix-not-converged' && s14.has(/bot-fix r3: correctness$/) && !s14.has(/bot-fix r4: /) && s14.q(1).log.loops.bot_fix.some(l => l.rounds === 3), s14.q(1))
+    const s14b = await run(ONE, {}, lateRules([[/bot-fix r3: correctness$/, rv(med('x.js', 'Old late gap'))]]))
+    check('#157 14b: a late-check Medium outside the diff is filtered into Known limits, the loop passes at round 3', s14b.q(1).log.loops.bot_fix.some(l => l.rounds === 3 && l.reason === 'all-approve') && s14b.has(/bot-fix r3: correctness$/) && klCount(s14b) === 1 && /Old late gap/.test(s14b.find(/bot r1: push$/).prompt), s14b.q(1).log.loops)
+    // Round 1 review fixes.
+    // The gate fails closed when relFiles drops a diff path.
+    const gd = await run(ONE, {}, botRules([[/bot-fix r1: diff$/, { files: ['docs/x.md', '/tmp/cq/issue-1/plans/plan.md'] }]]))
+    check('#157 gate: a dropped diff path runs the council', gd.has(/bot-fix r1: correctness$/), gd.calls.map(c => c.label))
+    const dd = await run(ONE, {}, botRules([[/bot-fix r1: diff$/, { files: ['docs/../src/a.js'] }]]))
+    check('#157 gate: a .. path to code runs the council', dd.has(/bot-fix r1: correctness$/), dd.calls.map(c => c.label))
+    // The gate reaches the late check: a docs-only round 3 runs no council angle, the floor runs.
+    const lg = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/a.js', 'Gap one'))], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/bot-fix r[3-9]: diff$/, { files: ['docs/x.md', 'scripts/ci/quest_harness.mjs'] }]]))
+    check('#157 gate: a docs-only late check runs no council angle and the floor runs', lg.has(/bot-fix r3: grumpy-code-reviewer$/) && lg.has(/bot-fix r3: grumpy-security-nag$/) && !lg.has(/bot-fix r3: (correctness|tests|standards)$/), lg.calls.map(c => c.label))
+    // A charter extra build angle with floor true still runs on a docs-only round.
+    const fa = await run(ONE, { review: { extra_angles: [{ key: 'sec2', role: 'sec2', angle: 'Sec.', stage: 'build', floor: true }] } }, botRules([[/bot-fix r1: diff$/, { files: ['docs/x.md'] }]]))
+    check('#157 gate: an extra floor angle runs on a docs-only round, the council does not', fa.has(/bot-fix r1: sec2$/) && !fa.has(/bot-fix r1: correctness$/), fa.calls.map(c => c.label))
+    // A Medium out-of-scope point from the security reviewer blocks the merge.
+    const sec = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))], [/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/other.js', 'Old code'))]]))
+    const secBody = sec.find(/bot r1: push$/).prompt
+    check('#157 security: the security out-of-scope entry has block=1 and shows its reviewer, the other has none', /Injection in the caller[^\n]*\n<!-- kl [^>]*block=1[^>]*src=grumpy-security-nag -->/.test(secBody) && /from grumpy-security-nag/.test(secBody) && /Old code[^\n]*\n<!-- kl [^>]*key=old code kind=out-of-scope src=grumpy-code-reviewer -->/.test(secBody) && (secBody.match(/block=1/g) || []).length === 1, secBody)
+    // The merge outcome through the live filter path: a non-security out-of-scope point does not block, a security one does.
+    const mg = (name, what) => run(ONE, MERGE_KL, botRules([[new RegExp('bot-fix r1: ' + name + '$'), rv(med('src/other.js', what))]]))
+    const mgCode = await mg('grumpy-code-reviewer', 'Old code')
+    const mgBody = mgCode.find(/bot r1: push$/).prompt
+    check('#157 merge: a non-security out-of-scope point does not block the merge and is recorded as a non-blocking entry', mgCode.has(/after: merge$/) && klCount(mgCode) === 1 && /Old code[^\n]*\n<!-- kl [^>]*kind=out-of-scope src=grumpy-code-reviewer -->/.test(mgBody) && !/block=1/.test(mgBody), mgBody)
+    const mgSec = await mg('grumpy-security-nag', 'Injection in the caller')
+    check('#157 merge: a security out-of-scope point blocks the merge (control)', !mgSec.has(/after: merge$/) && /from grumpy-security-nag: needs a person/.test(mgSec.q(1).line), mgSec.q(1).line)
+    // The same point from the correctness angle first, then the security reviewer in round 2: the existing entry gets the block.
+    // Round 1 adds an in-scope Medium so a second round runs, and the round order no longer decides which branch the test hits.
+    const sec2 = await run(ONE, {}, botRules([[/bot-fix r1: correctness$/, rv(med('src/other.js', 'Injection in the caller'), med('src/a.js', 'In the fix'))], [/bot-fix r2: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))]]))
+    const sec2Body = sec2.find(/bot r1: push$/).prompt
+    check('#157 security: a security repeat of an earlier out-of-scope entry blocks the merge', klCount(sec2) === 1 && /<!-- kl [^>]*block=1[^>]*src=grumpy-security-nag/.test(sec2Body) && /from grumpy-security-nag/.test(sec2Body), sec2Body)
+    // The personal-data reviewer blocks the same way.
+    const pd = await run(ONE, {}, [[/: panel$/, { agents: [], personal_data: true }]].concat(botRules([[/bot-fix r1: grumpy-privacy-paranoid$/, rv(med('src/other.js', 'Leaks a name'))]])))
+    check('#157 personal data: its out-of-scope entry has block=1', /Leaks a name[^\n]*\n<!-- kl [^>]*block=1/.test(pd.find(/bot r1: push$/).prompt), pd.calls.map(c => c.label))
+    // A resumed round: the rebuilt Medium out-of-scope entry from a security reviewer keeps the block, with or without the flag.
+    const ent = extra => ({ limits: [Object.assign({ id: 'KL-1', severity: 'medium', what: 'Injection', file: 'src/other.js', line: 3, kind: 'out-of-scope' }, extra)], dropped: [], max_id: 1 })
+    const resume = extra => run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], MERGE, [[/bot: rebuild$/, ent(extra)], [/bot read \d+$/, bot('APPROVE', [])]])
+    const rb1 = await resume({ blocks_merge: true })
+    check('#157 resume: a rebuilt blocks_merge Medium needs a person', !rb1.has(/after: merge$/) && /known limit KL-1[^\n]*needs a person/.test(rb1.q(1).line), rb1.q(1).line)
+    const rb2 = await resume({ source: 'grumpy-security-nag' })
+    check('#157 resume: an out-of-scope Medium from the security reviewer keeps the block when the agent drops the flag', !rb2.has(/after: merge$/) && /from grumpy-security-nag: needs a person/.test(rb2.q(1).line), rb2.q(1).line)
+    const rb3 = await resume({ source: 'grumpy-code-reviewer' })
+    check('#157 resume: the same entry with no block and no security source does not block', rb3.has(/after: merge$/), rb3.q(1).line)
+    const rb4 = await resume({})
+    check('#157 resume: an out-of-scope Medium with no source and no flag fails closed and needs a person', !rb4.has(/after: merge$/) && /known limit KL-1[^\n]*needs a person/.test(rb4.q(1).line), rb4.q(1).line)
+    const rb5 = await resume({ severity: 'low' })
+    check('#157 resume: an out-of-scope Low with no source and no flag fails closed and needs a person', !rb5.has(/after: merge$/) && /known limit KL-1[^\n]*needs a person/.test(rb5.q(1).line), rb5.q(1).line)
+    const rb6 = await resume({ kind: 'known-limit' })
+    check('#157 resume: a known-limit with no source and no flag does not block (the fail-closed rule is for out-of-scope only)', rb6.has(/after: merge$/), rb6.q(1).line)
+    const rb7 = await resume({ source: 'grumpy-code-reviewer', severity: 'high' })
+    check('#157 resume: an out-of-scope High from a non-security reviewer still blocks', !rb7.has(/after: merge$/), rb7.q(1).line)
   }],
   ['times: stage times from the agents, shown and never blocking', async () => {
     const T = (a, b) => ({ started_at: `2026-01-01T${a}Z`, at: `2026-01-01T${b}Z` })

@@ -120,6 +120,8 @@ def contract_shape(name: str, data: dict) -> list[str]:
         out.append("panel.personal_data must be a name")
     if not _posint(p.get("max_in_loop")):
         out.append(f"panel.max_in_loop must be {_POSINT}")
+    if not _posint(p.get("bot_fix_max_in_loop")):
+        out.append(f"panel.bot_fix_max_in_loop must be {_POSINT}")
     out += [f"loop.{k} must be {_POSINT}" for k in LOOP_CAPS if not _posint(loop.get(k))]
     if not isinstance(loop.get("round_notes"), dict):
         out.append("loop.round_notes must be an object")

@@ -201,7 +201,7 @@ plan:
   open_questions: stop               # stop | build_on_defaults
 loops:
   max_rounds: 6                      # plan and build review loops
-  max_fix_rounds: 5                  # bot-fix review loop
+  max_fix_rounds: 2                  # bot-fix review loop
 review:
   max_mutations: 5                   # ceiling, never more than 15
   extra_angles: []                   # [{ key, role, angle, stage: plan|build, floor: false }]

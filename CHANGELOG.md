@@ -31,6 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because it now guards the ward fixture too.
 ### Changed
 
+- **/chaos:quest: the bot-fix loop reviews only the fix (#157).** A bot-fix reviewer now keeps
+  only the findings in the files that the fix changed, plus every High and Critical finding. Each
+  other Medium or Low finding goes to Known limits once, as `out-of-scope`, with the reviewer that
+  raised it. An out-of-scope point from a security or personal-data reviewer also blocks the
+  auto-merge, so a person reads it (this changes the plan default for open question 4). The three council angles run only when the fix changes code, not when it changes only
+  docs or tests. The panel is the floor plus at most one more reviewer (new key
+  `panel.bot_fix_max_in_loop`, 3). The default `loops.max_fix_rounds` is now 2, not 5.
+
 - **/chaos:quest: batches build in parallel when quests share only append-only files (#156).**
   `CHANGELOG.md` no longer makes two quests wait for each other. The new charter key
   `batch.append_only` names more such paths. When quests still run in order, the run logs the
