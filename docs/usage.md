@@ -1,6 +1,6 @@
 # Usage Guide
 
-This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 72 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
+This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 73 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
 
 ## Commands Overview
 
@@ -67,6 +67,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/cost-report` | Cost estimate or retrospective | Soft-cap budget management |
 | `/moot` | Weekly report from the quest logs of closed issues ([details](quest.md#moot)) | Finding slow or stuck quest stages |
 | `/legend-lore` | Summary of what past sessions learned on a subject ([details](#session-lore)) | Recalling earlier decisions and failed attempts |
+| `/reckoning` | Report of corrections since the last run, with a proposed change for each group ([details](#session-lore)) | Turning repeated corrections into rules |
 | `/session-snapshot` | Checkpoint/resume primitive | Creating snapshots for `/debate-replay` |
 | `/docs-audit` | Doc drift detector | Finding stale references, fabricated claims |
 | `/settings-audit` | Permissions/secrets/flags audit | Reviewing `.claude/settings.json` hygiene |
@@ -89,7 +90,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/agent-usage-stats` | Per-agent usage dashboard | Identifying workhorses and retirement candidates |
 | `/parliament-doctor` | Manifest reconciliation | Detecting orphans, ghosts, hidden skills, driverless agents |
 | `/list-agents` | Show all 33 agents by category | Discovering available agents |
-| `/list-commands` | Show all 72 commands by category | Discovering available commands |
+| `/list-commands` | Show all 73 commands by category | Discovering available commands |
 | `/explain-agent <agent>` | Detailed agent explanation | Understanding agent capabilities |
 | `/version` | Plugin version and metadata | Checking installed version |
 | `/readme` | Display full README | Quick reference in session |
@@ -1134,6 +1135,22 @@ Privacy:
 - The script cannot detect a name or a host name that the text holds. The same is true for the branch name of a session, which the reply lists under "Sessions read": the script redacts secret-shaped values in it, but a name or an identifier in a branch name stays. The command tells the model to name no person. Read the reply before you copy any of it.
 - The script reads at most 400 MB of session files in one search, the newest files first. It skips the older files and prints a warning (`over_budget` in the skipped counts), so a session can be missing for that reason. Narrow the search with `--since`.
 - The default window is 30 days, Claude Code deletes records after 30 days by default (setting `cleanupPeriodDays`). A longer setting keeps older records, and `--since` can read them.
+
+### Reckoning
+
+`/chaos:reckoning [--since YYYY-MM-DD] [--until YYYY-MM-DD]` finds the places where you corrected the agent since the last run: an interrupt, a refused tool call, or a turn with a cue word such as "no", "stop" or "instead" (English only). It groups them and writes one report, `docs/findings/<date>-reckoning.md`, in the shared findings format. Each group that has 2 or more corrections in 2 or more sessions gets one proposal: a skill change, memory text or a `ward` issue. Reckoning only proposes. You choose what to act on. It never edits a skill, never writes memory, never raises an issue and never commits.
+
+Privacy:
+
+- The report holds pattern titles, counts and proposals only. It never quotes what anyone wrote.
+- Before the report is kept, `lore.py check-report` blocks a run of 8 or more words that also occur in the excerpts, anything that `redact()` changes (paths, e-mail addresses, secrets, `NAME=value`), session ids, phone numbers, NI numbers and full dates. Month ranges (`YYYY-MM to YYYY-MM`) are allowed. If the check fails, no report is written to `docs/findings` and the marker does not move.
+- The script cannot detect a name or a host name written in the model's own words. The command tells the model to name no person. **Read the report before you commit it.** Erasing a committed report needs a history rewrite.
+- The model sees up to 200 redacted person turns, each cut to 300 characters. These turns stay in the current session record. No text leaves your computer except through the model session itself.
+- The draft report is written to a private temp folder. It is copied to `docs/findings/` only after both checks pass, and the temp folder is then removed.
+- The marker is one small file on this computer: `${CLAUDE_PLUGIN_DATA}/reckoning/<owner>/<repo>.json` (mode 600), with a `.lock` file beside it. When `CLAUDE_PLUGIN_DATA` is not set, it is `${CLAUDE_PROJECT_DIR}/.project-files/.telemetry/reckoning/<owner>/<repo>.json`. It holds only a time. Delete it to make the next run read the last 30 days. A second computer has its own marker.
+- A run reads at most 200 corrections. When more exist, the script keeps the oldest 200 and ends the window at the first one it dropped. The marker moves only to that time, so the next default run reads the rest. If more than 200 corrections share the oldest second, the run keeps all of that second.
+- Two limits of the report check: it blocks NI numbers, phone numbers and full dates only in the common shapes (for example `AB 12 34 56 C`, `07700.900.123`, `14/11/2026`, `14/11/90`). Other shapes pass, so read the report yourself.
+- A run with `--since` or `--until` never moves the marker.
 
 ## Tips for Best Results
 

@@ -69,7 +69,7 @@ Parliament-Of-Chaos/
 ├── agents/                            # 33 agent definitions (.md files)
 ├── commands/
 │   ├── manifest.yaml                  # Source-of-truth registry for every slash command
-│   └── <72 command .md files>         # Command definitions across 15 categories
+│   └── <73 command .md files>         # Command definitions across 15 categories
 ├── .github/
 │   └── workflows/gate.yml             # "The Gate" — release-blocking CI (see below)
 ├── mods/
@@ -83,7 +83,7 @@ Parliament-Of-Chaos/
 │   ├── trial/                         # /trial: trial.sh (the guard, checks, app), pictures.sh, scribe.md, tester.md
 │   ├── findings/                      # /scry, /moot: shared report format (TEMPLATE.md) and findings.py
 │   ├── moot/                          # /moot: moot.py (quest log numbers and plugin lists)
-│   ├── lore/                          # /legend-lore: lore.py (session record reader, redaction and caps)
+│   ├── lore/                          # /legend-lore, /reckoning: lore.py (session record reader, redaction, corrections, marker, report check)
 │   └── workflows/                     # Workflow scripts started by commands (quest.js for /quest)
 ├── reference/                         # NON-EXECUTING Python reference implementation (see reference/README.md)
 │   ├── deliberation/                  # Deliberation engine design study

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for src/lore/lore.py (#123, pull request 1: the reader, redaction and search).
+"""Tests for src/lore/lore.py (#123: the reader, redaction and search; the corrections, the marker and the report check).
 
 Run by lore_fixture.sh: lore_tests.py ROOT WORK. Made-up transcripts only, no network.
 """
-import json, os, shutil, subprocess, sys
+import calendar, json, os, shutil, subprocess, sys, time
 root, work = sys.argv[1:]
 sys.path.insert(0, os.path.join(root, "src", "lore"))
 sys.path.insert(0, os.path.join(root, "src", "ward"))
@@ -268,6 +268,277 @@ check("repo worktree list", os.path.realpath(g) in [os.path.realpath(l) for l in
 code, _, _ = run("repo", "--out", os.path.join(work, "trees2.txt"), cwd=work)
 check("outside a repository exits 2", code == 2)
 
+# ============================ corrections, marker, report check ============================
+# Field names pinned from Claude Code 2.1.x records: type, message.content, cwd, sessionId, timestamp,
+# isSidechain, isMeta, isCompactSummary, toolUseResult; see fixtures/lore/session-corrections.jsonl.
+cout = os.path.join(work, "corr.json")
+def corr(proj, *extra, since="2026-11-01", until="2026-12-31"):
+    code, so, se = run("corrections", "--worktrees", wt, "--root", proj, "--since", since, "--until", until, "--out", cout, *extra)
+    return code, (json.load(open(cout)) if code == 0 else None), se
+def agent(ts, text="ok", tool=None, **k):
+    c = [{"type": "text", "text": text}] + ([{"type": "tool_use", "id": "tu1", "name": tool, "input": {}}] if tool else [])
+    return rec(ts, c, role="assistant", **k)
+def pairs(o):
+    return [(i["signal"], i["text"]) for i in o["items"]]
+
+# 3 Signals: only the three signals, never tool results, sidechain, meta, summaries or wrappers.
+proj = home("c1")
+put(proj, "-work-demo", SID + ".jsonl", [
+    rec("2026-12-01T09:00:00Z", "Add a retry to the sync job."),
+    agent("2026-12-01T09:00:01Z", "done", tool="Edit"),
+    rec("2026-12-01T09:00:02Z", [{"type": "tool_result", "tool_use_id": "tu1", "content": "no wrong stop"}], toolUseResult={"x": 1}),
+    rec("2026-12-01T09:00:03Z", "No, use the queue instead"),
+    agent("2026-12-01T09:00:04Z", "ok"),
+    rec("2026-12-01T09:00:05Z", "I know. now run it. nonstop notes"),
+    agent("2026-12-01T09:00:06Z", "ok"),
+    rec("2026-12-01T09:00:07Z", "actually, revert that"),
+    agent("2026-12-01T09:00:08Z", "ok"),
+    rec("2026-12-01T09:00:09Z", "No, side", isSidechain=True),
+    rec("2026-12-01T09:00:10Z", "stop it", isMeta=True),
+    rec("2026-12-01T09:00:11Z", "stop it", isCompactSummary=True),
+    rec("2026-12-01T09:00:12Z", "<command-name>/stop</command-name> wrong"),
+    rec("2026-12-01T09:00:13Z", "<system-reminder>no wrong</system-reminder>"),
+    agent("2026-12-01T09:00:14Z", "ok"),
+    rec("2026-12-01T09:00:15Z", "I don’t like it"),
+    agent("2026-12-01T09:00:16Z", "ok"),
+    rec("2026-12-01T09:00:17Z", "[Request interrupted by user]"),
+    rec("2026-12-01T09:00:18Z", "go left"),
+    agent("2026-12-01T09:00:19Z", "ok"),
+    rec("2026-12-01T09:00:20Z", "[Request interrupted by user]"),
+    rec("2026-12-01T09:00:21Z", [{"type": "tool_result", "tool_use_id": "tu1", "content": "x"}], toolUseResult={"x": 1}),
+    agent("2026-12-01T09:00:22Z", "ok"),
+    rec("2026-12-01T09:00:23Z", "fine, thanks"),
+])
+code, o, se = corr(proj)
+check("corrections exit 0", code == 0, se)
+check("exactly the expected candidates, newest first", o and pairs(o) == [("interrupted", "go left"), ("cue", "I don\u2019t like it"), ("cue", "actually, revert that"), ("cue", "No, use the queue instead")], o and pairs(o))
+check("newest first, months only, no session id", o and [i["month"] for i in o["items"]] == ["2026-12"] * 4 and all(i["session"] == "s1" for i in o["items"]) and SID not in json.dumps(o))
+check("agent action is structure only", o and {i["action"] for i in o["items"]} == {"Edit", "text reply"}, o)
+check("counts", o and o["sessions_read"] == 1 and o["candidates"] == 4 and o["truncated"] is False and o["window"] == "2026-11-01 - 2026-12-31" and o["date"] == "2026-12-31", o)
+check("not matching cues", not any(t[1] in ("I know. now run it. nonstop notes", "fine, thanks") for t in pairs(o)))
+# rejection: one candidate for the rejected tool call, no second one from the interrupt that follows it
+proj = home("c1b")
+put(proj, "-work-demo", SID + ".jsonl", open(os.path.join(FX, "session-corrections.jsonl")).read().split("\n")[:-1] + [rec("2026-12-01T09:00:11Z", "tabs please")])
+code, o, se = corr(proj)
+check("tool rejection is one candidate", o and [(i["signal"], i["action"]) for i in o["items"]] == [("tool-rejected", "Edit")], o)
+
+# 3a Caps.
+proj = home("c2")
+many = lambda n: [x for i in range(n) for x in (agent("2026-12-01T%02d:%02d:00Z" % (i // 60, i % 60)), rec("2026-12-01T%02d:%02d:30Z" % (i // 60, i % 60), "no " + "w" * 400 if i == 0 else "no %d" % i))]
+put(proj, "-work-demo", SID + ".jsonl", many(201))
+code, o, se = corr(proj)
+check("201 give the 200 oldest (newest first), truncated, window ends at the first dropped one",
+      o and len(o["items"]) == 200 and o["truncated"] is True and o["candidates"] == 200 and o["until"] == "2026-12-01T03:20:30Z"
+      and o["window"].endswith("2026-12-01") and o["items"][-1]["text"].startswith("no w") and "no 200" not in json.dumps(o["items"]), o and (len(o["items"]), o["truncated"], o["until"]))
+code, o2, se = corr(proj, since=o["until"])
+check("the next run from until reads the dropped record: none lost, none twice", code == 0 and [i["text"] for i in o2["items"]] == ["no 200"] and o2["truncated"] is False, o2)
+put(proj, "-work-demo", SID + ".jsonl", many(200))
+code, o, se = corr(proj)
+check("200 give truncated false; 400 characters cut to 300 or fewer", o and len(o["items"]) == 200 and o["truncated"] is False and max(len(i["text"]) for i in o["items"]) == 300, o and o["truncated"])
+
+# 3b More than 200 in one second: keep all of that second, none lost across two runs.
+proj = home("c3")
+burst = [x for i in range(205) for x in (agent("2026-12-01T00:59:59Z"), rec("2026-12-01T01:00:00Z", "no b%d" % i, uuid="00000000-0000-4000-8000-%012d" % i))] + \
+        [agent("2026-12-01T02:00:00Z"), rec("2026-12-01T02:00:05Z", "no later")]
+put(proj, "-work-demo", SID + ".jsonl", burst)
+code, o, se = corr(proj)
+check("205 in one second: all 205 kept, truncated, window ends one second on", o and o["truncated"] is True and len(o["items"]) == 205 and o["until"] == "2026-12-01T01:00:01Z", o and (len(o["items"]), o["truncated"], o["until"]))
+code, o2, se = corr(proj, since=o["until"])
+check("the next run reads the rest of the burst's day: none lost", o2 and [i["text"] for i in o2["items"]] == ["no later"], o2)
+
+# 4 Scope.
+proj = home("c3")
+put(proj, "-work-demo-old", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl", [agent("2026-12-01T09:00:00Z", cwd="/work/demo-old"), rec("2026-12-01T09:00:01Z", "no, old", cwd="/work/demo-old")])
+put(proj, "-work-demo--claude-worktrees-x", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl", [agent("2026-12-01T09:00:00Z", cwd="/work/demo/.claude/worktrees/x"), rec("2026-12-01T09:00:01Z", "no, tree", cwd="/work/demo/.claude/worktrees/x")])
+os.makedirs(os.path.join(proj, "-work-demo", "subagents"), exist_ok=True)
+put(proj, "-work-demo/subagents", "dddddddd-dddd-4ddd-8ddd-dddddddddddd.jsonl", [agent("2026-12-01T09:00:00Z"), rec("2026-12-01T09:00:01Z", "no, sub")])
+code, o, se = corr(proj)
+check("worktree session kept; collision and subagents out", o and [i["text"] for i in o["items"]] == ["no, tree"] and o["skipped_detail"]["out_of_scope"] == 1, o)
+
+# 5 Bad files and an old file.
+proj = home("c4")
+d = os.path.join(proj, "-work-demo"); os.makedirs(d)
+if hasattr(os, "mkfifo"):
+    os.mkfifo(os.path.join(d, "x.jsonl"))
+real = put(proj, "-work-demo", SID + ".jsonl", [agent("2026-12-01T09:00:00Z"), rec("2026-12-01T09:00:01Z", "no, good"), b"{not json", b"\xff\xfe\x00bad",
+    b'{"type":"user","pad":"' + b"a" * (lore.MAX_LINE_BYTES + 10) + b'"}'])
+os.symlink(real, os.path.join(d, "link.jsonl"))
+old = put(proj, "-work-demo", "old.jsonl", [agent("2026-12-01T09:00:00Z"), rec("2026-12-01T09:00:01Z", "no, old file")])
+os.utime(old, (1.0e9, 1.0e9))
+code, o, se = corr(proj)
+check("bad files: exit 0, counted, good session read, old file unopened", code == 0 and [i["text"] for i in o["items"]] == ["no, good"] and o["skipped_detail"]["bad_lines"] >= 2
+      and o["skipped_detail"]["long_lines"] == 1 and o["skipped_detail"]["old_mtime"] == 1 and o["skipped_detail"]["unreadable"] == (2 if hasattr(os, "mkfifo") else 1), o)
+proj = home("c4b")
+put(proj, "-work-demo", "weird.jsonl", [json.dumps({"type": "zzz", "cwd": "/work/demo", "timestamp": "2026-12-01T09:00:00Z"})] * 4)
+code, o, se = corr(proj)
+check("unknown format warning", code == 0 and "unknown type" in se, se)
+
+# 7 A session that spans the run start: earlier records now, later records on the next run; none lost, none twice.
+proj = home("c5")
+put(proj, "-work-demo", SID + ".jsonl", [agent("2026-12-01T09:00:00Z"), rec("2026-12-01T09:00:01Z", "no, early"), agent("2026-12-01T11:59:59Z"),
+    rec("2026-12-01T12:00:00Z", "no, on the cut"), agent("2026-12-01T12:00:01Z"), rec("2026-12-02T09:00:01Z", "no, late")])
+code, o1, se = corr(proj, since="2026-12-01", until="2026-12-01T12:00:00")
+code, o2, se = corr(proj, since="2026-12-01T12:00:00", until="2026-12-03")
+check("spanning session: nothing lost, nothing twice", [i["text"] for i in o1["items"]] == ["no, early"] and [i["text"] for i in o2["items"]] == ["no, late", "no, on the cut"], (o1, o2))
+check("a record on the cut time is in the later window only", sum(i["text"] == "no, on the cut" for i in o1["items"] + o2["items"]) == 1 and "no, on the cut" in [i["text"] for i in o2["items"]])
+code, o3, se = corr(proj, since="2026-12-02", until="2026-12-02")
+check("a cue after an agent turn from before the window still counts", code == 0 and [i["text"] for i in o3["items"]] == ["no, late"], o3)
+proj = home("c5b")
+put(proj, "-work-demo", SID + ".jsonl", [agent("2026-12-01T09:00:00Z"), rec("2026-12-01T09:00:01Z", "[Request interrupted by user]"), rec("2026-12-02T09:00:01Z", "go left")])
+code, o3, se = corr(proj, since="2026-12-02", until="2026-12-02")
+check("an interrupt before the window still pairs with the next turn", code == 0 and pairs(o3) == [("interrupted", "go left")], o3)
+proj = home("c5c")
+put(proj, "-work-demo", SID + ".jsonl", [agent("2026-12-01T09:00:00Z"), rec("2026-12-01T09:00:01Z", "please continue"), rec("2026-12-01T09:00:02Z", "no, wait")])
+code, o3, se = corr(proj)
+check("a cue in a second person turn with no agent turn between is not counted", code == 0 and o3["items"] == [], o3)
+proj = home("c5d")
+for sid in ("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"):
+    put(proj, "-work-demo", sid + ".jsonl", [agent("2026-12-01T09:00:00Z", uuid="u-a"), rec("2026-12-01T09:00:01Z", "no, copied", uuid="u-b")])
+code, o3, se = corr(proj)
+check("the same record in two session files counts once", code == 0 and [i["text"] for i in o3["items"]] == ["no, copied"] and o3["sessions_read"] == 2, o3)
+
+# 6 Marker.
+data = os.path.join(work, "plugin-data"); shutil.rmtree(data, ignore_errors=True); os.makedirs(data)
+def marker(*args):
+    return run("marker", *args, "--repo", "acme/demo", "--data-dir", data)
+code, so, se = marker("get")
+check("first run: 30 days and a warning", code == 0 and "first run" in se and 29 * 86400 < time.time() - calendar.timegm(time.strptime(so.strip(), "%Y-%m-%dT%H:%M:%SZ")) < 31 * 86400, (so, se))
+code, so, se = marker("set", "--until", "2026-12-05T10:00:00Z")
+check("set writes", code == 0 and marker("get")[1].strip() == "2026-12-05T10:00:00Z")
+marker("set", "--until", "2026-12-01T10:00:00Z")
+check("set moves forward only", marker("get")[1].strip() == "2026-12-05T10:00:00Z")
+mp = os.path.join(data, "reckoning", "acme", "demo.json")
+check("modes 600 and 700", oct(os.stat(mp).st_mode & 0o777) == "0o600" and oct(os.stat(os.path.dirname(mp)).st_mode & 0o777) == "0o700" and json.load(open(mp)) == {"v": 1, "until": "2026-12-05T10:00:00Z"})
+check("marker lock file is mode 600", oct(os.stat(mp + ".lock").st_mode & 0o777) == "0o600")
+# the lock really blocks: a second set waits while the lock is held, then moves forward only
+try:
+    import fcntl
+    # control run: time one unlocked set, so the wait below scales with a slow runner
+    _t = time.time(); marker("set", "--until", "2026-12-02T10:00:00Z"); t_unlocked = time.time() - _t
+    lf = open(mp + ".lock", "w")
+    fcntl.flock(lf, fcntl.LOCK_EX)
+    pr = subprocess.Popen([sys.executable, LORE, "marker", "set", "--repo", "acme/demo", "--data-dir", data, "--until", "2026-12-02T10:00:00Z"],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    time.sleep(max(1.0, 3 * t_unlocked))
+    waiting = pr.poll() is None
+    fcntl.flock(lf, fcntl.LOCK_UN); lf.close()
+    pr.wait(timeout=30)
+    check("marker set waits for the lock and stays forward-only", waiting and pr.returncode == 0 and marker("get")[1].strip() == "2026-12-05T10:00:00Z", (waiting, pr.returncode))
+except ImportError:
+    pass
+check("store folder has a .gitignore", os.path.exists(os.path.join(data, "reckoning", ".gitignore")))
+open(mp, "w").write("{not json")
+code, so, se = marker("get")
+check("broken file gives the first-run window and a warning", code == 0 and "not valid" in se and so.strip() > "2020", (so, se))
+open(mp, "w").write(json.dumps({"v": 1, "until": "2999-01-01T00:00:00Z"}))
+check("a marker in the future is ignored", "not valid" in marker("get")[2])
+code, so, se = marker("set", "--until", "2999-01-01T00:00:00Z")
+check("set refuses a future time", code == 2)
+os.remove(mp); os.symlink("/etc/hostname", mp)
+check("symlinked marker file refused", marker("get")[0] == 2 and marker("set", "--until", "2026-12-05T10:00:00Z")[0] == 2)
+os.remove(mp)
+shutil.rmtree(os.path.join(data, "reckoning", "acme")); os.symlink(work, os.path.join(data, "reckoning", "acme"))
+check("symlinked folder refused", marker("get")[0] == 2 and marker("set", "--until", "2026-12-05T10:00:00Z")[0] == 2)
+for bad in ("../foo", "./x", "a/..", "a b/c"):
+    check("marker --repo %r exits 2" % bad, run("marker", "get", "--repo", bad, "--data-dir", data)[0] == 2)
+for bad in ("2026-12-05", "2026-12-05T10:00:00", "2026-13-05T10:00:00Z", "x\n"):
+    check("marker --until %r exits 2" % bad, run("marker", "set", "--repo", "acme/demo", "--until", bad, "--data-dir", data)[0] == 2)
+check("relative data dir refused", run("marker", "get", "--repo", "acme/demo", "--data-dir", "rel/dir")[0] == 2 and run("marker", "get", "--repo", "acme/demo", "--data-dir", "/a/../b")[0] == 2)
+# the project-folder fallback: a symlinked .project-files is refused
+proj_dir = os.path.join(work, "projdir"); shutil.rmtree(proj_dir, ignore_errors=True); os.makedirs(proj_dir)
+os.symlink(work, os.path.join(proj_dir, ".project-files"))
+env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PLUGIN_DATA"}; env["CLAUDE_PROJECT_DIR"] = proj_dir
+r = subprocess.run([sys.executable, LORE, "marker", "set", "--repo", "acme/demo", "--until", "2026-12-05T10:00:00Z"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+check("fallback with a symlinked .project-files refused", r.returncode == 2, r.stderr)
+os.remove(os.path.join(proj_dir, ".project-files"))
+r = subprocess.run([sys.executable, LORE, "marker", "set", "--repo", "acme/demo", "--until", "2026-12-05T10:00:00Z"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+check("fallback in the project folder works", r.returncode == 0 and os.path.exists(os.path.join(proj_dir, ".project-files", ".telemetry", "reckoning", "acme", "demo.json")), r.stderr)
+
+# 10 Bad input exits 2 and writes nothing.
+proj = home("c6")
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "no")])
+for flag in ("--since", "--until"):
+    for bad in ("2026-1-1", "2026-01-01\n", "2026-01-01; x", "2026-13-01", "2026-12-01T25:00:00"):
+        if os.path.exists(cout): os.remove(cout)
+        code, _, _ = run("corrections", "--worktrees", wt, "--root", proj, flag, bad, "--out", cout)
+        check("%s %r exits 2 and writes nothing" % (flag, bad), code == 2 and not os.path.exists(cout))
+code, _, _ = run("corrections", "--worktrees", wt, "--root", proj, "--since", "2026-12-05", "--until", "2026-12-01", "--out", cout)
+check("since after until exits 2", code == 2)
+
+# 1 and 2 The report check. A clean report is built from the findings template skeleton.
+FINDINGS = os.path.join(root, "src", "findings", "findings.py")
+def report(short="- 3 corrections in 2 sessions, 2026-11 to 2026-12.", patterns="### Ask before editing\n\nProposal (skill): add a rule. Owner: repo. Months: 2026-11 to 2026-12.",
+           data=None, title="# Reckoning: reckoning report, 2026-12-14", marker="<!-- chaos:findings v1 producer=reckoning subject=reckoning -->"):
+    d = data if data is not None else '{"v": 1, "producer": "reckoning", "subject": "reckoning", "date": "2026-12-14", "window": "2026-11-14 - 2026-12-14", "sessions_read": 5, "candidates": 9, "truncated": false, "skipped": 0}'
+    return "\n".join([marker, title, "", "## In short", "", short, "", "## Patterns", "", patterns, "", "## Seen once", "", "4 corrections.", "",
+                      "## Data", "", "<details>", "<summary>Data</summary>", "", "```json", d, "```", "", "</details>", ""])
+excerpt = os.path.join(work, "excerpt.json")
+CANARY = "please never delete the production database without asking me first"      # 10 words
+json.dump({"items": [{"text": CANARY}]}, open(excerpt, "w"))
+rp = os.path.join(work, "report.md")
+def chk(text, ex=excerpt):
+    open(rp, "w", encoding="utf-8").write(text)
+    code, so, se = run("check-report", "--report", rp, "--excerpts", ex)
+    return code, so, se
+def rules(text):
+    return {l.split(": ")[1] for l in chk(text)[1].split("\n") if l}
+code, so, se = chk(report())
+check("clean report exits 0", code == 0, (so, se))
+trunc = report(short="- 201 corrections or more exist. The window ends in 2026-12. Run /chaos:reckoning again to read the rest.",
+               data='{"v": 1, "producer": "reckoning", "subject": "reckoning", "date": "2026-12-14", "window": "2026-11-14 - 2026-12-01", "sessions_read": 5, "candidates": 200, "truncated": true, "skipped": 0}')
+check("a truncated-run report written as step 4 says passes check-report", chk(trunc)[0] == 0, chk(trunc))
+trunc_custom = report(short="- 201 corrections or more exist. The window ends in 2026-12. Run /chaos:reckoning again to read the rest. The exact command is in the chat.",
+                      data='{"v": 1, "producer": "reckoning", "subject": "reckoning", "date": "2026-12-14", "window": "2026-11-14 - 2026-12-01", "sessions_read": 5, "candidates": 200, "truncated": true, "skipped": 0}')
+check("a truncated custom-run report written as step 4 says passes check-report", chk(trunc_custom)[0] == 0, chk(trunc_custom))
+code, so, se = chk(report() + "x" * (lore.MAX_LINE_BYTES * 4 + 10))
+check("a report over the size limit exits 2", code == 2, (code, so, se))
+chk(report())
+check("findings.py check passes on the clean report", subprocess.run([sys.executable, FINDINGS, "check", rp], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0)
+for name, canary in (("8 words, other case", "PLEASE NEVER DELETE THE PRODUCTION DATABASE WITHOUT ASKING ME"), ("line breaks and punctuation", "Please, never delete\nthe production-database; without “asking” me"),
+                     ("trailing punctuation", "please never delete the production database without asking me first.")):
+    code, so, se = chk(report(patterns="### Title\n\n" + canary))
+    check("canary %s exits 1 with rule copy" % name, code == 1 and "copy" in so, so)
+    check("failure output holds no canary text", "database" not in so.lower() and "database" not in se.lower())
+code, so, se = chk(report(patterns="### Title\n\nplease never delete the production database without"))
+check("7 words exit 0", code == 0, so)
+json.dump({"items": [{"text": "it’s not what I said, don’t touch the config file ever again please"}]}, open(excerpt + "2", "w"))
+code, so, se = chk(report(patterns="### T\n\nIt's NOT what I said; don't touch the config file ever"), excerpt + "2")
+check("apostrophes fold on both sides", code == 1 and "copy" in so, so)
+json.dump({"items": [{"text": CANARY}]}, open(excerpt, "w"))
+shapes = {"home path": "/Users/someone/work", "e-mail": "a@example.test", "url": "https://example.test/x", "token": "ghp_abcdefghijklmnop",
+          "NAME=value": "KEY=value", "session id": SID, "phone": "+44 7700 900123", "phone plain": "07700 900123", "NI number": "AB123456C",
+          "NI spaced": "AB 12 34 56 C", "phone dots": "07700.900.123", "DD/MM/YY": "born 14/11/90", "ISO date": "2026-11-14", "DD/MM/YYYY": "14/11/2026", "DD-MM-YYYY": "14-11-2026", "DD.MM.YYYY": "14.11.2026", "D Month YYYY": "14 November 2026",
+          "Month D, YYYY": "November 14, 2026", "ordinal": "1st Dec 2026"}
+want = {"home path": "redact", "e-mail": "redact", "url": "redact", "token": "redact", "NAME=value": "redact", "session id": "session", "phone": "phone", "phone plain": "phone",
+        "NI number": "ni", "NI spaced": "ni", "phone dots": "phone"}
+for name, val in shapes.items():
+    code, so, se = chk(report(patterns="### Title\n\nSee %s here." % val))
+    check("%s in Patterns exits 1" % name, code == 1, so)
+    check("%s has its rule code" % name, want.get(name, "date") in rules(report(patterns="### Title\n\nSee %s here." % val)), so)
+    check("%s output holds no value" % name, val not in so)
+check("version numbers pass", chk(report(patterns="### T\n\nPython 3.12.10 and 1.2.3.4"))[0] == 0)
+check("full date in In short exits 1 with rule date", rules(report(short="- Seen on 14 November 2026.")) == {"date"})
+check("month ranges pass, with or without to", chk(report(patterns="### T\n\n2026-11 - 2026-12 and 2026-11 to 2026-12"))[0] == 0)
+check("KEY=value in Patterns gives rule redact", rules(report(patterns="### T\n\nKEY=value")) == {"redact"})
+check("a changed line 1 that holds KEY=value fails", chk(report(marker="<!-- chaos:findings v1 producer=reckoning subject=reckoning KEY=value -->"))[0] == 1)
+check("phone in the line 2 title fails", "phone" in rules(report(title="# Reckoning: reckoning report, 2026-12-14 +44 7700 900123")))
+early = report().replace("## Patterns", "## Data\n\n+44 7700 900123\n\n## Patterns", 1)
+check("an earlier ## Data heading is not exempt", "phone" in rules(early))
+good = '{"v": 1, "producer": "reckoning", "subject": "reckoning", "date": "2026-12-14", "window": "2026-11-14 - 2026-12-14", "sessions_read": 5, "candidates": 9, "truncated": false, "skipped": 0}'
+for name, bad in (("extra key", good.replace('"skipped": 0', '"skipped": 0, "x": 1')),
+                  ("phone in window", good.replace("2026-11-14 - 2026-12-14", "+44 7700 900123")),
+                  ("duplicate key", good.replace('"window": "2026-11-14 - 2026-12-14"', '"window": "+44 7700 900123", "window": "2026-11-14 - 2026-12-14"')),
+                  ("NaN", good.replace('"skipped": 0', '"skipped": NaN')),
+                  ("big int", good.replace('"skipped": 0', '"skipped": 447700900123')),
+                  ("true as count", good.replace('"skipped": 0', '"skipped": true')),
+                  ("missing key", good.replace(', "skipped": 0', "")),
+                  ("bool as v", good.replace('"v": 1', '"v": true')),
+                  ("not JSON", "{nope")):
+    check("Data JSON with %s fails with rule data" % name, "data" in rules(report(data=bad)), (name, rules(report(data=bad))))
+check("no Data section fails", "data" in rules(report().split("## Data")[0]))
+check("text after the data block fails", chk(report() + "\nextra 07700 900123\n")[0] == 1)
+check("bad excerpt file exits 2", run("check-report", "--report", rp, "--excerpts", os.path.join(work, "nope.json"))[0] == 2)
+check("bad report file exits 2", run("check-report", "--report", os.path.join(work, "nope.md"), "--excerpts", excerpt)[0] == 2)
 # 11 Review round 1: file-size cap, work budget, default window, branch redaction, no folder, field name.
 import time
 proj = home("p9")

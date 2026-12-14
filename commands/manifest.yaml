@@ -494,6 +494,13 @@ commands:
     effort: medium
     category: observability
     notes: "Chat summary of what past sessions of this repository learned on a subject; reads local session records through src/lore/lore.py, redacted and capped; writes no file (#123)."
+  - name: reckoning
+    status: experimental
+    owner: senior-council
+    skill_surface: true
+    effort: medium
+    category: observability
+    notes: "Finds where the person corrected the agent since the last run and writes one report in docs/findings with a proposed change for each group; reads local session records through src/lore/lore.py, checked before the report is kept; proposes only (#123)."
 
   # --- Ops & Lifecycle additions (Tier 4 — v1.13.0) ---
   - name: session-snapshot
