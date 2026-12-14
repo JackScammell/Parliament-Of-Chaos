@@ -46,7 +46,7 @@ Run `gh repo view --json nameWithOwner,defaultBranchRef`, `git rev-parse --show-
 
 1. Run `git fetch origin` once. Then run `git show origin/<base>:.github/charter.yml`. Parse it the same way as `/chaos:quest` Step 2.
 2. Make the private folder `${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/dungeon/` (the dungeon dir) with umask 077. Use the same private-folder checks as `/chaos:quest` Step 5.
-3. Read `dungeon_master.ready_label`. Write `{"ready_label": <value>}` to `<dungeon dir>/label.json` with the Write tool. Run `python3 "${CLAUDE_PLUGIN_ROOT}/src/dungeon/dungeon.py" label --in <dungeon dir>/label.json`. Use only the label that this prints.
+3. Read `dungeon_master.ready_label`. When the charter has no such key, use `ready` as the value. Write `{"ready_label": <value>}` to `<dungeon dir>/label.json` with the Write tool. Run `python3 "${CLAUDE_PLUGIN_ROOT}/src/dungeon/dungeon.py" label --in <dungeon dir>/label.json`. Use only the label that this prints.
 4. Read `batch.max_issues` (the rule of `/chaos:quest` Step 2, else 3), `branch.pattern` and `plan.detect`.
 5. No charter: say so and use the defaults. A local `--charter` file is not supported: this command only reads.
 
