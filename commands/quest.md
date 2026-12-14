@@ -188,8 +188,8 @@ For each issue that is not skipped:
       draft comment 1 has the first non-empty line `/accept-plan` (case
       ignored), or when `--accept-plan` names this issue.
    4. With `--accept-plan` and no such reply, post one reply with
-      `gh issue comment <n> --body "/accept-plan"` plus a short line
-      "accepted with --accept-plan by @<login>". Skip this post with `--dry-run`.
+      `gh issue comment <n> --body "/accept-plan"$'\n'"accepted with --accept-plan by @<login>"`
+      (two lines; `/accept-plan` stays the first non-empty line, as rule 3 requires). Skip this post with `--dry-run`.
       The reply makes the acceptance last, so later runs without the flag (for
       example after `needs-answers`) still see it. If the post fails, accept
       for this run only and print the warning

@@ -193,7 +193,7 @@ the bot's finding, never from the fixer.
 The list is stored in three places:
 
 1. `<issue folder>/known-limits.json`.
-2. The posted plan or the accepted draft plan: a "### Known limits" part under Technical detail. To drop an open finding before acceptance, delete its line and its hidden `kl` comment from the draft plan.
+2. The posted plan or the accepted draft plan: a "### Known limits" part under Technical detail. To drop an open finding before acceptance, delete its line and its hidden `kl` comment from the draft plan. Also update the counts in the header and the "Accepting also accepts" line, or note that they are the counts before your edit.
 3. The pull request body: under Risks, between
    `<!-- chaos:quest known-limits -->` and `<!-- /chaos:quest known-limits -->`.
    Each entry is one line with a hidden `<!-- kl id=... -->` comment. Entries
@@ -446,7 +446,8 @@ findings by severity. Each open finding is a Known limits entry of kind
 1. Read the draft plan and its open findings.
 2. Reply `/accept-plan` on the issue, or run `/chaos:quest <n> --accept-plan`.
    Any owner, member or collaborator can accept. The flag posts the reply for you.
-3. Run `/chaos:quest <n>` again. The quest starts at Capture and does not run the plan loop again.
+3. If you replied `/accept-plan`, run `/chaos:quest <n>`. With `--accept-plan`, the same run starts at Capture.
+   The quest does not run the plan loop again.
 
 Open questions in the draft plan still need answers. An accepted High finding
 blocks the automatic merge, so a person still merges. A plan with an open

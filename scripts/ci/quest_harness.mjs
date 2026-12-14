@@ -698,7 +698,7 @@ const cases_ = [
     check('not converged: 6 rounds', r.has(/plan r6: correctness$/) && !r.has(/plan r7/))
     check('not converged: the draft plan is posted once, after round 6, and nothing else runs', r.count(/plan: draft$/) === 1 && r.idx(/plan: draft$/) > r.idx(/plan r6: correctness$/) && !r.has(/plan: post/) && !r.has(/worktree/) && !r.has(/implement/))
     check('not converged: the draft URL and counts are in the result', JSON.stringify(r.q(1).plan_urls) === '["https://example.invalid/c/9"]' && r.q(1).detail.draft.open.medium === 1, r.q(1).detail)
-    check('not converged: the line names both ways to accept', /\/accept-plan/.test(r.q(1).line) && /--accept-plan/.test(r.q(1).line) && /draft plan rev 1/.test(r.q(1).line), r.q(1).line)
+    check('not converged: the line names both ways to accept', /\/accept-plan/.test(r.q(1).line) && /--accept-plan/.test(r.q(1).line) && /draft plan rev 1/.test(r.q(1).line) && /with 1 open findings/.test(r.q(1).line), r.q(1).line)
     check('not converged: no known limits are counted', r.q(1).known_limits.length === 0 && r.q(1).log.known_limits === 0, r.q(1).log)
     const pl = r.q(1).log.loops.plan
     check('log (plan never approves): one not-converged plan loop, rounds at the Stop', pl.length === 1 && pl[0].reason === 'not-converged' && pl[0].rounds === 6, r.q(1).log)
@@ -723,6 +723,12 @@ const cases_ = [
     const r = await run(ONE, {}, [[/plan r\d+: risk(?: \(retry\))?$/, null]], { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
     const dp = r.has(/plan: draft$/) ? r.find(/plan: draft$/).prompt : ''
     check('silent: the draft names the angle and has one medium count', /reviewers with no result: risk/.test(dp) && /open findings: 1 medium/.test(dp) && /<!-- kl id=KL-1 [^>]*sev=medium/.test(dp) && !/open findings: ;|open findings: \)/.test(dp), dp.slice(-900))
+    check('silent: the Known limits text names the reviewer', /reviewer risk gave no result at the plan round limit/.test(dp), dp.slice(-900))
+    const d0 = P.loopDecision({ round: 2, cap: 2, results: [{ angle: 'risk', floor: false, result: { verdict: 'REJECT', findings: [] } }, { angle: 'correctness', floor: false, result: { verdict: 'APPROVE', findings: [] } }], limits: [], pos: [0, 0, 2], lowFrom: 3 })
+    check('silent: a REJECT with no findings lists the angle', d0.stop && JSON.stringify(d0.silent) === '["risk"]', d0)
+    const mix = await run(ONE, {}, [[/plan r\d+: risk(?: \(retry\))?$/, null], [/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]], { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
+    const mp = mix.has(/plan: draft$/) ? mix.find(/plan: draft$/).prompt : ''
+    check('silent + open: the header adds both counts', mp.includes('open findings: 2 medium; reviewers with no result: risk'), mp.slice(-900))
     const d = P.loopDecision({ round: 2, cap: 2, results: [{ angle: 'risk', floor: false, result: null }, { angle: 'correctness', floor: false, result: { verdict: 'APPROVE', findings: [] } }], limits: [], pos: [0, 0, 2], lowFrom: 3 })
     check('silent: loopDecision lists the angle', d.stop && JSON.stringify(d.silent) === '["risk"]' && d.open.length === 0, d)
   }],
@@ -739,7 +745,7 @@ const cases_ = [
   ['draft plan: a high finding is named in the header and the accept line', async () => {
     const r = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'high', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]])
     const dp = r.has(/plan: draft$/) ? r.find(/plan: draft$/).prompt : ''
-    check('high: sev=high, 1 high in the header, the accept line', /sev=high/.test(dp) && /open findings: 1 high/.test(dp) && dp.includes('Accepting also accepts 1 high findings'), dp.slice(-900))
+    check('high: sev=high, 1 high in the header, the accept line', /sev=high/.test(dp) && /open findings: 1 high/.test(dp) && dp.includes('Accepting also accepts 1 high finding; it blocks the automatic merge.'), dp.slice(-900))
   }],
   ['draft plan: findLimit file rule for repeat_of', async () => {
     const entry = sev => ({ id: 'KL-1', what: 'Plan is vague', file: '', line: null, section: 'x', severity: sev, round: 1 })

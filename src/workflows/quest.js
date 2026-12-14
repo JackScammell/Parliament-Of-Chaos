@@ -1365,8 +1365,12 @@ function postPlanPrompt(q, o) {
   const d = o.draft
   const first = d ? `"${PLAN_DRAFT_MARK}<k> parts=<m> -->"` : '"<!-- chaos:quest plan rev=<k> parts=<m> -->"'
   const title = d ? `**Draft plan for #${q.n} — rev <k>** ${o.header}` : `**Plan for #${q.n} — rev <k>** ${o.header}`
-  const accept = d ? `
-- After Estimate add${o.silentNames.length ? ` this line: "Reviewers with no result: ${o.silentNames.join(', ')}". Then add` : ''} this line: "To accept this draft plan, reply /accept-plan on this issue, or run /chaos:quest ${q.n} --accept-plan. Open questions still need answers."${o.high > 0 ? `\n- Also add this line: "Accepting also accepts ${o.high} high findings; they block the automatic merge."` : ''}` : ''
+  let accept = ''
+  if (d) {
+    const lines = [`- After Estimate add${o.silentNames.length ? ` this line: "Reviewers with no result: ${o.silentNames.join(', ')}". Then add` : ''} this line: "To accept this draft plan, reply /accept-plan on this issue, or run /chaos:quest ${q.n} --accept-plan. Open questions still need answers."`]
+    if (o.high > 0) lines.push(`- Also add this line: "Accepting also accepts ${o.high} high finding${o.high === 1 ? '' : 's'}; ${o.high === 1 ? 'it blocks' : 'they block'} the automatic merge."`)
+    accept = '\n' + lines.join('\n')
+  }
   return `${brief(q)}
 Post the ${d ? 'draft plan (the plan loop stopped at the round limit)' : 'approved plan'} ${q.dir}/plans/plan.md to issue #${q.n} of ${A.repo}.
 - Comment 1: first line exactly ${first} (k = the plan rev, m = the number of Technical detail parts), then "${title}", then In short, Open questions and Estimate.${accept}
@@ -1387,17 +1391,18 @@ async function postDraftPlan(q, stop) {
   const kl0 = q.nextKl
   const n0 = q.limits.length
   const ctx = { stage: 'plan', round: dt.round || 0, botRound: 0, pos: dt.pos }
+  const reason = `open at the plan round limit (round ${ctx.round}); accepted with the draft plan`
   let limitsMd = ''
   let ids = []
   let counts = { high: 0, medium: 0, low: 0 }
   try {
     for (const f of open) {
-      const e = addLimit(q, f, { kind: 'owner-decision', reason: `open at the plan round limit (round ${ctx.round}); accepted with the draft plan` }, ctx)
+      const e = addLimit(q, f, { kind: 'owner-decision', reason }, ctx)
       counts[rank(e.severity) >= SEVERITY_RANK.high ? 'high' : (rank(e.severity) === SEVERITY_RANK.low ? 'low' : 'medium')]++
     }
     for (const a of silent) {
       addLimit(q, { source: a, severity: 'medium', where: { section: 'plan review' }, what: `reviewer ${a} gave no result at the plan round limit` },
-        { kind: 'owner-decision', reason: `open at the plan round limit (round ${ctx.round}); accepted with the draft plan` }, ctx)
+        { kind: 'owner-decision', reason }, ctx)
       counts.medium++
     }
     limitsMd = limitsMarkdown(q)
@@ -1410,11 +1415,12 @@ async function postDraftPlan(q, stop) {
   const header = `(stopped at the round limit after ${ctx.round} rounds; open findings: ${parts.join(', ')}${silent.length ? `; reviewers with no result: ${silent.join(', ')}` : ''})`
   const note = `draft plan not posted; the plan is only in ${q.dir}/plans/plan.md`
   let posted = null
+  let cause = ''
   try {
     posted = await timed(q, postPlanPrompt(q, { draft: true, header, limitsMd, high: counts.high, silentNames: silent }),
       { label: L(q, 'plan: draft'), phase: 'Plan', schema: S.posted, agentType: 'general-purpose' })
-  } catch (e) { posted = null }
-  if (!posted || !Array.isArray(posted.urls) || !posted.urls.length) { dt.note = note; stop.detail = dt; return }
+  } catch (e) { posted = null; cause = e instanceof Stop ? e.reason : (e && e.message) || String(e) }
+  if (!posted || !Array.isArray(posted.urls) || !posted.urls.length) { dt.note = cause ? `${note} (${cause})` : note; stop.detail = dt; return }
   q.planUrls = posted.urls
   dt.draft = { rev: posted.rev, urls: posted.urls, open: { high: counts.high, medium: counts.medium, low: counts.low }, silent, limits: ids }
   stop.detail = dt
@@ -2188,7 +2194,7 @@ function resultLineCore(q) {
   if (r === 'plan-not-converged' && q.detail && q.detail.draft) {
     const dr = q.detail.draft
     const x = (dr.open.high || 0) + (dr.open.medium || 0) + (dr.open.low || 0)
-    return `${head} stopped: plan-not-converged; draft plan rev ${dr.rev || 1} posted at the round limit with ${x} open findings. Reply /accept-plan on the issue, or run /chaos:quest ${q.n} --accept-plan.`
+    return `${head} stopped: plan-not-converged; ${isPosInt(dr.rev) ? `draft plan rev ${dr.rev}` : 'draft plan'} posted at the round limit with ${x} open findings. Reply /accept-plan on the issue, or run /chaos:quest ${q.n} --accept-plan.`
   }
   if (r === 'bot-timeout') return `${head} stopped: no bot review within ${C.bot.wait_minutes} minutes on PR #${q.pr}. ${NEXT[r]}`
   if (r === 'merge-conflict') {
