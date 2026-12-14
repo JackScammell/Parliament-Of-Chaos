@@ -69,6 +69,11 @@ act(d, "pr:7", [row(source="bot")]); c, a, _ = act(d, "pr:7", [row(source="grump
 check("the same target from two sources counts once", a["action"] == "wait" and a["count"] == 1, a)
 c, a, _ = act(d, "pr:8", [row()])
 check("the same file and text key on a new target counts once", a["action"] == "wait" and a["count"] == 1, a)
+c, a, _ = act(d, "pr:9", [row(summary="y is never validated")])
+check("the same file with other text on a new target counts again", a["action"] == "raise" and a["count"] == 2, a)
+d = fresh()
+act(d, "pr:2", [row(file="b.py", line=3)]); c, a, _ = act(d, "pr:2", [row(file="b.py", line=7)])
+check("the same finding on a new line of the same target counts once", a["action"] == "wait" and a["count"] == 1 and len(store(d)["keys"]["missing-check"]["examples"]) == 1, a)
 
 # 3. comment and posted
 d = fresh()
@@ -86,7 +91,7 @@ check("after posted a retry posts nothing", out == [], out)
 d = fresh()
 act(d, "pr:1", [row(file="a.py")]); act(d, "pr:2", [row(file="b.py")])
 W(d, "link", "--key", "missing-check", "--issue", "5", "--state", "completed", "--closed-at", "2026-01-12T10:00:00Z")
-c, a, _ = act(d, "pr:3", [row(file="c.py")], today="2026-01-11")
+c, a, _ = act(d, "pr:3", [row(file="c.py")], today="2026-01-12")
 check("completed: an example on or before the closing date does not count", a["action"] == "wait" and a["count"] == 0, a)
 c, a, _ = act(d, "pr:4", [row(file="d.py")], today="2026-01-13")
 check("completed: one example after the date gives wait", a["action"] == "wait" and a["count"] == 1, a)
@@ -111,6 +116,13 @@ for to, name, want in ((9, "duplicate --to in the file links to it", "comment"),
     check(name, c == 0 and a["action"] == want, a)
     if to == 9:
         check("duplicate --to links to the target issue", a["issue"] == 9, a)
+
+for state, extra, want in (("COMPLETED", {"closedAt": "2026-01-12T10:00:00Z"}, "wait"), ("NOT_PLANNED", {}, "check")):
+    d = fresh(); act(d, "pr:1", [row(file="a.py")]); act(d, "pr:2", [row(file="b.py")])
+    tgt = jf(d, "issues.json", [dict({"number": 9, "title": "t", "body": ward.MARKER % "missing-check", "state": "CLOSED", "stateReason": state}, **extra)])
+    c, _, _ = W(d, "link", "--key", "missing-check", "--issue", "7", "--state", "duplicate", "--to", "9", "--issues", tgt)
+    a = act(d, "pr:3", [row(file="c.py")], today="2026-01-11")[1]
+    check("duplicate of a closed %s issue gives %s" % (state, want), c == 0 and a["action"] == want and (want != "wait" or a["count"] == 0), a)
 
 # 5. bad input
 d = fresh(); act(d, "pr:1", [row()]); before = store(d)
@@ -154,6 +166,24 @@ d = fresh(); os.makedirs(os.path.join(d, "elsewhere")); os.makedirs(os.path.join
 os.symlink(os.path.join(d, "elsewhere"), os.path.join(d, "ward", "o"))
 check("a symlinked store folder is refused", rec(d, "pr:1", [row()])[0] == 2 and os.listdir(os.path.join(d, "elsewhere")) == [])
 
+d = fresh(); real = os.path.join(d, "real.txt"); open(real, "w").write("keep"); os.symlink(real, os.path.join(d, "out.md"))
+src = jf(d, "in.md", "x")
+check("scrub refuses a symlinked --out", W(d, "scrub", "--in", src, "--out", os.path.join(d, "out.md"))[0] == 2 and open(real).read() == "keep")
+d = fresh(); act(d, "pr:1", [row()])
+check("the history folder holds a .gitignore with *", open(os.path.join(d, "ward", ".gitignore")).read() == "*\n")
+d = fresh(); os.makedirs(os.path.join(d, "ward", "o")); badf = os.path.join(d, "ward", "o", "r.json"); open(badf, "w").write("{not json")
+c, _, err = W(d, "kinds")
+check("a read-only call on an invalid store exits 2 and leaves the file", c == 2 and open(badf).read() == "{not json" and os.listdir(os.path.dirname(badf)) == ["r.json"], err)
+d = fresh()
+c, a, _ = act(d, "pr:1", [row(file="app/[id]/page.tsx")]); c, a, _ = act(d, "pr:2", [row(file="app/(group)/x.ts")])
+check("paths with brackets and parentheses count", a is not None and a["count"] == 2 and a["action"] == "raise", a)
+d = fresh(); c, out, err = rec(d, "pr:1", [row(key="no-source", source=""), row(key="word-kind", summary="missing authorization check"), row(key="plain-kind")], vis="PUBLIC")
+keys = store(d)["keys"]
+check("public: an empty source or a security word drops the row", "no-source" not in keys and "word-kind" not in keys and "plain-kind" in keys, keys.keys())
+d = fresh(); one = jf(d, "one.json", {"number": 3, "title": "t", "body": "x\n" + ward.MARKER % "missing-check", "state": "OPEN"})
+c, out, _ = W(d, "match", "--key", "missing-check", "--issues", one)
+check("match accepts one issue, as gh issue view prints it, and prints its number", c == 0 and json.loads(out).get("number") == 3, out)
+
 # 8. caps
 d = fresh()
 c, out, err = rec(d, "pr:1", [row(key="k-%03d" % i, file="f%d.py" % i) for i in range(60)])
@@ -178,7 +208,8 @@ lockp = os.path.join(d, "ward", "o", "r.json.lock")
 fd = os.open(lockp, os.O_WRONLY | os.O_CREAT, 0o600); fcntl.flock(fd, fcntl.LOCK_EX)
 f = jf(d, "in2.json", [row(file="b.py")]); before = store(d)
 p = subprocess.Popen([sys.executable, WARD, "record", "--repo", "o/r", "--data-dir", d, "--target", "pr:2", "--in", f, "--visibility", "PRIVATE"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-line = p.stderr.readline() if True else ""
+import select
+line = p.stderr.readline() if select.select([p.stderr], [], [], 5)[0] else ""
 check("a held lock gives the waiting line", "ward: waiting for the store lock" in line, line)
 check("the store has not changed while the lock is held", store(d) == before)
 fcntl.flock(fd, fcntl.LOCK_UN); os.close(fd)
@@ -199,7 +230,7 @@ check("ward-pass.md has no assign, commit or push command", not re.search(r"gh i
 steps = {int(m.group(1)): m.group(2) for m in re.finditer(r"^(\d+)\. (.*(?:\n(?!\d+\. ).*)*)", pas, re.M)}
 check("step 1 says exactly true", "exactly the boolean `true`" in steps.get(1, ""))
 check("step 2 has the public and sensitive sentence", "public" in steps.get(2, "") and "sensitive" in steps.get(2, ""))
-check("step 4 passes --visibility and comes after step 2", "--visibility" in steps.get(4, "") and 2 < 4)
+check("step 4 passes --visibility and comes after step 2", "--visibility" in steps.get(4, "") and pas.index(steps[2]) < pas.index(steps[4]))
 check("the fixed answers have the marker row", re.search(r"\| The hidden marker line\? \|", pas) is not None)
 check("step 5.3 joins gh issue comment and posted with &&", any("gh issue comment" in l and '&& python3' in l and 'ward.py" posted' in l for l in pas.split("\n")))
 for c_ in ("quest.md", "parliament-review.md"):
@@ -217,6 +248,7 @@ check("a marker line matches", match([issue(1, "text\n" + M + "\n")]).get("numbe
 check("a marker line with CRLF matches", match([issue(1, "text\r\n" + M + "\r\n")]).get("number") == 1)
 check("another key does not match", match([issue(1, ward.MARKER % "other-key")]) == {})
 check("a marker in a fenced block does not match", match([issue(1, "```\n" + M + "\n```\n")]) == {})
+check("a marker in a ~~~ fenced block does not match", match([issue(1, "~~~\n" + M + "\n~~~\n")]) == {})
 check("a marker inside other text does not match", match([issue(1, "see " + M + " now")]) == {})
 check("no issues give {}", match([]) == {})
 check("an open issue wins over a closed one", match([issue(9, M, "CLOSED"), issue(2, M, "OPEN")]).get("number") == 2)

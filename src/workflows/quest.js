@@ -841,7 +841,7 @@ function wardFindings(q) {
   const seen = new Set()
   for (const f of q.seen || []) {
     if (f.stage === 'plan' || f.stage === 'trial') continue
-    if ((q.limits || []).some(e => matchesLimit(f, e))) continue
+    if ((q.limits || []).some(e => e.kind === 'not-a-problem' && matchesLimit(f, e))) continue
     const w = f.where || {}
     let file = ''
     if (w.file) {
@@ -1287,7 +1287,8 @@ async function runLoop(q, ctx, angles, opts) {
     if (ctx.diff) await runTrial(q, { stage: ctx.stage, round, files: ctx.since && Array.isArray(q.prFiles) && q.prFiles.length ? [...new Set(q.prFiles.concat(ctx.files || []))] : ctx.files })
     const res = await parallel(run.map(a => () => reviewOnce(q, ctx, a, round)))
     run.forEach((a, i) => { last[a.key] = res[i] || null })
-    for (const r of res) if (r && r.findings) for (const f of r.findings) q.seen.push(Object.assign({ stage: ctx.stage }, f))
+    // The source is the reviewer agent, never text from the model: the ward pass reads it to find security findings.
+    res.forEach((r, i) => { if (r && r.findings) for (const f of r.findings) q.seen.push(Object.assign({ stage: ctx.stage }, f, { source: run[i].key })) })
     const results = all.map(a => ({ angle: a.key, floor: !!a.floor, result: last[a.key] || null }))
     const ta = ctx.diff ? trialAngle(q) : null
     if (ta) results.push(ta)

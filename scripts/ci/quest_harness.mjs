@@ -1688,12 +1688,12 @@ const cases_ = [
     check('relFiles: an absolute worktree path comes out relative, ./ is cut', JSON.stringify(P.relFiles(q0, ['/tmp/wt/src/a.js', './b.js', 'c.js'])) === '["src/a.js","b.js","c.js"]', P.relFiles(q0, ['/tmp/wt/src/a.js']))
     check('relFiles: a path inside the issue folder but outside the worktree is dropped', JSON.stringify(P.relFiles(q0, ['/tmp/cq/issue-1/bot/round-1.md', 'src/a.js'])) === '["src/a.js"]')
     const mk = (stage, what, file, source = 'correctness', severity = 'medium') => ({ stage, what, severity, source, where: { file, line: 3 } })
-    const q1 = { n: 1, pr: 100, wt: '/tmp/wt', dir: '/tmp/cq/issue-1', limits: [{ id: 'KL-1', what: 'Known thing', file: 'src/k.js', line: 3, severity: 'medium' }],
+    const q1 = { n: 1, pr: 100, wt: '/tmp/wt', dir: '/tmp/cq/issue-1', limits: [{ id: 'KL-1', kind: 'not-a-problem', what: 'Known thing', file: 'src/k.js', line: 3, severity: 'medium' }, { id: 'KL-2', kind: 'known-limit', what: 'Kept thing', file: 'src/l.js', line: 3, severity: 'medium' }],
       seen: [mk('plan', 'Plan wording', 'x'), mk('trial', 'Trial thing', 'src/a.js'), mk('build', 'Real one at /Users/bob/x', '/tmp/wt/src/a.js', 'grumpy-security-nag', 'high'), mk('build', 'Real one at /Users/bob/x', '/tmp/wt/src/a.js', 'grumpy-security-nag', 'high'),
-        mk('bot', 'Known thing', 'src/k.js'), mk('bot-fix', 'Outside', '/tmp/cq/issue-1/x.md'), mk('bot', 'Another | `one`', 'src/b.js', 'bot', 'low')] }
+        mk('bot', 'Known thing', 'src/k.js'), mk('bot', 'Kept thing', 'src/l.js'), mk('bot-fix', 'Outside', '/tmp/cq/issue-1/x.md'), mk('bot', 'Another | `one`', 'src/b.js', 'bot', 'low')] }
     const w = P.wardFindings(q1)
-    check('wardFindings: plan, trial, known-limit, outside-path and repeated findings stay out', w.length === 2, w)
-    check('wardFindings: relative paths, severity and source kept, text redacted and escaped', w[0].file === 'src/a.js' && w[0].severity === 'high' && w[0].source === 'grumpy-security-nag' && !/Users/.test(w[0].summary) && w[1].summary === "Another \\| 'one'", w)
+    check('wardFindings: plan, trial, not-a-problem, outside-path and repeated findings stay out; a known-limit finding stays in', w.length === 3 && w.some(x => x.summary === 'Kept thing'), w)
+    check('wardFindings: relative paths, severity and source kept, text redacted and escaped', w[0].file === 'src/a.js' && w[0].severity === 'high' && w[0].source === 'grumpy-security-nag' && !/Users/.test(w[0].summary) && w.some(x => x.summary === "Another \\| 'one'"), w)
     const many = { n: 1, wt: '/tmp/wt', dir: '/tmp/d', limits: [], seen: Array.from({ length: 60 }, (_, i) => mk('build', `Finding number ${i} ${'x'.repeat(i)}`, `src/f${i}.js`)) }
     check('wardFindings: capped at 50 rows', P.wardFindings(many).length === 50)
     check('wardTarget: pr when there is a pull request, else issue', P.wardTarget({ n: 4, pr: 9 }) === 'pr:9' && P.wardTarget({ n: 4, pr: null }) === 'issue:4')
@@ -1710,7 +1710,7 @@ const cases_ = [
     const ws = r.q(1).ward
     const whats = ws.map(x => x.summary)
     check('fake run: build, bot-fix and bot findings are in ward, the plan finding is not', ['Build gap', 'Bot fix gap', 'Problem one'].every(t => whats.includes(t)) && !whats.includes('Gap in the code'), whats)
-    check('fake run: ward paths are relative and ward_target is the pull request', ws.every(x => !x.file.startsWith('/')) && ws.find(x => x.summary === 'Build gap').file === 'src/a.js' && r.q(1).ward_target === 'pr:100', ws)
+    check('fake run: ward paths are relative and ward_target is the pull request', ws.every(x => !x.file.startsWith('/')) && ws.find(x => x.summary === 'Build gap').source === 'correctness' && ws.find(x => x.summary === 'Build gap').file === 'src/a.js' && r.q(1).ward_target === 'pr:100', ws)
   }],
   ['result: builder for each quest, with the calls', async () => {
     const r = await run(ONE, {}, ALL_FIX)

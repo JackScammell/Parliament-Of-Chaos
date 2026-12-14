@@ -46,13 +46,15 @@ MAX_KEYS = 1000
 GUARDS = ("lint", "hook", "test", "rule")
 SEVERITIES = ("low", "medium", "high", "critical")
 SENSITIVE_SOURCES = ("grumpy-security-nag", "grumpy-privacy-paranoid", "security", "privacy")
+# A finding about security, whatever the reviewer: its words make it sensitive too.
+SENSITIVE_WORDS = re.compile(r"auth|inject|xss|csrf|secret|token|password|credential|permission|privilege|ssrf|traversal|vulnerab|exploit|encrypt|private key|personal data|\bpii\b", re.I)
 PRIVATE = ("PRIVATE", "INTERNAL")
 STATES = ("open", "completed", "not_planned", "duplicate")
 KEY_RE = re.compile(r"[a-z][a-z0-9-]{2,60}")
 REPO_RE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
 TARGET_RE = re.compile(r"(?:(?:pr|issue):[1-9][0-9]{0,8}|branch:[A-Za-z0-9][A-Za-z0-9._/-]{0,99}|commit:[0-9a-f]{12})")
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-PATH_RE = re.compile(r"[A-Za-z0-9._/@+ -]{0,200}")
+PATH_RE = re.compile(r"[A-Za-z0-9._/@+ \[\]()~,=-]{0,200}")
 MARKER = "<!-- chaos:ward key=%s v1 -->"
 MARKER_RE = re.compile(r"<!-- chaos:ward key=([a-z][a-z0-9-]{2,60}) v1 -->")
 # The JavaScript \s set (a Python \s also matches a few control characters).
@@ -76,12 +78,12 @@ def warn(msg):
 def redact(s):
     """Port of redact() in src/workflows/quest.js. Shared vectors: scripts/ci/fixtures/ward_vectors.json."""
     s = "" if s is None else str(s)
-    s = re.sub(r"[a-z][a-z0-9+.-]*://[^%s]+" % WS, "<address>", s, flags=re.I)
+    s = re.sub(r"[a-z][a-z0-9+.-]*://[^%s]+" % WS, "<address>", s, flags=re.I | re.A)
     s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^%s]+" % WS, r"\1=…", s, flags=re.A)
     s = re.sub(r"(/Users/|/home/|[A-Za-z]:\\Users\\)[^%s/\\]+" % WS, "<path>", s)
     s = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "<e-mail>", s)
     s = re.sub(r"\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)", "<secret>", s, flags=re.A)
-    return re.sub(r"(password|pwd|secret|token|api[_-]?key)[%s]*[:=][%s]*[^%s]+" % (WS, WS, WS), r"\1=…", s, flags=re.I)
+    return re.sub(r"(password|pwd|secret|token|api[_-]?key)[%s]*[:=][%s]*[^%s]+" % (WS, WS, WS), r"\1=…", s, flags=re.I | re.A)
 
 
 def limit_key(what):
@@ -166,11 +168,16 @@ def prepare_dirs(a, create):
                 return path
             os.makedirs(os.path.dirname(d) or ".", exist_ok=True)
             os.mkdir(d, 0o700)
+            if d == top:
+                # The fallback folder can sit inside a repository: keep git away from the history.
+                fd = os.open(os.path.join(d, ".gitignore"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "w") as g:
+                    g.write("*\n")
         check_dir(d)
     return path
 
 
-def load(path):
+def load(path, quarantine=True):
     if os.path.islink(path):
         raise Bad("the store file is a symlink: refused")
     if not os.path.exists(path):
@@ -182,6 +189,8 @@ def load(path):
             raise ValueError("shape")
         return data
     except (OSError, ValueError):
+        if not quarantine:
+            raise Bad("the store file is not valid")
         bad = "%s.bad-%s-%d" % (path, time.strftime("%Y%m%dT%H%M%S"), os.getpid())
         os.replace(path, bad)
         warn("the store file was not valid; moved to %s and a new one starts" % os.path.basename(bad))
@@ -267,7 +276,10 @@ def counting(d):
 
 
 def sensitive_row(r):
-    return r.get("sensitive") is True or r.get("source") in SENSITIVE_SOURCES or r.get("severity") in ("high", "critical")
+    # An empty source is sensitive too: the reviewer is not known.
+    return (r.get("sensitive") is True or not r.get("source") or r.get("source") in SENSITIVE_SOURCES
+            or r.get("severity") in ("high", "critical")
+            or bool(SENSITIVE_WORDS.search("%s %s" % (r.get("title") or "", r.get("summary") or ""))))
 
 
 def clean_row(r):
@@ -358,7 +370,7 @@ def cmd_record(a):
             else:
                 ex = {"target": a.target, "date": today, "severity": r["severity"], "source": r["source"], "file": r["file"],
                       "line": r["line"], "summary": r["summary"], "tk": limit_key(r["summary"])}
-            if any(e["target"] == a.target and all(e.get(k) == ex.get(k) for k in ("file", "line", "tk", "sensitive")) for e in d["examples"]):
+            if any(e["target"] == a.target and all(e.get(k) == ex.get(k) for k in ("file", "tk", "sensitive")) for e in d["examples"]):
                 fresh.setdefault(r["key"], [])
                 continue
             new_target = all(e["target"] != a.target for e in d["examples"])
@@ -376,7 +388,7 @@ def cmd_record(a):
 
 def read_store(a):
     path = prepare_dirs(a, False)
-    return load(path) if os.path.lexists(os.path.dirname(path)) else {"v": 1, "keys": {}}
+    return load(path, quarantine=False) if os.path.lexists(os.path.dirname(path)) else {"v": 1, "keys": {}}
 
 
 def marker_keys(body):
@@ -398,6 +410,8 @@ def marker_keys(body):
 
 def read_issues(path):
     issues = read_json(path, "--issues")
+    if isinstance(issues, dict):  # one issue, as gh issue view prints it
+        issues = [issues]
     need(isinstance(issues, list) and all(isinstance(i, dict) for i in issues), "--issues must be a JSON list of issues")
     return issues
 

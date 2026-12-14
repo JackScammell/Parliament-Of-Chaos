@@ -39,6 +39,14 @@
   {
    "input": "Plain text with no secret",
    "expected": "Plain text with no secret"
+  },
+  {
+   "input": "NAME=val next",
+   "expected": "NAME=… next"
+  },
+  {
+   "input": "Look İhttps://x.y/z now",
+   "expected": "Look İ<address> now"
   }
  ],
  "limit_key": [
@@ -61,6 +69,14 @@
   {
    "input": "",
    "expected": ""
+  },
+  {
+   "input": "A B　 C",
+   "expected": "a b c"
+  },
+  {
+   "input": "café au",
+   "expected": "caf au"
   }
  ]
 }

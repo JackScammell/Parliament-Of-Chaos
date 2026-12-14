@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Ward pass (#121):** when one kind of review finding repeats on 2 or more pull requests or branches, `/chaos:quest` and `/chaos:parliament-review` raise an unassigned `ward` issue that proposes a guard, or comment on the open one. Off by default: set `ward.enabled: true` in the charter. This is the one issue type that a review files automatically.
+- **Ward pass: repeated review findings raise a `ward` issue (#121).** When one kind of
+  review finding repeats on 2 or more different pull requests, issues, branches or
+  commits, `/chaos:quest` and `/chaos:parliament-review` raise an unassigned `ward`
+  issue that proposes a guard, or comment on the open one. Off by default: set
+  `ward.enabled: true` in the charter. This is the one issue type that a review files
+  automatically.
 
 ### Fixed
 
