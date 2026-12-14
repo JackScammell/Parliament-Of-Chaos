@@ -16,9 +16,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ward.enabled: true` in the charter. This is the one issue type that a review files
   automatically. Conformance check 14 is renamed from `moot-chain` to `fixture-chain`,
   because it now guards the ward fixture too.
+### Changed
+
+- **/chaos:quest: batches build in parallel when quests share only append-only files (#156).**
+  `CHANGELOG.md` no longer makes two quests wait for each other. The new charter key
+  `batch.append_only` names more such paths. When quests still run in order, the run logs the
+  files that caused it before the build and returns them as `order_reasons`. The new option
+  `--parallel` builds every quest at once.
+- **/chaos:quest: review loops stop on Low-only findings (#155).** From loop round 3
+  (`low_stop_from_round`), a plan, build or bot-fix loop stops when every open finding
+  is Low (`low-only`). The quest writes each Low to Known limits with the reason
+  "Low, after round N". A `REJECT` never triggers the stop, and a cap below 3 moves
+  the stop to the cap. From loop round 2 (`rerun_from_round` is now 2), a reviewer
+  runs again only with an open Medium or higher finding, a `REJECT`, or no usable
+  result; the floor always runs. A reviewer that does not run again is recorded as
+  `CLOSED`, never as an approval, and a loop that ends this way passes as
+  `closed-approve`. The quest log has a new `low_limits` count, and /chaos:moot no
+  longer counts automatic Low limits toward `many-limits`.
 
 ### Fixed
 
+- **/chaos:quest: plan reviewers read `origin/<base>` (#158).** The plan stage reads a
+  read-only detached worktree of the base branch, not the local checkout. The quest
+  warns when the checkout is behind.
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now
   prints one more line, `TRIAL checks <i>:<status>:<seconds> ...`, before the
   `TRIAL status` line. The trial agent copies it, and /chaos:quest takes the check

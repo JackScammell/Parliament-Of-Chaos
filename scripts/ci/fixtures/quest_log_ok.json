@@ -69,6 +69,7 @@
     "grumpy-security-nag": 1
   },
   "known_limits": 2,
+  "low_limits": 0,
   "stage_seconds": {
     "plan": 360,
     "build": 2400,

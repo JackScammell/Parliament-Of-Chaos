@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, redact, relFiles, wardFindings, wardTarget, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -61,6 +61,62 @@ check('matchesLimit: plan findings use the section', P.matchesLimit({ what: 'Vag
 check('matchesLimit: other plan section does not match', !P.matchesLimit({ what: 'Vague', severity: 'low', where: { section: 'Risks' } }, { what: 'Vague', severity: 'low', section: 'Estimate' }))
 check('matchesLimit: a line on one side only does not match', !P.matchesLimit(F('Null check missing', 'a.js', 10), { id: 'KL-1', what: 'Null check missing', file: 'a.js', severity: 'low', round: 1 }))
 
+
+// ---------- #156: groupQuests and the append-only rule (pure helpers) ----------
+const gq = (files, opts) => P.groupQuests(files.map((f, i) => ({ n: i + 1, files: f })), opts)
+const gnums = r => JSON.stringify(r.groups.map(g => g.map(q => q.n)))
+{
+  const r1 = gq([['CHANGELOG.md', 'a.js'], ['CHANGELOG.md', 'b.js']])
+  check('group: only CHANGELOG.md shared -> 2 groups, no reasons', gnums(r1) === '[[1],[2]]' && r1.reasons.length === 0, r1)
+  const r2 = gq([['./CHANGELOG.md'], ['CHANGELOG.md'], ['docs/CHANGELOG.md']])
+  check('group: ./CHANGELOG.md and docs/CHANGELOG.md are append-only', gnums(r2) === '[[1],[2],[3]]', r2)
+  const r3 = gq([['CHANGELOG.md', 'a.js'], ['CHANGELOG.md', 'a.js']])
+  check('group: CHANGELOG.md and a.js shared -> 1 group, the reason names a.js only', gnums(r3) === '[[1,2]]' && JSON.stringify(r3.reasons) === '[{"n":2,"after":1,"via":1,"files":["a.js"]}]', r3)
+  const r4 = gq([['README.md'], ['README.md']], { appendOnly: ['README.md'] })
+  check('group: charter append_only README.md -> 2 groups', gnums(r4) === '[[1],[2]]', r4)
+  check('group: README.md is not append-only by default', gnums(gq([['README.md'], ['README.md']])) === '[[1,2]]')
+  const r5 = gq([['CHANGELOG.md'], ['a.js']])
+  check('group: a list with only CHANGELOG.md is a real file list', gnums(r5) === '[[1],[2]]' && r5.reasons.length === 0, r5)
+  check('group: transitive share -> 1 group of 3', gnums(gq([['x'], ['x', 'y'], ['y']])) === '[[1,2,3]]')
+  const input = [{ n: 1, files: ['a.js'] }, { n: 2, files: ['a.js'] }]
+  const before = JSON.stringify(input)
+  const r7 = P.groupQuests(input, { parallel: true })
+  check('group: parallel -> one group each, overlapWith 2 -> [1], input unchanged', gnums({ groups: r7.groups }) === '[[1],[2]]' && JSON.stringify(r7.overlapWith) === '{"2":[1]}' && JSON.stringify(input) === before, r7)
+  const r7b = gq([['a.js'], ['b.js'], ['a.js', 'b.js']], { parallel: true })
+  check('group: parallel overlapWith 3 -> [1, 2] in input order', JSON.stringify(r7b.overlapWith) === '{"3":[1,2]}', r7b.overlapWith)
+  check('group: parallel ignores append-only paths', JSON.stringify(gq([['CHANGELOG.md'], ['CHANGELOG.md']], { parallel: true }).overlapWith) === '{}')
+  const r8 = gq([['a.js'], null, ['b.js']])
+  check('group: a quest with no file list -> one group, file-less last, with its reason', gnums(r8) === '[[1,3,2]]' && JSON.stringify(r8.reasons) === '[{"n":2,"reason":"no file list"}]', r8)
+  const r8p = gq([['a.js'], null], { parallel: true })
+  check('group: parallel with a file-less quest -> one group each, no reason', gnums(r8p) === '[[1],[2]]' && r8p.reasons.length === 0, r8p)
+  const r8s = gq([['a.js'], ['b.js']], { sequential: true })
+  check('group: sequential -> one group with reason sequential', gnums(r8s) === '[[1,2]]' && r8s.reasons[0].reason === 'sequential', r8s)
+  const r9 = gq([['a.js'], ['a.js']], { sequential: true, parallel: true })
+  check('group: sequential wins over parallel', gnums(r9) === '[[1,2]]' && r9.reasons[0].reason === 'sequential', r9)
+  const r10 = gq([['a b.js', 'c.js\nd'], ['a b.js', 'c.js\nd']])
+  check('group: unsafe shared paths show as <bad path>', JSON.stringify(r10.reasons[0].files) === '["<bad path>","<bad path>"]' && !JSON.stringify(r10.reasons).includes('c.js'), r10.reasons)
+  const r10b = gq([['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'], ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7']])
+  check('group: files cap at 5 then +k more', JSON.stringify(r10b.reasons[0].files) === '["f1","f2","f3","f4","f5","+2 more"]', r10b.reasons)
+  const r11 = gq([['x.js'], ['y.js'], ['x.js', 'y.js']])
+  const rl = P.reasonLine
+  check('reasonLine: linked line for #2 names y.js and #3', rl(r11.reasons[0]) === '#2 runs after #1 (linked through #3: shares y.js)', rl(r11.reasons[0]))
+  check('reasonLine: plain line', rl(r11.reasons[1]) === '#3 runs after #2 (shares y.js)', rl(r11.reasons[1]))
+  const r11v = gq([['a.js', 'c.js'], ['a.js'], ['c.js']])
+  check('reasonLine: via differs from after', r11v.reasons.map(rl).includes('#3 runs after #2 (shares c.js with #1)'), r11v.reasons.map(rl))
+  check('reasonLine: no via and no files', rl({ n: 2, after: 1 }) === '#2 runs after #1', rl({ n: 2, after: 1 }))
+  check('reasonLine: no file list and sequential', rl({ n: 2, reason: 'no file list' }) === '#2 has no planned file list: every quest runs in order' && rl({ n: 2, after: 1, reason: 'sequential' }) === '#2 runs after #1 (--sequential)')
+  check('group: linked case -> 1 group, no empty files, linked entry for #2', gnums(r11) === '[[1,2,3]]' && r11.reasons.every(r => r.files.length) && JSON.stringify(r11.reasons[0]) === '{"n":2,"after":1,"via":3,"files":["y.js"],"linked":true}' && JSON.stringify(r11.reasons[1]) === '{"n":3,"after":2,"via":2,"files":["y.js"]}', r11.reasons)
+  const cases = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/append_only_cases.json', import.meta.url)), 'utf8'))
+  for (const c of cases) check(`append-only case ${JSON.stringify(c.path)} with ${JSON.stringify(c.append_only)}`, P.isAppendOnly(c.path, c.append_only) === c.expected, c)
+  check('isSafeRelPath: plain path yes, space, .. and absolute no', P.isSafeRelPath('src/a.js') && !P.isSafeRelPath('a b') && !P.isSafeRelPath('../a') && !P.isSafeRelPath('/a') && !P.isSafeRelPath(5))
+  const rc = P.resolveCharter({ batch: { append_only: ['./README.md', '../x', '/x', 5, 'docs/a.md'] } })
+  check('charter: batch.append_only keeps plain paths, drops the rest with one warning', JSON.stringify(rc.charter.batch.append_only) === '["README.md","docs/a.md"]' && rc.warnings.length === 1, rc)
+  for (const bad of ['x', 5, { a: 1 }]) {
+    const rb = P.resolveCharter({ batch: { append_only: bad } })
+    check(`charter: batch.append_only ${JSON.stringify(bad)} -> ignored with one warning`, rb.charter.batch.append_only.length === 0 && rb.warnings.length === 1, rb)
+  }
+  check('charter: batch.append_only is a known key', P.CHARTER_KEYS.includes('batch.append_only') && P.DEFAULTS.batch.append_only.length === 0)
+}
 
 // ---------- late-changed-files check and stage times (pure helpers) ----------
 const v51 = Array.from({ length: 51 }, (_, i) => `src/f${i}.js`)
@@ -96,7 +152,7 @@ check('timeline: stages in order, earliest start to latest end, empty ones left 
 
 const R = (angle, verdict, findings = [], floor = false) => ({ angle, floor, result: verdict === null ? null : { verdict, findings } })
 const rejNew = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `New problem ${k}`, where: { file: 'x.js', line: k * 20 } }] })
-const LD = (results, limits = [], round = 2, cap = 6) => P.loopDecision({ round, cap, results, limits })
+const LD = (results, limits = [], round = 2, cap = 6, lowFrom = 3) => P.loopDecision({ round, cap, results, limits, lowFrom })
 const kl1 = E('KL-1', 'Null check missing', 'a.js', 10)
 const repeat = F('Null check missing', 'a.js', 11)
 check('loopDecision: all approve passes', LD([R('a', 'APPROVE'), R('b', 'NO-FINDINGS')]).reason === 'all-approve')
@@ -116,6 +172,36 @@ const rr = LD([R('a', 'APPROVE'), R('b', 'REJECT', [repeat]), R('fl', 'APPROVE',
 check('loopDecision: rerun = not done + floor', rr.rerun_angles.join() === 'b,fl', rr.rerun_angles)
 check('loopDecision: stop at the cap', LD([R('a', 'REJECT', [repeat])], [], 6, 6).stop)
 check('loopDecision: no results does not pass', !LD([]).pass)
+
+// #155: the Low-only stop, the smaller re-run panel and closed reviewers.
+const LOW = (k, sev = 'low') => F(`Low note ${k}`, 'x.js', k * 20, sev)
+const lo3 = LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)]), R('b', 'APPROVE-WITH-NOTES', [LOW(2)])], [], 3)
+check('loopDecision: round 3 with only Low findings passes low-only, with both in to_limit', lo3.pass && lo3.reason === 'low-only' && lo3.to_limit.length === 2 && lo3.to_fix.length === 0, lo3)
+check('loopDecision: round 2 with only Low findings does not pass', !LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)]), R('b', 'APPROVE-WITH-NOTES', [LOW(2)])], [], 2).pass)
+const lm3 = LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)]), R('b', 'APPROVE-WITH-NOTES', [LOW(2, 'medium')])], [], 3)
+check('loopDecision: a Low and a Medium at round 3 do not pass; both go to the fixer', !lm3.pass && lm3.to_fix.length === 2, lm3)
+check('loopDecision: a REJECT with only Low findings blocks the Low-only stop', !LD([R('a', 'REJECT', [LOW(1)])], [], 3).pass)
+check('loopDecision: severity "LOW" counts as Low', LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1, 'LOW')])], [], 3).reason === 'low-only')
+check('loopDecision: a missing severity counts as Medium', !LD([R('a', 'APPROVE-WITH-NOTES', [{ what: 'No severity', where: { file: 'x.js', line: 1 } }])], [], 3).pass)
+check('loopDecision: Lows plus a null result do not pass', !LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)]), R('b', null)], [], 3).pass)
+check('loopDecision: Lows plus a REJECT with no findings do not pass', !LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)]), R('b', 'REJECT', [])], [], 3).pass)
+const cap2 = LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)])], [], 2, 2)
+check('loopDecision: with cap 2, round 2 with only Lows is low-only, not a stop', cap2.pass && !cap2.stop && cap2.reason === 'low-only', cap2)
+const lowFromTwo = LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)])], [], 2, 6, 2)
+check('loopDecision: lowFrom 2 stops at round 2', lowFromTwo.reason === 'low-only')
+const rc = LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)]), R('b', 'APPROVE-WITH-NOTES', [LOW(2, 'medium')]), R('fl', 'APPROVE', [], true)])
+check('loopDecision: rerun = Medium or higher + floor; a Low-only reviewer is closed', rc.rerun_angles.join() === 'b,fl' && rc.closed_angles.join() === 'a', rc)
+const rj = LD([R('a', 'REJECT', [LOW(1)])], [], 2)
+check('loopDecision: a REJECT with a Low is re-run and never closed', rj.rerun_angles.join() === 'a' && rj.closed_angles.length === 0, rj)
+const CL = (angle, floor = false) => ({ angle, floor, result: { verdict: 'CLOSED', findings: [], carried: 2 } })
+const ca = LD([CL('a'), R('fl', 'APPROVE', [], true)], [], 3)
+check('loopDecision: a carried CLOSED result with an approving floor passes closed-approve, not all-approve', ca.pass && ca.reason === 'closed-approve', ca)
+const ck = LD([CL('a'), R('b', 'APPROVE-WITH-NOTES', [repeat])], [kl1], 3)
+check('loopDecision: a carried CLOSED result plus a limit repeat passes known-limits-only', ck.pass && ck.reason === 'known-limits-only', ck)
+check('lowOnly: all Low is true; empty list is true; Medium and missing severity are false', P.lowOnly([{ severity: 'low' }]) === true && P.lowOnly([]) === true && P.lowOnly([{ severity: 'medium' }]) === false && P.lowOnly([{ what: 'x' }]) === false)
+check('loopDecision: a missing lowFrom throws', (() => { try { P.loopDecision({ round: 3, cap: 6, results: [], limits: [], pos: [0, 0, 0] }); return false } catch (e) { return /lowFrom required/.test(e.message) } })())
+const forged = LD([{ angle: 'a', floor: false, result: { verdict: 'CLOSED', findings: [] } }], [], 3)
+check('loopDecision: a CLOSED verdict with no carried mark is not done', !forged.pass, forged)
 
 // ---------- quest log (#131): the four rules and questStats ----------
 const FX = n => JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/${n}`, import.meta.url)), 'utf8'))
@@ -518,6 +604,9 @@ function passReport(p, over = {}) {
     checks: Array.from({ length: n }, (_, i) => ({ i: i + 1, command: 'c', status: 'pass', seconds: 1 })), up: tester ? 'pass' : 'skipped', steps }, over)))
 }
 
+const PBS = 'abcdef0123456789abcdef0123456789abcdef01'
+const PB = '/tmp/cq/plan-base-abcdef012345'
+
 async function run(issues, charter = {}, rules = [], extra = {}) {
   const calls = []
   const counts = new Map()
@@ -539,10 +628,11 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   const pipeline = (items, ...stages) => Promise.all(items.map(async (it, i) => { let r = it; for (const s of stages) r = await s(r, it, i); return r }))
   const args = Object.assign({
     version: 2, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
-    plugin_root: '/tmp/plugin', charter_raw: charter, sequential: false, contracts: CC(),
+    plugin_root: '/tmp/plugin', plan_base_sha: PBS, charter_raw: charter, sequential: false, parallel: false, contracts: CC(),
     issues: issues.map(i => Object.assign({ title: `Issue ${i.n}`, url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, i)),
   }, extra, { main: undefined })
   const logs = []
+  const logAt = []
   const RealDate = Date
   const realRandom = Math.random
   globalThis.Date = class extends RealDate {
@@ -551,8 +641,8 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   }
   Math.random = () => { throw new Error('Math.random() in the script') }
   try {
-    const res = await (extra.main || main)(args, agent, parallel, pipeline, m => { logs.push(String(m)) }, () => {}, { total: null }, null)
-    return { res, calls, log: logs, q: n => res.quests.find(x => x.n === n), has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
+    const res = await (extra.main || main)(args, agent, parallel, pipeline, m => { logs.push(String(m)); logAt.push(calls.length) }, () => {}, { total: null }, null)
+    return { res, calls, log: logs, logAt, q: n => res.quests.find(x => x.n === n), has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
   } finally { globalThis.Date = RealDate; Math.random = realRandom }
 }
 
@@ -611,13 +701,41 @@ const cases_ = [
     const kl = await run(ONE, { merge: { allowed: true, when: ['known_limits'] } })
     check('no merge on a plain approve without plain_approve in merge.when', !kl.has(/after: merge$/))
   }],
+  ['plan base: plan agents read the read-only copy of origin/<base>', async () => {
+    const low = { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }
+    const r = await run(ONE, {}, [[/plan r1: correctness$/, low]])
+    const want = p => p.includes(PB) && p.includes('Do not read repository files from /tmp/repo')
+    check('plan base: council reviewer names the folder', want(r.find(/plan r1: correctness$/).prompt), r.find(/plan r1: correctness$/).prompt)
+    check('plan base: parliament reviewer names the folder', want(r.find(/plan r1: grumpy-code-reviewer$/).prompt))
+    check('plan base: planner names the folder', want(r.find(/plan: planner$/).prompt))
+    check('plan base: plan fixer names the folder', want(r.find(/plan fix r1$/).prompt))
+    check('plan base: build reviewer does not', !r.find(/build r1: tests$/).prompt.includes(PB))
+    check('plan base: no warning on the normal path', r.res.warnings.length === 0, r.res.warnings)
+    const none = await run(ONE, {}, [], { plan_base_sha: undefined })
+    check('plan base: missing sha -> one warning and the local checkout', none.res.warnings.filter(w => /plan_base_sha/.test(w)).length === 1 && /repository files: \/tmp\/repo/.test(none.find(/plan r1: correctness$/).prompt), none.res.warnings)
+    for (const bad of ['abcdef0', 'zzzzzz0123456789abcdef0123456789abcdef01', PBS + '\n']) {
+      const b = await run(ONE, {}, [], { plan_base_sha: bad })
+      const prompts = b.calls.map(c => c.prompt).join('\n')
+      check(`plan base: bad sha ${JSON.stringify(bad)} -> warning, fallback, value not in prompts`, b.res.warnings.some(w => /plan_base_sha/.test(w)) && !prompts.includes('plan-base-') && !prompts.includes(bad.trim()), b.res.warnings)
+    }
+  }],
+  ['plan base: a quest with another base reads the local checkout, one warning', async () => {
+    const r = await run([{ n: 1 }, { n: 2, base: 'dev' }], {}, [[/plan r1: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }]])
+    const dev = c => /^#2 /.test(c.label)
+    const devPlan = r.calls.filter(c => dev(c) && /plan/.test(c.label))
+    check('plan base: dev quest prompts name the local checkout, not the folder', devPlan.length > 0 && devPlan.every(c => !c.prompt.includes(PB)), devPlan.map(c => c.label))
+    check('plan base: dev planner and fixer name origin/dev', /origin\/dev/.test(r.find(/^#2 plan: planner$/).prompt) && r.has(/^#2 plan fix r1$/) && /origin\/dev/.test(r.find(/^#2 plan fix r1$/).prompt))
+    check('plan base: main quest names the folder', r.find(/^#1 plan: planner$/).prompt.includes(PB))
+    const w = r.res.warnings.filter(x => /#2/.test(x))
+    check('plan base: exactly one warning, naming the dev quest', r.res.warnings.length === 1 && w.length === 1, r.res.warnings)
+  }],
   ['plan: fixable note -> fixer, round 2 approves', async () => {
     const r = await run(ONE, {}, [[/plan r1: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }]])
     check('note: one plan fixer call', r.count(/plan fix r1$/) === 1)
-    check('note: round 2 runs, no round 3', r.has(/plan r2: correctness$/) && !r.has(/plan r3: /))
+    check('note: a Low-only reviewer closes after round 1; round 2 is the floor and no round 3', !r.has(/plan r2: correctness$/) && !r.has(/plan r3: /) && r.q(1).log.loops.plan[0].reason === 'closed-approve', r.q(1).log.loops)
   }],
   ['plan: note recorded as a known limit -> round 2 repeat passes known-limits-only', async () => {
-    const note = { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Estimate is vague', where: { section: 'Estimate' } }] }
+    const note = { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'Estimate is vague', where: { section: 'Estimate' } }] }
     const r = await run(ONE, {}, [[/plan r[12]: correctness$/, note], [/plan fix r1$/, fixAll('limit')]])
     check('kl-only: round 2 ran', r.has(/plan r2: correctness$/))
     check('kl-only: no round 3 and no round-2 fixer', !r.has(/plan r3: /) && !r.has(/plan fix r2/))
@@ -1001,6 +1119,54 @@ const cases_ = [
     clearTimeout(t)
     check('separate: #2 build started before #1 build was released', secondStarted && sep.idx(/#2 build: implement/) < sep.idx(/#1 build r1: diff/))
   }],
+  ['#156: append-only share, reasons, --parallel and charter key', async () => {
+    const gate = async (extra) => {
+      let release
+      let secondStarted = false
+      const g = new Promise(res => { release = res })
+      const t = setTimeout(() => release(), 2000)
+      const r = await run([{ n: 1 }, { n: 2 }], extra.charter || {}, [
+        [/#(\d) plan: planner$/, (p, k, m) => ({ files: extra.files(m[1]), open_questions: 0 })],
+        [/#1 build: implement$/, async () => { await g; return { ok: true, head_sha: H1 } }],
+        [/#2 build: implement$/, () => { secondStarted = true; release(); return { ok: true, head_sha: H1 } }]].concat(extra.rules || []), extra.args || {})
+      clearTimeout(t)
+      return { r, secondStarted }
+    }
+    const cl = await gate({ files: () => ['CHANGELOG.md'] })
+    check('changelog only: the builds overlap', cl.secondStarted && cl.r.idx(/#2 build: implement/) < cl.r.idx(/#1 build r1: diff/), cl.r.log)
+    check('changelog only: no order reason', cl.r.res.order_reasons.length === 0 && !cl.r.log.some(l => /runs after/.test(l)))
+    const sh = await run([{ n: 1 }, { n: 2 }], {}, [[/#(\d) plan: planner$/, () => ({ files: ['src/a.js', 'CHANGELOG.md'], open_questions: 0 })]])
+    const li = sh.log.findIndex(l => /#2 runs after #1 \(shares .*a\.js/.test(l))
+    check('shared file: the reason line is logged before the first #1 worktree call', li >= 0 && sh.logAt[li] <= sh.idx(/#1 worktree/), sh.log)
+    check('shared file: order_reasons names a.js only', JSON.stringify(sh.res.order_reasons[0].files) === '["src/a.js"]', sh.res.order_reasons)
+    const nf = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 plan: planner$/, { files: [], open_questions: 0 }]])
+    check('no file list: log line and order_reasons', nf.log.some(l => /#1 has no planned file list/.test(l)) && nf.res.order_reasons.some(r => r.reason === 'no file list'), nf.log)
+    const pa = await gate({ files: () => ['src/a.js'], args: { parallel: true } })
+    check('parallel: #2 build starts before #1 is released', pa.secondStarted && pa.r.idx(/#2 build: implement/) < pa.r.idx(/#1 build r1: diff/), pa.r.log)
+    check('parallel, merges off: #2 line says overlaps #1', pa.r.q(2).line.includes('overlaps #1: run /chaos:quest #2 again after #1 merges'), pa.r.q(2).line)
+    const pm = await run([{ n: 1 }, { n: 2 }], MERGE, [], { parallel: true })
+    check('parallel, both merge: no overlaps hint', pm.q(1).result === 'merged' && pm.q(2).result === 'merged' && !pm.q(2).line.includes('overlaps') && !pm.q(2).overlaps_merged, pm.q(2).line)
+    const pc = await run([{ n: 1 }, { n: 2 }], MERGE, [[/#2 bot read \d+$/, bot('REJECT', [BF('Problem', 'medium')])]], { parallel: true })
+    check('parallel, #2 hands over, #1 merges: #2 keeps overlaps #1', pc.q(2).overlaps_merged === true && pc.q(1).result === 'merged' && pc.q(2).result !== 'merged' && pc.q(2).line.includes('overlaps #1 (merged): run /chaos:quest #2 again') && !pc.q(2).line.includes('after #1 merges'), pc.q(2).line)
+    const ps = await run([{ n: 1 }, { n: 2 }], {}, [], { parallel: true, sequential: true })
+    check('sequential: the log has the --sequential line once', ps.log.filter(l => l === '--sequential: every quest runs in order').length === 1 && ps.res.order_reasons[0].line === '#2 runs after #1 (--sequential)', ps.log)
+    const lk = await run([{ n: 1 }, { n: 2 }, { n: 3 }], {}, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: [['x.js'], ['y.js'], ['x.js', 'y.js']][m[1] - 1], open_questions: 0 })]])
+    check('linked quests: the log names y.js and #3 for #2', lk.log.some(l => l === '#2 runs after #1 (linked through #3: shares y.js)') && lk.res.order_reasons[0].line === '#2 runs after #1 (linked through #3: shares y.js)', lk.log)
+    check('sequential with parallel: one ordered group', ps.idx(/#2 worktree/) > ps.idx(/#1 after: hand over/), ps.log)
+    const ro = await gate({ files: () => ['README.md'], rules: [[/ r1: diff$/, { files: ['README.md'] }]], charter: { batch: { append_only: ['./README.md'] } } })
+    check('charter append_only: README.md share builds at once, no warning', ro.secondStarted && ro.r.idx(/#2 build: implement/) < ro.r.idx(/#1 build r1: diff/) && !ro.r.res.warnings.some(w => /charter/.test(w)) && ro.r.res.batch_warnings.length === 0, [ro.secondStarted, ro.r.res.batch_warnings, ro.r.log])
+    const rc = await run([{ n: 1 }, { n: 2 }], { batch: { append_only: ['README.md'] } }, [[/ r1: diff$/, { files: ['src/x.js', 'README.md'] }], [/#(\d) plan: planner$/, { files: ['src/x.js'], open_questions: 0 }]])
+    check('batch_warnings: a charter append-only README.md is not listed', rc.res.batch_warnings.length === 0, rc.res.batch_warnings)
+    const p3 = await run([{ n: 1 }, { n: 2 }, { n: 3 }], {}, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: [['a.js'], ['b.js'], ['a.js', 'b.js']][m[1] - 1], open_questions: 0 })]], { parallel: true })
+    check('parallel, 3 quests: #3 says overlaps #2, the last one', p3.q(3).line.includes('overlaps #2') && !p3.q(3).line.includes('overlaps #1'), p3.q(3).line)
+    const p3m = await run([{ n: 1 }, { n: 2 }, { n: 3 }], MERGE, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: [['a.js'], ['b.js'], ['a.js', 'b.js']][m[1] - 1], open_questions: 0 })], [/#[13] bot read \d+$/, bot('REJECT', [BF('Problem', 'medium')])]], { parallel: true })
+    check('parallel, one sharer merged and one open: #3 names the open #1', p3m.q(2).result === 'merged' && p3m.q(3).line.includes('overlaps #1: run /chaos:quest #3 again after #1 merges') && !p3m.q(3).line.includes('(merged)') && !p3m.q(3).line.includes('overlaps #2'), p3m.q(3).line)
+    const diffCl = [[/ r1: diff$/, { files: ['src/x.js', 'CHANGELOG.md'] }], [/#(\d) plan: planner$/, { files: ['src/x.js'], open_questions: 0 }]]
+    const bw = await run([{ n: 1 }, { n: 2 }], {}, diffCl)
+    check('batch_warnings: a shared CHANGELOG.md is not listed', bw.res.batch_warnings.length === 0, bw.res.batch_warnings)
+    const bwb = await run([{ n: 1 }, { n: 2 }], {}, [[/ r1: diff$/, { files: ['src/x.js', 'b.js'] }], [/#(\d) plan: planner$/, { files: ['src/x.js'], open_questions: 0 }]])
+    check('batch_warnings control: a shared b.js is listed once', bwb.res.batch_warnings.length === 1 && /b\.js/.test(bwb.res.batch_warnings[0]), bwb.res.batch_warnings)
+  }],
   ['trial mode off and mode checks with no commands: no trial agent, no guard line', async () => {
     for (const charter of [{ trial: { mode: 'off' }, checks: { commands: ['npm test'] } }, {}]) {
       const r = await run(ONE, Object.assign({}, MERGE, charter))
@@ -1263,6 +1429,7 @@ const cases_ = [
       [/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]]
     const r = await run(PR, {}, rules)
     check('resume docs: the rebuild asks for the builder marker', r.find(/bot: rebuild$/).prompt.includes('<!-- chaos:quest builder kind=... -->'))
+    check('resume: the rebuild asks for the auto=1 marker', r.find(/bot: rebuild$/).prompt.includes('auto=1') && r.find(/bot: rebuild$/).prompt.includes('auto_low'))
     check('resume docs: the bot fix runs as doc-bard', r.find(/bot fix r1$/).prompt.includes('/tmp/plugin/agents/doc-bard.md'), r.calls.map(c => c.label))
     check('resume docs: no warning', !r.res.warnings.some(x => /builder kind|plan kind/.test(x)), r.res.warnings)
     const none = await run(PR, {}, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]])
@@ -1290,6 +1457,11 @@ const cases_ = [
     check('capture docs: builder kind and specialist from the contracts', !!b && b.kind === 'docs' && b.specialist === CONTRACTS.build.builders.docs.specialist, b)
     check('capture docs: the implement prompt names doc-bard', r.find(/build: implement$/).prompt.includes('/tmp/plugin/agents/doc-bard.md'))
     check('capture docs: no builder kind warning', !r.res.warnings.some(x => /builder kind/.test(x)), r.res.warnings)
+  }],
+  ['capture: a limit with auto_low from a posted plan keeps low_limits at 1 on a resumed run', async () => {
+    const r = await run([{ n: 1, plan_comment_ids: [5] }], {}, [
+      [/capture$/, { files: ['src/a.js'], kind: 'code', parts_found: 1, parts_expected: 1, open_questions_unanswered: 0, limits: [{ id: 'KL-1', severity: 'low', what: 'Wording gap', reason: 'Low, after round 3', auto_low: true }] }]])
+    check('capture auto_low: the resumed run counts the limit as a low limit', r.q(1).log.low_limits === 1 && r.q(1).known_limits.length === 1, r.q(1).log)
   }],
   ['builder: the guards stay in code with empty contract rules', async () => {
     const r = await run(ONE, {}, ALL_FIX, { contracts: CC(c => { c.build.work_rules = []; c.build.fixer_rules = [] }) })
@@ -1546,12 +1718,61 @@ const cases_ = [
     check('round notes: loop round 3 has both notes', p(3).includes('NOTE TWO') && p(3).includes('NOTE THREE.'))
   }],
   ['review: rerun_from_round is read from the contract', async () => {
-    const r = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce]], { contracts: CC(c => { c.review.loop.rerun_from_round = 2 }) })
-    check('rerun_from_round 2: round 2 runs only the angle that is not done', r.has(/plan r2: correctness$/) && !r.has(/plan r2: risk$/) && !r.has(/plan r2: scope$/))
-    const d = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce]])
-    check('rerun_from_round 3 (default): round 2 runs every angle', d.has(/plan r2: risk$/) && d.has(/plan r2: scope$/))
-    const d3 = await run(ONE, {}, [[/plan r[12]: correctness$/, rejNew]])
-    check('rerun_from_round 3 (default): round 3 runs only the angle that is not done', d3.has(/plan r3: correctness$/) && !d3.has(/plan r3: risk$/) && !d3.has(/plan r3: scope$/))
+    const r = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce]])
+    check('rerun_from_round 2 (default): round 2 runs only the angle that is not done', r.has(/plan r2: correctness$/) && !r.has(/plan r2: risk$/) && !r.has(/plan r2: scope$/))
+    const d = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce]], { contracts: CC(c => { c.review.loop.rerun_from_round = 3 }) })
+    check('rerun_from_round 3: round 2 runs every angle', d.has(/plan r2: risk$/) && d.has(/plan r2: scope$/))
+    const d3 = await run(ONE, {}, [[/plan r[12]: correctness$/, rejNew]], { contracts: CC(c => { c.review.loop.rerun_from_round = 3 }) })
+    check('rerun_from_round 3: round 3 runs only the angle that is not done', d3.has(/plan r3: correctness$/) && !d3.has(/plan r3: risk$/) && !d3.has(/plan r3: scope$/))
+  }],
+  ['loop (#155): Low-only stop, closed reviewers and the smaller re-run panel', async () => {
+    const lowNew = (p, k) => ({ verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: `Low wording gap ${'abcdefgh'[k]}`, where: { file: 'x.js', line: k * 20 } }] })
+    const awnOne = { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Wording gap in the intro', where: { file: 'x.js', line: 5 } }] }
+    // 9: a stale result must not keep its Low open; the loop passes closed-approve in round 2.
+    const s9 = await run(ONE, {}, [[/plan r1: correctness$/, awnOne], [/plan r1: risk$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Risk gap', where: { section: 'Risks' } }] }]])
+    check('9: round 2 runs the REJECT angle and not the Low-only angle', s9.has(/plan r2: risk$/) && !s9.has(/plan r2: correctness$/))
+    check('9: the loop passes in round 2 as closed-approve and no round 3 runs', !s9.has(/plan r3: /) && s9.q(1).log.loops.plan[0].reason === 'closed-approve' && s9.q(1).log.loops.plan[0].rounds === 2, s9.q(1).log.loops)
+    check('9: the round-2 fixer is not called and the round-1 fixer holds the Low', !s9.has(/plan fix r2$/) && s9.find(/plan fix r1$/).prompt.includes('Wording gap in the intro'))
+    const v2 = s9.q(1).log.verdicts.find(v => v.stage === 'plan' && v.round === 2)
+    check('9: the round-2 record shows correctness CLOSED, never APPROVE', v2 && v2.verdicts.correctness === 'CLOSED', v2)
+    const post9 = s9.find(/plan: post$/).prompt
+    check('9: the plan post header counts the closed reviewers', post9.includes('1 reviewers closed on Low findings') && !post9.includes('undefined'), post9.slice(-700))
+    // 10: the #124 shape. A floor reviewer gives a new Low every round; the stop comes at round 3.
+    const s10 = await run(ONE, {}, [[/plan r\d+: grumpy-code-reviewer$/, lowNew]])
+    check('10: the fixer runs in rounds 1 and 2, not in round 3', s10.has(/plan fix r1$/) && s10.has(/plan fix r2$/) && !s10.has(/plan fix r3$/) && !s10.has(/plan r4: /))
+    const l10 = s10.q(1).log
+    check('10: the loop passes low-only at round 3', JSON.stringify(l10.loops.plan.map(l => [l.rounds, l.reason])) === '[[3,"low-only"]]', l10.loops)
+    check('10: the Low is a Known limit with the real round in the reason', s10.q(1).known_limits.length === 1 && s10.find(/plan: post$/).prompt.includes('Low, after round 3'), s10.q(1).known_limits)
+    check('10: the plan post holds the limit and the low-only header', s10.find(/plan: post$/).prompt.includes('Low wording gap') && s10.find(/plan: post$/).prompt.includes('stopped at round 3 with only Low findings open'))
+    check('10: low_limits and known_limits are both 1', l10.low_limits === 1 && l10.known_limits === 1, l10)
+    check('10: the hidden kl comment marks the automatic Low', /<!-- kl id=KL-\d+ [^>]*auto=1 -->/.test(s10.find(/plan: post$/).prompt), s10.find(/plan: post$/).prompt.slice(-600))
+    // 10d: a limit that the fixer writes is not an automatic Low limit.
+    const s10d = await run(ONE, {}, [[/plan r1: correctness$/, awnOne], [/plan fix r1$/, fixAll('limit')]])
+    check('10d: a fixer limit counts in known_limits, not in low_limits', s10d.q(1).log.known_limits === 1 && s10d.q(1).log.low_limits === 0, s10d.q(1).log)
+    check('10d: a fixer limit has no auto marker', !s10d.find(/plan: post$/).prompt.includes('auto=1'))
+    const s10e = await run(ONE, {}, [[/plan r1: correctness$/, awnOne], [/plan fix r1$/, (p, k) => { const r = fixAll('limit')(p, k); r.outcomes.forEach(o => { o.reason = 'Low, after round 1' }); return r }]])
+    check('10e: a fixer limit with the reserved reason text is not an automatic Low limit', s10e.q(1).log.known_limits === 1 && s10e.q(1).log.low_limits === 0, s10e.q(1).log)
+    // 10b: a non-floor reviewer with only Lows closes; the loop does not wait for round 3.
+    const s10b = await run(ONE, {}, [[/plan r\d+: correctness$/, lowNew]])
+    check('10b: closed-approve at round 2 with correctness=CLOSED, no round 3', JSON.stringify(s10b.q(1).log.loops.plan.map(l => [l.rounds, l.reason])) === '[[2,"closed-approve"]]' && !s10b.has(/plan r3: /) && s10b.log.some(l => /plan r2:.*correctness=CLOSED/.test(l)), s10b.q(1).log.loops)
+    // 10c: a REJECT with only Lows keeps running and never stops low-only or closed-approve.
+    const rejLow = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'low', what: `Reject on low ${'abcdefgh'[k]}`, where: { file: 'x.js', line: k * 20 } }] })
+    const s10c = await run(ONE, {}, [[/plan r\d+: correctness$/, rejLow]])
+    check('10c: correctness runs in rounds 2 and 3 and no loop passes low-only or closed-approve', s10c.has(/plan r2: correctness$/) && s10c.has(/plan r3: correctness$/) && !s10c.q(1).log.loops.plan.some(l => l.reason === 'low-only' || l.reason === 'closed-approve'), s10c.q(1).log.loops)
+    check('10c: the loop ends at the cap as not-converged', s10c.q(1).log.loops.plan.length > 0 && s10c.q(1).log.loops.plan.every(l => l.reason === 'not-converged') && s10c.q(1).result === 'plan-not-converged', [s10c.q(1).log.loops, s10c.q(1).result])
+    // 11: the bot-fix loop uses the same rule.
+    const botRules = extra => [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')]].concat(extra)
+    const s11 = await run(ONE, {}, botRules([[/bot-fix r\d+: grumpy-code-reviewer$/, lowNew]]))
+    check('11: the bot-fix loop passes low-only at round 3', s11.q(1).log.loops.bot_fix.some(l => l.reason === 'low-only' && l.rounds === 3) && !s11.has(/bot-fix r4: /), s11.q(1).log.loops)
+    // 11b: late-check cost. The round-1 fixer reports a new file outside the round-1 diff.
+    const late = (cc, extra = []) => run(ONE, {}, [[/build r\d+: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]].concat(extra), cc ? { contracts: CC(cc) } : {})
+    const l2 = await late(null)
+    check('11b (rerun from 2): a late check runs: two panel picks, scoped council in round 4, low-only in round 4', l2.count(/build: panel$/) === 2 && l2.has(/build r4: correctness$/) && l2.find(/build r4: correctness$/).prompt.includes('Scope: only these files') && l2.q(1).log.loops.build.some(l => l.reason === 'low-only' && l.rounds === 4), l2.q(1).log.loops)
+    check('11b: the late low-only Known limit holds the real round 4', l2.calls.some(c => (c.prompt || '').includes('Low, after round 4')) && l2.q(1).log.low_limits >= 1, l2.q(1).known_limits)
+    const l3 = await late(c => { c.review.loop.rerun_from_round = 3 }, [[/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
+    check('11b (rerun from 3): round 2 is a full round, so no late check', l3.count(/build: panel$/) === 1 && !l3.has(/build r4: /), l3.calls.map(c => c.label))
+    const rc2 = l2.calls.filter(c => /build (r\d+: (?!diff)|: panel)/.test(c.label)).length, rc3 = l3.calls.filter(c => /build (r\d+: (?!diff)|: panel)/.test(c.label)).length
+    check('11b: the late check adds review calls: 14 with re-runs from round 2, 12 from round 3', rc2 === 14 && rc3 === 12, [rc2, rc3])
   }],
   ['loop: council and parliament review together in round 1, one fixer', async () => {
     const rej = f => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: f, where: { file: 'src/a.js', line: 3 } }] })
@@ -1575,7 +1796,7 @@ const cases_ = [
   ['loop: mutations in round 1 of the build only', async () => {
     const tests = CONTRACTS.review.council.build.find(a => a.key === 'tests').angle
     const exp = (mut, seq) => tests.replace('MUT', String(mut)).replace('BASE', 'main').split('<wt>').join('/tmp/wt').split('<issue-dir>').join('/tmp/cq/issue-1').split('<seq>').join(String(seq))
-    const r = await run(ONE, {}, ALL_FIX)
+    const r = await run(ONE, {}, ALL_FIX, { contracts: CC(c => { c.review.loop.rerun_from_round = 3 }) })
     const mut = 5 // the review.max_mutations default
     check('tests r1: the contract text with the mutation limit and round 1', r.find(/build r1: tests$/).prompt.includes(exp(mut, 1)) && /round 1\./.test(r.find(/build r1: tests$/).prompt))
     check('tests r2: the same text with 0', r.find(/build r2: tests$/).prompt.includes(exp(0, 2)))
@@ -1599,7 +1820,7 @@ const cases_ = [
     check('log (late check past the cap): a build loop of 4 rounds, not-converged', JSON.stringify(A3.q(1).log.loops.build.map(l => [l.rounds, l.reason])) === '[[4,"not-converged"]]', A3.q(1).log.loops)
     const B3 = await capped([])
     check('cap: a passing check past the cap goes on to ship', B3.has(/build r4: correctness$/) && B3.has(/ ship$/) && B3.q(1).result === 'handed-over', B3.q(1))
-    const full = await run(ONE, {}, [[/build r1: grumpy-code-reviewer$/, rejNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
+    const full = await run(ONE, {}, [[/build r1: grumpy-code-reviewer$/, rejNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]], { contracts: CC(c => { c.review.loop.rerun_from_round = 3 }) })
     check('late: a file that a full council round read gets no check', !full.has(/build r3: /) && !full.calls.some(c => c.prompt.includes('Scope: only these files')))
     const perf = await base(['src/new.js'], [[/build r3: diff$/, { files: ['src/a.js', 'src/new.js'] }]], { review: { extra_angles: [{ key: 'perf', role: 'perf', angle: 'Speed.', stage: 'build', floor: false }] } })
     check('late: an extra build angle must run too for a round to count as full', perf.has(/build r1: perf$/) && !perf.has(/build r3: perf$/) && perf.has(/build r4: perf$/) && perf.find(/build r4: perf$/).prompt.includes('Scope: only these files'))

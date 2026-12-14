@@ -68,7 +68,7 @@ The script runs these stages for each quest:
 
 | Stage | What happens |
 |---|---|
-| **Plan** | A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
+| **Plan** | The plan stage reads `origin/<base>` from a read-only `<work dir>/plan-base-<sha12>` (first 12 characters of the SHA), not your checkout. The quest warns when your checkout is behind. The folder shows in `git worktree list` of your repository. A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
 | **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
@@ -126,7 +126,13 @@ repository, so no charter key changes it. In short:
   passes.
 - In round 1 the council angles and the panel review at the same time. One fixer
   gets one combined list of findings.
-- From round 3, only the reviewers that are not done run again, plus the floor.
+- From round 2, only a reviewer with an open Medium or higher finding, a `REJECT`, or no usable
+  result runs again, plus the floor. A reviewer that does not run again is recorded as `CLOSED`,
+  never as an approval. When the floor approves and every other reviewer approved or closed, the
+  loop passes as `closed-approve`.
+- From round 3, the loop stops when every open finding is Low (`low-only`). The quest writes each
+  Low to Known limits with the reason "Low, after round N". A `REJECT` never triggers this stop.
+  With a cap below 3, the stop starts at the cap.
 - When the loop passes, a file that a fix changed after the last round in which
   every council angle ran, and that was not in the diff of that round, gets a
   check, on those files only. The check runs once even when the loop is at its
@@ -458,13 +464,35 @@ collaborator) and run the command again. The capture stage reads the answers.
 ## Many issues in one run
 
 - Quests run in parallel. After every plan is ready, quests that share a planned
-  file run one after the other, in the order given. `--sequential` runs every
-  quest in order.
+  file run one after the other, in the order given. Files that are append-only
+  do not count (see below). `--sequential` runs every quest in order.
+- Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
+  append-only by default, because the sync step joins two changelog edits safely.
+  A repository can name more exact paths in the charter key `batch.append_only`.
+  `README.md` is not on the default list: its lines are edited, not only added.
+  List only files that quests add to, never files that quests edit. Two edits to the
+  same line conflict, and the sync step then sends the conflict to the resolve agent like any code conflict.
+- When quests still run in order, the run logs the files that caused the order
+  before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
+  The result also lists them in `order_reasons`, each with a `line` that holds this text.
+- `--parallel` builds every quest at the same time, even when plans share files.
+  Merge the pull requests one at a time. A quest that shares a path with an earlier
+  quest and did not merge gets the `overlaps` hint. With merges on, `--parallel` can
+  auto-merge code conflict resolutions that no person read. Use it with merges off,
+  or check the synced pull requests. `--sequential` wins when both arrive.
+  A quest with no planned file list gets no `overlaps` hint under `--parallel`; the
+  `batch_warnings` check after the build still applies.
+- Speed: with merges on, each later quest can need one sync and one more bot round
+  for each sibling that merges first (up to 3 syncs). A batch of 3 does not finish 3
+  times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
   `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
   stack branches. After you merge one pull request of a batch, run `/chaos:quest`
   again: the sync step brings the other pull requests up to date.
+  Under `--parallel`, when every quest that shares a path has merged, the line says
+  `overlaps #<m> (merged): run /chaos:quest #<n> again`, because the quest was built
+  without that change.
 - The runtime runs about 6 agents at a time in one workflow; extra calls wait.
   One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
   Raise it only when your Claude Code version runs more agents at a time.
@@ -488,7 +516,8 @@ codes, so it holds no transcript text and no personal data:
 - the rounds and the end reason of each review loop (`plan`, `build`, `bot_fix`),
   the verdict token of each reviewer in each round, and the bot rounds with their
   verdicts;
-- the count of fallbacks for each reviewer, the count of known limits, and the
+- the count of fallbacks for each reviewer, the count of known limits, the count of
+  automatic Low limits (`low_limits`), and the
   seconds each stage took.
 
 There is no `tokens` key: the Workflow result gives no token counts today.
@@ -528,7 +557,7 @@ changes quest and never installs a plugin.
 | `loop-cap` | one or more review loops stopped `not-converged` |
 | `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
 | `common-stop` | a stop reason other than `approved`, `known-limits` and `no-bot` appears in 2 or more stopped, handed-over or error quests |
-| `many-limits` | the median of known limits for each quest is 3 or more |
+| `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0 |
 | `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
 | `window-truncated` | the list of closed issues has 200 entries |
 
@@ -677,6 +706,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
+| `batch.append_only` | `[]` | Exact repo-relative paths that quests only add to. They add to the built-in `CHANGELOG.md` rule and do not make quests wait for each other. |
 | `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 
@@ -830,6 +860,13 @@ cleanup is off), remove the worktree from your checkout:
 ```
 git worktree remove "${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt"
 git worktree prune
+```
+
+A plan-base folder that the 12-hour sweep did not remove needs two commands:
+
+```
+chmod -R u+w "<work dir>/plan-base-<sha12>"
+git -C <repo_path> worktree remove --force "<work dir>/plan-base-<sha12>"
 ```
 
 You may then delete the issue folder. Keep it while the pull request is open:
