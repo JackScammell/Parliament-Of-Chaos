@@ -159,7 +159,7 @@ by = {s["id"][0]: s for s in o["sessions"]}
 check("a #42 text match is weighted 3x", by["a"]["score"] >= 2 * 3 + 2, by["a"])
 check("branch-only match scores 5 and gets the first-turns window", by["c"]["score"] == 5 and len(by["c"]["windows"]) == 1 and len(by["c"]["windows"][0]) == 2, by["c"])
 code, o, se = search(proj, "--limit", "2")
-check("--limit keeps the top N", [s["id"][0] for s in o["sessions"]] == ["a", "c"] and o["truncated"] is True, o)
+check("--limit keeps the top N", [s["id"][0] for s in o["sessions"]] == ["a", "c"] and o["truncated"] is True and o["sessions_matched"] == 3, o)
 proj = home("p6c")
 for c in "abcdefghij":
     put(proj, "-work-demo", S(c), [rec("2026-12-01T09:00:%02dZ" % (ord(c) - 96), ("widget cache " + "y" * 900), role="user" if i % 2 else "assistant", sessionId=S(c)[:-6]) for i in range(9)])
@@ -184,7 +184,15 @@ put(proj, "-work-demo", SID + ".jsonl", [
     rec("2026-12-01T09:00:02Z", "widget cache <my-widget> fails to render")])
 code, o, se = search(proj)
 blob = json.dumps(o)
-check("no e-mail fragment at either cut", o and "admin@" not in blob and "admin@exa" not in blob and "<e-" in blob, blob)
+check("no e-mail fragment at either cut", o and "admin@" not in blob and "admi" not in blob and "<e-" in blob, blob)
+check("no e-mail fragment at the KEEP cut", "admin@" not in lore.turn_of(json.loads(rec("2026-12-01T09:00:00Z", pad(1990) + em + " tail")))[1])
+long_url = "https://x/" + "a" * 19980 + " sk-ABCDEFGHIJKLMNOPQRSTUV"
+check("a key crossing the raw cut leaves no sk- fragment", "sk-" not in lore.turn_of(json.loads(rec("2026-12-01T09:00:00Z", long_url)))[1])
+# a turn from a folder outside the worktrees is not kept, even in an in-scope file
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache inside"),
+    rec("2026-12-01T09:00:01Z", "widget cache elsewhere", cwd="/other/repo")])
+code, o, se = search(proj)
+check("turn of another folder not kept", "inside" in json.dumps(o) and "elsewhere" not in json.dumps(o), o)
 put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "<my-widget> fails to render, widget cache"),
     rec("2026-12-01T09:00:01Z", "<some-tag a=1>machine text widget cache</some-tag>")])
 code, o, se = search(proj)

@@ -225,7 +225,12 @@ def turn_of(rec):
         return None
     # Privacy boundary: turn text is redacted here, once, BEFORE any cut, so a cut cannot
     # leave the start of a secret. Later steps only cut.
-    return ("person" if t == "user" else "agent", redact(text.strip()[:RAW_CHARS])[:KEEP_CHARS])
+    full = text.strip()
+    raw = full[:RAW_CHARS]
+    if len(full) > RAW_CHARS and not full[RAW_CHARS].isspace() and not raw[-1].isspace():
+        # the cut splits a token: drop it, so no partial secret reaches redact()
+        raw = raw.rsplit(None, 1)[0] if len(raw.split(None, 1)) > 1 else ""
+    return ("person" if t == "user" else "agent", redact(raw)[:KEEP_CHARS])
 
 
 def in_scope(cwd, trees):
@@ -254,8 +259,8 @@ def read_session(path, trees, since_ts, stats):
             if rec.get("type") not in KNOWN_TYPES:
                 stats["unknown_records"] += 1
             cwd = rec.get("cwd")
-            if isinstance(cwd, str) and in_scope(cwd, trees):
-                scope = True
+            rec_in = isinstance(cwd, str) and in_scope(cwd, trees)
+            scope = scope or rec_in
             sid = rec.get("sessionId")
             if isinstance(sid, str):
                 ids.add(sid)
@@ -268,7 +273,7 @@ def read_session(path, trees, since_ts, stats):
             if ts[:19] < since_ts:
                 continue
             t = turn_of(rec)
-            if t:
+            if t and (rec_in or not isinstance(cwd, str)):   # a turn from another folder is not kept
                 turns.append((ts[:19], t[0], t[1]))
     if not scope:
         stats["out_of_scope"] += 1
@@ -373,9 +378,9 @@ def cmd_search(a):
                 s.update(pts=pts, hits=hits, branch=branch, id=n[:-6])
                 matched += 1
                 found.append(s)
-                if len(found) > limit:   # keep memory bounded: drop the turns of the worst session
+                if len(found) > limit:   # keep memory bounded: drop the worst session
                     found.sort(key=lambda x: (-x["pts"], x["id"]))
-                    found.pop()["turns"] = None
+                    found.pop()
     if stats["out_of_scope"] and not stats["in_scope"]:
         warn("no file had a working folder inside this repository: Claude Code may have changed its format")
     if stats["records"] and stats["unknown_records"] / float(stats["records"]) > UNKNOWN_WARN:
