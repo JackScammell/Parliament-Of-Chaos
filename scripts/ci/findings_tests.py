@@ -120,6 +120,9 @@ neutral = dict(key="long-fn", source="correctness", severity="low", title="Long 
 for sv in ("true", "false", 0, ""):
     o = render([row(sensitive=sv, **neutral)], vis="PUBLIC")[1]
     check("non-boolean sensitive %r on a neutral row: kept, sensitive, location hidden" % (sv,), "src/plain.py" not in o and data(o)["skipped"] == 0 and data(o)["patterns"][0]["sensitive"], o[:300])
+nk = row(**neutral); del nk["sensitive"]
+o = render([nk], vis="PUBLIC")[1]
+check("no sensitive key on a neutral row: kept, not sensitive, location shown", data(o)["skipped"] == 0 and not data(o)["patterns"][0]["sensitive"] and "src/plain.py" in o, o[:300])
 o = render([row(sensitive=False, **neutral)], vis="PUBLIC")[1]
 check("sensitive False on a neutral row: not sensitive, location shown", data(o)["skipped"] == 0 and not data(o)["patterns"][0]["sensitive"] and "src/plain.py" in o, o[:300])
 o = render([row(key="hardcoded-key", source="grumpy-ops", severity="medium", title="Hard-coded API key in settings", summary="Key literal", files=[{"file": "src/settings.py", "line": 12}])], vis="PUBLIC")[1]

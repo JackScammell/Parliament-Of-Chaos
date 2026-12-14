@@ -86,6 +86,7 @@ warning on stderr and no copy.
 - The code checks a key, a `not_checked` file name and `--target` with `redact()`
   only. The kind-only rule for the key of a sensitive finding is a prompt rule.
   A path with personal data other than an e-mail address would be published.
-- A `sensitive` value that is not a JSON boolean makes the row sensitive. The
-  row stays in the counts.
+- A `sensitive` value that is present and is not a JSON boolean (for example
+  "true", "false", 0 or "") makes the row sensitive. A missing or null value
+  counts as false. The row stays in the counts.
 - Sensitive detail that scry prints stays in the local session log.

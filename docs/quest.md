@@ -585,7 +585,7 @@ the same unfixed finding and does not count again. The threshold is
 privacy reviewer, its severity is `critical` or `high`, its source is empty, its
 title or text holds a security word (for example authorization, token or
 injection; the full list is `SENSITIVE_WORDS` in `src/ward/ward.py`, matched as whole
-words), or the model marks it. A sensitive finding keeps no file, line or
+words), or the model marks it (a `sensitive` value that is present and not a JSON boolean also counts: fail closed). A sensitive finding keeps no file, line or
 text, and an issue shows only its kind, the count and the targets. Unless `gh
 repo view` says `PRIVATE` or `INTERNAL`, sensitive findings are dropped before
 they are stored.

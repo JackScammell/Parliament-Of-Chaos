@@ -289,6 +289,7 @@ def counting(d):
 def sensitive_row(r):
     # An empty source is sensitive too: the reviewer is not known.
     # A `sensitive` value that is not a boolean (for example the string "true" or "false") fails closed.
+    # A missing or null (None) value counts as unset, not as sensitive.
     sv = r.get("sensitive")
     return (sv is True or (sv is not None and not isinstance(sv, bool)) or not r.get("source") or r.get("source") in SENSITIVE_SOURCES
             or r.get("severity") in ("high", "critical")

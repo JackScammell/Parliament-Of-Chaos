@@ -279,7 +279,9 @@ c, out, err = rec(d, "pr:1", [row()])
 check("an invalid store moves to .bad-* with one warning", c == 0 and err.count("not valid") == 1 and any(".bad-" in n for n in os.listdir(os.path.join(d, "ward", "o"))) and out[0]["action"] == "wait", err)
 
 # 15. sensitive rows
-SENS = [row(source="grumpy-security-nag", file="s.py", summary="SECRET-TEXT"), row(severity="high", file="s.py", summary="SECRET-TEXT"), row(severity="critical", source="correctness", file="s.py", summary="SECRET-TEXT"), row(sensitive=True, file="s.py", summary="SECRET-TEXT"), row(source="", file="s.py", summary="SECRET-TEXT"), row(file="s.py", summary="missing authorization SECRET-TEXT")]
+SENS = [row(source="grumpy-security-nag", file="s.py", summary="SECRET-TEXT"), row(severity="high", file="s.py", summary="SECRET-TEXT"), row(severity="critical", source="correctness", file="s.py", summary="SECRET-TEXT"), row(sensitive=True, file="s.py", summary="SECRET-TEXT"), row(source="", file="s.py", summary="SECRET-TEXT"), row(file="s.py", summary="missing authorization SECRET-TEXT"), row(sensitive="true", file="s.py", summary="SECRET-TEXT"), row(sensitive="false", file="s.py", summary="SECRET-TEXT")]
+NOKEY = row(); del NOKEY["sensitive"]
+check("ward: row with no sensitive key is not sensitive", not ward.sensitive_row(NOKEY) and not ward.sensitive_row(dict(NOKEY, sensitive=None)))
 for i, r in enumerate(SENS):
     d = fresh(); rec(d, "pr:1", [r]); rec(d, "pr:2", [r])
     ex = store(d)["keys"]["missing-check"]["examples"]
