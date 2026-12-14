@@ -83,4 +83,9 @@ warning on stderr and no copy.
 - v1 sweeps files in the repository only, not job logs.
 - `redact()` does not catch every secret. The prompt rule "never quote a secret
   value" is the main control.
+- The code checks a key, a `not_checked` file name and `--target` with `redact()`
+  only. The kind-only rule for the key of a sensitive finding is a prompt rule.
+  A path with personal data other than an e-mail address would be published.
+- A `sensitive` value that is not a JSON boolean makes the row sensitive. The
+  row stays in the counts.
 - Sensitive detail that scry prints stays in the local session log.

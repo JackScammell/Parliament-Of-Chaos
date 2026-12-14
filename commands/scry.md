@@ -76,7 +76,7 @@ Read the `ward` issues to a file in `<tmp>`:
 Get `<owner/repo>` with `gh repo view --json nameWithOwner --jq .nameWithOwner`.
 Run `python3 "${CLAUDE_PLUGIN_ROOT}/src/ward/ward.py" kinds --repo <owner/repo> --known <file>`.
 Give each finding a key, a title, a guard type (`lint`, `hook`, `test` or `rule`) and
-`sensitive`. Set `sensitive` to `true` for every finding about personal data or security, whatever member raised it. Reuse a known key when it fits. A key matches `^[a-z][a-z0-9-]{2,60}$`. A key for a sensitive finding names the kind only, never a component, a person or a data item.
+`sensitive`. Set `sensitive` to the JSON boolean `true` (not the string "true") for every finding about personal data or security, whatever member raised it. Reuse a known key when it fits. A key matches `^[a-z][a-z0-9-]{2,60}$`. A key for a sensitive finding names the kind only, never a component, a person or a data item.
 Write the rows to `<tmp>/rows.json` as a list of `{key, title, guard, severity, source,
 sensitive, files: [{file, line}], summary}`, or as `{"rows": [...], "not_checked":
 [{file, reason}]}` with the files from step 1.

@@ -3,7 +3,8 @@
 This file is the **single source** for how Parliament reviews work and when a review loop
 ends. Four commands use it for the loop rule: `/chaos:quest` (plan, build and bot-fix loops),
 `/chaos:summon-council` (both modes), `/chaos:implement-task-list` and
-`/chaos:parliament-review`. `/chaos:scry` uses only the panel and the cost estimate. They point to this file and do not keep their own copy.
+`/chaos:parliament-review`. `/chaos:scry` is the fifth command: it uses the panel and the
+cost estimate, and has no review loop. They point to this file and do not keep their own copy.
 `scripts/ci/conformance.py` check 13 (`contracts`) fails the build when a command keeps a copy.
 The rules for building are in `build-contract.md`. How a fan-out is dispatched and tallied stays
 in `fan-out-policy.md`.

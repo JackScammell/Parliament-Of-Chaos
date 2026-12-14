@@ -174,9 +174,10 @@ def clean_row(r):
         need(path, "bad file")
         out.append((path, ward.check_line(f.get("line"))))
     sv = r.get("sensitive")
-    need(sv is None or isinstance(sv, bool), "bad sensitive")
+    # A value that is not a boolean (for example the string "true") fails closed: the row stays, as sensitive.
+    odd = sv is not None and not isinstance(sv, bool)
     return {"key": key, "title": title, "guard": r["guard"], "severity": r["severity"], "files": out,
-            "summary": re.sub(r"[\r\n]+", " ", str(r.get("summary") or "")), "sensitive": is_sensitive(r)}
+            "summary": re.sub(r"[\r\n]+", " ", str(r.get("summary") or "")), "sensitive": odd or is_sensitive(r)}
 
 
 def group(rows):
@@ -200,8 +201,10 @@ def group(rows):
                      "findings": len(rs), "files": len(names), "severity_max": max((r["severity"] for r in rs), key=RANK.get),
                      "sensitive": sens, "more": max(0, len(ex) - MAX_EXAMPLES), "examples": ex[:MAX_EXAMPLES]})
     pats.sort(key=lambda p: (-p["findings"], p["key"]))
-    big = [p for p in pats if p["findings"] >= 2 or p["files"] >= 2]
-    return big, [p for p in pats if p not in big]
+    big, small = [], []
+    for p in pats:
+        (big if p["findings"] >= 2 or p["files"] >= 2 else small).append(p)
+    return big, small
 
 
 def where(e):

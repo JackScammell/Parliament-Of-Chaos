@@ -115,7 +115,7 @@ check("personal data wording: no file, line or summary", not re.search(r"src/a|s
 dd = data(pp)
 check("personal data wording: row kept and sensitive", dd["skipped"] == 0 and dd["patterns"][0]["sensitive"] and dd["patterns"][0]["findings"] == 1 and "details on screen only" in pp, pp[:400])
 code, o, err, _ = render([row(key="hardcoded-key", source="grumpy-ops", severity="medium", title="Hard-coded API key in settings", sensitive="true", files=[{"file": "src/settings.py", "line": 12}])], vis="PUBLIC")
-check("sensitive \"true\" string: row skipped", err.count("skipped") == 1 and "src/settings.py" not in o and data(o)["skipped"] == 1, err)
+check("sensitive \"true\" string: row kept as sensitive, location hidden", "src/settings.py" not in o and data(o)["skipped"] == 0 and data(o)["patterns"][0]["sensitive"], err or o[:300])
 o = render([row(key="hardcoded-key", source="grumpy-ops", severity="medium", title="Hard-coded API key in settings", summary="Key literal", files=[{"file": "src/settings.py", "line": 12}])], vis="PUBLIC")[1]
 check("api key wording: location hidden", "src/settings.py" not in o, o[:400])
 code, o, err, _ = render([row()], extra=["--subject", "My_Report.md"])
