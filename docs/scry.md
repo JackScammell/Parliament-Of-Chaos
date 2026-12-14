@@ -86,6 +86,17 @@ warning on stderr and no copy.
 - The code checks a key, a `not_checked` file name and `--target` with `redact()`
   only. The kind-only rule for the key of a sensitive finding is a prompt rule.
   A path with personal data other than an e-mail address would be published.
+- `redact()` also does not catch a name, a date of birth or a phone number in a
+  title or summary of a row that is not sensitive. The sensitive word list
+  catches a row only when it names the kind of data (for example "date of
+  birth"). A name, or a bare date or number with no such word, is not caught
+  and would be committed. The prompt rule "never quote personal data" is the
+  main control.
+- A plain use of a personal-data word (for example "email template") makes a
+  row sensitive. Scry then hides its detail in the report, and the pattern
+  gets no draft when GitHub does not confirm that the repository is private.
+  `ward record` drops such a row in the same case. This is on purpose: the
+  rule fails closed.
 - A `sensitive` value that is present and is not a JSON boolean (for example
   "true", "false", 0 or "") makes the row sensitive. A missing or null value
   counts as false. The row stays in the counts.

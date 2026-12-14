@@ -46,8 +46,23 @@ MAX_KEYS = 1000
 GUARDS = ("lint", "hook", "test", "rule")
 SEVERITIES = ("low", "medium", "high", "critical")
 SENSITIVE_SOURCES = ("grumpy-security-nag", "grumpy-privacy-paranoid", "security", "privacy")
-# A finding about security, whatever the reviewer: its words make it sensitive too.
-SENSITIVE_WORDS = re.compile(r"(?<![A-Za-z0-9])(?:auth(?:n|z|entic[a-z]*|ori[sz][a-z]*)?|inject[a-z]*|xss|csrf|secrets?|tokens?|passwords?|credentials?|permissions?|privileges?|ssrf|traversal|vulnerab[a-z]*|exploit[a-z]*|encrypt[a-z]*|private key|api[ _-]?keys?|access[ _-]?keys?|keys? (?:leak(?:s|ed|ing)?|exposed|hard-?coded)|hard-?coded (?:key|secret|credential)s?|personal data|pii|sql[a-z]*|sanitiz[a-z]*|sanitis[a-z]*|(?:un)?escap[a-z]*|sessions?|cookies?|cors|deseriali[sz][a-z]*|rce|unvalidated|e-?mails?|dates? of birth|dob|phone(?: numbers?)?|(?:home|postal|street) address(?:es)?|national insurance|ni numbers?|gdpr|special[- ]category|learner records?)(?![A-Za-z0-9])", re.I)
+# A finding with a security, key or personal-data word is sensitive, whatever the reviewer.
+_SECURITY_WORDS = [
+    r"auth(?:n|z|entic[a-z]*|ori[sz][a-z]*)?", r"inject[a-z]*", r"xss", r"csrf", r"secrets?", r"tokens?", r"passwords?",
+    r"credentials?", r"permissions?", r"privileges?", r"ssrf", r"traversal", r"vulnerab[a-z]*", r"exploit[a-z]*",
+    r"encrypt[a-z]*", r"sql[a-z]*", r"sanitiz[a-z]*", r"sanitis[a-z]*", r"(?:un)?escap[a-z]*", r"sessions?", r"cookies?",
+    r"cors", r"deseriali[sz][a-z]*", r"rce", r"unvalidated",
+]
+_KEY_PHRASES = [
+    r"private key", r"api[ _-]?keys?", r"access[ _-]?keys?", r"keys? (?:leak(?:s|ed|ing)?|exposed|hard-?coded)",
+    r"hard-?coded (?:key|secret|credential)s?",
+]
+_PERSONAL_WORDS = [
+    r"personal data", r"pii", r"e-?mails?", r"dates? of birth", r"dob", r"phone(?: numbers?)?",
+    r"(?:home|postal|street) address(?:es)?", r"national insurance", r"ni numbers?", r"gdpr", r"special[- ]category",
+    r"learner records?",
+]
+SENSITIVE_WORDS = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(_SECURITY_WORDS + _KEY_PHRASES + _PERSONAL_WORDS) + r")(?![A-Za-z0-9])", re.I)
 PRIVATE = ("PRIVATE", "INTERNAL")
 STATES = ("open", "completed", "not_planned", "duplicate")
 KEY_RE = re.compile(r"[a-z][a-z0-9-]{2,60}")

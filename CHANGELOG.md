@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/chaos:reckoning` (#123), experimental.** Finds the places where the person corrected the agent since the last run (an interrupt, a refused tool call or a cue word), groups them and writes `docs/findings/<date>-reckoning.md` in the shared findings format. Each group with 2 or more corrections in 2 or more sessions gets one proposal: a skill change, memory text or a `ward` issue. It only proposes: it never edits a skill, writes memory, raises an issue or commits. `src/lore/lore.py` gains `corrections`, `marker` and `check-report`. The marker (the end of the last clean run) is one local file under the plugin data folder, mode 600, and it moves forward only after a clean report. `check-report` blocks copied transcript text (8 or more words), anything `redact()` changes, session ids, phone numbers, NI numbers and full dates before the report is kept. Code cannot detect a name in the model's own words: read the report before you commit it.
 - **`/chaos:legend-lore` (#123), experimental.** Summarises what past sessions of this repository learned on a subject: decisions, what failed, what worked and open threads. It answers in the chat and writes no file. A new script, `src/lore/lore.py`, is the only code in legend-lore and reckoning that opens session records. It reads only records of this repository and its worktrees, only regular files and no tool output. It removes secrets, web addresses (URLs), home-folder paths and e-mail addresses with the shared `redact()`, cuts each turn to 600 characters and passes at most 20 KB to the model. The command quotes no transcript text and names no person. The corrections report (`/chaos:reckoning`) follows in a second pull request.
 - **`/chaos:scry` (#122), experimental.** Sweeps a folder and writes `docs/findings/<date>-<subject>.md`: an "In short" section, then findings grouped into patterns with a count for each, and a `ward` draft for each pattern. Fixes nothing, never commits, opens no pull request. Optional Confluence copy (charter key `scry.confluence_space`). `/chaos:moot` now uses the shared report format in `src/findings/`. A PEM private-key block is now redacted in `redact()`. `ward` now treats a `sensitive` value that is present and not a JSON boolean as sensitive (fail closed), so `/chaos:quest` can drop more rows on a public repo. A missing or null value counts as false.
+- **/chaos:quest: accept a draft plan at the round limit (#159).** When the plan loop
+  stops at the round limit (`plan-not-converged`), the quest now posts the plan as a
+  draft plan. The first line is `<!-- chaos:quest plan-draft rev=<k> parts=<m> -->`, so
+  no run treats it as an agreed plan. The open findings are listed as Known limits
+  (kind `owner-decision`), and a reviewer with no result is a Medium entry. A person
+  accepts it with a reply `/accept-plan` posted after the newest draft plan; the next
+  run then starts at Capture. With `--accept-plan [<n>]`, the same run starts at
+  Capture. Until then a run skips the issue with `plan-draft-waiting`.
+  A plan with an open Critical finding is not posted. `/chaos:trial` also uses an
+  accepted draft plan. A Known limits entry with no file now absorbs a `repeat_of`
+  finding only when that finding also has no file.
+
 - **Ward pass: repeated review findings raise a `ward` issue (#121).** When one kind of
   review finding repeats on 2 or more different pull requests, issues, branches or
   commits, `/chaos:quest` and `/chaos:parliament-review` raise an unassigned `ward`
@@ -19,9 +31,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ward.enabled: true` in the charter. This is the one issue type that a review files
   automatically. Conformance check 14 is renamed from `moot-chain` to `fixture-chain`,
   because it now guards the ward fixture too.
+### Changed
+
+- **/chaos:quest: the bot-fix loop reviews only the fix (#157).** A bot-fix reviewer now keeps
+  only the findings in the files that the fix changed, plus every High and Critical finding. Each
+  other Medium or Low finding goes to Known limits once, as `out-of-scope`, with the reviewer that
+  raised it. An out-of-scope point from a security or personal-data reviewer also blocks the
+  auto-merge, so a person reads it (this changes the plan default for open question 4). The three council angles run only when the fix changes code, not when it changes only
+  docs or tests. The panel is the floor plus at most one more reviewer (new key
+  `panel.bot_fix_max_in_loop`, 3). The default `loops.max_fix_rounds` is now 2, not 5.
+
+- **/chaos:quest: batches build in parallel when quests share only append-only files (#156).**
+  `CHANGELOG.md` no longer makes two quests wait for each other. The new charter key
+  `batch.append_only` names more such paths. When quests still run in order, the run logs the
+  files that caused it before the build and returns them as `order_reasons`. The new option
+  `--parallel` builds every quest at once.
+- **/chaos:quest: review loops stop on Low-only findings (#155).** From loop round 3
+  (`low_stop_from_round`), a plan, build or bot-fix loop stops when every open finding
+  is Low (`low-only`). The quest writes each Low to Known limits with the reason
+  "Low, after round N". A `REJECT` never triggers the stop, and a cap below 3 moves
+  the stop to the cap. From loop round 2 (`rerun_from_round` is now 2), a reviewer
+  runs again only with an open Medium or higher finding, a `REJECT`, or no usable
+  result; the floor always runs. A reviewer that does not run again is recorded as
+  `CLOSED`, never as an approval, and a loop that ends this way passes as
+  `closed-approve`. The quest log has a new `low_limits` count, and /chaos:moot no
+  longer counts automatic Low limits toward `many-limits`.
 
 ### Fixed
 
+- **/chaos:trial guard: example and template config copies (#154).** The guard now skips a
+  config file whose name holds `.example.`, `.sample.`, `.template.` or `-template.` (for example
+  `appsettings.example.json`) and lists it. It scans the copy when another file names it. Docs
+  and root CI/CD files do not count, and a symlink is always scanned.
+- **/chaos:quest: bare `off` in `trial.mode` (#154).** The warning now says that YAML reads a bare
+  `off` as `false` and tells the person to write `"off"` in quotes. Quest prints it before the
+  launch. The mode stays `checks`. The charter template writes `"off"` in quotes.
+- **/chaos:quest: bot verdict default (#154).** The default `bot.verdict_regex` now allows a mark,
+  such as an emoji, before the token.
+- **/chaos:quest: plan reviewers read `origin/<base>` (#158).** The plan stage reads a
+  read-only detached worktree of the base branch, not the local checkout. The quest
+  warns when the checkout is behind.
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now
   prints one more line, `TRIAL checks <i>:<status>:<seconds> ...`, before the
   `TRIAL status` line. The trial agent copies it, and /chaos:quest takes the check
@@ -32,6 +81,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`parliament-fanout` 0.2.1: a slow mod test no longer fails the Gate at random.** The
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
+
+### Changed
+
+- **/chaos:setup-charter: fewer and better questions (#154).** It asks question 16 once for each
+  server name, keeps the server names that the person typed, finds branch names such as
+  `fix/issue-12-…`, lists every pull request skill, and does not recommend `checks` after a `deny`
+  or `data-store` row.
 
 ## [1.38.0] - 2026-12-11
 

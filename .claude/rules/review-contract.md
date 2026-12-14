@@ -18,7 +18,10 @@ parts in the same commit.
 A council is three `general-purpose` reviewers, each with one angle; the words are in the
 machine block. Plan: correctness, risk and scope (`council.plan`). Build: correctness, tests (the
 only angle that may run mutations, in loop round 1 of the build stage only) and standards
-(`council.build`). The bot-fix loop uses the build angles. A quest charter can add angles with
+(`council.build`). The bot-fix loop uses the build angles, and only when the fix changes code: a fix of
+docs or tests only (not `commands/`, `agents/` or `.claude/rules/` files) runs no council angle.
+In the bot-fix loop, the late check (the extra round on files that a fix changed after the last full round, where a gated docs-only or tests-only round also counts as full) uses the same gate: a docs-only or tests-only late check also leaves out the council.
+An extra angle with `floor: true` still runs. A quest charter can add angles with
 `review.extra_angles`.
 
 ## Panel
@@ -41,11 +44,12 @@ Relevance signals add reviewers whose domain the change touches:
 The named panels are in the machine block: `panel.default_nine` (the default panel, 9 of 12),
 `panel.plan_subset` (plan-shaped review; add `grumpy-budget-hawk` for infra-heavy plans, the
 privacy reviewer for plans that touch personal data, and `grumpy-testing-tyrant` when the plan
-has a test strategy) and `panel.task_list` (6 reviewers). `panel.max_in_loop` is 5.
+has a test strategy) and `panel.task_list` (6 reviewers). `panel.max_in_loop` is 5, and `panel.bot_fix_max_in_loop` is 3.
 
 | Command | Panel |
 |---|---|
-| quest (plan, build, bot-fix) | floor + up to 3 relevant reviewers, `max_in_loop` (5) at most |
+| quest (plan, build) | floor + up to 3 relevant reviewers, `max_in_loop` (5) at most |
+| quest bot-fix | floor + up to 1 relevant reviewer, `bot_fix_max_in_loop` (3) at most |
 | summon-council `plan` | `panel.plan_subset` |
 | summon-council `implement` | `panel.default_nine`; privacy, i18n and budget reviewers join on relevance |
 | implement-task-list | `panel.task_list`; the privacy reviewer joins when personal data is present |
@@ -72,8 +76,14 @@ request. Do not apply the PR round table to a loop round.
 - The loop **stops** when every reviewer approves, or when every open finding repeats a Known
   limits entry from an **earlier** loop round. A `REJECT` with no findings, or no result, never
   passes. At the round cap the loop stops and asks the person.
+- From loop round 3 (`low_stop_from_round`), the loop also stops when every open finding is Low
+  (`low-only`). The quest writes each of those Lows to Known limits with the reason
+  "Low, after round N". With a cap below 3, the stop starts at the cap. A `REJECT` never
+  triggers it, even when all its findings are Low.
 - From loop round 2, a reviewer re-checks only the fixes and its own earlier findings. From loop
-  round 3, only the reviewers that are not done run, plus the floor. From loop round 3, a
+  round 2 (`rerun_from_round`), only a reviewer with an open Medium or higher finding, a `REJECT`,
+  or no usable result runs again, plus the floor. A reviewer that does not run again is recorded
+  as `CLOSED`, never as an approval. From loop round 3, a
   reviewer asks for a change only when the text as written does the wrong thing, and it gives
   the exact replacement text.
 - In loop round 1 the council angles and the panel review at the same time. One fixer gets one
@@ -85,7 +95,12 @@ request. Do not apply the PR round table to a loop round.
   files. The floor reads the whole diff, because the file list comes from the fixer's own
   report. An extra build angle with `floor: true` reads the whole diff, like the floor.
   A plan has no such check.
-- **Caps:** plan and build 6 loop rounds, bot-fix 5, bot 4. A quest charter can change them
+- **Bot-fix scope:** a bot-fix reviewer reads the fix commits only. The quest keeps a finding when it is in
+  a file that the fix changed, has no file, or is High or Critical. Each other Medium or Low finding goes to
+  Known limits once, as `out-of-scope`, with the reviewer that raised it. A reviewer whose findings all go
+  there counts as `APPROVE`; the quest log keeps its own verdict. An out-of-scope finding from
+  `grumpy-security-nag` or the personal-data reviewer blocks the auto-merge, so a person reads it.
+- **Caps:** plan and build 6 loop rounds, bot-fix 2, bot 4. A quest charter can change them
   (`loops.*`, `bot.max_rounds`). A panel with more reviewers than `max_in_loop` has a cap of 3
   loop rounds (`max_rounds_wide_panel`): summon-council `implement`, implement-task-list and
   parliament-review `--all`. At that cap the loop stops and asks the person, who can allow more
@@ -110,7 +125,8 @@ stop that here.
 First, a note that is not fixed becomes a Known limit, and a repeat of an earlier Known limit no
 longer keeps the loop open. Only a new finding at the same or a higher severity can. Second, the
 round cap stops the loop and gives the decision to a person. So the loop ends at all-approve, at
-known-limits-only, or at the cap. A limit made in this loop round does not count yet, so each
+known-limits-only, at low-only (from round 3, only Low findings are open), or at the cap.
+A limit made in this loop round does not count yet, so each
 new limit gets one more loop round to confirm it.
 
 ## Round counting on a pull request
@@ -124,7 +140,8 @@ one PR round.
 All five commands use this one method before they start: `/chaos:quest`, `/chaos:summon-council`,
 `/chaos:implement-task-list`, `/chaos:parliament-review` and `/chaos:scry`.
 
-1. Count the planned agent calls by role: builders and fixers (the model in each builder's
+1. Count the planned agent calls by role (a bot-fix loop: `panel.bot_fix_max_in_loop` reviewers in all, the floor
+   included, plus the 3 council angles, counted as a code fix in both figures): builders and fixers (the model in each builder's
    agent file, `build-contract.md`), council angles and reviewers (the session model), and
    mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`,
    except the panel choice, the trial tester, the merge check and `sync: resolve`, which use the
@@ -132,8 +149,8 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    the session effort).
 2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price
    lookup", and its static defaults when there is no telemetry).
-3. Show two figures: **expected** (one loop for each stage, council and panel together, 3 loop
-   rounds) and **worst case** (every loop at its cap). `activity.jsonl` has no round number, so
+3. Show two figures: **expected** (one loop for each stage, council and panel together, `min(3, cap)` loop
+   rounds for each loop) and **worst case** (every loop at its cap). `activity.jsonl` has no round number, so
    there is no telemetry median.
 4. Print one line:
    `Cost estimate: about <tokens> tokens, <expected USD> (worst case <USD>); <b> builder calls on <models>, <r> review calls on the session model.`
@@ -190,6 +207,7 @@ names) plus `panel.personal_data` differs from it.
       "grumpy-security-nag", "grumpy-standards-enforcer", "grumpy-testing-tyrant"
     ],
     "max_in_loop": 5,
+    "bot_fix_max_in_loop": 3,
     "default_nine": [
       "grumpy-code-reviewer", "grumpy-standards-enforcer", "grumpy-architecture-skeptic",
       "grumpy-maintainability-curmudgeon", "grumpy-security-nag", "grumpy-performance-troll",
@@ -206,10 +224,11 @@ names) plus `panel.personal_data` differs from it.
   },
   "loop": {
     "max_rounds": 6,
-    "max_fix_rounds": 5,
+    "max_fix_rounds": 2,
     "bot_max_rounds": 4,
     "max_rounds_wide_panel": 3,
-    "rerun_from_round": 3,
+    "rerun_from_round": 2,
+    "low_stop_from_round": 3,
     "round_notes": {
       "2": "Re-check only the fixes and your own earlier findings; read the Review log in <issue-dir>/plans/plan.md and the Known limits list.",
       "3": "Convergence bar: ask for a change only if following it as written would do the wrong thing, and give the exact replacement text."

@@ -20,6 +20,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [The trial](#the-trial)
 - [Behind or in conflict with the base branch](#behind-or-in-conflict-with-the-base-branch)
 - [Stop rules](#stop-rules)
+- [Accept a draft plan](#accept-a-draft-plan)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
 - [Quest log](#quest-log)
@@ -68,7 +69,7 @@ The script runs these stages for each quest:
 
 | Stage | What happens |
 |---|---|
-| **Plan** | A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
+| **Plan** | The plan stage reads `origin/<base>` from a read-only `<work dir>/plan-base-<sha12>` (first 12 characters of the SHA), not your checkout. The quest warns when your checkout is behind. The folder shows in `git worktree list` of your repository. A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
 | **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
@@ -126,7 +127,13 @@ repository, so no charter key changes it. In short:
   passes.
 - In round 1 the council angles and the panel review at the same time. One fixer
   gets one combined list of findings.
-- From round 3, only the reviewers that are not done run again, plus the floor.
+- From round 2, only a reviewer with an open Medium or higher finding, a `REJECT`, or no usable
+  result runs again, plus the floor. A reviewer that does not run again is recorded as `CLOSED`,
+  never as an approval. When the floor approves and every other reviewer approved or closed, the
+  loop passes as `closed-approve`.
+- From round 3, the loop stops when every open finding is Low (`low-only`). The quest writes each
+  Low to Known limits with the reason "Low, after round N". A `REJECT` never triggers this stop.
+  With a cap below 3, the stop starts at the cap.
 - When the loop passes, a file that a fix changed after the last round in which
   every council angle ran, and that was not in the diff of that round, gets a
   check, on those files only. The check runs once even when the loop is at its
@@ -134,6 +141,11 @@ repository, so no charter key changes it. In short:
   and the panel chosen for those files read only those files. The floor reads the
   whole diff, because the file list comes from the fixer's own report. A plan has
   no such check.
+- The bot-fix loop reviews only the fix. A reviewer's Medium or Low finding in a file that the fix did not
+  change goes to Known limits once (`out-of-scope`, with the reviewer's name). High and Critical findings
+  stay open everywhere. An out-of-scope point from the security or personal-data reviewer blocks the auto-merge.
+  The council angles run only when the fix changes code (not docs or tests); an extra floor angle still runs. The
+  panel is the floor plus at most one more reviewer (`panel.bot_fix_max_in_loop`). The cap is 2 rounds.
 - Mutations run in round 1 of the build stage only.
 - A `critical` finding is never a known limit: the quest stops with
   `critical-unfixed`. A `high` known limit means the quest never merges.
@@ -187,7 +199,7 @@ the bot's finding, never from the fixer.
 The list is stored in three places:
 
 1. `<issue folder>/known-limits.json`.
-2. The posted plan: a "### Known limits" part under Technical detail.
+2. The posted plan or the accepted draft plan: a "### Known limits" part under Technical detail. To drop an open finding before acceptance, delete its line and its hidden `kl` comment from the draft plan. Also update the counts in the header and the "Accepting also accepts" line, or note that they are the counts before your edit.
 3. The pull request body: under Risks, between
    `<!-- chaos:quest known-limits -->` and `<!-- /chaos:quest known-limits -->`.
    Each entry is one line with a hidden `<!-- kl id=... -->` comment. Entries
@@ -390,7 +402,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 |---|---|
 | `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `bot-failed` also means that the bot read could not confirm the review: the wait gave no numeric review id, or the review was not by the bot, not on the current PR head, not the newest bot review on that head, or not after the last re-run comment. Run `/chaos:quest` again. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
 | `ship-failed` | The pull request was not opened. Run the command again to continue from the pushed branch. |
-| `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. |
+| `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. For `plan-not-converged`, the plan is posted as a draft plan; accept it with a reply `/accept-plan` or `--accept-plan`. |
 | `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. |
 | `critical-unfixed` | A fixer or the bot triage could not fix a critical finding. |
 | `fix-not-working` | A fixed bot finding returned a third time. |
@@ -410,8 +422,8 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
 
 The command itself skips an issue before the script starts, with `closed`,
-`untrusted-author`, `ambiguous-branch`, `pr-by-other`, `folder-not-private` or
-`already-running`. Each result line ends with the next step for a person. The
+`untrusted-author`, `ambiguous-branch`, `pr-by-other`, `plan-draft-waiting`,
+`folder-not-private` or `already-running`. Each result line ends with the next step for a person. The
 quest summary at the start of the run lists these skips too.
 
 ### Recover from `sync-failed`
@@ -429,6 +441,28 @@ but `TMPDIR` may differ on your computer. `<branch>` is the pull request branch.
    - If it prints one ID or nothing, there is no merge commit to remove. Do not reset.
 6. Run `/chaos:quest` again.
 
+## Accept a draft plan
+
+When the plan loop stops at the round limit, the quest posts the plan as a draft
+plan. The first line of comment 1 is `<!-- chaos:quest plan-draft rev=<k> parts=<m> -->`,
+so no run treats it as an agreed plan by itself. The header gives the open
+findings by severity. Each open finding is a Known limits entry of kind
+`owner-decision`, and each reviewer with no result is a Medium entry.
+
+1. Read the draft plan and its open findings.
+2. Reply `/accept-plan` on the issue, or run `/chaos:quest <n> --accept-plan`.
+   Any owner, member or collaborator can accept. The flag posts the reply for you.
+   Reply after the newest draft plan. A reply to an older draft plan does not count.
+3. If you replied `/accept-plan`, run `/chaos:quest <n>`. With `--accept-plan`, the same run starts at Capture.
+   The quest does not run the plan loop again.
+
+Open questions in the draft plan still need answers. An accepted High finding
+blocks the automatic merge, so a person still merges. A plan with an open
+Critical finding is not posted as a draft plan, because a Critical finding is
+never a Known limit. Until a person accepts, a run skips the issue with
+`plan-draft-waiting`. To plan again, delete the draft plan comments.
+`/chaos:trial` also uses an accepted draft plan as the plan.
+
 ## A second run continues
 
 Run `/chaos:quest` again with the same issue numbers. Each quest starts from the
@@ -442,7 +476,10 @@ state it finds. Keep this table in step with Step 7b item 5 in
 | Open pull request (by you) | Bot | `PR #<p>, branch <branch>` |
 | Remote branch, no pull request | Build review loop, then Ship | `branch <branch>` |
 | Plan comment, no branch | Capture, then Build | `plan rev <k>, no branch` |
+| Accepted draft plan, no branch | Capture, then Build | `draft plan rev <k> accepted, no branch` |
 | Nothing | Plan | `no plan, branch or PR yet` |
+
+A draft plan that waits for acceptance is skipped with `plan-draft-waiting`.
 
 When the branch already has a worktree, the second run reuses it. The quest
 summary at the start of a run shows the start stage of each quest.
@@ -458,13 +495,35 @@ collaborator) and run the command again. The capture stage reads the answers.
 ## Many issues in one run
 
 - Quests run in parallel. After every plan is ready, quests that share a planned
-  file run one after the other, in the order given. `--sequential` runs every
-  quest in order.
+  file run one after the other, in the order given. Files that are append-only
+  do not count (see below). `--sequential` runs every quest in order.
+- Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
+  append-only by default, because the sync step joins two changelog edits safely.
+  A repository can name more exact paths in the charter key `batch.append_only`.
+  `README.md` is not on the default list: its lines are edited, not only added.
+  List only files that quests add to, never files that quests edit. Two edits to the
+  same line conflict, and the sync step then sends the conflict to the resolve agent like any code conflict.
+- When quests still run in order, the run logs the files that caused the order
+  before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
+  The result also lists them in `order_reasons`, each with a `line` that holds this text.
+- `--parallel` builds every quest at the same time, even when plans share files.
+  Merge the pull requests one at a time. A quest that shares a path with an earlier
+  quest and did not merge gets the `overlaps` hint. With merges on, `--parallel` can
+  auto-merge code conflict resolutions that no person read. Use it with merges off,
+  or check the synced pull requests. `--sequential` wins when both arrive.
+  A quest with no planned file list gets no `overlaps` hint under `--parallel`; the
+  `batch_warnings` check after the build still applies.
+- Speed: with merges on, each later quest can need one sync and one more bot round
+  for each sibling that merges first (up to 3 syncs). A batch of 3 does not finish 3
+  times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
   `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
   stack branches. After you merge one pull request of a batch, run `/chaos:quest`
   again: the sync step brings the other pull requests up to date.
+  Under `--parallel`, when every quest that shares a path has merged, the line says
+  `overlaps #<m> (merged): run /chaos:quest #<n> again`, because the quest was built
+  without that change.
 - The runtime runs about 6 agents at a time in one workflow; extra calls wait.
   One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
   Raise it only when your Claude Code version runs more agents at a time.
@@ -488,7 +547,8 @@ codes, so it holds no transcript text and no personal data:
 - the rounds and the end reason of each review loop (`plan`, `build`, `bot_fix`),
   the verdict token of each reviewer in each round, and the bot rounds with their
   verdicts;
-- the count of fallbacks for each reviewer, the count of known limits, and the
+- the count of fallbacks for each reviewer, the count of known limits, the count of
+  automatic Low limits (`low_limits`), and the
   seconds each stage took.
 
 There is no `tokens` key: the Workflow result gives no token counts today.
@@ -528,7 +588,7 @@ changes quest and never installs a plugin.
 | `loop-cap` | one or more review loops stopped `not-converged` |
 | `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
 | `common-stop` | a stop reason other than `approved`, `known-limits` and `no-bot` appears in 2 or more stopped, handed-over or error quests |
-| `many-limits` | the median of known limits for each quest is 3 or more |
+| `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0 |
 | `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
 | `window-truncated` | the list of closed issues has 200 entries |
 
@@ -647,7 +707,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `ward.enabled` | `false` | `true` turns the ward pass on. Any value other than `true` keeps it off. See "Ward". |
 | `session.naming` | `true` | `false` stops the session names (the tab title) for this repository. See "Session names". |
 | `loops.max_rounds` | `6` | Plan and build review loops. |
-| `loops.max_fix_rounds` | `5` | Bot-fix review loop. |
+| `loops.max_fix_rounds` | `2` | Bot-fix review loop. |
 | `review.max_mutations` | `5` | Mutations the tests angle may run in loop round 1 of the build; never more than 15. |
 | `review.extra_angles` | `[]` | Extra council angles: `{ key, role, angle, stage: plan\|build, floor }`. |
 | `checks.commands` | `[]` | Check commands the implementer runs before the plan's own checks. |
@@ -663,7 +723,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
 | `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
 | `bot.round_regex` | `Review bot` | A bot review body matches this. |
-| `bot.verdict_regex` | `\*\*Verdict:\*\*\s*([A-Z-]+)` | Reads the verdict token. If the bot puts a mark before the token, use `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)`. |
+| `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. With `--charter` and no base charter, the default applies. |
 | `bot.approve_token` | `APPROVE` | The approve verdict. |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
@@ -678,6 +738,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
+| `batch.append_only` | `[]` | Exact repo-relative paths that quests only add to. They add to the built-in `CHANGELOG.md` rule and do not make quests wait for each other. |
 | `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 
@@ -831,6 +892,13 @@ cleanup is off), remove the worktree from your checkout:
 ```
 git worktree remove "${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt"
 git worktree prune
+```
+
+A plan-base folder that the 12-hour sweep did not remove needs two commands:
+
+```
+chmod -R u+w "<work dir>/plan-base-<sha12>"
+git -C <repo_path> worktree remove --force "<work dir>/plan-base-<sha12>"
 ```
 
 You may then delete the issue folder. Keep it while the pull request is open:
