@@ -11,7 +11,7 @@ of this repository to a file. search reads the Claude Code session records of th
 worktrees, scores the sessions on the subject and writes a JSON file with a few
 bounded, redacted text windows. Tool output is never read into the JSON.
 
-This is the only code in /chaos:legend-lore and /chaos:reckoning that opens session records. It reads only records of this
+This is the only code in /chaos:legend-lore (and in the planned /chaos:reckoning, in the follow-up pull request) that opens session records. It reads only records of this
 repository (by working folder), only regular files, and only on this computer. It
 uses no network and runs no command except git.
 Exit codes: 0 done, 2 bad input (nothing read or written).
