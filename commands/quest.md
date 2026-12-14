@@ -504,12 +504,15 @@ Display only.
    general-purpose 2x." A line can hold a `; took plan 6m, build 31m` part
    (the minutes of each stage that reported times).
    Print it as it is. It comes before any fallback note.
-   Under `--parallel`, a line can also end with a `; overlaps #<m> (merged): run
-   /chaos:quest #<n> again` part. The quest carries `overlaps_merged` when every
-   quest that shares a path has merged. Example lines:
+   Under `--parallel`, a line can also hold an overlaps part. It comes before any
+   `took` part. There are two forms. When every quest that shares a path has
+   merged (the quest carries `overlaps_merged`), it reads `; overlaps #<m> (merged): run
+   /chaos:quest #<n> again`. When a sharer is still open, it reads `; overlaps #<m>: run
+   /chaos:quest #<n> again after #<m> merges`. Example lines:
    - `#118 → PR #130 merged after 2 bot rounds; took plan 6m, build 31m, ship 2m, bot 40m, after 3m`
    - `#120 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again; took plan 6m. Reviewer grumpy-security-nag fell back to general-purpose 1x.`
-   - `#125 → PR #134 ready; overlaps #118 (merged): run /chaos:quest #125 again`
+   - `#125 → PR #134 ready; overlaps #118 (merged): run /chaos:quest #125 again; took plan 6m, build 31m`
+   - `#126 → PR #135 ready; overlaps #127: run /chaos:quest #126 again after #127 merges`
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.` (no stage reported times, so no `took` part)
    - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`
