@@ -12,7 +12,7 @@
       "council": {"plan": [{"key": "correctness", "role": "r", "angle": "Every claim is true."}], "build": [{"key": "tests", "role": "r", "angle": "Tests prove the change."}]},
       "panel": {
         "floor": ["grumpy-security-nag", "grumpy-code-reviewer"], "personal_data": "grumpy-privacy-paranoid",
-        "pool": ["grumpy-security-nag", "grumpy-code-reviewer", "grumpy-privacy-paranoid", "grumpy-testing-tyrant"], "max_in_loop": 5,
+        "pool": ["grumpy-security-nag", "grumpy-code-reviewer", "grumpy-privacy-paranoid", "grumpy-testing-tyrant"], "max_in_loop": 5, "bot_fix_max_in_loop": 3,
         "default_nine": ["grumpy-security-nag", "grumpy-code-reviewer", "grumpy-testing-tyrant"], "plan_subset": ["grumpy-security-nag"], "task_list": ["grumpy-code-reviewer"]
       },
       "loop": {"max_rounds": 6, "max_fix_rounds": 5, "bot_max_rounds": 4, "max_rounds_wide_panel": 3, "rerun_from_round": 2, "low_stop_from_round": 3, "round_notes": {"2": "Re-check the fixes."}},
@@ -57,6 +57,7 @@
     {"case": "2: the two readers differ", "patch": [{"set": ["agents", "backend-goblin"], "value": "---\nname: backend-goblin\nmodel: >-\n  sonnet\neffort: medium\n---\n"}], "expect": ["agents/backend-goblin.md: model: quest_contracts.py reads '>-'"]},
     {"case": "3: a floor with all three names", "patch": [{"set": ["review", "panel", "floor"], "value": ["grumpy-security-nag", "grumpy-code-reviewer", "grumpy-privacy-paranoid"]}], "expect": ["panel.floor ['grumpy-security-nag', 'grumpy-code-reviewer', 'grumpy-privacy-paranoid'] differs"]},
     {"case": "3: a personal_data that differs", "patch": [{"set": ["review", "panel", "personal_data"], "value": "grumpy-testing-tyrant"}], "expect": ["panel.floor + panel.personal_data"]},
+    {"case": "3: a bot_fix_max_in_loop of 0", "patch": [{"set": ["review", "panel", "bot_fix_max_in_loop"], "value": 0}], "expect": ["panel.bot_fix_max_in_loop must be"]},
     {"case": "3: a panel name that is not a reviewer", "patch": [{"set": ["review", "panel", "task_list"], "value": ["backend-goblin"]}], "expect": ["panel name 'backend-goblin' is not a grumpy reviewer"]},
     {"case": "3: verdicts in another order", "patch": [{"set": ["review", "verdicts"], "value": ["APPROVE", "REJECT", "APPROVE-WITH-NOTES", "NO-FINDINGS"]}], "expect": ["verdicts ['APPROVE', 'REJECT'"]},
     {"case": "4: parliament-review.md with no review-contract citation", "patch": [{"replace": ["Uses review-contract.md.", "No citation."], "in": "commands/parliament-review.md"}], "expect": ["commands/parliament-review.md: does not cite review-contract.md"]},
