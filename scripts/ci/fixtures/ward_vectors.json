@@ -1,0 +1,66 @@
+{
+ "redact": [
+  {
+   "input": "The call goes to https://api.example.invalid/v1?id=7 and fails",
+   "expected": "The call goes to <address> and fails"
+  },
+  {
+   "input": "Set NAME=value before the run",
+   "expected": "Set NAME=… before the run"
+  },
+  {
+   "input": "Open /Users/alice/work/app.py line 3",
+   "expected": "Open <path>/work/app.py line 3"
+  },
+  {
+   "input": "Mail bob.smith@example.invalid about it",
+   "expected": "Mail <e-mail> about it"
+  },
+  {
+   "input": "The token ghp_abcdefghij1234567890 leaked",
+   "expected": "The token <secret> leaked"
+  },
+  {
+   "input": "password: hunter2 in the file",
+   "expected": "password=… in the file"
+  },
+  {
+   "input": "Windows path C:\\Users\\carol\\x.txt here",
+   "expected": "Windows path <path>\\x.txt here"
+  },
+  {
+   "input": "An aws key AKIAABCDEFGHIJKLMNOP is used",
+   "expected": "An aws key <secret> is used"
+  },
+  {
+   "input": "api_key = abc123 and secret:xyz",
+   "expected": "api_key=… and secret=…"
+  },
+  {
+   "input": "Plain text with no secret",
+   "expected": "Plain text with no secret"
+  }
+ ],
+ "limit_key": [
+  {
+   "input": "Null check missing in handler",
+   "expected": "null check missing in handler"
+  },
+  {
+   "input": "  Too   many   spaces\there ",
+   "expected": "too many spaces here"
+  },
+  {
+   "input": "Error 404: file/name (v2) not found!",
+   "expected": "error filename v not found"
+  },
+  {
+   "input": "A very long finding text that goes on and on well past the sixty character limit for keys",
+   "expected": "a very long finding text that goes on and on well past the s"
+  },
+  {
+   "input": "",
+   "expected": ""
+  }
+ ]
+}

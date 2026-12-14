@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Tests for src/ward/ward.py and src/ward/ward-pass.md (#121).
+
+Run by ward_fixture.sh: ward_tests.py ROOT WORK. Made-up data only, no network.
+"""
+import contextlib, io, json, os, re, subprocess, sys, time
+root, work = sys.argv[1:]
+sys.path.insert(0, os.path.join(root, "src", "ward"))
+import ward
+
+WARD = os.path.join(root, "src", "ward", "ward.py")
+fails = 0
+def check(name, cond, extra=None):
+    global fails
+    if not cond:
+        fails += 1
+        print("FAIL ward: %s%s" % (name, "" if extra is None else ": %.300s" % (extra,)))
+
+n_case = [0]
+def fresh():
+    n_case[0] += 1
+    d = os.path.join(work, "c%d" % n_case[0]); os.makedirs(d)
+    return d
+
+def W(d, *args, repo="o/r"):
+    """Run ward.main in this process; (exit code, stdout, stderr)."""
+    out, err = io.StringIO(), io.StringIO()
+    code = 0
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            ward.main([args[0], "--repo", repo, "--data-dir", d] + list(args[1:]))
+        except SystemExit as e:
+            code = e.code or 0
+    return code, out.getvalue(), err.getvalue()
+
+def row(key="missing-check", file="a.py", line=3, summary="x is not checked", severity="medium", source="bot", **kw):
+    r = {"key": key, "title": "Missing check", "guard": "lint", "severity": severity, "source": source, "sensitive": False, "file": file, "line": line, "summary": summary}
+    r.update(kw)
+    return r
+
+def rec(d, target, rows, vis="PRIVATE", today="2026-01-10", repo="o/r"):
+    f = os.path.join(d, "in.json"); json.dump(rows, open(f, "w"))
+    code, out, err = W(d, "record", "--target", target, "--in", f, "--visibility", vis, "--today", today, repo=repo)
+    return code, (json.loads(out) if out.strip() else None), err
+
+def act(d, target, rows, key="missing-check", **kw):
+    code, out, err = rec(d, target, rows, **kw)
+    got = [o for o in (out or []) if o["key"] == key]
+    return code, (got[0] if got else None), err
+
+def store(d, repo="o/r"):
+    o, r = repo.split("/")
+    p = os.path.join(d, "ward", o, r + ".json")
+    return json.load(open(p)) if os.path.exists(p) else None
+
+def jf(d, name, obj):
+    p = os.path.join(d, name); json.dump(obj, open(p, "w")); return p
+
+# 1. threshold
+d = fresh()
+c, a, _ = act(d, "pr:1", [row()])
+check("one target gives wait", c == 0 and a["action"] == "wait" and a["count"] == 1, a)
+c, a, _ = act(d, "pr:2", [row(file="b.py")])
+check("a second target gives raise with count 2", a["action"] == "raise" and a["count"] == 2, a)
+
+# 2. same target, same instance
+d = fresh()
+act(d, "pr:7", [row(source="bot")]); c, a, _ = act(d, "pr:7", [row(source="grumpy-code-reviewer", file="b.py")])
+check("the same target from two sources counts once", a["action"] == "wait" and a["count"] == 1, a)
+c, a, _ = act(d, "pr:8", [row()])
+check("the same file and text key on a new target counts once", a["action"] == "wait" and a["count"] == 1, a)
+
+# 3. comment and posted
+d = fresh()
+act(d, "pr:1", [row()]); act(d, "pr:2", [row(file="b.py")])
+W(d, "link", "--key", "missing-check", "--issue", "5", "--state", "open"); W(d, "posted", "--key", "missing-check", "--targets", "pr:1,pr:2")
+c, a, _ = act(d, "pr:3", [row(file="c.py")])
+check("a linked open issue gives comment", a["action"] == "comment" and a["issue"] == 5, a)
+body = W(d, "body", "--key", "missing-check", "--new-only")[1]
+check("comment body holds only the new example", "pr:3" in body and "pr:1" not in body and "pr:2" not in body, body)
+W(d, "posted", "--key", "missing-check", "--targets", "pr:3")
+c, out, _ = rec(d, "pr:3", [])
+check("after posted a retry posts nothing", out == [], out)
+
+# 4. links
+d = fresh()
+act(d, "pr:1", [row(file="a.py")]); act(d, "pr:2", [row(file="b.py")])
+W(d, "link", "--key", "missing-check", "--issue", "5", "--state", "completed", "--closed-at", "2026-01-12T10:00:00Z")
+c, a, _ = act(d, "pr:3", [row(file="c.py")], today="2026-01-11")
+check("completed: an example on or before the closing date does not count", a["action"] == "wait" and a["count"] == 0, a)
+c, a, _ = act(d, "pr:4", [row(file="d.py")], today="2026-01-13")
+check("completed: one example after the date gives wait", a["action"] == "wait" and a["count"] == 1, a)
+c, a, _ = act(d, "pr:5", [row(file="e.py")], today="2026-01-14")
+check("completed: a second example after the date gives raise", a["action"] == "raise" and a["count"] == 2, a)
+d = fresh(); act(d, "pr:1", [row()]); before = store(d)
+c, _, _ = W(d, "link", "--key", "missing-check", "--issue", "5", "--state", "completed")
+check("completed without --closed-at exits 2 and leaves the store", c == 2 and store(d) == before)
+d = fresh(); act(d, "pr:1", [row(file="a.py")])
+W(d, "link", "--key", "missing-check", "--issue", "6", "--state", "not_planned")
+r1 = act(d, "pr:2", [row(file="b.py")])[1]; r2 = act(d, "pr:3", [row(file="c.py")])[1]
+check("not_planned mutes: new targets give check", r1["action"] == "check" and r2["action"] == "check", (r1, r2))
+W(d, "link", "--key", "missing-check", "--issue", "6", "--state", "open")
+a = act(d, "pr:4", [row(file="d.py")])[1]
+check("after the issue is reopened a new target gives comment", a["action"] == "comment", a)
+issues = jf(d, "issues.json", [{"number": 9, "title": "t", "body": ward.MARKER % "missing-check", "state": "OPEN", "stateReason": None, "closedAt": None}])
+for to, name, want in ((9, "duplicate --to in the file links to it", "comment"), (8, "duplicate --to not in the file mutes", "check"), (None, "duplicate without --to mutes", "check")):
+    d = fresh(); act(d, "pr:1", [row(file="a.py")]); act(d, "pr:2", [row(file="b.py")])
+    extra = ["--to", str(to), "--issues", issues] if to else []
+    c, _, _ = W(d, "link", "--key", "missing-check", "--issue", "7", "--state", "duplicate", *extra)
+    a = act(d, "pr:3", [row(file="c.py")])[1]
+    check(name, c == 0 and a["action"] == want, a)
+    if to == 9:
+        check("duplicate --to links to the target issue", a["issue"] == 9, a)
+
+# 5. bad input
+d = fresh(); act(d, "pr:1", [row()]); before = store(d)
+f = jf(d, "in.json", [row()])
+bad = [("record", "--target", "pr:x", "--in", f, "--visibility", "PRIVATE"), ("record", "--target", "pr:1", "--in", f, "--visibility", "PRI VATE"),
+       ("record", "--target", "pr:1", "--in", f, "--visibility", "PRIVATE", "--today", "2026-13-01"), ("record", "--target", "pr:1", "--in", f),
+       ("record", "--target", "branch:a..b", "--in", f, "--visibility", "PRIVATE"), ("link", "--key", "BAD", "--issue", "1", "--state", "open"),
+       ("link", "--key", "missing-check", "--issue", "1", "--state", "wrong"), ("posted", "--key", "missing-check", "--targets", "x")]
+for a_ in bad: check("bad input exits 2: %s" % " ".join(a_[:4]), W(d, *a_)[0] == 2)
+for r_ in ("nobody", "a/b/c", "../x", "a/..", "a b/c"):
+    check("bad --repo %r exits 2" % r_, W(d, "kinds", repo=r_)[0] == 2)
+check("the store is unchanged after bad input", store(d) == before)
+c, out, err = rec(d, "pr:2", [row(key="BAD"), row(guard="x"), "text", row(key="good-key", file="/etc/passwd"), row(key="fine-key", file="a.py")])
+check("bad rows are skipped, good rows kept", c == 0 and [o["key"] for o in out] == ["fine-key"] and err.count("skipped") == 4, (out, err))
+
+# 6. redact, limit_key, body, scrub
+vec = json.load(open(os.path.join(root, "scripts", "ci", "fixtures", "ward_vectors.json")))
+for v in vec["redact"]: check("redact %r" % v["input"], ward.redact(v["input"]) == v["expected"], ward.redact(v["input"]))
+for v in vec["limit_key"]: check("limit_key %r" % v["input"], ward.limit_key(v["input"]) == v["expected"], ward.limit_key(v["input"]))
+d = fresh()
+act(d, "pr:1", [row(summary="Leaks ghp_abcdefghij1234567890 to bob@example.invalid at /Users/bob/x")]); act(d, "pr:2", [row(file="b.py")])
+code, body, _ = W(d, "body", "--key", "missing-check")
+check("body removes a token, an e-mail address and a user path", code == 0 and not re.search(r"ghp_|bob@|/Users/bob", body), body)
+check("body puts the marker on the last line", body.rstrip("\n").split("\n")[-1] == ward.MARKER % "missing-check", body)
+src = os.path.join(d, "t.md")
+open(src, "w").write("Title /Users/zed/p bob@example.invalid\ntoken ghp_abcdefghij1234567890\nkey=secretvalue\n" + ward.MARKER % "missing-check" + "\n")
+W(d, "scrub", "--in", src, "--out", src + ".out"); out = open(src + ".out").read()
+check("scrub removes text but keeps the marker line", not re.search(r"ghp_|bob@|/Users/zed|secretvalue", out) and out.rstrip("\n").endswith(ward.MARKER % "missing-check"), out)
+check("body of an unknown key exits 2", W(d, "body", "--key", "no-such-key")[0] == 2)
+
+# 7. modes and symlinks
+d = fresh(); act(d, "pr:1", [row()])
+check("the store file is mode 600 and the folder 700", oct(os.stat(os.path.join(d, "ward", "o", "r.json")).st_mode & 0o777) == "0o600" and oct(os.stat(os.path.join(d, "ward", "o")).st_mode & 0o777) == "0o700")
+d = fresh(); os.makedirs(os.path.join(d, "ward", "o")); real = os.path.join(d, "real"); open(real, "w").write('{"v":1,"keys":{}}')
+os.symlink(real, os.path.join(d, "ward", "o", "r.json"))
+check("a symlinked store file is refused", rec(d, "pr:1", [row()])[0] == 2 and open(real).read() == '{"v":1,"keys":{}}')
+d = fresh(); os.makedirs(os.path.join(d, "ward", "o")); real = os.path.join(d, "real.lock"); open(real, "w").write("")
+os.symlink(real, os.path.join(d, "ward", "o", "r.json.lock"))
+check("a symlinked lock file is refused", rec(d, "pr:1", [row()])[0] == 2 and store(d) is None)
+d = fresh(); os.makedirs(os.path.join(d, "elsewhere")); os.makedirs(os.path.join(d, "ward"))
+os.symlink(os.path.join(d, "elsewhere"), os.path.join(d, "ward", "o"))
+check("a symlinked store folder is refused", rec(d, "pr:1", [row()])[0] == 2 and os.listdir(os.path.join(d, "elsewhere")) == [])
+
+# 8. caps
+d = fresh()
+c, out, err = rec(d, "pr:1", [row(key="k-%03d" % i, file="f%d.py" % i) for i in range(60)])
+check("50 rows for each call", c == 0 and len(out) == 50 and len(store(d)["keys"]) == 50, err)
+d = fresh()
+for i in range(12): act(d, "pr:%d" % (i + 1), [row(file="f%d.py" % i, summary="s%d" % i)])
+ex = store(d)["keys"]["missing-check"]["examples"]
+check("10 examples for each key, the newest", len(ex) == 10 and ex[-1]["target"] == "pr:12" and ex[0]["target"] == "pr:3", [e["target"] for e in ex])
+d = fresh(); act(d, "pr:1", [row(summary="y" * 500)])
+check("summaries are cut to 200 characters", len(store(d)["keys"]["missing-check"]["examples"][0]["summary"]) == 200)
+d = fresh(); os.makedirs(os.path.join(d, "ward", "o"))
+keys = {"old-%04d" % i: {"title": "t", "guard": "lint", "examples": [{"target": "pr:%d" % (i + 1), "date": "2025-01-01", "severity": "low", "file": "", "tk": ""}]} for i in range(1000)}
+json.dump({"v": 1, "keys": keys}, open(os.path.join(d, "ward", "o", "r.json"), "w"))
+c, out, _ = rec(d, "pr:5000", [row(key="new-kind")])
+st = store(d)["keys"]
+check("1000 keys: a new key keeps the cap and drops an old single-example key", c == 0 and len(st) == 1000 and "new-kind" in st, len(st))
+
+# 9. lock
+d = fresh(); act(d, "pr:1", [row()])
+import fcntl
+lockp = os.path.join(d, "ward", "o", "r.json.lock")
+fd = os.open(lockp, os.O_WRONLY | os.O_CREAT, 0o600); fcntl.flock(fd, fcntl.LOCK_EX)
+f = jf(d, "in2.json", [row(file="b.py")]); before = store(d)
+p = subprocess.Popen([sys.executable, WARD, "record", "--repo", "o/r", "--data-dir", d, "--target", "pr:2", "--in", f, "--visibility", "PRIVATE"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+line = p.stderr.readline() if True else ""
+check("a held lock gives the waiting line", "ward: waiting for the store lock" in line, line)
+check("the store has not changed while the lock is held", store(d) == before)
+fcntl.flock(fd, fcntl.LOCK_UN); os.close(fd)
+try:
+    out, _ = p.communicate(timeout=10)
+except subprocess.TimeoutExpired:
+    p.kill(); out = ""; check("record finished after the lock was released", False)
+check("record exits 0 after the release and keeps both examples", p.returncode == 0 and len(store(d)["keys"]["missing-check"]["examples"]) == 2, p.returncode)
+fd = os.open(lockp, os.O_WRONLY); fcntl.flock(fd, fcntl.LOCK_EX); before = store(d)
+old = ward.LOCK_WAIT; ward.LOCK_WAIT = 1
+c, _, err = rec(d, "pr:3", [row(file="c.py")])
+ward.LOCK_WAIT = old; fcntl.flock(fd, fcntl.LOCK_UN); os.close(fd)
+check("a lock that stays held gives exit 3 and the skip line", c == 3 and "ward: the store is locked; the ward pass is skipped" in err and store(d) == before, (c, err))
+
+# 10. text checks
+pas = open(os.path.join(root, "src", "ward", "ward-pass.md"), encoding="utf-8").read()
+check("ward-pass.md has no assign, commit or push command", not re.search(r"gh issue (create|edit)[^\n]*--(add-)?assignee", pas) and "git commit" not in pas and "git push" not in pas)
+steps = {int(m.group(1)): m.group(2) for m in re.finditer(r"^(\d+)\. (.*(?:\n(?!\d+\. ).*)*)", pas, re.M)}
+check("step 1 says exactly true", "exactly the boolean `true`" in steps.get(1, ""))
+check("step 2 has the public and sensitive sentence", "public" in steps.get(2, "") and "sensitive" in steps.get(2, ""))
+check("step 4 passes --visibility and comes after step 2", "--visibility" in steps.get(4, "") and 2 < 4)
+check("the fixed answers have the marker row", re.search(r"\| The hidden marker line\? \|", pas) is not None)
+check("step 5.3 joins gh issue comment and posted with &&", any("gh issue comment" in l and '&& python3' in l and 'ward.py" posted' in l for l in pas.split("\n")))
+for c_ in ("quest.md", "parliament-review.md"):
+    check("commands/%s cites the procedure file" % c_, "src/ward/ward-pass.md" in open(os.path.join(root, "commands", c_), encoding="utf-8").read())
+pr = open(os.path.join(root, "commands", "parliament-review.md"), encoding="utf-8").read()
+check("parliament-review step 6 names pipeline-engineer", re.search(r"\n6\. \*\*Ward pass\*\*.*?\n## Output", pr, re.S) is not None and "pipeline-engineer" in re.search(r"\n6\. \*\*Ward pass\*\*.*?\n## Output", pr, re.S).group(0))
+check(".claude/rules/ holds no ward.md", not os.path.exists(os.path.join(root, ".claude", "rules", "ward.md")))
+
+# 11. match
+d = fresh()
+def issue(n, body, state="OPEN"): return {"number": n, "title": "t%d" % n, "body": body, "state": state, "stateReason": None, "closedAt": None}
+M = ward.MARKER % "missing-check"
+def match(issues): return json.loads(W(d, "match", "--key", "missing-check", "--issues", jf(d, "m.json", issues))[1])
+check("a marker line matches", match([issue(1, "text\n" + M + "\n")]).get("number") == 1)
+check("a marker line with CRLF matches", match([issue(1, "text\r\n" + M + "\r\n")]).get("number") == 1)
+check("another key does not match", match([issue(1, ward.MARKER % "other-key")]) == {})
+check("a marker in a fenced block does not match", match([issue(1, "```\n" + M + "\n```\n")]) == {})
+check("a marker inside other text does not match", match([issue(1, "see " + M + " now")]) == {})
+check("no issues give {}", match([]) == {})
+check("an open issue wins over a closed one", match([issue(9, M, "CLOSED"), issue(2, M, "OPEN")]).get("number") == 2)
+
+# 12. kinds --known
+d = fresh()
+c, out, _ = W(d, "kinds", "--known", jf(d, "k.json", [issue(4, "x\n" + ward.MARKER % "from-github"), issue(5, "no marker")]))
+check("kinds --known adds the key from the marker", c == 0 and [k["key"] for k in json.loads(out)] == ["from-github"] and json.loads(out)[0]["issue"] == 4, out)
+
+# 13. owed posts
+d = fresh(); act(d, "pr:1", [row()]); act(d, "pr:2", [row(file="b.py")])
+c, out, _ = rec(d, "pr:2", [])
+check("a raise with no link comes back with an empty input", [o["action"] for o in out] == ["raise"], out)
+W(d, "link", "--key", "missing-check", "--issue", "5", "--state", "open"); W(d, "posted", "--key", "missing-check", "--targets", "pr:1,pr:2")
+check("after link and posted nothing is owed", rec(d, "pr:2", [])[1] == [])
+
+# 14. broken store
+d = fresh(); os.makedirs(os.path.join(d, "ward", "o")); open(os.path.join(d, "ward", "o", "r.json"), "w").write("{not json")
+c, out, err = rec(d, "pr:1", [row()])
+check("an invalid store moves to .bad-* with one warning", c == 0 and err.count("not valid") == 1 and any(".bad-" in n for n in os.listdir(os.path.join(d, "ward", "o"))) and out[0]["action"] == "wait", err)
+
+# 15. sensitive rows
+SENS = [row(source="grumpy-security-nag", file="s.py", summary="SECRET-TEXT"), row(severity="high", file="s.py", summary="SECRET-TEXT"), row(severity="critical", source="correctness", file="s.py", summary="SECRET-TEXT"), row(sensitive=True, file="s.py", summary="SECRET-TEXT")]
+for i, r in enumerate(SENS):
+    d = fresh(); rec(d, "pr:1", [r]); rec(d, "pr:2", [r])
+    ex = store(d)["keys"]["missing-check"]["examples"]
+    check("sensitive row %d is stored with no file, line or summary" % i, ex and all(not any(k in e for k in ("file", "line", "summary", "tk")) for e in ex), ex)
+    check("sensitive row %d: body holds none of them" % i, "s.py" not in W(d, "body", "--key", "missing-check")[1] and "SECRET-TEXT" not in W(d, "body", "--key", "missing-check")[1])
+for vis, kept in (("PRIVATE", True), ("INTERNAL", True), ("PUBLIC", False), ("unknown", False), ("private", False)):
+    d = fresh(); c, out, err = rec(d, "pr:1", [SENS[0], row(key="low-kind", severity="low")], vis=vis)
+    keys = store(d)["keys"] if store(d) else {}
+    check("visibility %s: sensitive row %s" % (vis, "kept" if kept else "dropped"), ("missing-check" in keys) == kept and "low-kind" in keys and (kept or "dropped" in err), (keys.keys(), err))
+
+# 16. help
+for sub in ([], ["kinds"], ["record"], ["match"], ["body"], ["scrub"], ["link"], ["posted"]):
+    check("--help %s exits 0" % " ".join(sub), subprocess.run([sys.executable, WARD] + sub + ["--help"], capture_output=True).returncode == 0)
+
+# 17. no fcntl
+d = fresh(); f = jf(d, "in.json", [row()])
+code = "import sys, runpy; sys.modules['fcntl'] = None; sys.argv = ['ward.py'] + sys.argv[1:]; runpy.run_path(%r, run_name='__main__')" % WARD
+p = subprocess.run([sys.executable, "-c", code, "record", "--repo", "o/r", "--data-dir", d, "--target", "pr:1", "--in", f, "--visibility", "PRIVATE"], capture_output=True, text=True)
+check("no fcntl: exit 3, the exact line, no store", p.returncode == 3 and (p.stdout + p.stderr).strip() == "ward: file locks need a POSIX system; the ward pass is skipped" and store(d) is None, (p.returncode, p.stdout, p.stderr))
+
+sys.exit(1 if fails else 0)
