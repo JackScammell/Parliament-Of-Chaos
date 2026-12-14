@@ -369,7 +369,7 @@ function sameHead(a, b) { return sameSha(a, b) || sameSha(b, a) }
 // (printed by trial.sh status); report.checks[].seconds is ignored.
 function trialChecks(report) {
   const checks = Array.isArray(report.checks) ? report.checks : []
-  const m = String(report.checks_line || '').trim().match(/^TRIAL checks((?: \d+:(?:pass|fail|timeout):\d+)*)$/)
+  const m = String(report.checks_line || '').trim().match(/^TRIAL checks((?: \d{1,9}:(?:pass|fail|timeout):\d{1,9})*)$/)
   const secs = new Map()
   let ok = !!m
   if (m) for (const e of m[1].split(' ').filter(Boolean)) {
