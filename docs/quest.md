@@ -22,6 +22,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Stop rules](#stop-rules)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
+- [Dungeon master](#dungeon-master)
 - [Quest log](#quest-log)
 - [Moot](#moot)
 - [Session names](#session-names)
@@ -464,12 +465,49 @@ collaborator) and run the command again. The capture stage reads the answers.
   `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
   stack branches. After you merge one pull request of a batch, run `/chaos:quest`
   again: the sync step brings the other pull requests up to date.
+  `/chaos:dungeon-master` proposes such batches (see [Dungeon master](#dungeon-master)).
 - The runtime runs about 6 agents at a time in one workflow; extra calls wait.
   One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
   Raise it only when your Claude Code version runs more agents at a time.
 - At most 3 quests wait for the bot at once while others build.
 - A run may call at most 1,000 agents. A quest that would pass the limit stops
   with `budget`; run the command again for it.
+
+## Dungeon master
+
+`/chaos:dungeon-master` (experimental, #125) chooses and orders the next batch
+for `/chaos:quest`. It reads only. It never edits an issue, a label or an
+assignee, and it never merges.
+
+- **Candidates.** Only open issues that are assigned to you and carry the ready
+  label. The label is `dungeon_master.ready_label` in the charter (default
+  `ready`).
+- **Flow.** It shows batch 1 with, for each issue, why it is in that place, which
+  issues share files with it and which issues are related. It asks one question.
+  You answer yes, no, or a new list of issue numbers in order. Nothing starts
+  without your yes. After yes it starts `/chaos:quest` with only batch 1, in the
+  approved order. Run the command again for the next batch.
+- **Arguments.** `--dry-run` shows the proposal and stops. `--max <k>` looks at
+  no more than `k` issues (a whole number, at most 30; the default is
+  `min(30, 3 × batch.max_issues)`).
+- **Not proposed.** These issues are listed with the reason:
+  - held: "waits for #n" (an open dependency) or "dependency loop: needs a person";
+  - "in progress: PR #<p>" (an open pull request already closes it);
+  - external (the author is not an owner, member or collaborator): run
+    `/chaos:quest <n> --allow-external <n>` yourself;
+  - "not looked at" (beyond `--max`).
+- **Order.** An issue goes after the issues that it depends on (`depends on #n`,
+  `blocked by #n`). Issues that name the same file form a group; a group stays in
+  one batch and runs in order. A mention only shows a relation. This grouping is
+  advice only: the quest groups again from its real plan files, and its grouping
+  wins.
+- **No stacked pull requests.** Issues that share files run in order in one
+  quest run, and each pull request starts from the base branch. Real stacked
+  pull requests are not supported.
+- **Files.** The planned files come from a trusted quest plan comment. For an
+  issue without a plan, one Sonnet agent (`chaos:system-architect`, no shell)
+  guesses the files from the issue text and the file list. That is the cost:
+  one agent for each selected issue without a plan.
 
 ## Quest log
 
@@ -563,8 +601,8 @@ the bot verdict keys (`bot.author`, `bot.round_regex`, `bot.verdict_regex`,
 the base branch. All other keys, such as `bot.enabled` and `bot.max_rounds`,
 come from the local file on purpose. The command applies this rule before the
 script starts; the script gets one merged charter and cannot check it.
-Unknown keys give a warning and are ignored. The keys `lexicon` and
-`dungeon_master` are reserved for later commands. The `trial` keys are in
+Unknown keys give a warning and are ignored. The key `lexicon`
+is reserved for a later command. The `trial` keys are in
 `docs/trial.md`. The removed keys
 `review.pass` and `stop.on_repeat` give a warning: the loop rule is fixed.
 
@@ -607,6 +645,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
+| `dungeon_master.ready_label` | `ready` | The label that `/chaos:dungeon-master` looks for. A label name: letters, digits, spaces and `. _ : / -`, 1 to 50 characters. A bad value gives a warning and the default. |
 | `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 

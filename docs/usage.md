@@ -52,6 +52,8 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 
 `/quest` and `/setup-charter` are experimental. `/setup-charter` writes the repository charter, `.github/charter.yml`, and opens a pull request for it. `/quest` then takes one or more issues from plan to pull request and through the review bot, under that charter. Unlike `/commit-and-push`, `/quest` pushes and opens pull requests, and it merges only when the charter allows it. See [Quests](quest.md).
 
+`/dungeon-master` is experimental too. It lists the open issues assigned to you that carry the `ready` label and proposes the next batch for `/quest`. It starts nothing without your yes. See [Dungeon master](quest.md#dungeon-master).
+
 `/trial` is experimental too. It runs every check the repository has, then tests the change in the running app: one agent writes the steps a user takes from the issue and the plan, and a second agent follows them, with screenshots. It uses local hosts and made-up data only, and refuses any setting that points to another computer. `/quest` runs it inside its build loop. See [The trial](trial.md).
 
 ### Decisions, observability, and lifecycle

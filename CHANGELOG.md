@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **/chaos:dungeon-master: choose and order the next batch of ready issues (#125).** The
+  command lists the open issues that are assigned to you and carry the ready label, shows
+  which are related and which share files, puts them in a safe order and asks for your yes.
+  After yes it starts `/chaos:quest` with batch 1. New charter key
+  `dungeon_master.ready_label` (default `ready`); `dungeon_master` is no longer a reserved
+  key. `/chaos:setup-charter` asks for the label. Issues that share files run in order in
+  one quest run; real stacked pull requests are not built.
+
 ### Fixed
 
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now
