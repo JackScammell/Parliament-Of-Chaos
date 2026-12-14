@@ -153,6 +153,10 @@ ex_case; ex_file appsettings.example.json; echo 'appsettings.example.json' > "$C
 expect "guard: a root azure-pipelines.yml does not count" 0 guard; has "guard: root azure skip" "skipped (example or template): appsettings.example.json"
 ex_case; ex_file appsettings.example.json; echo 'appsettings.example.json' > "$C/wt/src/azure-pipelines.yml"
 expect "guard: a nested azure-pipelines.yml counts" 3 guard; has "guard: nested azure reference" "scanned (referenced by src/azure-pipelines.yml)"
+ex_case; printf '%s\n' '{"_note":"copy appsettings.example.json","Db":"Server=sql.example.test;Database=x","Api":"https://deny-me.example.test/"}' > "$C/wt/appsettings.example.json"
+expect "guard: a copy that names itself is skipped" 0 guard; has "guard: self-name skip" "skipped (example or template): appsettings.example.json"
+ex_case; mkdir -p "$C/wt/src/Api"; ex_file src/Api/appsettings.example.json
+expect "guard: a nested copy is skipped" 0 guard; has "guard: nested copy listed" "skipped (example or template): src/Api/appsettings.example.json"
 ex_case; ex_file appsettings.example.json; echo 'appsettings.example.json' > "$C/wt/Jenkinsfile"
 expect "guard: a root Jenkinsfile does not count" 0 guard
 if [ "$(id -u)" -ne 0 ]; then

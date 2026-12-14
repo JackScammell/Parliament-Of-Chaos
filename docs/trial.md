@@ -109,8 +109,10 @@ socket folder (a `host=` value that starts with `/` or `@`), and each
    skipped and listed as `skipped (example or template)`, unless another file
    in the worktree names it. The guard then scans it and prints
    `scanned (referenced by <file>)`. Docs files (`*.md`, `*.markdown`, `*.rst`,
-   `*.adoc`, `docs/`) and CI/CD pipeline files at the repository root do not
-   count as a reference. A symlink is always scanned. If the reference check
+   `*.adoc`, `docs/`) and these CI/CD pipeline files do not
+   count as a reference: `.github/workflows/*`, `.azure-pipelines/*`,
+   `.gitlab-ci.yml`, `Jenkinsfile`, `bitbucket-pipelines.yml` and a root
+   `azure-pipelines*.yml`. A symlink is always scanned. If the reference check
    fails, the guard scans the copy. The reference check is not complete. It
    does not detect a name that code builds at run time, a wildcard such as
    `appsettings*.json`, a reference held only in a symlinked file or folder, or

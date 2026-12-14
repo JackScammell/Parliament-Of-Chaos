@@ -346,7 +346,9 @@ example_copy() {
 # reference_hit <file> -> prints a line and returns 0 when the file must be scanned.
 # The reference check gates only the infix skip. One grep over the worktree (a symlink met
 # during the walk is not followed). Docs and CI/CD pipeline files do not count: they never
-# load config in checks mode. A grep error (exit above 1) fails closed.
+# load config in checks mode. Ignored paths: *.md *.markdown *.rst *.adoc, docs/*, .github/workflows/*,
+# .azure-pipelines/*, .gitlab-ci.yml, Jenkinsfile, bitbucket-pipelines.yml, and a root azure-pipelines*.yml.
+# Update docs/trial.md when this list changes. A grep error (exit above 1) fails closed.
 reference_hit() {
   local f="$1" base hits rc rel p first="" lp
   base="$(basename "$f")"; rel="$(relpath "$f")"
@@ -375,6 +377,7 @@ guard_config_files() {
   while IFS= read -r f; do
     [ -f "$f" ] || continue
     case "$f" in *.example|*.sample|*.template) continue ;; esac
+    # Suffix copies (x.example) are skipped silently above. Only infix copies are listed and reference-gated.
     if [ ! -L "$f" ] && example_copy "$f"; then
       if ! reference_hit "$f"; then echo "  skipped (example or template): $(relpath "$f")"; continue; fi
     fi
