@@ -141,7 +141,8 @@ repository, so no charter key changes it. In short:
   no such check.
 - The bot-fix loop reviews only the fix. A reviewer's Medium or Low finding in a file that the fix did not
   change goes to Known limits once (`out-of-scope`, with the reviewer's name). High and Critical findings
-  stay open everywhere. The council angles run only when the fix changes code (not docs or tests). The
+  stay open everywhere. An out-of-scope point from the security or personal-data reviewer blocks the auto-merge.
+  The council angles run only when the fix changes code (not docs or tests); an extra floor angle still runs. The
   panel is the floor plus at most one more reviewer (`panel.bot_fix_max_in_loop`). The cap is 2 rounds.
 - Mutations run in round 1 of the build stage only.
 - A `critical` finding is never a known limit: the quest stops with

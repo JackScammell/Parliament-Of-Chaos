@@ -18,7 +18,7 @@ A council is three `general-purpose` reviewers, each with one angle; the words a
 machine block. Plan: correctness, risk and scope (`council.plan`). Build: correctness, tests (the
 only angle that may run mutations, in loop round 1 of the build stage only) and standards
 (`council.build`). The bot-fix loop uses the build angles, and only when the fix changes code: a fix of
-docs or tests only (not `commands/`, `agents/` or `.claude/rules/` files) runs no council angle. A quest charter can add angles with
+docs or tests only (not `commands/`, `agents/` or `.claude/rules/` files) runs no council angle. An extra angle with `floor: true` still runs. A quest charter can add angles with
 `review.extra_angles`.
 
 ## Panel
@@ -95,7 +95,8 @@ request. Do not apply the PR round table to a loop round.
 - **Bot-fix scope:** a bot-fix reviewer reads the fix commits only. The quest keeps a finding when it is in
   a file that the fix changed, has no file, or is High or Critical. Each other Medium or Low finding goes to
   Known limits once, as `out-of-scope`, with the reviewer that raised it. A reviewer whose findings all go
-  there counts as `APPROVE`; the quest log keeps its own verdict.
+  there counts as `APPROVE`; the quest log keeps its own verdict. An out-of-scope finding from
+  `grumpy-security-nag` or the personal-data reviewer blocks the auto-merge, so a person reads it.
 - **Caps:** plan and build 6 loop rounds, bot-fix 2, bot 4. A quest charter can change them
   (`loops.*`, `bot.max_rounds`). A panel with more reviewers than `max_in_loop` has a cap of 3
   loop rounds (`max_rounds_wide_panel`): summon-council `implement`, implement-task-list and
@@ -135,8 +136,8 @@ one PR round.
 
 All four commands use this one method before they start.
 
-1. Count the planned agent calls by role (a bot-fix loop: the floor plus `panel.bot_fix_max_in_loop` extras
-   plus the 3 council angles, counted as a code fix in both figures): builders and fixers (the model in each builder's
+1. Count the planned agent calls by role (a bot-fix loop: `panel.bot_fix_max_in_loop` reviewers in all, the floor
+   included, plus the 3 council angles, counted as a code fix in both figures): builders and fixers (the model in each builder's
    agent file, `build-contract.md`), council angles and reviewers (the session model), and
    mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`,
    except the panel choice, the trial tester, the merge check and `sync: resolve`, which use the
