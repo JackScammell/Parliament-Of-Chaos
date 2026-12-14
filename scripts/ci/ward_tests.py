@@ -186,6 +186,11 @@ PLAIN = ["The author field is empty", "Tokenizer splits words wrong", "bot.autho
 SECW = ["user input reaches the query unescaped", "raw sql built from text", "session not cleared", "cookie flags missing", "cors is open", "unsafe deserialization", "possible rce", "unvalidated input", "missing authorization check", "auth_token is logged", "Learner date of birth written to the log", "Logs learner email", "stores the phone number", "national insurance number shown", "GDPR special category data", "learner record exposed", "API key in settings", "access key in repo", "Signing key leaked", "Signing keys leaking into logs", "key exposed in logs", "hard-coded secret in config", "hard-coded key in config", "hardcoded keys", "hard-coded credential"]
 check("security words need word limits: ordinary words are not sensitive", not any(ward.sensitive_row(row(source="correctness", severity="low", title=x, summary=x)) for x in PLAIN), [x for x in PLAIN if ward.sensitive_row(row(source="correctness", severity="low", title=x, summary=x))])
 check("each added security word is sensitive", all(ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x)) for x in SECW), [x for x in SECW if not ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x))])
+check("plain use of a personal-data word is sensitive on purpose (fail closed)", all(ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x)) for x in ["email template is long", "phone field is wide"]))
+NOK = row(key="no-sens-key"); del NOK["sensitive"]
+d = fresh(); c, out, err = rec(d, "pr:1", [row(key="str-false", sensitive="false"), row(key="zero-val", sensitive=0), NOK], vis="PUBLIC")
+keys = store(d)["keys"]
+check("public: a string or number sensitive value drops the row, a missing key keeps it", "str-false" not in keys and "zero-val" not in keys and "no-sens-key" in keys, keys.keys())
 d = fresh(); one = jf(d, "one.json", {"number": 3, "title": "t", "body": "x\n" + ward.MARKER % "missing-check", "state": "OPEN"})
 c, out, _ = W(d, "match", "--key", "missing-check", "--issues", one)
 check("match accepts one issue, as gh issue view prints it, and prints its number", c == 0 and json.loads(out).get("number") == 3, out)
