@@ -1783,6 +1783,7 @@ const cases_ = [
     check('#157 9: an absolute diff path matches a relative finding path', p2.find(/bot-fix fix r1$/).prompt.includes('grumpy-code-reviewer-r1-1') && klCount(p2) === 0)
     const p3 = await at('/tmp/cq/issue-1/plans/plan.md')
     check('#157 9: a path that relFiles drops stays open, no entry', p3.has(/bot-fix fix r1$/) && p3.find(/bot-fix fix r1$/).prompt.includes('grumpy-code-reviewer-r1-1') && klCount(p3) === 0)
+    check('#157 9: a dropped path keeps its original text in the fixer prompt', p3.find(/bot-fix fix r1$/).prompt.includes('/tmp/cq/issue-1/plans/plan.md'), p3.find(/bot-fix fix r1$/).prompt)
     // High stays open in another file.
     const hi = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv({ severity: 'high', what: 'Caller breaks', where: { file: 'src/other.js', line: 3 } })]]))
     check('#157: a High in another file stays open for the fixer', hi.has(/bot-fix fix r1$/) && klCount(hi) === 0)
@@ -1790,6 +1791,8 @@ const cases_ = [
     const s10 = await run(ONE, {}, botRules([[/bot-fix r1: diff$/, { files: ['docs/x.md'] }]]))
     check('#157 10: a docs-only fix runs no council angle', !s10.has(/bot-fix r\d+: (correctness|tests|standards)$/), s10.calls.map(c => c.label))
     check('#157 10: the floor runs, the loop passes in round 1, no late check', s10.has(/bot-fix r1: grumpy-security-nag$/) && s10.has(/bot-fix r1: grumpy-code-reviewer$/) && !s10.has(/bot-fix r2: /) && s10.q(1).log.loops.bot_fix.every(l => l.rounds === 1), s10.q(1).log.loops)
+    const s10f = await run(ONE, {}, botRules([[/bot-fix r\d+: diff$/, { files: ['docs/x.md'] }], [/bot-fix r1: grumpy-code-reviewer$/, rv(med('docs/x.md', 'Doc gap'))], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }]]))
+    check('#157 10: a gated docs-only round counts as full, no late check', s10f.has(/bot-fix r2: grumpy-code-reviewer$/) && !s10f.has(/bot-fix r3: /), s10f.calls.map(c => c.label))
     // Through the gate: a protected path in an absolute form runs the council.
     const co = await run(ONE, {}, botRules([[/bot-fix r1: diff$/, { files: ['/tmp/wt/docs/CODEOWNERS'] }]]))
     check('#157 5: an absolute docs/CODEOWNERS diff path runs the council', co.has(/bot-fix r1: correctness$/))
