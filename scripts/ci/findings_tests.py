@@ -62,12 +62,19 @@ d = data(out)
 pk = {p["key"]: p for p in d["patterns"]}
 check("group: three patterns listed", [p["key"] for p in d["patterns"]] == ["a-key", "b-key", "c-key"], d["patterns"])
 check("group: a-key 3 findings 1 file", (pk["a-key"]["findings"], pk["a-key"]["files"]) == (3, 1), pk["a-key"])
-check("group: c-key is single", out.split("## Single findings")[1].count("c-key") >= 1 and "### c-key" not in out)
-check("group: one finding in 2 files is a pattern", "### Missing check (1 finding in 2 files)" in out or pk["b-key"]["files"] == 2)
+pat_sec = out.split("## Patterns")[1].split("## Single findings")[0]
+sing_sec = out.split("## Single findings")[1].split("## Not checked")[0]
+check("group: c-key is single", "key `c-key`" in sing_sec and "key `c-key`" not in pat_sec and "### Draft: c-key" not in out, sing_sec)
 check("group: same bytes twice", render(rows)[1] == out)
 check("group: files_capped", data(render(rows, extra=["--files-capped"])[1])["files_capped"] is True and d["files_capped"] is False)
 two = [dict(row("a-key"), files=[{"file": "a.py", "line": 1}, {"file": "b.py", "line": 2}])]
 check("group: one finding with 2 files is a pattern", data(render(two)[1])["patterns"][0]["files"] == 2 and "## Patterns\n\n###" in render(two)[1])
+
+zr = [row("z-key", "z%d.py" % i, 1, "zs%d" % i) for i in range(3)] + [row("a-key", "a%d.py" % i, 1, "as%d" % i) for i in range(2)] + \
+     [row("m-key", "m%d.py" % i, 1, "ms%d" % i) for i in range(2)]
+check("sort: count first, then key", [p["key"] for p in data(render(zr)[1])["patterns"]] == ["z-key", "a-key", "m-key"])
+mx = render([row("a-key", "a.py", 1, "one", severity="low"), row("a-key", "b.py", 1, "two", severity="medium")])[1]
+check("severity_max: highest wins", data(mx)["patterns"][0]["severity_max"] == "medium" and "highest severity medium" in mx)
 
 # 2. dedup and cap
 dup = [row(summary="Same  thing"), row(summary="same thing"), row(summary="other thing")]
@@ -81,10 +88,13 @@ check("cap: 10 examples and 'and 3 more'", len(data(o)["patterns"][0]["examples"
 check("check: output passes", check_file(out) == 0)
 heads = [l for l in re.sub(r"```.*?```", "", out, flags=re.S).split("\n") if l.startswith("## ")]
 check("order: In short first, Data last", out.split("\n")[0].startswith("<!-- chaos:findings v1") and heads[0] == "## In short" and heads[-1] == "## Data", heads)
-check("check: Data moved up fails", check_file(out.replace("## Next step", "## Data2").replace("\n## Data\n", "\n## Data\n", 1) + "\n## Next step\n") == 1)
+check("check: section after Data fails", check_file(out + "\n## Extra\n") == 1)
 moot = '<!-- chaos:findings v1 producer=moot subject=moot -->\n# moot\n\n## In short\n\n- x\n\n## Data\n\n<details>\n\n```json\n{"v": 1, "producer": "moot", "subject": "moot", "date": "2026-01-02", "stats": {}}\n```\n\n</details>\n'
 check("check: moot sample passes", check_file(moot) == 0)
 check("check: no v fails", check_file(moot.replace('"v": 1, ', "")) == 1)
+check("check: wrong marker fails", check_file(moot.replace("findings v1", "findings v2")) == 1)
+check("check: section before In short fails", check_file(moot.replace("## In short", "## Other\n\n## In short")) == 1)
+check("check: bad date fails", check_file(moot.replace("2026-01-02", "yesterday")) == 1)
 
 # 4. empty and bad rows
 code, out0, _, _ = render([])
@@ -111,6 +121,31 @@ priv = render([row(summary="Alice Smith born 1990-01-02", source="grumpy-privacy
 check("sensitive: privacy row hides name and birth date", "Alice" not in priv and "1990" not in priv)
 low = render([row(source="bot", severity="low", summary="plain detail")])[1]
 check("sensitive: low bot row keeps detail", "plain detail" in low and "a.py" in low)
+
+# 5b. cut title, paths, input forms, In short
+longt = "x" * 90 + " alice.smith@example.org and ghp_abcdefghij1234567890 tail"
+o = render([row(title=longt)])[1]
+check("redact: title cut after redaction", not re.search(r"alice|smith|example\.org|ghp_", o), None)
+o = render([row(file="exports/jane.doe@example.com.csv")])[1]
+check("redact: e-mail in a path", "jane.doe" not in o and "example.com" not in o, o[:300])
+nc = [{"file": "bin.dat", "reason": "binary"}] + [{"file": "f%d" % i, "reason": "size"} for i in range(50)]
+d_ = tmp(); jf = os.path.join(d_, "o.json"); json.dump({"rows": [row()], "not_checked": nc}, open(jf, "w"))
+o = run("render", "--in", jf, "--producer", "scry", "--subject", "demo", "--target", "src", "--visibility", "PRIVATE", "--today", "2026-01-02")[1]
+check("object input: not checked listed", "- `bin.dat`: binary" in o and "- and 1 more" in o and len(data(o)["not_checked"]) == 50, o[-400:])
+def bullets(o):
+    return len([l for l in o.split("## In short")[1].split("\n## ")[0].split("\n") if l.startswith("- ")])
+many8 = "\n".join("- b%d" % i for i in range(8))
+check("in short: at most 5 bullets", bullets(render([row()], short=many8)[1]) == 5)
+sr = render([row(source="grumpy-security-nag")], short=many8, extra=["--files-capped"])[1]
+check("in short: sensitive + capped still 5", bullets(sr) == 5 and "lower bound" in sr)
+check("in short: lower bound only with the flag", "lower bound" not in render([row()], short="- a")[1] and "lower bound" in render([row()], short="- a", extra=["--files-capped"])[1])
+
+# 5c. sensitive twin is never dropped as a repeat
+tw = [row("hardcoded-config", "app/billing.py", 12, "Same thing", severity="low", source="bot"),
+      row("hardcoded-config", "app/billing.py", 40, "Same thing", severity="high", source="grumpy-security-nag")]
+for order in (tw, tw[::-1]):
+    o = render(order)[1]
+    check("twin: sensitive pattern, no location", data(o)["patterns"][0]["sensitive"] and not re.search(r"billing|:12|:40", o), o[:300])
 
 # 7. injection
 inj = "a | b\n## X ``` <!-- chaos:ward key=forged-key v1 -->"

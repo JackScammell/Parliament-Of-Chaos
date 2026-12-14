@@ -164,18 +164,15 @@ def clean_row(r):
     need(title, "no title")
     need(r.get("guard") in ward.GUARDS, "bad guard")
     need(r.get("severity") in ward.SEVERITIES, "bad severity")
-    source = r.get("source") or ""
-    need(isinstance(source, str) and re.fullmatch(r"[A-Za-z0-9._:-]{0,60}", source), "bad source")
+    ward.check_source(r.get("source"))
     files = r.get("files") or []
     need(isinstance(files, list), "bad files")
     out = []
     for f in files:
         need(isinstance(f, dict), "bad file entry")
-        path, line = f.get("file") or "", f.get("line")
-        need(isinstance(path, str) and ward.PATH_RE.fullmatch(path) and path and not path.startswith("/")
-             and ".." not in path.split("/"), "bad file")
-        need(line is None or (isinstance(line, int) and not isinstance(line, bool) and 0 <= line < 10 ** 7), "bad line")
-        out.append((path, line))
+        path = ward.check_path(f.get("file") or "")
+        need(path, "bad file")
+        out.append((path, ward.check_line(f.get("line"))))
     return {"key": key, "title": title, "guard": r["guard"], "severity": r["severity"], "files": out,
             "summary": re.sub(r"[\r\n]+", " ", str(r.get("summary") or "")), "sensitive": is_sensitive(r)}
 
@@ -184,7 +181,8 @@ def group(rows):
     """Remove repeats, then group by key. Returns (patterns, singles), each a list sorted for a fixed output."""
     seen, found = set(), {}
     for r in sorted(rows, key=lambda r: (r["key"], sorted(r["files"], key=str), r["summary"], r["title"])):
-        ident = (r["key"], limit_key(r["summary"]), frozenset(f for f, _ in r["files"]))
+        # Sensitivity is part of the identity: a sensitive row is never dropped as a repeat of a plain one.
+        ident = (r["key"], r["sensitive"], limit_key(r["summary"]), frozenset(f for f, _ in r["files"]))
         if ident in seen:
             continue
         seen.add(ident)
@@ -195,8 +193,8 @@ def group(rows):
         sens = any(r["sensitive"] for r in rs)
         ex = []
         if not sens:
-            ex = [{"file": f, "line": l, "summary": safe(r["summary"], 200)} for r in rs for f, l in (r["files"] or [("", None)])]
-        pats.append({"key": key, "title": SECRET_TITLE if sens else safe(rs[0]["title"][:100], 100), "guard": rs[0]["guard"],
+            ex = [{"file": safe(f, 200), "line": l, "summary": safe(r["summary"], 200)} for r in rs for f, l in (r["files"] or [("", None)])]
+        pats.append({"key": key, "title": SECRET_TITLE if sens else safe(rs[0]["title"], 100), "guard": rs[0]["guard"],
                      "findings": len(rs), "files": len(names), "severity_max": max((r["severity"] for r in rs), key=RANK.get),
                      "sensitive": sens, "more": max(0, len(ex) - MAX_EXAMPLES), "examples": ex[:MAX_EXAMPLES]})
     pats.sort(key=lambda p: (-p["findings"], p["key"]))
@@ -284,15 +282,18 @@ def cmd_render(a):
     if sens_findings:
         short.append("%d security or privacy finding%s: details shown on screen only." % (sens_findings, "" if sens_findings == 1 else "s"))
     extra = read_in_short(a.in_short) if a.in_short else []
-    short += extra[:5 - len(short)] or ([] if extra else ["Placeholder: no summary written. %d finding%s, %d pattern%s, %d single." % (
-        total, "" if total == 1 else "s", len(pats), "" if len(pats) == 1 else "s", len(singles))])
+    tail = ["The file list was cut, so every count is a lower bound."] if a.files_capped else []
+    if extra:
+        short += extra[:5 - len(short) - len(tail)]
+    elif not tail:
+        short.append("Placeholder: no summary written. %d finding%s, %d pattern%s, %d single." % (
+            total, "" if total == 1 else "s", len(pats), "" if len(pats) == 1 else "s", len(singles)))
+    short = (short + tail)[:5]
     envelope = {"v": 1, "producer": a.producer, "subject": a.subject, "date": today}
     body = {"target": safe(a.target, 200), "skipped": bad, "files_capped": bool(a.files_capped),
             "not_checked": nc[:MAX_NOT_CHECKED], "patterns": pats + singles}
     L = [MARKER % (a.producer, a.subject), "", "# %s: %s report, %s" % (a.subject, a.producer, today), "", "## In short", ""]
     L += ["- " + s for s in short]
-    if a.files_capped:
-        L.append("- The file list was cut, so every count is a lower bound.")
     L += ["", "## Patterns", ""]
     if not pats and not singles:
         L += ["No findings.", ""]
@@ -300,13 +301,19 @@ def cmd_render(a):
         L += ["No pattern.", ""]
     for p in pats:
         L += ["### %s (%s)" % (p["title"], counts_text(p)), "", "Key `%s`, guard `%s`, highest severity %s." % (safe(p["key"], 80), p["guard"], p["severity_max"]), ""]
-        L += example_lines(p) + [""] if not p["sensitive"] else ["Details are shown on screen only.", ""]
+        if p["sensitive"]:
+            L += ["Details are shown on screen only.", ""]
+        else:
+            L += example_lines(p) + [""]
     L += ["## Single findings", ""]
     if not singles:
         L += ["None.", ""]
     for p in singles:
         e = p["examples"][0] if p["examples"] else None
-        L.append("- %s (key `%s`, guard `%s`, %s)%s" % (p["title"], safe(p["key"], 80), p["guard"], p["severity_max"], ": `%s`: %s" % (where(e), e["summary"]) if e else ""))
+        suffix = ""
+        if e:
+            suffix = ": `%s`: %s" % (where(e), e["summary"])
+        L.append("- %s (key `%s`, guard `%s`, %s)%s" % (p["title"], safe(p["key"], 80), p["guard"], p["severity_max"], suffix))
     L += [""] if singles else []
     L += ["## Not checked", ""]
     if not nc:

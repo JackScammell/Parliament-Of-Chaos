@@ -38,8 +38,13 @@ When the file list was cut by `--max-files`, every count is a lower bound.
 
 ## The sensitive rule
 
-The report file never shows the file, line or text of a security or privacy
-finding, in any repository. It shows the kind, the guard, the severity and the
+The report file never shows the file, line or text of a sensitive finding, in
+any repository. A row is sensitive when any of these is true: the source is a
+security or privacy reviewer, the source is empty, the severity is `high` or
+`critical`, `sensitive` is `true`, or the title or summary holds a sensitive
+word. So a high-severity performance finding is also hidden. The single source
+is `is_sensitive` in `src/ward/ward.py`. A key for a sensitive finding must name
+the kind only. It shows the kind, the guard, the severity and the
 count. The title becomes "Security or privacy finding (details on screen only)".
 The full detail shows only on screen in the session. A committed file stays in
 git history, so this holds even in a private repository.
@@ -58,7 +63,10 @@ no draft.
 Set `scry.confluence_space` in `.github/charter.yml` to a space key such as `DD`.
 When an Atlassian page-create tool is in the session, scry then publishes the
 same report there. Without the key or the tool, scry prints one skip line. The
-file in the repository is the record.
+file in the repository is the record. Scry reads the charter from the default
+branch on origin, so the key takes effect after it is merged. The value must
+match `^[A-Z0-9][A-Z0-9_]{0,31}$` in block style. Any other value gives a
+warning on stderr and no copy.
 
 ## When to use scry
 

@@ -35,15 +35,20 @@ keys and never changes them.
 
 - scry and reckoning add `target`, `skipped`, `files_capped`, `not_checked` and
   `patterns`. Each pattern has `key`, `title`, `guard`, `findings`, `files`,
-  `severity_max`, `sensitive`, `more` and `examples` (`file`, `line`, `summary`).
+  `severity_max`, `sensitive`, `more` and `examples` (`file`, `line`, `summary`). The array holds every key,
+  single findings included. A key is a pattern when `findings >= 2` or `files >= 2`.
 - moot adds `stats` (the output of `moot.py summarise`).
 
 Other tools read this JSON, never the prose.
 
 ## Sensitive findings
 
-A report file never shows the file, line or text of a security or privacy
-finding. It shows the key, the guard, the severity and the counts.
+A report file never shows the file, line or text of a sensitive finding. It
+shows the key, the guard, the severity and the counts. A row is sensitive when
+any of these is true: the source is a security or privacy reviewer, the source
+is empty, the severity is `high` or `critical`, `sensitive` is `true`, or the
+title or summary holds a sensitive word. The single source is `is_sensitive` in
+`src/ward/ward.py`.
 
 ## Check
 

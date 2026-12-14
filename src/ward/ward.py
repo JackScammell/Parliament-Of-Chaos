@@ -298,6 +298,25 @@ def is_sensitive(r):
     return sensitive_row(r)
 
 
+def check_source(source):
+    """Shared field rule (#122 reuses it): a reviewer name or a short tag. Returns the string."""
+    source = source or ""
+    need(isinstance(source, str) and re.fullmatch(r"[A-Za-z0-9._:-]{0,60}", source), "bad source")
+    return source
+
+
+def check_path(f):
+    """Shared field rule: a relative path with no '..' part. Returns the string."""
+    need(isinstance(f, str) and PATH_RE.fullmatch(f) and not f.startswith("/") and ".." not in f.split("/"), "bad file")
+    return f
+
+
+def check_line(line):
+    """Shared field rule: None or a whole number from 0 to 9999999. Returns the value."""
+    need(line is None or (isinstance(line, int) and not isinstance(line, bool) and 0 <= line < 10 ** 7), "bad line")
+    return line
+
+
 def clean_row(r):
     need(isinstance(r, dict), "row is not an object")
     key = r.get("key")
@@ -306,12 +325,9 @@ def clean_row(r):
     need(title, "no title")
     need(r.get("guard") in GUARDS, "bad guard")
     need(r.get("severity") in SEVERITIES, "bad severity")
-    source = r.get("source") or ""
-    need(isinstance(source, str) and re.fullmatch(r"[A-Za-z0-9._:-]{0,60}", source), "bad source")
-    f = r.get("file") or ""
-    need(isinstance(f, str) and PATH_RE.fullmatch(f) and not f.startswith("/") and ".." not in f.split("/"), "bad file")
-    line = r.get("line")
-    need(line is None or (isinstance(line, int) and not isinstance(line, bool) and 0 <= line < 10 ** 7), "bad line")
+    source = check_source(r.get("source"))
+    f = check_path(r.get("file") or "")
+    line = check_line(r.get("line"))
     summary = redact(re.sub(r"[\r\n]+", " ", str(r.get("summary") or "")))[:200]
     return {"key": key, "title": title, "guard": r["guard"], "severity": r["severity"], "source": source,
             "file": f, "line": line, "summary": summary, "sensitive": sensitive_row(r)}

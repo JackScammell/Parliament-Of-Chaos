@@ -75,7 +75,7 @@ Read the `ward` issues to a file in `<tmp>`:
 `gh issue list --label ward --state all --json number,title,state,body --limit 200`.
 Run `python3 "${CLAUDE_PLUGIN_ROOT}/src/ward/ward.py" kinds --repo <owner/repo> --known <file>`.
 Give each finding a key, a title, a guard type (`lint`, `hook`, `test` or `rule`) and
-`sensitive`. Reuse a known key when it fits. A key matches `^[a-z][a-z0-9-]{2,60}$`.
+`sensitive`. Reuse a known key when it fits. A key matches `^[a-z][a-z0-9-]{2,60}$`. A key for a sensitive finding names the kind only, never a component, a person or a data item.
 Write the rows to `<tmp>/rows.json` as a list of `{key, title, guard, severity, source,
 sensitive, files: [{file, line}], summary}`, or as `{"rows": [...], "not_checked":
 [{file, reason}]}` with the files from step 1.
@@ -93,6 +93,8 @@ the worktree, to a file in `<tmp>`. Run
 (`findings.py charter-space`). It prints the `scry.confluence_space` value, or nothing.
 
 ### Step 8 — Write the report
+
+In this step, `findings.py` means `python3 "${CLAUDE_PLUGIN_ROOT}/src/findings/findings.py"`.
 
 1. Run `git rev-parse --show-toplevel` to get `<root>`.
 2. Set `<subject>` to the `--subject` argument, else the last part of the swept path, else `repo`.

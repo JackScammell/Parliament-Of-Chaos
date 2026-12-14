@@ -130,7 +130,7 @@ Write the report to `docs/findings/<until>-moot.md`, built only from the checked
 `--until` value. Make the folder with `mkdir -p`. The shared report format is in
 `${CLAUDE_PLUGIN_ROOT}/src/findings/TEMPLATE.md`: read it. Use its first line (the
 `chaos:findings` marker with `producer=moot subject=moot`), its `## In short` rule
-and its `## Data` rule. Keep these middle sections, in this order:
+and its `## Data` rule. Write these sections, in this order:
 
 1. `## In short`: at most 5 bullets.
 2. `## What went well`: stages with a median under `SLOW_STAGE_MINUTES`, the
