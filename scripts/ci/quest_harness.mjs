@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, findLimit, PLAN_DRAFT_MARK, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })

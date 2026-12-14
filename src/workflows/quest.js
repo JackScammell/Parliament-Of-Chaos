@@ -99,6 +99,9 @@ const SEVERITY_RANK = { low: 0, medium: 1, high: 2, critical: 3 }
 const LOW_LIMIT_REASON = 'Low, after round'
 const STAGE_RANK = { plan: 0, build: 1, bot: 2, 'bot-fix': 2 }
 const LINE_WINDOW = 5
+// First line of a draft plan: a plan that stopped at the round limit. It never matches the plan marker
+// or the default plan.detect, so only a person's /accept-plan makes it the plan (commands/quest.md step 4.1).
+const PLAN_DRAFT_MARK = '<!-- chaos:quest plan-draft rev='
 const PROTECTED = [/^\.github\/charter\.yml$/, /^\.github\/workflows\//, /^(\.github\/|docs\/)?CODEOWNERS$/, /^\.claude-plugin\//]
 
 function isPosInt(v) { return Number.isInteger(v) && v > 0 }
@@ -143,7 +146,7 @@ function findLimit(finding, limits, here) {
   if (finding.repeat_of) {
     const e = list.find(x => x.id === finding.repeat_of)
     const file = (finding.where && finding.where.file) || ''
-    if (e && isEarlier(e, here) && (!e.file || e.file === file) && rank(finding.severity) <= rank(e.severity)) return e
+    if (e && isEarlier(e, here) && (e.file ? e.file === file : !file) && rank(finding.severity) <= rank(e.severity)) return e
   }
   return null
 }
@@ -176,6 +179,7 @@ function loopDecision({ round, cap, results, limits, pos, lowFrom }) {
   let allOk = allApprove
   let vacuous = !(results || []).length
   let rejected = false
+  const silent = []
   for (const r of results || []) {
     if (r.result && r.result.carried) { allApprove = false; continue }
     const cls = r.result ? reviewerClass(r.result.verdict) : 'none'
@@ -183,7 +187,7 @@ function loopDecision({ round, cap, results, limits, pos, lowFrom }) {
     allApprove = false
     allOk = false
     const fs = r.result && Array.isArray(r.result.findings) ? r.result.findings : []
-    if (cls === 'none' || !fs.length) vacuous = true
+    if (cls === 'none' || !fs.length) { vacuous = true; silent.push(r.angle) }
     const mine = []
     for (const f of fs) if (!findLimit(f, limits, here)) mine.push(Object.assign({ source: r.angle }, f))
     open.push(...mine)
@@ -194,7 +198,7 @@ function loopDecision({ round, cap, results, limits, pos, lowFrom }) {
     if (again) rerun.push(r.angle)
     else closedAngles.push(r.angle)
   }
-  const base = { stop: false, open: [], to_fix: [], rerun_angles: rerun, closed_angles: closedAngles }
+  const base = { stop: false, open: [], to_fix: [], rerun_angles: rerun, closed_angles: closedAngles, silent }
   if (allApprove) return Object.assign({}, base, { pass: true, reason: 'all-approve' })
   if (allOk) return Object.assign({}, base, { pass: true, reason: 'closed-approve' })
   if (!vacuous && !open.length) return Object.assign({}, base, { pass: true, reason: 'known-limits-only' })
@@ -1279,7 +1283,7 @@ async function runLoop(q, ctx, angles, opts) {
       const closed = Object.values(last).filter(r => r && r.carried).length
       return { rounds: round, reason: d.reason, touched, panel, fullFiles, lateTouched, closed }
     }
-    if (d.stop) throw new Stop(`${ctx.name}-not-converged`, { open: d.open })
+    if (d.stop) throw new Stop(`${ctx.name}-not-converged`, { open: d.open, round, pos: ctx.pos, silent: d.silent })
     if (d.to_fix.length) {
       const t = await fixRound(q, ctx, d.to_fix, round)
       touched.push(...t)
@@ -1355,6 +1359,67 @@ async function reviewLoop(q, stage, extra) {
 }
 
 // ---------- stages ----------
+// The plan post prompt. A draft plan (the round limit stopped the plan loop) has its own first line,
+// header and accept lines; the rest is the same text, so the two posts cannot drift apart.
+function postPlanPrompt(q, o) {
+  const d = o.draft
+  const first = d ? `"${PLAN_DRAFT_MARK}<k> parts=<m> -->"` : '"<!-- chaos:quest plan rev=<k> parts=<m> -->"'
+  const title = d ? `**Draft plan for #${q.n} — rev <k>** ${o.header}` : `**Plan for #${q.n} — rev <k>** ${o.header}`
+  const accept = d ? `
+- After Estimate add${o.silentNames.length ? ` this line: "Reviewers with no result: ${o.silentNames.join(', ')}". Then add` : ''} this line: "To accept this draft plan, reply /accept-plan on this issue, or run /chaos:quest ${q.n} --accept-plan. Open questions still need answers."${o.high > 0 ? `\n- Also add this line: "Accepting also accepts ${o.high} high findings; they block the automatic merge."` : ''}` : ''
+  return `${brief(q)}
+Post the ${d ? 'draft plan (the plan loop stopped at the round limit)' : 'approved plan'} ${q.dir}/plans/plan.md to issue #${q.n} of ${A.repo}.
+- Comment 1: first line exactly ${first} (k = the plan rev, m = the number of Technical detail parts), then "${title}", then In short, Open questions and Estimate.${accept}
+- Then the Technical detail in follow-up comments headed "## Technical detail (part i of m)", split at ## or ### headings, each under 60,000 characters. The last part ends with this block, unchanged:
+${o.limitsMd}
+- ${POSTING_RULE}
+- Post each comment with gh issue comment ${q.n} --body-file <file>. Read the issue again and return the comment URLs and the rev.`
+}
+
+// The plan loop stopped at the round limit: post the plan as a draft plan with the open findings as
+// Known limits, for a person to accept. Always leaves q.limits as it was, so only accepted limits count.
+// It never throws: planStage re-throws the original Stop, with a note or the draft detail.
+async function postDraftPlan(q, stop) {
+  const dt = stop.detail || {}
+  const open = Array.isArray(dt.open) ? dt.open : []
+  const silent = Array.isArray(dt.silent) ? dt.silent : []
+  if (open.some(f => rank(f.severity) >= SEVERITY_RANK.critical)) { dt.note = 'a critical finding is open; no draft plan posted'; stop.detail = dt; return }
+  const kl0 = q.nextKl
+  const n0 = q.limits.length
+  const ctx = { stage: 'plan', round: dt.round || 0, botRound: 0, pos: dt.pos }
+  let limitsMd = ''
+  let ids = []
+  let counts = { high: 0, medium: 0, low: 0 }
+  try {
+    for (const f of open) {
+      const e = addLimit(q, f, { kind: 'owner-decision', reason: `open at the plan round limit (round ${ctx.round}); accepted with the draft plan` }, ctx)
+      counts[rank(e.severity) >= SEVERITY_RANK.high ? 'high' : (rank(e.severity) === SEVERITY_RANK.low ? 'low' : 'medium')]++
+    }
+    for (const a of silent) {
+      addLimit(q, { source: a, severity: 'medium', where: { section: 'plan review' }, what: `reviewer ${a} gave no result at the plan round limit` },
+        { kind: 'owner-decision', reason: `open at the plan round limit (round ${ctx.round}); accepted with the draft plan` }, ctx)
+      counts.medium++
+    }
+    limitsMd = limitsMarkdown(q)
+    ids = q.limits.slice(n0).map(e => e.id)
+  } finally {
+    q.limits.length = n0
+    q.nextKl = kl0
+  }
+  const parts = [counts.high ? `${counts.high} high` : '', counts.medium ? `${counts.medium} medium` : '', counts.low ? `${counts.low} low` : ''].filter(Boolean)
+  const header = `(stopped at the round limit after ${ctx.round} rounds; open findings: ${parts.join(', ')}${silent.length ? `; reviewers with no result: ${silent.join(', ')}` : ''})`
+  const note = `draft plan not posted; the plan is only in ${q.dir}/plans/plan.md`
+  let posted = null
+  try {
+    posted = await timed(q, postPlanPrompt(q, { draft: true, header, limitsMd, high: counts.high, silentNames: silent }),
+      { label: L(q, 'plan: draft'), phase: 'Plan', schema: S.posted, agentType: 'general-purpose' })
+  } catch (e) { posted = null }
+  if (!posted || !Array.isArray(posted.urls) || !posted.urls.length) { dt.note = note; stop.detail = dt; return }
+  q.planUrls = posted.urls
+  dt.draft = { rev: posted.rev, urls: posted.urls, open: { high: counts.high, medium: counts.medium, low: counts.low }, silent, limits: ids }
+  stop.detail = dt
+}
+
 async function planStage(q) {
   q.stage = 'plan'
   if (q.start === 'capture') return captureStage(q)
@@ -1368,19 +1433,19 @@ Return files (the exact repository paths you plan to change), open_questions (th
   chooseBuilder(q, p.kind)
   q.files = p.files || []
   q.openQuestions = p.open_questions || 0
-  const loop = await reviewLoop(q, 'plan')
+  let loop
+  try {
+    loop = await reviewLoop(q, 'plan')
+  } catch (e) {
+    if (e instanceof Stop && e.reason === 'plan-not-converged') await postDraftPlan(q, e)
+    throw e
+  }
   const rounds = loop.rounds
   const header = loop.reason === 'all-approve' ? `(all reviewers approve after ${rounds} rounds)`
     : loop.reason === 'low-only' ? `(stopped at round ${rounds} with only Low findings open; ${q.limits.length} known limits)`
     : loop.reason === 'closed-approve' ? `(floor approves after ${rounds} rounds; ${loop.closed} reviewers closed on Low findings; ${q.limits.length} known limits)`
     : `(reviewers approve; ${q.limits.length} known limits)`
-  const posted = await timed(q, `${brief(q)}
-Post the approved plan ${q.dir}/plans/plan.md to issue #${q.n} of ${A.repo}.
-- Comment 1: first line exactly "<!-- chaos:quest plan rev=<k> parts=<m> -->" (k = the plan rev, m = the number of Technical detail parts), then "**Plan for #${q.n} — rev <k>** ${header}", then In short, Open questions and Estimate.
-- Then the Technical detail in follow-up comments headed "## Technical detail (part i of m)", split at ## or ### headings, each under 60,000 characters. The last part ends with this block, unchanged:
-${limitsMarkdown(q)}
-- ${POSTING_RULE}
-- Post each comment with gh issue comment ${q.n} --body-file <file>. Read the issue again and return the comment URLs and the rev.`,
+  const posted = await timed(q, postPlanPrompt(q, { draft: false, header, limitsMd: limitsMarkdown(q) }),
   { label: L(q, 'plan: post'), phase: 'Plan', schema: S.posted, agentType: 'general-purpose' })
   if (!posted) throw new Stop('plan-failed')
   q.planUrls = posted.urls || []
@@ -1390,7 +1455,7 @@ ${limitsMarkdown(q)}
 async function captureStage(q) {
   const answers = q.answers.length ? `\nThese answers also count as decisions:\n${fence(q.answers)}` : ''
   const c = await timed(q, `${brief(q)}
-Capture the posted plan for issue #${q.n}. The trusted comments are in ${q.dir}/issue.json (${UNTRUSTED}). The plan comments are those with the marker "<!-- chaos:quest plan rev=" or a first line that matches ${JSON.stringify(C.plan.detect.replace('{n}', String(q.n)))}; plan comment ids: ${JSON.stringify(q.planCommentIds)}.
+Capture the posted plan for issue #${q.n}. The trusted comments are in ${q.dir}/issue.json (${UNTRUSTED}). The plan comments are those with the marker "<!-- chaos:quest plan rev=" or a first line that matches ${JSON.stringify(C.plan.detect.replace('{n}', String(q.n)))}; plan comment ids: ${JSON.stringify(q.planCommentIds)}. A listed plan comment whose first line starts with "${PLAN_DRAFT_MARK}" is a draft plan that a person accepted: treat it as the plan, and ignore "/accept-plan" replies when you write "## Decisions".
 1. Copy the newest rev (comment 1 and every Technical detail part) into ${q.dir}/plans/plan.md. If that file already exists, keep a copy as plan.local.md first and set local_plan true.
 2. Copy its "### Known limits" entries (from the hidden kl comments) into ${q.dir}/known-limits.json and return them as limits.
 3. Read every trusted comment after the plan and add the owner's answers as a "## Decisions" section. Do not change other decisions.${answers}
@@ -2120,6 +2185,11 @@ function resultLineCore(q) {
   if (q.outcome === 'error') return `${head} error: ${q.error}`
   const r = q.stopReason
   if (r === 'needs-answers') return `${head} needs answers: ${q.detail.posted ? 'plan posted with ' : ''}${q.detail.open_questions} open questions. ${NEXT[r]}`
+  if (r === 'plan-not-converged' && q.detail && q.detail.draft) {
+    const dr = q.detail.draft
+    const x = (dr.open.high || 0) + (dr.open.medium || 0) + (dr.open.low || 0)
+    return `${head} stopped: plan-not-converged; draft plan rev ${dr.rev || 1} posted at the round limit with ${x} open findings. Reply /accept-plan on the issue, or run /chaos:quest ${q.n} --accept-plan.`
+  }
   if (r === 'bot-timeout') return `${head} stopped: no bot review within ${C.bot.wait_minutes} minutes on PR #${q.pr}. ${NEXT[r]}`
   if (r === 'merge-conflict') {
     const c = checkPaths((q.detail && q.detail.files) || [])
