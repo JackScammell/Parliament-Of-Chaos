@@ -392,13 +392,14 @@ function scrubPaths(s) {
     .replace(/(?<![A-Za-z0-9._-])(\/private\/|\/tmp\/|\/var\/folders\/)\S*/g, '<path>')
 }
 // keepAssign (#154, Known limits text): leave NAME=value alone, so max_fix_rounds=2 stays readable. Assignments whose name looks like a secret are still removed.
+const SECRET_NAME = '(?:pass(?:word|wd)?|pwd|secret|token|key|credential|auth)'
 function redact(s, keepAssign) {
   const t = String(s || '').replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
-  const names = /\b([A-Za-z0-9_]*(?:pass(?:word|wd)?|pwd|secret|token|key|credential|auth)[A-Za-z0-9_]*)\s*=\s*\S+/gi
+  const names = new RegExp(`\\b([A-Za-z0-9_]*${SECRET_NAME}[A-Za-z0-9_]*)\\s*=\\s*\\S+`, 'gi')
   return scrubPaths(keepAssign ? t.replace(names, '$1=…') : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<e-mail>')
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '<secret>')
-    .replace(/(password|pwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi, '$1=…')
+    .replace(new RegExp(`(${SECRET_NAME})\\s*[:=]\\s*\\S+`, 'gi'), '$1=…')
 }
 function cell(s) { return redact(s).replace(/\|/g, '\\|').replace(/`/g, "'").replace(/[\r\n]+/g, ' ').slice(0, 200) }
 function hostOk(h) { return /^[A-Za-z0-9._-]{1,253}$/.test(h) || /^\[[0-9A-Fa-f:.]+\]$/.test(h) }
@@ -897,6 +898,22 @@ function resolveOk({ r, plan, rows, prFiles, baseFiles }) {
     && Array.isArray(r.changed_vs_base) && r.changed_vs_base.every(p => prFiles.includes(p) || work.includes(p))
 }
 
+// A crash is not a fallback (#154): its own notes. retried false: the budget was low, so nothing was retried. as: the agent type of the retry.
+function crashNotes(q) {
+  const crash = {}
+  for (const c of q.crashes) {
+    const k = crash[c.agent] = crash[c.agent] || { retried: 0, not: 0, as: '' }
+    if (c.retried === false) k.not++
+    else { k.retried++; k.as = k.as || c.as }
+  }
+  return Object.keys(crash).map(a => {
+    const k = crash[a]
+    const as = k.as === 'general-purpose' ? ' (as general-purpose)' : ''
+    if (!k.retried) return `Reviewer ${a} crashed, not retried (budget)`
+    return `Reviewer ${a} crashed, retried ${k.retried}x${as}${k.not ? `, ${k.not} not retried (budget)` : ''}`
+  })
+}
+
 // ---- quest main ----
 
 // src/trial/trial.sh skips this exact line in trial.args (#135); scripts/ci/trial_fixture.sh checks that the two match.
@@ -1058,21 +1075,6 @@ function fallbackNotes(q) {
   for (const f of q.fallbacks) counts[f.agent] = (counts[f.agent] || 0) + 1
   return Object.keys(counts).map(a => `Reviewer ${a} fell back to general-purpose ${counts[a]}x`)
 }
-// A crash is not a fallback (#154): its own notes. retried false: the budget was low, so nothing was retried. as: the agent type of the retry.
-function crashNotes(q) {
-  const crash = {}
-  for (const c of q.crashes) {
-    const k = crash[c.agent] = crash[c.agent] || { retried: 0, not: 0, as: '' }
-    if (c.retried === false) k.not++
-    else { k.retried++; k.as = k.as || c.as }
-  }
-  return Object.keys(crash).map(a => {
-    const k = crash[a]
-    const as = k.as === 'general-purpose' ? ' (as general-purpose)' : ''
-    if (!k.retried) return `Reviewer ${a} crashed, not retried (budget)`
-    return `Reviewer ${a} crashed, retried ${k.retried}x${as}${k.not ? `, ${k.not} not retried (budget)` : ''}`
-  })
-}
 function budgetLow() { return AGENT_LIMIT - calls < Math.max(40, 6 * running) }
 function budgetCheck() {
   if (budgetLow()) throw new Stop('budget')
@@ -1165,7 +1167,7 @@ function normFile(q, file, wtOnly) {
   if (root) return f.slice(root.length)
   return wtOnly ? f : f.split('/').pop()
 }
-// The same rule for free text (what, reason): local roots out, then the full redact() without the NAME=value rule.
+// The same rule for free text (what, reason): local roots out, then redact() that keeps NAME=value unless the name looks like a secret.
 function scrubText(q, text) {
   let t = String(text || '')
   for (const r of localRoots(q)) t = t.split(r).join('')
