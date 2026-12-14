@@ -398,8 +398,11 @@ const SECRET_WORD = /^(?:pass(?:words?|wd)?|pwd|secrets?|token|keys?|credentials
 const SECRET_GLUED = /pass(?:word|wd)|secret|credential|^(?:api|secret|private|access|db|auth|encryption|signing)key$|^(?:db|my|app|user|admin|root|sql)pass$/i
 function secretName(n) {
   const words = n.replace(/([a-z0-9])([A-Z])/g, '$1_$2').split(/[_-]+/)
-  return words.some(w => SECRET_WORD.test(w)) || SECRET_GLUED.test(n)
+  return words.some(w => SECRET_WORD.test(w)) || SECRET_GLUED.test(n) || SECRET_CAPS.test(n)
 }
+// All-capitals env names glued with any prefix: GITHUBKEY, SMTPPASS, STRIPETOKEN. Case-sensitive, so lowercase monkey and max_tokens stay. Ordinary words ending in KEY stay (MONKEY, HOTKEY).
+const SECRET_CAPS = /^(?![A-Z0-9]*(?:MONKEY|HOTKEY|TURKEY|DONKEY|JOCKEY|HOCKEY|WHISKEY|LOCKEY)S?$)[A-Z0-9]*(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|KEY)S?$/
+// Narrower than SECRET_WORD on purpose: key: and auth: occur in normal prose. It has no word boundary, so it also cuts glued names such as GITHUBTOKEN=x that secretName() misses.
 const SECRET_COLON = '(?:password|pwd|secret|token|api[_-]?key)'
 function redact(s, keepAssign) {
   const t = String(s || '').replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
