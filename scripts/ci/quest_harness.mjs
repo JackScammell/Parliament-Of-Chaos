@@ -637,7 +637,7 @@ const cases_ = [
     const dev = c => /^#2 /.test(c.label)
     const devPlan = r.calls.filter(c => dev(c) && /plan/.test(c.label))
     check('plan base: dev quest prompts name the local checkout, not the folder', devPlan.length > 0 && devPlan.every(c => !c.prompt.includes(PB)), devPlan.map(c => c.label))
-    check('plan base: dev planner and fixer name origin/dev', /origin\/dev/.test(r.find(/^#2 plan: planner$/).prompt) && (!r.has(/^#2 plan fix r1$/) || /origin\/dev/.test(r.find(/^#2 plan fix r1$/).prompt)))
+    check('plan base: dev planner and fixer name origin/dev', /origin\/dev/.test(r.find(/^#2 plan: planner$/).prompt) && r.has(/^#2 plan fix r1$/) && /origin\/dev/.test(r.find(/^#2 plan fix r1$/).prompt))
     check('plan base: main quest names the folder', r.find(/^#1 plan: planner$/).prompt.includes(PB))
     const w = r.res.warnings.filter(x => /#2/.test(x))
     check('plan base: exactly one warning, naming the dev quest', r.res.warnings.length === 1 && w.length === 1, r.res.warnings)

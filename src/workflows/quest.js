@@ -917,6 +917,7 @@ const runStamp = /^\d{8}T\d{4}$/.test(String(A.run_stamp)) ? String(A.run_stamp)
 if (!runStamp) warnings.push('args.run_stamp is not a stamp (YYYYMMDDTHHMM); the session name shows no stage')
 // #158: the plan stage reads a read-only copy of origin/<base> that step 5 item 8 makes.
 // The folder name comes from the checked SHA, so there is one input and one check.
+// FULL_SHA also pins the merge SHA (handOver/merge): 40 lowercase hex characters.
 const FULL_SHA = /^[0-9a-f]{40}$/
 const PLAN_ROOT = FULL_SHA.test(String(A.plan_base_sha)) ? `${A.work_dir}/plan-base-${String(A.plan_base_sha).slice(0, 12)}` : ''
 if (!PLAN_ROOT) warnings.push('args.plan_base_sha is missing or bad; the plan stage reads the local checkout, which can be behind origin/<base>')
@@ -1124,7 +1125,7 @@ function reviewPrompt(q, ctx, a, round) {
   const angle = a.angle.replace('BASE', q.base).replace('MUT', String(mut))
     .split('<wt>').join(String(q.wt)).split('<issue-dir>').join(q.dir).split('<seq>').join(String(ctx.seq))
   const target = ctx.stage === 'plan'
-    ? `the plan at ${q.dir}/plans/plan.md (repository files: ${planRoot(q) || `${A.repo_path}, compare with origin/${q.base}`}, see the brief)`
+    ? `the plan at ${q.dir}/plans/plan.md (repository files: ${planRoot(q) || `${A.repo_path}, compare with origin/${q.base}`})`
     : `branch ${q.branchName} in ${q.wt}. The diff is in ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and the changed files in ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files. Read worktree files with Read and Grep${a.type === 'general-purpose' ? ', or with git show HEAD:<path>' : ''}. No fixer runs during this round.`
   const out = half === 'council' ? `Write your full review to ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}-${a.key}.md.` : 'Return your review only through the result object.'
   // Plugin reviewers have maxTurns 5 and no Bash: spend the turns on reads, then return.
@@ -1824,8 +1825,6 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   q.pushedHead = q.head
   notePost(q, p.posted_at, q.head)
 }
-
-// The merge is pinned to a full SHA from gh: 40 lowercase hex characters.
 
 async function handOver(q, why) {
   const who = C.after.request_review

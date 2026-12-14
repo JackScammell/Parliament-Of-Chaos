@@ -220,10 +220,11 @@ For each issue that is not skipped:
    trusted comments, plus `"author_association"` and `"dropped_comments": <count>`.
 6. Write `<dir>/brief.md`: the repository, the base branch, `repo_path`, the
    charter source (base branch or local file), the charter as JSON, and the
-   writing rules (`writing.rules`) as a list. Also name the plan-base folder
-   from item 8 when it exists.
+   writing rules (`writing.rules`) as a list. Do not name the plan-base folder
+   here: item 8 runs later, and the workflow prompts carry the folder path.
 7. Touch `<dir>/run-<run_stamp>.log`.
-8. **Plan-base folder.** Skip this item with `--dry-run` and when every issue
+8. **Plan-base folder.** Run this item once per run, after items 1-7 of the last
+   issue, not once for each issue. Skip this item with `--dry-run` and when every issue
    was skipped. The plan stage reads a read-only copy of `origin/<base>`, not
    your checkout.
    1. `sha` = the output of `git -C <repo_path> rev-parse origin/<base>`.
