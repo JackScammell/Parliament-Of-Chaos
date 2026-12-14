@@ -306,9 +306,23 @@ new_case; arg check=true; arg check=false; arg "check=sleep 30 & wait"; arg chec
 expect "check: pass" 0 check 1; expect "check: fail" 1 check 2; expect "check: timeout" 1 check 3; has "check: timeout reason" "check-3-timeout"
 if [ "$(cut -f1,2 "$C/t/runs/1/checks.tsv" | tr '\t\n' ':,')" = "1:pass,2:fail,3:timeout," ]; then ok; else bad "check: rows" "$(cat "$C/t/runs/1/checks.tsv")"; fi
 if gone 'sleep 30'; then ok; else bad "check: timeout leaves nothing"; pkill -f '^sleep 30'; fi
+expect "status: after three checks" 1 status
+has "status: checks line pass" "TRIAL checks 1:pass:"; has "status: checks line fail" " 2:fail:"; has "status: checks line timeout" " 3:timeout:"
+if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status fail checks=1/3" ]; then ok; else bad "status: last line stays the status line" "$OUT"; fi
+# A re-run replaces the row of a check: the last row counts.
+new_case; arg "check=test -f $C/flag"
+expect "rerun: run 1 fails" 1 check 1; touch "$C/flag"; expect "rerun: run 2 passes" 0 check 1
+expect "rerun: status passes" 0 status
+if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+'; then ok; else bad "rerun: one checks entry, last row" "$OUT"; fi
+if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status pass checks=1/1" ]; then ok; else bad "rerun: status uses the last row" "$OUT"; fi
+# An empty run: the checks line is bare.
+new_case
+expect "status: empty run" 0 status
+if printf '%s\n' "$OUT" | grep -qx 'TRIAL checks'; then ok; else bad "status: bare checks line" "$OUT"; fi
 new_case; arg check=true; arg prepare=false
 expect "prepare: fail" 1 prepare; expect "prepare fail: check 1 pass" 0 check 1
 expect "status: a failed prepare fails the status" 1 status; has "status: prepare fail counts" "TRIAL status fail checks=1/1"
+if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+'; then ok; else bad "status: prepare is left out of the checks line" "$OUT"; fi
 new_case; arg "prepare=sleep 34 & wait"; arg check_seconds=2
 expect "prepare: timeout" 1 prepare; has "prepare: reason" "prepare-timeout"
 if gone 'sleep 34'; then ok; else bad "prepare: nothing left"; pkill -f '^sleep 34'; fi
