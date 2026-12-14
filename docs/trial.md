@@ -35,7 +35,7 @@ The `trial` section of `.github/charter.yml`. Every key is optional. With no
 
 | Key | Default | Meaning |
 |---|---|---|
-| `trial.mode` | `checks` | `off`, `checks` (run `checks.commands`) or `full` (the checks, then the scroll in the running app). Mode `checks` with no check commands runs nothing (`skipped: no-checks`). |
+| `trial.mode` | `checks` | `"off"` (write it in quotes: a bare `off` is the YAML boolean `false`, and quest then uses `checks` with a warning), `checks` (run `checks.commands`) or `full` (the checks, then the scroll in the running app). Mode `checks` with no check commands runs nothing (`skipped: no-checks`). |
 | `trial.surface` | `web` | `web`, `api` or `cli`: how the tester reaches the app. |
 | `trial.prepare` | `""` | A command before the checks, for example `npm ci`. |
 | `trial.seed` | `""` | A command that loads **made-up** data. |
@@ -96,14 +96,39 @@ socket folder (a `host=` value that starts with `/` or `@`), and each
 
 **What it scans:**
 
-1. Config files, from a fixed list that no charter can turn off: `.env`,
-   `.env.*` (not `.example`, `.sample` or `.template`), `appsettings*.json`,
-   `launchSettings.json`, `database.yml`, `docker-compose*.yml`,
-   `compose*.y*ml`, `web.config`, `App.config`, `local.settings.json` and the
-   `"scripts"` of `package.json`, in every folder of the worktree at any depth
-   (not under `node_modules`, `.git`, `bin` or `obj`); the .NET user secrets
-   file of each `<UserSecretsId>` in a `*.csproj` at any depth; then each
-   `trial.env_files` entry. Whole-line comments are skipped.
+1. Config files, from a fixed list that no charter can turn off:
+   - Config list: `.env`, `.env.*` (not `.example`, `.sample` or `.template`),
+     `appsettings*.json`, `launchSettings.json`, `database.yml`,
+     `docker-compose*.yml`, `compose*.y*ml`, `web.config`, `App.config`,
+     `local.settings.json` and the `"scripts"` of `package.json`, in every
+     folder of the worktree at any depth (not under `node_modules`, `.git`,
+     `bin` or `obj`). Also the .NET user secrets file of each
+     `<UserSecretsId>` in a `*.csproj` at any depth, then each
+     `trial.env_files` entry. Whole-line comments are skipped.
+   - Example copies: a copy whose name holds `.example.`, `.sample.`,
+     `.template.` or `-template.` before the last extension (for example
+     `appsettings.example.json`, any case) is skipped and listed as
+     `skipped (example or template)`, unless another file in the worktree names
+     it. The guard then scans it and prints `scanned (referenced by <file>)`.
+     Docs files (`*.md`, `*.markdown`, `*.rst`, `*.adoc`, `docs/`) and these
+     CI/CD pipeline files do not count as a reference: `.github/workflows/*`,
+     `.azure-pipelines/*`, `.gitlab-ci.yml`, `Jenkinsfile`,
+     `bitbucket-pipelines.yml` and a root `azure-pipelines*.yml`.
+   - Reference check: it looks for the bare file name only. A sibling example
+     copy that names the file also counts as a reference, so the guard scans
+     the copy. A false reference makes the guard scan more, never less. If the
+     reference check fails, the guard scans the copy.
+   - Symlinks: a symlink is always scanned, even when its target is outside
+     the worktree. The guard reads and scans that target. A dangling symlink is
+     dropped without a message.
+   - Cost: each example copy starts one search of the worktree, so a large
+     repository with many copies makes the guard slower.
+   - Limits: the reference check is not complete. It does not detect a name
+     that code builds at run time, a wildcard such as `appsettings*.json`, a
+     reference held only in a symlinked file or folder, or a load from outside
+     the repository (for example a CD step). In these cases code loads the
+     copy, but the guard still skips it. The reference search does not follow
+     symlinks.
 2. Variables that the commands get: every `trial.pass_env` variable.
 3. Commands: `prepare`, `seed`, `start`, `stop`, `ready`, `url`, each check,
    each `run` command and each `cli/` file that a `run` command names.

@@ -128,6 +128,69 @@ new_case; arg pass_env=APP_CONFIG; EXTRA="APP_CONFIG=https://api.example.test/v1
 expect "guard: a pass_env name with no host word" 3 guard; has "guard: pass_env plain name" "from env:APP_CONFIG"
 new_case; printf '{"$schema":"x","ConnectionStrings":{"Db":"Server=sql.example.test;Database=x"}}\n' > "$C/wt/appsettings.json"
 expect "guard: a one-line appsettings.json with \$schema" 3 guard; has "guard: one-line appsettings host" "sql.example.test (data-store) from appsettings.json"
+# ---------- guard: example and template copies of config files (#154) ----------
+BAD='{"Db":"Server=sql.example.test;Database=x","Api":"https://deny-me.example.test/"}'
+ex_case() { new_case; arg deny_hosts=deny-me; mkdir -p "$C/wt/src"; }
+ex_file() { printf '%s\n' "$BAD" > "$C/wt/$1"; }
+for nm in appsettings.example.json appsettings.Example.json appsettings.cd-template.json; do
+  ex_case; ex_file "$nm"
+  expect "guard: $nm is skipped" 0 guard; has "guard: $nm listed" "skipped (example or template): $nm"
+done
+for nm in appsettings.examples.json appsettings.Production.json appsettings.Development.json web.config; do
+  ex_case; ex_file "$nm"
+  expect "guard: near miss $nm refuses" 3 guard
+done
+ex_case; ex_file appsettings.example.json; echo 'b.AddJsonFile("appsettings.example.json");' > "$C/wt/src/T.cs"
+expect "guard: a code reference scans the copy" 3 guard; has "guard: referenced by code" "scanned (referenced by src/T.cs)"
+ex_case; ex_file appsettings.Example.json; echo 'b.AddJsonFile("appsettings.example.json");' > "$C/wt/src/T.cs"
+expect "guard: the reference check ignores case" 3 guard; has "guard: case-blind reference" "scanned (referenced by src/T.cs): appsettings.Example.json"
+ex_case; ex_file appsettings.cd-template.json; echo '<Content Include="appsettings.cd-template.json" />' > "$C/wt/app.csproj"
+expect "guard: a csproj reference scans the copy" 3 guard; has "guard: referenced by csproj" "scanned (referenced by app.csproj)"
+ex_case; ex_file appsettings.example.json; mkdir -p "$C/wt/docs"
+echo 'See appsettings.example.json' > "$C/wt/README.md"; echo 'Copy appsettings.example.json' > "$C/wt/docs/setup.md"; echo 'file: appsettings.example.json' > "$C/wt/docs/sample-config.yml"
+expect "guard: docs do not count as a reference" 0 guard; has "guard: docs-only skip" "skipped (example or template): appsettings.example.json"
+ex_case; ex_file appsettings.cd-template.json; mkdir -p "$C/wt/.github/workflows"
+echo 'cp appsettings.cd-template.json x' > "$C/wt/.github/workflows/cd.yml"
+expect "guard: a pipeline file does not count" 0 guard; has "guard: pipeline-only skip" "skipped (example or template)"
+for ref in .gitlab-ci.yml bitbucket-pipelines.yml .azure-pipelines/cd.yml NOTES.RST guide.adoc; do
+  ex_case; ex_file appsettings.example.json; mkdir -p "$C/wt/$(dirname "$ref")"; echo appsettings.example.json > "$C/wt/$ref"
+  expect "guard: $ref does not count" 0 guard
+done
+ex_case; ex_file appsettings.cd-template.json; mkdir -p "$C/wt/src/workflows"
+echo 'var f = "appsettings.cd-template.json";' > "$C/wt/src/workflows/Deploy.cs"
+expect "guard: src/workflows is not a pipeline folder" 3 guard; has "guard: workflows code reference" "scanned (referenced by src/workflows/Deploy.cs)"
+ex_case; ex_file appsettings.example.json; mkdir -p "$C/wt/src/docs"; echo 'x = "appsettings.example.json"' > "$C/wt/src/docs/Loader.cs"
+expect "guard: src/docs is not a docs folder" 3 guard; has "guard: nested docs code reference" "scanned (referenced by src/docs/Loader.cs)"
+ex_case; ex_file real.json; ln -s real.json "$C/wt/appsettings.example.json"
+expect "guard: a symlink copy is scanned" 3 guard; has "guard: symlink copy was read" "refused: deny-me (deny) from appsettings.example.json"; lacks "guard: symlink copy is not listed as skipped" "skipped (example or template): appsettings.example.json"
+ex_case; ex_file ../outside.json; ln -s ../outside.json "$C/wt/appsettings.example.json"
+expect "guard: a symlink to a file outside the worktree is scanned" 3 guard; has "guard: outside symlink target was read" "refused: deny-me (deny) from appsettings.example.json"; lacks "guard: outside symlink is not listed as skipped" "skipped (example or template): appsettings.example.json"
+ex_case; ex_file appsettings.example.json; mkdir -p "$C/outside"; echo 'x = "appsettings.example.json"' > "$C/outside/Loader.cs"; ln -s "$C/outside/Loader.cs" "$C/wt/src/Loader.cs"
+expect "guard: a reference held only in a symlinked code file does not count" 0 guard; has "guard: symlinked reference is not followed" "skipped (example or template)"
+ex_case; ln -s missing-target.json "$C/wt/appsettings.example.json"
+expect "guard: a dangling symlink is dropped" 0 guard; lacks "guard: dangling symlink gives no line" "appsettings.example.json"
+ex_case; ex_file appsettings.example.json; echo 'copy of appsettings.example.json' > "$C/wt/appsettings.sample.json"
+expect "guard: a sibling copy that names the file counts as a reference" 3 guard; has "guard: sibling reference" "scanned (referenced by appsettings.sample.json): appsettings.example.json"
+for nm in appsettings.sample.json appsettings.template.json; do
+  ex_case; ex_file "$nm"
+  expect "guard: $nm is skipped" 0 guard; has "guard: $nm listed" "skipped (example or template): $nm"
+done
+ex_case; ex_file appsettings.example.json; echo 'appsettings.example.json' > "$C/wt/azure-pipelines.yml"
+expect "guard: a root azure-pipelines.yml does not count" 0 guard; has "guard: root azure skip" "skipped (example or template): appsettings.example.json"
+ex_case; ex_file appsettings.example.json; echo 'appsettings.example.json' > "$C/wt/src/azure-pipelines.yml"
+expect "guard: a nested azure-pipelines.yml counts" 3 guard; has "guard: nested azure reference" "scanned (referenced by src/azure-pipelines.yml)"
+ex_case; printf '%s\n' '{"_note":"copy appsettings.example.json","Db":"Server=sql.example.test;Database=x","Api":"https://deny-me.example.test/"}' > "$C/wt/appsettings.example.json"
+expect "guard: a copy that names itself is skipped" 0 guard; has "guard: self-name skip" "skipped (example or template): appsettings.example.json"
+ex_case; mkdir -p "$C/wt/src/Api"; ex_file src/Api/appsettings.example.json
+expect "guard: a nested copy is skipped" 0 guard; has "guard: nested copy listed" "skipped (example or template): src/Api/appsettings.example.json"
+ex_case; ex_file appsettings.example.json; echo 'appsettings.example.json' > "$C/wt/Jenkinsfile"
+expect "guard: a root Jenkinsfile does not count" 0 guard
+if [ "$(id -u)" -ne 0 ]; then
+  ex_case; ex_file appsettings.example.json; echo 'x' > "$C/wt/src/locked.cs"; chmod 000 "$C/wt/src/locked.cs"
+  mkdir -p "$C/wt/.github/workflows"; echo 'appsettings.example.json' > "$C/wt/.github/workflows/cd.yml"
+  expect "guard: a failed reference check scans the copy" 3 guard; has "guard: fails closed" "scanned (reference check failed)"
+  chmod 600 "$C/wt/src/locked.cs"
+fi
 new_case; arg "prepare=sqlcmd -S tcp:localhost,1433 -Q 'select 1'"
 expect "guard: tcp:localhost passes" 0 guard
 new_case; envfile "CONN=Server=tcp:localhost,1433;Database=x"

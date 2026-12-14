@@ -29,7 +29,7 @@ const DEFAULTS = {
   issue: { skill: '' },
   bot: {
     enabled: true, workflow: 'review-bot.yml', author: 'github-actions[bot]', round_regex: 'Review bot',
-    verdict_regex: '\\*\\*Verdict:\\*\\*\\s*([A-Z-]+)', approve_token: 'APPROVE', notes_tokens: ['APPROVE-WITH-NOTES'],
+    verdict_regex: '\\*\\*Verdict:\\*\\*[^A-Za-z\\n]*([A-Z][A-Z-]+)', approve_token: 'APPROVE', notes_tokens: ['APPROVE-WITH-NOTES'],
     fix_policy: '', rerun_comment: '/council', wait_minutes: 60, max_rounds: 4,
   },
   merge: { allowed: false, when: ['plain_approve'], max_bot_rounds: null, method: 'merge' },
@@ -88,6 +88,13 @@ const ENUM_KEYS = {
   'plan.open_questions': ['stop', 'build_on_defaults'], 'merge.method': ['merge', 'squash', 'rebase'],
   'trial.mode': ['off', 'checks', 'full'], 'trial.surface': ['web', 'api', 'cli'],
   'trial.browser': ['auto', 'playwright-mcp', 'playwright-cli', 'none'], 'trial.screenshots': ['release', 'local'],
+}
+// trial.mode only. A bare off in YAML is the boolean false; a bare on or yes is true.
+// Gives the clear warning text for a boolean, or '' for any other value. def is the default mode.
+function trialModeBoolHint(v, def) {
+  if (v === false) return `charter: trial.mode is the boolean false (YAML reads a bare off as false); write "off" in quotes; using ${def}`
+  if (v === true) return `charter: trial.mode is the boolean true; it must be one of ${ENUM_KEYS['trial.mode'].join(', ')}; using ${def}`
+  return ''
 }
 // Caps that keep every trial.sh Bash call below the Bash tool's 600 s (#120 §4.3).
 // A larger value gives the cap itself, with a warning.
@@ -236,7 +243,8 @@ function checkValue(key, v, def, warn) {
   }
   if (ENUM_KEYS[key]) {
     if (ENUM_KEYS[key].includes(v)) return v
-    warn(`charter: ${key} must be one of ${ENUM_KEYS[key].join(', ')}; using ${def}`)
+    const msg = `charter: ${key} must be one of ${ENUM_KEYS[key].join(', ')}; using ${def}`
+    warn(key === 'trial.mode' ? (trialModeBoolHint(v, def) || msg) : msg)
     return def
   }
   if (key === 'merge.when') {
