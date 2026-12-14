@@ -239,7 +239,7 @@ def text_of(content):
 
 def raw_turn_of(rec):
     """(role, raw text) for a person or assistant text turn, else None. The text is NOT redacted:
-    the caller must run redact() before it uses the text for output. The raw cut never splits a token."""
+    the caller must emit it only through output_text() (redact, then cut). The raw cut never splits a token."""
     t = rec.get("type")
     if t not in ("user", "assistant") or rec.get("isSidechain") or rec.get("isMeta") \
             or rec.get("isCompactSummary") or "toolUseResult" in rec:
@@ -360,10 +360,16 @@ def windows_of(turns, hits):
     return [spans[i][:2] for i in sorted(best)]
 
 
+def output_text(raw, n=TURN_CHARS):
+    """The only legal way to emit turn text: redact the whole raw text first, then cut to n
+    characters, so a cut cannot leave the start of a secret. Later subcommands (for example
+    the corrections one, with n=300) must call this and must not cut before they redact.
+    It runs only for turns in kept windows, so regex time follows --limit, not the folder size."""
+    return redact(raw)[:n]
+
+
 def clean(text):
-    # Redact the whole raw text first, then cut: a cut cannot leave the start of a secret.
-    # This runs only for turns in kept windows, so regex time follows --limit, not the folder size.
-    return redact(text)[:TURN_CHARS]
+    return output_text(text)
 
 
 def keep_top(found, limit):

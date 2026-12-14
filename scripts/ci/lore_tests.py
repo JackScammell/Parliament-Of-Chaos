@@ -194,7 +194,10 @@ blob = json.dumps(o)
 check("no e-mail fragment at either cut", o and "admin@" not in blob and "admi" not in blob and "<e-" in blob, blob)
 prod = lambda text: lore.clean(lore.raw_turn_of(json.loads(rec("2026-12-01T09:00:00Z", text)))[1])
 check("no e-mail fragment at the TURN cut (production path)", "admin@" not in prod(pad(595) + em + " tail") and "admi" not in prod(pad(595) + em + " tail"))
-check("no key fragment at the TURN cut (production path)", "sk-" not in prod(pad(580) + " sk-ABCDEFGHIJKLMNOPQRSTUV tail"))
+check("no key fragment at the TURN cut (production path)", "sk-" not in prod(pad(590) + " sk-ABCDEFGHIJKLMNOPQRSTUV tail"))
+sc = lambda text: lore.score({"turns": [("person", "t", text)], "branches": {}}, "widget")[1]
+check("score ignores a subject word after SCORE_CHARS", sc("x" * 2100 + " widget") == [])
+check("score counts a subject word inside SCORE_CHARS", sc("x" * 1900 + " widget") == [0])
 long_url = "https://x/" + "a" * 19980 + " sk-ABCDEFGHIJKLMNOPQRSTUV"
 check("a key crossing the raw cut leaves no sk- fragment", "sk-" not in prod(long_url))
 # a turn from a folder outside the worktrees is not kept, even in an in-scope file

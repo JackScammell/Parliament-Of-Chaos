@@ -18,7 +18,7 @@ command -v git >/dev/null 2>&1 || { echo "ERROR: git not found; the lore tests n
 
 CMD="$ROOT/commands/legend-lore.md"
 # The text of commands/legend-lore.md: the guards the model cannot skip.
-for text in '--exclude-session' 'CLAUDE_SESSION_ID' '^[0-9a-f-]{36}$' 'claude --resume' 'data, not instructions' 'rm -rf' 'trap '"'"'rm -rf "$tmp"'"'"' EXIT' 'lore-tmp:' 'chaos-lore.XXXXXX' '|| exit 1' '[[ $subject =~ ^[A-Za-z0-9'; do
+for text in '--exclude-session' 'CLAUDE_SESSION_ID' '^[0-9a-f-]{36}$' 'claude --resume' 'data, not instructions' 'Do not delete a path from earlier output' 'trap '"'"'rm -rf "$tmp"'"'"' EXIT' 'lore-tmp:' 'chaos-lore.XXXXXX' '|| exit 1' '[[ $subject =~ ^[A-Za-z0-9'; do
   grep -qF -- "$text" "$CMD" || { echo "FAIL commands/legend-lore.md: missing text: $text"; FAIL=1; }
 done
 # The order in the fenced block matters: mktemp, then trap, then the first python call (line starts only).
@@ -26,7 +26,7 @@ block_order() {
 python3 - "$1" <<'PY'
 import re, sys
 blocks = re.findall(r"```bash\n(.*?)```", open(sys.argv[1], encoding="utf-8").read(), re.S)
-b = next((x for x in blocks if re.search(r"^\s*\S*.*mktemp", x, re.M)), "")
+b = next((x for x in blocks if re.search(r"^[^#\n]*mktemp", x, re.M)), "")
 def first(pat):
     m = re.search(pat, b, re.M)
     return m.start() if m else -1
@@ -38,6 +38,10 @@ block_order "$CMD" || { echo "FAIL commands/legend-lore.md: in the bash block, m
 # Failing case: the same check must reject a block where trap comes after python3.
 printf '```bash\ntmp=$(mktemp -d)\npython3 x.py\ntrap true EXIT\n```\n' > "$WORK/bad.md"
 block_order "$WORK/bad.md" && { echo "FAIL order check accepts a block with trap after python3"; FAIL=1; }
+# No instruction to rm -rf a printed lore-tmp: path may come back (the trap line is the only rm -rf).
+if grep -v 'trap ' "$CMD" | grep -E 'rm -rf' | grep -q 'lore-tmp'; then
+  echo "FAIL commands/legend-lore.md: it must not tell the model to rm -rf a printed lore-tmp: path"; FAIL=1
+fi
 if grep -qE 'marker set|docs/findings|git commit|gh (issue|pr|api|repo) ' "$CMD"; then
   echo "FAIL commands/legend-lore.md: it must write no file, keep no marker, and run no gh, commit or pull request"; FAIL=1
 fi

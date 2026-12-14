@@ -100,7 +100,7 @@ output does.
 
 ### Step 3 — Finish
 
-The `trap` in step 1 has removed the temporary folder. A killed shell call can leave the folder behind. When the call did not end normally, tell the user in one line the printed `lore-tmp:` path, so the user can delete it. It holds files of mode 0600 in a folder made under `umask 077`, so only you can read them. Do not delete a path from earlier output.
+The `trap` in step 1 has removed the temporary folder. A killed shell call can leave the folder behind. When the call did not end normally, tell the user in one line the printed `lore-tmp:` path, so the user can delete it. It can hold the redacted excerpts (`lore.json`) and the list of worktree paths (`worktrees.txt`, which includes the home-folder path). The files have mode 0600 in a folder made under `umask 077`, so only you can read them. Do not delete a path from earlier output.
 
 ## Related Commands
 
