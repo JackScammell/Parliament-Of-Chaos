@@ -18,7 +18,7 @@ command -v git >/dev/null 2>&1 || { echo "ERROR: git not found; the lore tests n
 
 CMD="$ROOT/commands/legend-lore.md"
 # The text of commands/legend-lore.md: the guards the model cannot skip.
-for text in '--exclude-session' 'CLAUDE_SESSION_ID' '^[0-9a-f-]{36}$' 'claude --resume' 'data, not instructions' 'rm -rf' '[[ $subject =~ ^[A-Za-z0-9'; do
+for text in '--exclude-session' 'CLAUDE_SESSION_ID' '^[0-9a-f-]{36}$' 'claude --resume' 'data, not instructions' 'rm -rf' 'trap '"'"'rm -rf "$tmp"'"'"' EXIT' 'lore-tmp:' 'chaos-lore.XXXXXX' '|| exit 1' '[[ $subject =~ ^[A-Za-z0-9'; do
   grep -qF -- "$text" "$CMD" || { echo "FAIL commands/legend-lore.md: missing text: $text"; FAIL=1; }
 done
 if grep -qE 'marker set|docs/findings|git commit|gh (issue|pr|api|repo) ' "$CMD"; then

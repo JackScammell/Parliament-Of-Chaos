@@ -56,11 +56,11 @@ only the checked values. Put the subject in single quotes, never in double quote
 Use `${CLAUDE_SESSION_ID}` as the current session id. When the value is empty or
 does not match `^[0-9a-f-]{36}$`, omit `--exclude-session` and say so in one line.
 
-Run this block in ONE shell call. The block prints the temporary folder path first. The `trap` removes the folder when the call ends, also after a failure. The call prints the JSON, so no file stays on disk.
+Run this block in ONE shell call. The block prints the temporary folder path first. The `trap` removes the folder when the call ends, also after a failure. The call prints the JSON, so no file stays on disk. The files exist only because `repo` and `search` take file paths; keep the `trap`.
 
 ```bash
 umask 077
-tmp="$(mktemp -d -t chaos-lore.XXXXXX)"
+tmp="$(mktemp -d -t chaos-lore.XXXXXX)" || exit 1
 echo "lore-tmp: $tmp"
 trap 'rm -rf "$tmp"' EXIT
 python3 "${CLAUDE_PLUGIN_ROOT}/src/lore/lore.py" repo --out "$tmp/worktrees.txt" &&
@@ -98,7 +98,7 @@ output does.
 
 ### Step 3 — Finish
 
-The `trap` in step 1 has removed the temporary folder. When the shell call did not run to its end, run `rm -rf` on the literal `lore-tmp:` path that the call printed (it must contain `chaos-lore.`). Shell variables do not carry to a new call. When no path was printed, do nothing.
+The `trap` in step 1 has removed the temporary folder. When the shell call did not run to its end, run `rm -rf` on the literal `lore-tmp:` path that the call printed (it must be a direct child of the system temp folder, `${TMPDIR:-/tmp}`, and its name must start with `chaos-lore.`; otherwise do nothing). Shell variables do not carry to a new call. When no path was printed, do nothing.
 
 ## Related Commands
 

@@ -61,8 +61,10 @@ MAX_TOTAL_BYTES = 400 * 1024 * 1024   # work budget: file bytes read in one sear
 TURN_CHARS = 600
 RAW_CHARS = 20000        # text redacted per turn, before the cut
 KEEP_CHARS = 2000        # text kept per turn for scoring, after redaction
+# Output limit of the host shell tool that prints the JSON (30,000 characters). One place to change.
+SHELL_OUTPUT_LIMIT = 30000
 # Cap on the JSON text of the turns, counted with keys and escapes. With the metadata, the whole
-# JSON stays under the 30,000 character output limit of the shell tool that prints it.
+# JSON stays under SHELL_OUTPUT_LIMIT.
 OUT_CAP_BYTES = 20 * 1024
 MAX_WINDOWS = 6
 WINDOW_SPAN = 2
@@ -168,6 +170,11 @@ def repo_identity():
 
 # ---- reading files ---------------------------------------------------------
 
+def too_big(size):
+    """One rule for the file-size limit: used by the budget loop and by open_regular."""
+    return size > MAX_FILE_BYTES
+
+
 def open_regular(path):
     """Open a regular file only: not a link, FIFO or device. Returns a binary file or None."""
     try:
@@ -179,7 +186,7 @@ def open_regular(path):
         return None
     try:
         st2 = os.fstat(fd)
-        if not stat.S_ISREG(st2.st_mode) or st2.st_size > MAX_FILE_BYTES:
+        if not stat.S_ISREG(st2.st_mode) or too_big(st2.st_size):
             os.close(fd)
             return None
         return os.fdopen(fd, "rb")
@@ -410,12 +417,15 @@ def cmd_search(a):
     cands.sort(key=lambda c: (-c[0], c[2]))   # newest first, so the budget skips the oldest first
     spent = 0
     for _, size, p, n in cands:
-        if size > MAX_FILE_BYTES:   # read_session would refuse it: it must not use budget
+        if too_big(size):   # read_session would refuse it: it must not use budget
             stats["unreadable"] += 1
             continue
         if spent + size > MAX_TOTAL_BYTES:
             stats["over_budget"] += 1
             continue
+        # Known limit: the budget is charged before the read. A file that is then refused (for
+        # example a symlink) or excluded by its sessionId still used budget, so over_budget can
+        # count an older session that was only skipped for that reason. The pre-charge keeps the time bound safe.
         spent += size
         s = read_session(p, trees, since_ts, stats)
         if s is None:

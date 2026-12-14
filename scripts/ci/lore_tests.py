@@ -289,14 +289,19 @@ try:
     check("the budget keeps the newest session and skips the older one", "newer" in blob and "older" not in blob and o["skipped"]["over_budget"] == 1, o)
 finally:
     lore.MAX_TOTAL_BYTES = saved
-saved = lore.MAX_FILE_BYTES
-lore.MAX_FILE_BYTES = os.path.getsize(older) - 1
+# An oversize file must use no budget: newer file oversize, older file small, budget = small size.
+proj = home("p11b")
+big = put(proj, "-work-demo", "77777777-7777-4777-8777-777777777777.jsonl", [rec("2026-12-02T09:00:00Z", "widget cache big " + "x" * 400)])
+small = put(proj, "-work-demo", "88888888-8888-4888-8888-888888888888.jsonl", [rec("2026-12-01T09:00:00Z", "widget cache small")])
+os.utime(big, (2000000000, 2000000000)); os.utime(small, (1990000000, 1990000000))
+saved_f, saved_t = lore.MAX_FILE_BYTES, lore.MAX_TOTAL_BYTES
+lore.MAX_FILE_BYTES = os.path.getsize(small); lore.MAX_TOTAL_BYTES = os.path.getsize(small)
 try:
     lore.main(["search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--since", "2026-11-01", "--out", out])
     o = json.load(open(out))
-    check("an oversize file uses no budget", o["skipped"]["over_budget"] == 0 and o["skipped"]["unreadable"] == 2, o)
+    check("an oversize file uses no budget", o["skipped"]["unreadable"] == 1 and o["skipped"]["over_budget"] == 0 and "small" in json.dumps(o), o)
 finally:
-    lore.MAX_FILE_BYTES = saved
+    lore.MAX_FILE_BYTES, lore.MAX_TOTAL_BYTES = saved_f, saved_t
 
 import types
 real = sys.modules["ward"]
@@ -313,7 +318,15 @@ try:
     check("the loader loads ward from its own path", lore._load_ward().redact is not None and "ward" in sys.modules)
 finally:
     sys.modules["ward"] = real
-code, so, se = run("repo", "--out", os.path.join(work, "t3.txt"), cwd=g)
+# a ward.py that raises at import: the error propagates and no half-loaded module stays.
+broken = os.path.join(work, "brokenward"); os.makedirs(os.path.join(broken, "lore")); os.makedirs(os.path.join(broken, "ward"))
+shutil.copy(LORE, os.path.join(broken, "lore", "lore.py"))
+open(os.path.join(broken, "ward", "ward.py"), "w").write("raise RuntimeError('boom')\n")
+drv = ("import sys, importlib.util\n"
+       "sys.path.insert(0, %r)\n"
+       "try:\n    import lore\nexcept RuntimeError:\n    print('raised', 'ward' in sys.modules)\n" % os.path.join(broken, "lore"))
+r = subprocess.run([sys.executable, "-c", drv], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+check("a ward import error propagates and leaves no half-loaded module", r.stdout.strip() == "raised False", r.stdout + r.stderr)
 bad = os.path.join(work, "nowardcopy"); os.makedirs(os.path.join(bad, "lore"), exist_ok=True)
 shutil.copy(LORE, os.path.join(bad, "lore", "lore.py"))
 r = subprocess.run([sys.executable, os.path.join(bad, "lore", "lore.py"), "repo", "--out", os.path.join(work, "t4.txt")], cwd=g,
@@ -340,6 +353,6 @@ for i in range(20):
     put(proj, "-work-demo", sid + ".jsonl", [rec("2026-12-01T09:00:%02dZ" % j, 'widget cache "q"\n\t' * 40) for j in range(40)])
 lore.main(["search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--since", "2026-11-01", "--limit", "20", "--out", out])
 total = os.path.getsize(out)
-check("the full JSON at the cap is under 28000 bytes", total < 28000 and json.load(open(out))["truncated"] is True, total)
+check("the full JSON at the cap is under the shell limit minus 2000 bytes", total < lore.SHELL_OUTPUT_LIMIT - 2000 and json.load(open(out))["truncated"] is True, total)
 
 sys.exit(1 if fails else 0)
