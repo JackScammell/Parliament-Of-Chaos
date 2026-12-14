@@ -451,8 +451,8 @@ Display only.
    A resumed run posts a new log. `/chaos:moot` reads the newest one. See
    "Quest log" in `docs/quest.md`.
 2a. **Ward pass** (#121). Run this only when `ward.enabled` (step 2 item 5) is
-   true, and not with `--dry-run`. For each quest that ran, run `umask 077`, write its
-   `ward` list to `<dir>/ward-findings.json`, then follow
+   true, and not with `--dry-run`. For each quest that ran, write its `ward` list to
+   `<dir>/ward-findings.json` in one Bash call that starts with `umask 077;`, then follow
    `${CLAUDE_PLUGIN_ROOT}/src/ward/ward-pass.md` with the target `ward_target`.
    The main session runs it. A failure prints one line and does not stop the command.
 3. **Log the reviewer fallbacks.** Each quest has a `fallbacks` list: one

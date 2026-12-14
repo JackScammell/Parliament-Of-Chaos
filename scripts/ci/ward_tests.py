@@ -237,7 +237,7 @@ check("step 2 has the public and sensitive sentence", "public" in steps.get(2, "
 check("step 4 passes --visibility and comes after step 2", "--visibility" in steps.get(4, "") and pas.index(steps[2]) < pas.index(steps[4]))
 check("the fixed answers have the marker row", re.search(r"\| The hidden marker line\? \|", pas) is not None)
 check("step 5.3 joins gh issue comment and posted with &&", any("gh issue comment" in l and '&& python3' in l and 'ward.py" posted' in l for l in pas.split("\n")))
-check("step 5.5 joins link and posted with &&", re.search(r"ward\.py` link` and `ward\.py` posted` in one Bash call, joined with `&&`", pas) is not None or ("`ward.py link` and `ward.py posted` in one Bash call, joined with `&&`" in pas))
+check("step 5.5 joins link and posted with &&", "`ward.py link` and `ward.py posted` in one Bash call, joined with `&&`" in pas)
 check("step 5.5 never writes a marker-only body", "Never write a file that holds only the marker line" in pas)
 for c_ in ("quest.md", "parliament-review.md"):
     check("commands/%s cites the procedure file" % c_, "src/ward/ward-pass.md" in open(os.path.join(root, "commands", c_), encoding="utf-8").read())

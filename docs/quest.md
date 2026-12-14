@@ -753,6 +753,7 @@ that skips all permission checks.**
   for `gh issue edit`: it is a rare fallback, so the person answers its prompt. Answer those
   prompts. In an unattended run, a refused `gh api` call makes the pass print one line and
   stop for that step: the charter read fails, so the pass is off.
+- Put the ward pass rules `Bash(gh issue create:*)` and `Bash(gh issue comment:*)` in the project settings (`.claude/settings.local.json`) of a repository that sets `ward.enabled: true`. Do not put them in user settings: there they let any session post issues and comments on any repository, with no prompt.
 - The stage line is a `printf` with a redirect. Answer the prompt, or accept that a
   missed line only makes the stage in the tab title late. Never grant a bare
   `Bash(printf:*)`: with a redirect it can write any file. No narrow rule that
