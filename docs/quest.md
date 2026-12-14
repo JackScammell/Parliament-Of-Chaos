@@ -24,6 +24,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Many issues in one run](#many-issues-in-one-run)
 - [Quest log](#quest-log)
 - [Moot](#moot)
+- [Ward](#ward)
 - [Session names](#session-names)
 - [The charter](#the-charter)
 - [Writing the charter with /chaos:setup-charter](#writing-the-charter-with-chaossetup-charter)
@@ -579,6 +580,74 @@ A local run can read the marketplace files, so the tools section is checked.
 Do not use a cloud `/schedule` task: it cannot read the marketplace files on
 this computer. See `commands/moot.md`, "Run it each week".
 
+## Ward
+
+The ward pass (#121) looks for one kind of review finding that comes back on
+different pull requests, issues, branches or commits. When a kind appears on 2
+or more different targets, it raises a GitHub issue with the label `ward`. The
+issue proposes one guard: a lint rule, a hook, a test, or a CLAUDE.md or skill
+line. When a `ward` issue already covers the kind, it adds a comment with the
+new example instead. It never assigns an issue and never applies a guard. A
+person does both.
+
+**Off by default.** Turn it on with this line in `.github/charter.yml`:
+
+```yaml
+ward: { enabled: true }
+```
+
+Only the boolean `true` turns it on. A missing key, the text `"true"`, `yes` or
+any other value keeps it off. A value that is not a boolean also gives a charter
+warning. A quest cannot change the charter, so a person adds the line.
+
+**What counts.** The build loop, the bot-fix loop and the bot rounds of a quest,
+and each `/chaos:parliament-review` run. Plan findings, trial findings, findings
+recorded as `not-a-problem` (a finding that matches another kind of Known limit
+still counts) and pre-existing Deferred items are left out. The count is the
+number of different targets (`pr:<n>`, else `issue:<n>`, else `branch:<name>`,
+else `commit:<12 hex>`). Many rounds on one pull request count once. A finding
+on a new target with the same file and the same text key as an earlier one is
+the same unfixed finding and does not count again. The threshold is
+`WARD_THRESHOLD = 2` in `src/ward/ward.py`.
+
+**Sensitive findings.** A finding is sensitive when its source is a security or
+privacy reviewer, its severity is `critical` or `high`, its source is empty, its
+title or text holds a security word (for example authorization, token or
+injection; the full list is `SENSITIVE_WORDS` in `src/ward/ward.py`, matched as whole
+words), or the model marks it. A sensitive finding keeps no file, line or
+text, and an issue shows only its kind, the count and the targets. Unless `gh
+repo view` says `PRIVATE` or `INTERNAL`, sensitive findings are dropped before
+they are stored.
+
+**The history.** One private file for each repository:
+`${CLAUDE_PLUGIN_DATA}/ward/<owner>/<repo>.json` (fallback
+`${CLAUDE_PROJECT_DIR:-$PWD}/.project-files/.telemetry/ward/<owner>/<repo>.json`).
+When the fallback is used, the pass writes a `.gitignore` with `*` in the `ward`
+folder, so git does not pick up the history. Delete the file to start again. The
+`ward` issues on GitHub carry the keys, so a second computer finds the same
+issues once an issue exists. Counts before the first issue are kept for each
+computer: findings on different computers do not add up (a known limit). Reopen
+a closed `not_planned` issue to unmute its key. Every title and body goes
+through `ward.py scrub` before a post.
+
+| Subcommand | What it does |
+|---|---|
+| `kinds` | Prints the known kinds. |
+| `record` | Merges the findings of one review and prints the actions. |
+| `match` | Finds the `ward` issue whose marker line covers a key. |
+| `body` | Prints the Examples block and the hidden marker. |
+| `scrub` | Redacts a title or body before a post. |
+| `link` | Links a key to an issue and its state. |
+| `posted` | Marks examples as posted. |
+
+**Fixed answers.** The issue skill (`issue.skill`) asks several questions before
+it posts. The ward pass answers them itself and skips the confirm step: the
+current repository, only the label `ward`, technical words in the technical
+comment, any doubtful string redacted, no priority and no story points, and post
+now. The hidden marker stays as the last line of the body. The full table is in
+`src/ward/ward-pass.md`. Without `issue.skill`, the pass uses plain `gh issue
+create`.
+
 ## Session names
 
 A quest shows its stage in the terminal tab (#142): `<repo> · quest #<n> · <stage>`. The stages are listed in `docs/hooks.md`, "Session names". At the end the name shows the result, for example `PR #138 ready`, `PR #138 merged`, `needs answers` or `stopped`. The command calls `src/hooks/name_session.sh` in steps 8 and 9. The agent of each stage change appends its stage to the run log, and the `PostToolUse` hook shows it. `capture` shows only as a start stage; no agent writes a `capture` line. Expect one permission prompt for each stage change unless you accept it for the session. The stage-line format is in the header comment of `src/hooks/name_session.sh`. `docs/hooks.md`, "Session names", has the terminals, the editor settings and the switches. The charter key `session.naming: false` turns it off.
@@ -603,6 +672,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `branch.pattern` | `issue-{n}-{slug}` | Branch name. `{slug}` comes from the title (40 characters at most). |
 | `plan.detect` | `^\*\*Plan for #{n}` | First line of a plan comment that was posted by hand. The quest's own marker also counts. |
 | `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. |
+| `ward.enabled` | `false` | `true` turns the ward pass on. Any value other than `true` keeps it off. See "Ward". |
 | `session.naming` | `true` | `false` stops the session names (the tab title) for this repository. See "Session names". |
 | `loops.max_rounds` | `6` | Plan and build review loops. |
 | `loops.max_fix_rounds` | `5` | Bot-fix review loop. |
@@ -616,7 +686,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `pr.draft` | `false` | Open as a draft. The review bot may run only on ready pull requests. |
 | `pr.assignee` | `""` | Login to assign. |
 | `pr.labels` | `[]` | Labels to add. |
-| `issue.skill` | `""` | A skill that raises issues, for later commands. |
+| `issue.skill` | `""` | A skill that raises issues. The ward pass uses it to raise `ward` issues. |
 | `bot.enabled` | `true` | `false` skips the Bot stage (stop reason `no-bot`). |
 | `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
 | `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
@@ -705,8 +775,15 @@ that skips all permission checks.**
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(gh issue comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
+| Ward pass (only when `ward.enabled` is `true`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue create`, `gh issue comment`, `gh issue edit` (adds the marker line to the existing body; rare), `gh repo view`, `gh api graphql`, `gh api repos/<owner>/<repo>/contents/.github/charter.yml`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label list:*)`, `Bash(gh label create ward:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(gh issue create:*)`, `Bash(gh issue comment:*)`, `Bash(gh repo view:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)` |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
+- The ward pass also runs `gh api` (the charter read and the duplicate read). No `gh api`
+  rule is listed, on purpose: a broad `Bash(gh api:*)` rule is too wide. The same holds
+  for `gh issue edit`: it is a rare fallback, so the person answers its prompt. Answer those
+  prompts. In an unattended run, a refused `gh api` call makes the pass print one line and
+  stop for that step: the charter read fails, so the pass is off.
+- Put the ward pass rules `Bash(gh issue create:*)` and `Bash(gh issue comment:*)` in the project settings (`.claude/settings.local.json`) of a repository that sets `ward.enabled: true`. Do not put them in user settings: there they let any session post issues and comments on any repository, with no prompt.
 - The stage line is a `printf` with a redirect. Answer the prompt, or accept that a
   missed line only makes the stage in the tab title late. Never grant a bare
   `Bash(printf:*)`: with a redirect it can write any file. No narrow rule that

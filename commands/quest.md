@@ -103,6 +103,9 @@ pull request branch cannot give itself merge rights.
      `"false"` or `no`, stops the cleanup for this run. Print one line that says so.
      The workflow script (`quest.js`) also gives a charter warning for a value
      that is not a boolean.
+   - `ward.enabled` (#121): the ward pass runs only when the value is exactly the
+     boolean `true`. A missing key, the text `"true"` or `yes`, and any other value
+     count as false.
    - `pr.skill`: text, else empty (plain `gh`).
    - `after.request_review`: a list of logins, else empty.
 6. **No charter on the base branch.** Print:
@@ -491,6 +494,11 @@ Display only.
 
    A resumed run posts a new log. `/chaos:moot` reads the newest one. See
    "Quest log" in `docs/quest.md`.
+2a. **Ward pass** (#121). Run this only when `ward.enabled` (step 2 item 5) is
+   true, and not with `--dry-run`. For each quest that ran, write its `ward` list to
+   `<dir>/ward-findings.json` in one Bash call that starts with `umask 077;`, then follow
+   `${CLAUDE_PLUGIN_ROOT}/src/ward/ward-pass.md` with the target `ward_target`.
+   The main session runs it. A failure prints one line and does not stop the command.
 3. **Log the reviewer fallbacks.** Each quest has a `fallbacks` list: one
    `{ agent, stage, round }` entry for each grumpy reviewer that returned no
    result and ran again as `general-purpose`. Append one line for each entry
@@ -608,6 +616,7 @@ cases.
 - `.claude/rules/build-contract.md` — which specialist builds each kind of change, and the build and fix rules.
 - `.claude/rules/review-contract.md` — the council angles, the panel, the loop rule and the cost estimate.
 - `/chaos:trial` — the trial that the build loop runs, also on its own.
+- `${CLAUDE_PLUGIN_ROOT}/src/ward/ward-pass.md` — the ward pass that step 9 item 2a runs (off unless `ward.enabled` is `true`).
 - `/chaos:moot` — reads the quest logs of closed issues and writes a weekly report.
 - `/chaos:parliament-review` — the grumpy-reviewer panel the quest uses in its review loops.
 - `/chaos:commit-and-push` — prints git commands and never pushes; use it when you want to push yourself.

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Ward pass: repeated review findings raise a `ward` issue (#121).** When one kind of
+  review finding repeats on 2 or more different pull requests, issues, branches or
+  commits, `/chaos:quest` and `/chaos:parliament-review` raise an unassigned `ward`
+  issue that proposes a guard, or comment on the open one. Off by default: set
+  `ward.enabled: true` in the charter. This is the one issue type that a review files
+  automatically. Conformance check 14 is renamed from `moot-chain` to `fixture-chain`,
+  because it now guards the ward fixture too.
 ### Changed
 
 - **/chaos:quest: batches build in parallel when quests share only append-only files (#156).**
