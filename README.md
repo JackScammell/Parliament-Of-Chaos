@@ -20,7 +20,7 @@ Parliament of Chaos transforms Claude Code into a multi-agent development team. 
 
 - **33 Agents** including specialists, planners, reviewers, and orchestrators
 - **12 Grumpy Reviewers** who find flaws others miss (security, quality, privacy, i18n, cost, and more)
-- **70 Slash Commands** across 15 categories: project planning, code review, deliberation, developer workflow, hygiene, quality, release, observability, decisions, lifecycle, and operations
+- **73 Slash Commands** across 15 categories: project planning, code review, deliberation, developer workflow, hygiene, quality, release, observability, decisions, lifecycle, and operations
 - **`commands/manifest.yaml`** — declarative registry that acts as the source of truth for every command, reconciled by `/parliament-doctor`
 
 The result: thoroughly planned projects, battle-tested code, and solutions that have survived scrutiny from multiple perspectives.
@@ -38,7 +38,7 @@ claude plugin install chaos@chaos
 
 ### Start With These Five
 
-There are 70 commands. You do not need most of them on day one. These five cover the common cases and are safe to try on any repository.
+There are 73 commands. You do not need most of them on day one. These five cover the common cases and are safe to try on any repository.
 
 | Command | Use it when | What you get |
 |---------|-------------|--------------|
@@ -64,7 +64,7 @@ Try them in that order. Once they feel familiar, `/list-commands` shows the rest
 
 ## Commands
 
-All 70 commands are declared in [`commands/manifest.yaml`](commands/manifest.yaml), which acts as the source of truth for command name, status, owner agent, effort tier, and category. Run `/parliament-doctor` to reconcile the manifest against the filesystem and skill registry.
+All 73 commands are declared in [`commands/manifest.yaml`](commands/manifest.yaml), which acts as the source of truth for command name, status, owner agent, effort tier, and category. Run `/parliament-doctor` to reconcile the manifest against the filesystem and skill registry.
 
 > **Not the same as Claude Code's built-in `/code-review`.** Parliament's review commands (`/summon-grumpy-reviewer`, `/parliament-review`) run the plugin's grumpy-reviewer fleet against your working changes and are invoked directly. Claude Code also ships a separate built-in `/code-review` that is unrelated to Parliament and applies its own review model — it runs at selectable effort levels, and `/code-review ultra` dispatches a multi-agent cloud review of the current branch (the older `/ultrareview` is now a deprecated alias for it). When you want the Parliament governance flow, use the `/chaos:` review commands; the bare `/code-review` is the upstream feature.
 
@@ -117,6 +117,8 @@ All 70 commands are declared in [`commands/manifest.yaml`](commands/manifest.yam
 | `/setup-charter [--dry-run] [--add-host <host>]` | *(experimental)* Write the repository charter (`.github/charter.yml`) for `/quest`: detects what it can, asks the rest one question at a time, and opens a PR it never merges. `--add-host` adds a host that the trial guard refused (see [docs/trial.md](docs/trial.md)). |
 | `/trial [<pr>] [--issue <n>] [--checks-only] [--post] [--sweep] [--allow-external]` | *(experimental)* Prove that a change works before review: run every repository check, then a scribe writes a test scroll from the issue and plan and a tester follows it in the running app, with screenshots. Local hosts and made-up data only. `/quest` runs it in its build loop. `--allow-external` runs code from outside authors on this computer; see [docs/trial.md](docs/trial.md). |
 
+Ward issues: when one kind of review finding repeats on 2 or more different pull requests, issues, branches or commits, Parliament raises a `ward` issue that proposes a guard. Off by default; turn it on with `ward.enabled: true` in the charter.
+
 ### Quality
 
 | Command | Description |
@@ -152,6 +154,8 @@ All 70 commands are declared in [`commands/manifest.yaml`](commands/manifest.yam
 | `/parliament-metrics` | Cost, latency, SLO, and trend dashboard from telemetry |
 | `/cost-report` | Dry-run estimates, soft caps, and post-flight retrospectives |
 | `/moot [--since D] [--until D] [--tools]` | *(experimental)* Weekly report from the quest logs of closed issues: slow stages, loops at their limit, repeat fallbacks, and LSP or MCP plugins that could help. Changes nothing. See [docs/quest.md](docs/quest.md#moot) |
+| `/legend-lore <subject> [--since D] [--limit N]` | *(experimental)* Summarise what past sessions of this repository learned on a subject. Reads local session records, redacted and capped. Answers in chat and writes no file. See [docs/usage.md](docs/usage.md#session-lore) |
+| `/reckoning [--since D] [--until D]` | *(experimental)* Find where you corrected the agent since the last run and write one report to `docs/findings/` with a proposed change for each group. Proposes only. See [docs/usage.md](docs/usage.md#session-lore) |
 
 ### Lifecycle
 
@@ -189,6 +193,7 @@ All 70 commands are declared in [`commands/manifest.yaml`](commands/manifest.yam
 | Command | Description |
 |---------|-------------|
 | `/onboard-codebase` | Analyse an undocumented codebase in parallel and generate `docs/getting_started/` |
+| `/scry <folder> [--subject S] [--max-files N] [--dry-run]` | *(experimental)* Sweep a folder for problems and write a report, grouped into patterns, to `docs/findings/`. Fixes nothing. See [docs/scry.md](docs/scry.md) |
 
 ### Discovery
 
