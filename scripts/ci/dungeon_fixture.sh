@@ -188,6 +188,8 @@ AGENT="$ROOT/agents/system-architect.md"
 for t in Bash Edit Write NotebookEdit Task Agent SendMessage WebFetch WebSearch; do
   sed -n '/^disallowedTools:/,/^---$/p' "$AGENT" | grep -qx "  - $t" || { echo "FAIL agents/system-architect.md must disallow $t"; FAIL=1; }
 done
+# the guess agent gets a read-only whitelist, so no MCP tool reaches it
+sed -n '/^tools:/,/^disallowedTools:/p' "$AGENT" | grep -qx '  - Read' && ! sed -n '/^tools:/,/^disallowedTools:/p' "$AGENT" | grep -q 'mcp__' || { echo "FAIL agents/system-architect.md must whitelist read-only tools"; FAIL=1; }
 
 if [ "$FAIL" = 0 ]; then echo "dungeon fixture: all checks passed"; else echo "dungeon fixture: FAILED"; fi
 exit "$FAIL"

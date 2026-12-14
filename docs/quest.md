@@ -510,8 +510,8 @@ work.
   pull requests are not supported.
 - **Files.** The planned files come from a trusted quest plan comment. For an
   issue without a plan, one agent (`chaos:system-architect`) guesses the files
-  from the issue text and the file list. Its definition disallows the shell, the
-  edit tools and the web tools (`WebFetch`, `WebSearch`). That is the cost: one
+  from the issue text and the file list. Its definition allows only `Read`, `Grep` and `Glob`, and disallows the shell, the
+  edit tools and the web tools (`WebFetch`, `WebSearch`). MCP tools stay out of its reach. That is the cost: one
   agent for each selected issue without a plan.
 
 ## Quest log

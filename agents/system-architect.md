@@ -9,6 +9,10 @@ permissionMode: default
 memory: project
 effort: medium
 maxTurns: 15
+tools:
+  - Read
+  - Grep
+  - Glob
 disallowedTools:
   - Edit
   - Write
