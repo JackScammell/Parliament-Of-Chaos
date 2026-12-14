@@ -518,6 +518,9 @@ function passReport(p, over = {}) {
     checks: Array.from({ length: n }, (_, i) => ({ i: i + 1, command: 'c', status: 'pass', seconds: 1 })), up: tester ? 'pass' : 'skipped', steps }, over)))
 }
 
+const PBS = 'abcdef0123456789abcdef0123456789abcdef01'
+const PB = '/tmp/cq/plan-base-abcdef012345'
+
 async function run(issues, charter = {}, rules = [], extra = {}) {
   const calls = []
   const counts = new Map()
@@ -539,7 +542,7 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   const pipeline = (items, ...stages) => Promise.all(items.map(async (it, i) => { let r = it; for (const s of stages) r = await s(r, it, i); return r }))
   const args = Object.assign({
     version: 2, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
-    plugin_root: '/tmp/plugin', charter_raw: charter, sequential: false, contracts: CC(),
+    plugin_root: '/tmp/plugin', plan_base_sha: PBS, charter_raw: charter, sequential: false, contracts: CC(),
     issues: issues.map(i => Object.assign({ title: `Issue ${i.n}`, url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, i)),
   }, extra, { main: undefined })
   const logs = []
@@ -610,6 +613,34 @@ const cases_ = [
     check('log (happy merge): merged, approved, one bot round, APPROVE', lg.outcome === 'merged' && lg.stop_reason === 'approved' && lg.bot_rounds === 1 && lg.bot_verdicts[lg.bot_verdicts.length - 1].verdict === 'APPROVE', lg)
     const kl = await run(ONE, { merge: { allowed: true, when: ['known_limits'] } })
     check('no merge on a plain approve without plain_approve in merge.when', !kl.has(/after: merge$/))
+  }],
+  ['plan base: plan agents read the read-only copy of origin/<base>', async () => {
+    const low = { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }
+    const r = await run(ONE, {}, [[/plan r1: correctness$/, low]])
+    const want = p => p.includes(PB) && p.includes('Do not read repository files from /tmp/repo')
+    check('plan base: council reviewer names the folder', want(r.find(/plan r1: correctness$/).prompt), r.find(/plan r1: correctness$/).prompt)
+    check('plan base: parliament reviewer names the folder', want(r.find(/plan r1: grumpy-code-reviewer$/).prompt))
+    check('plan base: planner names the folder', want(r.find(/plan: planner$/).prompt))
+    check('plan base: plan fixer names the folder', want(r.find(/plan fix r1$/).prompt))
+    check('plan base: build reviewer does not', !r.find(/build r1: tests$/).prompt.includes(PB))
+    check('plan base: no warning on the normal path', r.res.warnings.length === 0, r.res.warnings)
+    const none = await run(ONE, {}, [], { plan_base_sha: undefined })
+    check('plan base: missing sha -> one warning and the local checkout', none.res.warnings.filter(w => /plan_base_sha/.test(w)).length === 1 && /repository files: \/tmp\/repo/.test(none.find(/plan r1: correctness$/).prompt), none.res.warnings)
+    for (const bad of ['abcdef0', 'zzzzzz0123456789abcdef0123456789abcdef01', PBS + '\n']) {
+      const b = await run(ONE, {}, [], { plan_base_sha: bad })
+      const prompts = b.calls.map(c => c.prompt).join('\n')
+      check(`plan base: bad sha ${JSON.stringify(bad)} -> warning, fallback, value not in prompts`, b.res.warnings.some(w => /plan_base_sha/.test(w)) && !prompts.includes('plan-base-') && !prompts.includes(bad.trim()), b.res.warnings)
+    }
+  }],
+  ['plan base: a quest with another base reads the local checkout, one warning', async () => {
+    const r = await run([{ n: 1 }, { n: 2, base: 'dev' }], {}, [[/plan r1: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }]])
+    const dev = c => /^#2 /.test(c.label)
+    const devPlan = r.calls.filter(c => dev(c) && /plan/.test(c.label))
+    check('plan base: dev quest prompts name the local checkout, not the folder', devPlan.length > 0 && devPlan.every(c => !c.prompt.includes(PB)), devPlan.map(c => c.label))
+    check('plan base: dev planner and fixer name origin/dev', /origin\/dev/.test(r.find(/^#2 plan: planner$/).prompt) && (!r.has(/^#2 plan fix r1$/) || /origin\/dev/.test(r.find(/^#2 plan fix r1$/).prompt)))
+    check('plan base: main quest names the folder', r.find(/^#1 plan: planner$/).prompt.includes(PB))
+    const w = r.res.warnings.filter(x => /#2/.test(x))
+    check('plan base: exactly one warning, naming the dev quest', r.res.warnings.length === 1 && w.length === 1, r.res.warnings)
   }],
   ['plan: fixable note -> fixer, round 2 approves', async () => {
     const r = await run(ONE, {}, [[/plan r1: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }]])
