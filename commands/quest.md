@@ -95,6 +95,9 @@ pull request branch cannot give itself merge rights.
      `"false"` or `no`, stops the cleanup for this run. Print one line that says so.
      The workflow script (`quest.js`) also gives a charter warning for a value
      that is not a boolean.
+   - `trial.mode`: if it is a boolean, print one line before the launch:
+     `charter: trial.mode is the boolean <value> (YAML reads a bare off as false); write "off" in quotes; using checks`.
+     The script gives the same warning at the end of the run (Step 9, item 5).
    - `pr.skill`: text, else empty (plain `gh`).
    - `after.request_review`: a list of logins, else empty.
 6. **No charter on the base branch.** Print:

@@ -592,7 +592,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
 | `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
 | `bot.round_regex` | `Review bot` | A bot review body matches this. |
-| `bot.verdict_regex` | `\*\*Verdict:\*\*\s*([A-Z-]+)` | Reads the verdict token. If the bot puts a mark before the token, use `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)`. |
+| `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. With `--charter` and no base charter, the default applies. |
 | `bot.approve_token` | `APPROVE` | The approve verdict. |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |

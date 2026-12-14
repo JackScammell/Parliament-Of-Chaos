@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, yamlBoolHint, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -384,6 +384,15 @@ check('GUARD_ERROR_RULE: the same sentence in tester.md and commands/trial.md', 
 // Step 7b: the step sits between 7a and 8, and its start table and skip tokens match docs/quest.md.
 const questRaw = readFileSync(new URL('../../commands/quest.md', import.meta.url), 'utf8')
 const docsRaw = readFileSync(new URL('../../docs/quest.md', import.meta.url), 'utf8')
+// #154: a bare off (boolean false), the warning text, and the tolerant verdict default.
+const boolOff = P.resolveCharter({ trial: { mode: false } })
+check('resolveCharter: trial.mode false -> checks and the yamlBoolHint warning', boolOff.charter.trial.mode === 'checks' && boolOff.warnings.length === 1 && boolOff.warnings[0] === P.yamlBoolHint('trial.mode', false), boolOff.warnings)
+check('quest.md Step 2.7 holds the same warning text as yamlBoolHint', questRaw.includes(P.yamlBoolHint('trial.mode', false).replace('false', '<value>')))
+const quotedOff = P.resolveCharter({ trial: { mode: 'off' } })
+check('resolveCharter: trial.mode "off" stays off, no warning', quotedOff.charter.trial.mode === 'off' && quotedOff.warnings.length === 0, quotedOff.warnings)
+const vre = new RegExp(P.DEFAULTS.bot.verdict_regex)
+check('verdict_regex default reads a verdict after an emoji', (vre.exec('**Verdict:** \u{1F7E2} APPROVE') || [])[1] === 'APPROVE')
+check('verdict_regex default does not match a line with no bold label', !vre.test('Verdict APPROVE'))
 const iA = questRaw.indexOf('### Step 7a'), iB = questRaw.indexOf('### Step 7b \u2014 Quest summary'), i8 = questRaw.indexOf('### Step 8')
 check('quest.md: Step 7b sits after Step 7a and before Step 8', iA > -1 && iB > iA && i8 > iB)
 const tablePairs = t => t.split('\n').filter(l => /^\s*\|/.test(l)).map(l => l.split('|').map(c => c.trim())).filter(c => c.length >= 5 && !/^-+$/.test(c[2]) && c[2] !== 'Start').map(c => `${c[2]}|${c[3]}`)
