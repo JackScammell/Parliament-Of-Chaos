@@ -483,6 +483,9 @@ collaborator) and run the command again. The capture stage reads the answers.
   `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
   stack branches. After you merge one pull request of a batch, run `/chaos:quest`
   again: the sync step brings the other pull requests up to date.
+  Under `--parallel`, when every quest that shares a path has merged, the line says
+  `overlaps #<m> (merged): run /chaos:quest #<n> again`, because the quest was built
+  without that change.
 - The runtime runs about 6 agents at a time in one workflow; extra calls wait.
   One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
   Raise it only when your Claude Code version runs more agents at a time.

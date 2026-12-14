@@ -1098,6 +1098,8 @@ const cases_ = [
     check('batch_warnings: a charter append-only README.md is not listed', rc.res.batch_warnings.length === 0, rc.res.batch_warnings)
     const p3 = await run([{ n: 1 }, { n: 2 }, { n: 3 }], {}, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: [['a.js'], ['b.js'], ['a.js', 'b.js']][m[1] - 1], open_questions: 0 })]], { parallel: true })
     check('parallel, 3 quests: #3 says overlaps #2, the last one', p3.q(3).line.includes('overlaps #2') && !p3.q(3).line.includes('overlaps #1'), p3.q(3).line)
+    const p3m = await run([{ n: 1 }, { n: 2 }, { n: 3 }], MERGE, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: [['a.js'], ['b.js'], ['a.js', 'b.js']][m[1] - 1], open_questions: 0 })], [/#[13] bot read \d+$/, bot('REJECT', [BF('Problem', 'medium')])]], { parallel: true })
+    check('parallel, one sharer merged and one open: #3 names the open #1', p3m.q(2).result === 'merged' && p3m.q(3).line.includes('overlaps #1: run /chaos:quest #3 again after #1 merges') && !p3m.q(3).line.includes('(merged)') && !p3m.q(3).line.includes('overlaps #2'), p3m.q(3).line)
     const diffCl = [[/ r1: diff$/, { files: ['src/x.js', 'CHANGELOG.md'] }], [/#(\d) plan: planner$/, { files: ['src/x.js'], open_questions: 0 }]]
     const bw = await run([{ n: 1 }, { n: 2 }], {}, diffCl)
     check('batch_warnings: a shared CHANGELOG.md is not listed', bw.res.batch_warnings.length === 0, bw.res.batch_warnings)
