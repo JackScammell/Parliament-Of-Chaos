@@ -379,8 +379,11 @@ Build review or Bot already have a plan. Skip the step when:
 - step 4 found a Decisions comment (its pairs are already in `answers`, Step 4
   item 4): ask nothing.
 
-1. **Clear old files.** For each quest that starts at "Inquisition, then Plan"
-   or at "Decisions comment, no plan", run `rm -f <dir>/terms.json`. For each
+1. **Clear old files.** For each quest that starts at "Decisions comment, no
+   plan", when `<dir>/terms.json` exists, print
+   `#<n>: LEXICON.md terms of the last run dropped; add them to LEXICON.md by hand.`
+   Then, for each quest that starts at "Inquisition, then Plan" or at
+   "Decisions comment, no plan", run `rm -f <dir>/terms.json`. For each
    quest that starts with the inquisition, also run
    `rm -f <dir>/inquisition.json <dir>/decisions.md <dir>/open-points.md`.
    A second run reuses the issue folder. Item 1 also runs for a quest that
@@ -679,7 +682,7 @@ Display only.
 
    After the `line` of the carrier quest (step 7c item 8), print one more line:
    - when its result has a PR: `  carries LEXICON.md terms for #<m>, #<k>; a person merges PR #<p> (LEXICON.md is protected).`
-   - when its result has no PR: `  terms for #<m>, #<k> not added: run /chaos:quest again or add them to LEXICON.md by hand.`
+   - when its result has no PR: `  terms for #<m>, #<k> not added: run /chaos:quest again or add them to LEXICON.md by hand.` A second run adds them only when the carrier started at "Inquisition, then Plan"; after a posted Decisions comment, add them by hand.
    - then, for each conflict line that step 7c item 8 kept, that line indented by
      two spaces, in both cases (`"<term>": #<other>'s Decisions comment shows another definition; use the one from #<kept>.`).
 7. **Clean up merged quests.** Run this after the locks are removed (item 1).
