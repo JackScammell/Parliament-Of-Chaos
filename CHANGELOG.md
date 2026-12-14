@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.39.0] - 2026-12-14
+
 ### Added
 
 - **`/chaos:reckoning` (#123), experimental.** Finds the places where the person corrected the agent since the last run (an interrupt, a refused tool call or a cue word), groups them and writes `docs/findings/<date>-reckoning.md` in the shared findings format. Each group with 2 or more corrections in 2 or more sessions gets one proposal: a skill change, memory text or a `ward` issue. It only proposes: it never edits a skill, writes memory, raises an issue or commits. `src/lore/lore.py` gains `corrections`, `marker` and `check-report`. The marker (the end of the last clean run) is one local file under the plugin data folder, mode 600, and it moves forward only after a clean report. `check-report` blocks copied transcript text (8 or more words), anything `redact()` changes, session ids, phone numbers, NI numbers and full dates before the report is kept. Code cannot detect a name in the model's own words: read the report before you commit it.
@@ -31,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ward.enabled: true` in the charter. This is the one issue type that a review files
   automatically. Conformance check 14 is renamed from `moot-chain` to `fixture-chain`,
   because it now guards the ward fixture too.
+
 ### Changed
 
 - **/chaos:quest: the bot-fix loop reviews only the fix (#157).** A bot-fix reviewer now keeps
@@ -56,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CLOSED`, never as an approval, and a loop that ends this way passes as
   `closed-approve`. The quest log has a new `low_limits` count, and /chaos:moot no
   longer counts automatic Low limits toward `many-limits`.
+- **/chaos:setup-charter: fewer and better questions (#154).** It asks question 16 once for each
+  server name, keeps the server names that the person typed, finds branch names such as
+  `fix/issue-12-…`, lists every pull request skill, and does not recommend `checks` after a `deny`
+  or `data-store` row.
 
 ### Fixed
 
@@ -96,13 +103,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`parliament-fanout` 0.2.1: a slow mod test no longer fails the Gate at random.** The
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
-
-### Changed
-
-- **/chaos:setup-charter: fewer and better questions (#154).** It asks question 16 once for each
-  server name, keeps the server names that the person typed, finds branch names such as
-  `fix/issue-12-…`, lists every pull request skill, and does not recommend `checks` after a `deny`
-  or `data-store` row.
 
 ## [1.38.0] - 2026-12-11
 
@@ -1634,6 +1634,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.39.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.38.0...v1.39.0
 [1.38.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.37.0...v1.38.0
 [1.37.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.36.0...v1.37.0
 [1.36.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.35.0...v1.36.0
