@@ -398,8 +398,9 @@ const SECRET_COLON = '(?:password|pwd|secret|token|api[_-]?key)'
 function redact(s, keepAssign) {
   const t = String(s || '').replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
   const names = new RegExp(`\\b((?:[A-Za-z0-9]+_)*${SECRET_NAME}(?:_[A-Za-z0-9]+)*)\\s*=\\s*\\S+`, 'gi')
-  // Glued names: camelCase (dbPassword, authToken) and all-capitals (DBPASSWORD). Case-sensitive, so monkey=1 stays.
-  const camel = /\b([a-z][a-z0-9]*(?:Pass(?:word|wd)?|Pwd|Secret|Token|Key|Credential|Auth)(?:[A-Z0-9][A-Za-z0-9]*)?|[A-Z0-9]*(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN|CREDENTIAL))\s*=\s*\S+/g
+  // Must match SECRET_NAME (pass family, pwd, secret, token, key, credential): edit both lists together.
+  // Glued names: camelCase (dbPassword, authToken) and all-capitals (DBPASSWORD) and lowercase glued (dbpass, secretkey). Case-sensitive, so monkey=1 stays; token is left out of the lowercase branch so max_tokens stays.
+  const camel = /\b([a-z][a-z0-9]*(?:Pass(?:word|wd)?|Pwd|Secret|Token|Key|Credential|Auth)(?:[A-Z0-9][A-Za-z0-9]*)?|[A-Z0-9]*(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|KEY)|[a-z0-9]*(?:password|passwd|pass|credential)|[a-z0-9]*secret[a-z0-9]*)\s*=\s*\S+/g
   return scrubPaths(keepAssign ? t.replace(names, '$1=…').replace(camel, '$1=…') : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<e-mail>')
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '<secret>')
