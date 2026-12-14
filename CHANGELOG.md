@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:trial guard: example and template config copies (#154).** The guard now skips a
+  config file whose name holds `.example.`, `.sample.`, `.template.` or `-template.` (for example
+  `appsettings.example.json`) and lists it. It scans the copy when another file names it. Docs
+  and root CI/CD files do not count, and a symlink is always scanned.
+- **/chaos:quest: bare `off` in `trial.mode` (#154).** The warning now says that YAML reads a bare
+  `off` as `false` and tells the person to write `"off"` in quotes. Quest prints it before the
+  launch. The mode stays `checks`. The charter template writes `"off"` in quotes.
+- **/chaos:quest: bot verdict default (#154).** The default `bot.verdict_regex` now allows a mark,
+  such as an emoji, before the token.
+
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now
   prints one more line, `TRIAL checks <i>:<status>:<seconds> ...`, before the
   `TRIAL status` line. The trial agent copies it, and /chaos:quest takes the check
@@ -19,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`parliament-fanout` 0.2.1: a slow mod test no longer fails the Gate at random.** The
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
+
+### Changed
+
+- **/chaos:setup-charter: fewer and better questions (#154).** It asks question 16 once for each
+  server name, keeps the server names that the person typed, finds branch names such as
+  `fix/issue-12-…`, lists every pull request skill, and does not recommend `checks` after a `deny`
+  or `data-store` row.
 
 ## [1.38.0] - 2026-12-11
 
