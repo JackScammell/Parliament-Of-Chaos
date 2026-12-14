@@ -102,6 +102,17 @@ check("empty: No findings, exit 0", code == 0 and "No findings." in out0 and che
 code, o, err, _ = render([row(), {"key": "x"}, "junk", row(guard="nope")])
 check("bad rows: skipped, one line each, counted", code == 0 and err.count("skipped") == 3 and data(o)["skipped"] == 3, err)
 
+for i, fl in enumerate(([{"file": ""}], [{"file": "../x"}], [{"file": "/abs"}], [{"file": "a.py", "line": True}], ["a.py"], "a.py")):
+    code, o, err, _ = render([row(files=fl)])
+    check("bad files %d: skipped" % i, code == 0 and err.count("skipped") == 1 and data(o)["skipped"] == 1, err)
+for k in ("ghp_abcdefghijklmnop1234", "sk-abcdefghijklmnop"):
+    code, o, err, _ = render([row(key=k)], vis="PRIVATE")
+    check("secret-shaped key %s: skipped, not in output" % k[:3], err.count("skipped") == 1 and k not in o and data(o)["skipped"] == 1, err)
+lbl = render([row()], extra=["--files-capped"])[1]
+check("in short: capped without --in-short keeps placeholder and lower bound", "Placeholder" in lbl and "lower bound" in lbl, lbl[:400])
+pp = render([row(source="grumpy-ops", severity="medium", title="Learner date of birth written to the log", summary="Logs learner email and date of birth", files=[{"file": "src/a.py", "line": 3}, {"file": "src/b.py", "line": 9}])], vis="PUBLIC")[1]
+check("personal data wording: no file, line or summary", not re.search(r"src/a|src/b|:3|:9|learner email", pp), pp[:400])
+
 # 5. redaction
 bad = "tok ghp_abcdefghij1234567890 mail a.b@example.invalid /Users/zed/x NAME=val https://x.invalid/p -----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----"
 code, o, _, _ = render([row(summary=bad, title=bad)], short="- " + bad)

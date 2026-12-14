@@ -183,7 +183,7 @@ d = fresh(); c, out, err = rec(d, "pr:1", [row(key="no-source", source=""), row(
 keys = store(d)["keys"]
 check("public: an empty source or a security word drops the row", "no-source" not in keys and "word-kind" not in keys and "plain-kind" in keys, keys.keys())
 PLAIN = ["The author field is empty", "Tokenizer splits words wrong", "bot.author is wrong"]
-SECW = ["user input reaches the query unescaped", "raw sql built from text", "session not cleared", "cookie flags missing", "cors is open", "unsafe deserialization", "possible rce", "unvalidated input", "missing authorization check", "auth_token is logged"]
+SECW = ["user input reaches the query unescaped", "raw sql built from text", "session not cleared", "cookie flags missing", "cors is open", "unsafe deserialization", "possible rce", "unvalidated input", "missing authorization check", "auth_token is logged", "Learner date of birth written to the log", "Logs learner email", "stores the phone number", "national insurance number shown", "GDPR special category data", "learner record exposed"]
 check("security words need word limits: ordinary words are not sensitive", not any(ward.sensitive_row(row(source="correctness", severity="low", title=x, summary=x)) for x in PLAIN), [x for x in PLAIN if ward.sensitive_row(row(source="correctness", severity="low", title=x, summary=x))])
 check("each added security word is sensitive", all(ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x)) for x in SECW), [x for x in SECW if not ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x))])
 d = fresh(); one = jf(d, "one.json", {"number": 3, "title": "t", "body": "x\n" + ward.MARKER % "missing-check", "state": "OPEN"})

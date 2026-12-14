@@ -43,9 +43,10 @@ any repository. A row is sensitive when any of these is true: the source is a
 security or privacy reviewer, the source is empty, the severity is `high` or
 `critical`, `sensitive` is `true`, or the title or summary holds a sensitive
 word. So a high-severity performance finding is also hidden. The single source
-is `is_sensitive` in `src/ward/ward.py`. A key for a sensitive finding must name
-the kind only. It shows the kind, the guard, the severity and the
-count. The title becomes "Security or privacy finding (details on screen only)".
+is `is_sensitive` in `src/ward/ward.py`. The report file shows only the kind,
+the guard, the severity and the count. The title becomes "Security or privacy
+finding (details on screen only)". A key for a sensitive finding must name the
+kind only.
 The full detail shows only on screen in the session. A committed file stays in
 git history, so this holds even in a private repository.
 

@@ -58,8 +58,7 @@ SPACE_WARNING = "charter: scry.confluence_space must be a Confluence space key; 
 RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 
 
-class Bad(Exception):
-    pass
+Bad = ward.Bad  # one class, so the shared field checks in ward.py are caught here too
 
 
 def warn(msg):
@@ -160,6 +159,7 @@ def clean_row(r):
     need(isinstance(r, dict), "row is not an object")
     key = r.get("key")
     need(isinstance(key, str) and LOOSE_KEY_RE.fullmatch(key), "bad key")
+    need(redact(key) == key, "bad key")
     title = re.sub(r"[\r\n]+", " ", str(r.get("title") or "")).strip()
     need(title, "no title")
     need(r.get("guard") in ward.GUARDS, "bad guard")
@@ -285,7 +285,7 @@ def cmd_render(a):
     tail = ["The file list was cut, so every count is a lower bound."] if a.files_capped else []
     if extra:
         short += extra[:5 - len(short) - len(tail)]
-    elif not tail:
+    else:
         short.append("Placeholder: no summary written. %d finding%s, %d pattern%s, %d single." % (
             total, "" if total == 1 else "s", len(pats), "" if len(pats) == 1 else "s", len(singles)))
     short = (short + tail)[:5]

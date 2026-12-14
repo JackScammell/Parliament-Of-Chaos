@@ -47,7 +47,7 @@ GUARDS = ("lint", "hook", "test", "rule")
 SEVERITIES = ("low", "medium", "high", "critical")
 SENSITIVE_SOURCES = ("grumpy-security-nag", "grumpy-privacy-paranoid", "security", "privacy")
 # A finding about security, whatever the reviewer: its words make it sensitive too.
-SENSITIVE_WORDS = re.compile(r"(?<![A-Za-z0-9])(?:auth(?:n|z|entic[a-z]*|ori[sz][a-z]*)?|inject[a-z]*|xss|csrf|secrets?|tokens?|passwords?|credentials?|permissions?|privileges?|ssrf|traversal|vulnerab[a-z]*|exploit[a-z]*|encrypt[a-z]*|private key|personal data|pii|sql[a-z]*|sanitiz[a-z]*|sanitis[a-z]*|(?:un)?escap[a-z]*|sessions?|cookies?|cors|deseriali[sz][a-z]*|rce|unvalidated)(?![A-Za-z0-9])", re.I)
+SENSITIVE_WORDS = re.compile(r"(?<![A-Za-z0-9])(?:auth(?:n|z|entic[a-z]*|ori[sz][a-z]*)?|inject[a-z]*|xss|csrf|secrets?|tokens?|passwords?|credentials?|permissions?|privileges?|ssrf|traversal|vulnerab[a-z]*|exploit[a-z]*|encrypt[a-z]*|private key|personal data|pii|sql[a-z]*|sanitiz[a-z]*|sanitis[a-z]*|(?:un)?escap[a-z]*|sessions?|cookies?|cors|deseriali[sz][a-z]*|rce|unvalidated|e-?mails?|dates? of birth|dob|phone(?: numbers?)?|(?:home|postal|street) address(?:es)?|national insurance|ni numbers?|gdpr|special[- ]category|learner records?)(?![A-Za-z0-9])", re.I)
 PRIVATE = ("PRIVATE", "INTERNAL")
 STATES = ("open", "completed", "not_planned", "duplicate")
 KEY_RE = re.compile(r"[a-z][a-z0-9-]{2,60}")
