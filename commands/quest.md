@@ -228,8 +228,11 @@ For each issue that is not skipped:
    was skipped. The plan stage reads a read-only copy of `origin/<base>`, not
    your checkout.
    1. `sha` = the output of `git -C <repo_path> rev-parse origin/<base>`.
-      `sha12` = its first 12 characters. The folder is `<work_dir>/plan-base-<sha12>`.
-   2. Run the item 3 privacy check on `<work_dir>` and on the folder (when it
+      `sha12` = its first 12 characters. Resolve `<work_dir>` once with
+      `(cd <work_dir> && pwd -P)`. The folder is `<resolved work_dir>/plan-base-<sha12>`.
+      Git lists real paths, so use the resolved path for the folder in all of
+      item 8 (the `worktree <path>` lines of the list then match it).
+   2. Run the Step 5 item 3 privacy check on `<work_dir>` and on the folder (when it
       exists). If a check fails, remove nothing, print one line, send no
       `plan_base_sha` and stop this item.
    3. Reuse the folder only when all of these are true: `git -C <repo_path> worktree list --porcelain`
@@ -242,12 +245,12 @@ For each issue that is not skipped:
    5. Make: run `git -C <repo_path> worktree add --detach <folder> <sha>`, then
       `chmod -R a-w <folder>`.
    6. Sweep: run `find <work_dir> -maxdepth 1 -name 'plan-base-*' -mmin +<limit>`,
-      where `<limit>` is the lock age limit (item 4). Run the privacy check on
-      each folder, then remove it as in 4. If a removal fails, print one line
+      where `<limit>` is the lock age limit (Step 5 item 4). Run the privacy check on
+      each folder, then remove it as in 8.4. If a removal fails, print one line
       and go on.
-   7. If any of items 1-5 fails, print one line and send no `plan_base_sha`. The
+   7. If any of 8.1-8.5 fails, print one line and send no `plan_base_sha`. The
       workflow then reads the local checkout and warns. A sweep failure
-      (item 6) does not stop `plan_base_sha`.
+      (8.6) does not stop `plan_base_sha`.
 
 ### Step 5a — Clean up finished quests
 
