@@ -192,7 +192,7 @@ d = fresh(); c, out, err = rec(d, "pr:1", [row(key="str-false", sensitive="false
 keys = store(d)["keys"]
 check("public: a string or number sensitive value drops the row, a missing `sensitive` field keeps the row", c == 0 and "sensitive finding(s) dropped" in err and not {"str-false", "str-true", "str-empty", "zero-val"} & set(keys) and "no-sens-key" in keys, (c, err, list(keys)))
 # Deliberate duplication: each key copies a regex from the word lists in ward.py, so a list edit must show up here too.
-# The sorted-list check below fails on drift or on a duplicate entry. Do not import the keys from ward.py:
+# The sorted-list check below fails on drift or on a duplicate entry in the ward.py lists (a duplicate key in WORD_SAMPLES is not caught). Do not import the keys from ward.py:
 # the test would then compare the lists with themselves and never fail.
 WORD_SAMPLES = {
     r"auth(?:n|z|entic[a-z]*|ori[sz][a-z]*)?": "authorisation", r"inject[a-z]*": "injection", r"xss": "xss", r"csrf": "csrf",
