@@ -391,10 +391,11 @@ function scrubPaths(s) {
     .replace(/(\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s/\\]+/g, '<path>')
     .replace(/(?<![A-Za-z0-9._-])(\/private\/|\/tmp\/|\/var\/folders\/)\S*/g, '<path>')
 }
-// keepAssign (#154, Known limits text): leave NAME=value alone, so max_fix_rounds=2 stays readable. Secrets and passwords are still removed.
+// keepAssign (#154, Known limits text): leave NAME=value alone, so max_fix_rounds=2 stays readable. Assignments whose name looks like a secret are still removed.
 function redact(s, keepAssign) {
   const t = String(s || '').replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
-  return scrubPaths(keepAssign ? t : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
+  const names = /\b([A-Za-z0-9_]*(?:pass(?:word|wd)?|pwd|secret|token|key|credential|auth)[A-Za-z0-9_]*)\s*=\s*\S+/gi
+  return scrubPaths(keepAssign ? t.replace(names, '$1=…') : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<e-mail>')
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '<secret>')
     .replace(/(password|pwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi, '$1=…')
@@ -1172,7 +1173,7 @@ function scrubText(q, text) {
 }
 // One rule for a finding's where.file at intake. The key is made from the scrubbed text, so a path never reaches a hidden marker.
 function normWhere(q, f, wtOnly) {
-  return Object.assign(f, { key: limitKey(scrubText(q, f.what)), where: Object.assign({}, f.where, { file: normFile(q, (f.where || {}).file, wtOnly) }) })
+  return Object.assign(f, { key: limitKey(scrubText(q, f.what)), where: Object.assign({}, f.where, { file: normFile(q, (f.where || {}).file, wtOnly), section: scrubText(q, (f.where || {}).section) }) })
 }
 function loadLimits(q, list) {
   for (const raw of list || []) {

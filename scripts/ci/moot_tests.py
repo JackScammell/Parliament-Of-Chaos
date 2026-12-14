@@ -141,7 +141,7 @@ check("render --expect-stop: a different outcome exits 2", cli("--log", err_log,
 # extract write failure and replace
 r = xcli("--output", wrapped, "--n", "2", "--out", os.path.join(work, "nodir", "x.json"))
 check("extract: a missing --out folder exits 2, one line, no temp file", r.returncode == 2 and len(r.stderr.strip().splitlines()) == 1 and not [f for f in os.listdir(work) if ".tmp" in f], r.stderr)
-xcli("--output", bare, "--n", "2", "--out", xo)
+open(xo, "w").write('{"stale": true}'); os.chmod(xo, 0o644)
 r = xcli("--output", wrapped, "--n", "2", "--out", xo)
 check("extract: an existing --out is replaced, mode 0600", r.returncode == 0 and json.load(open(xo)) == ok and oct(os.stat(xo).st_mode & 0o777) == "0o600", r.stderr)
 os.remove(xo)

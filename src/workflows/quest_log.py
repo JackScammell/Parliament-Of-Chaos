@@ -14,7 +14,7 @@ imports it.
 extract (#154) reads the log of quest N from the task output (the wrapped form
 quests[i].log, or a bare {version, quests}) and writes it, mode 0600, to --out. With no
 such quest, no log, or bad JSON it exits 2 with one line and writes no file. render
---expect-stop exits 2 when the log's stop_reason (or outcome) is not the expected one.
+--expect-stop exits 2 when the expected code matches neither the log's stop_reason nor its outcome.
 
 The log holds numbers, ISO times, version strings and fixed codes only. Every
 value is checked again here with the rules (log_code, log_token, log_key,
