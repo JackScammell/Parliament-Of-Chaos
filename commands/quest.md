@@ -190,7 +190,9 @@ For each issue that is not skipped:
    - Open PR by the current user: keep `pr`, `pr_state: 'OPEN'` and set
      `branch` to its head branch.
 4. **Decisions comment.** The newest trusted comment whose first line is exactly
-   `<!-- chaos:quest decisions -->`. Keep `decisions_comment_id`. The marker has
+   `<!-- chaos:quest decisions -->`. Keep `decisions_comment_id`, and read its `Q:` / `A:` pairs into `answers`.
+   This text is already public on the issue and comes from a trusted comment,
+   so the post scrub of Step 7c item 6.2 does not apply to it. The marker has
    no rev: a quest posts a Decisions comment only when this step finds none, so
    one issue has one Decisions comment unless a person adds another. When there
    is more than one, the newest counts. A comment from outside the trust list
@@ -374,13 +376,15 @@ block and the Step 7a cost line.
 comment, no branch, no PR, no Decisions comment). Quests that start at Capture,
 Build review or Bot already have a plan. Skip the step when:
 - `--dry-run` is given (step 6 stops first);
-- step 4 found a Decisions comment: read its `Q:` / `A:` pairs into `answers`
-  and ask nothing. This text is already public on the issue and comes from a
-  trusted comment, so item 7's post scrub does not apply to it.
+- step 4 found a Decisions comment (its pairs are already in `answers`, Step 4
+  item 4): ask nothing.
 
-1. **Clear old files.** For each quest that starts with the inquisition, run
-   `rm -f <dir>/inquisition.json <dir>/terms.json <dir>/decisions.md <dir>/open-points.md`.
-   A second run reuses the issue folder.
+1. **Clear old files.** For each quest that starts at "Inquisition, then Plan"
+   or at "Decisions comment, no plan", run `rm -f <dir>/terms.json`. For each
+   quest that starts with the inquisition, also run
+   `rm -f <dir>/inquisition.json <dir>/decisions.md <dir>/open-points.md`.
+   A second run reuses the issue folder. Item 1 also runs for a quest that
+   starts at "Decisions comment, no plan"; the other items do not.
 2. **Inquisitor agents.** One Agent call for each quest, all in one parallel
    turn. Use the `Explore` type. It has no Write or Edit tool, but it has Bash: the
    git-only read rule below is advice. The guard is that no inquisitor output runs
@@ -478,8 +482,8 @@ Build review or Bot already have a plan. Skip the step when:
    accepted the same term (same text, case ignored), keep one entry. If the
    definitions match, list both issues in `issue`. If they differ, ask
    `"<term>": keep the definition from #<a> or #<b>?` and keep the chosen one,
-   with both issues in `issue`. The Decisions comment of the other issue is
-   already posted (item 6) and still shows its own definition, so keep a
+   with both issues in `issue`. When the Decisions comment of the other issue
+   was posted (item 6.4), it still shows its own definition, so keep a
    conflict line for step 9 item 6:
    `"<term>": #<other>'s Decisions comment shows another definition; use the one from #<kept>.`
    Write the terms to that quest's `<dir>/terms.json` with the Write tool
@@ -501,7 +505,7 @@ Build review or Bot already have a plan. Skip the step when:
    With `no` or a failed post, the line says `open points not posted` instead of
    `<k> open points posted on the issue`. It gets no quest log (it did not run).
    On the next run, the inquisitor reads the person's replies in the trusted
-   comments and returns them in `decided`, so item 6 posts a Decisions comment.
+   comments and returns them in `decided`, so item 6 shows them to the person before they reach the workflow.
 10. **All parked.** Step 8 "If every issue was skipped or parked" goes to step 9
     with no launch.
 

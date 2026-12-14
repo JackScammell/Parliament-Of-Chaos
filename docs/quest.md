@@ -309,8 +309,8 @@ workflow starts (Step 7c of `commands/quest.md`).
   points on the issue after a `yes`, with the first line
   `<!-- chaos:quest open-points -->`, and starts no workflow for it. The other
   issues of the batch go on. To continue, answer on the issue and run
-  `/chaos:quest` again: the next run reads the replies and posts the Decisions
-  comment. Answering `no` to the confirmation of the decisions parks the issue
+  `/chaos:quest` again: the next run reads the replies and shows them to you
+  before it uses them. Answering `no` to the confirmation of the decisions parks the issue
   the same way, and nothing is posted. When every point was already decided in a
   trusted comment, the quest posts nothing and asks whether to use those
   answers; `no` parks the issue.
@@ -319,8 +319,8 @@ workflow starts (Step 7c of `commands/quest.md`).
   addresses first. The Decisions comment starts with the line
   `<!-- chaos:quest decisions -->`. The planner copies it into the plan, so the
   reviewers see it.
-- **Nothing to ask.** When an issue leaves no open point, or it has a Decisions
-  comment, the quest asks nothing and goes to the plan.
+- **Nothing to ask.** When an issue leaves no open point and no decided point, or it has a
+  Decisions comment, the quest asks nothing and goes to the plan.
 - **New terms.** A term that the issue uses and the lexicon does not define goes
   to the person, who answers `yes`, gives their own definition, or answers `no`. The terms of a batch go to one quest's pull
   request: the first quest that is not parked and has accepted terms of its own.
