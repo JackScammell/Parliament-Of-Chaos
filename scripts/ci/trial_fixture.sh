@@ -149,6 +149,12 @@ ex_case; ex_file appsettings.example.json; mkdir -p "$C/wt/src/docs"; echo 'x = 
 expect "guard: src/docs is not a docs folder" 3 guard; has "guard: nested docs code reference" "scanned (referenced by src/docs/Loader.cs)"
 ex_case; ex_file real.json; ln -s real.json "$C/wt/appsettings.example.json"
 expect "guard: a symlink copy is scanned" 3 guard; lacks "guard: symlink copy is not listed as skipped" "skipped (example or template): appsettings.example.json"
+ex_case; ex_file ../outside.json; ln -s ../outside.json "$C/wt/appsettings.example.json"
+expect "guard: a symlink to a file outside the worktree is scanned" 3 guard
+ex_case; ln -s missing-target.json "$C/wt/appsettings.example.json"
+expect "guard: a dangling symlink is dropped" 0 guard; lacks "guard: dangling symlink gives no line" "appsettings.example.json"
+ex_case; ex_file appsettings.example.json; echo 'copy of appsettings.example.json' > "$C/wt/appsettings.sample.json"
+expect "guard: a sibling copy that names the file counts as a reference" 3 guard; has "guard: sibling reference" "scanned (referenced by appsettings.sample.json): appsettings.example.json"
 for nm in appsettings.sample.json appsettings.template.json; do
   ex_case; ex_file "$nm"
   expect "guard: $nm is skipped" 0 guard; has "guard: $nm listed" "skipped (example or template): $nm"

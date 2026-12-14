@@ -96,34 +96,37 @@ socket folder (a `host=` value that starts with `/` or `@`), and each
 
 **What it scans:**
 
-1. Config files, from a fixed list that no charter can turn off: `.env`,
-   `.env.*` (not `.example`, `.sample` or `.template`), `appsettings*.json`,
-   `launchSettings.json`, `database.yml`, `docker-compose*.yml`,
-   `compose*.y*ml`, `web.config`, `App.config`, `local.settings.json` and the
-   `"scripts"` of `package.json`, in every folder of the worktree at any depth
-   (not under `node_modules`, `.git`, `bin` or `obj`); the .NET user secrets
-   file of each `<UserSecretsId>` in a `*.csproj` at any depth; then each
-   `trial.env_files` entry. Whole-line comments are skipped. A copy whose
-   name holds `.example.`, `.sample.`, `.template.` or `-template.` before the
-   last extension (for example `appsettings.example.json`, any case) is
-   skipped and listed as `skipped (example or template)`, unless another file
-   in the worktree names it. The guard then scans it and prints
-   `scanned (referenced by <file>)`. Docs files (`*.md`, `*.markdown`, `*.rst`,
-   `*.adoc`, `docs/`) and these CI/CD pipeline files do not
-   count as a reference: `.github/workflows/*`, `.azure-pipelines/*`,
-   `.gitlab-ci.yml`, `Jenkinsfile`, `bitbucket-pipelines.yml` and a root
-   `azure-pipelines*.yml`. A symlink is always scanned, even when its target
-   is outside the worktree. The guard reads and scans that target. A dangling
-   symlink is dropped without a message. The check looks for the bare file
-   name only, so a sibling example copy that names the file also counts as a
-   reference, and the guard scans the copy. This is the safe direction. Each
-   example copy starts one search of the worktree, so a large repository with
-   many copies makes the guard slower. If the reference check
-   fails, the guard scans the copy. The reference check is not complete. It
-   does not detect a name that code builds at run time, a wildcard such as
-   `appsettings*.json`, a reference held only in a symlinked file or folder, or
-   a load from outside the repository (for example a CD step). The guard then
-   skips the copy.
+1. Config files, from a fixed list that no charter can turn off:
+   - Config list: `.env`, `.env.*` (not `.example`, `.sample` or `.template`),
+     `appsettings*.json`, `launchSettings.json`, `database.yml`,
+     `docker-compose*.yml`, `compose*.y*ml`, `web.config`, `App.config`,
+     `local.settings.json` and the `"scripts"` of `package.json`, in every
+     folder of the worktree at any depth (not under `node_modules`, `.git`,
+     `bin` or `obj`). Also the .NET user secrets file of each
+     `<UserSecretsId>` in a `*.csproj` at any depth, then each
+     `trial.env_files` entry. Whole-line comments are skipped.
+   - Example copies: a copy whose name holds `.example.`, `.sample.`,
+     `.template.` or `-template.` before the last extension (for example
+     `appsettings.example.json`, any case) is skipped and listed as
+     `skipped (example or template)`, unless another file in the worktree names
+     it. The guard then scans it and prints `scanned (referenced by <file>)`.
+     Docs files (`*.md`, `*.markdown`, `*.rst`, `*.adoc`, `docs/`) and these
+     CI/CD pipeline files do not count as a reference: `.github/workflows/*`,
+     `.azure-pipelines/*`, `.gitlab-ci.yml`, `Jenkinsfile`,
+     `bitbucket-pipelines.yml` and a root `azure-pipelines*.yml`.
+   - Reference check: it looks for the bare file name only. A sibling example
+     copy that names the file also counts as a reference, so the guard scans
+     the copy. A false reference makes the guard scan more, never less. If the
+     reference check fails, the guard scans the copy.
+   - Symlinks: a symlink is always scanned, even when its target is outside
+     the worktree. The guard reads and scans that target. A dangling symlink is
+     dropped without a message.
+   - Cost: each example copy starts one search of the worktree, so a large
+     repository with many copies makes the guard slower.
+   - Limits: the reference check is not complete. It does not detect a name
+     that code builds at run time, a wildcard such as `appsettings*.json`, a
+     reference held only in a symlinked file or folder, or a load from outside
+     the repository (for example a CD step). The guard then skips the copy.
 2. Variables that the commands get: every `trial.pass_env` variable.
 3. Commands: `prepare`, `seed`, `start`, `stop`, `ready`, `url`, each check,
    each `run` command and each `cli/` file that a `run` command names.
