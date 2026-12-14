@@ -1126,7 +1126,7 @@ function loadLimits(q, list) {
     q.limits.push({
       id, stage: raw.stage || 'earlier', round: raw.round || 0, pos: [-1, 0, 0], source: raw.source || '', severity: raw.severity,
       file: raw.file || '', line: hasLine(raw.line) ? raw.line : null, section: raw.section || '', key: raw.key || limitKey(raw.what),
-      what: raw.what, kind: raw.kind || 'known-limit', reason: raw.reason || '', auto_low: raw.auto_low === true, blocks_merge: raw.blocks_merge === true || rank(raw.severity) >= SEVERITY_RANK.high || (raw.kind === 'out-of-scope' && (!raw.source || blocksMergeFrom(raw.source))),
+      what: raw.what, kind: raw.kind || 'known-limit', reason: raw.reason || '', auto_low: raw.auto_low === true, blocks_merge: limitBlocksMerge({ kind: raw.kind, source: raw.source, severity: raw.severity, blocks_merge: raw.blocks_merge }),
     })
     q.nextKl = Math.max(q.nextKl, k + 1)
   }
@@ -1374,6 +1374,11 @@ function relFiles(q, list) {
 function blocksMergeFrom(source) {
   return PANEL.floor.some(n => /security/.test(n) && n === source) || source === PANEL.personal_data
 }
+// The one rule for whether a limit blocks the merge: a flag, a High or Critical severity, or an
+// out-of-scope entry from a blocking source. An out-of-scope entry with no source fails closed.
+function limitBlocksMerge(e) {
+  return e.blocks_merge === true || rank(e.severity) >= SEVERITY_RANK.high || (e.kind === 'out-of-scope' && (!e.source || blocksMergeFrom(e.source)))
+}
 
 // The bot-fix scope filter (#157): keep the findings in the files the fix changed (and every High and
 // Critical one). The others go to Known limits, once each. A path that relFiles drops stays open.
@@ -1394,7 +1399,7 @@ function botFixFilter(q, ctx, a, result) {
     const hit = findLimit(f, q.limits, [ctx.pos[0], ctx.pos[1], Infinity])
     if (hit) { if (hit.kind === 'out-of-scope' && blocksMergeFrom(f.source)) { hit.blocks_merge = true; hit.source = f.source } continue }
     const lim = addLimit(q, f, { kind: 'out-of-scope', reason: 'outside the bot-fix diff' }, ctx) // normFindings already set f.source
-    if (blocksMergeFrom(f.source)) lim.blocks_merge = true
+    if (limitBlocksMerge(lim)) lim.blocks_merge = true
   }
   if (s.result.findings) s.result.findings = s.result.findings.map(f => orig[f.id] || f)
   return s.result
