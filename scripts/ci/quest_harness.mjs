@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, fixScope, codeChange, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, fixScope, normPath, codeChange, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -162,6 +162,7 @@ check('fixScope: a REJECT with no findings stays REJECT, no scoped_from', fs5.re
 const cc = P.codeChange
 check('codeChange: docs only = false, tests only = false', !cc(['CHANGELOG.md', 'README.md', 'docs/quest.md']) && !cc(['tests/a.test.js', 'src/a.spec.ts', 'scripts/ci/quest_harness.mjs', 'scripts/ci/x_fixture.sh', 'scripts/ci/fixtures/a.json', 'tests/test_x.py']))
 check('codeChange: commands/x.md, .github/workflows/x.yml, docs/CODEOWNERS, one .js and an empty list = true', cc(['commands/x.md']) && cc(['agents/x.md']) && cc(['.claude/rules/x.md']) && cc(['.github/workflows/x.yml']) && cc(['docs/CODEOWNERS']) && cc(['docs/a.md', 'src/a.js']) && cc([]) && cc(undefined))
+check('normPath: .. is resolved, a .. that leaves the root stays (#157)', P.normPath('src/x/../a.js') === 'src/a.js' && P.normPath('src/../src/a.js') === 'src/a.js' && P.normPath('../docs/x.md') === '../docs/x.md' && cc(['../docs/x.md']))
 check('codeChange: ./ and .. segments are resolved (#157)', cc(['./docs/x.md']) === false && cc(['docs/../src/a.js']) && cc(['tests/../src/a.js']) && cc(['docs/../docs/x.md']) === false)
 
 // ---------- quest log (#131): the four rules and questStats ----------
@@ -1828,7 +1829,23 @@ const cases_ = [
     // A Medium out-of-scope point from the security reviewer blocks the merge.
     const sec = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))], [/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/other.js', 'Old code'))]]))
     const secBody = sec.find(/bot r1: push$/).prompt
-    check('#157 security: the security out-of-scope entry has block=1, the other has none, and from shows only for out-of-scope', /Injection in the caller[^\n]*\n<!-- kl [^>]*block=1 -->/.test(secBody) && /Old code[^\n]*\n<!-- kl [^>]*key=old code -->/.test(secBody) && (secBody.match(/block=1/g) || []).length === 1, secBody)
+    check('#157 security: the security out-of-scope entry has block=1 and shows its reviewer, the other has none', /Injection in the caller[^\n]*\n<!-- kl [^>]*block=1[^>]*src=grumpy-security-nag -->/.test(secBody) && /from grumpy-security-nag/.test(secBody) && /Old code[^\n]*\n<!-- kl [^>]*key=old code kind=out-of-scope src=grumpy-code-reviewer -->/.test(secBody) && (secBody.match(/block=1/g) || []).length === 1, secBody)
+    // The same point from the code reviewer first, then the security reviewer: the existing entry gets the block.
+    const sec2 = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/other.js', 'Injection in the caller'))], [/bot-fix r1: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))]]))
+    const sec2Body = sec2.find(/bot r1: push$/).prompt
+    check('#157 security: a security repeat of an earlier out-of-scope entry blocks the merge', klCount(sec2) === 1 && /<!-- kl [^>]*block=1/.test(sec2Body), sec2Body)
+    // The personal-data reviewer blocks the same way.
+    const pd = await run(ONE, {}, [[/: panel$/, { agents: [], personal_data: true }]].concat(botRules([[/bot-fix r1: grumpy-privacy-paranoid$/, rv(med('src/other.js', 'Leaks a name'))]])))
+    check('#157 personal data: its out-of-scope entry has block=1', /Leaks a name[^\n]*\n<!-- kl [^>]*block=1/.test(pd.find(/bot r1: push$/).prompt), pd.calls.map(c => c.label))
+    // A resumed round: the rebuilt Medium out-of-scope entry from a security reviewer keeps the block, with or without the flag.
+    const ent = extra => ({ limits: [Object.assign({ id: 'KL-1', severity: 'medium', what: 'Injection', file: 'src/other.js', line: 3, kind: 'out-of-scope' }, extra)], dropped: [], max_id: 1 })
+    const resume = extra => run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], MERGE, [[/bot: rebuild$/, ent(extra)], [/bot read \d+$/, bot('APPROVE', [])]])
+    const rb1 = await resume({ blocks_merge: true })
+    check('#157 resume: a rebuilt blocks_merge Medium needs a person', !rb1.has(/after: merge$/) && /known limit KL-1[^\n]*needs a person/.test(rb1.q(1).line), rb1.q(1).line)
+    const rb2 = await resume({ source: 'grumpy-security-nag' })
+    check('#157 resume: an out-of-scope Medium from the security reviewer keeps the block when the agent drops the flag', !rb2.has(/after: merge$/) && /from grumpy-security-nag: needs a person/.test(rb2.q(1).line), rb2.q(1).line)
+    const rb3 = await resume({ source: 'grumpy-code-reviewer' })
+    check('#157 resume: the same entry with no block and no security source does not block', rb3.has(/after: merge$/), rb3.q(1).line)
   }],
   ['times: stage times from the agents, shown and never blocking', async () => {
     const T = (a, b) => ({ started_at: `2026-01-01T${a}Z`, at: `2026-01-01T${b}Z` })
