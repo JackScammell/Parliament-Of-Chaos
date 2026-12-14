@@ -1369,6 +1369,7 @@ function postPlanPrompt(q, o) {
   if (d) {
     const lines = [`- After Estimate add${o.silentNames.length ? ` this line: "Reviewers with no result: ${o.silentNames.join(', ')}". Then add` : ''} this line: "To accept this draft plan, reply /accept-plan on this issue, or run /chaos:quest ${q.n} --accept-plan. Open questions still need answers."`]
     if (o.high > 0) lines.push(`- Also add this line: "Accepting also accepts ${o.high} high finding${o.high === 1 ? '' : 's'}; ${o.high === 1 ? 'it blocks' : 'they block'} the automatic merge."`)
+    lines.push('- Never post a comment or line that starts with /accept-plan.')
     accept = '\n' + lines.join('\n')
   }
   return `${brief(q)}
@@ -2194,7 +2195,7 @@ function resultLineCore(q) {
   if (r === 'plan-not-converged' && q.detail && q.detail.draft) {
     const dr = q.detail.draft
     const x = (dr.open.high || 0) + (dr.open.medium || 0) + (dr.open.low || 0)
-    return `${head} stopped: plan-not-converged; ${isPosInt(dr.rev) ? `draft plan rev ${dr.rev}` : 'draft plan'} posted at the round limit with ${x} open findings. Reply /accept-plan on the issue, or run /chaos:quest ${q.n} --accept-plan.`
+    return `${head} stopped: plan-not-converged; ${isPosInt(dr.rev) ? `draft plan rev ${dr.rev}` : 'draft plan'} posted at the round limit with ${x} open finding${x === 1 ? '' : 's'}. Reply /accept-plan on the issue, or run /chaos:quest ${q.n} --accept-plan.`
   }
   if (r === 'bot-timeout') return `${head} stopped: no bot review within ${C.bot.wait_minutes} minutes on PR #${q.pr}. ${NEXT[r]}`
   if (r === 'merge-conflict') {

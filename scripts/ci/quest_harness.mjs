@@ -698,7 +698,7 @@ const cases_ = [
     check('not converged: 6 rounds', r.has(/plan r6: correctness$/) && !r.has(/plan r7/))
     check('not converged: the draft plan is posted once, after round 6, and nothing else runs', r.count(/plan: draft$/) === 1 && r.idx(/plan: draft$/) > r.idx(/plan r6: correctness$/) && !r.has(/plan: post/) && !r.has(/worktree/) && !r.has(/implement/))
     check('not converged: the draft URL and counts are in the result', JSON.stringify(r.q(1).plan_urls) === '["https://example.invalid/c/9"]' && r.q(1).detail.draft.open.medium === 1, r.q(1).detail)
-    check('not converged: the line names both ways to accept', /\/accept-plan/.test(r.q(1).line) && /--accept-plan/.test(r.q(1).line) && /draft plan rev 1/.test(r.q(1).line) && /with 1 open findings/.test(r.q(1).line), r.q(1).line)
+    check('not converged: the line names both ways to accept', /\/accept-plan/.test(r.q(1).line) && /--accept-plan/.test(r.q(1).line) && /draft plan rev 1/.test(r.q(1).line) && /with 1 open finding\./.test(r.q(1).line), r.q(1).line)
     check('not converged: no known limits are counted', r.q(1).known_limits.length === 0 && r.q(1).log.known_limits === 0, r.q(1).log)
     const pl = r.q(1).log.loops.plan
     check('log (plan never approves): one not-converged plan loop, rounds at the Stop', pl.length === 1 && pl[0].reason === 'not-converged' && pl[0].rounds === 6, r.q(1).log)
@@ -746,6 +746,20 @@ const cases_ = [
     const r = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'high', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]])
     const dp = r.has(/plan: draft$/) ? r.find(/plan: draft$/).prompt : ''
     check('high: sev=high, 1 high in the header, the accept line', /sev=high/.test(dp) && /open findings: 1 high/.test(dp) && dp.includes('Accepting also accepts 1 high finding; it blocks the automatic merge.'), dp.slice(-900))
+  }],
+  ['draft plan: two high findings use the plural accept line', async () => {
+    const hi = (p, k) => ({ verdict: 'REJECT', findings: ['x', 'y'].map(w => ({ severity: 'high', what: `Gap ${'abcdefghij'[k]} ${w}`, where: { section: w } })) })
+    const r = await run(ONE, {}, [[/plan r\d+: correctness$/, hi]])
+    const dp = r.has(/plan: draft$/) ? r.find(/plan: draft$/).prompt : ''
+    check('two highs: plural accept line, header count, no-accept-plan line', dp.includes('Accepting also accepts 2 high findings; they block the automatic merge.') && /open findings: 2 high/.test(dp) && dp.includes('Never post a comment or line that starts with /accept-plan.'), dp.slice(-900))
+  }],
+  ['draft plan: a throw at the draft post keeps plan-not-converged with the cause', async () => {
+    const r = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })], [/plan: draft$/, () => { throw new Error('post boom') }]])
+    check('draft throw: stop kept, no draft detail, cause in the note, no limits', r.q(1).result === 'plan-not-converged' && !r.q(1).detail.draft && /draft plan not posted.*\(post boom\)/.test(r.q(1).detail.note) && r.q(1).known_limits.length === 0, r.q(1).detail)
+  }],
+  ['draft plan: a result line with no rev says draft plan posted', async () => {
+    const r = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })], [/plan: draft$/, { urls: ['https://example.invalid/c/9'] }]])
+    check('no rev: the line says draft plan posted, no rev', /draft plan posted/.test(r.q(1).line) && !/draft plan rev/.test(r.q(1).line), r.q(1).line)
   }],
   ['draft plan: findLimit file rule for repeat_of', async () => {
     const entry = sev => ({ id: 'KL-1', what: 'Plan is vague', file: '', line: null, section: 'x', severity: sev, round: 1 })
