@@ -409,9 +409,10 @@ Build review or Bot already have a plan. Skip the step when:
    **Check `decided`.** Keep a `decided` pair only when its `comment_id` is the
    `id` of a comment in `<dir>/issue.json`. That file holds only the trusted
    comments (step 5 item 5), so the issue body and dropped comments can never be
-   a source. Also drop a pair whose comment is one with the open-points marker as
-   its first line. Drop every other pair and print
+   a source. Drop every pair that fails this check and print
    `#<n>: dropped a decided point that names no trusted comment.` for each one.
+   Also drop a pair whose comment has the open-points marker as its first line,
+   and print `#<n>: dropped a decided point from the open-points comment.`
    The person still sees every kept pair in item 6 before it reaches the workflow.
 3. **Nothing to ask.** No points and no terms: when `decided` is empty, the quest
    goes into `issues` with `answers: []` and nothing is posted. When `decided`
@@ -444,19 +445,23 @@ Build review or Bot already have a plan. Skip the step when:
       to every line of the file. Then remove secrets, tokens, private host names,
       local user paths and e-mail addresses (the **post scrub**).
    3. Print the file and ask: `Post this on #<n>? (yes/no)`. To change a line,
-      the person answers `no` and posts a comment by hand.
+      the person answers `no` and posts a comment by hand. When every pair came
+      from `decided` and no question was asked, post nothing and ask
+      `Use these decisions for #<n>? (yes/no)` instead. With `yes`, the pairs
+      go on as `answers`. Nothing is posted, because the source comments are
+      already public.
    4. Only after `yes`, run `gh issue comment <n> --body-file <dir>/decisions.md`.
       A failed post prints one line, and the answers still go to the workflow:
       the person has agreed that this text is public.
-   5. With `no`, park the issue as in item 9, but post nothing. Exception: when
-      every pair came from `decided` (no question was asked), `no` does not park.
-      The quest goes into `issues` with `answers` from those pairs, and nothing is
-      posted, because that text is already public. Its terms are
+   5. With `no`, park the issue as in item 9, but post nothing. This holds for
+      the question of item 6.3 too. Its terms are
       dropped too; the next run asks them again. Its result line:
       `#<n> → needs answers: decisions not posted. Post your answers on the issue, then run /chaos:quest again.`
       The next run's inquisitor reads the person's comment and returns its points
       in `decided`. So no answer or term that the person held back reaches the
-      planner, the plan post or a pull request.
+      planner, the plan post or a pull request. With `no` to the question
+      `Use these decisions for #<n>? (yes/no)`, use the result line
+      `#<n> → needs answers: decisions not used. Correct the comment on the issue, then run /chaos:quest again.`
 7. **`answers` for the workflow.** `[{ question, answer }]`, one entry for each
    pair in `decisions.md` after the post scrub of item 6.2, never from the raw
    answers. Terms are not in `answers`. This keeps the version-2 `args` shape

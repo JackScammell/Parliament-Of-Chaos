@@ -50,12 +50,6 @@ with the Workflow tool. The script's args are version 2: they carry the
 contracts in `contracts`, because the script cannot read files. Bad or missing
 contracts stop the run before any agent starts.
 
-For a quest with no plan, branch or pull request, the main session then runs the
-inquisition (Step 7c of the command): it asks the person the open points of the
-issue before the workflow starts. It runs in the main session, because a workflow
-agent cannot ask a person. So the inquisition is not a row of the stage table
-below. See [The inquisition](#the-inquisition).
-
 Before the cost line, it prints a summary of each quest (the issue, one
 line about the work and the start stage) and the issues that it skips.
 `--dry-run` prints the charter, the charter warnings, the same summary and the
@@ -73,6 +67,13 @@ Skipped: #120 (closed), #121 (pr-by-other)
 ```
 
 With `--dry-run`, the header starts with `Quest dry run:`.
+
+After the summary and the cost line, for a quest with no plan, branch or pull
+request, the main session runs the inquisition (Step 7c of the command): it asks
+the person the open points of the issue before the workflow starts. It runs in
+the main session, because a workflow agent cannot ask a person. So the
+inquisition is not a row of the stage table below. See
+[The inquisition](#the-inquisition).
 
 The script runs these stages for each quest:
 
@@ -311,7 +312,8 @@ workflow starts (Step 7c of `commands/quest.md`).
   `/chaos:quest` again: the next run reads the replies and posts the Decisions
   comment. Answering `no` to the confirmation of the decisions parks the issue
   the same way, and nothing is posted. When every point was already decided in a
-  trusted comment, `no` does not park: the quest goes on with those answers.
+  trusted comment, the quest posts nothing and asks whether to use those
+  answers; `no` parks the issue.
 - **Confirm, then post.** The person sees the answers and says `yes` before each
   post. The quest removes secrets, tokens, private host names, local user paths and e-mail
   addresses first. The Decisions comment starts with the line
@@ -326,8 +328,9 @@ workflow starts (Step 7c of `commands/quest.md`).
   change to `LEXICON.md`.
 
 The questions come from an agent that read untrusted issue text. The quest
-cleans the text before it shows it, and no command runs with it. It removes
-links, paths and e-mail addresses, and cuts each question and definition to 25
+cleans the text before it shows it, and no command runs with it. It replaces a
+link with its text and a bare URL with `[link]`, removes paths and e-mail
+addresses, and cuts each question and definition to 25
 words with an ellipsis.
 
 ## The lexicon
