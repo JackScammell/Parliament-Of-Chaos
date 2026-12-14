@@ -504,9 +504,10 @@ Display only.
    general-purpose 2x." A line can hold a `; took plan 6m, build 31m` part
    (the minutes of each stage that reported times).
    Print it as it is. It comes before any fallback note.
-   Under `--parallel`, a line can also hold an overlaps part. It comes before any
-   `took` part. There are two forms. When every quest that shares a path has
-   merged (the quest carries `overlaps_merged`), it reads `; overlaps #<m> (merged): run
+   A line can also hold an overlaps part. It comes before any
+   `took` part. There are two forms. The `(merged)` form shows only under
+   `--parallel`, when every quest that shares a path has merged (the quest
+   carries `overlaps_merged`). It reads `; overlaps #<m> (merged): run
    /chaos:quest #<n> again`. When a sharer is still open, it reads `; overlaps #<m>: run
    /chaos:quest #<n> again after #<m> merges`. Example lines:
    - `#118 → PR #130 merged after 2 bot rounds; took plan 6m, build 31m, ship 2m, bot 40m, after 3m`
