@@ -1004,6 +1004,7 @@ function L(q, s) { return `#${q.n} ${s}` }
 function slug(title) { return String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') }
 function branchName(q) { return q.branch || C.branch.pattern.replace(/\{n\}/g, String(q.n)).replace(/\{slug\}/g, slug(q.title)) }
 const planWarned = new Set()
+// planRoot warns once per quest (planWarned) as a side effect; call it only from real prompt builds.
 function planRoot(q) {
   if (!PLAN_ROOT) return ''
   if (q.base !== A.base) {
