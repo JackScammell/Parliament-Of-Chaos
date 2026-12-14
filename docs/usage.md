@@ -1,6 +1,6 @@
 # Usage Guide
 
-This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 71 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
+This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 72 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
 
 ## Commands Overview
 
@@ -66,6 +66,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/parliament-metrics` | Metrics dashboard | Cost, latency, SLO, trend panels |
 | `/cost-report` | Cost estimate or retrospective | Soft-cap budget management |
 | `/moot` | Weekly report from the quest logs of closed issues ([details](quest.md#moot)) | Finding slow or stuck quest stages |
+| `/legend-lore` | Summary of what past sessions learned on a subject ([details](#session-lore)) | Recalling earlier decisions and failed attempts |
 | `/session-snapshot` | Checkpoint/resume primitive | Creating snapshots for `/debate-replay` |
 | `/docs-audit` | Doc drift detector | Finding stale references, fabricated claims |
 | `/settings-audit` | Permissions/secrets/flags audit | Reviewing `.claude/settings.json` hygiene |
@@ -88,7 +89,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/agent-usage-stats` | Per-agent usage dashboard | Identifying workhorses and retirement candidates |
 | `/parliament-doctor` | Manifest reconciliation | Detecting orphans, ghosts, hidden skills, driverless agents |
 | `/list-agents` | Show all 33 agents by category | Discovering available agents |
-| `/list-commands` | Show all 71 commands by category | Discovering available commands |
+| `/list-commands` | Show all 72 commands by category | Discovering available commands |
 | `/explain-agent <agent>` | Detailed agent explanation | Understanding agent capabilities |
 | `/version` | Plugin version and metadata | Checking installed version |
 | `/readme` | Display full README | Quick reference in session |
@@ -1119,6 +1120,18 @@ After completing work on an issue or feature, detect and update project document
 Delegates writing to doc-bard and validation to grumpy-documentation-pedant. Preview-only by default — no files modified without `--apply` and explicit confirmation.
 
 ---
+
+## Session lore
+
+`/chaos:legend-lore <subject> [--since YYYY-MM-DD] [--limit N]` summarises past Claude Code sessions of this repository on one subject. It answers in the chat and writes no file. It gives decisions, what failed, what worked and open threads, in its own words. For each session it lists `claude --resume <session id>`, so you can open the original.
+
+Privacy:
+
+- A script (`src/lore/lore.py`) reads the session records in `~/.claude/projects` on this computer. It reads only records whose working folder is this repository or one of its worktrees. It reads no tool output and no sub-agent records.
+- The script removes secrets, addresses, user paths and e-mail addresses, cuts each turn to 600 characters and passes at most 48 KB to the model. It limits file size and line length, and it skips links and special files.
+- The model sees this bounded text in the current session. No text goes to a file, a network or an issue.
+- The script cannot detect a name or a host name that the text holds. The command tells the model to name no person. Read the reply before you copy any of it.
+- The default window is 30 days, the usual life of a session record. Claude Code deletes older records.
 
 ## Tips for Best Results
 
