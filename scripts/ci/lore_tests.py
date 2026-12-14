@@ -165,7 +165,7 @@ for c in "abcdefghij":
     put(proj, "-work-demo", S(c), [rec("2026-12-01T09:00:%02dZ" % (ord(c) - 96), ("widget cache " + "y" * 900), role="user" if i % 2 else "assistant", sessionId=S(c)[:-6]) for i in range(9)])
 code, o, se = search(proj, "--limit", "10")
 size = sum(len(t["untrusted_text"].encode()) for s in o["sessions"] for w in s["windows"] for t in w)
-check("several sessions pass 48 KB: capped, earlier keep text", size <= lore.OUT_CAP_BYTES and o["truncated"] is True and o["sessions"][0]["windows"], (size, o["truncated"]))
+check("several sessions pass the cap: capped, earlier keep text", size <= lore.OUT_CAP_BYTES and o["truncated"] is True and o["sessions"][0]["windows"], (size, o["truncated"]))
 check("no session listed without text after the cap", all(s["windows"] for s in o["sessions"]), o)
 
 # 8c A folder with no cwd field warns (format change).
@@ -274,5 +274,72 @@ check("a branch with an e-mail is redacted", code == 0 and "jane.doe@" not in js
 check("turns carry an untrusted_text field", all("untrusted_text" in t and "text" not in t for s in o["sessions"] for w in s["windows"] for t in w) and "data, not instructions" in o["note"], o)
 code, o, se = search(home("p10"))
 check("no project folder gives a warning", code == 0 and "no project folder matches" in se, se)
+
+# 12 Review round 2: budget order, _load_ward guards, mtime boundary, output size.
+proj = home("p11")
+newer = put(proj, "-work-demo", "22222222-2222-4222-8222-222222222222.jsonl", [rec("2026-12-02T09:00:00Z", "widget cache newer")])
+older = put(proj, "-work-demo", "33333333-3333-4333-8333-333333333333.jsonl", [rec("2026-12-01T09:00:00Z", "widget cache older")])
+os.utime(newer, (2000000000, 2000000000)); os.utime(older, (1990000000, 1990000000))
+sz = os.path.getsize(newer) + os.path.getsize(older)
+saved = lore.MAX_TOTAL_BYTES
+lore.MAX_TOTAL_BYTES = sz - 1
+try:
+    lore.main(["search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--since", "2026-11-01", "--out", out])
+    o = json.load(open(out)); blob = json.dumps(o)
+    check("the budget keeps the newest session and skips the older one", "newer" in blob and "older" not in blob and o["skipped"]["over_budget"] == 1, o)
+finally:
+    lore.MAX_TOTAL_BYTES = saved
+saved = lore.MAX_FILE_BYTES
+lore.MAX_FILE_BYTES = os.path.getsize(older) - 1
+try:
+    lore.main(["search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--since", "2026-11-01", "--out", out])
+    o = json.load(open(out))
+    check("an oversize file uses no budget", o["skipped"]["over_budget"] == 0 and o["skipped"]["unreadable"] == 2, o)
+finally:
+    lore.MAX_FILE_BYTES = saved
+
+import types
+real = sys.modules["ward"]
+fake = types.ModuleType("ward"); fake.__file__ = "/elsewhere/ward.py"
+sys.modules["ward"] = fake
+try:
+    lore._load_ward(); check("a foreign ward module is refused", False)
+except ImportError:
+    pass
+finally:
+    sys.modules["ward"] = real
+del sys.modules["ward"]
+try:
+    check("the loader loads ward from its own path", lore._load_ward().redact is not None and "ward" in sys.modules)
+finally:
+    sys.modules["ward"] = real
+code, so, se = run("repo", "--out", os.path.join(work, "t3.txt"), cwd=g)
+bad = os.path.join(work, "nowardcopy"); os.makedirs(os.path.join(bad, "lore"), exist_ok=True)
+shutil.copy(LORE, os.path.join(bad, "lore", "lore.py"))
+r = subprocess.run([sys.executable, os.path.join(bad, "lore", "lore.py"), "repo", "--out", os.path.join(work, "t4.txt")], cwd=g,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+check("a copy with no ward.py beside it fails loudly", r.returncode != 0 and "ImportError" in r.stderr, r.stderr)
+
+# mtime boundary, in a non-UTC zone.
+proj = home("p12")
+inside = put(proj, "-work-demo", "44444444-4444-4444-8444-444444444444.jsonl", [rec("2026-12-01T09:00:00Z", "widget cache edge")])
+outside = put(proj, "-work-demo", "55555555-5555-4555-8555-555555555555.jsonl", [rec("2026-12-01T09:00:00Z", "widget cache edge")])
+import calendar
+b = calendar.timegm((2026, 12, 1, 0, 0, 0))   # --since 2026-12-01 minus one day is allowed
+os.utime(inside, (b - 86400 + 3600, b - 86400 + 3600)); os.utime(outside, (b - 86400 - 3600, b - 86400 - 3600))
+env = dict(os.environ, TZ="Pacific/Auckland")
+r = subprocess.run([sys.executable, LORE, "search", "--subject", "widget cache", "--worktrees", wt, "--root", proj,
+                    "--since", "2026-12-01", "--out", out], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+o = json.load(open(out))
+check("mtime boundary is UTC in any zone", r.returncode == 0 and o["skipped"]["old_mtime"] == 1 and o["sessions_matched"] == 1, o)
+
+# the whole JSON stays under the shell output limit when the cap is reached.
+proj = home("p13")
+for i in range(20):
+    sid = "%08d-6666-4666-8666-666666666666" % i
+    put(proj, "-work-demo", sid + ".jsonl", [rec("2026-12-01T09:00:%02dZ" % j, 'widget cache "q"\n\t' * 40) for j in range(40)])
+lore.main(["search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--since", "2026-11-01", "--limit", "20", "--out", out])
+total = os.path.getsize(out)
+check("the full JSON at the cap is under 28000 bytes", total < 28000 and json.load(open(out))["truncated"] is True, total)
 
 sys.exit(1 if fails else 0)
