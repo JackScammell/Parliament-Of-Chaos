@@ -534,7 +534,7 @@ changes quest and never installs a plugin.
 | `loop-cap` | one or more review loops stopped `not-converged` |
 | `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
 | `common-stop` | a stop reason other than `approved`, `known-limits` and `no-bot` appears in 2 or more stopped, handed-over or error quests |
-| `many-limits` | the median of known limits for each quest, minus the automatic Low limits (reason `Low, after round N`), is 3 or more |
+| `many-limits` | the median of known limits for each quest, minus the Low limits that the loop wrote on its own at a low-only stop (`auto_low`), is 3 or more |
 | `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
 | `window-truncated` | the list of closed issues has 200 entries |
 
