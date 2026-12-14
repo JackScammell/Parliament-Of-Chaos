@@ -39,7 +39,7 @@ block_order "$CMD" || { echo "FAIL commands/legend-lore.md: in the bash block, m
 printf '```bash\ntmp=$(mktemp -d)\npython3 x.py\ntrap true EXIT\n```\n' > "$WORK/bad.md"
 block_order "$WORK/bad.md" && { echo "FAIL order check accepts a block with trap after python3"; FAIL=1; }
 # No instruction to rm -rf a printed lore-tmp: path may come back (the trap line is the only rm -rf).
-rm_rf_outside_trap() { grep -Fxv "trap 'rm -rf \"\$tmp\"' EXIT" "$1" | grep -qE 'rm[[:space:]]+-[a-zA-Z]*[rR]|--recursive|-delete'; }
+rm_rf_outside_trap() { grep -Fxv "trap 'rm -rf \"\$tmp\"' EXIT" "$1" | grep -qE 'rm([[:space:]]+-[a-zA-Z]+)*[[:space:]]+-[a-zA-Z]*[rR]|--recursive|-delete'; }
 if rm_rf_outside_trap "$CMD"; then
   echo "FAIL commands/legend-lore.md: rm -rf may appear only in the trap line, never as an instruction to remove a printed path"; FAIL=1
 fi
@@ -48,6 +48,8 @@ printf "Run rm -rf on the printed lore-tmp: path.\n" > "$WORK/bad-rm.md"
 rm_rf_outside_trap "$WORK/bad-rm.md" || { echo "FAIL rm -rf guard accepts an instruction to remove a printed path"; FAIL=1; }
 printf "Run rm -fr on the printed lore-tmp: path.\n" > "$WORK/bad-rm2.md"
 rm_rf_outside_trap "$WORK/bad-rm2.md" || { echo "FAIL rm -rf guard accepts rm -fr"; FAIL=1; }
+printf "Run rm -f -r on the printed lore-tmp: path.\n" > "$WORK/bad-rm3.md"
+rm_rf_outside_trap "$WORK/bad-rm3.md" || { echo "FAIL rm -rf guard accepts split flags rm -f -r"; FAIL=1; }
 printf "trap 'rm -rf \"\$tmp\"' EXIT\n" > "$WORK/good-rm.md"
 rm_rf_outside_trap "$WORK/good-rm.md" && { echo "FAIL rm -rf guard rejects the trap line"; FAIL=1; }
 if grep -qE 'marker set|docs/findings|git commit|gh (issue|pr|api|repo) ' "$CMD"; then
