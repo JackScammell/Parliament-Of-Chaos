@@ -192,7 +192,7 @@ before its last line, for example `TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:p
 Each entry is `<index>:<status>:<seconds>`. The last run of a check counts, and
 `prepare`, `seed` and `up` are left out. With no checks the line is bare
 `TRIAL checks`. A `-` in the time column means that the line was missing, could
-not be read (bad grammar, an `x` time or a repeated index), or had no entry for that check. Only a
+not be read (bad grammar, an `x` time, a number with more than 9 digits or a repeated index), or had no entry for that check. Only a
 missing or unreadable line gives the one warning. The check result still counts.
 For a check that did not pass, the quest keeps the first line of `first_error`,
 changes `<`, `>` and backticks to `'`, then redacts it and cuts it to 200

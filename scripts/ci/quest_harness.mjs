@@ -318,12 +318,14 @@ check('trialVerdict: status fail from up only -> trial:up, not trial:prepare', s
 // #146: seconds come from checks_line only; first_error is one redacted line.
 const fromLine = TV(rep_({ checks: [{ i: 1, status: 'pass', seconds: 0, first_error: '' }], checks_line: 'TRIAL checks 1:pass:133' }))
 check('trialVerdict: seconds come from the checks line, not the agent', fromLine.verdict === 'APPROVE' && fromLine.checks[0].seconds === 133 && fromLine.checks_line_ok === true, fromLine)
+const maxSec = TV(rep_({ checks_line: 'TRIAL checks 1:pass:999999999' }))
+check('trialVerdict: a 9-digit seconds value is read', maxSec.checks[0].seconds === 999999999 && maxSec.checks_line_ok === true, maxSec)
 const extraIdx = TV(rep_({ checks_line: 'TRIAL checks 1:pass:3 2:pass:4' }))
 check('trialVerdict: an extra index in the line is no finding', extraIdx.verdict === 'APPROVE' && extraIdx.checks_line_ok === true, extraIdx)
 const lessIdx = TV(rep_({ checks: [{ i: 1, status: 'pass' }, { i: 2, status: 'pass' }], status_line: 'TRIAL status pass checks=2/2 shots=1', checks_line: 'TRIAL checks 1:pass:3' }), SC, 'full', ['a', 'b'])
 check('trialVerdict: an index the line lacks gives seconds null', lessIdx.verdict === 'APPROVE' && lessIdx.checks[0].seconds === 3 && lessIdx.checks[1].seconds === null, lessIdx)
 const noKey = rep_(); delete noKey.checks_line
-for (const [name, r] of [['a missing key', noKey], ['an empty value', rep_({ checks_line: '' })], ['a bad line', rep_({ checks_line: 'TRIAL checks 1:pass:x' })], ['a repeated index', rep_({ checks_line: 'TRIAL checks 1:pass:3 1:fail:4' })], ['both lines in checks_line', rep_({ checks_line: `TRIAL checks 1:pass:3\nTRIAL status pass checks=1/1 shots=1 head=${HV}` })]]) {
+for (const [name, r] of [['a missing key', noKey], ['an empty value', rep_({ checks_line: '' })], ['a bad line', rep_({ checks_line: 'TRIAL checks 1:pass:x' })], ['a repeated index', rep_({ checks_line: 'TRIAL checks 1:pass:3 1:fail:4' })], ['a 10-digit seconds value', rep_({ checks_line: 'TRIAL checks 1:pass:1234567890' })], ['a 10-digit index', rep_({ checks_line: 'TRIAL checks 1234567890:pass:3' })], ['both lines in checks_line', rep_({ checks_line: `TRIAL checks 1:pass:3\nTRIAL status pass checks=1/1 shots=1 head=${HV}` })]]) {
   const v = TV(r)
   check(`trialVerdict: ${name} in checks_line -> APPROVE, seconds null, line not ok`, v.verdict === 'APPROVE' && v.checks[0].seconds === null && v.checks_line_ok === false, v)
 }

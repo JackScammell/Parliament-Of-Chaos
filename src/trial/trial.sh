@@ -649,7 +649,7 @@ EOF_STATUS
     head="$(git -C "$WORKDIR" rev-parse HEAD 2>/dev/null)"
     case "$head" in *[!0-9a-f]*|'') head=unknown ;; esac; [ "${#head}" -eq 40 ] || head=unknown
     # Line grammar: TRIAL checks [<i>:<status>:<seconds> ...], for example
-    # "TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:pass:9". Numeric keys only.
+    # "TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:pass:9". Numeric keys only. Numbers have 1 to 9 digits.
     # <seconds> is x when checks.tsv has no number; the quest then treats the whole
     # line as unreadable.
     echo "TRIAL checks${entries:+ $entries}"

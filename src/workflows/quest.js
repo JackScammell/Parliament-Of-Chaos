@@ -367,6 +367,7 @@ function sameHead(a, b) { return sameSha(a, b) || sameSha(b, a) }
 
 // The check rows for the verdict and the PR table. Seconds come only from checks_line
 // (printed by trial.sh status); report.checks[].seconds is ignored.
+// Index and seconds are capped at 9 digits so Number() stays exact; a longer value makes the line unreadable.
 function trialChecks(report) {
   const checks = Array.isArray(report.checks) ? report.checks : []
   const m = String(report.checks_line || '').trim().match(/^TRIAL checks((?: \d{1,9}:(?:pass|fail|timeout):\d{1,9})*)$/)
