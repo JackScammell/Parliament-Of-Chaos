@@ -1828,7 +1828,7 @@ const cases_ = [
     check('#157 gate: a .. path to code runs the council', dd.has(/bot-fix r1: correctness$/), dd.calls.map(c => c.label))
     // The gate reaches the late check: a docs-only round 3 runs no council angle, the floor runs.
     const lg = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/a.js', 'Gap one'))], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/bot-fix r[3-9]: diff$/, { files: ['docs/x.md', 'scripts/ci/quest_harness.mjs'] }]]))
-    check('#157 gate: a docs-only late check runs no council angle and the floor runs', lg.has(/bot-fix r3: grumpy-code-reviewer$/) && !lg.has(/bot-fix r3: (correctness|tests|standards)$/), lg.calls.map(c => c.label))
+    check('#157 gate: a docs-only late check runs no council angle and the floor runs', lg.has(/bot-fix r3: grumpy-code-reviewer$/) && lg.has(/bot-fix r3: grumpy-security-nag$/) && !lg.has(/bot-fix r3: (correctness|tests|standards)$/), lg.calls.map(c => c.label))
     // A charter extra build angle with floor true still runs on a docs-only round.
     const fa = await run(ONE, { review: { extra_angles: [{ key: 'sec2', role: 'sec2', angle: 'Sec.', stage: 'build', floor: true }] } }, botRules([[/bot-fix r1: diff$/, { files: ['docs/x.md'] }]]))
     check('#157 gate: an extra floor angle runs on a docs-only round, the council does not', fa.has(/bot-fix r1: sec2$/) && !fa.has(/bot-fix r1: correctness$/), fa.calls.map(c => c.label))
@@ -1836,6 +1836,13 @@ const cases_ = [
     const sec = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))], [/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/other.js', 'Old code'))]]))
     const secBody = sec.find(/bot r1: push$/).prompt
     check('#157 security: the security out-of-scope entry has block=1 and shows its reviewer, the other has none', /Injection in the caller[^\n]*\n<!-- kl [^>]*block=1[^>]*src=grumpy-security-nag -->/.test(secBody) && /from grumpy-security-nag/.test(secBody) && /Old code[^\n]*\n<!-- kl [^>]*key=old code kind=out-of-scope src=grumpy-code-reviewer -->/.test(secBody) && (secBody.match(/block=1/g) || []).length === 1, secBody)
+    // The merge outcome through the live filter path: a non-security out-of-scope point does not block, a security one does.
+    const mg = (name, what) => run(ONE, MERGE_KL, botRules([[new RegExp('bot-fix r1: ' + name + '$'), rv(med('src/other.js', what))]]))
+    const mgCode = await mg('grumpy-code-reviewer', 'Old code')
+    const mgBody = mgCode.find(/bot r1: push$/).prompt
+    check('#157 merge: a non-security out-of-scope point does not block the merge and is recorded as a non-blocking entry', mgCode.has(/after: merge$/) && klCount(mgCode) === 1 && /Old code[^\n]*\n<!-- kl [^>]*kind=out-of-scope src=grumpy-code-reviewer -->/.test(mgBody) && !/block=1/.test(mgBody), mgBody)
+    const mgSec = await mg('grumpy-security-nag', 'Injection in the caller')
+    check('#157 merge: a security out-of-scope point blocks the merge (control)', !mgSec.has(/after: merge$/) && /from grumpy-security-nag: needs a person/.test(mgSec.q(1).line), mgSec.q(1).line)
     // The same point from the correctness angle first, then the security reviewer in round 2: the existing entry gets the block.
     // Round 1 adds an in-scope Medium so a second round runs, and the round order no longer decides which branch the test hits.
     const sec2 = await run(ONE, {}, botRules([[/bot-fix r1: correctness$/, rv(med('src/other.js', 'Injection in the caller'), med('src/a.js', 'In the fix'))], [/bot-fix r2: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))]]))
@@ -1853,6 +1860,14 @@ const cases_ = [
     check('#157 resume: an out-of-scope Medium from the security reviewer keeps the block when the agent drops the flag', !rb2.has(/after: merge$/) && /from grumpy-security-nag: needs a person/.test(rb2.q(1).line), rb2.q(1).line)
     const rb3 = await resume({ source: 'grumpy-code-reviewer' })
     check('#157 resume: the same entry with no block and no security source does not block', rb3.has(/after: merge$/), rb3.q(1).line)
+    const rb4 = await resume({})
+    check('#157 resume: an out-of-scope Medium with no source and no flag fails closed and needs a person', !rb4.has(/after: merge$/) && /known limit KL-1[^\n]*needs a person/.test(rb4.q(1).line), rb4.q(1).line)
+    const rb5 = await resume({ severity: 'low' })
+    check('#157 resume: an out-of-scope Low with no source and no flag fails closed and needs a person', !rb5.has(/after: merge$/) && /known limit KL-1[^\n]*needs a person/.test(rb5.q(1).line), rb5.q(1).line)
+    const rb6 = await resume({ kind: 'known-limit' })
+    check('#157 resume: a known-limit with no source and no flag does not block (the fail-closed rule is for out-of-scope only)', rb6.has(/after: merge$/), rb6.q(1).line)
+    const rb7 = await resume({ source: 'grumpy-code-reviewer', severity: 'high' })
+    check('#157 resume: an out-of-scope High from a non-security reviewer still blocks', !rb7.has(/after: merge$/), rb7.q(1).line)
   }],
   ['times: stage times from the agents, shown and never blocking', async () => {
     const T = (a, b) => ({ started_at: `2026-01-01T${a}Z`, at: `2026-01-01T${b}Z` })
