@@ -2268,9 +2268,10 @@ await Promise.all(resumed)
 for (const q of ready) {
   const w = overlapWith[q.n]
   if (A.parallel && !A.sequential && w && w.length && notMerged(q)) {
-    q.overlaps = w[w.length - 1]
-    const sh = quests.find(x => x.n === q.overlaps)
-    q.overlapsMerged = !!sh && !notMerged(sh)
+    // Name the last sharer that is still open, so the re-run hint is final. Fall back to the last sharer when all merged.
+    const open = w.filter(n => { const s = quests.find(x => x.n === n); return s && notMerged(s) })
+    q.overlaps = open.length ? open[open.length - 1] : w[w.length - 1]
+    q.overlapsMerged = !open.length
   }
 }
 

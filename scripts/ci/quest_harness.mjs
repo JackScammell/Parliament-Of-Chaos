@@ -1086,7 +1086,7 @@ const cases_ = [
     const pm = await run([{ n: 1 }, { n: 2 }], MERGE, [], { parallel: true })
     check('parallel, both merge: no overlaps hint', pm.q(1).result === 'merged' && pm.q(2).result === 'merged' && !pm.q(2).line.includes('overlaps'), pm.q(2).line)
     const pc = await run([{ n: 1 }, { n: 2 }], MERGE, [[/#2 bot read \d+$/, bot('REJECT', [BF('Problem', 'medium')])]], { parallel: true })
-    check('parallel, #2 hands over, #1 merges: #2 keeps overlaps #1', pc.q(1).result === 'merged' && pc.q(2).result !== 'merged' && pc.q(2).line.includes('overlaps #1'), pc.q(2).line)
+    check('parallel, #2 hands over, #1 merges: #2 keeps overlaps #1', pc.q(1).result === 'merged' && pc.q(2).result !== 'merged' && pc.q(2).line.includes('overlaps #1 (merged): run /chaos:quest #2 again') && !pc.q(2).line.includes('after #1 merges'), pc.q(2).line)
     const ps = await run([{ n: 1 }, { n: 2 }], {}, [], { parallel: true, sequential: true })
     check('sequential: the log has the --sequential line once', ps.log.filter(l => l === '--sequential: every quest runs in order').length === 1 && ps.res.order_reasons[0].line === '#2 runs after #1 (--sequential)', ps.log)
     const lk = await run([{ n: 1 }, { n: 2 }, { n: 3 }], {}, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: [['x.js'], ['y.js'], ['x.js', 'y.js']][m[1] - 1], open_questions: 0 })]])
