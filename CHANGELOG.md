@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:quest: plan reviewers read origin/<base> (#158).** The plan stage reads a read-only detached worktree of the base branch, not the local checkout. The quest warns when the checkout is behind.
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now
   prints one more line, `TRIAL checks <i>:<status>:<seconds> ...`, before the
   `TRIAL status` line. The trial agent copies it, and /chaos:quest takes the check
