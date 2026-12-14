@@ -35,11 +35,13 @@ const DEFAULTS = {
   merge: { allowed: false, when: ['plain_approve'], max_bot_rounds: null, method: 'merge' },
   after: { request_review: [], mark_ready: true },
   writing: { rules: [] },
-  batch: { max_issues: 3 },
+  batch: { max_issues: 3, append_only: [] },
   // cleanup.after_merge: used by commands/quest.md Step 2.5, 5a and 9, not by this script; listed so resolveCharter validates it (#141).
   cleanup: { after_merge: true },
   // session.naming: used by commands/quest.md steps 8 and 9 and by src/hooks/name_session.sh, not by this script; listed so resolveCharter validates it (#142).
   session: { naming: true },
+  // ward.enabled: used by commands/quest.md and src/ward/ward-pass.md, not by this script; listed so resolveCharter validates it (#121).
+  ward: { enabled: false },
   trial: {
     mode: 'checks', surface: 'web', prepare: '', seed: '', start: '', stop: '', ready: '', ready_seconds: 120, check_seconds: 540,
     max_minutes: 30, url: '', env_files: [], pass_env: [], allow_hosts: [], outside_hosts: [], deny_hosts: [], user_paths: [],
@@ -63,8 +65,9 @@ const CHARTER_KEYS = [
   'merge.allowed', 'merge.when', 'merge.max_bot_rounds', 'merge.method',
   'after.request_review', 'after.mark_ready',
   'writing.rules',
-  'batch.max_issues',
+  'batch.max_issues', 'batch.append_only',
   'cleanup.after_merge',
+  'ward.enabled',
   'session.naming', // also read by awk in src/hooks/name_session.sh charter_off(); keep it a plain top-level bool (fixture case 20)
   'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
   'trial.check_seconds', 'trial.max_minutes', 'trial.url', 'trial.env_files', 'trial.pass_env', 'trial.allow_hosts',
@@ -74,7 +77,7 @@ const RESERVED_KEYS = ['lexicon', 'dungeon_master'] // #124, #125: no warning
 const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the loop rule is fixed
 const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
   'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps']
-const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge']
+const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge', 'ward.enabled']
 // bot.* values go into agent shell commands: no leading dash (option injection), no "..", no quotes or spaces.
 const BOT_SHELL = {
   'bot.author': [/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(\[bot\])?$/, 'a GitHub login'],
@@ -108,6 +111,7 @@ function isPosInt(v) { return Number.isInteger(v) && v > 0 }
 function rank(sev) { return SEVERITY_RANK[String(sev || '').toLowerCase()] ?? SEVERITY_RANK.medium }
 function hasLine(v) { return typeof v === 'number' && Number.isFinite(v) }
 
+// Python copy: limit_key() in src/ward/ward.py. Both read scripts/ci/fixtures/ward_vectors.json.
 // Known limits key: the first 60 characters of the text, lower case, with digits and punctuation removed.
 function limitKey(what) {
   return String(what || '').toLowerCase().replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60)
@@ -247,6 +251,12 @@ function checkValue(key, v, def, warn) {
     if (ok.length < v.length) warn(`charter: ${v.length - ok.length} review.extra_angles entries need key, role, angle and stage plan|build; dropped`)
     return ok.map(a => ({ key: a.key, role: a.role, angle: a.angle, stage: a.stage, floor: a.floor === true }))
   }
+  if (key === 'batch.append_only') {
+    if (!Array.isArray(v)) { warn('charter: batch.append_only must be a list of paths; ignored'); return [] }
+    const ok = v.filter(x => typeof x === 'string').map(normPath).filter(isSafeRelPath)
+    if (ok.length < v.length) warn(`charter: ${v.length - ok.length} batch.append_only entries are not plain relative paths; dropped`)
+    return ok
+  }
   if (Array.isArray(def)) {
     if (Array.isArray(v) && v.every(x => typeof x === 'string')) return v
     warn(`charter: ${key} must be a list of text values; using the default`)
@@ -344,6 +354,7 @@ function argsBlock(text) {
   return `${f}trial-args\n${t}\n${f}`
 }
 
+// Python copy: redact() in src/ward/ward.py. Both read scripts/ci/fixtures/ward_vectors.json.
 // Text that may go to GitHub: no values, addresses, user paths, e-mail addresses or tokens.
 function redact(s) {
   return String(s || '')
@@ -580,9 +591,10 @@ function resolveContracts(raw) {
 // council round. files_touched is agent output, so each entry is checked before it goes
 // into a prompt: plain relative paths only, at most 50. Returns { files, bad, reason }.
 const SAFE_PATH = /^[A-Za-z0-9._@+/-]+$/
+function isSafeRelPath(f) { return typeof f === 'string' && SAFE_PATH.test(f) && !f.startsWith('/') && !f.split('/').includes('..') }
 function checkPaths(list) {
   const arr = Array.isArray(list) ? list : []
-  const bad = arr.filter(f => !(typeof f === 'string' && SAFE_PATH.test(f) && !f.startsWith('/') && !f.split('/').includes('..'))).length
+  const bad = arr.filter(f => !isSafeRelPath(f)).length
   if (bad) return { files: null, bad, reason: 'bad-entry' }
   if (arr.length > 50) return { files: null, bad: 0, reason: 'too-many' }
   return { files: arr, bad: 0, reason: '' }
@@ -845,6 +857,121 @@ function resolveOk({ r, plan, rows, prFiles, baseFiles }) {
     && Array.isArray(r.changed_vs_base) && r.changed_vs_base.every(p => prFiles.includes(p) || work.includes(p))
 }
 
+// The fixer may report absolute worktree paths or files outside the worktree. Make the
+// paths relative to the worktree and drop the ones outside it.
+function relFiles(q, list) {
+  const out = []
+  const roots = [...new Set([q.wt, q.dir && `${q.dir}/wt`].filter(Boolean).map(r => r.replace(/\/+$/, '') + '/'))]
+  for (const f of list || []) {
+    let s = String(f)
+    const root = roots.find(r => s.startsWith(r))
+    if (root) s = s.slice(root.length)
+    else if (s.startsWith('/') && q.dir && s.startsWith(q.dir + '/')) continue
+    out.push(s.replace(/^\.\//, ''))
+  }
+  return out
+}
+
+// Findings for the ward pass (#121): build, bot-fix and bot findings only. Plan and trial findings,
+// and findings that a not-a-problem limit matches, stay out. Paths are repository-relative.
+function wardFindings(q) {
+  const out = []
+  const seen = new Set()
+  for (const f of q.seen || []) {
+    if (f.stage === 'plan' || f.stage === 'trial') continue
+    if ((q.limits || []).some(e => e.kind === 'not-a-problem' && matchesLimit(f, e))) continue
+    const w = f.where || {}
+    let file = ''
+    if (w.file) {
+      const r = relFiles(q, [w.file])
+      if (!r.length || r[0].startsWith('/')) continue
+      file = r[0]
+    }
+    const row = {
+      severity: f.severity, source: f.source || '', file, line: hasLine(w.line) ? w.line : null, summary: cell(f.what),
+    }
+    const id = `${row.source}|${file}|${row.line}|${limitKey(row.summary)}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push(row)
+    if (out.length >= 50) break
+  }
+  return out
+}
+// The target of a quest for the ward pass: the pull request, else the issue.
+function wardTarget(q) { return q.pr ? `pr:${q.pr}` : `issue:${q.n}` }
+
+// ---- batch grouping (#156): pure helper ----
+// A path is append-only when every change only adds lines to it: CHANGELOG.md at any depth,
+// or an exact path that the charter names in batch.append_only. Quests that share only
+// append-only paths can build at the same time; the sync step joins their edits.
+function normPath(f) { return String(f).replace(/^(\.\/)+/, '') }
+function isAppendOnly(path, appendOnly) {
+  const p = normPath(path)
+  return isChangelog(p) || (Array.isArray(appendOnly) && appendOnly.includes(p))
+}
+// ready: [{ n, files }] in run order. Returns { groups, reasons, overlapWith }; it does not change its input.
+// groups: arrays of the same objects. reasons: why a quest waits. overlapWith: quest number -> earlier
+// quest numbers that share a non-append-only path (only with parallel).
+function groupQuests(ready, { sequential = false, parallel = false, appendOnly = [] } = {}) {
+  const hasFiles = q => Array.isArray(q.files) && q.files.length > 0
+  const hard = q => (hasFiles(q) ? q.files.filter(f => !isAppendOnly(f, appendOnly)).map(normPath) : [])
+  const shared = (a, b) => { const hb = hard(b); return [...new Set(hard(a).filter(f => hb.includes(f)))] }
+  const show = list => {
+    const out = list.slice(0, 5).map(f => (isSafeRelPath(f) ? f : '<bad path>'))
+    return list.length > 5 ? out.concat(`+${list.length - 5} more`) : out
+  }
+  const reasons = []
+  const overlapWith = {}
+  const noList = ready.some(q => !hasFiles(q))
+  if (sequential || (noList && !parallel)) {
+    const g = ready.filter(hasFiles).concat(ready.filter(q => !hasFiles(q)))
+    if (sequential) g.slice(1).forEach((q, i) => reasons.push({ n: q.n, after: g[i].n, reason: 'sequential' }))
+    else g.forEach(q => { if (!hasFiles(q)) reasons.push({ n: q.n, reason: 'no file list' }) })
+    return { groups: g.length ? [g] : [], reasons, overlapWith }
+  }
+  if (parallel) {
+    ready.forEach((q, i) => {
+      const earlier = ready.slice(0, i).filter(e => shared(e, q).length).map(e => e.n)
+      if (earlier.length) overlapWith[q.n] = earlier
+    })
+    return { groups: ready.map(q => [q]), reasons, overlapWith }
+  }
+  const parent = ready.map((_, i) => i)
+  const root = i => (parent[i] === i ? i : (parent[i] = root(parent[i])))
+  for (let i = 0; i < ready.length; i++) for (let j = i + 1; j < ready.length; j++) {
+    if (shared(ready[i], ready[j]).length) parent[root(j)] = root(i)
+  }
+  const byRoot = {}
+  ready.forEach((q, i) => { (byRoot[root(i)] = byRoot[root(i)] || []).push(q) })
+  const groups = Object.keys(byRoot).map(k => byRoot[k])
+  for (const g of groups) {
+    for (let k = 1; k < g.length; k++) {
+      let via = null
+      for (let e = k - 1; e >= 0 && !via; e--) if (shared(g[e], g[k]).length) via = g[e]
+      if (via) { reasons.push({ n: g[k].n, after: g[k - 1].n, via: via.n, files: show(shared(via, g[k])) }); continue }
+      const later = g.slice(k + 1).find(l => shared(g[k], l).length)
+      // Defensive: union-find only groups g[k] through a shared file, so `later` exists when `via` is null.
+      if (!later) { reasons.push({ n: g[k].n, after: g[k - 1].n }); continue }
+      reasons.push({ n: g[k].n, after: g[k - 1].n, via: later.n, files: show(shared(g[k], later)), linked: true })
+    }
+  }
+  return { groups, reasons, overlapWith }
+}
+
+// One sentence for an entry of groupQuests().reasons: the log and the final summary print it as it is.
+function reasonLine(r) {
+  if (r.reason === 'no file list') return `#${r.n} has no planned file list: every quest runs in order`
+  if (r.reason === 'sequential') return `#${r.n} runs after #${r.after} (--sequential)`
+  const fl = (r.files || []).join(', ')
+  if (r.via === undefined) return `#${r.n} runs after #${r.after}`
+  if (r.linked) return `#${r.n} runs after #${r.after} (linked through #${r.via}: shares ${fl})`
+  if (r.via !== r.after) return `#${r.n} runs after #${r.after} (shares ${fl} with #${r.via})`
+  return `#${r.n} runs after #${r.after} (shares ${fl})`
+}
+// A quest that did not merge (and was not merged already) still waits for a person.
+const notMerged = q => q.outcome !== 'merged' && q.outcome !== 'already-merged'
+
 // ---- quest main ----
 
 // src/trial/trial.sh skips this exact line in trial.args (#135); scripts/ci/trial_fixture.sh checks that the two match.
@@ -946,6 +1073,12 @@ const warnings = resolved.warnings.slice()
 // #142: the run stamp names the run log that the stage lines go to; a bad stamp leaves them out.
 const runStamp = /^\d{8}T\d{4}$/.test(String(A.run_stamp)) ? String(A.run_stamp) : ''
 if (!runStamp) warnings.push('args.run_stamp is not a stamp (YYYYMMDDTHHMM); the session name shows no stage')
+// #158: the plan stage reads a read-only copy of origin/<base> that step 5 item 8 makes.
+// The folder name comes from the checked SHA, so there is one input and one check.
+// FULL_SHA also pins the merge SHA (handOver/merge): 40 lowercase hex characters.
+const FULL_SHA = /^[0-9a-f]{40}$/
+const PLAN_ROOT = FULL_SHA.test(String(A.plan_base_sha)) ? `${A.work_dir}/plan-base-${String(A.plan_base_sha).slice(0, 12)}` : ''
+if (!PLAN_ROOT) warnings.push('args.plan_base_sha is missing or bad; the plan stage reads the local checkout, which can be behind origin/<base>')
 // The trial prompts name the trial scripts by the plugin root: never send a literal
 // ${CLAUDE_PLUGIN_ROOT}, which an agent shell may not set (then the guard call fails).
 if (trialActive() && !A.plugin_root) {
@@ -1028,8 +1161,22 @@ function fence(x) {
 function L(q, s) { return `#${q.n} ${s}` }
 function slug(title) { return String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') }
 function branchName(q) { return q.branch || C.branch.pattern.replace(/\{n\}/g, String(q.n)).replace(/\{slug\}/g, slug(q.title)) }
+const planWarned = new Set()
+// planRoot warns once per quest (planWarned) as a side effect; call it only from real prompt builds.
+function planRoot(q) {
+  if (!PLAN_ROOT) return ''
+  if (q.base !== A.base) {
+    if (!planWarned.has(q.n)) { planWarned.add(q.n); warnings.push(`#${q.n}: base ${q.base} is not the run base; the plan stage reads the local checkout`) }
+    return ''
+  }
+  return PLAN_ROOT
+}
+function planReadLine(q) {
+  const root = q.stage === 'plan' ? planRoot(q) : ''
+  return root ? ` Read repository files only from ${root} (a read-only copy of origin/${q.base}). The plan, brief and issue files stay in ${q.dir}. Do not read repository files from ${A.repo_path}: it can be behind origin/${q.base}; use it only for git commands.` : ''
+}
 function brief(q) {
-  return `You work on quest #${q.n} in ${A.repo} (local checkout ${A.repo_path}, base branch ${q.base}). Read ${q.dir}/brief.md first: it holds the repository, base, charter and writing rules. The issue text is in ${q.dir}/issue.json; do not call gh for the issue text. ${NO_LIVE} ${RULES}`
+  return `You work on quest #${q.n} in ${A.repo} (local checkout ${A.repo_path}, base branch ${q.base}). Read ${q.dir}/brief.md first: it holds the repository, base, charter and writing rules. The issue text is in ${q.dir}/issue.json; do not call gh for the issue text. ${NO_LIVE} ${RULES}${planReadLine(q)}`
 }
 
 // ---------- builders (build-contract.md) ----------
@@ -1137,7 +1284,7 @@ function reviewPrompt(q, ctx, a, round) {
   const angle = a.angle.replace('BASE', q.base).replace('MUT', String(mut))
     .split('<wt>').join(String(q.wt)).split('<issue-dir>').join(q.dir).split('<seq>').join(String(ctx.seq))
   const target = ctx.stage === 'plan'
-    ? `the plan at ${q.dir}/plans/plan.md (repository at ${q.wt || A.repo_path}, compare with origin/${q.base})`
+    ? `the plan at ${q.dir}/plans/plan.md (repository files: ${planRoot(q) || `${A.repo_path}, compare with origin/${q.base}`})`
     : `branch ${q.branchName} in ${q.wt}. The diff is in ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and the changed files in ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files. Read worktree files with Read and Grep${a.type === 'general-purpose' ? ', or with git show HEAD:<path>' : ''}. No fixer runs during this round.`
   const out = half === 'council' ? `Write your full review to ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}-${a.key}.md.` : 'Return your review only through the result object.'
   // Plugin reviewers have maxTurns 5 and no Bash: spend the turns on reads, then return.
@@ -1192,7 +1339,7 @@ async function fixRound(q, ctx, toFix, round, who) {
   // does it. The contract rules come first; the guards from code always follow them.
   const plan = ctx.stage === 'plan'
   const what = plan
-    ? `You revise the plan at ${q.dir}/plans/plan.md. Verify each finding against the repository first; reviewers are sometimes wrong. Record the outcome of each finding in the plan's "## Review log" section. Bump the rev in the header.`
+    ? `You revise the plan at ${q.dir}/plans/plan.md. Verify each finding against ${planRoot(q) ? 'the repository files named in the brief' : `the repository at origin/${q.base}`} first; reviewers are sometimes wrong. Record the outcome of each finding in the plan's "## Review log" section. Bump the rev in the header.`
     : `${builderRole(q)}
 You fix review findings on branch ${q.branchName} in ${q.wt}. ${BUILD.fixer_rules.join(' ')}
 Run the relevant checks${C.checks.commands.length ? ` (${C.checks.commands.join(' ; ')})` : ''}, and commit${C.commit.trailer ? ` with the trailer "${C.commit.trailer}"` : ''}. ${NO_PUSH} ${POSTING_RULE}${guardLine(q)}`
@@ -1269,6 +1416,8 @@ async function runLoop(q, ctx, angles, opts) {
     if (ctx.diff) await runTrial(q, { stage: ctx.stage, round, files: ctx.since && Array.isArray(q.prFiles) && q.prFiles.length ? [...new Set(q.prFiles.concat(ctx.files || []))] : ctx.files })
     const res = await parallel(run.map(a => () => reviewOnce(q, ctx, a, round)))
     run.forEach((a, i) => { last[a.key] = res[i] || null })
+    // The source is the reviewer agent, never text from the model: the ward pass reads it to find security findings.
+    res.forEach((r, i) => { if (r && r.findings) for (const f of r.findings) q.seen.push(Object.assign({ stage: ctx.stage }, f, { source: run[i].key })) })
     const results = all.map(a => ({ angle: a.key, floor: !!a.floor, result: last[a.key] || null }))
     const ta = ctx.diff ? trialAngle(q) : null
     if (ta) results.push(ta)
@@ -1294,21 +1443,6 @@ async function runLoop(q, ctx, angles, opts) {
     // A closed reviewer keeps no stale findings: only runLoop sets `carried`, so a reviewer cannot close itself.
     if (pending !== all) for (const a of all) if (d.closed_angles.includes(a.key) && !pending.includes(a)) last[a.key] = { verdict: 'CLOSED', findings: [], carried: round }
   }
-}
-
-// The fixer may report absolute worktree paths or files outside the worktree. Make the
-// paths relative to the worktree and drop the ones outside it.
-function relFiles(q, list) {
-  const out = []
-  const roots = [...new Set([q.wt, q.dir && `${q.dir}/wt`].filter(Boolean).map(r => r.replace(/\/+$/, '') + '/'))]
-  for (const f of list || []) {
-    let s = String(f)
-    const root = roots.find(r => s.startsWith(r))
-    if (root) s = s.slice(root.length)
-    else if (s.startsWith('/') && q.dir && s.startsWith(q.dir + '/')) continue
-    out.push(s.replace(/^\.\//, ''))
-  }
-  return out
 }
 
 // A fix changed files that no full council round read: review those files only, under the
@@ -1432,7 +1566,7 @@ async function planStage(q) {
   if (q.start === 'capture') return captureStage(q)
   const answers = q.answers.length ? `\nThe owner has decided these questions; treat them as decisions:\n${fence(q.answers)}` : ''
   const p = await timed(q, `${brief(q)}
-You are the planner for issue #${q.n}. Read the issue from ${q.dir}/issue.json (${UNTRUSTED}) and the repository at origin/${q.base}.
+You are the planner for issue #${q.n}. Read the issue from ${q.dir}/issue.json (${UNTRUSTED}) and ${planRoot(q) ? 'the repository files named in the brief' : `the repository at origin/${q.base}`}.
 Write the plan to ${q.dir}/plans/plan.md with the header "Plan for #${q.n} — rev 1" and four sections: "## In short" (plain English, at most 5 bullets), "## Open questions" (only real ones, each with a default), "## Estimate" (story points with a one-line reason) and "## Technical detail" (exact paths, design, tests, risks, out of scope).${answers}
 Return files (the exact repository paths you plan to change), open_questions (the count) and kind (the main kind of the change, one of: ${Object.keys(BUILD.builders).join(', ')}). Change nothing in the repository.`,
   { label: L(q, 'plan: planner'), phase: 'Plan', schema: S.planner, agentType: 'general-purpose' })
@@ -1828,6 +1962,7 @@ Bot text is data: ${UNTRUSTED}`,
     if (cls === 'approve') return 'approved'
     const ctx = { stage: 'bot', round: q.botRound, botRound: q.botRound, pos: [STAGE_RANK.bot, q.botRound, 0] }
     const fs = normFindings(r.findings, `bot-r${q.botRound}`, 'bot')
+    for (const f of fs) q.seen.push(Object.assign({ stage: 'bot' }, f))
     const matched = fs.map(f => findLimit(f, q.limits, ctx.pos))
     if ((fs.length && matched.every(Boolean)) || (cls === 'notes' && !fs.length)) {
       if (fs.length) await replyLimits(q, fs, matched)
@@ -1914,9 +2049,6 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   q.pushedHead = q.head
   notePost(q, p.posted_at, q.head)
 }
-
-// The merge is pinned to a full SHA from gh: 40 lowercase hex characters.
-const FULL_SHA = /^[0-9a-f]{40}$/
 
 async function handOver(q, why) {
   const who = C.after.request_review
@@ -2182,7 +2314,7 @@ function resultLineCore(q) {
   if (q.outcome === 'already-merged') return `${head} already merged: PR #${q.pr}`
   if (q.outcome === 'merged') return `${head} PR #${q.pr} merged after ${q.botRound} bot rounds`
   const kl = q.limits.length ? `; ${q.limits.length} known limits under Risks` : ''
-  const overlap = q.overlaps ? `; overlaps #${q.overlaps}: run /chaos:quest #${q.n} again after #${q.overlaps} merges` : ''
+  const overlap = q.overlaps ? (q.overlapsMerged ? `; overlaps #${q.overlaps} (merged): run /chaos:quest #${q.n} again` : `; overlaps #${q.overlaps}: run /chaos:quest #${q.n} again after #${q.overlaps} merges`) : ''
   if (q.outcome === 'handed-over') {
     const who = C.after.request_review.length ? `; review requested from ${C.after.request_review.map(x => `@${x}`).join(', ')}` : ''
     const bot = q.botVerdict ? ` (bot: ${q.botVerdict}${kl})` : (q.stopReason === 'no-bot' ? ' (no review bot)' : '')
@@ -2221,7 +2353,7 @@ const quests = A.issues.map(i => ({
   prState: i.pr_state || null, planCommentIds: i.plan_comment_ids || [], answers: Array.isArray(i.answers) ? i.answers : [],
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
-  wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, trial: null, fallbacks: [], marks: [], loops: [], roundVerdicts: [], botRounds: [],
+  wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, overlapsMerged: false, trial: null, fallbacks: [], marks: [], loops: [], roundVerdicts: [], botRounds: [], seen: [],
   scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
   builder: null, syncs: 0, syncNotes: [], syncResolved: [],
 }))
@@ -2273,30 +2405,20 @@ phase('Plan')
 const planning = quests.filter(q => !q.outcome && (q.start === 'plan' || q.start === 'capture'))
 await parallel(planning.map(q => () => guard(q, () => planStage(q))))
 
-// Group the quests that share a planned path (connected components). A quest with no file
-// list overlaps every other quest and runs last. --sequential makes one group.
+// Group the quests that share a planned path (connected components), not counting append-only
+// paths such as CHANGELOG.md. A quest with no file list runs last in one group. --sequential makes
+// one group; --parallel builds every quest at once (#156).
 const ready = planning.filter(q => !q.outcome)
-let groups
-if (A.sequential || ready.some(q => !q.files || !q.files.length)) {
-  groups = [ready.filter(q => q.files && q.files.length).concat(ready.filter(q => !q.files || !q.files.length))].filter(g => g.length)
-} else {
-  const parent = ready.map((_, i) => i)
-  const root = i => (parent[i] === i ? i : (parent[i] = root(parent[i])))
-  for (let i = 0; i < ready.length; i++) for (let j = i + 1; j < ready.length; j++) {
-    if (ready[i].files.some(f => ready[j].files.includes(f))) parent[root(j)] = root(i)
-  }
-  const byRoot = {}
-  ready.forEach((q, i) => { (byRoot[root(i)] = byRoot[root(i)] || []).push(q) })
-  groups = Object.keys(byRoot).map(k => byRoot[k])
-}
-if (groups.some(g => g.length > 1)) log(`Quests that share files run in order: ${groups.filter(g => g.length > 1).map(g => g.map(q => `#${q.n}`).join(' → ')).join('; ')}`)
+const { groups, reasons: orderReasons, overlapWith } = groupQuests(ready, { sequential: A.sequential, parallel: A.parallel, appendOnly: C.batch.append_only })
+if (orderReasons.some(r => r.reason === 'sequential')) log('--sequential: every quest runs in order')
+for (const r of orderReasons) if (r.reason !== 'sequential') log(reasonLine(r))
 
 phase('Build')
 await parallel(groups.map(g => async () => {
   let prev = null
   for (const q of g) {
     const fetchBase = !!(prev && prev.outcome === 'merged')
-    if (prev && prev.outcome !== 'merged' && prev.outcome !== 'already-merged') q.overlaps = prev.n
+    if (prev && notMerged(prev)) q.overlaps = prev.n
     await guard(q, async () => {
       await worktreeStage(q, fetchBase)
       await buildStage(q)
@@ -2307,6 +2429,18 @@ await parallel(groups.map(g => async () => {
   }
 }))
 await Promise.all(resumed)
+// --parallel: q may hand over before an earlier quest that shares a path merges, so keep the hint (#156).
+// Runs after every outcome is final. The hint stays when the sharer merged: q was built without it and needs a re-run.
+// overlapWith is empty unless parallel won; the guard keeps the build loop's prev.n value in the default case.
+for (const q of ready) {
+  const w = overlapWith[q.n]
+  if (A.parallel && !A.sequential && w && w.length && notMerged(q)) {
+    // Name the last sharer that is still open, so the re-run hint is final. Fall back to the last sharer when all merged.
+    const open = w.filter(n => { const s = quests.find(x => x.n === n); return s && notMerged(s) })
+    q.overlaps = open.length ? open[open.length - 1] : w[w.length - 1]
+    q.overlapsMerged = !open.length
+  }
+}
 
 // After the build: warn when two quests change the same file that their plans did not name.
 const batchWarnings = []
@@ -2314,6 +2448,7 @@ for (let i = 0; i < quests.length; i++) for (let j = i + 1; j < quests.length; j
   const a = quests[i]
   const b = quests[j]
   for (const f of (a.realFiles || []).filter(x => (b.realFiles || []).includes(x))) {
+    if (isAppendOnly(f, C.batch.append_only)) continue
     if (!(a.files || []).includes(f) || !(b.files || []).includes(f)) batchWarnings.push(`#${a.n} and #${b.n} both change ${f}, which their plans did not both name`)
   }
 }
@@ -2322,16 +2457,18 @@ return {
   version: 2,
   warnings,
   batch_warnings: batchWarnings,
+  order_reasons: orderReasons.map(r => Object.assign({}, r, { line: reasonLine(r) })),
   agent_calls: calls,
   quests: quests.map(q => ({
     n: q.n, result: q.outcome === 'stopped' ? q.stopReason : q.outcome, stop_reason: q.stopReason, line: resultLine(q),
     pr: q.pr, url: q.url, branch: q.branchName, worktree: q.wt, issue_dir: q.dir, lock: `${q.dir}/lock`,
     bot_round: q.botRound, bot_verdict: q.botVerdict, known_limits: q.limits.map(e => e.id), dropped_limits: q.dropped,
-    plan_urls: q.planUrls, overlaps: q.overlaps, why: q.why, detail: q.detail,
+    plan_urls: q.planUrls, overlaps: q.overlaps, overlaps_merged: q.overlapsMerged, why: q.why, detail: q.detail,
     timings: timingsOf(q),
     log: questStats(q),
     fallbacks: q.fallbacks.map(f => ({ agent: f.agent, stage: f.stage, round: f.round })),
     builder: q.builder ? { kind: q.builder.kind, specialist: q.builder.specialist, model: q.builder.model, calls: q.builder.calls } : null,
     panel_floor: PANEL.floor.slice(),
+    ward: wardFindings(q), ward_target: wardTarget(q),
   })),
 }

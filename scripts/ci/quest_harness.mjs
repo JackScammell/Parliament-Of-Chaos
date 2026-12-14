@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, findLimit, PLAN_DRAFT_MARK, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -61,6 +61,62 @@ check('matchesLimit: plan findings use the section', P.matchesLimit({ what: 'Vag
 check('matchesLimit: other plan section does not match', !P.matchesLimit({ what: 'Vague', severity: 'low', where: { section: 'Risks' } }, { what: 'Vague', severity: 'low', section: 'Estimate' }))
 check('matchesLimit: a line on one side only does not match', !P.matchesLimit(F('Null check missing', 'a.js', 10), { id: 'KL-1', what: 'Null check missing', file: 'a.js', severity: 'low', round: 1 }))
 
+
+// ---------- #156: groupQuests and the append-only rule (pure helpers) ----------
+const gq = (files, opts) => P.groupQuests(files.map((f, i) => ({ n: i + 1, files: f })), opts)
+const gnums = r => JSON.stringify(r.groups.map(g => g.map(q => q.n)))
+{
+  const r1 = gq([['CHANGELOG.md', 'a.js'], ['CHANGELOG.md', 'b.js']])
+  check('group: only CHANGELOG.md shared -> 2 groups, no reasons', gnums(r1) === '[[1],[2]]' && r1.reasons.length === 0, r1)
+  const r2 = gq([['./CHANGELOG.md'], ['CHANGELOG.md'], ['docs/CHANGELOG.md']])
+  check('group: ./CHANGELOG.md and docs/CHANGELOG.md are append-only', gnums(r2) === '[[1],[2],[3]]', r2)
+  const r3 = gq([['CHANGELOG.md', 'a.js'], ['CHANGELOG.md', 'a.js']])
+  check('group: CHANGELOG.md and a.js shared -> 1 group, the reason names a.js only', gnums(r3) === '[[1,2]]' && JSON.stringify(r3.reasons) === '[{"n":2,"after":1,"via":1,"files":["a.js"]}]', r3)
+  const r4 = gq([['README.md'], ['README.md']], { appendOnly: ['README.md'] })
+  check('group: charter append_only README.md -> 2 groups', gnums(r4) === '[[1],[2]]', r4)
+  check('group: README.md is not append-only by default', gnums(gq([['README.md'], ['README.md']])) === '[[1,2]]')
+  const r5 = gq([['CHANGELOG.md'], ['a.js']])
+  check('group: a list with only CHANGELOG.md is a real file list', gnums(r5) === '[[1],[2]]' && r5.reasons.length === 0, r5)
+  check('group: transitive share -> 1 group of 3', gnums(gq([['x'], ['x', 'y'], ['y']])) === '[[1,2,3]]')
+  const input = [{ n: 1, files: ['a.js'] }, { n: 2, files: ['a.js'] }]
+  const before = JSON.stringify(input)
+  const r7 = P.groupQuests(input, { parallel: true })
+  check('group: parallel -> one group each, overlapWith 2 -> [1], input unchanged', gnums({ groups: r7.groups }) === '[[1],[2]]' && JSON.stringify(r7.overlapWith) === '{"2":[1]}' && JSON.stringify(input) === before, r7)
+  const r7b = gq([['a.js'], ['b.js'], ['a.js', 'b.js']], { parallel: true })
+  check('group: parallel overlapWith 3 -> [1, 2] in input order', JSON.stringify(r7b.overlapWith) === '{"3":[1,2]}', r7b.overlapWith)
+  check('group: parallel ignores append-only paths', JSON.stringify(gq([['CHANGELOG.md'], ['CHANGELOG.md']], { parallel: true }).overlapWith) === '{}')
+  const r8 = gq([['a.js'], null, ['b.js']])
+  check('group: a quest with no file list -> one group, file-less last, with its reason', gnums(r8) === '[[1,3,2]]' && JSON.stringify(r8.reasons) === '[{"n":2,"reason":"no file list"}]', r8)
+  const r8p = gq([['a.js'], null], { parallel: true })
+  check('group: parallel with a file-less quest -> one group each, no reason', gnums(r8p) === '[[1],[2]]' && r8p.reasons.length === 0, r8p)
+  const r8s = gq([['a.js'], ['b.js']], { sequential: true })
+  check('group: sequential -> one group with reason sequential', gnums(r8s) === '[[1,2]]' && r8s.reasons[0].reason === 'sequential', r8s)
+  const r9 = gq([['a.js'], ['a.js']], { sequential: true, parallel: true })
+  check('group: sequential wins over parallel', gnums(r9) === '[[1,2]]' && r9.reasons[0].reason === 'sequential', r9)
+  const r10 = gq([['a b.js', 'c.js\nd'], ['a b.js', 'c.js\nd']])
+  check('group: unsafe shared paths show as <bad path>', JSON.stringify(r10.reasons[0].files) === '["<bad path>","<bad path>"]' && !JSON.stringify(r10.reasons).includes('c.js'), r10.reasons)
+  const r10b = gq([['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'], ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7']])
+  check('group: files cap at 5 then +k more', JSON.stringify(r10b.reasons[0].files) === '["f1","f2","f3","f4","f5","+2 more"]', r10b.reasons)
+  const r11 = gq([['x.js'], ['y.js'], ['x.js', 'y.js']])
+  const rl = P.reasonLine
+  check('reasonLine: linked line for #2 names y.js and #3', rl(r11.reasons[0]) === '#2 runs after #1 (linked through #3: shares y.js)', rl(r11.reasons[0]))
+  check('reasonLine: plain line', rl(r11.reasons[1]) === '#3 runs after #2 (shares y.js)', rl(r11.reasons[1]))
+  const r11v = gq([['a.js', 'c.js'], ['a.js'], ['c.js']])
+  check('reasonLine: via differs from after', r11v.reasons.map(rl).includes('#3 runs after #2 (shares c.js with #1)'), r11v.reasons.map(rl))
+  check('reasonLine: no via and no files', rl({ n: 2, after: 1 }) === '#2 runs after #1', rl({ n: 2, after: 1 }))
+  check('reasonLine: no file list and sequential', rl({ n: 2, reason: 'no file list' }) === '#2 has no planned file list: every quest runs in order' && rl({ n: 2, after: 1, reason: 'sequential' }) === '#2 runs after #1 (--sequential)')
+  check('group: linked case -> 1 group, no empty files, linked entry for #2', gnums(r11) === '[[1,2,3]]' && r11.reasons.every(r => r.files.length) && JSON.stringify(r11.reasons[0]) === '{"n":2,"after":1,"via":3,"files":["y.js"],"linked":true}' && JSON.stringify(r11.reasons[1]) === '{"n":3,"after":2,"via":2,"files":["y.js"]}', r11.reasons)
+  const cases = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/append_only_cases.json', import.meta.url)), 'utf8'))
+  for (const c of cases) check(`append-only case ${JSON.stringify(c.path)} with ${JSON.stringify(c.append_only)}`, P.isAppendOnly(c.path, c.append_only) === c.expected, c)
+  check('isSafeRelPath: plain path yes, space, .. and absolute no', P.isSafeRelPath('src/a.js') && !P.isSafeRelPath('a b') && !P.isSafeRelPath('../a') && !P.isSafeRelPath('/a') && !P.isSafeRelPath(5))
+  const rc = P.resolveCharter({ batch: { append_only: ['./README.md', '../x', '/x', 5, 'docs/a.md'] } })
+  check('charter: batch.append_only keeps plain paths, drops the rest with one warning', JSON.stringify(rc.charter.batch.append_only) === '["README.md","docs/a.md"]' && rc.warnings.length === 1, rc)
+  for (const bad of ['x', 5, { a: 1 }]) {
+    const rb = P.resolveCharter({ batch: { append_only: bad } })
+    check(`charter: batch.append_only ${JSON.stringify(bad)} -> ignored with one warning`, rb.charter.batch.append_only.length === 0 && rb.warnings.length === 1, rb)
+  }
+  check('charter: batch.append_only is a known key', P.CHARTER_KEYS.includes('batch.append_only') && P.DEFAULTS.batch.append_only.length === 0)
+}
 
 // ---------- late-changed-files check and stage times (pure helpers) ----------
 const v51 = Array.from({ length: 51 }, (_, i) => `src/f${i}.js`)
@@ -555,6 +611,9 @@ function passReport(p, over = {}) {
     checks: Array.from({ length: n }, (_, i) => ({ i: i + 1, command: 'c', status: 'pass', seconds: 1 })), up: tester ? 'pass' : 'skipped', steps }, over)))
 }
 
+const PBS = 'abcdef0123456789abcdef0123456789abcdef01'
+const PB = '/tmp/cq/plan-base-abcdef012345'
+
 async function run(issues, charter = {}, rules = [], extra = {}) {
   const calls = []
   const counts = new Map()
@@ -576,10 +635,11 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   const pipeline = (items, ...stages) => Promise.all(items.map(async (it, i) => { let r = it; for (const s of stages) r = await s(r, it, i); return r }))
   const args = Object.assign({
     version: 2, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
-    plugin_root: '/tmp/plugin', charter_raw: charter, sequential: false, contracts: CC(),
+    plugin_root: '/tmp/plugin', plan_base_sha: PBS, charter_raw: charter, sequential: false, parallel: false, contracts: CC(),
     issues: issues.map(i => Object.assign({ title: `Issue ${i.n}`, url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, i)),
   }, extra, { main: undefined })
   const logs = []
+  const logAt = []
   const RealDate = Date
   const realRandom = Math.random
   globalThis.Date = class extends RealDate {
@@ -588,8 +648,8 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   }
   Math.random = () => { throw new Error('Math.random() in the script') }
   try {
-    const res = await (extra.main || main)(args, agent, parallel, pipeline, m => { logs.push(String(m)) }, () => {}, { total: null }, null)
-    return { res, calls, log: logs, q: n => res.quests.find(x => x.n === n), has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
+    const res = await (extra.main || main)(args, agent, parallel, pipeline, m => { logs.push(String(m)); logAt.push(calls.length) }, () => {}, { total: null }, null)
+    return { res, calls, log: logs, logAt, q: n => res.quests.find(x => x.n === n), has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
   } finally { globalThis.Date = RealDate; Math.random = realRandom }
 }
 
@@ -647,6 +707,34 @@ const cases_ = [
     check('log (happy merge): merged, approved, one bot round, APPROVE', lg.outcome === 'merged' && lg.stop_reason === 'approved' && lg.bot_rounds === 1 && lg.bot_verdicts[lg.bot_verdicts.length - 1].verdict === 'APPROVE', lg)
     const kl = await run(ONE, { merge: { allowed: true, when: ['known_limits'] } })
     check('no merge on a plain approve without plain_approve in merge.when', !kl.has(/after: merge$/))
+  }],
+  ['plan base: plan agents read the read-only copy of origin/<base>', async () => {
+    const low = { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }
+    const r = await run(ONE, {}, [[/plan r1: correctness$/, low]])
+    const want = p => p.includes(PB) && p.includes('Do not read repository files from /tmp/repo')
+    check('plan base: council reviewer names the folder', want(r.find(/plan r1: correctness$/).prompt), r.find(/plan r1: correctness$/).prompt)
+    check('plan base: parliament reviewer names the folder', want(r.find(/plan r1: grumpy-code-reviewer$/).prompt))
+    check('plan base: planner names the folder', want(r.find(/plan: planner$/).prompt))
+    check('plan base: plan fixer names the folder', want(r.find(/plan fix r1$/).prompt))
+    check('plan base: build reviewer does not', !r.find(/build r1: tests$/).prompt.includes(PB))
+    check('plan base: no warning on the normal path', r.res.warnings.length === 0, r.res.warnings)
+    const none = await run(ONE, {}, [], { plan_base_sha: undefined })
+    check('plan base: missing sha -> one warning and the local checkout', none.res.warnings.filter(w => /plan_base_sha/.test(w)).length === 1 && /repository files: \/tmp\/repo/.test(none.find(/plan r1: correctness$/).prompt), none.res.warnings)
+    for (const bad of ['abcdef0', 'zzzzzz0123456789abcdef0123456789abcdef01', PBS + '\n']) {
+      const b = await run(ONE, {}, [], { plan_base_sha: bad })
+      const prompts = b.calls.map(c => c.prompt).join('\n')
+      check(`plan base: bad sha ${JSON.stringify(bad)} -> warning, fallback, value not in prompts`, b.res.warnings.some(w => /plan_base_sha/.test(w)) && !prompts.includes('plan-base-') && !prompts.includes(bad.trim()), b.res.warnings)
+    }
+  }],
+  ['plan base: a quest with another base reads the local checkout, one warning', async () => {
+    const r = await run([{ n: 1 }, { n: 2, base: 'dev' }], {}, [[/plan r1: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }]])
+    const dev = c => /^#2 /.test(c.label)
+    const devPlan = r.calls.filter(c => dev(c) && /plan/.test(c.label))
+    check('plan base: dev quest prompts name the local checkout, not the folder', devPlan.length > 0 && devPlan.every(c => !c.prompt.includes(PB)), devPlan.map(c => c.label))
+    check('plan base: dev planner and fixer name origin/dev', /origin\/dev/.test(r.find(/^#2 plan: planner$/).prompt) && r.has(/^#2 plan fix r1$/) && /origin\/dev/.test(r.find(/^#2 plan fix r1$/).prompt))
+    check('plan base: main quest names the folder', r.find(/^#1 plan: planner$/).prompt.includes(PB))
+    const w = r.res.warnings.filter(x => /#2/.test(x))
+    check('plan base: exactly one warning, naming the dev quest', r.res.warnings.length === 1 && w.length === 1, r.res.warnings)
   }],
   ['plan: fixable note -> fixer, round 2 approves', async () => {
     const r = await run(ONE, {}, [[/plan r1: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: 'Typo', where: { section: 'In short' } }] }]])
@@ -1110,6 +1198,54 @@ const cases_ = [
       [/#2 build: implement$/, () => { secondStarted = true; release(); return { ok: true, head_sha: H1 } }]])
     clearTimeout(t)
     check('separate: #2 build started before #1 build was released', secondStarted && sep.idx(/#2 build: implement/) < sep.idx(/#1 build r1: diff/))
+  }],
+  ['#156: append-only share, reasons, --parallel and charter key', async () => {
+    const gate = async (extra) => {
+      let release
+      let secondStarted = false
+      const g = new Promise(res => { release = res })
+      const t = setTimeout(() => release(), 2000)
+      const r = await run([{ n: 1 }, { n: 2 }], extra.charter || {}, [
+        [/#(\d) plan: planner$/, (p, k, m) => ({ files: extra.files(m[1]), open_questions: 0 })],
+        [/#1 build: implement$/, async () => { await g; return { ok: true, head_sha: H1 } }],
+        [/#2 build: implement$/, () => { secondStarted = true; release(); return { ok: true, head_sha: H1 } }]].concat(extra.rules || []), extra.args || {})
+      clearTimeout(t)
+      return { r, secondStarted }
+    }
+    const cl = await gate({ files: () => ['CHANGELOG.md'] })
+    check('changelog only: the builds overlap', cl.secondStarted && cl.r.idx(/#2 build: implement/) < cl.r.idx(/#1 build r1: diff/), cl.r.log)
+    check('changelog only: no order reason', cl.r.res.order_reasons.length === 0 && !cl.r.log.some(l => /runs after/.test(l)))
+    const sh = await run([{ n: 1 }, { n: 2 }], {}, [[/#(\d) plan: planner$/, () => ({ files: ['src/a.js', 'CHANGELOG.md'], open_questions: 0 })]])
+    const li = sh.log.findIndex(l => /#2 runs after #1 \(shares .*a\.js/.test(l))
+    check('shared file: the reason line is logged before the first #1 worktree call', li >= 0 && sh.logAt[li] <= sh.idx(/#1 worktree/), sh.log)
+    check('shared file: order_reasons names a.js only', JSON.stringify(sh.res.order_reasons[0].files) === '["src/a.js"]', sh.res.order_reasons)
+    const nf = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 plan: planner$/, { files: [], open_questions: 0 }]])
+    check('no file list: log line and order_reasons', nf.log.some(l => /#1 has no planned file list/.test(l)) && nf.res.order_reasons.some(r => r.reason === 'no file list'), nf.log)
+    const pa = await gate({ files: () => ['src/a.js'], args: { parallel: true } })
+    check('parallel: #2 build starts before #1 is released', pa.secondStarted && pa.r.idx(/#2 build: implement/) < pa.r.idx(/#1 build r1: diff/), pa.r.log)
+    check('parallel, merges off: #2 line says overlaps #1', pa.r.q(2).line.includes('overlaps #1: run /chaos:quest #2 again after #1 merges'), pa.r.q(2).line)
+    const pm = await run([{ n: 1 }, { n: 2 }], MERGE, [], { parallel: true })
+    check('parallel, both merge: no overlaps hint', pm.q(1).result === 'merged' && pm.q(2).result === 'merged' && !pm.q(2).line.includes('overlaps') && !pm.q(2).overlaps_merged, pm.q(2).line)
+    const pc = await run([{ n: 1 }, { n: 2 }], MERGE, [[/#2 bot read \d+$/, bot('REJECT', [BF('Problem', 'medium')])]], { parallel: true })
+    check('parallel, #2 hands over, #1 merges: #2 keeps overlaps #1', pc.q(2).overlaps_merged === true && pc.q(1).result === 'merged' && pc.q(2).result !== 'merged' && pc.q(2).line.includes('overlaps #1 (merged): run /chaos:quest #2 again') && !pc.q(2).line.includes('after #1 merges'), pc.q(2).line)
+    const ps = await run([{ n: 1 }, { n: 2 }], {}, [], { parallel: true, sequential: true })
+    check('sequential: the log has the --sequential line once', ps.log.filter(l => l === '--sequential: every quest runs in order').length === 1 && ps.res.order_reasons[0].line === '#2 runs after #1 (--sequential)', ps.log)
+    const lk = await run([{ n: 1 }, { n: 2 }, { n: 3 }], {}, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: [['x.js'], ['y.js'], ['x.js', 'y.js']][m[1] - 1], open_questions: 0 })]])
+    check('linked quests: the log names y.js and #3 for #2', lk.log.some(l => l === '#2 runs after #1 (linked through #3: shares y.js)') && lk.res.order_reasons[0].line === '#2 runs after #1 (linked through #3: shares y.js)', lk.log)
+    check('sequential with parallel: one ordered group', ps.idx(/#2 worktree/) > ps.idx(/#1 after: hand over/), ps.log)
+    const ro = await gate({ files: () => ['README.md'], rules: [[/ r1: diff$/, { files: ['README.md'] }]], charter: { batch: { append_only: ['./README.md'] } } })
+    check('charter append_only: README.md share builds at once, no warning', ro.secondStarted && ro.r.idx(/#2 build: implement/) < ro.r.idx(/#1 build r1: diff/) && !ro.r.res.warnings.some(w => /charter/.test(w)) && ro.r.res.batch_warnings.length === 0, [ro.secondStarted, ro.r.res.batch_warnings, ro.r.log])
+    const rc = await run([{ n: 1 }, { n: 2 }], { batch: { append_only: ['README.md'] } }, [[/ r1: diff$/, { files: ['src/x.js', 'README.md'] }], [/#(\d) plan: planner$/, { files: ['src/x.js'], open_questions: 0 }]])
+    check('batch_warnings: a charter append-only README.md is not listed', rc.res.batch_warnings.length === 0, rc.res.batch_warnings)
+    const p3 = await run([{ n: 1 }, { n: 2 }, { n: 3 }], {}, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: [['a.js'], ['b.js'], ['a.js', 'b.js']][m[1] - 1], open_questions: 0 })]], { parallel: true })
+    check('parallel, 3 quests: #3 says overlaps #2, the last one', p3.q(3).line.includes('overlaps #2') && !p3.q(3).line.includes('overlaps #1'), p3.q(3).line)
+    const p3m = await run([{ n: 1 }, { n: 2 }, { n: 3 }], MERGE, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: [['a.js'], ['b.js'], ['a.js', 'b.js']][m[1] - 1], open_questions: 0 })], [/#[13] bot read \d+$/, bot('REJECT', [BF('Problem', 'medium')])]], { parallel: true })
+    check('parallel, one sharer merged and one open: #3 names the open #1', p3m.q(2).result === 'merged' && p3m.q(3).line.includes('overlaps #1: run /chaos:quest #3 again after #1 merges') && !p3m.q(3).line.includes('(merged)') && !p3m.q(3).line.includes('overlaps #2'), p3m.q(3).line)
+    const diffCl = [[/ r1: diff$/, { files: ['src/x.js', 'CHANGELOG.md'] }], [/#(\d) plan: planner$/, { files: ['src/x.js'], open_questions: 0 }]]
+    const bw = await run([{ n: 1 }, { n: 2 }], {}, diffCl)
+    check('batch_warnings: a shared CHANGELOG.md is not listed', bw.res.batch_warnings.length === 0, bw.res.batch_warnings)
+    const bwb = await run([{ n: 1 }, { n: 2 }], {}, [[/ r1: diff$/, { files: ['src/x.js', 'b.js'] }], [/#(\d) plan: planner$/, { files: ['src/x.js'], open_questions: 0 }]])
+    check('batch_warnings control: a shared b.js is listed once', bwb.res.batch_warnings.length === 1 && /b\.js/.test(bwb.res.batch_warnings[0]), bwb.res.batch_warnings)
   }],
   ['trial mode off and mode checks with no commands: no trial agent, no guard line', async () => {
     for (const charter of [{ trial: { mode: 'off' }, checks: { commands: ['npm test'] } }, {}]) {
@@ -1844,6 +1980,38 @@ const cases_ = [
   ['log: an agent error gives outcome error and error-<stage>, with no message', async () => {
     const r = await run(ONE, {}, [[/plan: planner$/, () => { throw new Error('boom in /Users/x/wt') }]])
     check('log (error): outcome, code and no path', r.q(1).log.outcome === 'error' && r.q(1).log.stop_reason === 'error-plan' && !JSON.stringify(r.q(1).log).includes('/Users/'), r.q(1).log)
+  }],
+  ['ward: findings of build, bot-fix and bot stages, no plan findings, ward.enabled strict (#121)', async () => {
+    const vec = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/ward_vectors.json', import.meta.url)), 'utf8'))
+    for (const c of vec.redact) check(`ward vectors: redact ${JSON.stringify(c.input)}`, P.redact(c.input) === c.expected, P.redact(c.input))
+    for (const c of vec.limit_key) check(`ward vectors: limitKey ${JSON.stringify(c.input)}`, P.limitKey(c.input) === c.expected, P.limitKey(c.input))
+    const q0 = { wt: '/tmp/wt', dir: '/tmp/cq/issue-1' }
+    check('relFiles: an absolute worktree path comes out relative, ./ is cut', JSON.stringify(P.relFiles(q0, ['/tmp/wt/src/a.js', './b.js', 'c.js'])) === '["src/a.js","b.js","c.js"]', P.relFiles(q0, ['/tmp/wt/src/a.js']))
+    check('relFiles: a path inside the issue folder but outside the worktree is dropped', JSON.stringify(P.relFiles(q0, ['/tmp/cq/issue-1/bot/round-1.md', 'src/a.js'])) === '["src/a.js"]')
+    const mk = (stage, what, file, source = 'correctness', severity = 'medium') => ({ stage, what, severity, source, where: { file, line: 3 } })
+    const q1 = { n: 1, pr: 100, wt: '/tmp/wt', dir: '/tmp/cq/issue-1', limits: [{ id: 'KL-1', kind: 'not-a-problem', what: 'Known thing', file: 'src/k.js', line: 3, severity: 'medium' }, { id: 'KL-2', kind: 'known-limit', what: 'Kept thing', file: 'src/l.js', line: 3, severity: 'medium' }],
+      seen: [mk('plan', 'Plan wording', 'x'), mk('trial', 'Trial thing', 'src/a.js'), mk('build', 'Real one at /Users/bob/x', '/tmp/wt/src/a.js', 'grumpy-security-nag', 'high'), mk('build', 'Real one at /Users/bob/x', '/tmp/wt/src/a.js', 'grumpy-security-nag', 'high'),
+        mk('bot', 'Known thing', 'src/k.js'), mk('bot', 'Kept thing', 'src/l.js'), mk('bot-fix', 'Outside', '/tmp/cq/issue-1/x.md'), mk('bot', 'Another | `one`', 'src/b.js', 'bot', 'low')] }
+    const w = P.wardFindings(q1)
+    check('wardFindings: plan, trial, not-a-problem, outside-path and repeated findings stay out; a known-limit finding stays in', w.length === 3 && w.some(x => x.summary === 'Kept thing'), w)
+    check('wardFindings: relative paths, severity and source kept, text redacted and escaped', w[0].file === 'src/a.js' && w[0].severity === 'high' && w[0].source === 'grumpy-security-nag' && !/Users/.test(w[0].summary) && w.some(x => x.summary === "Another \\| 'one'"), w)
+    const many = { n: 1, wt: '/tmp/wt', dir: '/tmp/d', limits: [], seen: Array.from({ length: 60 }, (_, i) => mk('build', `Finding number ${i} ${'x'.repeat(i)}`, `src/f${i}.js`)) }
+    check('wardFindings: capped at 50 rows', P.wardFindings(many).length === 50)
+    check('wardTarget: pr when there is a pull request, else issue', P.wardTarget({ n: 4, pr: 9 }) === 'pr:9' && P.wardTarget({ n: 4, pr: null }) === 'issue:4')
+    check('ward.enabled: no ward key resolves to false', P.resolveCharter({}).charter.ward.enabled === false && P.DEFAULTS.ward.enabled === false)
+    for (const v of ['yes', 'true']) {
+      const rc = P.resolveCharter({ ward: { enabled: v } })
+      check(`ward.enabled: ${JSON.stringify(v)} (text) gives a warning and counts as false`, rc.charter.ward.enabled === false && rc.warnings.some(x => /ward\.enabled/.test(x)), rc.warnings)
+    }
+    check('ward.enabled: true is kept', P.resolveCharter({ ward: { enabled: true } }).charter.ward.enabled === true)
+    const planGap = [/plan r1: correctness$/, rejOnce]
+    const rules = [planGap, [/build r\d+: correctness$/, (p, k) => (k === 1 ? { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Build gap', where: { file: '/tmp/wt/src/a.js', line: 3 } }] } : { verdict: 'APPROVE', findings: [] })],
+      [/bot-fix r\d+: correctness$/, (p, k) => (k === 1 ? { verdict: 'REJECT', findings: [{ severity: 'low', what: 'Bot fix gap', where: { file: 'src/c.js', line: 4 } }] } : { verdict: 'APPROVE', findings: [] })], ALL_FIX[2]]
+    const r = await run(ONE, {}, rules)
+    const ws = r.q(1).ward
+    const whats = ws.map(x => x.summary)
+    check('fake run: build, bot-fix and bot findings are in ward, the plan finding is not', ['Build gap', 'Bot fix gap', 'Problem one'].every(t => whats.includes(t)) && !whats.includes('Gap in the code'), whats)
+    check('fake run: ward paths are relative and ward_target is the pull request', ws.every(x => !x.file.startsWith('/')) && ws.find(x => x.summary === 'Build gap').source === 'correctness' && ws.find(x => x.summary === 'Build gap').file === 'src/a.js' && r.q(1).ward_target === 'pr:100', ws)
   }],
   ['result: builder for each quest, with the calls', async () => {
     const r = await run(ONE, {}, ALL_FIX)

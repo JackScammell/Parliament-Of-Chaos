@@ -25,6 +25,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Many issues in one run](#many-issues-in-one-run)
 - [Quest log](#quest-log)
 - [Moot](#moot)
+- [Ward](#ward)
 - [Session names](#session-names)
 - [The charter](#the-charter)
 - [Writing the charter with /chaos:setup-charter](#writing-the-charter-with-chaossetup-charter)
@@ -68,7 +69,7 @@ The script runs these stages for each quest:
 
 | Stage | What happens |
 |---|---|
-| **Plan** | A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
+| **Plan** | The plan stage reads `origin/<base>` from a read-only `<work dir>/plan-base-<sha12>` (first 12 characters of the SHA), not your checkout. The quest warns when your checkout is behind. The folder shows in `git worktree list` of your repository. A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
 | **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
@@ -489,13 +490,35 @@ collaborator) and run the command again. The capture stage reads the answers.
 ## Many issues in one run
 
 - Quests run in parallel. After every plan is ready, quests that share a planned
-  file run one after the other, in the order given. `--sequential` runs every
-  quest in order.
+  file run one after the other, in the order given. Files that are append-only
+  do not count (see below). `--sequential` runs every quest in order.
+- Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
+  append-only by default, because the sync step joins two changelog edits safely.
+  A repository can name more exact paths in the charter key `batch.append_only`.
+  `README.md` is not on the default list: its lines are edited, not only added.
+  List only files that quests add to, never files that quests edit. Two edits to the
+  same line conflict, and the sync step then sends the conflict to the resolve agent like any code conflict.
+- When quests still run in order, the run logs the files that caused the order
+  before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
+  The result also lists them in `order_reasons`, each with a `line` that holds this text.
+- `--parallel` builds every quest at the same time, even when plans share files.
+  Merge the pull requests one at a time. A quest that shares a path with an earlier
+  quest and did not merge gets the `overlaps` hint. With merges on, `--parallel` can
+  auto-merge code conflict resolutions that no person read. Use it with merges off,
+  or check the synced pull requests. `--sequential` wins when both arrive.
+  A quest with no planned file list gets no `overlaps` hint under `--parallel`; the
+  `batch_warnings` check after the build still applies.
+- Speed: with merges on, each later quest can need one sync and one more bot round
+  for each sibling that merges first (up to 3 syncs). A batch of 3 does not finish 3
+  times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
   `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
   stack branches. After you merge one pull request of a batch, run `/chaos:quest`
   again: the sync step brings the other pull requests up to date.
+  Under `--parallel`, when every quest that shares a path has merged, the line says
+  `overlaps #<m> (merged): run /chaos:quest #<n> again`, because the quest was built
+  without that change.
 - The runtime runs about 6 agents at a time in one workflow; extra calls wait.
   One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
   Raise it only when your Claude Code version runs more agents at a time.
@@ -583,6 +606,74 @@ A local run can read the marketplace files, so the tools section is checked.
 Do not use a cloud `/schedule` task: it cannot read the marketplace files on
 this computer. See `commands/moot.md`, "Run it each week".
 
+## Ward
+
+The ward pass (#121) looks for one kind of review finding that comes back on
+different pull requests, issues, branches or commits. When a kind appears on 2
+or more different targets, it raises a GitHub issue with the label `ward`. The
+issue proposes one guard: a lint rule, a hook, a test, or a CLAUDE.md or skill
+line. When a `ward` issue already covers the kind, it adds a comment with the
+new example instead. It never assigns an issue and never applies a guard. A
+person does both.
+
+**Off by default.** Turn it on with this line in `.github/charter.yml`:
+
+```yaml
+ward: { enabled: true }
+```
+
+Only the boolean `true` turns it on. A missing key, the text `"true"`, `yes` or
+any other value keeps it off. A value that is not a boolean also gives a charter
+warning. A quest cannot change the charter, so a person adds the line.
+
+**What counts.** The build loop, the bot-fix loop and the bot rounds of a quest,
+and each `/chaos:parliament-review` run. Plan findings, trial findings, findings
+recorded as `not-a-problem` (a finding that matches another kind of Known limit
+still counts) and pre-existing Deferred items are left out. The count is the
+number of different targets (`pr:<n>`, else `issue:<n>`, else `branch:<name>`,
+else `commit:<12 hex>`). Many rounds on one pull request count once. A finding
+on a new target with the same file and the same text key as an earlier one is
+the same unfixed finding and does not count again. The threshold is
+`WARD_THRESHOLD = 2` in `src/ward/ward.py`.
+
+**Sensitive findings.** A finding is sensitive when its source is a security or
+privacy reviewer, its severity is `critical` or `high`, its source is empty, its
+title or text holds a security word (for example authorization, token or
+injection; the full list is `SENSITIVE_WORDS` in `src/ward/ward.py`, matched as whole
+words), or the model marks it. A sensitive finding keeps no file, line or
+text, and an issue shows only its kind, the count and the targets. Unless `gh
+repo view` says `PRIVATE` or `INTERNAL`, sensitive findings are dropped before
+they are stored.
+
+**The history.** One private file for each repository:
+`${CLAUDE_PLUGIN_DATA}/ward/<owner>/<repo>.json` (fallback
+`${CLAUDE_PROJECT_DIR:-$PWD}/.project-files/.telemetry/ward/<owner>/<repo>.json`).
+When the fallback is used, the pass writes a `.gitignore` with `*` in the `ward`
+folder, so git does not pick up the history. Delete the file to start again. The
+`ward` issues on GitHub carry the keys, so a second computer finds the same
+issues once an issue exists. Counts before the first issue are kept for each
+computer: findings on different computers do not add up (a known limit). Reopen
+a closed `not_planned` issue to unmute its key. Every title and body goes
+through `ward.py scrub` before a post.
+
+| Subcommand | What it does |
+|---|---|
+| `kinds` | Prints the known kinds. |
+| `record` | Merges the findings of one review and prints the actions. |
+| `match` | Finds the `ward` issue whose marker line covers a key. |
+| `body` | Prints the Examples block and the hidden marker. |
+| `scrub` | Redacts a title or body before a post. |
+| `link` | Links a key to an issue and its state. |
+| `posted` | Marks examples as posted. |
+
+**Fixed answers.** The issue skill (`issue.skill`) asks several questions before
+it posts. The ward pass answers them itself and skips the confirm step: the
+current repository, only the label `ward`, technical words in the technical
+comment, any doubtful string redacted, no priority and no story points, and post
+now. The hidden marker stays as the last line of the body. The full table is in
+`src/ward/ward-pass.md`. Without `issue.skill`, the pass uses plain `gh issue
+create`.
+
 ## Session names
 
 A quest shows its stage in the terminal tab (#142): `<repo> · quest #<n> · <stage>`. The stages are listed in `docs/hooks.md`, "Session names". At the end the name shows the result, for example `PR #138 ready`, `PR #138 merged`, `needs answers` or `stopped`. The command calls `src/hooks/name_session.sh` in steps 8 and 9. The agent of each stage change appends its stage to the run log, and the `PostToolUse` hook shows it. `capture` shows only as a start stage; no agent writes a `capture` line. Expect one permission prompt for each stage change unless you accept it for the session. The stage-line format is in the header comment of `src/hooks/name_session.sh`. `docs/hooks.md`, "Session names", has the terminals, the editor settings and the switches. The charter key `session.naming: false` turns it off.
@@ -607,6 +698,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `branch.pattern` | `issue-{n}-{slug}` | Branch name. `{slug}` comes from the title (40 characters at most). |
 | `plan.detect` | `^\*\*Plan for #{n}` | First line of a plan comment that was posted by hand. The quest's own marker also counts. |
 | `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. |
+| `ward.enabled` | `false` | `true` turns the ward pass on. Any value other than `true` keeps it off. See "Ward". |
 | `session.naming` | `true` | `false` stops the session names (the tab title) for this repository. See "Session names". |
 | `loops.max_rounds` | `6` | Plan and build review loops. |
 | `loops.max_fix_rounds` | `5` | Bot-fix review loop. |
@@ -620,7 +712,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `pr.draft` | `false` | Open as a draft. The review bot may run only on ready pull requests. |
 | `pr.assignee` | `""` | Login to assign. |
 | `pr.labels` | `[]` | Labels to add. |
-| `issue.skill` | `""` | A skill that raises issues, for later commands. |
+| `issue.skill` | `""` | A skill that raises issues. The ward pass uses it to raise `ward` issues. |
 | `bot.enabled` | `true` | `false` skips the Bot stage (stop reason `no-bot`). |
 | `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
 | `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
@@ -640,6 +732,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
+| `batch.append_only` | `[]` | Exact repo-relative paths that quests only add to. They add to the built-in `CHANGELOG.md` rule and do not make quests wait for each other. |
 | `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 
@@ -708,8 +801,15 @@ that skips all permission checks.**
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(gh issue comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
+| Ward pass (only when `ward.enabled` is `true`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue create`, `gh issue comment`, `gh issue edit` (adds the marker line to the existing body; rare), `gh repo view`, `gh api graphql`, `gh api repos/<owner>/<repo>/contents/.github/charter.yml`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label list:*)`, `Bash(gh label create ward:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(gh issue create:*)`, `Bash(gh issue comment:*)`, `Bash(gh repo view:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)` |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
+- The ward pass also runs `gh api` (the charter read and the duplicate read). No `gh api`
+  rule is listed, on purpose: a broad `Bash(gh api:*)` rule is too wide. The same holds
+  for `gh issue edit`: it is a rare fallback, so the person answers its prompt. Answer those
+  prompts. In an unattended run, a refused `gh api` call makes the pass print one line and
+  stop for that step: the charter read fails, so the pass is off.
+- Put the ward pass rules `Bash(gh issue create:*)` and `Bash(gh issue comment:*)` in the project settings (`.claude/settings.local.json`) of a repository that sets `ward.enabled: true`. Do not put them in user settings: there they let any session post issues and comments on any repository, with no prompt.
 - The stage line is a `printf` with a redirect. Answer the prompt, or accept that a
   missed line only makes the stage in the tab title late. Never grant a bare
   `Bash(printf:*)`: with a redirect it can write any file. No narrow rule that
@@ -786,6 +886,13 @@ cleanup is off), remove the worktree from your checkout:
 ```
 git worktree remove "${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt"
 git worktree prune
+```
+
+A plan-base folder that the 12-hour sweep did not remove needs two commands:
+
+```
+chmod -R u+w "<work dir>/plan-base-<sha12>"
+git -C <repo_path> worktree remove --force "<work dir>/plan-base-<sha12>"
 ```
 
 You may then delete the issue folder. Keep it while the pull request is open:

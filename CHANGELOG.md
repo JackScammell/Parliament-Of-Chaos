@@ -21,8 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted draft plan. A Known limits entry with no file now absorbs a `repeat_of`
   finding only when that finding also has no file.
 
+- **Ward pass: repeated review findings raise a `ward` issue (#121).** When one kind of
+  review finding repeats on 2 or more different pull requests, issues, branches or
+  commits, `/chaos:quest` and `/chaos:parliament-review` raise an unassigned `ward`
+  issue that proposes a guard, or comment on the open one. Off by default: set
+  `ward.enabled: true` in the charter. This is the one issue type that a review files
+  automatically. Conformance check 14 is renamed from `moot-chain` to `fixture-chain`,
+  because it now guards the ward fixture too.
 ### Changed
 
+- **/chaos:quest: batches build in parallel when quests share only append-only files (#156).**
+  `CHANGELOG.md` no longer makes two quests wait for each other. The new charter key
+  `batch.append_only` names more such paths. When quests still run in order, the run logs the
+  files that caused it before the build and returns them as `order_reasons`. The new option
+  `--parallel` builds every quest at once.
 - **/chaos:quest: review loops stop on Low-only findings (#155).** From loop round 3
   (`low_stop_from_round`), a plan, build or bot-fix loop stops when every open finding
   is Low (`low-only`). The quest writes each Low to Known limits with the reason
@@ -36,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:quest: plan reviewers read `origin/<base>` (#158).** The plan stage reads a
+  read-only detached worktree of the base branch, not the local checkout. The quest
+  warns when the checkout is behind.
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now
   prints one more line, `TRIAL checks <i>:<status>:<seconds> ...`, before the
   `TRIAL status` line. The trial agent copies it, and /chaos:quest takes the check
