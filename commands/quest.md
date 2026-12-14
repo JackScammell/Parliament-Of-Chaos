@@ -381,6 +381,10 @@ the existing step numbers stable.
      matched by `plan.detect`): the main session writes one sentence of at most
      25 words that says what the issue asks, from the title and the body. When
      a plan exists, add ` (plan rev <k>, no In short)`.
+   - Answers (#154): when trusted comments after the plan comment answer its open
+     questions, add ` (plan rev <k> + answers)` to the work line. Do not quote a
+     bullet that names a default: write the one sentence from the title and the
+     body instead. Quest posts no new plan revision for the answers.
    - Exception: for an issue accepted with `--allow-external`, do not summarise
      the body. Print `Work: (external issue: read it before the run)`, plus the
      plan suffix when a plan exists. A plan with an "In short" section still
@@ -511,9 +515,16 @@ Display only.
    personal data). Quests that did not run get no log: `--dry-run`, issues
    skipped in steps 3–5 (closed, untrusted author, lock held, folder not
    private), and a missing Workflow tool.
-   1. Run `umask 077`. Write only the `log` object of the quest to
-      `<dir>/quest-log.json`, where `<dir>` is its issue folder. Never write the
-      whole Workflow result to a file: it holds worktree paths.
+   1. Run `umask 077`. Run `rm -f <dir>/quest-log.json`, where `<dir>` is the
+      issue folder of the quest, so that no old log can be posted. Then run:
+      ```bash
+      python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_log.py" extract \
+        --output <Workflow task output file> --n <n> --out <dir>/quest-log.json
+      ```
+      `extract` reads the `log` object of quest `<n>` (`result.quests[i].log`)
+      and writes only that object. Never write the whole Workflow result to a
+      file: it holds worktree paths. When `extract` exits 2, do not read any old
+      file: go to item 5 for this issue and run `render --stop workflow-error`.
    2. Read the quest version from `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`
       and the Claude Code version with `claude --version | awk '{print $1}'`.
    3. Run:
@@ -521,9 +532,12 @@ Display only.
       python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_log.py" render \
         --log <dir>/quest-log.json --started <started_at> \
         --stopped "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --expect-stop <the quest's stop_reason, or its result when it has none> \
         --quest-version <quest version> --cc-version <Claude Code version> > <dir>/quest-log.md
       ```
       `render` checks every value again and drops what does not fit its rule.
+      With `--expect-stop`, `render` exits 2 when the log is not the log of this
+      result. Then treat it like a failed `extract`.
    4. Run `gh issue comment <n> --body-file <dir>/quest-log.md`. A failed post
       prints one line and does not stop the command.
    5. When the Workflow call fails or returns `error`, run `render` with

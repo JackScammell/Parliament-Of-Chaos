@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -229,6 +229,7 @@ const MK = (s, e) => ({ stage: 'x', start: `2026-01-01T${s}Z`, end: `2026-01-01T
 const fakeQ = () => ({
   n: 7, pr: 42, outcome: 'handed-over', stopReason: 'approved', stage: 'after', botRound: 2, limits: [{ id: 'KL-1' }, { id: 'KL-2' }],
   title: 'T', url: 'http://u', branchName: 'b', wt: '/Users/x/wt', fallbacks: [{ agent: 'grumpy-security-nag', stage: 'build', round: 1 }],
+  crashes: [{ agent: 'grumpy-code-reviewer', stage: 'build', round: 1, as: 'general-purpose' }], unpushedFixes: true,
   marks: [Object.assign(MK('00:00:00', '00:06:00'), { stage: 'plan' }), Object.assign(MK('00:10:00', '00:30:00'), { stage: 'build' }), Object.assign(MK('00:20:00', '00:50:00'), { stage: 'build' }), Object.assign(MK('01:00:00', '01:10:00'), { stage: 'bot' })],
   loops: [{ stage: 'plan', bot_round: 0, rounds: 2, reason: 'all-approve' }, { stage: 'build', bot_round: 0, rounds: 1, reason: 'known-limits-only' }, { stage: 'bot-fix', bot_round: 1, rounds: 1, reason: 'all-approve' }],
   roundVerdicts: [{ stage: 'plan', bot_round: 0, round: 1, verdicts: { correctness: 'REJECT', 'grumpy-security-nag': 'APPROVE' } },
@@ -1720,6 +1721,8 @@ const cases_ = [
     }
     const pn = await run(ONE, {}, [onceSync(SYM), [/sync: push( \(retry\))?$/, null]])
     check('push null: push-failed with the unpushed-merge note, no wait 2', pn.q(1).result === 'push-failed' && pn.q(1).line.includes('unpushed merge commit') && !pn.has(/bot wait 2$/), pn.q(1).line)
+    // #154: the note stands alone, with no second needs-a-person text for local commits.
+    check('#154 unpushed: a sync push with no result gives the note once and no unpushed-commits text', (pn.q(1).line.match(/unpushed merge commit/g) || []).length === 1 && !/unpushed local commits/.test(pn.q(1).line) && pn.q(1).log.unpushed_fixes === false, pn.q(1).line)
     const ph = await run(ONE, {}, [onceSync(SYM), [/sync: push$/, { head: H9, pushed: true, on_remote: true }]])
     check('push another head: the line tells the person to check the branch', ph.q(1).line.includes('not the merge commit'), ph.q(1).line)
     // #134: the wait reports only the review id; the read on the merge head gives the verdict.
@@ -2183,6 +2186,97 @@ const cases_ = [
     const merged = await run([{ n: 2, pr: 9, pr_state: 'MERGED' }])
     check('result builder: null when no builder ran', merged.q(2).builder === null)
     check('result panel_floor: the contract floor that ran', JSON.stringify(r.q(1).panel_floor) === JSON.stringify(CONTRACTS.review.panel.floor), r.q(1).panel_floor)
+  }],
+  ['#154: unpushed local commits on a stop, a crashed reviewer, local paths', async () => {
+    const rej = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Problem ${k}`, where: { file: 'src/a.js', line: 20 } }] })
+    const botRej = [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')]]
+    const nc = await run(ONE, { loops: { max_fix_rounds: 2 } }, botRej.concat([[/bot-fix r\d+: correctness$/, rej]]))
+    check('#154 unpushed: the stop stays botfix-not-converged, the line and the log say so, no push runs', nc.q(1).result === 'botfix-not-converged' && /unpushed local commits after [0-9a-f]{9}; run \/chaos:quest #1 again/.test(nc.q(1).line) && nc.q(1).log.unpushed_fixes === true && !nc.has(/bot r\d+: push/), nc.q(1).line)
+    const nf = await run(ONE, { loops: { max_fix_rounds: 2 } }, botRej.concat([[/bot-fix r\d+: correctness$/, rej], [/fix r\d+$/, { head: H1, outcomes: [], files_touched: [] }]]))
+    check('#154 unpushed: no new commit gives no unpushed text', !/unpushed/.test(nf.q(1).line) && nf.q(1).log.unpushed_fixes === false, nf.q(1).line)
+    const er = await run(ONE, {}, botRej.concat([[/bot-fix r1: correctness$/, () => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap', where: { file: 'src/a.js', line: 3 } }] })], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: [] }], [/bot-fix r2: diff$/, () => { throw new Error('boom') }]]))
+    check('#154 unpushed: a plain Error after a fix commit has the unpushed text', er.q(1).result === 'error' && /unpushed local commits after/.test(er.q(1).line) && er.q(1).log.unpushed_fixes === true, er.q(1).line)
+    const np = await run(ONE, {}, [[/build: implement$/, { ok: true, head_sha: H1 }], [/ ship$/, () => { throw new Error('boom') }]])
+    check('#154 unpushed: no PR gives no unpushed text', !/unpushed/.test(np.q(1).line) && np.q(1).log.unpushed_fixes === false, np.q(1).line)
+    const pf = await run(ONE, {}, botRej.concat([[/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: [] }], [/bot r1: push/, { head: H1, pushed: false, push_rejected: true, on_remote: false }]]))
+    check('#154 unpushed: a bot-round push rejected after a fix commit gives one unpushed note', pf.q(1).result === 'push-failed' && (pf.q(1).line.match(/unpushed local commits/g) || []).length === 1, pf.q(1).line)
+    // A crashed reviewer.
+    const once = n => (p, k) => { if (k === 1) throw new Error('parallel[4] failed'); return { verdict: 'APPROVE', findings: [] } }
+    const gp = await run(ONE, {}, [[/build r1: correctness$/, once()]])
+    check('#154 crash: a general-purpose reviewer gets a (retry), one crash entry, no fallback, the round passes', gp.has(/build r1: correctness \(retry\)$/) && gp.q(1).crashes.length === 1 && gp.q(1).fallbacks.length === 0 && !gp.has(/build r2: /), gp.q(1).crashes)
+    const ch = await run(ONE, {}, [[/build r1: grumpy-security-nag$/, once()]])
+    check('#154 crash: a chaos: reviewer gets a (fallback), one crash entry and no fallback entry', ch.has(/build r1: grumpy-security-nag \(fallback\)$/) && ch.q(1).crashes.length === 1 && ch.q(1).fallbacks.length === 0 && JSON.stringify(ch.q(1).log.crashes) === '{"grumpy-security-nag":1}' && JSON.stringify(ch.q(1).log.fallbacks) === '{}', ch.q(1).log)
+    check('#154 crash: the line names it once, with no fell back text', (ch.q(1).line.match(/Reviewer grumpy-security-nag crashed, retried 1x \(as general-purpose\)/g) || []).length === 1 && !/fell back/.test(ch.q(1).line), ch.q(1).line)
+    const tw = await run(ONE, {}, [[/build r1: correctness$/, () => { throw new Error('x') }], [/build r1: correctness \(retry\)$/, () => { throw new Error('x') }]])
+    check('#154 crash: a reviewer that throws twice gives NONE and the round cannot pass', tw.has(/build r2: /) && tw.q(1).log.verdicts.some(v => v.stage === 'build' && v.round === 1 && v.verdicts.correctness === 'NONE'), tw.q(1).log.verdicts)
+    // The budget at the retry: budgetCheck passes at the round start, budgetLow() is true at the retry.
+    const base = await run(ONE, {}, [[/build r1: correctness$/, once()]])
+    const BUDGET_MARGIN = 39 // just under the hidden threshold, max(40, 6 * running): the round-start check passes, the check at the retry fails
+    const limit = base.idx(/build r1: correctness$/) + BUDGET_MARGIN
+    const low = await run(ONE, {}, [[/build r1: correctness$/, once()]], { main: mainLow(limit) })
+    check('#154 crash: a low agent budget gives no retry or fallback, but the crash is recorded, and the call ran', low.has(/build r1: correctness$/) && !low.has(/build r1: correctness \(retry\)$/) && low.q(1).crashes.length === 1 && low.q(1).crashes[0].retried === false && /Reviewer correctness crashed, not retried \(budget\)/.test(low.q(1).line) && !low.has(/build r2: /), [low.q(1).crashes, low.q(1).line])
+    check('#154 crash: the fallback prompt says failed, not no result', /agent failed\./.test(ch.find(/build r1: grumpy-security-nag \(fallback\)$/).prompt) && !/returned no result/.test(ch.find(/build r1: grumpy-security-nag \(fallback\)$/).prompt))
+    const fx = await run(ONE, {}, [[/build r1: correctness$/, rej], [/build fix r1$/, () => { throw new Error('fixer boom') }]])
+    check('#154 crash: a fixer that throws is not retried', fx.count(/build fix r1/) === 1, fx.calls.map(c => c.label))
+    // The stop the session passes to render (stop_reason, or the result when it has none) equals the log's (stop_reason, or outcome).
+    for (const [name, m] of [['stopped', nc], ['error', er], ['handed over', gp]]) {
+      const q = m.q(1)
+      check(`#154 render: ${name} quest result matches its log stop`, [q.log.stop_reason, q.log.outcome].includes(q.stop_reason || q.result), [q.stop_reason, q.result, q.log.stop_reason, q.log.outcome])
+    }
+    // A crash in the bot-fix stage: the stage and the round are recorded, and the retried finding stays in the fix scope.
+    const bfc = await run(ONE, { loops: { max_fix_rounds: 2 } }, botRej.concat([[/bot-fix r1: correctness$/, once()], [/bot-fix r\d+: correctness \(retry\)$/, () => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Problem one', where: { file: '/tmp/wt/src/a.js', line: 20 } }] })], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
+    check('#154 crash: a bot-fix reviewer crash records the stage and the bot round, and the retried finding stays in scope', bfc.q(1).crashes.length >= 1 && bfc.q(1).crashes[0].stage === 'bot-fix' && bfc.q(1).crashes[0].round === 1 && bfc.q(1).crashes[0].retried === true && bfc.q(1).known_limits.length === 0, [bfc.q(1).crashes, bfc.q(1).known_limits])
+    // Redact: relative paths stay, absolute local paths go, an address wins over a path, NAME=value stays in Known limits text.
+    check('#154 redact: src/tmp/a.js and lib/var/folders.js stay', P.redact('see src/tmp/a.js and lib/var/folders.js') === 'see src/tmp/a.js and lib/var/folders.js', P.redact('see src/tmp/a.js and lib/var/folders.js'))
+    check('#154 redact: " /tmp/x y" becomes " <path> y" and an address with /tmp/ becomes <address>', P.redact(' /tmp/x y') === ' <path> y' && P.redact('https://h/tmp/x') === '<address>')
+    check('#154 redact: keepAssign keeps NAME=value, the default does not, a token is always cut', P.redact('max_fix_rounds=2', true) === 'max_fix_rounds=2' && P.redact('max_fix_rounds=2') === 'max_fix_rounds=…' && P.redact('token=abc', true) === 'token=…')
+    check('#154 redact: keepAssign cuts secret-named values and keeps the rest', P.redact('AWS_SECRET_ACCESS_KEY=wJalrXUtn and DB_PASS=hunter2x and PRIVATE_KEY=abc123 and max_fix_rounds=2', true) === 'AWS_SECRET_ACCESS_KEY=… and DB_PASS=… and PRIVATE_KEY=… and max_fix_rounds=2', P.redact('AWS_SECRET_ACCESS_KEY=wJalrXUtn and DB_PASS=hunter2x and PRIVATE_KEY=abc123 and max_fix_rounds=2', true))
+    check('#154 redact: underscore-prefixed names cut in the colon form', P.redact('DB_PASSWORD: hunter2x') === 'DB_PASSWORD=…' && P.redact('client_secret: abcdef') === 'client_secret=…' && P.redact('MY_TOKEN: abc123') === 'MY_TOKEN=…' && P.redact('dbPassword: hunter2') === 'dbPassword=…', P.redact('DB_PASSWORD: hunter2x'))
+    check('#154 redact: keepAssign cuts camelCase and glued names, keeps monkey', P.redact('dbPassword=hunter2 authToken=x DBPASSWORD=h accessToken=abc monkey=1 max_tokens=4000', true) === 'dbPassword=… authToken=… DBPASSWORD=… accessToken=… monkey=1 max_tokens=4000', P.redact('dbPassword=hunter2 authToken=x DBPASSWORD=h accessToken=abc monkey=1 max_tokens=4000', true))
+    check('#154 redact: keepAssign cuts glued pass/key/secret names', P.redact('DBPASS=x DBKEY=y secretkey=z dbpass=w DB_PASS=q dbPass=r', true) === 'DBPASS=… DBKEY=… secretkey=… dbpass=… DB_PASS=… dbPass=…', P.redact('DBPASS=x DBKEY=y secretkey=z dbpass=w DB_PASS=q dbPass=r', true))
+    check('#154 redact: plural and glued secret names are cut, ordinary names stay', P.redact('passwords=zz DB_CREDENTIALS=zz bypass=true compass=north MONKEY=1 HOTKEY=ctrl', true) === 'passwords=… DB_CREDENTIALS=… bypass=true compass=north MONKEY=1 HOTKEY=ctrl', P.redact('passwords=zz DB_CREDENTIALS=zz bypass=true compass=north MONKEY=1 HOTKEY=ctrl', true))
+    check('#154 redact: glued all-capitals names with any prefix are cut', P.redact('GITHUBKEY=a SMTPPASS=b STRIPEKEY=c GITHUBTOKEN=abc', true) === 'GITHUBKEY=… SMTPPASS=… STRIPEKEY=… GITHUBTOKEN=…', P.redact('GITHUBKEY=a SMTPPASS=b STRIPEKEY=c GITHUBTOKEN=abc', true))
+    check('#154 redact: max_tokens, author, plain prose stay (keepAssign and default colon form)', P.redact('max_tokens=4000 author=Jack', true) === 'max_tokens=4000 author=Jack' && P.redact('Tests pass: 12') === 'Tests pass: 12' && P.redact('monkey: banana') === 'monkey: banana' && P.redact('Composite key: (a, b)') === 'Composite key: (a, b)', P.redact('max_tokens=4000 author=Jack', true))
+    const normFile = new Function(`${['wtRoots', 'localRoots', 'normFile'].map(n => text.match(new RegExp(`function ${n}\\(.*\\n(?:[\\s\\S]*?\\n)?}\\n`))[0]).join('\n')}\nreturn normFile`)()
+check('#154 normFile: a Windows absolute path keeps its basename only', normFile({ dir: '/x/q' }, 'C:\\Users\\jdoe\\repo\\src\\a.js') === 'a.js' && normFile({ dir: '/x/q' }, 'C:/Users/jdoe/repo/a.js') === 'a.js', normFile({ dir: '/x/q' }, 'C:\\Users\\jdoe\\repo\\src\\a.js'))
+    check('#154 crashNotes: mixed retried and budget', P.crashNotes({ crashes: [{ agent: 'x', retried: true, as: 'general-purpose' }, { agent: 'x', retried: false, as: '' }] })[0] === 'Reviewer x crashed, retried 1x (as general-purpose), 1 not retried (budget)', P.crashNotes({ crashes: [{ agent: 'x', retried: true, as: 'general-purpose' }, { agent: 'x', retried: false, as: '' }] }))
+    const sec = await run(ONE, {}, [[/plan r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'Wording', where: { file: 'plan.md', section: 'See /tmp/cq/issue-1/plans/plan.md' } }] }], [/plan fix r1$/, fixAll('limit')]])
+    const sp = sec.find(/ ship$/).prompt
+    check('#154 paths: a section with a local path is scrubbed and a repeat matches it', !/\/tmp\/|cq\/issue-1/.test(sp.match(/KL-1[^\n]*/g)?.join('\n') || '') && sec.q(1).known_limits.join() === 'KL-1' && sec.q(1).known_limits.length === 1 && sec.count(/plan fix r\d+$/) === 1, [sec.q(1).known_limits, sec.q(1).stop_reason, sp.match(/KL-1[^\n]*/g)])
+    const sec2 = await run(ONE, {}, [[/plan r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'Wording', where: { section: 'See /tmp/cq/issue-1/plans/plan.md' } }] }], [/plan fix r1$/, fixAll('limit')]])
+    const kl2 = (sec2.find(/ ship$/).prompt.match(/KL-1[^\n]*/g) || []).join('\n')
+    check('#154 paths: a section-only finding shows a scrubbed section in the ship prompt', kl2.length > 0 && /\(See plan\.md\)|<path>/.test(kl2) && !/\/tmp\//.test(kl2), kl2)
+    check('#154 limitKey: a local path leaves no trace in the key', !/users|tmp|private|bob/.test(P.limitKey('See /Users/bob/x and /tmp/cq/issue-1/plans/plan.md')), P.limitKey('See /Users/bob/x and /tmp/cq/issue-1/plans/plan.md'))
+    // Local paths in Known limits.
+    const md = file => run(ONE, {}, [[/plan r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'Wording', where: { file, line: 227 } }] }], [/plan fix r1$/, fixAll('limit')]])
+    const paths = [['/tmp/cq/issue-1/plans/plan.md', ' plan.md:227'], ['src/a.js', ' src/a.js:227'], ['/tmp/wt/src/a.js', ' a.js:227'], ['/home/x/other/b.js', ' b.js:227'], ['/tmp/cq/issue-1/reviews/x.json', ' reviews/x.json:227'], ['/tmp/cq/issue-1/wt/src/a.js', ' src/a.js:227']]
+    for (const [file, want] of paths) {
+      const m = await md(file)
+      const body = m.find(/ ship$/).prompt
+      check(`#154 paths: ${file} shows as ${want.trim()}`, body.includes(`(plan round 1, medium)${want}: Wording`) && /<!-- kl id=KL-1 file=[^ ]* line=227/.test(body) && !/\/tmp\/|\/home\/|<dir>/.test(body.match(/<!-- kl id=KL-1[^>]*-->/)?.[0] || ''), body.match(/KL-1[^\n]*/g))
+    }
+    // Plan stage (no worktree yet): the basename. Build stage: the worktree-relative path, for both worktree roots.
+    for (const file of ['/tmp/wt/src/a.js', '/tmp/cq/issue-1/wt/src/a.js']) {
+      const mb = await run(ONE, {}, [[/build r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'Wording', where: { file, line: 227 } }] }], [/build fix r1$/, fixAll('limit')]])
+      const bb = mb.find(/ ship$/).prompt
+      check(`#154 paths: a build finding at ${file} shows as src/a.js`, bb.includes('(build round 1, medium) src/a.js:227: Wording') && /<!-- kl id=KL-1 file=src\/a\.js line=227/.test(bb), bb.match(/KL-1[^\n]*/g))
+    }
+    // Free text: no local path in what or reason.
+    const tx = await run(ONE, {}, [[/plan r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'See /tmp/cq/issue-1/plans/plan.md:12 and /private/tmp/zz/y and /Users/bob/x', where: { file: 'plan.md', line: 5 } }] }], [/plan fix r1$/, (p) => ({ head: H2, files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'limit', kind: 'known-limit', reason: 'kept in /tmp/cq/issue-1/wt/src/a.js and /var/folders/ab/c' })) })]])
+    const tb = tx.find(/ ship$/).prompt.match(/- KL-1[^\n]*/)?.[0] || ''
+    const tm = tx.find(/ ship$/).prompt.match(/<!-- kl id=KL-1[^>]*-->/)?.[0] || ''
+    check('#154 paths: the hidden kl marker holds no local path fragment', tm.includes('key=') && !/users|tmp|private|cq|bob/i.test(tm.replace(/^<!-- kl id=KL-1 file=\S* line=\S* sev=\S* /, '')), tm)
+    check('#154 paths: what and reason hold no local path', tb.includes('See plan.md:12') && !/\/tmp\/|\/private\/|\/Users\/|\/var\/folders\/|cq\/issue-1/.test(tb) && tb.includes('src/a.js'), tb)
+    const rl = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/bot: rebuild$/, { limits: [{ id: 'KL-1', severity: 'medium', what: 'Wording', file: '/tmp/cq/issue-1/plans/plan.md', line: 227, kind: 'known-limit', reason: 'r', stage: 'plan', round: 1 }], dropped: [], max_id: 1 }], [/bot read \d+$/, bot('APPROVE', [])]])
+    check('#154 paths: a reloaded raw path is normalised', rl.q(1).known_limits.length === 1 && rl.q(1).result !== 'error', rl.q(1))
+    const rm = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/bot: rebuild$/, { limits: [{ id: 'KL-1', severity: 'medium', what: 'Wording', file: '/tmp/cq/issue-1/plans/plan.md', line: 227, kind: 'known-limit', reason: 'r', stage: 'plan', round: 1 }], dropped: [], max_id: 1 }], [/bot read \d+$/, bot('REJECT', [{ severity: 'medium', what: 'Wording', where: { file: '/tmp/cq/issue-1/plans/plan.md', line: 227 }, comment_id: 'c1' }])]])
+    check('#154 paths: a raw-path finding matches the reloaded plan.md entry (no KL-2, known limits only)', rm.q(1).known_limits.join() === 'KL-1' && rm.q(1).stop_reason === 'known-limits', [rm.q(1).known_limits, rm.q(1).stop_reason])
+    // A bot-fix finding at an absolute worktree path is read as src/a.js: in the fix scope, and it matches a reloaded src/a.js entry.
+    const bfAbs = f => () => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Problem one', where: { file: f, line: 20 } }] })
+    const bw = await run(ONE, { loops: { max_fix_rounds: 2 } }, botRej.concat([[/bot-fix r\d+: correctness$/, bfAbs('/tmp/wt/src/a.js')], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
+    check('#154 paths: a bot-fix finding at <wt>/src/a.js stays in the fix scope (no out-of-scope limit, loop does not converge)', bw.q(1).known_limits.length === 0 && bw.q(1).result === 'botfix-not-converged', [bw.q(1).known_limits, bw.q(1).result])
+    const bo = await run(ONE, { loops: { max_fix_rounds: 2 } }, botRej.concat([[/bot-fix r\d+: correctness$/, bfAbs('/tmp/wt/src/other.js')], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
+    check('#154 paths: a bot-fix finding at <wt>/src/other.js is out of scope, as a known limit with a relative path', bo.q(1).known_limits.length === 1 && bo.calls.some(c => /KL-1[^\n]*src\/other\.js/.test(c.prompt)) && !bo.calls.some(c => /KL-1[^\n]*\/tmp\/wt/.test(c.prompt)), bo.calls.filter(c => /other\.js/.test(c.prompt)).map(c => c.label))
   }],
 ]
 

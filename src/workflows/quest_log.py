@@ -3,12 +3,18 @@
 
 Usage:
   quest_log.py render (--log FILE | --stop CODE) --started T --stopped T
-                      --quest-version V --cc-version V
+                      --quest-version V --cc-version V [--expect-stop CODE]
+  quest_log.py extract --output FILE --n N --out FILE
 
 render prints the comment that quest posts on an issue when a run stops: the
 marker line, a short table and one fenced json block. The parse() function reads
 a flat JSON list of issue comments and returns the newest valid log; moot.py
 imports it.
+
+extract (#154) reads the log of quest N from the task output (the wrapped form
+quests[i].log, or a bare {version, quests}) and writes it, mode 0600, to --out. With no
+such quest, no log, or bad JSON it exits 2 with one line and writes no file. render
+--expect-stop exits 2 when the expected code matches neither the log's stop_reason nor its outcome.
 
 The log holds numbers, ISO times, version strings and fixed codes only. Every
 value is checked again here with the rules (log_code, log_token, log_key,
@@ -20,6 +26,7 @@ Standard library only, Python 3.8 or later.
 
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -112,6 +119,11 @@ def clean_log(raw):
         agent = log_agent(k)
         if agent and _int(v) is not None:
             fallbacks[agent] = v
+    crashes = {}
+    for k, v in _dict(raw.get("crashes")).items():
+        agent = log_agent(k)
+        if agent and _int(v) is not None:
+            crashes[agent] = v
     seconds = {}
     for k, v in _dict(raw.get("stage_seconds")).items():
         key = log_key(k)
@@ -129,6 +141,8 @@ def clean_log(raw):
         "bot_verdicts": [{"round": _int(e.get("round")) or 0, "verdict": log_token(e.get("verdict"))}
                          for e in _list(raw.get("bot_verdicts")) if isinstance(e, dict)],
         "fallbacks": fallbacks,
+        "crashes": crashes,
+        "unpushed_fixes": raw.get("unpushed_fixes") is True,
         "known_limits": _int(raw.get("known_limits")) or 0,
         "low_limits": _int(raw.get("low_limits")) or 0,
         "stage_seconds": seconds,
@@ -172,6 +186,7 @@ def table(o):
     run = "unknown" if o["run_seconds"] is None else _minutes(o["run_seconds"])
     stages = ", ".join("{} {}".format(k, _minutes(v)) for k, v in o["stage_seconds"].items()) or "none"
     falls = ", ".join("{} x{}".format(k, v) for k, v in o["fallbacks"].items()) or "none"
+    crashed = ", ".join("{} x{}".format(k, v) for k, v in o["crashes"].items()) or "none"
     rows = [
         ("Outcome", o["outcome"]),
         ("Stop reason", o["stop_reason"] or "none"),
@@ -183,6 +198,8 @@ def table(o):
         ("Rounds: bot-fix", rounds("bot_fix")),
         ("Bot rounds", str(o["bot_rounds"])),
         ("Fallbacks", falls),
+        ("Crashes", crashed),
+        ("Unpushed local commits", "yes" if o["unpushed_fixes"] else "no"),
         ("Known limits", str(o["known_limits"])),
     ]
     return "\n".join(["| Item | Value |", "|---|---|"] + ["| {} | {} |".format(k, v) for k, v in rows])
@@ -242,15 +259,72 @@ def parse(comments):
     return best, valid, bad
 
 
+def extract(output, n):
+    """The log of quest n from a task output file: the wrapped form (quests[i].log) or a bare {version, quests}.
+
+    Returns (log, None) or (None, one-line reason). It never reads any other file.
+    """
+    try:
+        with open(output, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as e:
+        return None, "extract cannot read --output: {}".format(type(e).__name__)
+    if isinstance(data, dict) and isinstance(data.get("result"), dict):
+        data = data["result"]
+    quests = _list(data.get("quests")) if isinstance(data, dict) else []
+    for qu in quests:
+        if isinstance(qu, dict) and qu.get("n") == n and type(qu.get("n")) is int:
+            if isinstance(qu.get("log"), dict):
+                return qu["log"], None
+            return None, "extract: quest {} has no log".format(n)
+    return None, "extract: no quest {} in the output".format(n)
+
+
+def _write_private(path, obj):
+    tmp = "{}.tmp{}".format(path, os.getpid())
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        os.unlink(tmp)  # a leftover of this pid; unlink does not follow a symlink
+    except OSError:
+        pass
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(obj, fh)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="quest_log.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("render")
     r.add_argument("--log")
     r.add_argument("--stop")
+    r.add_argument("--expect-stop")
+    x = sub.add_parser("extract")
+    x.add_argument("--output", required=True)
+    x.add_argument("--n", type=int, required=True)
+    x.add_argument("--out", required=True)
     for f in ("started", "stopped", "quest-version", "cc-version"):
         r.add_argument("--" + f, default=None)
     a = ap.parse_args(argv)
+    if a.cmd == "extract":
+        log, why = extract(a.output, a.n)
+        if log is None:
+            print(why, file=sys.stderr)
+            return 2
+        try:
+            _write_private(a.out, log)
+        except OSError as e:
+            print("extract cannot write --out: {}".format(type(e).__name__), file=sys.stderr)
+            return 2
+        return 0
     if a.cmd == "render":
         if (a.log is None) == (a.stop is None):
             print("render needs exactly one of --log and --stop", file=sys.stderr)
@@ -261,6 +335,10 @@ def main(argv=None):
                     raw = json.load(fh)
             except (OSError, ValueError) as e:
                 print("render cannot read --log: {}".format(type(e).__name__), file=sys.stderr)
+                return 2
+            # An error log has stop_reason error-<stage> and outcome error; the session passes the result "error".
+            if a.expect_stop is not None and log_code(a.expect_stop) not in (log_code(_dict(raw).get("stop_reason")), log_code(_dict(raw).get("outcome"))):
+                print("render: the log does not match the expected stop {}".format(log_code(a.expect_stop)), file=sys.stderr)
                 return 2
         else:
             raw = {"outcome": "error", "stop_reason": a.stop}

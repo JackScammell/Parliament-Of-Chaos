@@ -103,16 +103,52 @@ check("parse: an undated unreadable log does not hide a dated valid log", nb[0] 
 # quest.md names what the post step runs (text presence)
 qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
-               "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
+               "quest_log.py\" extract", "--expect-stop", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
     check("quest.md names %s" % needle, needle in qm)
 # the flags quest.md names must be the flags the parser accepts
 m = re.search(r'quest_log\.py" render(.*?)> <dir>/quest-log\.md', qm, re.S)
 doc_flags = re.findall(r"--[a-z-]+", m.group(1)) if m else []
-check("quest.md: the render step names five flags", sorted(doc_flags) == ["--cc-version", "--log", "--quest-version", "--started", "--stopped"], doc_flags)
-dr = cli(*[x for f in doc_flags for x in (f, lf if f == "--log" else "2026-01-01T00:00:00Z")])
+check("quest.md: the render step names six flags", sorted(doc_flags) == ["--cc-version", "--expect-stop", "--log", "--quest-version", "--started", "--stopped"], doc_flags)
+dr = cli(*[x for f in doc_flags for x in (f, lf if f == "--log" else ("approved" if f == "--expect-stop" else "2026-01-01T00:00:00Z"))])
 check("quest.md: the render step flags are accepted by quest_log.py", dr.returncode == 0 and bool(m), dr.stderr)
 sr = cli("--stop", "workflow-error")
 check("quest.md: --stop workflow-error is accepted by quest_log.py", "--stop workflow-error" in qm and sr.returncode == 0, sr.stderr)
+
+# extract (#154) and render --expect-stop
+xcli = lambda *a: subprocess.run([sys.executable, os.path.join(root, "src", "workflows", "quest_log.py"), "extract"] + list(a), capture_output=True, text=True)
+wrapped = os.path.join(work, "wrapped.json"); bare = os.path.join(work, "bare.json"); nolog = os.path.join(work, "nolog.json"); badj = os.path.join(work, "bad.json")
+json.dump({"result": {"quests": [{"n": 1, "log": {"outcome": "stopped", "n": 1}}, {"n": 2, "log": ok}]}}, open(wrapped, "w"))
+json.dump({"version": 2, "quests": [{"n": 2, "log": ok}]}, open(bare, "w"))
+json.dump({"quests": [{"n": 3}]}, open(nolog, "w")); open(badj, "w").write("{not json")
+xo = os.path.join(work, "x-out.json")
+r = xcli("--output", wrapped, "--n", "2", "--out", xo)
+check("extract: the wrapped form", r.returncode == 0 and json.load(open(xo)) == ok and oct(os.stat(xo).st_mode & 0o777) == "0o600", r.stderr)
+os.remove(xo)
+r = xcli("--output", bare, "--n", "2", "--out", xo)
+check("extract: the bare form", r.returncode == 0 and json.load(open(xo)) == ok, r.stderr)
+os.remove(xo)
+for name, f, n in (("missing n", wrapped, "9"), ("missing log", nolog, "3"), ("bad json", badj, "1"), ("no file", os.path.join(work, "none.json"), "1")):
+    r = xcli("--output", f, "--n", n, "--out", xo)
+    check("extract: %s exits 2, one line, no file" % name, r.returncode == 2 and len(r.stderr.strip().splitlines()) == 1 and not os.path.exists(xo), r.stderr)
+stopped_log = os.path.join(work, "needs.json"); json.dump({"outcome": "stopped", "stop_reason": "needs-answers"}, open(stopped_log, "w"))
+check("render --expect-stop: a different stop exits 2", cli("--log", stopped_log, "--expect-stop", "bot-cap").returncode == 2)
+check("render --expect-stop: the same stop renders", cli("--log", stopped_log, "--expect-stop", "needs-answers").returncode == 0)
+err_log = os.path.join(work, "err.json"); json.dump({"outcome": "error", "stop_reason": None}, open(err_log, "w"))
+check("render --expect-stop: no stop_reason falls back to the outcome", cli("--log", err_log, "--expect-stop", "error").returncode == 0)
+err2 = os.path.join(work, "err2.json"); json.dump({"outcome": "error", "stop_reason": "error-bot"}, open(err2, "w"))
+check("render --expect-stop: an error log with error-<stage> accepts the result error", cli("--log", err2, "--expect-stop", "error").returncode == 0)
+check("render --expect-stop: a different outcome exits 2", cli("--log", err_log, "--expect-stop", "approved").returncode == 2)
+# extract write failure and replace
+r = xcli("--output", wrapped, "--n", "2", "--out", os.path.join(work, "nodir", "x.json"))
+check("extract: a missing --out folder exits 2, one line, no temp file", r.returncode == 2 and len(r.stderr.strip().splitlines()) == 1 and not [f for f in os.listdir(work) if ".tmp" in f], r.stderr)
+open(xo, "w").write('{"stale": true}'); os.chmod(xo, 0o644)
+r = xcli("--output", wrapped, "--n", "2", "--out", xo)
+check("extract: an existing --out is replaced, mode 0600", r.returncode == 0 and json.load(open(xo)) == ok and oct(os.stat(xo).st_mode & 0o777) == "0o600", r.stderr)
+os.remove(xo)
+check("log_token NONE", ql.log_token("NONE") == "NONE")
+nb = block(render(dict(ok, unpushed_fixes="yes", crashes={"grumpy-a": 2, "evil-agent": 1, "grumpy-b": "x"})))
+check("render: unpushed_fixes only a strict boolean, crashes cleaned", nb["unpushed_fixes"] is False and nb["crashes"] == {"grumpy-a": 2}, nb)
+check("render: the table shows both rows", "| Unpushed local commits | yes |" in render(ok) and "| Crashes | grumpy-code-reviewer x1 |" in render(ok))
 
 # summarise
 # filter-comments (the Step 3 filter of commands/moot.md)

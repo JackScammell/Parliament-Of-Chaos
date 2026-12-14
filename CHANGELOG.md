@@ -59,6 +59,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:quest: a stop with unpushed local commits says so (#154).** When a stop or an error leaves
+  local commits that no push covered, the result line ends with `unpushed local commits after <sha>;
+  run /chaos:quest #<n> again to review and push them`. Quest still never pushes on a stop. The quest
+  log has a new `unpushed_fixes` value.
+- **/chaos:quest: a reviewer that crashes is retried once and named (#154).** A reviewer agent that
+  throws is run again (a fixer, push or post agent is not). The result line, the pull request and the
+  quest log name the crash (`crashes`), and a reviewer with no result shows as `NONE` in the verdicts.
+- **/chaos:quest: Known limits show no local path (#154).** A plan finding shows as `plan.md`, a code
+  finding with a path relative to the worktree, and any other absolute path as its file name. The
+  entry is matched on the normalised path, so a reloaded limit still matches a new finding.
+- **/chaos:quest: Step 9 posts only the log of this run (#154).** New `quest_log.py extract` reads the
+  log of one quest from the run output and writes no file when it is missing. `render --expect-stop`
+  refuses a log of another run. Step 9 removes an old `quest-log.json` first.
+- **/chaos:quest: the work line names answers (#154).** When trusted comments answer the plan's open
+  questions, the work line says `(plan rev <k> + answers)` and quotes no bullet that names a default.
 - **/chaos:trial guard: example and template config copies (#154).** The guard now skips a
   config file whose name holds `.example.`, `.sample.`, `.template.` or `-template.` (for example
   `appsettings.example.json`) and lists it. It scans the copy when another file names it. Docs
