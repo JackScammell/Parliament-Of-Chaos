@@ -239,6 +239,10 @@ For each issue that is not skipped:
       lists it; `git -C <folder> rev-parse HEAD` equals `sha`; and
       `git -C <folder> status --porcelain --ignored` prints nothing. Then run
       `touch` on it. Otherwise remove it (below) and make it again.
+      A folder that exists but git does not list (for example after a manual
+      `git worktree prune`) is not reused. If the privacy check in item 2 fails for it
+      (for example another user owns it), the run never removes it. Remove that folder
+      by hand, or every later run falls back to the local checkout with the warning.
    4. Remove: run `chmod -R u+w <folder>`. Then run
       `git -C <repo_path> worktree remove --force <folder>` when git lists the
       folder, else `rm -rf <folder>`. Then run `git -C <repo_path> worktree prune`.
