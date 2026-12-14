@@ -1831,9 +1831,9 @@ const cases_ = [
     const secBody = sec.find(/bot r1: push$/).prompt
     check('#157 security: the security out-of-scope entry has block=1 and shows its reviewer, the other has none', /Injection in the caller[^\n]*\n<!-- kl [^>]*block=1[^>]*src=grumpy-security-nag -->/.test(secBody) && /from grumpy-security-nag/.test(secBody) && /Old code[^\n]*\n<!-- kl [^>]*key=old code kind=out-of-scope src=grumpy-code-reviewer -->/.test(secBody) && (secBody.match(/block=1/g) || []).length === 1, secBody)
     // The same point from the code reviewer first, then the security reviewer: the existing entry gets the block.
-    const sec2 = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/other.js', 'Injection in the caller'))], [/bot-fix r1: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))]]))
+    const sec2 = await run(ONE, {}, botRules([[/bot-fix r1: correctness$/, rv(med('src/other.js', 'Injection in the caller'))], [/bot-fix r1: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))]]))
     const sec2Body = sec2.find(/bot r1: push$/).prompt
-    check('#157 security: a security repeat of an earlier out-of-scope entry blocks the merge', klCount(sec2) === 1 && /<!-- kl [^>]*block=1/.test(sec2Body), sec2Body)
+    check('#157 security: a security repeat of an earlier out-of-scope entry blocks the merge', klCount(sec2) === 1 && /<!-- kl [^>]*block=1[^>]*src=grumpy-security-nag/.test(sec2Body) && /from grumpy-security-nag/.test(sec2Body), sec2Body)
     // The personal-data reviewer blocks the same way.
     const pd = await run(ONE, {}, [[/: panel$/, { agents: [], personal_data: true }]].concat(botRules([[/bot-fix r1: grumpy-privacy-paranoid$/, rv(med('src/other.js', 'Leaks a name'))]])))
     check('#157 personal data: its out-of-scope entry has block=1', /Leaks a name[^\n]*\n<!-- kl [^>]*block=1/.test(pd.find(/bot r1: push$/).prompt), pd.calls.map(c => c.label))
