@@ -8,7 +8,7 @@ argument-hint: "<subject> [--since YYYY-MM-DD] [--limit N]"
 
 Give a short summary of past Claude Code sessions of this repository on one
 subject. A script reads the session records on this computer, removes secrets,
-addresses and paths, and limits how much text you see. You paraphrase it. The
+addresses, e-mail addresses and home-folder paths, and limits how much text you see. You paraphrase it. The
 person can open the original with `claude --resume <session id>`.
 
 > **Legend lore changes nothing.** It writes no file, keeps no marker, makes no
@@ -40,10 +40,16 @@ Run this command in the main session. Usage and privacy are in `docs/usage.md`,
 
 ### Step 0 — Check the input
 
-Check `--since` against `^[0-9]{4}-[0-9]{2}-[0-9]{2}$` with a bash `[[ =~ ]]` check
-that uses `[0-9]`, not `\d`. Check the subject and `--limit` as above. When a value
-fails, refuse with one line and run nothing. Every later command uses only the
-checked values.
+Check each value with a bash `[[ =~ ]]` check that uses `[0-9]`, not `\d`:
+
+```bash
+[[ $since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+[[ $subject =~ ^[A-Za-z0-9\ #._-]{1,100}$ ]]
+[[ $limit =~ ^[0-9]{1,2}$ ]]
+```
+
+When a value fails, refuse with one line and run nothing. Every later command uses
+only the checked values. Put the subject in single quotes, never in double quotes.
 
 ### Step 1 — Find the repository
 
@@ -62,7 +68,7 @@ Use `${CLAUDE_SESSION_ID}` as the current session id. When the value is empty or
 does not match `^[0-9a-f-]{36}$`, omit `--exclude-session` and say so in one line.
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/src/lore/lore.py" search --subject "<subject>" \
+python3 "${CLAUDE_PLUGIN_ROOT}/src/lore/lore.py" search --subject '<subject>' \
   --worktrees "$tmp/worktrees.txt" [--since <since>] [--limit <n>] \
   [--exclude-session "${CLAUDE_SESSION_ID}"] --out "$tmp/lore.json"
 ```
@@ -84,8 +90,12 @@ other real individual, and no host or server. Write these sections:
 5. **Sessions read**: for each session, the date, the branch and
    `claude --resume <id>`. When a session has no id, write the date and branch only.
 
-When `truncated` is true, say that more sessions matched than were read. When
-`skipped` shows unreadable files or bad lines, say how many in one line. When no
+When `truncated` is true, say that more sessions matched than were shown, or that
+some text was cut. When `skipped` shows unreadable files, bad lines or
+`out_of_scope` files, say how many in one line. Only sessions that started inside this
+repository or one of its worktrees are read: when no session matches, say that too.
+The text you read and your reply become part of this session's record, as any tool
+output does. When no
 session matches, say so and stop.
 
 ### Step 4 — Finish

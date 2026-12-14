@@ -35,7 +35,8 @@ from ward import redact  # noqa: E402,F401
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_LINE_BYTES = 1024 * 1024
 TURN_CHARS = 600
-KEEP_CHARS = 2000        # text kept per turn for scoring, before the cut
+RAW_CHARS = 20000        # text redacted per turn, before the cut
+KEEP_CHARS = 2000        # text kept per turn for scoring, after redaction
 OUT_CAP_BYTES = 48 * 1024
 MAX_WINDOWS = 6
 WINDOW_SPAN = 2
@@ -56,7 +57,11 @@ KNOWN_TYPES = frozenset((
     "session-owner", "progress", "custom-title", "tag", "pr-link",
 ))
 WRAPPERS = ("<command-name>", "<command-message>", "<local-command-stdout>",
-            "<local-command-caveat>", "<system-reminder>", "[Request interrupted")
+            "<local-command-caveat>", "<system-reminder>", "[Request interrupted",
+            "<task-notification>", "<bash-input>", "<bash-stdout>", "<bash-stderr>",
+            "<user-prompt-submit-hook>")
+# Any other machine-made wrapper tag with a hyphen (<some-tag> or <some-tag attr=...>).
+WRAPPER_TAG = re.compile(r"<[a-z][a-z0-9]*(?:-[a-z0-9]+)+[ >/]")
 
 
 class Bad(Exception):
@@ -76,8 +81,12 @@ def need(cond, msg):
 
 def check_date(v, what):
     need(isinstance(v, str) and DATE.fullmatch(v) is not None, "%s must be YYYY-MM-DD" % what)
-    y, m, d = int(v[:4]), int(v[5:7]), int(v[8:])
-    need(1970 <= y <= 2999 and 1 <= m <= 12 and 1 <= d <= 31, "%s is not a date" % what)
+    y = int(v[:4])
+    need(1970 <= y <= 2999, "%s is not a date" % what)
+    try:
+        time.strptime(v, "%Y-%m-%d")
+    except ValueError:
+        raise Bad("%s is not a date" % what)
     return v
 
 
@@ -175,7 +184,7 @@ def records(fh, stats):
         yield rec
 
 
-def text_of(content, roles):
+def text_of(content):
     """Plain text of a message, or None. A message with any other block (a tool result) gives None."""
     if isinstance(content, str):
         return content
@@ -183,10 +192,9 @@ def text_of(content, roles):
         return None
     parts = []
     for b in content:
-        if not isinstance(b, dict) or b.get("type") not in roles:
+        if not isinstance(b, dict) or b.get("type") != "text":
             return None
-        if b.get("type") == "text":
-            parts.append(str(b.get("text", "")))
+        parts.append(str(b.get("text", "")))
     return "\n".join(parts)
 
 
@@ -200,16 +208,18 @@ def turn_of(rec):
     if not isinstance(msg, dict):
         return None
     if t == "user":
-        text = text_of(msg.get("content"), ("text",))
+        text = text_of(msg.get("content"))
     else:   # an assistant turn may hold tool calls beside text: keep the text only
         c = msg.get("content")
-        text = text_of([b for b in c if isinstance(b, dict) and b.get("type") == "text"], ("text",)) \
-            if isinstance(c, list) else text_of(c, ("text",))
+        text = text_of([b for b in c if isinstance(b, dict) and b.get("type") == "text"]) \
+            if isinstance(c, list) else text_of(c)
     if text is None or not text.strip():
         return None
-    if t == "user" and text.lstrip().startswith(WRAPPERS):
+    head = text.lstrip()
+    if t == "user" and (head.startswith(WRAPPERS) or WRAPPER_TAG.match(head)):
         return None
-    return ("person" if t == "user" else "agent", text.strip()[:KEEP_CHARS])
+    # Redact first, then cut, so a cut cannot leave the start of a secret.
+    return ("person" if t == "user" else "agent", redact(text.strip()[:RAW_CHARS])[:KEEP_CHARS])
 
 
 def in_scope(cwd, trees):
@@ -221,7 +231,7 @@ def folder_prefix(path):
 
 
 def new_stats():
-    return {"files": 0, "unreadable": 0, "bad_lines": 0, "long_lines": 0, "unknown_records": 0,
+    return {"in_scope": 0, "unreadable": 0, "bad_lines": 0, "long_lines": 0, "unknown_records": 0,
             "records": 0, "old_mtime": 0, "out_of_scope": 0, "excluded": 0}
 
 
@@ -257,6 +267,7 @@ def read_session(path, trees, since_ts, stats):
     if not scope:
         stats["out_of_scope"] += 1
         return None
+    stats["in_scope"] += 1
     return {"ids": ids, "turns": turns, "branches": branches}
 
 
@@ -284,14 +295,14 @@ def score(session, subject):
 
 
 def windows_of(turns, hits):
-    """Up to MAX_WINDOWS windows of +-WINDOW_SPAN turns around hits; the densest ones, in time order."""
-    spans = []
+    """Up to MAX_WINDOWS windows of at most 2*WINDOW_SPAN+1 turns around hits; the densest, in time order."""
+    spans, hs = [], set(hits)
     for h in hits:
-        lo, hi = max(0, h - WINDOW_SPAN), min(len(turns) - 1, h + WINDOW_SPAN)
-        if spans and lo <= spans[-1][1] + 1:
-            spans[-1] = [spans[-1][0], hi, spans[-1][2] + 1]
-        else:
-            spans.append([lo, hi, 1])
+        if spans and h <= spans[-1][1]:
+            continue                                  # already inside the last window
+        lo = max(0, h - WINDOW_SPAN, spans[-1][1] + 1 if spans else 0)
+        hi = min(len(turns) - 1, h + WINDOW_SPAN)
+        spans.append([lo, hi, sum(1 for x in range(lo, hi + 1) if x in hs)])
     if not spans and turns:
         spans = [[0, min(len(turns) - 1, WINDOW_SPAN), 0]]
     best = sorted(range(len(spans)), key=lambda i: (-spans[i][2], i))[:MAX_WINDOWS]
@@ -299,7 +310,7 @@ def windows_of(turns, hits):
 
 
 def clean(text):
-    return redact(text)[:TURN_CHARS]
+    return redact(text[:RAW_CHARS])[:TURN_CHARS]
 
 
 def cmd_search(a):
@@ -334,7 +345,6 @@ def cmd_search(a):
             continue
         for n in names:
             p = str(base / n)
-            stats["files"] += 1
             if excl and n[:-6] == excl:
                 stats["excluded"] += 1
                 continue
@@ -355,6 +365,8 @@ def cmd_search(a):
             if pts and s["turns"]:
                 s.update(pts=pts, hits=hits, branch=branch, id=n[:-6])
                 found.append(s)
+    if stats["out_of_scope"] and not stats["in_scope"]:
+        warn("no file had a working folder inside this repository: Claude Code may have changed its format")
     if stats["records"] and stats["unknown_records"] / float(stats["records"]) > UNKNOWN_WARN:
         warn("more than half of the records have an unknown type: Claude Code may have changed its format")
     found.sort(key=lambda s: (-s["pts"], s["id"]))
@@ -362,21 +374,31 @@ def cmd_search(a):
     for s in found[:limit]:
         wins, first, last = [], s["turns"][0][0][:10], s["turns"][-1][0][:10]
         for lo, hi in windows_of(s["turns"], s["hits"]):
-            w = [{"role": r, "text": clean(t)} for _, r, t in s["turns"][lo:hi + 1]]
-            size = sum(len(x["text"].encode("utf-8")) for x in w)
-            if used + size > OUT_CAP_BYTES:
-                truncated = True
+            w = []
+            for _, r, t in s["turns"][lo:hi + 1]:
+                x = {"role": r, "text": clean(t)}
+                size = len(x["text"].encode("utf-8"))
+                if used + size > OUT_CAP_BYTES:
+                    truncated = True
+                    break
+                used += size
+                w.append(x)
+            if w:
+                wins.append(w)
+            if truncated:
                 break
-            used += size
-            wins.append(w)
-        sid = s["id"] if SESSION_ID.fullmatch(s["id"]) else None
-        sessions.append({"id": sid, "first": first, "last": last, "branch": redact(s["branch"])[:100],
-                         "score": s["pts"], "windows": wins})
+        if wins or not truncated:
+            sid = s["id"] if SESSION_ID.fullmatch(s["id"]) else None
+            sessions.append({"id": sid, "first": first, "last": last, "branch": redact(s["branch"])[:100],
+                             "score": s["pts"], "windows": wins})
+        if truncated:
+            break   # the cap is reached: later sessions get no text
     if len(found) > limit:
         truncated = True
-    out = {"v": 1, "subject": subject, "since": since, "sessions_read": len(found),
+    out = {"v": 1, "subject": subject, "since": since, "sessions_matched": len(found),
            "truncated": truncated, "skipped": {k: stats[k] for k in
-           ("unreadable", "bad_lines", "long_lines", "unknown_records", "old_mtime", "out_of_scope")},
+           ("unreadable", "bad_lines", "long_lines", "unknown_records", "old_mtime", "out_of_scope",
+            "excluded")},
            "sessions": sessions}
     write_out(a.out, json.dumps(out, ensure_ascii=False))
     print("lore: %d sessions on this subject, %d written" % (len(found), len(sessions)))

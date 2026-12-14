@@ -68,6 +68,7 @@ check("search exits 0", code == 0, se)
 blob = json.dumps(o)
 check("one session found", o and len(o["sessions"]) == 1 and o["sessions"][0]["id"] == SID, blob)
 check("no tool output", "SECRET-TOOL-OUTPUT" not in blob)
+check("shell, task and hook records skipped", "CANARY" not in blob, blob)
 check("e-mail and NAME=value redacted", "admin@example.test" not in blob and "abc123" not in blob and "<e-mail>" in blob, blob)
 check("command wrapper and sidechain skipped", "/clear" not in blob and "Open thread" not in blob)
 check("branch and dates", o["sessions"][0]["branch"] == "fix/42-widget-cache" and o["sessions"][0]["first"] == "2026-12-01")
@@ -96,16 +97,16 @@ os.symlink(real, os.path.join(d, "link.jsonl"))
 code, o, se = search(proj)
 check("bad files exit 0", code == 0, se)
 check("bad lines counted", o and o["skipped"]["bad_lines"] >= 2 and o["skipped"]["long_lines"] == 1, o)
-check("symlink and fifo counted unreadable", o and o["skipped"]["unreadable"] >= 1, o)
+check("symlink and fifo both counted unreadable", o and o["skipped"]["unreadable"] == (2 if hasattr(os, "mkfifo") else 1), o)
 check("good session still read", o and len(o["sessions"]) == 1, o)
 
 # 5 An old file is skipped unopened; a mostly unknown file prints the warning.
 proj = home("p4")
-old = put(proj, "-work-demo", "old.jsonl", [rec("2026-01-01T09:00:00Z", "widget cache")])
+old = put(proj, "-work-demo", "old.jsonl", [rec("2026-12-01T09:00:00Z", "widget cache")])
 os.utime(old, (1.0e9, 1.0e9))
 put(proj, "-work-demo", "weird.jsonl", [json.dumps({"type": "zzz", "cwd": "/work/demo", "timestamp": "2026-12-01T09:00:00Z"})] * 4)
 code, o, se = search(proj)
-check("old mtime counted", o and o["skipped"]["old_mtime"] == 1 and not o["sessions"], o)
+check("old mtime skipped unopened", o and o["skipped"]["old_mtime"] == 1 and not o["sessions"], o)
 check("unknown format warning", "unknown type" in se, se)
 
 # 6 Spanning --since: records before the date are not read as text.
@@ -116,7 +117,14 @@ check("records before --since dropped", o and "early" not in json.dumps(o) and "
 
 # 7 --exclude-session drops that session.
 code, o, se = search(proj, "--exclude-session", SID)
-check("exclude-session", code == 0 and not o["sessions"], o)
+check("exclude-session", code == 0 and not o["sessions"] and o["skipped"]["excluded"] == 1, o)
+# the file name differs from the sessionId inside it
+proj = home("p5b")
+put(proj, "-work-demo", "renamed.jsonl", [rec("2026-12-01T09:00:00Z", "widget cache late")])
+code, o, se = search(proj)
+check("renamed file is read", code == 0 and len(o["sessions"]) == 1, o)
+code, o, se = search(proj, "--exclude-session", SID)
+check("exclude-session by sessionId in the file", code == 0 and not o["sessions"] and o["skipped"]["excluded"] == 1, o)
 
 # 8 Search: caps and scoring.
 proj = home("p6")
@@ -124,20 +132,55 @@ big = [rec("2026-12-01T09:%02d:00Z" % (i % 60), "widget cache " + "x" * 900, rol
 put(proj, "-work-demo", SID + ".jsonl", big)
 put(proj, "-work-demo", "22222222-2222-4222-8222-222222222222.jsonl", [rec("2026-12-02T09:00:00Z", "something else entirely")])
 code, o, se = search(proj)
-size = sum(len(t["text"].encode()) for s in o["sessions"] for w in s["windows"] for t in w)
-check("48 KB cap", size <= lore.OUT_CAP_BYTES and o["truncated"] is True, size)
-check("turn cut to 600", all(len(t["text"]) <= 600 for s in o["sessions"] for w in s["windows"] for t in w))
-check("at most 6 windows", all(len(s["windows"]) <= 6 for s in o["sessions"]))
-check("unrelated session not listed", o["sessions_read"] == 1, o)
+turns = [t for s in o["sessions"] for w in s["windows"] for t in w]
+size = sum(len(t["text"].encode()) for t in turns)
+check("one session gives bounded text", 0 < size <= lore.OUT_CAP_BYTES, size)
+check("top session keeps text", o["sessions"] and o["sessions"][0]["windows"], o)
+check("turn cut to 600", turns and all(len(t["text"]) <= 600 for t in turns) and any(len(t["text"]) == 600 for t in turns))
+check("at most 6 windows of 5 turns", all(len(s["windows"]) <= 6 and all(len(w) <= 5 for w in s["windows"]) for s in o["sessions"]))
+check("unrelated session not listed", o["sessions_matched"] == 1, o)
 code, o, se = search(proj, "--limit", "1", subject="#42")
 check("a ref with no match gives nothing", code == 0 and o["sessions"] == [], o)
+
+# 8b Scoring, order, --limit, the near-miss and the branch-only fallback; a cap keeps the earlier sessions.
+proj = home("p6b")
+S = lambda c: "%s%s-%s-4%s-8%s-%s.jsonl" % (c, c * 7, c * 4, c * 3, c * 3, c * 12)
+put(proj, "-work-demo", S("a"), [rec("2026-12-01T09:00:00Z", "widget cache #42 broke", sessionId=S("a")[:-6]),
+                                  rec("2026-12-01T09:01:00Z", "fix for #42 done", role="assistant", sessionId=S("a")[:-6])])
+put(proj, "-work-demo", S("b"), [rec("2026-12-02T09:00:00Z", "widget cache question", sessionId=S("b")[:-6])])
+put(proj, "-work-demo", S("c"), [rec("2026-12-03T09:00:00Z", "unrelated first turn", gitBranch="fix/42-widget", sessionId=S("c")[:-6]),
+                                  rec("2026-12-03T09:01:00Z", "unrelated second turn", sessionId=S("c")[:-6])])
+put(proj, "-work-demo", S("d"), [rec("2026-12-04T09:00:00Z", "see #4 only", sessionId=S("d")[:-6])])
+code, o, se = search(proj)
+ids = [s["id"][0] for s in o["sessions"]]
+check("sessions sorted by score", ids == ["a", "c", "b"], [(s["id"][0], s["score"]) for s in o["sessions"]])
+check("#4 does not match #42 and the near-miss is not listed", "d" not in ids)
+by = {s["id"][0]: s for s in o["sessions"]}
+check("a #42 text match is weighted 3x", by["a"]["score"] >= 2 * 3 + 2, by["a"])
+check("branch-only match scores 5 and gets the first-turns window", by["c"]["score"] == 5 and len(by["c"]["windows"]) == 1 and len(by["c"]["windows"][0]) == 2, by["c"])
+code, o, se = search(proj, "--limit", "2")
+check("--limit keeps the top N", [s["id"][0] for s in o["sessions"]] == ["a", "c"] and o["truncated"] is True, o)
+proj = home("p6c")
+for c in "abcdefghij":
+    put(proj, "-work-demo", S(c), [rec("2026-12-01T09:00:%02dZ" % (ord(c) - 96), ("widget cache " + "y" * 900), role="user" if i % 2 else "assistant", sessionId=S(c)[:-6]) for i in range(9)])
+code, o, se = search(proj, "--limit", "10")
+size = sum(len(t["text"].encode()) for s in o["sessions"] for w in s["windows"] for t in w)
+check("several sessions pass 48 KB: capped, earlier keep text", size <= lore.OUT_CAP_BYTES and o["truncated"] is True and o["sessions"][0]["windows"], (size, o["truncated"]))
+check("no session listed without text after the cap", all(s["windows"] for s in o["sessions"]), o)
+
+# 8c A folder with no cwd field warns (format change).
+proj = home("p6d")
+put(proj, "-work-demo", SID + ".jsonl", [json.dumps({"type": "user", "timestamp": "2026-12-01T09:00:00Z", "message": {"role": "user", "content": "widget cache"}})])
+code, o, se = search(proj)
+check("no file in scope warns", code == 0 and "working folder" in se, se)
 
 # 9 Bad input exits 2 and reads nothing.
 proj = home("p7")
 put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache")])
-for bad in ("2026-1-1", "2026-01-01\n", "2026-01-01; x", "2026-13-01"):
+for bad in ("2026-1-1", "2026-01-01\n", "2026-01-01; x", "2026-13-01", "2026-02-31"):
+    if os.path.exists(out): os.remove(out)
     code, _, _ = run("search", "--subject", "widget", "--worktrees", wt, "--root", proj, "--since", bad, "--out", out)
-    check("--since %r exits 2" % bad, code == 2)
+    check("--since %r exits 2 and writes nothing" % bad, code == 2 and not os.path.exists(out))
 for bad in ("", "a" * 101, "x; rm -rf", "a\nb", "$(id)"):
     code, _, _ = run("search", "--subject", bad, "--worktrees", wt, "--root", proj, "--out", out)
     check("subject %r exits 2" % bad, code == 2)
