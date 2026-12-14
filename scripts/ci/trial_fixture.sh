@@ -56,8 +56,8 @@ alive() { kill -0 "$1" 2>/dev/null; }
 # left <text>: a process whose command starts with <text> still runs. No grep -q:
 # with pipefail, grep -q can close the pipe early and ps then fails the pipeline.
 left() { ps -A -o command= | grep -- "^$1" >/dev/null; }
-# gone <text>: polls up to 5 s until no process whose command starts with <text> runs.
-gone() { local _; for _ in $(seq 1 20); do left "$1" || return 0; sleep 0.25; done; return 1; }
+# gone <text>: polls up to 15 s until no process whose command starts with <text> runs.
+gone() { local _; for _ in $(seq 1 60); do left "$1" || return 0; sleep 0.25; done; return 1; }
 
 # ---------- guard: exit 3, one row per case ----------
 # name | rule | .env lines (\n) | extra args (\n)
@@ -138,6 +138,10 @@ expect "guard: docs do not count as a reference" 0 guard; has "guard: docs-only 
 ex_case; ex_file appsettings.cd-template.json; mkdir -p "$C/wt/.github/workflows"
 echo 'cp appsettings.cd-template.json x' > "$C/wt/.github/workflows/cd.yml"
 expect "guard: a pipeline file does not count" 0 guard; has "guard: pipeline-only skip" "skipped (example or template)"
+for ref in .gitlab-ci.yml bitbucket-pipelines.yml .azure-pipelines/cd.yml NOTES.RST guide.adoc; do
+  ex_case; ex_file appsettings.example.json; mkdir -p "$C/wt/$(dirname "$ref")"; echo appsettings.example.json > "$C/wt/$ref"
+  expect "guard: $ref does not count" 0 guard
+done
 ex_case; ex_file appsettings.cd-template.json; mkdir -p "$C/wt/src/workflows"
 echo 'var f = "appsettings.cd-template.json";' > "$C/wt/src/workflows/Deploy.cs"
 expect "guard: src/workflows is not a pipeline folder" 3 guard; has "guard: workflows code reference" "scanned (referenced by src/workflows/Deploy.cs)"

@@ -478,6 +478,7 @@ if (ti > 0) {
   const tpl = RC(JSON.parse(readFileSync(process.argv[ti + 1], 'utf8')))
   check('setup-charter template: no warnings', tpl.warnings.length === 0, tpl.warnings)
   check('setup-charter template: merge.allowed false', tpl.charter.merge.allowed === false)
+  check('setup-charter template: bot.verdict_regex equals the quest default', tpl.charter.bot.verdict_regex === P.DEFAULTS.bot.verdict_regex, tpl.charter.bot.verdict_regex)
 } else console.log('NOTE setup-charter template case skipped (no --template file given)')
 
 // ---------- the workflow, with fake agents ----------
