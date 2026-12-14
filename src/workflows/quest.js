@@ -35,7 +35,7 @@ const DEFAULTS = {
   merge: { allowed: false, when: ['plain_approve'], max_bot_rounds: null, method: 'merge' },
   after: { request_review: [], mark_ready: true },
   writing: { rules: [] },
-  batch: { max_issues: 3 },
+  batch: { max_issues: 3, append_only: [] },
   // cleanup.after_merge: used by commands/quest.md Step 2.5, 5a and 9, not by this script; listed so resolveCharter validates it (#141).
   cleanup: { after_merge: true },
   // session.naming: used by commands/quest.md steps 8 and 9 and by src/hooks/name_session.sh, not by this script; listed so resolveCharter validates it (#142).
@@ -63,7 +63,7 @@ const CHARTER_KEYS = [
   'merge.allowed', 'merge.when', 'merge.max_bot_rounds', 'merge.method',
   'after.request_review', 'after.mark_ready',
   'writing.rules',
-  'batch.max_issues',
+  'batch.max_issues', 'batch.append_only',
   'cleanup.after_merge',
   'session.naming', // also read by awk in src/hooks/name_session.sh charter_off(); keep it a plain top-level bool (fixture case 20)
   'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
@@ -242,6 +242,12 @@ function checkValue(key, v, def, warn) {
     const ok = v.filter(a => a && typeof a.key === 'string' && typeof a.role === 'string' && typeof a.angle === 'string' && ['plan', 'build'].includes(a.stage))
     if (ok.length < v.length) warn(`charter: ${v.length - ok.length} review.extra_angles entries need key, role, angle and stage plan|build; dropped`)
     return ok.map(a => ({ key: a.key, role: a.role, angle: a.angle, stage: a.stage, floor: a.floor === true }))
+  }
+  if (key === 'batch.append_only') {
+    if (!Array.isArray(v)) { warn('charter: batch.append_only must be a list of paths; ignored'); return [] }
+    const ok = v.filter(x => typeof x === 'string').map(normPath).filter(isSafeRelPath)
+    if (ok.length < v.length) warn(`charter: ${v.length - ok.length} batch.append_only entries are not plain relative paths; dropped`)
+    return ok
   }
   if (Array.isArray(def)) {
     if (Array.isArray(v) && v.every(x => typeof x === 'string')) return v
@@ -576,9 +582,10 @@ function resolveContracts(raw) {
 // council round. files_touched is agent output, so each entry is checked before it goes
 // into a prompt: plain relative paths only, at most 50. Returns { files, bad, reason }.
 const SAFE_PATH = /^[A-Za-z0-9._@+/-]+$/
+function isSafeRelPath(f) { return typeof f === 'string' && SAFE_PATH.test(f) && !f.startsWith('/') && !f.split('/').includes('..') }
 function checkPaths(list) {
   const arr = Array.isArray(list) ? list : []
-  const bad = arr.filter(f => !(typeof f === 'string' && SAFE_PATH.test(f) && !f.startsWith('/') && !f.split('/').includes('..'))).length
+  const bad = arr.filter(f => !isSafeRelPath(f)).length
   if (bad) return { files: null, bad, reason: 'bad-entry' }
   if (arr.length > 50) return { files: null, bad: 0, reason: 'too-many' }
   return { files: arr, bad: 0, reason: '' }
@@ -840,6 +847,77 @@ function resolveOk({ r, plan, rows, prFiles, baseFiles }) {
     && Array.isArray(r.changed_vs_ours) && r.changed_vs_ours.every(p => baseFiles.includes(p) || work.includes(p))
     && Array.isArray(r.changed_vs_base) && r.changed_vs_base.every(p => prFiles.includes(p) || work.includes(p))
 }
+
+// ---- batch grouping (#156): pure helper ----
+// A path is append-only when every change only adds lines to it: CHANGELOG.md at any depth,
+// or an exact path that the charter names in batch.append_only. Quests that share only
+// append-only paths can build at the same time; the sync step joins their edits.
+function normPath(f) { return String(f).replace(/^(\.\/)+/, '') }
+function isAppendOnly(path, appendOnly) {
+  const p = normPath(path)
+  return isChangelog(p) || (Array.isArray(appendOnly) && appendOnly.includes(p))
+}
+// ready: [{ n, files }] in run order. Returns { groups, reasons, overlapWith }; it does not change its input.
+// groups: arrays of the same objects. reasons: why a quest waits. overlapWith: quest number -> earlier
+// quest numbers that share a non-append-only path (only with parallel).
+function groupQuests(ready, { sequential = false, parallel = false, appendOnly = [] } = {}) {
+  const hasFiles = q => Array.isArray(q.files) && q.files.length > 0
+  const hard = q => (hasFiles(q) ? q.files.filter(f => !isAppendOnly(f, appendOnly)).map(normPath) : [])
+  const shared = (a, b) => { const hb = hard(b); return [...new Set(hard(a).filter(f => hb.includes(f)))] }
+  const show = list => {
+    const out = list.slice(0, 5).map(f => (isSafeRelPath(f) ? f : '<bad path>'))
+    return list.length > 5 ? out.concat(`+${list.length - 5} more`) : out
+  }
+  const reasons = []
+  const overlapWith = {}
+  const noList = ready.some(q => !hasFiles(q))
+  if (sequential || (noList && !parallel)) {
+    const g = ready.filter(hasFiles).concat(ready.filter(q => !hasFiles(q)))
+    if (sequential) g.slice(1).forEach((q, i) => reasons.push({ n: q.n, after: g[i].n, reason: 'sequential' }))
+    else g.forEach(q => { if (!hasFiles(q)) reasons.push({ n: q.n, reason: 'no file list' }) })
+    return { groups: g.length ? [g] : [], reasons, overlapWith }
+  }
+  if (parallel) {
+    ready.forEach((q, i) => {
+      const earlier = ready.slice(0, i).filter(e => shared(e, q).length).map(e => e.n)
+      if (earlier.length) overlapWith[q.n] = earlier
+    })
+    return { groups: ready.map(q => [q]), reasons, overlapWith }
+  }
+  const parent = ready.map((_, i) => i)
+  const root = i => (parent[i] === i ? i : (parent[i] = root(parent[i])))
+  for (let i = 0; i < ready.length; i++) for (let j = i + 1; j < ready.length; j++) {
+    if (shared(ready[i], ready[j]).length) parent[root(j)] = root(i)
+  }
+  const byRoot = {}
+  ready.forEach((q, i) => { (byRoot[root(i)] = byRoot[root(i)] || []).push(q) })
+  const groups = Object.keys(byRoot).map(k => byRoot[k])
+  for (const g of groups) {
+    for (let k = 1; k < g.length; k++) {
+      let via = null
+      for (let e = k - 1; e >= 0 && !via; e--) if (shared(g[e], g[k]).length) via = g[e]
+      if (via) { reasons.push({ n: g[k].n, after: g[k - 1].n, via: via.n, files: show(shared(via, g[k])) }); continue }
+      const later = g.slice(k + 1).find(l => shared(g[k], l).length)
+      // Defensive: union-find only groups g[k] through a shared file, so `later` exists when `via` is null.
+      if (!later) { reasons.push({ n: g[k].n, after: g[k - 1].n }); continue }
+      reasons.push({ n: g[k].n, after: g[k - 1].n, via: later.n, files: show(shared(g[k], later)), linked: true })
+    }
+  }
+  return { groups, reasons, overlapWith }
+}
+
+// One sentence for an entry of groupQuests().reasons: the log and the final summary print it as it is.
+function reasonLine(r) {
+  if (r.reason === 'no file list') return `#${r.n} has no planned file list: every quest runs in order`
+  if (r.reason === 'sequential') return `#${r.n} runs after #${r.after} (--sequential)`
+  const fl = (r.files || []).join(', ')
+  if (r.via === undefined) return `#${r.n} runs after #${r.after}`
+  if (r.linked) return `#${r.n} runs after #${r.after} (linked through #${r.via}: shares ${fl})`
+  if (r.via !== r.after) return `#${r.n} runs after #${r.after} (shares ${fl} with #${r.via})`
+  return `#${r.n} runs after #${r.after} (shares ${fl})`
+}
+// A quest that did not merge (and was not merged already) still waits for a person.
+const notMerged = q => q.outcome !== 'merged' && q.outcome !== 'already-merged'
 
 // ---- quest main ----
 
@@ -2110,7 +2188,7 @@ function resultLineCore(q) {
   if (q.outcome === 'already-merged') return `${head} already merged: PR #${q.pr}`
   if (q.outcome === 'merged') return `${head} PR #${q.pr} merged after ${q.botRound} bot rounds`
   const kl = q.limits.length ? `; ${q.limits.length} known limits under Risks` : ''
-  const overlap = q.overlaps ? `; overlaps #${q.overlaps}: run /chaos:quest #${q.n} again after #${q.overlaps} merges` : ''
+  const overlap = q.overlaps ? (q.overlapsMerged ? `; overlaps #${q.overlaps} (merged): run /chaos:quest #${q.n} again` : `; overlaps #${q.overlaps}: run /chaos:quest #${q.n} again after #${q.overlaps} merges`) : ''
   if (q.outcome === 'handed-over') {
     const who = C.after.request_review.length ? `; review requested from ${C.after.request_review.map(x => `@${x}`).join(', ')}` : ''
     const bot = q.botVerdict ? ` (bot: ${q.botVerdict}${kl})` : (q.stopReason === 'no-bot' ? ' (no review bot)' : '')
@@ -2144,7 +2222,7 @@ const quests = A.issues.map(i => ({
   prState: i.pr_state || null, planCommentIds: i.plan_comment_ids || [], answers: Array.isArray(i.answers) ? i.answers : [],
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
-  wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, trial: null, fallbacks: [], marks: [], loops: [], roundVerdicts: [], botRounds: [],
+  wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, overlapsMerged: false, trial: null, fallbacks: [], marks: [], loops: [], roundVerdicts: [], botRounds: [],
   scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
   builder: null, syncs: 0, syncNotes: [], syncResolved: [],
 }))
@@ -2196,30 +2274,20 @@ phase('Plan')
 const planning = quests.filter(q => !q.outcome && (q.start === 'plan' || q.start === 'capture'))
 await parallel(planning.map(q => () => guard(q, () => planStage(q))))
 
-// Group the quests that share a planned path (connected components). A quest with no file
-// list overlaps every other quest and runs last. --sequential makes one group.
+// Group the quests that share a planned path (connected components), not counting append-only
+// paths such as CHANGELOG.md. A quest with no file list runs last in one group. --sequential makes
+// one group; --parallel builds every quest at once (#156).
 const ready = planning.filter(q => !q.outcome)
-let groups
-if (A.sequential || ready.some(q => !q.files || !q.files.length)) {
-  groups = [ready.filter(q => q.files && q.files.length).concat(ready.filter(q => !q.files || !q.files.length))].filter(g => g.length)
-} else {
-  const parent = ready.map((_, i) => i)
-  const root = i => (parent[i] === i ? i : (parent[i] = root(parent[i])))
-  for (let i = 0; i < ready.length; i++) for (let j = i + 1; j < ready.length; j++) {
-    if (ready[i].files.some(f => ready[j].files.includes(f))) parent[root(j)] = root(i)
-  }
-  const byRoot = {}
-  ready.forEach((q, i) => { (byRoot[root(i)] = byRoot[root(i)] || []).push(q) })
-  groups = Object.keys(byRoot).map(k => byRoot[k])
-}
-if (groups.some(g => g.length > 1)) log(`Quests that share files run in order: ${groups.filter(g => g.length > 1).map(g => g.map(q => `#${q.n}`).join(' → ')).join('; ')}`)
+const { groups, reasons: orderReasons, overlapWith } = groupQuests(ready, { sequential: A.sequential, parallel: A.parallel, appendOnly: C.batch.append_only })
+if (orderReasons.some(r => r.reason === 'sequential')) log('--sequential: every quest runs in order')
+for (const r of orderReasons) if (r.reason !== 'sequential') log(reasonLine(r))
 
 phase('Build')
 await parallel(groups.map(g => async () => {
   let prev = null
   for (const q of g) {
     const fetchBase = !!(prev && prev.outcome === 'merged')
-    if (prev && prev.outcome !== 'merged' && prev.outcome !== 'already-merged') q.overlaps = prev.n
+    if (prev && notMerged(prev)) q.overlaps = prev.n
     await guard(q, async () => {
       await worktreeStage(q, fetchBase)
       await buildStage(q)
@@ -2230,6 +2298,18 @@ await parallel(groups.map(g => async () => {
   }
 }))
 await Promise.all(resumed)
+// --parallel: q may hand over before an earlier quest that shares a path merges, so keep the hint (#156).
+// Runs after every outcome is final. The hint stays when the sharer merged: q was built without it and needs a re-run.
+// overlapWith is empty unless parallel won; the guard keeps the build loop's prev.n value in the default case.
+for (const q of ready) {
+  const w = overlapWith[q.n]
+  if (A.parallel && !A.sequential && w && w.length && notMerged(q)) {
+    // Name the last sharer that is still open, so the re-run hint is final. Fall back to the last sharer when all merged.
+    const open = w.filter(n => { const s = quests.find(x => x.n === n); return s && notMerged(s) })
+    q.overlaps = open.length ? open[open.length - 1] : w[w.length - 1]
+    q.overlapsMerged = !open.length
+  }
+}
 
 // After the build: warn when two quests change the same file that their plans did not name.
 const batchWarnings = []
@@ -2237,6 +2317,7 @@ for (let i = 0; i < quests.length; i++) for (let j = i + 1; j < quests.length; j
   const a = quests[i]
   const b = quests[j]
   for (const f of (a.realFiles || []).filter(x => (b.realFiles || []).includes(x))) {
+    if (isAppendOnly(f, C.batch.append_only)) continue
     if (!(a.files || []).includes(f) || !(b.files || []).includes(f)) batchWarnings.push(`#${a.n} and #${b.n} both change ${f}, which their plans did not both name`)
   }
 }
@@ -2245,12 +2326,13 @@ return {
   version: 2,
   warnings,
   batch_warnings: batchWarnings,
+  order_reasons: orderReasons.map(r => Object.assign({}, r, { line: reasonLine(r) })),
   agent_calls: calls,
   quests: quests.map(q => ({
     n: q.n, result: q.outcome === 'stopped' ? q.stopReason : q.outcome, stop_reason: q.stopReason, line: resultLine(q),
     pr: q.pr, url: q.url, branch: q.branchName, worktree: q.wt, issue_dir: q.dir, lock: `${q.dir}/lock`,
     bot_round: q.botRound, bot_verdict: q.botVerdict, known_limits: q.limits.map(e => e.id), dropped_limits: q.dropped,
-    plan_urls: q.planUrls, overlaps: q.overlaps, why: q.why, detail: q.detail,
+    plan_urls: q.planUrls, overlaps: q.overlaps, overlaps_merged: q.overlapsMerged, why: q.why, detail: q.detail,
     timings: timingsOf(q),
     log: questStats(q),
     fallbacks: q.fallbacks.map(f => ({ agent: f.agent, stage: f.stage, round: f.round })),

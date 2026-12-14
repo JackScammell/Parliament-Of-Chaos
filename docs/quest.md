@@ -463,13 +463,35 @@ collaborator) and run the command again. The capture stage reads the answers.
 ## Many issues in one run
 
 - Quests run in parallel. After every plan is ready, quests that share a planned
-  file run one after the other, in the order given. `--sequential` runs every
-  quest in order.
+  file run one after the other, in the order given. Files that are append-only
+  do not count (see below). `--sequential` runs every quest in order.
+- Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
+  append-only by default, because the sync step joins two changelog edits safely.
+  A repository can name more exact paths in the charter key `batch.append_only`.
+  `README.md` is not on the default list: its lines are edited, not only added.
+  List only files that quests add to, never files that quests edit. Two edits to the
+  same line conflict, and the sync step then sends the conflict to the resolve agent like any code conflict.
+- When quests still run in order, the run logs the files that caused the order
+  before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
+  The result also lists them in `order_reasons`, each with a `line` that holds this text.
+- `--parallel` builds every quest at the same time, even when plans share files.
+  Merge the pull requests one at a time. A quest that shares a path with an earlier
+  quest and did not merge gets the `overlaps` hint. With merges on, `--parallel` can
+  auto-merge code conflict resolutions that no person read. Use it with merges off,
+  or check the synced pull requests. `--sequential` wins when both arrive.
+  A quest with no planned file list gets no `overlaps` hint under `--parallel`; the
+  `batch_warnings` check after the build still applies.
+- Speed: with merges on, each later quest can need one sync and one more bot round
+  for each sibling that merges first (up to 3 syncs). A batch of 3 does not finish 3
+  times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
   `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
   stack branches. After you merge one pull request of a batch, run `/chaos:quest`
   again: the sync step brings the other pull requests up to date.
+  Under `--parallel`, when every quest that shares a path has merged, the line says
+  `overlaps #<m> (merged): run /chaos:quest #<n> again`, because the quest was built
+  without that change.
 - The runtime runs about 6 agents at a time in one workflow; extra calls wait.
   One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
   Raise it only when your Claude Code version runs more agents at a time.
@@ -614,6 +636,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
+| `batch.append_only` | `[]` | Exact repo-relative paths that quests only add to. They add to the built-in `CHANGELOG.md` rule and do not make quests wait for each other. |
 | `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 
