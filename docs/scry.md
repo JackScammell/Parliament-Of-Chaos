@@ -41,7 +41,7 @@ When the file list was cut by `--max-files`, every count is a lower bound.
 The report file never shows the file, line or text of a sensitive finding, in
 any repository. A row is sensitive when any of these is true: the source is a
 security or privacy reviewer, the source is empty, the severity is `high` or
-`critical`, `sensitive` is `true`, or the title or summary holds a sensitive
+`critical`, `sensitive` is `true` or any other non-null value that is not a boolean (for example "true" or 0), or the title or summary holds a sensitive
 word. So a high-severity performance finding is also hidden. The single source
 is `is_sensitive` in `src/ward/ward.py`. The report file shows only the kind,
 the guard, the severity and the count. The title becomes "Security or privacy
