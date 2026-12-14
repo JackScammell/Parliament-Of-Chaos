@@ -503,6 +503,9 @@ Display only.
    ends with a note such as "Reviewer grumpy-security-nag fell back to
    general-purpose 2x." A line can hold a `; took plan 6m, build 31m` part
    (the minutes of each stage that reported times).
+   Under `--parallel`, when every quest that shares a path has merged, the quest
+   carries `overlaps_merged` and its line reads `overlaps #<m> (merged): run
+   /chaos:quest #<n> again`. Print that line as it is.
    Print it as it is. It comes before any fallback note. Example lines:
    - `#118 → PR #130 merged after 2 bot rounds; took plan 6m, build 31m, ship 2m, bot 40m, after 3m`
    - `#120 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again; took plan 6m. Reviewer grumpy-security-nag fell back to general-purpose 1x.`
