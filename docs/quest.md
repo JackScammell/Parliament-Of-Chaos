@@ -465,12 +465,14 @@ collaborator) and run the command again. The capture stage reads the answers.
   `README.md` is not on the default list: its lines are edited, not only added.
 - When quests still run in order, the run logs the files that caused the order
   before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
-  The result also lists them in `order_reasons`.
+  The result also lists them in `order_reasons`, each with a `line` that holds this text.
 - `--parallel` builds every quest at the same time, even when plans share files.
   Merge the pull requests one at a time. A quest that shares a path with an earlier
   quest and did not merge gets the `overlaps` hint. With merges on, `--parallel` can
   auto-merge code conflict resolutions that no person read. Use it with merges off,
   or check the synced pull requests. `--sequential` wins when both arrive.
+  A quest with no planned file list gets no `overlaps` hint under `--parallel`; the
+  `batch_warnings` check after the build still applies.
 - Speed: with merges on, each later quest can need one sync and one more bot round
   for each sibling that merges first (up to 3 syncs). A batch of 3 does not finish 3
   times faster.

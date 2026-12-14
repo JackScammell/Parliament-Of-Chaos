@@ -496,8 +496,8 @@ Display only.
    added this way counts only after a person merges the charter pull request;
    then run `/chaos:quest` again.
 5. Print each entry of `warnings` (charter warnings), then each entry of
-   `batch_warnings`, then the files in each entry of `order_reasons` that has
-   `files` (they name why quests run in order).
+   `batch_warnings`, then the `line` of each entry of `order_reasons` as it is
+   (for example `#2 runs after #1 (shares a.js)`; it names why quests run in order).
 6. Print one line for each skipped issue (steps 3–5), then the `line` of each
    quest, in the order the person gave. When a reviewer fell back, its line
    ends with a note such as "Reviewer grumpy-security-nag fell back to

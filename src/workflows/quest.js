@@ -877,6 +877,18 @@ function groupQuests(ready, { sequential = false, parallel = false, appendOnly =
   return { groups, reasons, overlapWith }
 }
 
+// One sentence for an entry of groupQuests().reasons: the log and the final summary print it as it is.
+function reasonLine(r) {
+  if (r.reason === 'no file list') return `#${r.n} has no planned file list: every quest runs in order`
+  if (r.reason === 'sequential') return `#${r.n} runs after #${r.after} (--sequential)`
+  const fl = (r.files || []).join(', ')
+  if (r.linked) return `#${r.n} runs after #${r.after} (linked through #${r.via}: shares ${fl})`
+  if (r.via !== r.after) return `#${r.n} runs after #${r.after} (shares ${fl} with #${r.via})`
+  return `#${r.n} runs after #${r.after} (shares ${fl})`
+}
+// A quest that did not merge (and was not merged already) still waits for a person.
+const notMerged = q => q.outcome !== 'merged' && q.outcome !== 'already-merged'
+
 // ---- quest main ----
 
 // src/trial/trial.sh skips this exact line in trial.args (#135); scripts/ci/trial_fixture.sh checks that the two match.
@@ -2228,25 +2240,15 @@ await parallel(planning.map(q => () => guard(q, () => planStage(q))))
 // one group; --parallel builds every quest at once (#156).
 const ready = planning.filter(q => !q.outcome)
 const { groups, reasons: orderReasons, overlapWith } = groupQuests(ready, { sequential: A.sequential, parallel: A.parallel, appendOnly: C.batch.append_only })
-for (const r of orderReasons) {
-  if (r.reason === 'sequential') { log('--sequential: every quest runs in order'); break }
-}
-for (const r of orderReasons) {
-  if (r.reason === 'no file list') log(`#${r.n} has no planned file list: every quest runs in order`)
-  else if (r.reason !== 'sequential') {
-    const fl = r.files.join(', ')
-    log(r.linked ? `#${r.n} runs after #${r.after} (linked through #${r.via}: shares ${fl})`
-      : r.via !== r.after ? `#${r.n} runs after #${r.after} (shares ${fl} with #${r.via})`
-        : `#${r.n} runs after #${r.after} (shares ${fl})`)
-  }
-}
+if (orderReasons.some(r => r.reason === 'sequential')) log('--sequential: every quest runs in order')
+for (const r of orderReasons) if (r.reason !== 'sequential') log(reasonLine(r))
 
 phase('Build')
 await parallel(groups.map(g => async () => {
   let prev = null
   for (const q of g) {
     const fetchBase = !!(prev && prev.outcome === 'merged')
-    if (prev && prev.outcome !== 'merged' && prev.outcome !== 'already-merged') q.overlaps = prev.n
+    if (prev && notMerged(prev)) q.overlaps = prev.n
     await guard(q, async () => {
       await worktreeStage(q, fetchBase)
       await buildStage(q)
@@ -2257,11 +2259,9 @@ await parallel(groups.map(g => async () => {
   }
 }))
 // --parallel: q may hand over before an earlier quest that shares a path merges, so keep the hint (#156).
-if (A.parallel && !A.sequential) {
-  for (const q of ready) {
-    const w = overlapWith[q.n]
-    if (w && w.length && q.outcome !== 'merged' && q.outcome !== 'already-merged') q.overlaps = w[w.length - 1]
-  }
+for (const q of ready) {
+  const w = overlapWith[q.n]
+  if (w && w.length && notMerged(q)) q.overlaps = w[w.length - 1]
 }
 await Promise.all(resumed)
 
@@ -2280,7 +2280,7 @@ return {
   version: 2,
   warnings,
   batch_warnings: batchWarnings,
-  order_reasons: orderReasons,
+  order_reasons: orderReasons.map(r => Object.assign({}, r, { line: reasonLine(r) })),
   agent_calls: calls,
   quests: quests.map(q => ({
     n: q.n, result: q.outcome === 'stopped' ? q.stopReason : q.outcome, stop_reason: q.stopReason, line: resultLine(q),
