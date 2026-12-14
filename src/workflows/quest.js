@@ -365,6 +365,31 @@ function sameSha(full, known) {
 }
 function sameHead(a, b) { return sameSha(a, b) || sameSha(b, a) }
 
+// The check rows for the verdict and the PR table. Seconds come only from checks_line
+// (printed by trial.sh status); report.checks[].seconds is ignored.
+// Index and seconds are capped at 9 digits so Number() stays exact; a longer value makes the line unreadable.
+function trialChecks(report) {
+  const checks = Array.isArray(report.checks) ? report.checks : []
+  const m = String(report.checks_line || '').trim().match(/^TRIAL checks((?: \d{1,9}:(?:pass|fail|timeout):\d{1,9})*)$/)
+  const secs = new Map()
+  let ok = !!m
+  if (m) for (const e of m[1].split(' ').filter(Boolean)) {
+    const [i, , sec] = e.split(':')
+    if (secs.has(Number(i))) ok = false
+    secs.set(Number(i), Number(sec))
+  }
+  const rows = checks.map(c => {
+    let fe = ''
+    if (c.status !== 'pass') {
+      // replace <, > and backticks before redact(), so the <path>/<secret> markers stay readable
+      fe = redact(String(c.first_error || '').split('\n')[0].replace(/[<>]/g, "'").replace(/`/g, "'")).trim().slice(0, 200)
+      if (!fe) fe = `read checks/${c.i}.log`
+    }
+    return { i: c.i, command: c.command, status: c.status, seconds: ok && secs.has(c.i) ? secs.get(c.i) : null, first_error: fe }
+  })
+  return { rows, line_ok: ok }
+}
+
 // The trial result as a review verdict (section 7.2). Every finding is high, with a stable section.
 function trialVerdict(report, mode, scroll, C) {
   if (!report) return null
@@ -372,7 +397,8 @@ function trialVerdict(report, mode, scroll, C) {
   const F = (what, section, fix) => fs.push({ severity: 'high', what, where: { section }, fix: redact(fix || ''), source: 'trial' })
   const shape = why => F('trial report does not match the run', 'trial:report', why)
   const cmds = C.checks.commands
-  const checks = Array.isArray(report.checks) ? report.checks : []
+  const tc = trialChecks(report)
+  const checks = tc.rows // one source for the index, count and finding checks
   const steps = Array.isArray(report.steps) ? report.steps : []
   const idx = checks.map(c => c.i)
   if (checks.length !== cmds.length || cmds.some((_, i) => idx.filter(x => x === i + 1).length !== 1)) shape(`${checks.length} check results for ${cmds.length} check commands`)
@@ -393,14 +419,15 @@ function trialVerdict(report, mode, scroll, C) {
       if (m && !ev.some(x => new RegExp(`(?:^|/)S${m[1]}\\.txt$`).test(String(x)))) shape(`screenshot S${m[1]} has no S${m[1]}.txt`)
     }
   }
+  // An agent may paste the TRIAL checks line too; the status line is always the last line.
   // trial.sh prints the HEAD it read itself; the report head must be the same SHA.
-  const st = String(report.status_line || '').match(/^TRIAL status (pass|fail) checks=(\d+)\/(\d+) shots=(\d+) head=([0-9a-f]{40})$/)
+  const st = String(report.status_line || '').trim().split('\n').pop().match(/^TRIAL status (pass|fail) checks=(\d+)\/(\d+) shots=(\d+) head=([0-9a-f]{40})$/)
   const pngs = new Set(steps.flatMap(s => (Array.isArray(s.evidence) ? s.evidence : []).filter(e => /\.png$/.test(String(e)))))
   if (!st) shape('no status line')
   else if (Number(st[2]) !== checks.filter(c => c.status === 'pass').length || Number(st[3]) !== cmds.length || Number(st[4]) !== pngs.size) shape('the status line counts differ from the report')
   else if (!sameHead(st[5], String(report.head || ''))) shape('the status line head differs from the report head')
   else if (st[1] === 'fail' && checks.every(c => c.status === 'pass') && report.up !== 'fail') F('trial prepare or seed fails', 'trial:prepare', 'read checks/prepare.log and checks/seed.log')
-  checks.forEach(c => { if (c.status !== 'pass') F(`trial check fails: ${cell(cmds[c.i - 1] || c.command || `check ${c.i}`)}`, `trial:check:${c.i}`, c.first_error) })
+  tc.rows.forEach(c => { if (c.status !== 'pass') F(`trial check fails: ${cell(cmds[c.i - 1] || c.command || `check ${c.i}`)}`, `trial:check:${c.i}`, c.first_error) })
   if (report.up === 'fail') F('trial app not ready', 'trial:up', 'the app did not answer on the ready address; read checks/up.log')
   if (mode === 'full' && sc && !sc.length && !String(scroll.no_steps_reason || '').trim()) F('trial scroll has no steps and no reason', 'trial:scroll', 'the scribe must write steps or a reason')
   for (const s of steps) {
@@ -408,7 +435,7 @@ function trialVerdict(report, mode, scroll, C) {
     if (s.result === 'fail') F(`trial step ${s.id} fails`, `trial:${s.id}`, `expected: ${(want && want.expect) || ''}; observed: ${s.observed || ''}`)
     else if (s.result === 'blocked' && !(report.up === 'fail' && s.code === 'app-down')) F(`trial step ${s.id} blocked: ${STEP_CODES.includes(s.code) ? s.code : 'tool-error'}`, `trial:${s.id}`, s.observed || '')
   }
-  return { verdict: fs.length ? 'REJECT' : 'APPROVE', findings: fs, head: st ? st[5] : '' }
+  return { verdict: fs.length ? 'REJECT' : 'APPROVE', findings: fs, head: st ? st[5] : '', checks: tc.rows, checks_line_ok: tc.line_ok }
 }
 
 // The PR block (section 7.3). No log text, values, paths or hosts.
@@ -425,7 +452,7 @@ function trialMarkdown(trial, C) {
     out.push(`**Trial** on \`${String(trial.head || '').slice(0, 7)}\`, mode \`${C.trial.mode}\`: ${cell(ev.summary || trial.status)}.`)
     if ((ev.checks || []).length) {
       out.push('', '| Check | Result | Seconds |', '|---|---|---|')
-      for (const c of ev.checks) out.push(`| ${c.i}. \`${cell(C.checks.commands[c.i - 1] || c.command)}\` | ${cell(c.status)} | ${Number(c.seconds) || 0} |`)
+      for (const c of ev.checks) out.push(`| ${c.i}. \`${cell(C.checks.commands[c.i - 1] || c.command)}\` | ${cell(c.status)} | ${Number.isFinite(c.seconds) ? c.seconds : '-'} |`)
     }
     if ((ev.steps || []).length) {
       out.push('', '| Step | Action | Expect | Result |', '|---|---|---|---|')
@@ -874,9 +901,9 @@ const S = {
     steps: { type: 'array', items: { type: 'object', properties: { id: STR, from: STR, action: STR, expect: STR, evidence: { type: 'string', enum: ['screenshot', 'output', 'none'] } }, required: ['id', 'action', 'expect', 'evidence'] } },
   }, required: ['steps'] },
   trialReport: { type: 'object', properties: {
-    head: STR, guard: { type: 'string', enum: ['pass', 'refused', 'error'] }, guard_rows: { type: 'array', items: GUARD_ROW }, status_line: STR,
+    head: STR, guard: { type: 'string', enum: ['pass', 'refused', 'error'] }, guard_rows: { type: 'array', items: GUARD_ROW }, status_line: STR, checks_line: STR,
     browser: { type: 'string', enum: ['playwright-mcp', 'playwright-cli', 'none'] },
-    checks: { type: 'array', items: { type: 'object', properties: { i: INT, command: STR, status: { type: 'string', enum: ['pass', 'fail', 'timeout'] }, seconds: INT, first_error: STR }, required: ['i', 'status'] } },
+    checks: { type: 'array', items: { type: 'object', properties: { i: INT, command: STR, status: { type: 'string', enum: ['pass', 'fail', 'timeout'] }, first_error: STR }, required: ['i', 'status', 'first_error'] } },
     up: { type: 'string', enum: ['pass', 'fail', 'skipped'] },
     steps: { type: 'array', items: { type: 'object', properties: { id: STR, result: { type: 'string', enum: ['pass', 'fail', 'blocked'] }, code: STR, observed: STR, evidence: STRS, retried: BOOL }, required: ['id', 'result'] } },
   }, required: ['head', 'guard', 'checks', 'steps'] },
@@ -1092,7 +1119,7 @@ function reviewPrompt(q, ctx, a, round) {
   const trialEvidence = built && q.trial && q.trial.evidence.length ? `\nTrial evidence:\n${fence(q.trial.evidence)}` : ''
   const rd = q.trial && q.trial.run_dir
   const trialFilesHint = built && half === 'council' && rd && isTrialFilesReviewer(ctx, a)
-    ? `\nTrial files: compare ${rd}/report.json with ${rd}/checks.tsv, the logs in ${rd}/checks/ and ${rd}/shots/. A mismatch is a high finding with where.section "trial:report".`
+    ? `\nTrial files: compare the Trial evidence above and ${rd}/report.json with ${rd}/checks.tsv, the logs in ${rd}/checks/ and ${rd}/shots/. A difference in head, check status, the number of checks or a step result is a high finding with where.section "trial:report". The script takes each check's seconds from the TRIAL checks line, so a difference only in seconds or first_error in report.json is not a finding.`
     : ''
   const guard = built && half === 'council' ? guardLine(q, true) : ''
   const checkScope = a.floor ? '' : (ctx.checkScope || '') // the floor reads the whole diff (review-contract.md)
@@ -1451,8 +1478,8 @@ function runnerPrompt(q, k, tester) {
 ${argsBlock(trialArgsText(C, q.wt, k))}
 2. Run bash ${TRIAL_SH} guard ${td} --new-run. On exit 3, run nothing else: return guard "refused" and guard_rows (each row of ${rd}/guard.tsv as host, rule, source), checks [] and steps []. ${GUARD_ERROR_RULE}
 3. Run bash ${TRIAL_SH} prepare ${td}, then ${cmds.length ? `bash ${TRIAL_SH} check ${td} <i> for i = 1 to ${cmds.length}` : 'no checks (there are none)'}. A failed check does not stop the trial. On exit 3 from any call, do as step 2.`
-  const end = `At the end, always: bash ${TRIAL_SH} status ${td} (its line is status_line), then bash ${TRIAL_SH} down ${td}.
-Return the report: head (git -C ${q.wt} rev-parse HEAD; the expected head is ${q.head || 'unknown'}: report what git prints, even when it differs, and change nothing), guard, guard_rows, status_line, browser, checks (i, command, status, seconds, first_error: one short line from ${rd}/checks/<i>.log with no values, hosts or paths), up and steps. Save the same object to ${rd}/report.json. ${NO_LIVE} ${NO_PUSH} Change no repository file.`
+  const end = `At the end, always: bash ${TRIAL_SH} status ${td} (its last line is status_line; the line before it, which starts with TRIAL checks, is checks_line), then bash ${TRIAL_SH} down ${td}.
+Return the report: head (git -C ${q.wt} rev-parse HEAD; the expected head is ${q.head || 'unknown'}: report what git prints, even when it differs, and change nothing), guard, guard_rows, status_line, checks_line, browser, checks (i, command, status, first_error: "" for a check that passed, else one short line from ${rd}/checks/<i>.log with no values, hosts or paths), up and steps. Save the same object to ${rd}/report.json. ${NO_LIVE} ${NO_PUSH} Change no repository file.`
   if (!tester) return `${brief(q)}\nYou are the trial runner for quest #${q.n}, trial run ${k}: checks only.\n${common}\n4. Set up "skipped", browser "none" and steps [].\n${end}`
   return `${brief(q)}
 You are the trial tester for quest #${q.n}, trial run ${k}. Read ${A.plugin_root ? `${ROOT}/src/trial/tester.md` : 'src/trial/tester.md of the Parliament of Chaos plugin'} first and follow it.
@@ -1493,6 +1520,7 @@ async function trial(ctx) {
   const rh = String(report.head || ''), qh = String(q.head || '')
   if (!rh) v.findings.push({ severity: 'high', what: 'trial report has no head', where: { section: 'trial:report' }, fix: 'the runner must report the worktree HEAD it measured', source: 'trial' })
   else if (qh && !sameHead(rh, qh)) v.findings.push({ severity: 'high', what: 'trial ran on another head', where: { section: 'trial:report' }, fix: 'the worktree HEAD differs from the expected head', source: 'trial' })
+  if (!v.checks_line_ok) warnings.push(`#${q.n} trial ${k}: the TRIAL checks line is missing or cannot be read; check times show as -`)
   if (v.findings.length) v.verdict = 'REJECT'
   const steps = (report.steps || [])
   // Blocked: only blocked steps went wrong (no failed step and no failed check).
@@ -1510,7 +1538,7 @@ async function trial(ctx) {
     head, status, verdict: v.verdict, findings: v.findings, run: k, run_dir: `${trialDir(q)}/runs/${k}`,
     evidence: [{
       kind: 'trial', head, mode: C.trial.mode, status, summary, outside_hosts: C.trial.outside_hosts,
-      checks: (report.checks || []).map(c => ({ i: c.i, status: c.status, seconds: c.seconds || 0 })),
+      checks: v.checks.map(c => ({ i: c.i, status: c.status, seconds: c.seconds, first_error: c.first_error })),
       steps: steps.map(s => { const x = sc.find(y => y.id === s.id) || {}; return { id: s.id, action: x.action || '', expect: x.expect || '', result: s.result } }),
       scroll: sc.map(s => ({ id: s.id, from: s.from || '', action: s.action, expect: s.expect })),
       no_steps: tester && !sc.length ? q.scroll.no_steps_reason : '', shots,

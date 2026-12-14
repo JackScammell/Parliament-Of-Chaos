@@ -172,6 +172,7 @@ is not local, with the key name.
 | A step is blocked (`no-browser`, `not-isolated`, `external-redirect`, `sign-in`, `refused`, `tool-error`) | Fail (`trial:<id>`) |
 | The app is not ready | Fail (`trial:up`); its `app-down` steps add nothing |
 | The report does not match the checks, the scroll or the status line | Fail (`trial:report`) |
+| `report.json` differs from `checks.tsv` only in `seconds` or `first_error` | Not a finding (the times come from the `TRIAL checks` line) |
 | The status line has no `head=` with a full SHA, or its head is not the report head | Fail (`trial:report`) |
 | Mode `checks` with no check commands | Skipped (`skipped: no-checks`); not a pass, and the merge rule allows it |
 | The trial report has no head, or the trial ran on another head than the quest expected | Fail (`trial:report`) |
@@ -185,6 +186,17 @@ the head SHA, the mode, one row for each check and each step, the scroll in a
 `<details>` part and a "Screenshots" `<details>` part. It holds no log text,
 values, paths or hosts: `NAME=value` shows as `NAME=…`. A quest rewrites the
 block after each new trial.
+
+The time column comes from the `TRIAL checks` line that `trial.sh status` prints
+before its last line, for example `TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:pass:9`.
+Each entry is `<index>:<status>:<seconds>`. The last run of a check counts, and
+`prepare`, `seed` and `up` are left out. With no checks the line is bare
+`TRIAL checks`. A `-` in the time column means that the line was missing, could
+not be read (bad grammar, an `x` time, a number with more than 9 digits or a repeated index), or had no entry for that check. Only a
+missing or unreadable line gives the one warning. The check result still counts.
+For a check that did not pass, the quest keeps the first line of `first_error`,
+changes `<`, `>` and backticks to `'`, then redacts it and cuts it to 200
+characters. If it is empty, the fix text is `read checks/<i>.log`.
 
 ## Screenshots
 
@@ -281,6 +293,8 @@ of the process), and it is safe to run twice.
 2. The workflow script cannot read files. It checks the report shape and the
    status line (which carries the HEAD that `trial.sh` read), and a council
    member compares the files. A tester that fakes both is not caught.
+   The times come from the `TRIAL checks` line, which the agent copies. This
+   line is not a guard: only the status line counts and head protect the result.
 3. The scribe is told not to read the code, but it can. In `/chaos:trial` it
    runs in the repository folder.
 4. On a public repository, anyone can see the screenshots; the gates are the

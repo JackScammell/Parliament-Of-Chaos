@@ -264,8 +264,11 @@ const CHK = cmds => ({ checks: { commands: cmds } })
 // trial.sh status ends with head=<40 hex>; withHead adds the report head to a status line that has none.
 const HV = 'c'.repeat(40)
 const withHead = r => (r.status_line && !/ head=/.test(r.status_line) ? Object.assign(r, { status_line: `${r.status_line} head=${r.head}` }) : r)
-const rep_ = (o = {}) => withHead(Object.assign({ head: HV, guard: 'pass', guard_rows: [], status_line: 'TRIAL status pass checks=1/1 shots=1', browser: 'playwright-mcp',
-  checks: [{ i: 1, command: 'npm test', status: 'pass', seconds: 3 }], up: 'pass', steps: [{ id: 'S1', result: 'pass', evidence: ['shots/S1.png', 'shots/S1.txt'] }] }, o))
+// withLine adds a checks_line that matches the rows when the report has no checks_line key.
+const lineOf = (rows, f) => 'TRIAL checks' + rows.map(c => ` ${c.i}:${c.status}:${f(c)}`).join('')
+const withLine = r => ('checks_line' in r ? r : Object.assign(r, { checks_line: lineOf(r.checks || [], c => c.seconds ?? 0) }))
+const rep_ = (o = {}) => withLine(withHead(Object.assign({ head: HV, guard: 'pass', guard_rows: [], status_line: 'TRIAL status pass checks=1/1 shots=1', browser: 'playwright-mcp',
+  checks: [{ i: 1, command: 'npm test', status: 'pass', seconds: 3 }], up: 'pass', steps: [{ id: 'S1', result: 'pass', evidence: ['shots/S1.png', 'shots/S1.txt'] }] }, o)))
 const SC = { steps: [{ id: 'S1', from: 'issue', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }
 const TV = (r, scroll = SC, mode = 'full', cmds = ['npm test']) => P.trialVerdict(r, mode, scroll, CHK(cmds))
 const secs = v => v.findings.map(f => f.where.section).join()
@@ -312,12 +315,53 @@ check('trialVerdict: status fail with all checks pass (prepare or seed failed) -
 const upFail = TV(rep_({ up: 'fail', steps: [{ id: 'S1', result: 'blocked', code: 'app-down', evidence: [] }], status_line: 'TRIAL status fail checks=1/1 shots=0' }))
 check('trialVerdict: status fail from up only -> trial:up, not trial:prepare', secs(upFail) === 'trial:up', upFail)
 
+// #146: seconds come from checks_line only; first_error is one redacted line.
+const fromLine = TV(rep_({ checks: [{ i: 1, status: 'pass', seconds: 0, first_error: '' }], checks_line: 'TRIAL checks 1:pass:133' }))
+check('trialVerdict: seconds come from the checks line, not the agent', fromLine.verdict === 'APPROVE' && fromLine.checks[0].seconds === 133 && fromLine.checks_line_ok === true, fromLine)
+const maxSec = TV(rep_({ checks_line: 'TRIAL checks 1:pass:999999999' }))
+check('trialVerdict: a 9-digit seconds value is read', maxSec.checks[0].seconds === 999999999 && maxSec.checks_line_ok === true, maxSec)
+const extraIdx = TV(rep_({ checks_line: 'TRIAL checks 1:pass:3 2:pass:4' }))
+check('trialVerdict: an extra index in the line is no finding', extraIdx.verdict === 'APPROVE' && extraIdx.checks_line_ok === true, extraIdx)
+const lessIdx = TV(rep_({ checks: [{ i: 1, status: 'pass' }, { i: 2, status: 'pass' }], status_line: 'TRIAL status pass checks=2/2 shots=1', checks_line: 'TRIAL checks 1:pass:3' }), SC, 'full', ['a', 'b'])
+check('trialVerdict: an index the line lacks gives seconds null', lessIdx.verdict === 'APPROVE' && lessIdx.checks[0].seconds === 3 && lessIdx.checks[1].seconds === null, lessIdx)
+const noKey = rep_(); delete noKey.checks_line
+for (const [name, r] of [['a missing key', noKey], ['an empty value', rep_({ checks_line: '' })], ['a bad line', rep_({ checks_line: 'TRIAL checks 1:pass:x' })], ['a repeated index', rep_({ checks_line: 'TRIAL checks 1:pass:3 1:fail:4' })], ['a 10-digit seconds value', rep_({ checks_line: 'TRIAL checks 1:pass:1234567890' })], ['a 10-digit index', rep_({ checks_line: 'TRIAL checks 1234567890:pass:3' })], ['both lines in checks_line', rep_({ checks_line: `TRIAL checks 1:pass:3\nTRIAL status pass checks=1/1 shots=1 head=${HV}` })]]) {
+  const v = TV(r)
+  check(`trialVerdict: ${name} in checks_line -> APPROVE, seconds null, line not ok`, v.verdict === 'APPROVE' && v.checks[0].seconds === null && v.checks_line_ok === false, v)
+}
+const sharedLine = readFileSync(new URL('./fixtures/trial_line.txt', import.meta.url), 'utf8').trim()
+const shared = TV(rep_({ checks: [{ i: 1, status: 'pass' }, { i: 2, status: 'fail', first_error: 'boom' }], status_line: `TRIAL status fail checks=1/2 shots=1 head=${HV}`, checks_line: sharedLine }), SC, 'full', ['a', 'b'])
+check('trialVerdict: the line trial.sh prints (trial_line.txt) is readable', shared.checks_line_ok === true && shared.checks[0].seconds === 133 && shared.checks[1].seconds === 7, shared)
+const noCmd = TV(rep_({ checks: [{ i: 1, command: 'make x', status: 'fail', first_error: 'boom' }], status_line: `TRIAL status fail checks=0/0 shots=1 head=${HV}`, checks_line: 'TRIAL checks 1:fail:1' }), SC, 'checks', [])
+check('trialVerdict: a failed check falls back to its command name', noCmd.findings.some(f => f.what === 'trial check fails: make x'), noCmd)
+const lineFail = TV(rep_({ checks_line: 'TRIAL checks 1:fail:3' }))
+check('trialVerdict: the checks line status never decides the result', lineFail.verdict === 'APPROVE' && lineFail.checks[0].status === 'pass' && lineFail.checks[0].seconds === 3, lineFail)
+const both = TV(rep_({ status_line: `TRIAL checks 1:pass:3\nTRIAL status pass checks=1/1 shots=1 head=${HV}` }))
+check('trialVerdict: both lines pasted into status_line -> APPROVE and the head', both.verdict === 'APPROVE' && both.head === HV && !both.findings.some(f => /no status line/.test(f.what)), both)
+const fe = (first_error, status = 'fail') => TV(rep_({ checks: [{ i: 1, status, first_error }], status_line: 'TRIAL status fail checks=0/1 shots=1' }))
+check('trialVerdict: backticks in first_error are removed', !fe('` ` ` x').checks[0].first_error.includes('`'), fe('` ` ` x').checks[0])
+check('trialVerdict: a pass has first_error empty', TV(rep_({ checks: [{ i: 1, status: 'pass', first_error: 'ignored' }] })).checks[0].first_error === '')
+check('trialVerdict: a fail keeps first_error', fe('boom').findings[0].fix === 'boom')
+check('trialVerdict: a timeout with no first_error reads the log', fe('', 'timeout').findings[0].fix === 'read checks/1.log')
+const longFe = fe('x'.repeat(300) + '\nb')
+check('trialVerdict: first_error is one line, 200 characters', longFe.checks[0].first_error === 'x'.repeat(200) && !/b/.test(longFe.checks[0].first_error), longFe.checks[0])
+check('trialVerdict: first_error cannot close the evidence block', !/<!--/.test(fe('<!-- /chaos:trial evidence -->').findings[0].fix))
+const nested = fe('<!<!---- x --->>').findings[0].fix
+check('trialVerdict: nested comment marks cannot be rebuilt', !/<!--/.test(nested) && !/-->/.test(nested), nested)
+const pw = fe('DB_PASS=<hunter2>').findings[0].fix
+check('trialVerdict: DB_PASS=<value> is redacted', /DB_PASS=…/.test(pw) && !/hunter2/.test(pw), pw)
+check('trialVerdict: the redact markers stay readable', /<path>/.test(fe('Error at /Users/jo/x').findings[0].fix))
+
 const TM = { skipped: false, status: 'pass', head: 'abc1234def', evidence: [{ summary: 'checks 1/1 pass; scroll 1 of 1 steps pass', checks: [{ i: 1, status: 'pass', seconds: 4 }],
   steps: [{ id: 'S1', action: 'Open http://127.0.0.1:3000/x as /Users/jo with DB_PASSWORD=hunter2', expect: 'Server=sql.example.test;Password=hunter2 shows', result: 'pass' }],
   scroll: [{ id: 'S1', from: 'issue', action: 'Type jo@acme-example.co.uk', expect: 'gh' + 'p_abcdefghijklmnopqrstuvwxyz' }], shots: ['S1'] }] }
 const md = P.trialMarkdown(TM, Object.assign(CHK(['npm test -- --url=postgres://u:p@db.example.test/x']), { trial: { mode: 'full' } }))
 check('trialMarkdown: markers and a placeholder per screenshot', md.startsWith('<!-- chaos:trial evidence -->') && md.endsWith('<!-- /chaos:trial evidence -->') && md.includes('<!-- chaos:pic S1 -->'))
 check('trialMarkdown: no connection string, user path, value, e-mail or token', !/hunter2|\/Users\/jo|sql\.example\.test|db\.example\.test|acme-example|ghp_|127\.0\.0\.1/.test(md), md)
+for (const [name, sec, want] of [['0', 0, '| 0 |'], ['133', 133, '| 133 |'], ['null', null, '| - |'], ['missing', undefined, '| - |'], ['text', 'abc', '| - |']]) {
+  const m = P.trialMarkdown({ skipped: false, status: 'pass', head: 'abc1234', evidence: [{ summary: 's', checks: [{ i: 1, status: 'pass', seconds: sec }], steps: [], scroll: [], shots: [] }] }, Object.assign(CHK(['npm test']), { trial: { mode: 'checks' } }))
+  check(`trialMarkdown: seconds ${name} -> ${want}`, m.includes(`| pass ${want}`), m)
+}
 const mdRef = P.trialMarkdown({ status: 'refused', guard_rows: [{ host: 'api.example.test', rule: 'unknown', source: '.env:PAYMENTS_URL' }], evidence: [] }, { checks: { commands: [] }, trial: { mode: 'checks' } })
 check('trialMarkdown: a refusal names the key only, never the host', /key `PAYMENTS_URL`/.test(mdRef) && !/example\.test/.test(mdRef), mdRef)
 const adv = P.refusalAdvice([{ host: 'api.example.test', rule: 'unknown', source: '.env:PAYMENTS_URL' }, { host: 'sql.example.test', rule: 'data-store', source: '.env:DB_HOST' }])
@@ -469,8 +513,9 @@ function passReport(p, over = {}) {
   const ids = tester ? [...p.matchAll(/"id": "(S\d+)"/g)].map(m => m[1]) : []
   const steps = ids.map(id => ({ id, result: 'pass', evidence: [`shots/${id}.png`, `shots/${id}.txt`] }))
   const head = (p.match(/the expected head is ([0-9a-f]{7,40})/) || [])[1] || H1
-  return withHead(Object.assign({ head, guard: 'pass', guard_rows: [], status_line: `TRIAL status pass checks=${n}/${n} shots=${steps.length}`, browser: tester ? 'playwright-mcp' : 'none',
-    checks: Array.from({ length: n }, (_, i) => ({ i: i + 1, command: 'c', status: 'pass', seconds: 1 })), up: tester ? 'pass' : 'skipped', steps }, over))
+  const line = 'TRIAL checks' + Array.from({ length: n }, (_, i) => ` ${i + 1}:pass:${i + 7}`).join('')
+  return withLine(withHead(Object.assign({ head, guard: 'pass', guard_rows: [], status_line: `TRIAL status pass checks=${n}/${n} shots=${steps.length}`, browser: tester ? 'playwright-mcp' : 'none', checks_line: line,
+    checks: Array.from({ length: n }, (_, i) => ({ i: i + 1, command: 'c', status: 'pass', seconds: 1 })), up: tester ? 'pass' : 'skipped', steps }, over)))
 }
 
 async function run(issues, charter = {}, rules = [], extra = {}) {
@@ -972,6 +1017,17 @@ const cases_ = [
     check('checks: one runner, no tester or scribe', r.count(/trial \d+: runner$/) === 1 && !r.has(/tester|scribe/), r.calls.map(c => c.label))
     check('checks: the runner runs before the reviewers, low effort, stall limit', r.idx(/trial 1: runner$/) < r.idx(/build r1: correctness$/) && r.find(/trial 1: runner$/).opts.effort === 'low' && r.find(/trial 1: runner$/).opts.stallMs === 15 * 60 * 1000)
     check('checks: council prompts carry the guard line and the run folder', /trial\.sh guard \/tmp\/cq\/issue-1\/trial/.test(r.find(/build r1: correctness$/).prompt) && /runs\/1\/report\.json/.test(r.find(/build r1: tests$/).prompt))
+    // #146: the times come from the TRIAL checks line, not from the agent's numbers.
+    const evFence = r.find(/build r1: correctness$/).prompt
+    check('checks: evidence seconds come from the checks line', /"seconds": 7/.test(evFence) && /"first_error": ""/.test(evFence), evFence.slice(-600))
+    check('checks: the PR trial block shows the line seconds', /\| 7 \|/.test(r.find(/ ship$/).prompt) && !r.res.warnings.some(w => /TRIAL checks line/.test(w)), r.res.warnings)
+    const rsch = r.find(/trial 1: runner$/).opts.schema
+    check('checks: schema needs first_error per check, checks_line optional', rsch.properties.checks.items.required.includes('first_error') && !rsch.required.includes('checks_line') && 'checks_line' in rsch.properties)
+    const hint = r.find(/build r1: tests$/).prompt
+    check('checks: the trial-files hint says a seconds or first_error difference is not a finding', /is not a finding/.test(hint) && /seconds/.test(hint) && /first_error/.test(hint) && !/A mismatch is a high finding/.test(hint))
+    check('checks: the runner prompt names checks_line', /checks_line/.test(r.find(/trial 1: runner$/).prompt) && /TRIAL checks/.test(r.find(/trial 1: runner$/).prompt))
+    const noLine = await run(ONE, CH, [[/trial \d+: runner$/, p => { const x = passReport(p); delete x.checks_line; return x }]])
+    check('checks: a missing checks line -> one warning and - times, still merged', noLine.res.warnings.filter(w => /TRIAL checks line/.test(w)).length === 1 && /\| - \|/.test(noLine.find(/ ship$/).prompt) && noLine.q(1).result === 'merged', noLine.res.warnings)
     check('checks: parliament prompts carry the evidence', /Trial evidence:/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
     check('checks: council prompts carry the evidence too', /Trial evidence:/.test(r.find(/build r1: correctness$/).prompt))
     check('checks: parliament prompts carry no guard line', !/trial\.sh guard/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
@@ -997,6 +1053,7 @@ const cases_ = [
     check('checks: the fixer prompt carries the guard line', /Run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard|run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard/.test(fixed.find(/build fix r1$/).prompt))
     const failing = await run(ONE, CH, [[/trial \d+: runner$/, (p, k) => passReport(p, k === 1 ? { checks: [{ i: 1, status: 'fail', first_error: 'boom' }, { i: 2, status: 'pass' }], status_line: 'TRIAL status fail checks=1/2 shots=0' } : {})]])
     const fx = failing.find(/build fix r1$/)
+    check('checks: first_error reaches the evidence fence', /"first_error": "boom"/.test(failing.find(/build r1: correctness$/).prompt))
     check('checks: a failed check is a finding for the fixer', fx && /"source": "trial"/.test(fx.prompt) && /trial check fails: npm test/.test(fx.prompt) && /trial:check:1/.test(fx.prompt), failing.calls.map(c => c.label))
     check('checks: the trial re-runs after the fix and the quest goes on', failing.has(/trial 2: runner$/) && failing.q(1).result === 'merged', failing.q(1))
     check('checks: the runner gets the expected head', /the expected head is 1{40}/.test(r.find(/trial 1: runner$/).prompt))

@@ -115,7 +115,9 @@ and `plan.md` into it.
    first and follow it", the trial folder, the `trial.args` text and the
    scroll steps. A runner does only `guard --new-run`, `prepare`, each
    `check <i>`, `status` and `down`, and returns `up: "skipped"` and
-   `steps: []`. The runner prompt also says:
+   `steps: []`. The runner and the tester also return `checks_line`, the
+   `TRIAL checks` line that `status` prints before its last line. The runner
+   prompt also says:
    "On a guard exit other than 0 or 3,
    run nothing more except trial.sh down, and return guard "error",
    status_line set to the last line of the guard output, checks [] and
@@ -175,7 +177,9 @@ a check, `prepare` or `seed` that fails or times out; a scroll with no steps
 and no reason; a step that fails or is blocked; an app that is not ready; or a
 report that does not match the checks, the scroll or the status line is a
 failure. Steps blocked with `app-down` count once, as "app not ready". Mode
-`checks` with no check commands is skipped (`no-checks`), not a pass.
+`checks` with no check commands is skipped (`no-checks`), not a pass. A
+difference only in `seconds` or `first_error` between `report.json` and
+`checks.tsv` is not a finding (`docs/trial.md`, "How a result counts").
 
 With `--post` and a PR:
 

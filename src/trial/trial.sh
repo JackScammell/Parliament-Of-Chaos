@@ -13,7 +13,8 @@
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
 #   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that
 #                       is uploaded) before an upload
-#   status              TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
+#   status              TRIAL checks <i>:<status>:<seconds> ...  (one line, then:)
+#                       TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
 #                       (<sha>: the workdir HEAD, 40 hex, or `unknown`)
 #   down                stop the app this folder started (safe twice)
 #
@@ -622,16 +623,37 @@ case "$CMD" in
   scan) do_scan "${3:-}" "${4:-}" ;;
   status)
     total="$(arg_list check | grep -c .)"
-    passed=0; bad=0
+    passed=0; bad=0; entries=''
     if [ -f "$RUN_DIR/checks.tsv" ]; then
-      passed="$(awk -F'\t' '{s[$1]=$2} END{n=0; for (k in s) if (k ~ /^[0-9]+$/ && s[k]=="pass") n++; print n}' "$RUN_DIR/checks.tsv")"
-      bad="$(awk -F'\t' '{s[$1]=$2} END{n=0; for (k in s) if (s[k]!="pass") n++; print n}' "$RUN_DIR/checks.tsv")"
+      # One pass: the last row of each key counts. Prints "<passed> <bad> <entries>",
+      # where entries are j:status:seconds for numeric keys in order (no sort needed).
+      read -r passed bad entries <<EOF_STATUS
+$(awk -F'\t' '
+  { s[$1] = $2; t[$1] = $3 }
+  END {
+    p = 0; b = 0; m = 0
+    for (k in s) {
+      if (s[k] != "pass") b++
+      if (k ~ /^[0-9]+$/) { if (s[k] == "pass") p++; if (k + 0 > m) m = k + 0 }
+    }
+    e = ""
+    for (j = 1; j <= m; j++) if (j in s) e = e (e == "" ? "" : " ") j ":" s[j] ":" (t[j] ~ /^[0-9]+$/ ? t[j] : "x")
+    print p, b, e
+  }' "$RUN_DIR/checks.tsv")
+EOF_STATUS
+      : "${passed:=0}" "${bad:=1}"
     fi
     shots=0; for f in "$RUN_DIR"/shots/S*.png; do [ -f "$f" ] && shots=$((shots + 1)); done
     if [ "$passed" -eq "$total" ] && [ "$bad" -eq 0 ]; then st=pass; else st=fail; fi
     # The head this script measured, so the merge gate does not rest on a typed value.
     head="$(git -C "$WORKDIR" rev-parse HEAD 2>/dev/null)"
     case "$head" in *[!0-9a-f]*|'') head=unknown ;; esac; [ "${#head}" -eq 40 ] || head=unknown
+    # Line grammar: TRIAL checks [<i>:<status>:<seconds> ...], for example
+    # "TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:pass:9". Numeric keys only.
+    # The quest reads numbers of 1 to 9 digits only; a longer number makes it treat the whole line as unreadable.
+    # <seconds> is x when checks.tsv has no number; the quest then treats the whole
+    # line as unreadable.
+    echo "TRIAL checks${entries:+ $entries}"
     echo "TRIAL status $st checks=$passed/$total shots=$shots head=$head"
     [ "$st" = pass ] && exit 0 || exit 1 ;;
   down) do_down; finish pass down ;;
