@@ -61,11 +61,11 @@ MAX_TOTAL_BYTES = 400 * 1024 * 1024   # work budget: file bytes read in one sear
 TURN_CHARS = 600
 RAW_CHARS = 20000        # text redacted per turn, before the cut
 KEEP_CHARS = 2000        # text kept per turn for scoring, after redaction
-# Output limit of the host shell tool that prints the JSON (30,000 characters). One place to change.
+# Output limit of the host shell tool that prints the JSON (30,000 characters).
 SHELL_OUTPUT_LIMIT = 30000
-# Cap on the JSON text of the turns, counted with keys and escapes. With the metadata, the whole
-# JSON stays under SHELL_OUTPUT_LIMIT.
-OUT_CAP_BYTES = 20 * 1024
+# Cap on the JSON text of the turns, counted with keys and escapes. It derives from the limit and
+# keeps 10 KB for the metadata, so the whole JSON stays under SHELL_OUTPUT_LIMIT.
+OUT_CAP_BYTES = SHELL_OUTPUT_LIMIT - 10 * 1024
 MAX_WINDOWS = 6
 WINDOW_SPAN = 2
 DEFAULT_DAYS = 30
