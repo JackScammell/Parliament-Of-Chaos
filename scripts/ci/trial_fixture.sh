@@ -60,12 +60,14 @@ left() { ps -A -o command= | LEFT_TEXT="$1" awk 'BEGIN { t = ENVIRON["LEFT_TEXT"
 # gone <text>: polls up to 5 s until no such process (see left) runs.
 gone() { local _; for _ in $(seq 1 20); do left "$1" || return 0; sleep 0.25; done; return 1; }
 # Positive control for left and gone: a broken left that never matches would make every "leaves nothing" check pass.
-# The command holds a regex metacharacter (the dot), so the fixed-string match is proven too.
+# The running command holds a dot. The second query holds two dots ("..") where the command holds "3.", so a regex
+# match would find the process and a fixed-string match must not.
 CTL="sleep 3.$$"
 sleep "3.$$" 2>/dev/null & CTL_PID=$!; PIDS="$PIDS $CTL_PID"
-sleep 0.3
-if left "$CTL"; then ok; else bad "control: left finds a running process"; fi
-if left "sleep 3x$$"; then bad "control: left matches as a fixed string, not a regex"; else ok; fi
+# Poll (as gone does) until the background sleep has exec'd and ps shows its command.
+FOUND=1; for _ in $(seq 1 20); do if left "$CTL"; then FOUND=0; break; fi; sleep 0.25; done
+if [ "$FOUND" -eq 0 ]; then ok; else bad "control: left finds a running process"; fi
+if left "sleep ..$$"; then bad "control: left matches as a fixed string, not a regex"; else ok; fi
 if left "${CTL%?}"; then bad "control: left does not match a prefix of the command"; else ok; fi
 kill "$CTL_PID" 2>/dev/null; wait "$CTL_PID" 2>/dev/null
 if gone "$CTL"; then ok; else bad "control: gone returns 0 after the kill"; fi
