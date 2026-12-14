@@ -1141,12 +1141,12 @@ Privacy:
 Privacy:
 
 - The report holds pattern titles, counts and proposals only. It never quotes what anyone wrote.
-- Before the report is kept, `lore.py check-report` blocks a run of 8 or more words that also occur in the excerpts, anything that `redact()` changes (paths, e-mail addresses, secrets, `NAME=value`), session ids, phone numbers, NI numbers and full dates. Month ranges (`YYYY-MM to YYYY-MM`) are allowed. If the check fails, the report is deleted and the marker does not move.
+- Before the report is kept, `lore.py check-report` blocks a run of 8 or more words that also occur in the excerpts, anything that `redact()` changes (paths, e-mail addresses, secrets, `NAME=value`), session ids, phone numbers, NI numbers and full dates. Month ranges (`YYYY-MM to YYYY-MM`) are allowed. If the check fails, no report is written to `docs/findings` and the marker does not move.
 - The script cannot detect a name or a host name written in the model's own words. The command tells the model to name no person. **Read the report before you commit it.** Erasing a committed report needs a history rewrite.
 - The model sees up to 200 redacted person turns, each cut to 300 characters. These turns stay in the current session record. No text leaves your computer except through the model session itself.
 - The draft report is written to a private temp folder. It is copied to `docs/findings/` only after both checks pass, and the temp folder is then removed.
 - The marker is one small file on this computer: `${CLAUDE_PLUGIN_DATA}/reckoning/<owner>/<repo>.json` (mode 600), with a `.lock` file beside it. When `CLAUDE_PLUGIN_DATA` is not set, it is `${CLAUDE_PROJECT_DIR}/.project-files/.telemetry/reckoning/<owner>/<repo>.json`. It holds only a time. Delete it to make the next run read the last 30 days. A second computer has its own marker.
-- A run reads at most 200 corrections. When more exist, the script keeps the oldest 200 and ends the window at the first one it dropped. The marker moves only to that time, so the next default run reads the rest.
+- A run reads at most 200 corrections. When more exist, the script keeps the oldest 200 and ends the window at the first one it dropped. The marker moves only to that time, so the next default run reads the rest. If more than 200 corrections share the oldest second, the run keeps all of that second.
 - Two limits of the report check: it blocks NI numbers, phone numbers and full dates only in the common shapes (for example `AB 12 34 56 C`, `07700.900.123`, `14/11/2026`, `14/11/90`). Other shapes pass, so read the report yourself.
 - A run with `--since` or `--until` never moves the marker.
 

@@ -600,9 +600,9 @@ def cmd_corrections(a):
         # (which moves to "until") never skips a dropped correction: the next run reads it.
         cut = found[MAX_CANDIDATES][0][0]
         kept = [f for f in found if f[0][0] < cut]
-        if not kept:                                   # more than 200 in one second: keep that second
+        if not kept:                                   # more than 200 in the oldest second: keep all of that second (may pass 200)
+            kept = [f for f in found if f[0][0] == cut]
             cut = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(calendar.timegm(time.strptime(cut, "%Y-%m-%dT%H:%M:%S")) + 1))
-            kept = found[:MAX_CANDIDATES]
         found, until_ts = kept, cut
         until_cut = cut[:10]
     else:
@@ -863,7 +863,9 @@ def read_small(path, what):
     need(fh is not None, "cannot read %s" % what)
     with fh:
         try:
-            return fh.read(MAX_LINE_BYTES * 4 + 1).decode("utf-8")
+            data = fh.read(MAX_LINE_BYTES * 4 + 1)
+            need(len(data) <= MAX_LINE_BYTES * 4, "%s is too large" % what)    # fail closed: never check only the start
+            return data.decode("utf-8")
         except UnicodeDecodeError:
             raise Bad("%s is not UTF-8" % what)
 

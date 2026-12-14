@@ -311,6 +311,16 @@ put(proj, "-work-demo", SID + ".jsonl", many(200))
 code, o, se = corr(proj)
 check("200 give truncated false; 400 characters cut to 300 or fewer", o and len(o["items"]) == 200 and o["truncated"] is False and max(len(i["text"]) for i in o["items"]) == 300, o and o["truncated"])
 
+# 3b More than 200 in one second: keep all of that second, none lost across two runs.
+proj = home("c3")
+burst = [x for i in range(205) for x in (agent("2026-12-01T00:59:59Z"), rec("2026-12-01T01:00:00Z", "no b%d" % i, uuid="00000000-0000-4000-8000-%012d" % i))] + \
+        [agent("2026-12-01T02:00:00Z"), rec("2026-12-01T02:00:05Z", "no later")]
+put(proj, "-work-demo", SID + ".jsonl", burst)
+code, o, se = corr(proj)
+check("205 in one second: all 205 kept, truncated, window ends one second on", o and o["truncated"] is True and len(o["items"]) == 205 and o["until"] == "2026-12-01T01:00:01Z", o and (len(o["items"]), o["truncated"], o["until"]))
+code, o2, se = corr(proj, since=o["until"])
+check("the next run reads the rest of the burst's day: none lost", o2 and [i["text"] for i in o2["items"]] == ["no later"], o2)
+
 # 4 Scope.
 proj = home("c3")
 put(proj, "-work-demo-old", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl", [agent("2026-12-01T09:00:00Z", cwd="/work/demo-old"), rec("2026-12-01T09:00:01Z", "no, old", cwd="/work/demo-old")])
@@ -375,6 +385,20 @@ check("set moves forward only", marker("get")[1].strip() == "2026-12-05T10:00:00
 mp = os.path.join(data, "reckoning", "acme", "demo.json")
 check("modes 600 and 700", oct(os.stat(mp).st_mode & 0o777) == "0o600" and oct(os.stat(os.path.dirname(mp)).st_mode & 0o777) == "0o700" and json.load(open(mp)) == {"v": 1, "until": "2026-12-05T10:00:00Z"})
 check("marker lock file is mode 600", oct(os.stat(mp + ".lock").st_mode & 0o777) == "0o600")
+# the lock really blocks: a second set waits while the lock is held, then moves forward only
+try:
+    import fcntl
+    lf = open(mp + ".lock", "w")
+    fcntl.flock(lf, fcntl.LOCK_EX)
+    pr = subprocess.Popen([sys.executable, LORE, "marker", "set", "--repo", "acme/demo", "--data-dir", data, "--until", "2026-12-02T10:00:00Z"],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    time.sleep(1.0)
+    waiting = pr.poll() is None
+    fcntl.flock(lf, fcntl.LOCK_UN); lf.close()
+    pr.wait(timeout=30)
+    check("marker set waits for the lock and stays forward-only", waiting and pr.returncode == 0 and marker("get")[1].strip() == "2026-12-05T10:00:00Z", (waiting, pr.returncode))
+except ImportError:
+    pass
 check("store folder has a .gitignore", os.path.exists(os.path.join(data, "reckoning", ".gitignore")))
 open(mp, "w").write("{not json")
 code, so, se = marker("get")
@@ -433,6 +457,11 @@ def rules(text):
     return {l.split(": ")[1] for l in chk(text)[1].split("\n") if l}
 code, so, se = chk(report())
 check("clean report exits 0", code == 0, (so, se))
+trunc = report(short="- 201 corrections or more exist. The window ends in 2026-12. Run /chaos:reckoning again to read the rest.",
+               data='{"v": 1, "producer": "reckoning", "subject": "reckoning", "date": "2026-12-14", "window": "2026-11-14 - 2026-12-01", "sessions_read": 5, "candidates": 200, "truncated": true, "skipped": 0}')
+check("a truncated-run report written as step 4 says passes check-report", chk(trunc)[0] == 0, chk(trunc))
+code, so, se = chk(report() + "x" * (lore.MAX_LINE_BYTES * 4 + 10))
+check("a report over the size limit exits 2", code == 2, (code, so, se))
 chk(report())
 check("findings.py check passes on the clean report", subprocess.run([sys.executable, FINDINGS, "check", rp], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0)
 for name, canary in (("8 words, other case", "PLEASE NEVER DELETE THE PRODUCTION DATABASE WITHOUT ASKING ME"), ("line breaks and punctuation", "Please, never delete\nthe production-database; without “asking” me"),
