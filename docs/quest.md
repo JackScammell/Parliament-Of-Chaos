@@ -20,6 +20,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [The trial](#the-trial)
 - [Behind or in conflict with the base branch](#behind-or-in-conflict-with-the-base-branch)
 - [Stop rules](#stop-rules)
+- [Accept a draft plan](#accept-a-draft-plan)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
 - [Quest log](#quest-log)
@@ -192,7 +193,7 @@ the bot's finding, never from the fixer.
 The list is stored in three places:
 
 1. `<issue folder>/known-limits.json`.
-2. The posted plan: a "### Known limits" part under Technical detail.
+2. The posted plan or the accepted draft plan: a "### Known limits" part under Technical detail. To drop an open finding before acceptance, delete its line and its hidden `kl` comment from the draft plan.
 3. The pull request body: under Risks, between
    `<!-- chaos:quest known-limits -->` and `<!-- /chaos:quest known-limits -->`.
    Each entry is one line with a hidden `<!-- kl id=... -->` comment. Entries
@@ -395,7 +396,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 |---|---|
 | `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `bot-failed` also means that the bot read could not confirm the review: the wait gave no numeric review id, or the review was not by the bot, not on the current PR head, not the newest bot review on that head, or not after the last re-run comment. Run `/chaos:quest` again. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
 | `ship-failed` | The pull request was not opened. Run the command again to continue from the pushed branch. |
-| `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. |
+| `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. For `plan-not-converged`, the plan is posted as a draft plan; accept it with a reply `/accept-plan` or `--accept-plan`. |
 | `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. |
 | `critical-unfixed` | A fixer or the bot triage could not fix a critical finding. |
 | `fix-not-working` | A fixed bot finding returned a third time. |
@@ -415,8 +416,8 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `no-bot` | `bot.enabled` is false. The quest hands over after Ship, and the result line says "no review bot". |
 
 The command itself skips an issue before the script starts, with `closed`,
-`untrusted-author`, `ambiguous-branch`, `pr-by-other`, `folder-not-private` or
-`already-running`. Each result line ends with the next step for a person. The
+`untrusted-author`, `ambiguous-branch`, `pr-by-other`, `plan-draft-waiting`,
+`folder-not-private` or `already-running`. Each result line ends with the next step for a person. The
 quest summary at the start of the run lists these skips too.
 
 ### Recover from `sync-failed`
@@ -434,6 +435,26 @@ but `TMPDIR` may differ on your computer. `<branch>` is the pull request branch.
    - If it prints one ID or nothing, there is no merge commit to remove. Do not reset.
 6. Run `/chaos:quest` again.
 
+## Accept a draft plan
+
+When the plan loop stops at the round limit, the quest posts the plan as a draft
+plan. The first line of comment 1 is `<!-- chaos:quest plan-draft rev=<k> parts=<m> -->`,
+so no run treats it as an agreed plan by itself. The header gives the open
+findings by severity. Each open finding is a Known limits entry of kind
+`owner-decision`, and each reviewer with no result is a Medium entry.
+
+1. Read the draft plan and its open findings.
+2. Reply `/accept-plan` on the issue, or run `/chaos:quest <n> --accept-plan`.
+   Any owner, member or collaborator can accept. The flag posts the reply for you.
+3. Run `/chaos:quest <n>` again. The quest starts at Capture and does not run the plan loop again.
+
+Open questions in the draft plan still need answers. An accepted High finding
+blocks the automatic merge, so a person still merges. A plan with an open
+Critical finding is not posted as a draft plan, because a Critical finding is
+never a Known limit. Until a person accepts, a run skips the issue with
+`plan-draft-waiting`. To plan again, delete the draft plan comments.
+`/chaos:trial` also uses an accepted draft plan as the plan.
+
 ## A second run continues
 
 Run `/chaos:quest` again with the same issue numbers. Each quest starts from the
@@ -447,7 +468,10 @@ state it finds. Keep this table in step with Step 7b item 5 in
 | Open pull request (by you) | Bot | `PR #<p>, branch <branch>` |
 | Remote branch, no pull request | Build review loop, then Ship | `branch <branch>` |
 | Plan comment, no branch | Capture, then Build | `plan rev <k>, no branch` |
+| Accepted draft plan, no branch | Capture, then Build | `draft plan rev <k> accepted, no branch` |
 | Nothing | Plan | `no plan, branch or PR yet` |
+
+A draft plan that waits for acceptance is skipped with `plan-draft-waiting`.
 
 When the branch already has a worktree, the second run reuses it. The quest
 summary at the start of a run shows the start stage of each quest.
