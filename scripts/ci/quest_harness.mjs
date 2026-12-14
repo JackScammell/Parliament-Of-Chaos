@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -477,7 +477,7 @@ const step7b = questRaw.slice(iB, i8)
 const docsSecond = docsRaw.slice(docsRaw.indexOf('## A second run continues'))
 const pairsCmd = tablePairs(step7b.slice(step7b.indexOf('5. **Start line.**'), step7b.indexOf('6. **Skipped line.**')))
 const pairsDoc = tablePairs(docsSecond.slice(0, docsSecond.indexOf('\n\n', docsSecond.indexOf('| Nothing'))))
-check('Step 7b start table: same (Start, Reason) pairs, same order, as docs/quest.md', pairsCmd.length === 6 && pairsCmd.join('\n') === pairsDoc.join('\n'), `${pairsCmd}\n--\n${pairsDoc}`)
+check('Step 7b start table: same (Start, Reason) pairs, same order, as docs/quest.md', pairsCmd.length === 7 && pairsCmd.join('\n') === pairsDoc.join('\n'), `${pairsCmd}\n--\n${pairsDoc}`)
 const SKIP_TOKEN = '[A-Za-z][A-Za-z0-9-]*'
 const steps3to5Text = questRaw.slice(questRaw.indexOf('### Step 3'), questRaw.indexOf('### Step 6'))
 // This pattern must match the result-line format in commands/quest.md steps 3-5.
@@ -490,7 +490,13 @@ const docsPara = docsRaw.slice(docsRaw.indexOf('The command itself skips an issu
 const docsTokens = new Set([...docsPara.slice(0, docsPara.indexOf('Each result line')).matchAll(new RegExp('`(' + SKIP_TOKEN + ')`', 'g'))].map(m => m[1]))
 const same = (x, y) => x.size === y.size && [...x].every(t => y.has(t))
 const diff = (x, y) => [...x].filter(t => !y.has(t))
-check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 6 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 6) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
+check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 7 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 7) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
+// Step 4.1 runs in the main session, so the harness reads its text.
+const quest1 = questRaw.slice(questRaw.indexOf('### Step 4'), questRaw.indexOf('### Step 5'))
+check('quest.md step 4.1: draft plan rules name the flag, the exact marker, the reply, the skip token and --dry-run', ['--accept-plan', P.PLAN_DRAFT_MARK, '/accept-plan', 'plan-draft-waiting', 'Skip this post with `--dry-run`'].every(t => quest1.includes(t)))
+check('quest.md step 4.1: the /accept-plan reply must follow comment 1 of the newest draft plan', /created after comment 1 of that newest draft plan \(not an older draft\)/.test(quest1.replace(/\s+/g, ' ')))
+check('commands/trial.md step 4: the reply must follow the newest draft plan', /follows comment 1 of the newest draft plan/.test(trialMd.replace(/\s+/g, ' ')))
+check('commands/trial.md step 4: names the draft marker and /accept-plan', trialMd.includes(P.PLAN_DRAFT_MARK) && trialMd.includes('/accept-plan'))
 check('commands/trial.md: Step 6 guard-error line; no "exact text" wording in either file', trialMd.includes('When the report says `guard: "error"`, print `status_line`') && !/the exact text from your prompt/.test(testerMd + trialMd))
 check('argsBlock: a line without a key throws a named Stop', (() => { try { P.argsBlock('workdir=/x\nhello'); return false } catch (e) { return e.constructor.name === 'Stop' && e.reason === 'trial-guard-error' } })())
 check('argsBlock: the fence is longer than the longest backtick run', P.argsBlock('check=a ` ` ``b').startsWith('```trial-args\n') && P.argsBlock('check=```x```').startsWith('````trial-args\n'))
@@ -565,6 +571,7 @@ const DEFAULT = [
   [/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code' }],
   [/capture$/, { files: ['src/a.js'], kind: 'code', parts_found: 1, parts_expected: 1, open_questions_unanswered: 0, limits: [] }],
   [/plan: post$/, { urls: ['https://example.invalid/c/1'], rev: 1 }],
+  [/plan: draft$/, { urls: ['https://example.invalid/c/9'], rev: 1 }],
   [/: panel$/, { agents: [], personal_data: false }],
   [/ r\d+: diff$/, { files: ['src/a.js'] }],
   [/ fix r\d+$/, { head: H2, outcomes: [], files_touched: [] }],
@@ -775,13 +782,86 @@ const cases_ = [
     check('round 3 council: only correctness', r.has(/plan r3: correctness$/) && !r.has(/plan r3: risk$/) && !r.has(/plan r3: scope$/))
     check('round 3 parliament: tyrant + floor, not budget-hawk', r.has(/plan r3: grumpy-testing-tyrant$/) && r.has(/plan r3: grumpy-security-nag$/) && r.has(/plan r3: grumpy-code-reviewer$/) && !r.has(/plan r3: grumpy-budget-hawk$/))
   }],
-  ['plan never approves -> plan-not-converged, no post or build', async () => {
+  ['plan never approves -> plan-not-converged, draft plan posted, no build', async () => {
     const r = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]])
     check('not converged: result', r.q(1).result === 'plan-not-converged', r.q(1))
     check('not converged: 6 rounds', r.has(/plan r6: correctness$/) && !r.has(/plan r7/))
-    check('not converged: no post, worktree or implement', !r.has(/plan: post/) && !r.has(/worktree/) && !r.has(/implement/))
+    check('not converged: the draft plan is posted once, after round 6, and nothing else runs', r.count(/plan: draft$/) === 1 && r.idx(/plan: draft$/) > r.idx(/plan r6: correctness$/) && !r.has(/plan: post/) && !r.has(/worktree/) && !r.has(/implement/))
+    check('not converged: the draft URL and counts are in the result', JSON.stringify(r.q(1).plan_urls) === '["https://example.invalid/c/9"]' && r.q(1).detail.draft.open.medium === 1, r.q(1).detail)
+    check('not converged: the line names both ways to accept', /\/accept-plan/.test(r.q(1).line) && /--accept-plan/.test(r.q(1).line) && /draft plan rev 1/.test(r.q(1).line) && /with 1 open finding\./.test(r.q(1).line), r.q(1).line)
+    check('not converged: no known limits are counted', r.q(1).known_limits.length === 0 && r.q(1).log.known_limits === 0, r.q(1).log)
     const pl = r.q(1).log.loops.plan
     check('log (plan never approves): one not-converged plan loop, rounds at the Stop', pl.length === 1 && pl[0].reason === 'not-converged' && pl[0].rounds === 6, r.q(1).log)
+    const dp = r.find(/plan: draft$/).prompt
+    check('draft prompt: draft marker, kl line, header count, no plan marker', dp.includes(P.PLAN_DRAFT_MARK) && /<!-- kl id=KL-\d+ /.test(dp) && /open findings: 1 medium\)/.test(dp) && !dp.includes('<!-- chaos:quest plan rev=') && dp.includes('/accept-plan'), dp.slice(-900))
+  }],
+  ['draft plan: the capture prompt names the draft marker', async () => {
+    const r = await run([{ n: 1, plan_comment_ids: [11] }], {})
+    check('capture: the prompt holds PLAN_DRAFT_MARK', r.has(/capture$/) && r.find(/capture$/).prompt.includes(P.PLAN_DRAFT_MARK), r.calls.map(c => c.label))
+  }],
+  ['draft plan: the marker never matches the plan marker or plan.detect', async () => {
+    check('marker: not a plan marker', !P.PLAN_DRAFT_MARK.startsWith('<!-- chaos:quest plan rev=') && !P.PLAN_DRAFT_MARK.includes('plan rev='))
+    check('marker: the draft header does not match plan.detect', !new RegExp('^\\*\\*Plan for #1').test('**Draft plan for #1 \u2014 rev 1** (stopped)'))
+  }],
+  ['draft plan: a critical finding posts no draft; a null post is noted', async () => {
+    const crit = await run(ONE, {}, [[/plan r\d+: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'critical', what: 'Plan drops the guard', where: { section: 'x' } }] }]])
+    check('critical: no draft call, note names it', crit.q(1).result === 'plan-not-converged' && !crit.has(/plan: draft$/) && /critical finding is open/.test(crit.q(1).detail.note), crit.q(1).detail)
+    const mixc = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'critical', what: 'Plan drops the guard', where: { section: 'x' } }, { severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }, { severity: 'medium', what: `Hole ${'abcdefghij'[k]}`, where: { section: 'y' } }] })]])
+    check('critical + medium: no draft call, note names it, limits stay empty', mixc.q(1).result === 'plan-not-converged' && !mixc.has(/plan: draft$/) && /critical finding is open/.test(mixc.q(1).detail.note) && mixc.q(1).known_limits.length === 0 && mixc.q(1).log.known_limits === 0, mixc.q(1))
+    const mixl = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }, { severity: 'medium', what: `Hole ${'abcdefghij'[k]}`, where: { section: 'y' } }, { severity: 'critical', what: 'Plan drops the guard', where: { section: 'x' } }] })]])
+    check('medium + critical last: no draft call, note names it, limits stay empty', mixl.q(1).result === 'plan-not-converged' && !mixl.has(/plan: draft$/) && /critical finding is open/.test(mixl.q(1).detail.note) && mixl.q(1).known_limits.length === 0 && mixl.q(1).log.known_limits === 0, mixl.q(1))
+    const nul = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })], [/plan: draft$/, null]])
+    check('null post: stop kept, no draft detail, note in the line, no limits', nul.q(1).result === 'plan-not-converged' && !nul.q(1).detail.draft && /draft plan not posted/.test(nul.q(1).line) && nul.q(1).known_limits.length === 0 && nul.q(1).plan_urls.length === 0, nul.q(1))
+  }],
+  ['draft plan: a reviewer with no result at the round limit', async () => {
+    const r = await run(ONE, {}, [[/plan r\d+: risk(?: \(retry\))?$/, null]], { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
+    const dp = r.has(/plan: draft$/) ? r.find(/plan: draft$/).prompt : ''
+    check('silent: the draft names the angle and has one medium count', /reviewers with no result: risk/.test(dp) && /open findings: 1 medium/.test(dp) && /<!-- kl id=KL-1 [^>]*sev=medium/.test(dp) && !/open findings: ;|open findings: \)/.test(dp), dp.slice(-900))
+    check('silent: the Known limits text names the reviewer', /reviewer risk gave no result at the plan round limit/.test(dp), dp.slice(-900))
+    const d0 = P.loopDecision({ round: 2, cap: 2, results: [{ angle: 'risk', floor: false, result: { verdict: 'REJECT', findings: [] } }, { angle: 'correctness', floor: false, result: { verdict: 'APPROVE', findings: [] } }], limits: [], pos: [0, 0, 2], lowFrom: 3 })
+    check('silent: a REJECT with no findings lists the angle', d0.stop && JSON.stringify(d0.silent) === '["risk"]', d0)
+    const mix = await run(ONE, {}, [[/plan r\d+: risk(?: \(retry\))?$/, null], [/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]], { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
+    const mp = mix.has(/plan: draft$/) ? mix.find(/plan: draft$/).prompt : ''
+    check('silent + open: the header adds both counts', mp.includes('open findings: 2 medium; reviewers with no result: risk'), mp.slice(-900))
+    const d = P.loopDecision({ round: 2, cap: 2, results: [{ angle: 'risk', floor: false, result: null }, { angle: 'correctness', floor: false, result: { verdict: 'APPROVE', findings: [] } }], limits: [], pos: [0, 0, 2], lowFrom: 3 })
+    check('silent: loopDecision lists the angle', d.stop && JSON.stringify(d.silent) === '["risk"]' && d.open.length === 0, d)
+  }],
+  ['draft plan: the contract round limit 2 posts a draft once', async () => {
+    const rej = [/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]
+    const r = await run(ONE, {}, [rej], { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
+    check('contract limit 2: plan: draft ran once', r.count(/plan: draft$/) === 1 && !r.has(/plan r3: /), r.q(1))
+  }],
+  ['draft plan: a budget Stop posts no draft plan', async () => {
+    const base = await run(ONE, {})
+    const r = await run(ONE, {}, [], { main: mainLow(base.idx(/plan r1: /) + 20) })
+    check('budget: result budget, no draft, no plan urls, loop logged as budget', r.q(1).result === 'budget' && !r.has(/plan: draft$/) && r.q(1).plan_urls.length === 0 && r.q(1).log.loops.plan.every(l => l.reason === 'budget'), r.q(1))
+  }],
+  ['draft plan: a high finding is named in the header and the accept line', async () => {
+    const r = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'high', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]])
+    const dp = r.has(/plan: draft$/) ? r.find(/plan: draft$/).prompt : ''
+    check('high: sev=high, 1 high in the header, the accept line', /sev=high/.test(dp) && /open findings: 1 high/.test(dp) && dp.includes('Accepting also accepts 1 high finding; it blocks the automatic merge.'), dp.slice(-900))
+  }],
+  ['draft plan: two high findings use the plural accept line', async () => {
+    const hi = (p, k) => ({ verdict: 'REJECT', findings: ['x', 'y'].map(w => ({ severity: 'high', what: `Gap ${'abcdefghij'[k]} ${w}`, where: { section: w } })) })
+    const r = await run(ONE, {}, [[/plan r\d+: correctness$/, hi]])
+    const dp = r.has(/plan: draft$/) ? r.find(/plan: draft$/).prompt : ''
+    check('two highs: plural accept line, header count, no-accept-plan line', dp.includes('Accepting also accepts 2 high findings; they block the automatic merge.') && /open findings: 2 high/.test(dp) && dp.includes('Never post a comment or line that starts with /accept-plan.'), dp.slice(-900))
+  }],
+  ['draft plan: a throw at the draft post keeps plan-not-converged with the cause', async () => {
+    const r = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })], [/plan: draft$/, () => { throw new Error('post boom') }]])
+    check('draft throw: stop kept, no draft detail, cause in the note, no limits', r.q(1).result === 'plan-not-converged' && !r.q(1).detail.draft && /draft plan not posted.*\(post boom\)/.test(r.q(1).detail.note) && r.q(1).known_limits.length === 0, r.q(1).detail)
+  }],
+  ['draft plan: a result line with no rev says draft plan posted', async () => {
+    const r = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })], [/plan: draft$/, { urls: ['https://example.invalid/c/9'] }]])
+    check('no rev: the line says draft plan posted, no rev', /draft plan posted/.test(r.q(1).line) && !/draft plan rev/.test(r.q(1).line), r.q(1).line)
+  }],
+  ['draft plan: findLimit file rule for repeat_of', async () => {
+    const entry = sev => ({ id: 'KL-1', what: 'Plan is vague', file: '', line: null, section: 'x', severity: sev, round: 1 })
+    for (const sev of ['high', 'medium']) {
+      const f = (file, what) => ({ what, severity: sev, where: file ? { file, line: 3 } : { section: 'x' }, repeat_of: 'KL-1' })
+      check(`findLimit ${sev}: a fileless entry does not absorb a finding in a file`, P.findLimit(f('src/a.js', 'Other defect'), [entry(sev)], [0, 0, 2]) === null)
+      check(`findLimit ${sev}: a fileless finding is still absorbed`, P.findLimit(f('', 'A different point'), [entry(sev)], [0, 0, 2]) !== null)
+    }
   }],
   ['budget Stop in a loop: the log has the round that met the budget', async () => {
     // The limit is the number of calls up to and including the first build round label, from a normal run.
