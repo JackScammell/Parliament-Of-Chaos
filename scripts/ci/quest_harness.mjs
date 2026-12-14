@@ -438,7 +438,7 @@ check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to
 // Step 4.1 runs in the main session, so the harness reads its text.
 const quest1 = questRaw.slice(questRaw.indexOf('### Step 4'), questRaw.indexOf('### Step 5'))
 check('quest.md step 4.1: draft plan rules name the flag, the exact marker, the reply, the skip token and --dry-run', ['--accept-plan', P.PLAN_DRAFT_MARK, '/accept-plan', 'plan-draft-waiting', 'Skip this post with `--dry-run`'].every(t => quest1.includes(t)))
-check('quest.md step 4.1: the /accept-plan reply must follow comment 1 of the newest draft plan', /created after\s+comment 1 of that newest draft plan \(not an older draft\)/.test(quest1))
+check('quest.md step 4.1: the /accept-plan reply must follow comment 1 of the newest draft plan', /created after comment 1 of that newest draft plan \(not an older draft\)/.test(quest1.replace(/\s+/g, ' ')))
 check('commands/trial.md step 4: the reply must follow the newest draft plan', /follows comment 1 of the newest draft plan/.test(trialMd.replace(/\s+/g, ' ')))
 check('commands/trial.md step 4: names the draft marker and /accept-plan', trialMd.includes(P.PLAN_DRAFT_MARK) && trialMd.includes('/accept-plan'))
 check('commands/trial.md: Step 6 guard-error line; no "exact text" wording in either file', trialMd.includes('When the report says `guard: "error"`, print `status_line`') && !/the exact text from your prompt/.test(testerMd + trialMd))
@@ -720,6 +720,8 @@ const cases_ = [
     check('critical: no draft call, note names it', crit.q(1).result === 'plan-not-converged' && !crit.has(/plan: draft$/) && /critical finding is open/.test(crit.q(1).detail.note), crit.q(1).detail)
     const mixc = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'critical', what: 'Plan drops the guard', where: { section: 'x' } }, { severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }, { severity: 'medium', what: `Hole ${'abcdefghij'[k]}`, where: { section: 'y' } }] })]])
     check('critical + medium: no draft call, note names it, limits stay empty', mixc.q(1).result === 'plan-not-converged' && !mixc.has(/plan: draft$/) && /critical finding is open/.test(mixc.q(1).detail.note) && mixc.q(1).known_limits.length === 0 && mixc.q(1).log.known_limits === 0, mixc.q(1))
+    const mixl = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }, { severity: 'medium', what: `Hole ${'abcdefghij'[k]}`, where: { section: 'y' } }, { severity: 'critical', what: 'Plan drops the guard', where: { section: 'x' } }] })]])
+    check('medium + critical last: no draft call, note names it, limits stay empty', mixl.q(1).result === 'plan-not-converged' && !mixl.has(/plan: draft$/) && /critical finding is open/.test(mixl.q(1).detail.note) && mixl.q(1).known_limits.length === 0 && mixl.q(1).log.known_limits === 0, mixl.q(1))
     const nul = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })], [/plan: draft$/, null]])
     check('null post: stop kept, no draft detail, note in the line, no limits', nul.q(1).result === 'plan-not-converged' && !nul.q(1).detail.draft && /draft plan not posted/.test(nul.q(1).line) && nul.q(1).known_limits.length === 0 && nul.q(1).plan_urls.length === 0, nul.q(1))
   }],

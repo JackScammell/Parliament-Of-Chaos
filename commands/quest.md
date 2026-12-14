@@ -186,9 +186,10 @@ For each issue that is not skipped:
       draft plan, the plan wins.
    3. The newest draft plan is accepted when a trusted comment created after
       comment 1 of that newest draft plan (not an older draft) has the first
-      non-empty line `/accept-plan` (case ignored), or when `--accept-plan` names this issue. The draft plan's own
-      comments (comment 1 and every Technical detail part) never count as that
-      reply, and neither does any comment posted in the same run as the draft.
+      non-empty line `/accept-plan` (case ignored), or when `--accept-plan`
+      names this issue. The draft plan's own comments (comment 1 and every
+      Technical detail part) never count as that reply, and neither does any
+      comment posted in the same run as the draft.
    4. With `--accept-plan` and no such reply, post one reply with
       `gh issue comment <n> --body "/accept-plan"$'\n'"accepted with --accept-plan by @<login>"`
       (two lines; `/accept-plan` stays the first non-empty line, as rule 3 requires). Skip this post with `--dry-run`.

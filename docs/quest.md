@@ -446,6 +446,7 @@ findings by severity. Each open finding is a Known limits entry of kind
 1. Read the draft plan and its open findings.
 2. Reply `/accept-plan` on the issue, or run `/chaos:quest <n> --accept-plan`.
    Any owner, member or collaborator can accept. The flag posts the reply for you.
+   Reply after the newest draft plan. A reply to an older draft plan does not count.
 3. If you replied `/accept-plan`, run `/chaos:quest <n>`. With `--accept-plan`, the same run starts at Capture.
    The quest does not run the plan loop again.
 
