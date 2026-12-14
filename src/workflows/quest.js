@@ -1375,7 +1375,8 @@ function blocksMergeFrom(source) {
   return PANEL.floor.some(n => /security/.test(n) && n === source) || source === PANEL.personal_data
 }
 // The one rule for whether a limit blocks the merge: a flag, a High or Critical severity, or an
-// out-of-scope entry from a blocking source. An out-of-scope entry with no source fails closed.
+// out-of-scope entry from a blocking source. An out-of-scope entry with no source fails closed;
+// that arm acts only when a limit is reloaded, because botFixFilter always has a source (normFindings).
 function limitBlocksMerge(e) {
   return e.blocks_merge === true || rank(e.severity) >= SEVERITY_RANK.high || (e.kind === 'out-of-scope' && (!e.source || blocksMergeFrom(e.source)))
 }
@@ -1397,7 +1398,7 @@ function botFixFilter(q, ctx, a, result) {
     // A security or personal-data point outside the fix may come from a weakened guard: a person reads it before the merge.
     // The block also lands on an entry that an earlier reviewer made, so it does not depend on reviewer order.
     const hit = findLimit(f, q.limits, [ctx.pos[0], ctx.pos[1], Infinity])
-    if (hit) { if (hit.kind === 'out-of-scope' && blocksMergeFrom(f.source)) { hit.blocks_merge = true; hit.source = f.source } continue }
+    if (hit) { if (hit.kind === 'out-of-scope' && limitBlocksMerge({ kind: 'out-of-scope', source: f.source, severity: f.severity })) { hit.blocks_merge = true; hit.source = f.source } continue }
     const lim = addLimit(q, f, { kind: 'out-of-scope', reason: 'outside the bot-fix diff' }, ctx) // normFindings already set f.source
     if (limitBlocksMerge(lim)) lim.blocks_merge = true
   }

@@ -1854,6 +1854,10 @@ const cases_ = [
     check('#157 resume: an out-of-scope Medium with no source and no flag fails closed and needs a person', !rb4.has(/after: merge$/) && /known limit KL-1[^\n]*needs a person/.test(rb4.q(1).line), rb4.q(1).line)
     const rb5 = await resume({ severity: 'low' })
     check('#157 resume: an out-of-scope Low with no source and no flag fails closed and needs a person', !rb5.has(/after: merge$/) && /known limit KL-1[^\n]*needs a person/.test(rb5.q(1).line), rb5.q(1).line)
+    const rb6 = await resume({ kind: 'known-limit' })
+    check('#157 resume: a known-limit with no source and no flag does not block (the fail-closed rule is for out-of-scope only)', rb6.has(/after: merge$/), rb6.q(1).line)
+    const rb7 = await resume({ source: 'grumpy-code-reviewer', severity: 'high' })
+    check('#157 resume: an out-of-scope High from a non-security reviewer still blocks', !rb7.has(/after: merge$/), rb7.q(1).line)
   }],
   ['times: stage times from the agents, shown and never blocking', async () => {
     const T = (a, b) => ({ started_at: `2026-01-01T${a}Z`, at: `2026-01-01T${b}Z` })
