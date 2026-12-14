@@ -2296,7 +2296,7 @@ return {
     n: q.n, result: q.outcome === 'stopped' ? q.stopReason : q.outcome, stop_reason: q.stopReason, line: resultLine(q),
     pr: q.pr, url: q.url, branch: q.branchName, worktree: q.wt, issue_dir: q.dir, lock: `${q.dir}/lock`,
     bot_round: q.botRound, bot_verdict: q.botVerdict, known_limits: q.limits.map(e => e.id), dropped_limits: q.dropped,
-    plan_urls: q.planUrls, overlaps: q.overlaps, why: q.why, detail: q.detail,
+    plan_urls: q.planUrls, overlaps: q.overlaps, overlaps_merged: q.overlapsMerged, why: q.why, detail: q.detail,
     timings: timingsOf(q),
     log: questStats(q),
     fallbacks: q.fallbacks.map(f => ({ agent: f.agent, stage: f.stage, round: f.round })),
