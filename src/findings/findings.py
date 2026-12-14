@@ -173,6 +173,8 @@ def clean_row(r):
         path = ward.check_path(f.get("file") or "")
         need(path, "bad file")
         out.append((path, ward.check_line(f.get("line"))))
+    sv = r.get("sensitive")
+    need(sv is None or isinstance(sv, bool), "bad sensitive")
     return {"key": key, "title": title, "guard": r["guard"], "severity": r["severity"], "files": out,
             "summary": re.sub(r"[\r\n]+", " ", str(r.get("summary") or "")), "sensitive": is_sensitive(r)}
 
@@ -247,7 +249,9 @@ def read_in_short(path):
 
 def cmd_render(a):
     need(a.producer in PRODUCERS, "bad --producer")
-    need(SLUG_RE.fullmatch(a.subject or ""), "bad --subject")
+    need(a.subject, "bad --subject")
+    a.subject = slug(a.subject)
+    need(SLUG_RE.fullmatch(a.subject), "bad --subject")
     need(VISIBILITY_RE.fullmatch(a.visibility or ""), "bad --visibility")
     today = check_date(a.today) if a.today else utc_today()
     try:

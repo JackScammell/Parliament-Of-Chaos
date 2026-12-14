@@ -98,7 +98,7 @@ the worktree, to a file in `<tmp>`. Run
 In this step, `findings.py` means `python3 "${CLAUDE_PLUGIN_ROOT}/src/findings/findings.py"`.
 
 1. Run `git rev-parse --show-toplevel` to get `<root>`.
-2. Set `<subject>` to the `--subject` argument, else the last part of the swept path, else `repo`.
+2. Set `<subject>` to the `--subject` argument, else the last part of the swept path, else `repo`. `findings.py` makes it a slug (lowercase, runs of other characters become `-`, at most 40 characters), so any allowed value works.
 3. Run `findings.py name --root "<root>" --subject "<subject>" --dir docs/findings` and keep the printed path. Stop with its one line if it refuses.
 4. Run `mkdir -p "<root>/docs/findings"`.
 5. Run `findings.py render --in "<tmp>/rows.json" --producer scry --subject "<subject>" --target "<path>" --visibility "<step 6 value>"` once, to a file in `<tmp>`. Add `--files-capped` when step 1 dropped any file for `cap`. Pass the same `<subject>` to both `render` calls.

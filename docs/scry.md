@@ -12,7 +12,7 @@ experimental.
 /chaos:scry <folder or path> [--subject <slug>] [--max-files <n>] [--dry-run]
 ```
 
-- `--subject` names the report. The default is the last part of the path.
+- `--subject` names the report. Both `name` and `render` make it a slug: lowercase letters, digits and `-`, at most 40 characters. The default is the last part of the path, else `repo`.
 - `--max-files` is the most files to sweep (1 to 5000, default 400).
 - `--dry-run` prints the cost estimate and stops.
 

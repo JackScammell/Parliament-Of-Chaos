@@ -112,6 +112,14 @@ lbl = render([row()], extra=["--files-capped"])[1]
 check("in short: capped without --in-short keeps placeholder and lower bound", "Placeholder" in lbl and "lower bound" in lbl, lbl[:400])
 pp = render([row(source="grumpy-ops", severity="medium", title="Learner date of birth written to the log", summary="Logs learner email and date of birth", files=[{"file": "src/a.py", "line": 3}, {"file": "src/b.py", "line": 9}])], vis="PUBLIC")[1]
 check("personal data wording: no file, line or summary", not re.search(r"src/a|src/b|:3|:9|learner email", pp), pp[:400])
+dd = data(pp)
+check("personal data wording: row kept and sensitive", dd["skipped"] == 0 and dd["patterns"][0]["sensitive"] and dd["patterns"][0]["findings"] == 1 and "details on screen only" in pp, pp[:400])
+code, o, err, _ = render([row(key="hardcoded-key", source="grumpy-ops", severity="medium", title="Hard-coded API key in settings", sensitive="true", files=[{"file": "src/settings.py", "line": 12}])], vis="PUBLIC")
+check("sensitive \"true\" string: row skipped", err.count("skipped") == 1 and "src/settings.py" not in o and data(o)["skipped"] == 1, err)
+o = render([row(key="hardcoded-key", source="grumpy-ops", severity="medium", title="Hard-coded API key in settings", summary="Key literal", files=[{"file": "src/settings.py", "line": 12}])], vis="PUBLIC")[1]
+check("api key wording: location hidden", "src/settings.py" not in o, o[:400])
+code, o, err, _ = render([row()], extra=["--subject", "My_Report.md"])
+check("render slugs the subject", code == 0, err)
 
 # 5. redaction
 bad = "tok ghp_abcdefghij1234567890 mail a.b@example.invalid /Users/zed/x NAME=val https://x.invalid/p -----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----"
