@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **/chaos:quest: the bot-fix loop reviews only the fix (#157).** A bot-fix reviewer now keeps
+  only the findings in the files that the fix changed, plus every High and Critical finding. Each
+  other Medium or Low finding goes to Known limits once, as `out-of-scope`, with the reviewer that
+  raised it. The three council angles run only when the fix changes code, not when it changes only
+  docs or tests. The panel is the floor plus at most one more reviewer (new key
+  `panel.bot_fix_max_in_loop`, 3). The default `loops.max_fix_rounds` is now 2, not 5.
+
 - **/chaos:quest: review loops stop on Low-only findings (#155).** From loop round 3
   (`low_stop_from_round`), a plan, build or bot-fix loop stops when every open finding
   is Low (`low-only`). The quest writes each Low to Known limits with the reason

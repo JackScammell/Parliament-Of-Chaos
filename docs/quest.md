@@ -139,6 +139,10 @@ repository, so no charter key changes it. In short:
   and the panel chosen for those files read only those files. The floor reads the
   whole diff, because the file list comes from the fixer's own report. A plan has
   no such check.
+- The bot-fix loop reviews only the fix. A reviewer's Medium or Low finding in a file that the fix did not
+  change goes to Known limits once (`out-of-scope`, with the reviewer's name). High and Critical findings
+  stay open everywhere. The council angles run only when the fix changes code (not docs or tests). The
+  panel is the floor plus at most one more reviewer (`panel.bot_fix_max_in_loop`). The cap is 2 rounds.
 - Mutations run in round 1 of the build stage only.
 - A `critical` finding is never a known limit: the quest stops with
   `critical-unfixed`. A `high` known limit means the quest never merges.
@@ -583,7 +587,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. |
 | `session.naming` | `true` | `false` stops the session names (the tab title) for this repository. See "Session names". |
 | `loops.max_rounds` | `6` | Plan and build review loops. |
-| `loops.max_fix_rounds` | `5` | Bot-fix review loop. |
+| `loops.max_fix_rounds` | `2` | Bot-fix review loop. |
 | `review.max_mutations` | `5` | Mutations the tests angle may run in loop round 1 of the build; never more than 15. |
 | `review.extra_angles` | `[]` | Extra council angles: `{ key, role, angle, stage: plan\|build, floor }`. |
 | `checks.commands` | `[]` | Check commands the implementer runs before the plan's own checks. |

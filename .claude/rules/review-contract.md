@@ -17,7 +17,8 @@ parts in the same commit.
 A council is three `general-purpose` reviewers, each with one angle; the words are in the
 machine block. Plan: correctness, risk and scope (`council.plan`). Build: correctness, tests (the
 only angle that may run mutations, in loop round 1 of the build stage only) and standards
-(`council.build`). The bot-fix loop uses the build angles. A quest charter can add angles with
+(`council.build`). The bot-fix loop uses the build angles, and only when the fix changes code: a fix of
+docs or tests only (not `commands/`, `agents/` or `.claude/rules/` files) runs no council angle. A quest charter can add angles with
 `review.extra_angles`.
 
 ## Panel
@@ -40,11 +41,12 @@ Relevance signals add reviewers whose domain the change touches:
 The named panels are in the machine block: `panel.default_nine` (the default panel, 9 of 12),
 `panel.plan_subset` (plan-shaped review; add `grumpy-budget-hawk` for infra-heavy plans, the
 privacy reviewer for plans that touch personal data, and `grumpy-testing-tyrant` when the plan
-has a test strategy) and `panel.task_list` (6 reviewers). `panel.max_in_loop` is 5.
+has a test strategy) and `panel.task_list` (6 reviewers). `panel.max_in_loop` is 5, and `panel.bot_fix_max_in_loop` is 3.
 
 | Command | Panel |
 |---|---|
-| quest (plan, build, bot-fix) | floor + up to 3 relevant reviewers, `max_in_loop` (5) at most |
+| quest (plan, build) | floor + up to 3 relevant reviewers, `max_in_loop` (5) at most |
+| quest bot-fix | floor + up to 1 relevant reviewer, `bot_fix_max_in_loop` (3) at most |
 | summon-council `plan` | `panel.plan_subset` |
 | summon-council `implement` | `panel.default_nine`; privacy, i18n and budget reviewers join on relevance |
 | implement-task-list | `panel.task_list`; the privacy reviewer joins when personal data is present |
@@ -90,7 +92,11 @@ request. Do not apply the PR round table to a loop round.
   files. The floor reads the whole diff, because the file list comes from the fixer's own
   report. An extra build angle with `floor: true` reads the whole diff, like the floor.
   A plan has no such check.
-- **Caps:** plan and build 6 loop rounds, bot-fix 5, bot 4. A quest charter can change them
+- **Bot-fix scope:** a bot-fix reviewer reads the fix commits only. The quest keeps a finding when it is in
+  a file that the fix changed, has no file, or is High or Critical. Each other Medium or Low finding goes to
+  Known limits once, as `out-of-scope`, with the reviewer that raised it. A reviewer whose findings all go
+  there counts as `APPROVE`; the quest log keeps its own verdict.
+- **Caps:** plan and build 6 loop rounds, bot-fix 2, bot 4. A quest charter can change them
   (`loops.*`, `bot.max_rounds`). A panel with more reviewers than `max_in_loop` has a cap of 3
   loop rounds (`max_rounds_wide_panel`): summon-council `implement`, implement-task-list and
   parliament-review `--all`. At that cap the loop stops and asks the person, who can allow more
@@ -129,7 +135,8 @@ one PR round.
 
 All four commands use this one method before they start.
 
-1. Count the planned agent calls by role: builders and fixers (the model in each builder's
+1. Count the planned agent calls by role (a bot-fix loop: the floor plus `panel.bot_fix_max_in_loop` extras
+   plus the 3 council angles, counted as a code fix in both figures): builders and fixers (the model in each builder's
    agent file, `build-contract.md`), council angles and reviewers (the session model), and
    mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`,
    except the panel choice, the trial tester, the merge check and `sync: resolve`, which use the
@@ -137,8 +144,8 @@ All four commands use this one method before they start.
    the session effort).
 2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price
    lookup", and its static defaults when there is no telemetry).
-3. Show two figures: **expected** (one loop for each stage, council and panel together, 3 loop
-   rounds) and **worst case** (every loop at its cap). `activity.jsonl` has no round number, so
+3. Show two figures: **expected** (one loop for each stage, council and panel together, `min(3, cap)` loop
+   rounds for each loop) and **worst case** (every loop at its cap). `activity.jsonl` has no round number, so
    there is no telemetry median.
 4. Print one line:
    `Cost estimate: about <tokens> tokens, <expected USD> (worst case <USD>); <b> builder calls on <models>, <r> review calls on the session model.`
@@ -195,6 +202,7 @@ names) plus `panel.personal_data` differs from it.
       "grumpy-security-nag", "grumpy-standards-enforcer", "grumpy-testing-tyrant"
     ],
     "max_in_loop": 5,
+    "bot_fix_max_in_loop": 3,
     "default_nine": [
       "grumpy-code-reviewer", "grumpy-standards-enforcer", "grumpy-architecture-skeptic",
       "grumpy-maintainability-curmudgeon", "grumpy-security-nag", "grumpy-performance-troll",
@@ -211,7 +219,7 @@ names) plus `panel.personal_data` differs from it.
   },
   "loop": {
     "max_rounds": 6,
-    "max_fix_rounds": 5,
+    "max_fix_rounds": 2,
     "bot_max_rounds": 4,
     "max_rounds_wide_panel": 3,
     "rerun_from_round": 2,
