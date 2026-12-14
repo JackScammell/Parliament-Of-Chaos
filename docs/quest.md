@@ -476,8 +476,9 @@ collaborator) and run the command again. The capture stage reads the answers.
 ## Dungeon master
 
 `/chaos:dungeon-master` (experimental, #125) chooses and orders the next batch
-for `/chaos:quest`. It reads only. It never edits an issue, a label or an
-assignee, and it never merges.
+for `/chaos:quest`. It changes nothing itself. It never edits an issue, a label
+or an assignee, and it never merges. After your yes, `/chaos:quest` does the
+work.
 
 - **Candidates.** Only open issues that are assigned to you and carry the ready
   label. The label is `dungeon_master.ready_label` in the charter (default
@@ -492,22 +493,28 @@ assignee, and it never merges.
   `min(30, 3 × batch.max_issues)`).
 - **Not proposed.** These issues are listed with the reason:
   - held: "waits for #n" (an open dependency) or "dependency loop: needs a person";
-  - "in progress: PR #<p>" (an open pull request already closes it);
+  - "in progress: PR #<p>" (an open pull request closes it or uses its branch name);
   - external (the author is not an owner, member or collaborator): run
     `/chaos:quest <n> --allow-external <n>` yourself;
   - "not looked at" (beyond `--max`).
 - **Order.** An issue goes after the issues that it depends on (`depends on #n`,
   `blocked by #n`). Issues that name the same file form a group; a group stays in
-  one batch and runs in order. A mention only shows a relation. This grouping is
+  one batch and runs in order. A group larger than `batch.max_issues` is cut into
+  consecutive batches in order, and each cut says "after #n". A mention only
+  shows a relation. This grouping is
   advice only: the quest groups again from its real plan files, and its grouping
   wins.
 - **No stacked pull requests.** Issues that share files run in order in one
   quest run, and each pull request starts from the base branch. Real stacked
   pull requests are not supported.
 - **Files.** The planned files come from a trusted quest plan comment. For an
-  issue without a plan, one Sonnet agent (`chaos:system-architect`, no shell)
+  issue without a plan, one agent (`chaos:system-architect`, no shell, no web)
   guesses the files from the issue text and the file list. That is the cost:
-  one agent for each selected issue without a plan.
+  one agent for each selected issue without a plan. The agent definition
+  disallows the web tools (`WebFetch`, `WebSearch`) as well as the shell and
+  edit tools. A person-typed list that names an issue outside the ready list
+  gets a warning, and so does a listed issue that needs a ready issue which is
+  not in the list.
 
 ## Quest log
 
@@ -645,7 +652,7 @@ is reserved for a later command. The `trial` keys are in
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
-| `dungeon_master.ready_label` | `ready` | The label that `/chaos:dungeon-master` looks for. A label name: letters, digits, spaces and `. _ : / -`, 1 to 50 characters. A bad value gives a warning and the default. |
+| `dungeon_master.ready_label` | `ready` | The label that `/chaos:dungeon-master` looks for. A label name: letters, digits, spaces and `. _ : / -`, 1 to 50 characters, the first is a letter or a digit and the last is not a space. A bad value gives a warning and the default. |
 | `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 

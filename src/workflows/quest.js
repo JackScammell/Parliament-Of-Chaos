@@ -78,12 +78,12 @@ const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the
 const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
   'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps']
 const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge']
-// Every value that goes into an agent shell command, not only bot.*: no leading dash (option injection), no "..", no quotes.
+// Every value that goes into an agent shell command, not only bot.*: no leading dash (option injection) and no quotes. Each rule adds its own limits.
 const BOT_SHELL = {
   'bot.author': [/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(\[bot\])?$/, 'a GitHub login'],
   'bot.workflow': [/^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._\/-]*$/, 'a workflow file name'],
   'bot.rerun_comment': [/^\/[a-z0-9-]+$/, 'a slash command such as /council'],
-  'dungeon_master.ready_label': [/^[A-Za-z0-9][A-Za-z0-9 ._:\/-]{0,49}$/, 'a label name: letters, digits, spaces and . _ : / -'],
+  'dungeon_master.ready_label': [/^[A-Za-z0-9](?:[A-Za-z0-9 ._:\/-]{0,48}[A-Za-z0-9._:\/-])?$/, 'a label name: letters, digits, spaces and . _ : / -, not ending in a space'],
 }
 const ENUM_KEYS = {
   'plan.open_questions': ['stop', 'build_on_defaults'], 'merge.method': ['merge', 'squash', 'rebase'],

@@ -135,9 +135,9 @@ Parliament-Of-Chaos/
 │   ├── plugin.json                   # Plugin manifest (holds the plugin version)
 │   └── marketplace.json              # Marketplace metadata
 ├── agents/                           # 33 agent definitions (2 orchestrators, 2 planning, 16 specialists, 12 grumpy reviewers, 1 utility)
-├── commands/                         # 70 slash commands across 15 categories
+├── commands/                         # 71 slash commands across 15 categories
 │   ├── manifest.yaml                 # Source-of-truth registry — reconciled by /parliament-doctor
-│   └── <70 .md files>
+│   └── <71 .md files>
 │
 ├── src/                              # Live plugin sources
 │   ├── hooks/                        # Hook scripts (_common.sh, log_event.sh, notify_teams.sh, log_debate_completion.sh)
@@ -170,7 +170,7 @@ Parliament-Of-Chaos/
 ### Key Directories
 
 - **`agents/`**: 33 agent definitions (Markdown with YAML frontmatter)
-- **`commands/`**: 70 command definitions plus `manifest.yaml` (the source-of-truth registry)
+- **`commands/`**: 71 command definitions plus `manifest.yaml` (the source-of-truth registry)
 - **`.claude/rules/`**: Project rules (agent-standards, governance, output-standards) — loaded via the `InstructionsLoaded` hook
 - **`.claude-plugin/`**: Plugin manifest and marketplace metadata (version must stay in sync)
 - **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, `src/workflows/quest_log.py`, `src/workflows/quest_cleanup.sh` and `src/moot/moot.py`, the executable code the plugin ships

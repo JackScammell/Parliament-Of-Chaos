@@ -19,7 +19,7 @@ import json
 import re
 import sys
 
-LABEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}")
+LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9 ._:/-]{0,48}[A-Za-z0-9._:/-])?")
 TOKEN_RE = re.compile(r"#?[1-9][0-9]{0,6}")
 SAFE_PATH = re.compile(r"[A-Za-z0-9._@+/-]+")  # the checkPaths rule of src/workflows/quest.js
 NUM = r"[1-9][0-9]{0,8}"
@@ -27,6 +27,42 @@ DEPENDS_RE = re.compile(r"(?<![A-Za-z0-9_])(?:depends[ \t]+on|blocked[ \t]+by)[ 
 MENTION_RE = re.compile(r"(?<![A-Za-z0-9_])#(" + NUM + r")(?![A-Za-z0-9_])")
 HARD_CAP = 30
 MAX_FILES = 50
+
+
+class Bad(Exception):
+    """The input file has the wrong shape: the command prints one line and exits 2."""
+
+
+def isint(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def need(ok: bool, what: str) -> None:
+    if not ok:
+        raise Bad(what)
+
+
+def int_list(value, what: str) -> None:
+    need(isinstance(value, list) and all(isint(x) for x in value), what + " must be a list of issue numbers")
+
+
+def entries(data, key: str) -> None:
+    need(isinstance(data, dict), "the input must be a JSON object")
+    need(isinstance(data.get(key), list), 'the input needs a "%s" list' % key)
+    for e in data[key]:
+        need(isinstance(e, dict) and isint(e.get("n")), '"%s" entries must be objects with a whole number "n"' % key)
+        refs_ = e.get("body_refs", {})
+        need(isinstance(refs_, dict), '"body_refs" must be an object')
+        for k in ("depends", "mentions"):
+            int_list(refs_.get(k, []), "body_refs." + k)
+        int_list(e.get("open_deps", []), "open_deps")
+
+
+def validate_plan(data) -> None:
+    entries(data, "candidates")
+    need(isinstance(data.get("in_progress", []), list) and all(isinstance(p, dict) and isint(p.get("n")) for p in data.get("in_progress", [])),
+         '"in_progress" must be a list of objects with a whole number "n"')
+    int_list(data.get("external", []), '"external"')
 
 
 def load(path: str):
@@ -38,7 +74,7 @@ def label_from(data) -> tuple[str, str]:
     value = data.get("ready_label") if isinstance(data, dict) else None
     if isinstance(value, str) and LABEL_RE.fullmatch(value):
         return value, ""
-    return "ready", "ready_label must be a label name (letters, digits, spaces and . _ : / -); using the default ready"
+    return "ready", "ready_label must be a label name (letters, digits, spaces and . _ : / -, not ending in a space); using the default ready"
 
 
 def refs(text: str, own: int) -> dict:
@@ -48,7 +84,8 @@ def refs(text: str, own: int) -> dict:
 
 
 def select(data: dict, limit: int) -> dict:
-    issues = {i["n"]: i for i in data.get("issues", [])}
+    entries(data, "issues")
+    issues = {i["n"]: i for i in data["issues"]}
     nums = sorted(issues)
     chosen = nums[:limit]
     total = set(chosen)
@@ -93,7 +130,8 @@ def topo(items, deps: dict, key) -> list:
 
 
 def plan(data: dict, max_batch: int) -> dict:
-    cands = {c["n"]: c for c in data.get("candidates", [])}
+    validate_plan(data)
+    cands = {c["n"]: c for c in data["candidates"]}
     depends = {n: {d for d in c.get("body_refs", {}).get("depends", []) if d != n} for n, c in cands.items()}
     held: dict = {}
     graph = {n: {d for d in ds if d in cands} for n, ds in depends.items()}
@@ -130,14 +168,10 @@ def plan(data: dict, max_batch: int) -> dict:
             if common:
                 shares.append({"a": a, "b": b, "files": common})
                 parent[find(b)] = find(a)
-    related, seen_pairs = [], set()
-    for a in live:
-        for b in live:
-            if a == b:
-                continue
-            pair = (min(a, b), max(a, b))
-            if pair in seen_pairs:
-                continue
+    file_group = {n: find(n) for n in live}  # shared-files groups, before dependency cycles join nodes
+    related = []
+    for i, a in enumerate(live):
+        for b in live[i + 1:]:
             ra, rb = cands[a].get("body_refs", {}), cands[b].get("body_refs", {})
             why = ""
             if b in ra.get("mentions", []) or a in rb.get("mentions", []):
@@ -147,8 +181,7 @@ def plan(data: dict, max_batch: int) -> dict:
                 if both:
                     why = "both depend on #%d" % both[0]
             if why:
-                seen_pairs.add(pair)
-                related.append({"a": pair[0], "b": pair[1], "why": why})
+                related.append({"a": a, "b": b, "why": why})
     # Nodes: a shared-files group, or a single issue. Cycles between nodes join into one node.
     for _ in range(len(live) + 1):
         node_of = {n: find(n) for n in live}
@@ -179,14 +212,11 @@ def plan(data: dict, max_batch: int) -> dict:
         if len(ordered) > max_batch:
             if current:
                 batches.append(current)
-            current = []
-            for start in range(0, len(ordered), max_batch):
-                part = ordered[start:start + max_batch]
-                if start:
-                    reasons[part[0]] = "after #%d" % ordered[start - 1]
-                    batches.append(current)
-                    current = []
-                current = part
+            parts = [ordered[s:s + max_batch] for s in range(0, len(ordered), max_batch)]
+            for i, part in enumerate(parts[1:], 1):
+                reasons[part[0]] = "after #%d" % parts[i - 1][-1]
+            batches.extend(parts[:-1])
+            current = parts[-1]
             continue
         if len(current) + len(ordered) > max_batch:
             batches.append(current)
@@ -197,9 +227,12 @@ def plan(data: dict, max_batch: int) -> dict:
     order_reasons = {}
     for n in live:
         parts = ["needs #%d first" % d for d in sorted(graph[n]) if d in node_of]
-        mates = [m for m in members[node_of[n]] if m != n]
-        if mates and sources[n] != "none":
-            parts.append("shares files with " + ", ".join("#%d" % m for m in sorted(mates)))
+        sharing = sorted(m for m in live if m != n and file_group[m] == file_group[n])
+        joined = sorted(m for m in members[node_of[n]] if m != n and m not in sharing)
+        if sharing and sources[n] != "none":
+            parts.append("shares files with " + ", ".join("#%d" % m for m in sharing))
+        if joined:
+            parts.append("joined by dependencies with " + ", ".join("#%d" % m for m in joined))
         if n in reasons:
             parts.append(reasons[n])
         order_reasons[n] = "; ".join(parts) or "no ordering constraint"
@@ -212,6 +245,7 @@ def plan(data: dict, max_batch: int) -> dict:
 
 
 def check(data: dict, answer, max_batch: int) -> dict:
+    validate_plan(data)
     text = answer.get("answer") if isinstance(answer, dict) else None
     tokens = text.split() if isinstance(text, str) else []
     refused, order = [], []
@@ -234,7 +268,7 @@ def check(data: dict, answer, max_batch: int) -> dict:
     result = plan(data, max_batch)
     held = {h["n"]: h["reason"] for h in result["held"]}
     progress = {p["n"]: p.get("pr") for p in data.get("in_progress", [])}
-    cands = {c["n"]: c for c in data.get("candidates", [])}
+    cands = {c["n"]: c for c in data["candidates"]}
     warnings = []
     if len(order) > max_batch:
         warnings.append("%d issues is more than the batch size %d" % (len(order), max_batch))
@@ -243,11 +277,15 @@ def check(data: dict, answer, max_batch: int) -> dict:
             warnings.append("#%d is held: %s" % (n, held[n]))
         if n in progress:
             warnings.append("#%d is in progress: PR #%s" % (n, progress[n]))
+        elif n not in cands:
+            warnings.append("#%d is not in the ready list: /chaos:quest checks it again" % n)
     pos = {n: i for i, n in enumerate(order)}
     for n in order:
         for d in sorted(cands.get(n, {}).get("body_refs", {}).get("depends", [])):
             if d in pos and pos[d] > pos[n]:
                 warnings.append("#%d depends on #%d, which comes later" % (n, d))
+            elif d in cands and d not in held and d not in pos:
+                warnings.append("#%d depends on #%d, which is not in the list" % (n, d))
     for s in result["shares"]:
         if s["a"] in pos and s["b"] in pos and pos[s["a"]] > pos[s["b"]]:
             warnings.append("#%d and #%d share files: run #%d first" % (s["a"], s["b"], s["a"]))
@@ -269,6 +307,14 @@ def main(argv=None) -> int:
         if name == "check":
             p.add_argument("--answer", required=True)
     a = ap.parse_args(argv)
+    try:
+        return run(a)
+    except Bad as err:
+        print("dungeon.py: %s" % err, file=sys.stderr)
+        return 2
+
+
+def run(a) -> int:
     if a.cmd == "label":
         value, warning = label_from(load(a.infile))
         if warning:

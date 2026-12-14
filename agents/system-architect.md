@@ -17,6 +17,8 @@ disallowedTools:
   - Task
   - Agent
   - SendMessage
+  - WebFetch
+  - WebSearch
 ---
 
 # System Architect

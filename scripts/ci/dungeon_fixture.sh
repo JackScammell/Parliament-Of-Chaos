@@ -83,6 +83,16 @@ for c in cases:
             if out != want + "\n" or code != 0 or bool(err.strip()) == keep:
                 bad("%s #%d" % (name, i), "label %s gave %r with stderr %r" % (json.dumps(content), out, err))
         continue
+    if cmd == "raw":  # a wrong shape must exit 2 with one stderr line and no output
+        for i, (sub_cmd, content) in enumerate(c["runs"]):
+            args = [sub_cmd, "--in", put("in.json", content)]
+            args += ["--max", "3"] if sub_cmd == "select" else ["--max-batch", "3"]
+            if sub_cmd == "check":
+                args += ["--answer", put("answer.json", {"answer": "1"})]
+            code, out, err = run(args)
+            if code != 2 or out or len(err.strip().splitlines()) != 1 or "Traceback" in err:
+                bad("%s #%d" % (name, i), "expected exit 2 with one stderr line, got %d %r %r" % (code, out, err))
+        continue
     if cmd == "refs":
         code, out, err = run(["refs", "--self", str(c["own"]), "--in", put("text.md", data)])
     elif cmd == "select":
@@ -95,14 +105,16 @@ for c in cases:
         for answer, want in c["answers"]:
             code, out, err = run(["check", "--in", path, "--answer", put("answer.json", {"answer": answer}), "--max-batch", str(c["max"])])
             got = json.loads(out)
-            n = len(got["warnings"])
-            if isinstance(want, int):
-                if n != want or (want == 0 and not got["order"]):
-                    bad(name, "answer %r: expected %d warnings, got %s" % (answer, want, got))
-            elif [r["token"] for r in got["refused"]] != want and got["order"] != want:
-                bad(name, "answer %r: expected %s, got %s" % (answer, want, got))
-            elif got["refused"] and got["order"]:
-                bad(name, "answer %r: order must be empty when anything is refused" % answer)
+            if isinstance(want, dict) and "refused" in want:  # refusal: these tokens, and an empty order
+                if [r["token"] for r in got["refused"]] != want["refused"] or got["order"]:
+                    bad(name, "answer %r: expected refused %s, got %s" % (answer, want["refused"], got))
+            elif isinstance(want, dict):  # accepted: exactly this order, nothing refused, no warning
+                if got["order"] != want["order"] or got["refused"] or got["warnings"]:
+                    bad(name, "answer %r: expected order %s, got %s" % (answer, want["order"], got))
+            else:  # warnings: one substring for each warning, each in exactly one warning
+                w = got["warnings"]
+                if got["refused"] or not got["order"] or len(w) != len(want) or any(sum(s in x for x in w) != 1 for s in want):
+                    bad(name, "answer %r: expected warnings %s, got %s" % (answer, want, got))
         continue
     if code != c.get("expect_exit", 0):
         bad(name, "exit %d: %s" % (code, err.strip()))
@@ -138,7 +150,8 @@ guard() {  # guard <file>: prints a problem for each broken rule
   done
   for t in 'Answer yes, no, or a new list of issue numbers in order.' 'Any other answer, or no, ends the command and starts nothing.' \
     'With `--dry-run`, show the proposal and stop with no question.' 'It never sends a second batch in the same run.' \
-    'For yes, the command sends batch 1 from `plan.json` as it is, and does not run `check`.'; do
+    'For yes, the command sends batch 1 from `proposal.json` as it is, and does not run `check`.' \
+    'No batch 1 (every issue is held, in progress or external): show the proposal and stop with no question.'; do
     grep -qF -- "$t" "$f" || echo "missing text: $t"
   done
 }
@@ -158,9 +171,16 @@ Answer yes, no, or a new list of issue numbers in order.
 Any other answer, or no, ends the command and starts nothing.
 With `--dry-run`, show the proposal and stop with no question.
 It never sends a second batch in the same run.
-For yes, the command sends batch 1 from `plan.json` as it is, and does not run `check`.
+For yes, the command sends batch 1 from `proposal.json` as it is, and does not run `check`.
+No batch 1 (every issue is held, in progress or external): show the proposal and stop with no question.
 RULES
 fi
+
+# The agent that guesses files must not have the shell, the edit tools or the web.
+AGENT="$ROOT/agents/system-architect.md"
+for t in Bash Edit Write WebFetch WebSearch; do
+  sed -n '/^disallowedTools:/,/^---$/p' "$AGENT" | grep -qx "  - $t" || { echo "FAIL agents/system-architect.md must disallow $t"; FAIL=1; }
+done
 
 if [ "$FAIL" = 0 ]; then echo "dungeon fixture: all checks passed"; else echo "dungeon fixture: FAILED"; fi
 exit "$FAIL"

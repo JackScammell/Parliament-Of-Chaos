@@ -113,7 +113,8 @@ Checks (see --list-checks):
                              call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1
                              and bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1,
                              each before the final exit "$FAIL" line, so CI runs
-                             the moot and dungeon tests
+                             the moot and dungeon tests (the id stays moot-chain;
+                             it guards every chained fixture)
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -2874,7 +2875,7 @@ CHECKS = [
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the four commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("moot-chain", "quest_fixture.sh calls moot_fixture.sh and dungeon_fixture.sh", check_moot_chain),
+    ("moot-chain", "quest_fixture.sh calls each chained fixture (moot, dungeon) before exit", check_moot_chain),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
