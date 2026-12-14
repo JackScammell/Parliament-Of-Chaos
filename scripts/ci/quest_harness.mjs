@@ -1830,8 +1830,9 @@ const cases_ = [
     const sec = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))], [/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/other.js', 'Old code'))]]))
     const secBody = sec.find(/bot r1: push$/).prompt
     check('#157 security: the security out-of-scope entry has block=1 and shows its reviewer, the other has none', /Injection in the caller[^\n]*\n<!-- kl [^>]*block=1[^>]*src=grumpy-security-nag -->/.test(secBody) && /from grumpy-security-nag/.test(secBody) && /Old code[^\n]*\n<!-- kl [^>]*key=old code kind=out-of-scope src=grumpy-code-reviewer -->/.test(secBody) && (secBody.match(/block=1/g) || []).length === 1, secBody)
-    // The same point from the code reviewer first, then the security reviewer: the existing entry gets the block.
-    const sec2 = await run(ONE, {}, botRules([[/bot-fix r1: correctness$/, rv(med('src/other.js', 'Injection in the caller'))], [/bot-fix r1: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))]]))
+    // The same point from the correctness angle first, then the security reviewer in round 2: the existing entry gets the block.
+    // Round 1 adds an in-scope Medium so a second round runs, and the round order no longer decides which branch the test hits.
+    const sec2 = await run(ONE, {}, botRules([[/bot-fix r1: correctness$/, rv(med('src/other.js', 'Injection in the caller'), med('src/a.js', 'In the fix'))], [/bot-fix r2: grumpy-security-nag$/, rv(med('src/other.js', 'Injection in the caller'))]]))
     const sec2Body = sec2.find(/bot r1: push$/).prompt
     check('#157 security: a security repeat of an earlier out-of-scope entry blocks the merge', klCount(sec2) === 1 && /<!-- kl [^>]*block=1[^>]*src=grumpy-security-nag/.test(sec2Body) && /from grumpy-security-nag/.test(sec2Body), sec2Body)
     // The personal-data reviewer blocks the same way.
