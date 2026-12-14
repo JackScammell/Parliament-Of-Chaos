@@ -173,6 +173,7 @@ const MK = (s, e) => ({ stage: 'x', start: `2026-01-01T${s}Z`, end: `2026-01-01T
 const fakeQ = () => ({
   n: 7, pr: 42, outcome: 'handed-over', stopReason: 'approved', stage: 'after', botRound: 2, limits: [{ id: 'KL-1' }, { id: 'KL-2' }],
   title: 'T', url: 'http://u', branchName: 'b', wt: '/Users/x/wt', fallbacks: [{ agent: 'grumpy-security-nag', stage: 'build', round: 1 }],
+  crashes: [{ agent: 'grumpy-code-reviewer', stage: 'build', round: 1, as: 'general-purpose' }], unpushedFixes: true,
   marks: [Object.assign(MK('00:00:00', '00:06:00'), { stage: 'plan' }), Object.assign(MK('00:10:00', '00:30:00'), { stage: 'build' }), Object.assign(MK('00:20:00', '00:50:00'), { stage: 'build' }), Object.assign(MK('01:00:00', '01:10:00'), { stage: 'bot' })],
   loops: [{ stage: 'plan', bot_round: 0, rounds: 2, reason: 'all-approve' }, { stage: 'build', bot_round: 0, rounds: 1, reason: 'known-limits-only' }, { stage: 'bot-fix', bot_round: 1, rounds: 1, reason: 'all-approve' }],
   roundVerdicts: [{ stage: 'plan', bot_round: 0, round: 1, verdicts: { correctness: 'REJECT', 'grumpy-security-nag': 'APPROVE' } },
@@ -1897,6 +1898,47 @@ const cases_ = [
     const merged = await run([{ n: 2, pr: 9, pr_state: 'MERGED' }])
     check('result builder: null when no builder ran', merged.q(2).builder === null)
     check('result panel_floor: the contract floor that ran', JSON.stringify(r.q(1).panel_floor) === JSON.stringify(CONTRACTS.review.panel.floor), r.q(1).panel_floor)
+  }],
+  ['#154: unpushed local commits on a stop, a crashed reviewer, local paths', async () => {
+    const rej = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Problem ${k}`, where: { file: 'src/a.js', line: 20 } }] })
+    const botRej = [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')]]
+    const nc = await run(ONE, { loops: { max_fix_rounds: 2 } }, botRej.concat([[/bot-fix r\d+: correctness$/, rej]]))
+    check('#154 unpushed: the stop stays botfix-not-converged, the line and the log say so, no push runs', nc.q(1).result === 'botfix-not-converged' && /unpushed local commits after [0-9a-f]{9}; run \/chaos:quest #1 again/.test(nc.q(1).line) && nc.q(1).log.unpushed_fixes === true && !nc.has(/bot r\d+: push/), nc.q(1).line)
+    const nf = await run(ONE, { loops: { max_fix_rounds: 2 } }, botRej.concat([[/bot-fix r\d+: correctness$/, rej], [/fix r\d+$/, { head: H1, outcomes: [], files_touched: [] }]]))
+    check('#154 unpushed: no new commit gives no unpushed text', !/unpushed/.test(nf.q(1).line) && nf.q(1).log.unpushed_fixes === false, nf.q(1).line)
+    const er = await run(ONE, {}, botRej.concat([[/bot-fix r1: correctness$/, () => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap', where: { file: 'src/a.js', line: 3 } }] })], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: [] }], [/bot-fix r2: diff$/, () => { throw new Error('boom') }]]))
+    check('#154 unpushed: a plain Error after a fix commit has the unpushed text', er.q(1).result === 'error' && /unpushed local commits after/.test(er.q(1).line) && er.q(1).log.unpushed_fixes === true, er.q(1).line)
+    const np = await run(ONE, {}, [[/build: implement$/, { ok: true, head_sha: H1 }], [/ ship$/, () => { throw new Error('boom') }]])
+    check('#154 unpushed: no PR gives no unpushed text', !/unpushed/.test(np.q(1).line) && np.q(1).log.unpushed_fixes === false, np.q(1).line)
+    const pf = await run(ONE, {}, botRej.concat([[/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: [] }], [/bot r1: push/, { head: H1, pushed: false, push_rejected: true, on_remote: false }]]))
+    check('#154 unpushed: a bot-round push rejected after a fix commit gives one unpushed note', pf.q(1).result === 'push-failed' && (pf.q(1).line.match(/unpushed local commits/g) || []).length === 1, pf.q(1).line)
+    // A crashed reviewer.
+    const once = n => (p, k) => { if (k === 1) throw new Error('parallel[4] failed'); return { verdict: 'APPROVE', findings: [] } }
+    const gp = await run(ONE, {}, [[/build r1: correctness$/, once()]])
+    check('#154 crash: a general-purpose reviewer gets a (retry), one crash entry, no fallback, the round passes', gp.has(/build r1: correctness \(retry\)$/) && gp.q(1).crashes.length === 1 && gp.q(1).fallbacks.length === 0 && !gp.has(/build r2: /), gp.q(1).crashes)
+    const ch = await run(ONE, {}, [[/build r1: grumpy-security-nag$/, once()]])
+    check('#154 crash: a chaos: reviewer gets a (fallback), one crash entry and no fallback entry', ch.has(/build r1: grumpy-security-nag \(fallback\)$/) && ch.q(1).crashes.length === 1 && ch.q(1).fallbacks.length === 0 && JSON.stringify(ch.q(1).log.crashes) === '{"grumpy-security-nag":1}' && JSON.stringify(ch.q(1).log.fallbacks) === '{}', ch.q(1).log)
+    check('#154 crash: the line names it once, with no fell back text', (ch.q(1).line.match(/Reviewer grumpy-security-nag crashed, retried 1x \(as general-purpose\)/g) || []).length === 1 && !/fell back/.test(ch.q(1).line), ch.q(1).line)
+    const tw = await run(ONE, {}, [[/build r1: correctness$/, () => { throw new Error('x') }], [/build r1: correctness \(retry\)$/, () => { throw new Error('x') }]])
+    check('#154 crash: a reviewer that throws twice gives NONE and the round cannot pass', tw.has(/build r2: /) && tw.q(1).log.verdicts.some(v => v.stage === 'build' && v.round === 1 && v.verdicts.correctness === 'NONE'), tw.q(1).log.verdicts)
+    // The budget at the retry: budgetCheck passes at the round start, budgetLow() is true at the retry.
+    const base = await run(ONE, {}, [[/build r1: correctness$/, once()]])
+    const limit = base.idx(/build r1: correctness$/) + 39
+    const low = await run(ONE, {}, [[/build r1: correctness$/, once()]], { main: mainLow(limit) })
+    check('#154 crash: a low agent budget gives no retry or fallback', !low.has(/build r1: correctness \(retry\)$/) && low.q(1).crashes.length === 0, low.q(1).crashes)
+    const fx = await run(ONE, {}, [[/build r1: correctness$/, rej], [/build fix r1$/, () => { throw new Error('fixer boom') }]])
+    check('#154 crash: a fixer that throws is not retried', fx.count(/build fix r1/) === 1, fx.calls.map(c => c.label))
+    // Local paths in Known limits.
+    const md = file => run(ONE, {}, [[/plan r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'Wording', where: { file, line: 227 } }] }], [/plan fix r1$/, fixAll('limit')]])
+    const paths = [['/tmp/cq/issue-1/plans/plan.md', ' plan.md:227'], ['src/a.js', ' src/a.js:227'], ['/tmp/wt/src/a.js', ' a.js:227'], ['/home/x/other/b.js', ' b.js:227']]
+    for (const [file, want] of paths) {
+      const m = await md(file)
+      const body = m.find(/ ship$/).prompt
+      check(`#154 paths: ${file} shows as ${want.trim()}`, body.includes(`(plan round 1, medium)${want}: Wording`) && /<!-- kl id=KL-1 file=[^ ]* line=227/.test(body) && !/\/tmp\/|\/home\/|<dir>/.test(body.match(/<!-- kl id=KL-1[^>]*-->/)?.[0] || ''), body.match(/KL-1[^\n]*/g))
+    }
+    // A reloaded entry with plan.md matches a new finding with the raw path (loadLimits and the finding both go through normFile).
+    const rl = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/bot: rebuild$/, { limits: [{ id: 'KL-1', severity: 'medium', what: 'Wording', file: '/tmp/cq/issue-1/plans/plan.md', line: 227, kind: 'known-limit', reason: 'r', stage: 'plan', round: 1 }], dropped: [], max_id: 1 }], [/bot read \d+$/, bot('APPROVE', [])]])
+    check('#154 paths: a reloaded raw path is normalised', rl.q(1).known_limits.length === 1 && rl.q(1).result !== 'error', rl.q(1))
   }],
 ]
 

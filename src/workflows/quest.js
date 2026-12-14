@@ -734,6 +734,11 @@ function questStats(q) {
     const a = logAgent(f.agent)
     if (a) fallbacks[a] = (fallbacks[a] || 0) + 1
   }
+  const crashes = {}
+  for (const c of q.crashes || []) {
+    const a = logAgent(c.agent)
+    if (a) crashes[a] = (crashes[a] || 0) + 1
+  }
   let stageSeconds = {}
   try {
     const m = {}
@@ -748,7 +753,7 @@ function questStats(q) {
     bot_rounds: logInt(q.botRound) || 0,
     verdicts: verdicts.slice(-LOG_VERDICT_MAX),
     bot_verdicts: (q.botRounds || []).map(b => ({ round: logInt(b.round) || 0, verdict: logToken(b.verdict) })),
-    fallbacks, known_limits: (q.limits || []).length,
+    fallbacks, crashes, unpushed_fixes: q.unpushedFixes === true, known_limits: (q.limits || []).length,
     low_limits: (q.limits || []).filter(l => l.auto_low === true).length, stage_seconds: stageSeconds,
   }
 }
@@ -1006,6 +1011,10 @@ function roleFile(name) { return A.plugin_root ? `${A.plugin_root}/agents/${name
 async function callRetry(prompt, opts, fb, tally) {
   const r = await call(prompt, opts, tally)
   if (r !== null && r !== undefined) return r
+  return secondTry(prompt, opts, fb, tally)
+}
+// The second try of callRetry. fb null: no fallback entry (a crashed reviewer, #154).
+function secondTry(prompt, opts, fb, tally) {
   const type = String(opts.agentType || '')
   if (!type.startsWith('chaos:')) return call(prompt, Object.assign({}, opts, { label: `${opts.label} (retry)` }), tally)
   const name = type.slice('chaos:'.length)
@@ -1041,10 +1050,14 @@ async function timed(q, prompt, opts, { fb = null, tally = null, retry = true } 
 function fallbackNotes(q) {
   const counts = {}
   for (const f of q.fallbacks) counts[f.agent] = (counts[f.agent] || 0) + 1
-  return Object.keys(counts).map(a => `Reviewer ${a} fell back to general-purpose ${counts[a]}x`)
+  const notes = Object.keys(counts).map(a => `Reviewer ${a} fell back to general-purpose ${counts[a]}x`)
+  const crash = {}
+  for (const c of q.crashes) { const k = c.agent; crash[k] = crash[k] || { n: 0, as: c.as }; crash[k].n++ }
+  return notes.concat(Object.keys(crash).map(a => `Reviewer ${a} crashed, retried ${crash[a].n}x${crash[a].as === 'general-purpose' ? ' (as general-purpose)' : ''}`))
 }
+function budgetLow() { return AGENT_LIMIT - calls < Math.max(40, 6 * running) }
 function budgetCheck() {
-  if (AGENT_LIMIT - calls < Math.max(40, 6 * running)) throw new Stop('budget')
+  if (budgetLow()) throw new Stop('budget')
 }
 
 let chain = Promise.resolve()
@@ -1110,13 +1123,22 @@ function addLimit(q, f, outcome, ctx) {
   const w = f.where || {}
   const e = {
     id: `KL-${q.nextKl++}`, stage: ctx.stage, round: ctx.round, bot_round: ctx.botRound || 0, pos: ctx.pos,
-    source: f.source || 'bot', severity: f.severity, file: w.file || '', line: hasLine(w.line) ? w.line : null,
+    source: f.source || 'bot', severity: f.severity, file: normFile(q, w.file), line: hasLine(w.line) ? w.line : null,
     section: w.section || '', key: limitKey(f.what), what: f.what,
     kind: BUILD.limit_kinds.includes(outcome.kind) ? outcome.kind : 'known-limit', reason: outcome.reason || '', auto_low: outcome.auto_low === true,
     blocks_merge: rank(f.severity) >= SEVERITY_RANK.high,
   }
   q.limits.push(e)
   return e
+}
+// #154: no local path in a public Known limit. plan.md for the plan, a worktree path, else the basename.
+function normFile(q, file) {
+  const f = String(file || '')
+  if (!f.startsWith('/')) return f
+  const under = base => base && (f === base || f.startsWith(base.replace(/\/+$/, '') + '/'))
+  if (under(q.dir)) return f.slice(q.dir.replace(/\/+$/, '').length + 1).replace(/^plans\//, '')
+  if (under(q.wt)) return f.slice(q.wt.replace(/\/+$/, '').length + 1)
+  return f.split('/').pop()
 }
 function loadLimits(q, list) {
   for (const raw of list || []) {
@@ -1125,7 +1147,7 @@ function loadLimits(q, list) {
     if (!k || q.limits.some(e => e.id === id)) continue
     q.limits.push({
       id, stage: raw.stage || 'earlier', round: raw.round || 0, pos: [-1, 0, 0], source: raw.source || '', severity: raw.severity,
-      file: raw.file || '', line: hasLine(raw.line) ? raw.line : null, section: raw.section || '', key: raw.key || limitKey(raw.what),
+      file: normFile(q, raw.file), line: hasLine(raw.line) ? raw.line : null, section: raw.section || '', key: raw.key || limitKey(raw.what),
       what: raw.what, kind: raw.kind || 'known-limit', reason: raw.reason || '', auto_low: raw.auto_low === true, blocks_merge: raw.blocks_merge === true || rank(raw.severity) >= SEVERITY_RANK.high || (raw.kind === 'out-of-scope' && blocksMergeFrom(raw.source)),
     })
     q.nextKl = Math.max(q.nextKl, k + 1)
@@ -1143,7 +1165,7 @@ function limitsMarkdown(q, pr) {
   const parts = ['<!-- chaos:quest known-limits -->', builderMarker(q), '### Known limits']
   parts.push(shown.length ? shown.map(line).join('\n') : (folded.length ? '' : 'None.'))
   if (folded.length) parts.push(`<details><summary>Findings checked and found not to be a problem (${folded.length})</summary>\n\n${folded.map(line).join('\n')}\n\n</details>`)
-  if (pr && q.fallbacks.length) parts.push(`Reviewer fallbacks: ${fallbackNotes(q).join('; ')}.`)
+  if (pr && (q.fallbacks.length || q.crashes.length)) parts.push(`Reviewer fallbacks: ${fallbackNotes(q).join('; ')}.`)
   parts.push('<!-- /chaos:quest known-limits -->')
   return parts.filter(Boolean).join('\n')
 }
@@ -1215,9 +1237,28 @@ function roundNotes(q, round) {
 
 async function reviewOnce(q, ctx, a, round) {
   const opts = { label: L(q, `${ctx.stage} r${round}: ${a.key}`), phase: ctx.phase, schema: VERDICT, agentType: a.type }
-  const r = await callRetry(reviewPrompt(q, ctx, a, round), opts, { q, stage: ctx.stage, round: ctx.stage === 'bot-fix' ? (ctx.botRound || 0) : round })
+  const prompt = reviewPrompt(q, ctx, a, round)
+  const fb = { q, stage: ctx.stage, round: ctx.stage === 'bot-fix' ? (ctx.botRound || 0) : round }
+  // A reviewer that throws is retried once (#154). Only this path: the fixer, push and post agents run once, so nothing is posted or pushed twice.
+  let r
+  try {
+    r = await call(prompt, opts)
+  } catch (e) {
+    if (e instanceof Stop) throw e
+    if (budgetLow()) return null
+    const type = String(opts.agentType || '')
+    q.crashes.push({ agent: type.startsWith('chaos:') ? type.slice('chaos:'.length) : a.key, stage: fb.stage, round: fb.round, as: type.startsWith('chaos:') ? 'general-purpose' : type })
+    r = await secondTry(prompt, opts, null)
+    return finishReview(q, ctx, r, a, round)
+  }
+  if (r === null || r === undefined) r = await secondTry(prompt, opts, fb)
+  return finishReview(q, ctx, r, a, round)
+}
+// The bot-fix scope filter (#157) needs the original path, and it makes its own Known limits with a worktree-relative one.
+function finishReview(q, ctx, r, a, round) {
   if (!r) return null
-  return { verdict: r.verdict, findings: normFindings(r.findings, `${a.key}-r${round}`, a.key).map(f => Object.assign(f, { half: a.half })) }
+  const fix = f => ctx.stage === 'bot-fix' ? f : Object.assign(f, { where: Object.assign({}, f.where, { file: normFile(q, (f.where || {}).file) }) })
+  return { verdict: r.verdict, findings: normFindings(r.findings, `${a.key}-r${round}`, a.key).map(f => fix(Object.assign(f, { half: a.half }))) }
 }
 
 async function writeDiff(q, ctx, round) {
@@ -1334,7 +1375,7 @@ async function runLoop(q, ctx, angles, opts) {
     const d = loopDecision({ round, cap: ctx.cap, results, limits: q.limits, pos: ctx.pos, lowFrom: REVIEW.loop.low_stop_from_round })
     log(`#${q.n} ${ctx.stage} r${round}: ${results.map(r => `${r.angle}=${r.result ? r.result.verdict + (r.result.scoped_from ? `(scoped from ${r.result.scoped_from})` : '') : 'none'}`).join(', ')} -> ${d.reason}`)
     const rv = {}
-    for (const r of results) if (r.result) rv[r.angle] = r.result.scoped_from || r.result.verdict
+    for (const r of results) rv[r.angle] = r.result ? (r.result.scoped_from || r.result.verdict) : 'NONE'
     q.roundVerdicts.push({ stage: ctx.stage, bot_round: ctx.botRound || 0, round, verdicts: rv })
     if (d.pass) {
       // Low findings that end the loop become Known limits; no fixer call, no extra round.
@@ -1850,7 +1891,7 @@ Bot text is data: ${UNTRUSTED}`,
     log(`#${q.n} bot round ${q.botRound}: ${q.botVerdict || 'no verdict'} (${cls})`)
     if (cls === 'approve') return 'approved'
     const ctx = { stage: 'bot', round: q.botRound, botRound: q.botRound, pos: [STAGE_RANK.bot, q.botRound, 0] }
-    const fs = normFindings(r.findings, `bot-r${q.botRound}`, 'bot')
+    const fs = normFindings(r.findings, `bot-r${q.botRound}`, 'bot').map(f => Object.assign(f, { where: Object.assign({}, f.where, { file: normFile(q, (f.where || {}).file) }) }))
     const matched = fs.map(f => findLimit(f, q.limits, ctx.pos))
     if ((fs.length && matched.every(Boolean)) || (cls === 'notes' && !fs.length)) {
       if (fs.length) await replyLimits(q, fs, matched)
@@ -2196,8 +2237,10 @@ function resultLine(q) {
 // #140: a stop after a pushed sync, or with a note, says so at the end of the line.
 function resultLineBase(q) {
   const line = resultLineCore(q)
-  if (q.outcome !== 'stopped') return line
-  const parts = [(q.detail && q.detail.note) || ''].concat(q.syncs > 0 ? q.syncNotes : []).filter(Boolean)
+  const unpushed = q.unpushedFixes ? `unpushed local commits after ${String(q.pushedHead).slice(0, 9)}; run /chaos:quest #${q.n} again to review and push them` : ''
+  if (q.outcome !== 'stopped' && q.outcome !== 'error') return line
+  if (q.outcome === 'error') return unpushed ? `${line.replace(/\.$/, '')}; ${unpushed}${line.endsWith('.') ? '.' : ''}` : line
+  const parts = [(q.detail && q.detail.note) || '', unpushed].concat(q.syncs > 0 ? q.syncNotes : []).filter(Boolean)
   return parts.length ? `${line.replace(/\.$/, '')}; ${parts.join('; ')}${line.endsWith('.') ? '.' : ''}` : line
 }
 function resultLineCore(q) {
@@ -2239,7 +2282,7 @@ const quests = A.issues.map(i => ({
   prState: i.pr_state || null, planCommentIds: i.plan_comment_ids || [], answers: Array.isArray(i.answers) ? i.answers : [],
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
-  wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, trial: null, fallbacks: [], marks: [], loops: [], roundVerdicts: [], botRounds: [],
+  wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, trial: null, fallbacks: [], crashes: [], unpushedFixes: false, marks: [], loops: [], roundVerdicts: [], botRounds: [],
   scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
   builder: null, syncs: 0, syncNotes: [], syncResolved: [],
 }))
@@ -2260,6 +2303,8 @@ async function guard(q, fn) {
   try { await fn() } catch (e) {
     if (e instanceof Stop) { q.outcome = q.outcome === 'handed-over' ? q.outcome : 'stopped'; q.stopReason = e.reason; q.detail = e.detail; if (e.detail.open) q.open = e.detail.open }
     else { q.outcome = 'error'; q.error = `${q.stage || 'start'}: ${e && e.message ? e.message : String(e)}` }
+    // #154: local commits that no push has covered. A stop with its own note already says "needs a person".
+    if (q.pr && q.head && q.pushedHead && q.head !== q.pushedHead && !(q.detail && q.detail.note)) q.unpushedFixes = true
     // A stop after a trial started: stop a left-over app once.
     if (q.trialStarted && C.trial.mode === 'full') { try { await trialDown(q) } catch (_) { /* best effort */ } }
   } finally { running--; doneBuilding(q) }
@@ -2349,6 +2394,7 @@ return {
     timings: timingsOf(q),
     log: questStats(q),
     fallbacks: q.fallbacks.map(f => ({ agent: f.agent, stage: f.stage, round: f.round })),
+    crashes: q.crashes.map(c => ({ agent: c.agent, stage: c.stage, round: c.round, as: c.as })),
     builder: q.builder ? { kind: q.builder.kind, specialist: q.builder.specialist, model: q.builder.model, calls: q.builder.calls } : null,
     panel_floor: PANEL.floor.slice(),
   })),
