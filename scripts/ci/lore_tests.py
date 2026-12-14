@@ -174,10 +174,27 @@ put(proj, "-work-demo", SID + ".jsonl", [json.dumps({"type": "user", "timestamp"
 code, o, se = search(proj)
 check("no file in scope warns", code == 0 and "working folder" in se, se)
 
+# 8d Redact before cut: an e-mail that straddles each cut leaves no fragment.
+proj = home("p8")
+pad = lambda n: "widget cache " + "x" * (n - len("widget cache "))
+em = " admin@example.test"
+put(proj, "-work-demo", SID + ".jsonl", [
+    rec("2026-12-01T09:00:00Z", pad(595) + em + " tail"),
+    rec("2026-12-01T09:00:01Z", pad(1990) + em + " tail", role="assistant"),
+    rec("2026-12-01T09:00:02Z", "widget cache <my-widget> fails to render")])
+code, o, se = search(proj)
+blob = json.dumps(o)
+check("no e-mail fragment at either cut", o and "admin@" not in blob and "admin@exa" not in blob and "<e-" in blob, blob)
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "<my-widget> fails to render, widget cache"),
+    rec("2026-12-01T09:00:01Z", "<some-tag a=1>machine text widget cache</some-tag>")])
+code, o, se = search(proj)
+blob = json.dumps(o)
+check("person turn with a hyphenated tag kept, closed wrapper dropped", "fails to render" in blob and "machine text" not in blob, blob)
+
 # 9 Bad input exits 2 and reads nothing.
 proj = home("p7")
 put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache")])
-for bad in ("2026-1-1", "2026-01-01\n", "2026-01-01; x", "2026-13-01", "2026-02-31"):
+for bad in ("2026-1-1", "2026-01-01\n", "2026-01-01; x", "2026-13-01", "2026-02-31", "1969-12-31", "3000-01-01"):
     if os.path.exists(out): os.remove(out)
     code, _, _ = run("search", "--subject", "widget", "--worktrees", wt, "--root", proj, "--since", bad, "--out", out)
     check("--since %r exits 2 and writes nothing" % bad, code == 2 and not os.path.exists(out))

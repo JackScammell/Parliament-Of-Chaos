@@ -11,7 +11,7 @@ of this repository to a file. search reads the Claude Code session records of th
 worktrees, scores the sessions on the subject and writes a JSON file with a few
 bounded, redacted text windows. Tool output is never read into the JSON.
 
-This is the only code that opens session records. It reads only records of this
+This is the only code in /chaos:legend-lore and /chaos:reckoning that opens session records. It reads only records of this
 repository (by working folder), only regular files, and only on this computer. It
 uses no network and runs no command except git.
 Exit codes: 0 done, 2 bad input (nothing read or written).
@@ -60,8 +60,10 @@ WRAPPERS = ("<command-name>", "<command-message>", "<local-command-stdout>",
             "<local-command-caveat>", "<system-reminder>", "[Request interrupted",
             "<task-notification>", "<bash-input>", "<bash-stdout>", "<bash-stderr>",
             "<user-prompt-submit-hook>")
-# Any other machine-made wrapper tag with a hyphen (<some-tag> or <some-tag attr=...>).
-WRAPPER_TAG = re.compile(r"<[a-z][a-z0-9]*(?:-[a-z0-9]+)+[ >/]")
+# Any other machine-made wrapper with a hyphenated tag: it must open at the start and
+# close later in the same text (<some-tag ...>...</some-tag>). A person text that only
+# starts with a tag, such as "<my-widget> fails to render", is kept.
+WRAPPER_TAG = re.compile(r"<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)[ >/]")
 
 
 class Bad(Exception):
@@ -216,9 +218,13 @@ def turn_of(rec):
     if text is None or not text.strip():
         return None
     head = text.lstrip()
-    if t == "user" and (head.startswith(WRAPPERS) or WRAPPER_TAG.match(head)):
+    if t == "user" and head.startswith(WRAPPERS):
         return None
-    # Redact first, then cut, so a cut cannot leave the start of a secret.
+    m = WRAPPER_TAG.match(head) if t == "user" else None
+    if m and ("</%s>" % m.group(1)) in head:
+        return None
+    # Privacy boundary: turn text is redacted here, once, BEFORE any cut, so a cut cannot
+    # leave the start of a secret. Later steps only cut.
     return ("person" if t == "user" else "agent", redact(text.strip()[:RAW_CHARS])[:KEEP_CHARS])
 
 
@@ -310,7 +316,8 @@ def windows_of(turns, hits):
 
 
 def clean(text):
-    return redact(text[:RAW_CHARS])[:TURN_CHARS]
+    # The text was redacted in turn_of() before it was cut; here it is only cut.
+    return text[:TURN_CHARS]
 
 
 def cmd_search(a):
@@ -329,7 +336,7 @@ def cmd_search(a):
     since_ts = since + "T00:00:00"
     since_epoch = time.mktime(time.strptime(since, "%Y-%m-%d")) - 86400
     prefixes = tuple(folder_prefix(w) for w in trees)
-    stats, found = new_stats(), []
+    stats, found, matched = new_stats(), [], 0
     folders = []
     try:
         folders = sorted(d for d in os.listdir(str(root)) if d.startswith(prefixes))
@@ -364,7 +371,11 @@ def cmd_search(a):
             pts, hits, branch = score(s, subject)
             if pts and s["turns"]:
                 s.update(pts=pts, hits=hits, branch=branch, id=n[:-6])
+                matched += 1
                 found.append(s)
+                if len(found) > limit:   # keep memory bounded: drop the turns of the worst session
+                    found.sort(key=lambda x: (-x["pts"], x["id"]))
+                    found.pop()["turns"] = None
     if stats["out_of_scope"] and not stats["in_scope"]:
         warn("no file had a working folder inside this repository: Claude Code may have changed its format")
     if stats["records"] and stats["unknown_records"] / float(stats["records"]) > UNKNOWN_WARN:
@@ -393,15 +404,15 @@ def cmd_search(a):
                              "score": s["pts"], "windows": wins})
         if truncated:
             break   # the cap is reached: later sessions get no text
-    if len(found) > limit:
+    if matched > limit:
         truncated = True
-    out = {"v": 1, "subject": subject, "since": since, "sessions_matched": len(found),
+    out = {"v": 1, "subject": subject, "since": since, "sessions_matched": matched,
            "truncated": truncated, "skipped": {k: stats[k] for k in
            ("unreadable", "bad_lines", "long_lines", "unknown_records", "old_mtime", "out_of_scope",
             "excluded")},
            "sessions": sessions}
     write_out(a.out, json.dumps(out, ensure_ascii=False))
-    print("lore: %d sessions on this subject, %d written" % (len(found), len(sessions)))
+    print("lore: %d sessions on this subject, %d written" % (matched, len(sessions)))
     return 0
 
 

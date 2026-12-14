@@ -1128,10 +1128,10 @@ Delegates writing to doc-bard and validation to grumpy-documentation-pedant. Pre
 Privacy:
 
 - A script (`src/lore/lore.py`) reads the session records in `~/.claude/projects` on this computer. It reads only sessions that started in this repository or one of its worktrees. A session started in a parent folder is not read, so "no session matches" does not mean "no past work". It reads no tool output and no sub-agent records.
-- The script removes secrets, addresses, e-mail addresses and home-folder paths (other absolute paths stay), cuts each turn to 600 characters and passes at most 48 KB to the model. It limits file size and line length, and it skips links and special files.
+- The script removes secrets, web addresses (URLs), e-mail addresses and home-folder paths (other absolute paths stay), cuts each turn to 600 characters and passes at most 48 KB to the model. It limits file size and line length, and it skips links and special files.
 - The model sees this bounded text in the current session. The command writes no file. The excerpts and the reply become part of the current session record, as any tool output does, and stay as long as that record.
 - The script cannot detect a name or a host name that the text holds. The command tells the model to name no person. Read the reply before you copy any of it.
-- The default window is 30 days, the usual life of a session record. Claude Code deletes older records.
+- The default window is 30 days, Claude Code deletes records after 30 days by default (setting `cleanupPeriodDays`). A longer setting keeps older records, and `--since` can read them.
 
 ## Tips for Best Results
 

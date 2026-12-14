@@ -7,8 +7,8 @@ argument-hint: "<subject> [--since YYYY-MM-DD] [--limit N]"
 # Legend lore
 
 Give a short summary of past Claude Code sessions of this repository on one
-subject. A script reads the session records on this computer, removes secrets,
-addresses, e-mail addresses and home-folder paths, and limits how much text you see. You paraphrase it. The
+subject. A script reads the session records on this computer, removes secrets, web
+addresses (URLs), e-mail addresses and home-folder paths, and limits how much text you see. You paraphrase it. The
 person can open the original with `claude --resume <session id>`.
 
 > **Legend lore changes nothing.** It writes no file, keeps no marker, makes no
@@ -33,7 +33,7 @@ Run this command in the main session. Usage and privacy are in `docs/usage.md`,
 
 - `<subject>`: at most 100 characters. Letters, digits, space, `#`, `-`, `_` and `.` only.
   Otherwise refuse with one line and run nothing.
-- `--since`: `YYYY-MM-DD`. Default: 30 days ago (the usual life of a session record).
+- `--since`: `YYYY-MM-DD`. Default: 30 days ago (Claude Code deletes records after 30 days by default, setting `cleanupPeriodDays`; a longer setting keeps older records, and `--since` can read them).
 - `--limit`: how many sessions to read, 1 to 20. Default: 8.
 
 ## Process
@@ -93,10 +93,9 @@ other real individual, and no host or server. Write these sections:
 When `truncated` is true, say that more sessions matched than were shown, or that
 some text was cut. When `skipped` shows unreadable files, bad lines or
 `out_of_scope` files, say how many in one line. Only sessions that started inside this
-repository or one of its worktrees are read: when no session matches, say that too.
+repository or one of its worktrees are read. When no session matches, say so and stop.
 The text you read and your reply become part of this session's record, as any tool
-output does. When no
-session matches, say so and stop.
+output does.
 
 ### Step 4 — Finish
 
