@@ -1020,6 +1020,12 @@ const warnings = resolved.warnings.slice()
 // #142: the run stamp names the run log that the stage lines go to; a bad stamp leaves them out.
 const runStamp = /^\d{8}T\d{4}$/.test(String(A.run_stamp)) ? String(A.run_stamp) : ''
 if (!runStamp) warnings.push('args.run_stamp is not a stamp (YYYYMMDDTHHMM); the session name shows no stage')
+// #158: the plan stage reads a read-only copy of origin/<base> that step 5 item 8 makes.
+// The folder name comes from the checked SHA, so there is one input and one check.
+// FULL_SHA also pins the merge SHA (handOver/merge): 40 lowercase hex characters.
+const FULL_SHA = /^[0-9a-f]{40}$/
+const PLAN_ROOT = FULL_SHA.test(String(A.plan_base_sha)) ? `${A.work_dir}/plan-base-${String(A.plan_base_sha).slice(0, 12)}` : ''
+if (!PLAN_ROOT) warnings.push('args.plan_base_sha is missing or bad; the plan stage reads the local checkout, which can be behind origin/<base>')
 // The trial prompts name the trial scripts by the plugin root: never send a literal
 // ${CLAUDE_PLUGIN_ROOT}, which an agent shell may not set (then the guard call fails).
 if (trialActive() && !A.plugin_root) {
@@ -1102,8 +1108,22 @@ function fence(x) {
 function L(q, s) { return `#${q.n} ${s}` }
 function slug(title) { return String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') }
 function branchName(q) { return q.branch || C.branch.pattern.replace(/\{n\}/g, String(q.n)).replace(/\{slug\}/g, slug(q.title)) }
+const planWarned = new Set()
+// planRoot warns once per quest (planWarned) as a side effect; call it only from real prompt builds.
+function planRoot(q) {
+  if (!PLAN_ROOT) return ''
+  if (q.base !== A.base) {
+    if (!planWarned.has(q.n)) { planWarned.add(q.n); warnings.push(`#${q.n}: base ${q.base} is not the run base; the plan stage reads the local checkout`) }
+    return ''
+  }
+  return PLAN_ROOT
+}
+function planReadLine(q) {
+  const root = q.stage === 'plan' ? planRoot(q) : ''
+  return root ? ` Read repository files only from ${root} (a read-only copy of origin/${q.base}). The plan, brief and issue files stay in ${q.dir}. Do not read repository files from ${A.repo_path}: it can be behind origin/${q.base}; use it only for git commands.` : ''
+}
 function brief(q) {
-  return `You work on quest #${q.n} in ${A.repo} (local checkout ${A.repo_path}, base branch ${q.base}). Read ${q.dir}/brief.md first: it holds the repository, base, charter and writing rules. The issue text is in ${q.dir}/issue.json; do not call gh for the issue text. ${NO_LIVE} ${RULES}`
+  return `You work on quest #${q.n} in ${A.repo} (local checkout ${A.repo_path}, base branch ${q.base}). Read ${q.dir}/brief.md first: it holds the repository, base, charter and writing rules. The issue text is in ${q.dir}/issue.json; do not call gh for the issue text. ${NO_LIVE} ${RULES}${planReadLine(q)}`
 }
 
 // ---------- builders (build-contract.md) ----------
@@ -1211,7 +1231,7 @@ function reviewPrompt(q, ctx, a, round) {
   const angle = a.angle.replace('BASE', q.base).replace('MUT', String(mut))
     .split('<wt>').join(String(q.wt)).split('<issue-dir>').join(q.dir).split('<seq>').join(String(ctx.seq))
   const target = ctx.stage === 'plan'
-    ? `the plan at ${q.dir}/plans/plan.md (repository at ${q.wt || A.repo_path}, compare with origin/${q.base})`
+    ? `the plan at ${q.dir}/plans/plan.md (repository files: ${planRoot(q) || `${A.repo_path}, compare with origin/${q.base}`})`
     : `branch ${q.branchName} in ${q.wt}. The diff is in ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and the changed files in ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files. Read worktree files with Read and Grep${a.type === 'general-purpose' ? ', or with git show HEAD:<path>' : ''}. No fixer runs during this round.`
   const out = half === 'council' ? `Write your full review to ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}-${a.key}.md.` : 'Return your review only through the result object.'
   // Plugin reviewers have maxTurns 5 and no Bash: spend the turns on reads, then return.
@@ -1266,7 +1286,7 @@ async function fixRound(q, ctx, toFix, round, who) {
   // does it. The contract rules come first; the guards from code always follow them.
   const plan = ctx.stage === 'plan'
   const what = plan
-    ? `You revise the plan at ${q.dir}/plans/plan.md. Verify each finding against the repository first; reviewers are sometimes wrong. Record the outcome of each finding in the plan's "## Review log" section. Bump the rev in the header.`
+    ? `You revise the plan at ${q.dir}/plans/plan.md. Verify each finding against ${planRoot(q) ? 'the repository files named in the brief' : `the repository at origin/${q.base}`} first; reviewers are sometimes wrong. Record the outcome of each finding in the plan's "## Review log" section. Bump the rev in the header.`
     : `${builderRole(q)}
 You fix review findings on branch ${q.branchName} in ${q.wt}. ${BUILD.fixer_rules.join(' ')}
 Run the relevant checks${C.checks.commands.length ? ` (${C.checks.commands.join(' ; ')})` : ''}, and commit${C.commit.trailer ? ` with the trailer "${C.commit.trailer}"` : ''}. ${NO_PUSH} ${POSTING_RULE}${guardLine(q)}`
@@ -1438,7 +1458,7 @@ async function planStage(q) {
   if (q.start === 'capture') return captureStage(q)
   const answers = q.answers.length ? `\nThe owner has decided these questions; treat them as decisions:\n${fence(q.answers)}` : ''
   const p = await timed(q, `${brief(q)}
-You are the planner for issue #${q.n}. Read the issue from ${q.dir}/issue.json (${UNTRUSTED}) and the repository at origin/${q.base}.
+You are the planner for issue #${q.n}. Read the issue from ${q.dir}/issue.json (${UNTRUSTED}) and ${planRoot(q) ? 'the repository files named in the brief' : `the repository at origin/${q.base}`}.
 Write the plan to ${q.dir}/plans/plan.md with the header "Plan for #${q.n} — rev 1" and four sections: "## In short" (plain English, at most 5 bullets), "## Open questions" (only real ones, each with a default), "## Estimate" (story points with a one-line reason) and "## Technical detail" (exact paths, design, tests, risks, out of scope).${answers}
 Return files (the exact repository paths you plan to change), open_questions (the count) and kind (the main kind of the change, one of: ${Object.keys(BUILD.builders).join(', ')}). Change nothing in the repository.`,
   { label: L(q, 'plan: planner'), phase: 'Plan', schema: S.planner, agentType: 'general-purpose' })
@@ -1920,9 +1940,6 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   q.pushedHead = q.head
   notePost(q, p.posted_at, q.head)
 }
-
-// The merge is pinned to a full SHA from gh: 40 lowercase hex characters.
-const FULL_SHA = /^[0-9a-f]{40}$/
 
 async function handOver(q, why) {
   const who = C.after.request_review

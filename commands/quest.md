@@ -81,6 +81,9 @@ pull request branch cannot give itself merge rights.
 
 1. Run `git -C <repo_path> fetch origin` once. This is the only fetch of the
    run: the workflow's implementers do not fetch.
+   Then run `git -C <repo_path> rev-list --count HEAD..origin/<base>`. When the
+   count `<n>` is above 0, print `Your checkout is <n> commits behind origin/<base>. The plan stage reads origin/<base> from a separate folder, not your checkout.`
+   This only warns. It also runs with `--dry-run`.
 2. Run `git -C <repo_path> show origin/<base>:.github/charter.yml`.
 3. Parse the YAML into a JSON object. Use:
    `python3 -c 'import sys,json,yaml; print(json.dumps(yaml.safe_load(sys.stdin) or {}))'`.
@@ -207,8 +210,8 @@ For each issue that is not skipped:
    `mkdir -p` accepts a folder that another user made first, for example on a
    shared `/tmp`. So check the folder: run `[ -O <dir> ] && [ ! -L <dir> ]`
    and check that `find <dir> -maxdepth 0 \( -perm -020 -o -perm -002 \) -print`
-   prints nothing. `src/workflows/quest_cleanup.sh` uses the same check. Change
-   both together. If a check fails,
+   prints nothing. Item 8 and `src/workflows/quest_cleanup.sh` use the same check.
+   Change all three together. If a check fails,
    skip the issue with `#<n> → stopped: folder-not-private (the issue folder <dir> is not private). Needs a person.`
 4. **Lock.** If `<dir>/lock` exists and is younger than the lock age limit,
    skip the issue with `#<n> → skipped: already-running (another quest run holds <dir>/lock).`
@@ -216,13 +219,47 @@ For each issue that is not skipped:
    `rm -f`. Then write the lock with `( set -C; printf '%s\n' <run_stamp> > <dir>/lock )`.
    If that write fails, skip the issue as `already-running`. With `--dry-run`,
    do not write the lock. The lock age limit is 12 hours (`LOCK_MAX_MINUTES=720`
-   in `src/workflows/quest_cleanup.sh`). Change both together.
+   in `src/workflows/quest_cleanup.sh`). The item 8 sweep uses the same limit.
+   Change all three together.
 5. Write `<dir>/issue.json`: the issue object from step 3 with only the
    trusted comments, plus `"author_association"` and `"dropped_comments": <count>`.
 6. Write `<dir>/brief.md`: the repository, the base branch, `repo_path`, the
    charter source (base branch or local file), the charter as JSON, and the
-   writing rules (`writing.rules`) as a list.
+   writing rules (`writing.rules`) as a list. Do not name the plan-base folder
+   here: item 8 runs later, and the workflow prompts carry the folder path.
 7. Touch `<dir>/run-<run_stamp>.log`.
+8. **Plan-base folder.** Run this item once per run, after items 1-7 of the last
+   issue, not once for each issue. Skip this item with `--dry-run` and when every issue
+   was skipped. The plan stage reads a read-only copy of `origin/<base>`, not
+   your checkout.
+   1. `sha` = the output of `git -C <repo_path> rev-parse origin/<base>`.
+      `sha12` = its first 12 characters. Resolve `<work_dir>` once with
+      `(cd <work_dir> && pwd -P)`. The folder is `<resolved work_dir>/plan-base-<sha12>`.
+      Git lists real paths, so use the resolved path for the folder in all of
+      item 8 (the `worktree <path>` lines of the list then match it).
+   2. Run the Step 5 item 3 privacy check on `<work_dir>` and on the folder (when it
+      exists). If a check fails, remove nothing, print one line, send no
+      `plan_base_sha` and stop this item.
+   3. Reuse the folder only when all of these are true: `git -C <repo_path> worktree list --porcelain`
+      lists it; `git -C <folder> rev-parse HEAD` equals `sha`; and
+      `git -C <folder> status --porcelain --ignored` prints nothing. Then run
+      `touch` on it. Otherwise remove it (below) and make it again.
+      A folder that exists but git does not list (for example after a manual
+      `git worktree prune`) is not reused. If the privacy check in item 2 fails for it
+      (for example another user owns it), the run never removes it. Remove that folder
+      by hand, or every later run falls back to the local checkout with the warning.
+   4. Remove: run `chmod -R u+w <folder>`. Then run
+      `git -C <repo_path> worktree remove --force <folder>` when git lists the
+      folder, else `rm -rf <folder>`. Then run `git -C <repo_path> worktree prune`.
+   5. Make: run `git -C <repo_path> worktree add --detach <folder> <sha>`, then
+      `chmod -R a-w <folder>`.
+   6. Sweep: run `find <resolved work_dir> -maxdepth 1 -name 'plan-base-*' -mmin +<limit>`,
+      where `<limit>` is the lock age limit (Step 5 item 4). Run the privacy check on
+      each folder, then remove it as in 8.4. If a removal fails, print one line
+      and go on.
+   7. If any of 8.1-8.5 fails, print one line and send no `plan_base_sha`. The
+      workflow then reads the local checkout and warns. A sweep failure
+      (8.6) does not stop `plan_base_sha`.
 
 ### Step 5a — Clean up finished quests
 
@@ -350,7 +387,7 @@ the existing step numbers stable.
 If every issue was skipped, go to step 9 with no launch.
 
 Build the version-2 `args` object. Its shape is the contract for later
-commands, so do not add or rename keys. Version 2 added `contracts` (#127). A
+commands, so do not rename keys. Optional keys may be absent (the workflow then falls back and warns). Version 2 added `contracts` (#127). A
 stale copy of this command that sends version 1 gets an `error` result and
 starts no agent:
 
@@ -360,6 +397,7 @@ starts no agent:
   repo: '<owner>/<repo>', repo_path: '<repo_path>', base: '<base>',
   work_dir: '<work_dir>',            // issue folders are <work_dir>/issue-<n>
   run_stamp: '<run_stamp>',
+  plan_base_sha: '<40 hex>',         // optional; step 5 item 8
   plugin_root: '<CLAUDE_PLUGIN_ROOT>',
   charter_raw: { /* step 2, as parsed */ },
   contracts: { build: { /* ... */ }, review: { /* ... */ } },  // step 2a: paste the output exactly, with no edits
