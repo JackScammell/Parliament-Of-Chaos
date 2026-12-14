@@ -6,9 +6,9 @@ One word for one thing. People and agents use these words.
 |---|---|---|
 | angle | One point of view that a council reviewer takes on a plan or a diff; the words are in `review-contract.md`. | perspective, lens |
 | bot round | One pass of the review bot over a pull request, followed by the quest's triage and fixes; see `docs/quest.md`. | bot cycle |
-| builder | The specialist agent that writes the change in a worktree; the build contract gives the builder for each kind of change. | coder, implementer |
+| builder | The specialist agent that writes the change in a worktree; the build contract gives the builder for each kind of change. | coder |
 | charter | The file `.github/charter.yml` on the base branch: the rules of one repository for `/chaos:quest`. | config, settings file |
-| council | The three general-purpose reviewers that each take one angle; see `review-contract.md`. | review trio |
+| council | The general-purpose reviewers that each take one angle; see `review-contract.md`. | review trio |
 | decisions comment | The comment on an issue that holds the person's answers to the open points, marked on its first line; see `docs/quest.md`. | answers comment |
 | fixer | The builder in its role of fixing findings after a review. | patcher |
 | floor | The reviewers that always run on a panel and are never dropped; see `fan-out-policy.md`. | minimum panel |
@@ -16,7 +16,7 @@ One word for one thing. People and agents use these words.
 | inquisition | The step before a plan, in which the quest asks the person the open points of the issue; see `docs/quest.md`. | interview, Q&A step |
 | issue folder | The private folder of one quest under the work directory; it holds `issue.json`, `brief.md`, the plan and the reviews. | work folder, scratch folder |
 | known limit | A finding that the reviewers accept and the pull request lists under Risks. | known issue, accepted risk |
-| lexicon | This file: the glossary of the repository. | glossary, dictionary |
+| lexicon | This file: the terms of the repository, one word for each thing. | glossary, dictionary |
 | loop rule | The rule that decides when a review loop stops; see `docs/quest.md`. | stop rule for reviews |
 | moot | The weekly review of the quest logs of closed issues. | weekly report |
 | panel | The set of grumpy reviewers chosen for one review; see `review-contract.md`. | review team |

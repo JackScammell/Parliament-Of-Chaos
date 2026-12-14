@@ -310,37 +310,42 @@ workflow starts (Step 7c of `commands/quest.md`).
   issues of the batch go on. To continue, answer on the issue and run
   `/chaos:quest` again: the next run reads the replies and posts the Decisions
   comment. Answering `no` to the confirmation of the decisions parks the issue
-  the same way, and nothing is posted.
+  the same way, and nothing is posted. When every point was already decided in a
+  trusted comment, `no` does not park: the quest goes on with those answers.
 - **Confirm, then post.** The person sees the answers and says `yes` before each
-  post. The quest removes secrets, private host names, local paths and e-mail
+  post. The quest removes secrets, tokens, private host names, local user paths and e-mail
   addresses first. The Decisions comment starts with the line
   `<!-- chaos:quest decisions -->`. The planner copies it into the plan, so the
   reviewers see it.
 - **Nothing to ask.** When an issue leaves no open point, or it has a Decisions
   comment, the quest asks nothing and goes to the plan.
 - **New terms.** A term that the issue uses and the lexicon does not define goes
-  to the person with a yes/no question. The terms of a batch go to one quest's pull
+  to the person, who answers `yes`, gives their own definition, or answers `no`. The terms of a batch go to one quest's pull
   request: the first quest that is not parked and has accepted terms of its own.
   A person reviews and merges that pull request, because a quest never merges a
   change to `LEXICON.md`.
 
 The questions come from an agent that read untrusted issue text. The quest
-cleans the text before it shows it, and no command runs with it.
+cleans the text before it shows it, and no command runs with it. It removes
+links, paths and e-mail addresses, and cuts each question and definition to 25
+words with an ellipsis.
 
 ## The lexicon
 
-`LEXICON.md` at the repository root is a glossary: one word for one thing. The
+`LEXICON.md` at the repository root is the lexicon: one word for one thing. The
 quest agents read it through `brief.md`, where it sits in a fenced block that
 says it is data. The format:
 
 - a title and one sentence ("One word for one thing. People and agents use these
   words.");
 - a table `| Term | Meaning | Do not say |`, sorted A–Z;
-- a Meaning cell is one line, and it names its source file without copying a
-  number or rule text from it;
+- a Meaning cell is one line. When it names a source file, it copies no number
+  or rule text from that file;
 - a term with no word to avoid has a dash in Do not say.
 
-A new term reaches the file through a pull request that a person merges.
+The planner prompt in `src/workflows/quest.js` repeats the table header, because
+the planner reads another repository that has no copy of this page. A new term
+reaches the file through a pull request that a person merges.
 
 ## Stop rules
 
