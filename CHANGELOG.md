@@ -14,9 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   draft plan. The first line is `<!-- chaos:quest plan-draft rev=<k> parts=<m> -->`, so
   no run treats it as an agreed plan. The open findings are listed as Known limits
   (kind `owner-decision`), and a reviewer with no result is a Medium entry. A person
-  accepts it with a reply `/accept-plan` posted after the newest draft plan, or with
-  `--accept-plan [<n>]`; the next run
-  then starts at Capture. Until then a run skips the issue with `plan-draft-waiting`.
+  accepts it with a reply `/accept-plan` posted after the newest draft plan; the next
+  run then starts at Capture. With `--accept-plan [<n>]`, the same run starts at
+  Capture. Until then a run skips the issue with `plan-draft-waiting`.
   A plan with an open Critical finding is not posted. `/chaos:trial` also uses an
   accepted draft plan. A Known limits entry with no file now absorbs a `repeat_of`
   finding only when that finding also has no file.
