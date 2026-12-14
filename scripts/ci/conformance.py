@@ -1717,7 +1717,7 @@ def _replay_charter_probes(root: Path, rep: Report) -> None:
         rep.error(where, "probe corpus contains no probes")
 
 
-def _replay_moot_chain_probes(rep: Report) -> None:
+def _replay_fixture_chain_probes(rep: Report) -> None:
     """Check 14's detector: the real call lines pass; a comment, a call without
     `|| FAIL=1` and a missing call each give exactly one error, with the other
     call line live; a missing file gives one error."""
@@ -1740,7 +1740,7 @@ def _replay_moot_chain_probes(rep: Report) -> None:
                 (troot / "scripts" / "ci").mkdir(parents=True)
                 (troot / "scripts" / "ci" / "quest_fixture.sh").write_text(body, encoding="utf-8")
             sub = Report()
-            check_moot_chain(troot, sub)
+            check_fixture_chain(troot, sub)
             if sub.count("ERROR") != want_errors:
                 rep.error("check 14 probe", f"fixture-chain drift on {name}: expected "
                           f"{want_errors} error(s), got {sub.count('ERROR')}")
@@ -1762,7 +1762,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_model_prices_probes(root, rep)
     _replay_charter_probes(root, rep)
     _replay_contract_probes(root, rep)
-    _replay_moot_chain_probes(rep)
+    _replay_fixture_chain_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -2757,7 +2757,7 @@ MOOT_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\
 WARD_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
 
 
-def check_moot_chain(root: Path, rep: Report) -> None:
+def check_fixture_chain(root: Path, rep: Report) -> None:
     """#131, #121: quest_fixture.sh runs moot_fixture.sh and ward_fixture.sh, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
@@ -2852,7 +2852,7 @@ CHECKS = [
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the four commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh and ward_fixture.sh", check_moot_chain),
+    ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh and ward_fixture.sh", check_fixture_chain),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 

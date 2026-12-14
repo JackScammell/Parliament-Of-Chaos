@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commits, `/chaos:quest` and `/chaos:parliament-review` raise an unassigned `ward`
   issue that proposes a guard, or comment on the open one. Off by default: set
   `ward.enabled: true` in the charter. This is the one issue type that a review files
-  automatically.
+  automatically. Conformance check 14 is renamed from `moot-chain` to `fixture-chain`,
+  because it now guards the ward fixture too.
 
 ### Fixed
 

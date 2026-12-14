@@ -554,11 +554,12 @@ this computer. See `commands/moot.md`, "Run it each week".
 ## Ward
 
 The ward pass (#121) looks for one kind of review finding that comes back on
-different pull requests, issues, branches or commits. When a kind appears on 2 or more different
-targets, it raises a GitHub issue with the label `ward`. The issue proposes one
-guard: a lint rule, a hook, a test, or a CLAUDE.md or skill line. When a `ward`
-issue already covers the kind, it adds a comment with the new example instead.
-It never assigns an issue and never applies a guard. A person does both.
+different pull requests, issues, branches or commits. When a kind appears on 2
+or more different targets, it raises a GitHub issue with the label `ward`. The
+issue proposes one guard: a lint rule, a hook, a test, or a CLAUDE.md or skill
+line. When a `ward` issue already covers the kind, it adds a comment with the
+new example instead. It never assigns an issue and never applies a guard. A
+person does both.
 
 **Off by default.** Turn it on with this line in `.github/charter.yml`:
 
@@ -566,37 +567,39 @@ It never assigns an issue and never applies a guard. A person does both.
 ward: { enabled: true }
 ```
 
-Only the boolean `true` turns it on. A missing key, the text `"true"`, `yes` or any
-other value keeps it off. A value that is not a boolean also gives a charter warning. A quest cannot
-change the charter, so a person adds the line.
+Only the boolean `true` turns it on. A missing key, the text `"true"`, `yes` or
+any other value keeps it off. A value that is not a boolean also gives a charter
+warning. A quest cannot change the charter, so a person adds the line.
 
 **What counts.** The build loop, the bot-fix loop and the bot rounds of a quest,
 and each `/chaos:parliament-review` run. Plan findings, trial findings, findings
-recorded as `not-a-problem` (a finding that matches another kind of Known limit still
-counts) and pre-existing Deferred items are left out. The
-count is the number of different targets (`pr:<n>`, else `issue:<n>`, else
-`branch:<name>`, else `commit:<12 hex>`). Many rounds on one pull request count
-once. A finding on a new target with the same file and the same text key as an
-earlier one is the same unfixed finding and does not count again. The threshold is
+recorded as `not-a-problem` (a finding that matches another kind of Known limit
+still counts) and pre-existing Deferred items are left out. The count is the
+number of different targets (`pr:<n>`, else `issue:<n>`, else `branch:<name>`,
+else `commit:<12 hex>`). Many rounds on one pull request count once. A finding
+on a new target with the same file and the same text key as an earlier one is
+the same unfixed finding and does not count again. The threshold is
 `WARD_THRESHOLD = 2` in `src/ward/ward.py`.
 
 **Sensitive findings.** A finding is sensitive when its source is a security or
-privacy reviewer, its severity is `critical` or `high`, its source is empty, its title or text holds a
-security word (for example authorization, token or injection), or the model marks it. A
-sensitive finding keeps no file, line or text, and an issue shows only its kind,
-the count and the targets. Unless `gh repo view` says `PRIVATE` or `INTERNAL`,
-sensitive findings are dropped before they are stored.
+privacy reviewer, its severity is `critical` or `high`, its source is empty, its
+title or text holds a security word (for example authorization, token or
+injection; the full list is `SENSITIVE_WORDS` in `src/ward/ward.py`, matched as whole
+words), or the model marks it. A sensitive finding keeps no file, line or
+text, and an issue shows only its kind, the count and the targets. Unless `gh
+repo view` says `PRIVATE` or `INTERNAL`, sensitive findings are dropped before
+they are stored.
 
 **The history.** One private file for each repository:
 `${CLAUDE_PLUGIN_DATA}/ward/<owner>/<repo>.json` (fallback
 `${CLAUDE_PROJECT_DIR:-$PWD}/.project-files/.telemetry/ward/<owner>/<repo>.json`).
-When the fallback is used, the pass writes a `.gitignore` with `*` in the `ward` folder,
-so git does not pick up the history. Delete the file to start again. The `ward` issues on
-GitHub carry the keys, so a second computer finds the same issues once an issue exists.
-Counts before the first issue are kept for each computer: findings on different
-computers do not add up (a known limit). Reopen a closed
-`not_planned` issue to unmute its key. Every title and body goes through `ward.py
-scrub` before a post.
+When the fallback is used, the pass writes a `.gitignore` with `*` in the `ward`
+folder, so git does not pick up the history. Delete the file to start again. The
+`ward` issues on GitHub carry the keys, so a second computer finds the same
+issues once an issue exists. Counts before the first issue are kept for each
+computer: findings on different computers do not add up (a known limit). Reopen
+a closed `not_planned` issue to unmute its key. Every title and body goes
+through `ward.py scrub` before a post.
 
 | Subcommand | What it does |
 |---|---|
@@ -608,12 +611,13 @@ scrub` before a post.
 | `link` | Links a key to an issue and its state. |
 | `posted` | Marks examples as posted. |
 
-**Fixed answers.** The issue skill (`issue.skill`) asks several questions before it
-posts. The ward pass answers them itself and skips the confirm step: the current
-repository, only the label `ward`, technical words in the technical comment, any
-doubtful string redacted, no priority and no story points, and post now. The
-hidden marker stays as the last line of the body. The full table is in
-`src/ward/ward-pass.md`. Without `issue.skill`, the pass uses plain `gh issue create`.
+**Fixed answers.** The issue skill (`issue.skill`) asks several questions before
+it posts. The ward pass answers them itself and skips the confirm step: the
+current repository, only the label `ward`, technical words in the technical
+comment, any doubtful string redacted, no priority and no story points, and post
+now. The hidden marker stays as the last line of the body. The full table is in
+`src/ward/ward-pass.md`. Without `issue.skill`, the pass uses plain `gh issue
+create`.
 
 ## Session names
 
@@ -741,11 +745,12 @@ that skips all permission checks.**
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(gh issue comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
-| Ward pass (only when `ward.enabled` is `true`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue create`, `gh issue comment`, `gh issue edit` (the marker line only), `gh repo view`, `gh api graphql`, `gh api repos/<owner>/<repo>/contents/.github/charter.yml`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(gh issue create:*)`, `Bash(gh issue comment:*)`, `Bash(gh issue edit:*)`, `Bash(gh repo view:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)` |
+| Ward pass (only when `ward.enabled` is `true`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue create`, `gh issue comment`, `gh issue edit` (adds the marker line to the existing body; rare), `gh repo view`, `gh api graphql`, `gh api repos/<owner>/<repo>/contents/.github/charter.yml`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label list:*)`, `Bash(gh label create ward:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(gh issue create:*)`, `Bash(gh issue comment:*)`, `Bash(gh repo view:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)` |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
 - The ward pass also runs `gh api` (the charter read and the duplicate read). No `gh api`
-  rule is listed, on purpose: a broad `Bash(gh api:*)` rule is too wide. Answer those
+  rule is listed, on purpose: a broad `Bash(gh api:*)` rule is too wide. The same holds
+  for `gh issue edit`: it is a rare fallback, so the person answers its prompt. Answer those
   prompts. In an unattended run, a refused `gh api` call makes the pass print one line and
   stop for that step: the charter read fails, so the pass is off.
 - The stage line is a `printf` with a redirect. Answer the prompt, or accept that a
