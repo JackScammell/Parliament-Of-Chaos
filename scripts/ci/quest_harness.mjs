@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, redact, relFiles, wardFindings, wardTarget, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -1679,6 +1679,38 @@ const cases_ = [
   ['log: an agent error gives outcome error and error-<stage>, with no message', async () => {
     const r = await run(ONE, {}, [[/plan: planner$/, () => { throw new Error('boom in /Users/x/wt') }]])
     check('log (error): outcome, code and no path', r.q(1).log.outcome === 'error' && r.q(1).log.stop_reason === 'error-plan' && !JSON.stringify(r.q(1).log).includes('/Users/'), r.q(1).log)
+  }],
+  ['ward: findings of build, bot-fix and bot stages, no plan findings, ward.enabled strict (#121)', async () => {
+    const vec = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/ward_vectors.json', import.meta.url)), 'utf8'))
+    for (const c of vec.redact) check(`ward vectors: redact ${JSON.stringify(c.input)}`, P.redact(c.input) === c.expected, P.redact(c.input))
+    for (const c of vec.limit_key) check(`ward vectors: limitKey ${JSON.stringify(c.input)}`, P.limitKey(c.input) === c.expected, P.limitKey(c.input))
+    const q0 = { wt: '/tmp/wt', dir: '/tmp/cq/issue-1' }
+    check('relFiles: an absolute worktree path comes out relative, ./ is cut', JSON.stringify(P.relFiles(q0, ['/tmp/wt/src/a.js', './b.js', 'c.js'])) === '["src/a.js","b.js","c.js"]', P.relFiles(q0, ['/tmp/wt/src/a.js']))
+    check('relFiles: a path inside the issue folder but outside the worktree is dropped', JSON.stringify(P.relFiles(q0, ['/tmp/cq/issue-1/bot/round-1.md', 'src/a.js'])) === '["src/a.js"]')
+    const mk = (stage, what, file, source = 'correctness', severity = 'medium') => ({ stage, what, severity, source, where: { file, line: 3 } })
+    const q1 = { n: 1, pr: 100, wt: '/tmp/wt', dir: '/tmp/cq/issue-1', limits: [{ id: 'KL-1', what: 'Known thing', file: 'src/k.js', line: 3, severity: 'medium' }],
+      seen: [mk('plan', 'Plan wording', 'x'), mk('trial', 'Trial thing', 'src/a.js'), mk('build', 'Real one at /Users/bob/x', '/tmp/wt/src/a.js', 'grumpy-security-nag', 'high'), mk('build', 'Real one at /Users/bob/x', '/tmp/wt/src/a.js', 'grumpy-security-nag', 'high'),
+        mk('bot', 'Known thing', 'src/k.js'), mk('bot-fix', 'Outside', '/tmp/cq/issue-1/x.md'), mk('bot', 'Another | `one`', 'src/b.js', 'bot', 'low')] }
+    const w = P.wardFindings(q1)
+    check('wardFindings: plan, trial, known-limit, outside-path and repeated findings stay out', w.length === 2, w)
+    check('wardFindings: relative paths, severity and source kept, text redacted and escaped', w[0].file === 'src/a.js' && w[0].severity === 'high' && w[0].source === 'grumpy-security-nag' && !/Users/.test(w[0].summary) && w[1].summary === "Another \\| 'one'", w)
+    const many = { n: 1, wt: '/tmp/wt', dir: '/tmp/d', limits: [], seen: Array.from({ length: 60 }, (_, i) => mk('build', `Finding number ${i} ${'x'.repeat(i)}`, `src/f${i}.js`)) }
+    check('wardFindings: capped at 50 rows', P.wardFindings(many).length === 50)
+    check('wardTarget: pr when there is a pull request, else issue', P.wardTarget({ n: 4, pr: 9 }) === 'pr:9' && P.wardTarget({ n: 4, pr: null }) === 'issue:4')
+    check('ward.enabled: no ward key resolves to false', P.resolveCharter({}).charter.ward.enabled === false && P.DEFAULTS.ward.enabled === false)
+    for (const v of ['yes', 'true']) {
+      const rc = P.resolveCharter({ ward: { enabled: v } })
+      check(`ward.enabled: ${JSON.stringify(v)} (text) gives a warning and counts as false`, rc.charter.ward.enabled === false && rc.warnings.some(x => /ward\.enabled/.test(x)), rc.warnings)
+    }
+    check('ward.enabled: true is kept', P.resolveCharter({ ward: { enabled: true } }).charter.ward.enabled === true)
+    const planGap = [/plan r1: correctness$/, rejOnce]
+    const rules = [planGap, [/build r\d+: correctness$/, (p, k) => (k === 1 ? { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Build gap', where: { file: '/tmp/wt/src/a.js', line: 3 } }] } : { verdict: 'APPROVE', findings: [] })],
+      [/bot-fix r\d+: correctness$/, (p, k) => (k === 1 ? { verdict: 'REJECT', findings: [{ severity: 'low', what: 'Bot fix gap', where: { file: 'src/c.js', line: 4 } }] } : { verdict: 'APPROVE', findings: [] })], ALL_FIX[2]]
+    const r = await run(ONE, {}, rules)
+    const ws = r.q(1).ward
+    const whats = ws.map(x => x.summary)
+    check('fake run: build, bot-fix and bot findings are in ward, the plan finding is not', ['Build gap', 'Bot fix gap', 'Problem one'].every(t => whats.includes(t)) && !whats.includes('Gap in the code'), whats)
+    check('fake run: ward paths are relative and ward_target is the pull request', ws.every(x => !x.file.startsWith('/')) && ws.find(x => x.summary === 'Build gap').file === 'src/a.js' && r.q(1).ward_target === 'pr:100', ws)
   }],
   ['result: builder for each quest, with the calls', async () => {
     const r = await run(ONE, {}, ALL_FIX)
