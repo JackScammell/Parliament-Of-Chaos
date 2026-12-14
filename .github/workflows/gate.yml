@@ -431,6 +431,12 @@ jobs:
       - name: Test the subagent cost measurement script
         run: bash scripts/ci/subagent_cost_fixture.sh
 
+      # #123: src/lore/lore.py reads Claude Code session records for /chaos:legend-lore;
+      # this pins the repository scope, the file limits, the redaction and the output caps,
+      # with made-up records only. It reads no real session record.
+      - name: Test the session lore reader
+        run: bash scripts/ci/lore_fixture.sh
+
       # #120: src/trial/trial.sh refuses the non-local hosts it can find (URLs, connection
       # strings, database-tool host flags, host keys), runs the checks and starts and
       # stops the app in its own process group; this pins the guard table, the app and check

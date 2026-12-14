@@ -480,6 +480,8 @@ BOM_SCAN_GLOBS = (
     # #122: the shared findings report format and its script.
     "src/findings/*.py",
     "src/findings/*.md",
+    # #123: the session lore reader.
+    "src/lore/**/*.py",
     "scripts/ci/fixtures/findings_*.json",
 )
 

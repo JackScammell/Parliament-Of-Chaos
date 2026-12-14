@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Tests for src/lore/lore.py (#123, pull request 1: the reader, redaction and search).
+
+Run by lore_fixture.sh: lore_tests.py ROOT WORK. Made-up transcripts only, no network.
+"""
+import json, os, shutil, subprocess, sys
+root, work = sys.argv[1:]
+sys.path.insert(0, os.path.join(root, "src", "lore"))
+sys.path.insert(0, os.path.join(root, "src", "ward"))
+import lore
+import ward
+
+fails = 0
+def check(name, cond, extra=None):
+    global fails
+    if not cond:
+        fails += 1
+        print("FAIL lore: %s%s" % (name, "" if extra is None else ": %.300s" % (extra,)))
+
+LORE = os.path.join(root, "src", "lore", "lore.py")
+FX = os.path.join(root, "scripts", "ci", "fixtures", "lore")
+SID = "11111111-1111-4111-8111-111111111111"
+
+def run(*args, cwd=None):
+    r = subprocess.run([sys.executable, LORE] + list(args), cwd=cwd, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+    return r.returncode, r.stdout, r.stderr
+
+def rec(ts, text, role="user", cwd="/work/demo", **k):
+    d = {"type": role, "timestamp": ts, "cwd": cwd, "sessionId": SID, "gitBranch": "main",
+         "message": {"role": role, "content": text}}
+    d.update(k)
+    return json.dumps(d)
+
+def home(name):
+    """A fresh fake ~/.claude/projects folder."""
+    p = os.path.join(work, name)
+    shutil.rmtree(p, ignore_errors=True)
+    os.makedirs(p)
+    return p
+
+def put(root_dir, folder, name, lines):
+    d = os.path.join(root_dir, folder)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, name), "wb") as fh:
+        fh.write(b"\n".join(l if isinstance(l, bytes) else l.encode() for l in lines) + b"\n")
+    return os.path.join(d, name)
+
+wt = os.path.join(work, "wt.txt")
+open(wt, "w").write("/work/demo\n")
+out = os.path.join(work, "out.json")
+def search(proj, *extra, subject="widget cache #42"):
+    code, so, se = run("search", "--subject", subject, "--worktrees", wt, "--root", proj,
+                       "--since", "2026-11-01", "--out", out, *extra)
+    return code, (json.load(open(out)) if code == 0 else None), se
+
+# 1 Redaction is the shared function, and the shared vectors pass.
+check("redact is ward.redact", lore.redact is ward.redact)
+vec = json.load(open(os.path.join(root, "scripts", "ci", "fixtures", "ward_vectors.json")))
+for v in vec["redact"]:
+    check("vector %r" % v["input"], lore.redact(v["input"]) == v["expected"])
+
+# 2 The fixture session: person and agent text only, redacted, no tool output.
+proj = home("p1")
+put(proj, "-work-demo", SID + ".jsonl", open(os.path.join(FX, "session-widget.jsonl")).read().split("\n")[:-1])
+code, o, se = search(proj)
+check("search exits 0", code == 0, se)
+blob = json.dumps(o)
+check("one session found", o and len(o["sessions"]) == 1 and o["sessions"][0]["id"] == SID, blob)
+check("no tool output", "SECRET-TOOL-OUTPUT" not in blob)
+check("e-mail and NAME=value redacted", "admin@example.test" not in blob and "abc123" not in blob and "<e-mail>" in blob, blob)
+check("command wrapper and sidechain skipped", "/clear" not in blob and "Open thread" not in blob)
+check("branch and dates", o["sessions"][0]["branch"] == "fix/42-widget-cache" and o["sessions"][0]["first"] == "2026-12-01")
+
+# 3 Scope: a folder-name collision with another cwd is out; a worktree cwd is in; subagents are not read.
+proj = home("p2")
+put(proj, "-work-demo-old", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl", [rec("2026-12-01T09:00:00Z", "widget cache question", cwd="/work/demo-old")])
+put(proj, "-work-demo--claude-worktrees-x", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl", [rec("2026-12-01T09:00:00Z", "widget cache fix", cwd="/work/demo/.claude/worktrees/x")])
+put(proj, "-work-demo/sub/subagents", "cccccccc-cccc-4ccc-8ccc-cccccccccccc.jsonl", [rec("2026-12-01T09:00:00Z", "widget cache sub", cwd="/work/demo")])
+os.makedirs(os.path.join(proj, "-work-demo", "subagents"), exist_ok=True)
+put(proj, "-work-demo/subagents", "dddddddd-dddd-4ddd-8ddd-dddddddddddd.jsonl", [rec("2026-12-01T09:00:00Z", "widget cache agent", cwd="/work/demo")])
+code, o, se = search(proj)
+ids = sorted(s["id"] for s in o["sessions"]) if o else None
+check("only the worktree session is read", ids == ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"], o)
+check("collision excluded", o and o["skipped"]["out_of_scope"] >= 1, o)
+
+# 4 Bad files: FIFO, symlink, long line, bad JSON, non-UTF-8. Skipped and counted, exit 0, no hang.
+proj = home("p3")
+d = os.path.join(proj, "-work-demo"); os.makedirs(d)
+if hasattr(os, "mkfifo"):
+    os.mkfifo(os.path.join(d, "x.jsonl"))
+real = put(proj, "-work-demo", SID + ".jsonl", [
+    rec("2026-12-01T09:00:00Z", "widget cache ok"), b"{not json", b"\xff\xfe\x00bad",
+    b'{"type":"user","pad":"' + b"a" * (lore.MAX_LINE_BYTES + 10) + b'"}'])
+os.symlink(real, os.path.join(d, "link.jsonl"))
+code, o, se = search(proj)
+check("bad files exit 0", code == 0, se)
+check("bad lines counted", o and o["skipped"]["bad_lines"] >= 2 and o["skipped"]["long_lines"] == 1, o)
+check("symlink and fifo counted unreadable", o and o["skipped"]["unreadable"] >= 1, o)
+check("good session still read", o and len(o["sessions"]) == 1, o)
+
+# 5 An old file is skipped unopened; a mostly unknown file prints the warning.
+proj = home("p4")
+old = put(proj, "-work-demo", "old.jsonl", [rec("2026-01-01T09:00:00Z", "widget cache")])
+os.utime(old, (1.0e9, 1.0e9))
+put(proj, "-work-demo", "weird.jsonl", [json.dumps({"type": "zzz", "cwd": "/work/demo", "timestamp": "2026-12-01T09:00:00Z"})] * 4)
+code, o, se = search(proj)
+check("old mtime counted", o and o["skipped"]["old_mtime"] == 1 and not o["sessions"], o)
+check("unknown format warning", "unknown type" in se, se)
+
+# 6 Spanning --since: records before the date are not read as text.
+proj = home("p5")
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-10-01T09:00:00Z", "widget cache early"), rec("2026-12-01T09:00:00Z", "widget cache late")])
+code, o, se = search(proj)
+check("records before --since dropped", o and "early" not in json.dumps(o) and "late" in json.dumps(o), o)
+
+# 7 --exclude-session drops that session.
+code, o, se = search(proj, "--exclude-session", SID)
+check("exclude-session", code == 0 and not o["sessions"], o)
+
+# 8 Search: caps and scoring.
+proj = home("p6")
+big = [rec("2026-12-01T09:%02d:00Z" % (i % 60), "widget cache " + "x" * 900, role="user" if i % 2 == 0 else "assistant") for i in range(200)]
+put(proj, "-work-demo", SID + ".jsonl", big)
+put(proj, "-work-demo", "22222222-2222-4222-8222-222222222222.jsonl", [rec("2026-12-02T09:00:00Z", "something else entirely")])
+code, o, se = search(proj)
+size = sum(len(t["text"].encode()) for s in o["sessions"] for w in s["windows"] for t in w)
+check("48 KB cap", size <= lore.OUT_CAP_BYTES and o["truncated"] is True, size)
+check("turn cut to 600", all(len(t["text"]) <= 600 for s in o["sessions"] for w in s["windows"] for t in w))
+check("at most 6 windows", all(len(s["windows"]) <= 6 for s in o["sessions"]))
+check("unrelated session not listed", o["sessions_read"] == 1, o)
+code, o, se = search(proj, "--limit", "1", subject="#42")
+check("a ref with no match gives nothing", code == 0 and o["sessions"] == [], o)
+
+# 9 Bad input exits 2 and reads nothing.
+proj = home("p7")
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache")])
+for bad in ("2026-1-1", "2026-01-01\n", "2026-01-01; x", "2026-13-01"):
+    code, _, _ = run("search", "--subject", "widget", "--worktrees", wt, "--root", proj, "--since", bad, "--out", out)
+    check("--since %r exits 2" % bad, code == 2)
+for bad in ("", "a" * 101, "x; rm -rf", "a\nb", "$(id)"):
+    code, _, _ = run("search", "--subject", bad, "--worktrees", wt, "--root", proj, "--out", out)
+    check("subject %r exits 2" % bad, code == 2)
+for bad in ("0", "21"):
+    code, _, _ = run("search", "--subject", "w", "--worktrees", wt, "--root", proj, "--limit", bad, "--out", out)
+    check("limit %s exits 2" % bad, code == 2)
+code, _, _ = run("search", "--subject", "w", "--worktrees", wt, "--root", proj, "--exclude-session", "../x", "--out", out)
+check("bad session id exits 2", code == 2)
+for v in ("../foo", "./x", "a/..", "a b/c", "a", "a/b/c"):
+    try:
+        lore.check_key(v); check("check_key %r refused" % v, False)
+    except lore.Bad:
+        pass
+check("key from ssh url", lore.key_from_url("git@github.com:o/r.git", "z") == "o/r")
+check("key from https url", lore.key_from_url("https://github.com/o/r", "z") == "o/r")
+check("no remote gives local/<folder>", lore.key_from_url(None, "z") == "local/z")
+
+# 10 repo subcommand in a throwaway git repository.
+g = os.path.join(work, "gitrepo"); os.makedirs(g, exist_ok=True)
+subprocess.run(["git", "init", "-q", g], check=True)
+subprocess.run(["git", "-C", g, "remote", "add", "origin", "https://example.test/acme/demo.git"], check=True)
+code, so, se = run("repo", "--out", os.path.join(work, "trees.txt"), cwd=g)
+check("repo key", code == 0 and so.strip() == "acme/demo", (so, se))
+check("repo worktree list", os.path.realpath(g) in [os.path.realpath(l) for l in open(os.path.join(work, "trees.txt")).read().split()])
+code, _, _ = run("repo", "--out", os.path.join(work, "trees2.txt"), cwd=work)
+check("outside a repository exits 2", code == 2)
+
+sys.exit(1 if fails else 0)
