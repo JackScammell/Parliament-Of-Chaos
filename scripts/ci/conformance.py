@@ -109,9 +109,10 @@ Checks (see --list-checks):
                              non-floor reviewers or builders); and the build
                              contract prose agrees with its machine block (the
                              Builders table, the work and fixer rules)
- 14. moot-chain            — (#131) scripts/ci/quest_fixture.sh keeps the live
-                             call line bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
-                             so CI runs the moot tests
+ 14. moot-chain            — (#131, #121) scripts/ci/quest_fixture.sh keeps the live
+                             call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1
+                             and bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1,
+                             so CI runs the moot and ward tests
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -472,6 +473,9 @@ BOM_SCAN_GLOBS = (
     # #131: the moot script and the quest log rule fixtures.
     "src/moot/**/*.py",
     "scripts/ci/fixtures/quest_log_*.json",
+    # #121: the ward script and its procedure file.
+    "src/ward/**/*.py",
+    "src/ward/*.md",
 )
 
 # Check 7: the B6 verdict vocabulary (output-standards.md, fan-out-policy.md B6).
@@ -1714,16 +1718,22 @@ def _replay_charter_probes(root: Path, rep: Report) -> None:
 
 
 def _replay_moot_chain_probes(rep: Report) -> None:
-    """Check 14's detector: the real call passes; a comment, a call without
-    `|| FAIL=1` and a missing file each give the error."""
-    call = 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1'
+    """Check 14's detector: the real call lines pass; a comment, a call without
+    `|| FAIL=1` and a missing call each give exactly one error, with the other
+    call line live; a missing file gives one error."""
+    moot = 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1'
+    ward = 'bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1'
     cases = (
-        ("the call line", call + "\n", False),
-        ("a commented call", "# " + call + "\n", True),
-        ("a call without || FAIL=1", 'bash "$SCRIPT_DIR/moot_fixture.sh"\n', True),
-        ("no file", None, True),
+        ("the call lines", moot + "\n" + ward + "\n", 0),
+        ("a commented moot call", "# " + moot + "\n" + ward + "\n", 1),
+        ("a moot call without || FAIL=1", 'bash "$SCRIPT_DIR/moot_fixture.sh"\n' + ward + "\n", 1),
+        ("a missing moot call", ward + "\n", 1),
+        ("a commented ward call", moot + "\n# " + ward + "\n", 1),
+        ("a ward call without || FAIL=1", moot + '\nbash "$SCRIPT_DIR/ward_fixture.sh"\n', 1),
+        ("a missing ward call", moot + "\n", 1),
+        ("no file", None, 1),
     )
-    for name, body, want_error in cases:
+    for name, body, want_errors in cases:
         with tempfile.TemporaryDirectory(prefix="conformance-c14-") as tmp:
             troot = Path(tmp)
             if body is not None:
@@ -1731,9 +1741,9 @@ def _replay_moot_chain_probes(rep: Report) -> None:
                 (troot / "scripts" / "ci" / "quest_fixture.sh").write_text(body, encoding="utf-8")
             sub = Report()
             check_moot_chain(troot, sub)
-            if (sub.count("ERROR") > 0) != want_error:
+            if sub.count("ERROR") != want_errors:
                 rep.error("check 14 probe", f"moot-chain drift on {name}: expected "
-                          f"{'an error' if want_error else 'no error'}, got {sub.count('ERROR')}")
+                          f"{want_errors} error(s), got {sub.count('ERROR')}")
 
 
 def check_probe_corpus(root: Path, rep: Report) -> None:
@@ -2744,10 +2754,11 @@ def check_contracts(root: Path, rep: Report) -> None:
 
 
 MOOT_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
+WARD_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
 
 
 def check_moot_chain(root: Path, rep: Report) -> None:
-    """#131: quest_fixture.sh runs moot_fixture.sh, so CI runs the moot tests."""
+    """#131, #121: quest_fixture.sh runs moot_fixture.sh and ward_fixture.sh, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
         text = path.read_text(encoding="utf-8")
@@ -2756,6 +2767,8 @@ def check_moot_chain(root: Path, rep: Report) -> None:
         return
     if not MOOT_CALL.search(text):
         rep.error(rel(root, path), "quest_fixture.sh no longer runs moot_fixture.sh")
+    if not WARD_CALL.search(text):
+        rep.error(rel(root, path), "quest_fixture.sh no longer runs ward_fixture.sh")
 
 
 def _replay_contract_probes(root: Path, rep: Report) -> None:
@@ -2839,7 +2852,7 @@ CHECKS = [
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the four commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("moot-chain", "quest_fixture.sh calls moot_fixture.sh", check_moot_chain),
+    ("moot-chain", "quest_fixture.sh calls moot_fixture.sh and ward_fixture.sh", check_moot_chain),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
