@@ -1608,9 +1608,11 @@ const cases_ = [
     check('10: the Low is a Known limit with the real round in the reason', s10.q(1).known_limits.length === 1 && s10.find(/plan: post$/).prompt.includes('Low, after round 3'), s10.q(1).known_limits)
     check('10: the plan post holds the limit and the low-only header', s10.find(/plan: post$/).prompt.includes('Low wording gap') && s10.find(/plan: post$/).prompt.includes('stopped at round 3 with only Low findings open'))
     check('10: low_limits and known_limits are both 1', l10.low_limits === 1 && l10.known_limits === 1, l10)
+    check('10: the hidden kl comment marks the automatic Low', /<!-- kl id=KL-\d+ [^>]*auto=1 -->/.test(s10.find(/plan: post$/).prompt), s10.find(/plan: post$/).prompt.slice(-600))
     // 10d: a limit that the fixer writes is not an automatic Low limit.
     const s10d = await run(ONE, {}, [[/plan r1: correctness$/, awnOne], [/plan fix r1$/, fixAll('limit')]])
     check('10d: a fixer limit counts in known_limits, not in low_limits', s10d.q(1).log.known_limits === 1 && s10d.q(1).log.low_limits === 0, s10d.q(1).log)
+    check('10d: a fixer limit has no auto marker', !s10d.find(/plan: post$/).prompt.includes('auto=1'))
     const s10e = await run(ONE, {}, [[/plan r1: correctness$/, awnOne], [/plan fix r1$/, (p, k) => { const r = fixAll('limit')(p, k); r.outcomes.forEach(o => { o.reason = 'Low, after round 1' }); return r }]])
     check('10e: a fixer limit with the reserved reason text is not an automatic Low limit', s10e.q(1).log.known_limits === 1 && s10e.q(1).log.low_limits === 0, s10e.q(1).log)
     // 10b: a non-floor reviewer with only Lows closes; the loop does not wait for round 3.
