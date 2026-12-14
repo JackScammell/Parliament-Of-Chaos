@@ -46,7 +46,7 @@ Other tools read this JSON, never the prose.
 A report file never shows the file, line or text of a sensitive finding. It
 shows the key, the guard, the severity and the counts. A row is sensitive when
 any of these is true: the source is a security or privacy reviewer, the source
-is empty, the severity is `high` or `critical`, `sensitive` is `true`, or the
+is empty, the severity is `high` or `critical`, `sensitive` is `true` or any other non-null value that is not a JSON boolean (fail closed; a missing or null value counts as false), or the
 title or summary holds a sensitive word. The single source is `is_sensitive` in
 `src/ward/ward.py`.
 
