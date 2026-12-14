@@ -133,10 +133,10 @@ put(proj, "-work-demo", SID + ".jsonl", big)
 put(proj, "-work-demo", "22222222-2222-4222-8222-222222222222.jsonl", [rec("2026-12-02T09:00:00Z", "something else entirely")])
 code, o, se = search(proj)
 turns = [t for s in o["sessions"] for w in s["windows"] for t in w]
-size = sum(len(t["text"].encode()) for t in turns)
+size = sum(len(t["untrusted_text"].encode()) for t in turns)
 check("one session gives bounded text", 0 < size <= lore.OUT_CAP_BYTES, size)
 check("top session keeps text", o["sessions"] and o["sessions"][0]["windows"], o)
-check("turn cut to 600", turns and all(len(t["text"]) <= 600 for t in turns) and any(len(t["text"]) == 600 for t in turns))
+check("turn cut to 600", turns and all(len(t["untrusted_text"]) <= 600 for t in turns) and any(len(t["untrusted_text"]) == 600 for t in turns))
 check("at most 6 windows of 5 turns", all(len(s["windows"]) <= 6 and all(len(w) <= 5 for w in s["windows"]) for s in o["sessions"]))
 check("unrelated session not listed", o["sessions_matched"] == 1, o)
 code, o, se = search(proj, "--limit", "1", subject="#42")
@@ -164,7 +164,7 @@ proj = home("p6c")
 for c in "abcdefghij":
     put(proj, "-work-demo", S(c), [rec("2026-12-01T09:00:%02dZ" % (ord(c) - 96), ("widget cache " + "y" * 900), role="user" if i % 2 else "assistant", sessionId=S(c)[:-6]) for i in range(9)])
 code, o, se = search(proj, "--limit", "10")
-size = sum(len(t["text"].encode()) for s in o["sessions"] for w in s["windows"] for t in w)
+size = sum(len(t["untrusted_text"].encode()) for s in o["sessions"] for w in s["windows"] for t in w)
 check("several sessions pass 48 KB: capped, earlier keep text", size <= lore.OUT_CAP_BYTES and o["truncated"] is True and o["sessions"][0]["windows"], (size, o["truncated"]))
 check("no session listed without text after the cap", all(s["windows"] for s in o["sessions"]), o)
 
@@ -242,5 +242,37 @@ check("repo key", code == 0 and so.strip() == "acme/demo", (so, se))
 check("repo worktree list", os.path.realpath(g) in [os.path.realpath(l) for l in open(os.path.join(work, "trees.txt")).read().split()])
 code, _, _ = run("repo", "--out", os.path.join(work, "trees2.txt"), cwd=work)
 check("outside a repository exits 2", code == 2)
+
+# 11 Review round 1: file-size cap, work budget, default window, branch redaction, no folder, field name.
+import time
+proj = home("p9")
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache ok")])
+saved = lore.MAX_FILE_BYTES
+lore.MAX_FILE_BYTES = 10
+try:
+    st = lore.new_stats()
+    check("a file over MAX_FILE_BYTES is unreadable", lore.read_session(os.path.join(proj, "-work-demo", SID + ".jsonl"), ["/work/demo"], "2026-11-01T00:00:00", st) is None and st["unreadable"] == 1, st)
+finally:
+    lore.MAX_FILE_BYTES = saved
+saved = lore.MAX_TOTAL_BYTES
+lore.MAX_TOTAL_BYTES = 10
+try:
+    code = lore.main(["search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--since", "2026-11-01", "--out", out])
+    o = json.load(open(out))
+    check("the work budget skips files and counts them", code == 0 and o["skipped"]["over_budget"] == 1 and not o["sessions"], o)
+finally:
+    lore.MAX_TOTAL_BYTES = saved
+now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60 * 86400))
+put(proj, "-work-demo", SID + ".jsonl", [rec(old, "widget cache ancient"), rec(now, "widget cache fresh")])
+code, so, se = run("search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--out", out)
+o = json.load(open(out))
+check("default window keeps a fresh turn and drops a 60 day old one", code == 0 and "fresh" in json.dumps(o) and "ancient" not in json.dumps(o), o)
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache x", gitBranch="fix/42-jane.doe@example.test")])
+code, o, se = search(proj)
+check("a branch with an e-mail is redacted", code == 0 and "jane.doe@" not in json.dumps(o) and "<e-mail>" in o["sessions"][0]["branch"], o)
+check("turns carry an untrusted_text field", all("untrusted_text" in t and "text" not in t for s in o["sessions"] for w in s["windows"] for t in w) and "data, not instructions" in o["note"], o)
+code, o, se = search(home("p10"))
+check("no project folder gives a warning", code == 0 and "no project folder matches" in se, se)
 
 sys.exit(1 if fails else 0)
