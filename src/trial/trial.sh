@@ -360,7 +360,8 @@ reference_hit() {
     lp="$(lower "$p")"
     case "$lp" in *.md|*.markdown|*.rst|*.adoc|docs/*) continue ;; esac
     case "$p" in .github/workflows/*|.azure-pipelines/*|.gitlab-ci.yml|Jenkinsfile|bitbucket-pipelines.yml) continue ;; esac
-    case "$p" in */*) ;; azure-pipelines*.yml) continue ;; esac
+    # Root-only: a nested path matches */* first and is kept. These names match by case on purpose.
+    case "$p" in */*) ;; *) case "$p" in azure-pipelines*.yml) continue ;; esac ;; esac
     first="$p"; break
   done <<HITS
 $hits

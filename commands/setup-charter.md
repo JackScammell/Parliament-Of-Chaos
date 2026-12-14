@@ -123,13 +123,16 @@ recommendation.
     On a public repository, add: "The charter is public. A deny entry matches
     any text that holds it, so give the shortest unique part of the name (for
     example `sql-shared`)." → `trial.deny_hosts`
+    **The public-host question** (used here, in question 16, in add-host mode
+    and in Step 3 rule 5): on a public repository, before a typed host name
+    goes into the charter, ask: "This host name will be public in the charter.
+    Continue? (yes / no)".
 16. Not off, one question for each `unknown` row of the guard dry run: "The
     trial refuses `<host>` (from `<source>`). Is it an outside service that
     holds no data? (yes / deny / no)" Ask once for each distinct host, not
     once for each row. List up to 3 sources, then "and `<k>` more".
     Recommended: no. yes → `trial.outside_hosts`; deny → `trial.deny_hosts`.
-    On a public repository, ask first: "This host name will be public in the
-    charter. Continue? (yes / no)". Never offer a `data-store` row; say
+    On a public repository, ask the public-host question first. Never offer a `data-store` row; say
     "point `<source>` at a local database" instead.
 17. Full: "Which paths hold user-facing code? A change outside them gets
     checks only." → `trial.user_paths`
@@ -151,8 +154,8 @@ change mode without the question "Which rule do you want to change?".
 `<host>=outside` or `<host>=deny` records that answer and skips question 16;
 a bare `<host>` asks question 16 for it, once for each host. Run the guard dry run first: a host
 that it reports as `data-store` is never added, in either form; say "point
-`<source>` at a local database". On a public repository, ask first: "This host
-name will be public in the charter. Continue? (yes / no)". Then write, show and
+`<source>` at a local database". On a public repository, ask the public-host
+question first (see question 15). Then write, show and
 open (or update) the charter pull request as in steps 3 and 5. Never merge it.
 The host counts only after a person merges that pull request.
 
@@ -178,7 +181,7 @@ commands appear on a re-run). Every other value stays as it is.
    e-mail address. Keep the `trial.deny_hosts` and `trial.outside_hosts` values
    that the person typed in question 15 or 16 (or gave with `--add-host`). On a
    public repository, keep a typed host name only after the person answers yes
-   to "This host name will be public in the charter. Continue? (yes / no)".
+   to the public-host question (see question 15).
 6. Write `trial.mode: "off"` in quotes: a bare `off` is the YAML boolean
    `false`, and quest then uses `checks` with a warning.
 7. Show the whole file. Ask: "Open a pull request with this charter?"

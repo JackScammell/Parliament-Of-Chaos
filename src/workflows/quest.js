@@ -86,10 +86,12 @@ const ENUM_KEYS = {
   'trial.mode': ['off', 'checks', 'full'], 'trial.surface': ['web', 'api', 'cli'],
   'trial.browser': ['auto', 'playwright-mcp', 'playwright-cli', 'none'], 'trial.screenshots': ['release', 'local'],
 }
-// A bare off in YAML is the boolean false. Gives the clear warning text for it, or ''.
-function yamlBoolHint(key, v) {
-  if (typeof v !== 'boolean') return ''
-  return `charter: ${key} is the boolean ${v} (YAML reads a bare off as false); write "off" in quotes; using checks`
+// trial.mode only. A bare off in YAML is the boolean false; a bare on or yes is true.
+// Gives the clear warning text for a boolean, or '' for any other value. def is the default mode.
+function trialModeBoolHint(v, def) {
+  if (v === false) return `charter: trial.mode is the boolean false (YAML reads a bare off as false); write "off" in quotes; using ${def}`
+  if (v === true) return `charter: trial.mode is the boolean true; it must be one of ${ENUM_KEYS['trial.mode'].join(', ')}; using ${def}`
+  return ''
 }
 // Caps that keep every trial.sh Bash call below the Bash tool's 600 s (#120 §4.3).
 // A larger value gives the cap itself, with a warning.
@@ -207,7 +209,7 @@ function checkValue(key, v, def, warn) {
   }
   if (ENUM_KEYS[key]) {
     if (ENUM_KEYS[key].includes(v)) return v
-    warn(key === 'trial.mode' && yamlBoolHint(key, v) || `charter: ${key} must be one of ${ENUM_KEYS[key].join(', ')}; using ${def}`)
+    warn(key === 'trial.mode' && trialModeBoolHint(v, def) || `charter: ${key} must be one of ${ENUM_KEYS[key].join(', ')}; using ${def}`)
     return def
   }
   if (key === 'merge.when') {

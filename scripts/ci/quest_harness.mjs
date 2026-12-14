@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, yamlBoolHint, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, trialModeBoolHint, loopDecision, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -386,8 +386,13 @@ const questRaw = readFileSync(new URL('../../commands/quest.md', import.meta.url
 const docsRaw = readFileSync(new URL('../../docs/quest.md', import.meta.url), 'utf8')
 // #154: a bare off (boolean false), the warning text, and the tolerant verdict default.
 const boolOff = P.resolveCharter({ trial: { mode: false } })
-check('resolveCharter: trial.mode false -> checks and the yamlBoolHint warning', boolOff.charter.trial.mode === 'checks' && boolOff.warnings.length === 1 && boolOff.warnings[0] === P.yamlBoolHint('trial.mode', false), boolOff.warnings)
-check('quest.md Step 2.7 holds the same warning text as yamlBoolHint', questRaw.includes(P.yamlBoolHint('trial.mode', false).replace('false', '<value>')))
+check('resolveCharter: trial.mode false -> checks and the yamlBoolHint warning', boolOff.charter.trial.mode === 'checks' && boolOff.warnings.length === 1 && boolOff.warnings[0] === P.trialModeBoolHint(false, 'checks'), boolOff.warnings)
+check('quest.md Step 2.7 holds the same warning text as trialModeBoolHint (false)', questRaw.includes(P.trialModeBoolHint(false, 'checks')))
+check('quest.md Step 2.7 holds the same warning text as trialModeBoolHint (true)', questRaw.includes(P.trialModeBoolHint(true, 'checks')))
+const boolOn = P.resolveCharter({ trial: { mode: true } })
+check('resolveCharter: trial.mode true -> checks and one warning, no off advice', boolOn.charter.trial.mode === 'checks' && boolOn.warnings.length === 1 && boolOn.warnings[0] === P.trialModeBoolHint(true, 'checks') && !boolOn.warnings[0].includes('"off"'), boolOn.warnings)
+const badMode = P.resolveCharter({ trial: { mode: 'fast' } })
+check('resolveCharter: trial.mode "fast" gives the generic enum warning', badMode.charter.trial.mode === 'checks' && badMode.warnings.length === 1 && badMode.warnings[0] === 'charter: trial.mode must be one of off, checks, full; using checks', badMode.warnings)
 const quotedOff = P.resolveCharter({ trial: { mode: 'off' } })
 check('resolveCharter: trial.mode "off" stays off, no warning', quotedOff.charter.trial.mode === 'off' && quotedOff.warnings.length === 0, quotedOff.warnings)
 const vre = new RegExp(P.DEFAULTS.bot.verdict_regex)

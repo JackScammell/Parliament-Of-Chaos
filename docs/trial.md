@@ -111,8 +111,11 @@ socket folder (a `host=` value that starts with `/` or `@`), and each
    `scanned (referenced by <file>)`. Docs files (`*.md`, `*.markdown`, `*.rst`,
    `*.adoc`, `docs/`) and CI/CD pipeline files at the repository root do not
    count as a reference. A symlink is always scanned. If the reference check
-   fails, the guard scans the copy. A name that code builds at run time is not
-   detected.
+   fails, the guard scans the copy. The reference check is not complete. It
+   does not detect a name that code builds at run time, a wildcard such as
+   `appsettings*.json`, a reference held only in a symlinked file or folder, or
+   a load from outside the repository (for example a CD step). The guard then
+   skips the copy.
 2. Variables that the commands get: every `trial.pass_env` variable.
 3. Commands: `prepare`, `seed`, `start`, `stop`, `ready`, `url`, each check,
    each `run` command and each `cli/` file that a `run` command names.

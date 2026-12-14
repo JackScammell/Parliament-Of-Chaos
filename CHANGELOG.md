@@ -18,7 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   launch. The mode stays `checks`. The charter template writes `"off"` in quotes.
 - **/chaos:quest: bot verdict default (#154).** The default `bot.verdict_regex` now allows a mark,
   such as an emoji, before the token.
-
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now
   prints one more line, `TRIAL checks <i>:<status>:<seconds> ...`, before the
   `TRIAL status` line. The trial agent copies it, and /chaos:quest takes the check
