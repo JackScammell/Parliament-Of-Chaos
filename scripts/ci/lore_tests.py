@@ -202,6 +202,8 @@ scr = lambda text: lore.score({"turns": [("person", "t", text)], "branches": {}}
 check("score ignores an issue ref after SCORE_CHARS", scr("x" * 2100 + " #123") == [])
 check("score counts an issue ref inside SCORE_CHARS", scr("x" * 1900 + " #123") == [0])
 # Accepted behaviour (low risk): scoring reads raw text, so a word that redaction later removes still scores.
+# If scoring is later changed to read redacted text (see the "Scoring reads raw text" comment in src/lore/lore.py),
+# flip or remove the first check below. The second check is the real safety property and must stay.
 secret_turn = "note sk-ABCDEFGHIJKLMNOPQRSTUV end"
 check("score reads raw text: a word inside a key still scores (accepted)",
       lore.score({"turns": [("person", "t", secret_turn)], "branches": {}}, "abcdefghijklmnopqrstuv")[1] == [0])
