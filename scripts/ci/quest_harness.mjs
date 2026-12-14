@@ -1093,6 +1093,10 @@ const cases_ = [
     check('sequential with parallel: one ordered group', ps.idx(/#2 worktree/) > ps.idx(/#1 after: hand over/), ps.log)
     const ro = await gate({ files: () => ['README.md'], rules: [[/ r1: diff$/, { files: ['README.md'] }]], charter: { batch: { append_only: ['./README.md'] } } })
     check('charter append_only: README.md share builds at once, no warning', ro.secondStarted && ro.r.idx(/#2 build: implement/) < ro.r.idx(/#1 build r1: diff/) && !ro.r.res.warnings.some(w => /charter/.test(w)) && ro.r.res.batch_warnings.length === 0, [ro.secondStarted, ro.r.res.batch_warnings, ro.r.log])
+    const rc = await run([{ n: 1 }, { n: 2 }], { batch: { append_only: ['README.md'] } }, [[/ r1: diff$/, { files: ['src/x.js', 'README.md'] }], [/#(\d) plan: planner$/, { files: ['src/x.js'], open_questions: 0 }]])
+    check('batch_warnings: a charter append-only README.md is not listed', rc.res.batch_warnings.length === 0, rc.res.batch_warnings)
+    const p3 = await run([{ n: 1 }, { n: 2 }, { n: 3 }], {}, [[/#(\d) plan: planner$/, (p, k, m) => ({ files: [['a.js'], ['b.js'], ['a.js', 'b.js']][m[1] - 1], open_questions: 0 })]], { parallel: true })
+    check('parallel, 3 quests: #3 says overlaps #2, the last one', p3.q(3).line.includes('overlaps #2') && !p3.q(3).line.includes('overlaps #1'), p3.q(3).line)
     const diffCl = [[/ r1: diff$/, { files: ['src/x.js', 'CHANGELOG.md'] }], [/#(\d) plan: planner$/, { files: ['src/x.js'], open_questions: 0 }]]
     const bw = await run([{ n: 1 }, { n: 2 }], {}, diffCl)
     check('batch_warnings: a shared CHANGELOG.md is not listed', bw.res.batch_warnings.length === 0, bw.res.batch_warnings)

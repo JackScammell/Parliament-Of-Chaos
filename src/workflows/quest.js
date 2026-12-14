@@ -219,7 +219,7 @@ function checkValue(key, v, def, warn) {
   }
   if (key === 'batch.append_only') {
     if (!Array.isArray(v)) { warn('charter: batch.append_only must be a list of paths; ignored'); return [] }
-    const ok = v.filter(x => typeof x === 'string').map(x => x.replace(/^(\.\/)+/, '')).filter(isSafeRelPath)
+    const ok = v.filter(x => typeof x === 'string').map(normPath).filter(isSafeRelPath)
     if (ok.length < v.length) warn(`charter: ${v.length - ok.length} batch.append_only entries are not plain relative paths; dropped`)
     return ok
   }
@@ -2259,9 +2259,10 @@ await parallel(groups.map(g => async () => {
   }
 }))
 // --parallel: q may hand over before an earlier quest that shares a path merges, so keep the hint (#156).
+// overlapWith is empty unless parallel won; the guard keeps the build loop's prev.n value in the default case.
 for (const q of ready) {
   const w = overlapWith[q.n]
-  if (w && w.length && notMerged(q)) q.overlaps = w[w.length - 1]
+  if (A.parallel && !A.sequential && w && w.length && notMerged(q)) q.overlaps = w[w.length - 1]
 }
 await Promise.all(resumed)
 
