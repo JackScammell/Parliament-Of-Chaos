@@ -261,7 +261,7 @@ def raw_turn_of(rec):
     m = WRAPPER_TAG.match(head) if t == "user" else None
     if m and ("</%s>" % m.group(1)) in head:
         return None
-    # Privacy boundary: redact() runs on the whole raw text (see clean()) BEFORE any cut for
+    # Privacy boundary: redact() runs on the whole raw text (see output_text()) BEFORE any cut for
     # output, so a cut cannot leave the start of a secret. Scoring reads the raw text only.
     full = text.strip()
     raw = full[:RAW_CHARS]
@@ -368,10 +368,6 @@ def output_text(raw, n=TURN_CHARS):
     return redact(raw)[:n]
 
 
-def clean(text):
-    return output_text(text)
-
-
 def keep_top(found, limit):
     """Keep memory bounded: when found holds more than limit sessions, drop the worst."""
     if len(found) > limit:
@@ -472,7 +468,7 @@ def cmd_search(a):
         for lo, hi in windows_of(s["turns"], s["hits"]):
             w = []
             for _, r, t in s["turns"][lo:hi + 1]:
-                x = {"role": r, "untrusted_text": clean(t)}
+                x = {"role": r, "untrusted_text": output_text(t)}
                 size = len(json.dumps(x, ensure_ascii=False).encode("utf-8")) + 2
                 if used + size > OUT_CAP_BYTES:
                     truncated = True

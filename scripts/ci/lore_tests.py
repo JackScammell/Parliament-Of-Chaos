@@ -192,7 +192,7 @@ put(proj, "-work-demo", SID + ".jsonl", [
 code, o, se = search(proj)
 blob = json.dumps(o)
 check("no e-mail fragment at either cut", o and "admin@" not in blob and "admi" not in blob and "<e-" in blob, blob)
-prod = lambda text: lore.clean(lore.raw_turn_of(json.loads(rec("2026-12-01T09:00:00Z", text)))[1])
+prod = lambda text: lore.output_text(lore.raw_turn_of(json.loads(rec("2026-12-01T09:00:00Z", text)))[1])
 check("no e-mail fragment at the TURN cut (production path)", "admin@" not in prod(pad(595) + em + " tail") and "admi" not in prod(pad(595) + em + " tail"))
 check("no key fragment at the TURN cut (production path)", "sk-" not in prod(pad(590) + " sk-ABCDEFGHIJKLMNOPQRSTUV tail"))
 sc = lambda text: lore.score({"turns": [("person", "t", text)], "branches": {}}, "widget")[1]
