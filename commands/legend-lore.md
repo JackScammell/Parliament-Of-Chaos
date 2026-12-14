@@ -56,6 +56,8 @@ only the checked values. Put the subject in single quotes, never in double quote
 Use `${CLAUDE_SESSION_ID}` as the current session id. When the value is empty or
 does not match `^[0-9a-f-]{36}$`, omit `--exclude-session` and say so in one line.
 
+Before you run the block, remove the square brackets and every flag you do not need (`--since`, `--limit`), and replace each `<...>` with its value. The shell reads brackets as a pattern and the call fails.
+
 Run this block in ONE shell call. The block prints the temporary folder path first. The `trap` removes the folder when the call ends, also after a failure. The call prints the JSON, so no file stays on disk. The files exist only because `repo` and `search` take file paths; keep the `trap`.
 
 ```bash
@@ -98,7 +100,7 @@ output does.
 
 ### Step 3 — Finish
 
-The `trap` in step 1 has removed the temporary folder. When the shell call did not run to its end, run `rm -rf` on the literal `lore-tmp:` path that the call printed (it must be a direct child of the system temp folder, `${TMPDIR:-/tmp}`, and its name must start with `chaos-lore.`; otherwise do nothing). Shell variables do not carry to a new call. When no path was printed, do nothing.
+The `trap` in step 1 has removed the temporary folder. A killed shell call can leave the folder behind. It holds files of mode 0600 in a folder made under `umask 077`, so only you can read them. Do not delete a path from earlier output.
 
 ## Related Commands
 

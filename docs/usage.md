@@ -1131,6 +1131,7 @@ Privacy:
 - The script removes secrets, web addresses (URLs), e-mail addresses and home-folder paths (other absolute paths stay), cuts each turn to 600 characters and passes at most 20 KB to the model. It limits file size and line length, and it skips links and special files.
 - The model sees this bounded text in the current session. The command writes no file. The excerpts and the reply become part of the current session record, as any tool output does, and stay as long as that record.
 - The script cannot detect a name or a host name that the text holds. The same is true for the branch name of a session, which the reply lists under "Sessions read": the script redacts secret-shaped values in it, but a name or an identifier in a branch name stays. The command tells the model to name no person. Read the reply before you copy any of it.
+- The script reads at most 400 MB of session files in one search, the newest files first. It skips the older files and prints a warning (`over_budget` in the skipped counts), so a session can be missing for that reason. Narrow the search with `--since`.
 - The default window is 30 days, Claude Code deletes records after 30 days by default (setting `cleanupPeriodDays`). A longer setting keeps older records, and `--since` can read them.
 
 ## Tips for Best Results
