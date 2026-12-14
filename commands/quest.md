@@ -1,7 +1,7 @@
 ---
 description: Take one or more issues from plan to pull request, then through the review bot, under the repository charter
 effort: high
-argument-hint: "<issue links or numbers...> [--sequential] [--dry-run] [--charter <path>] [--allow-external <n>] [--no-cleanup]"
+argument-hint: "<issue links or numbers...> [--sequential] [--parallel] [--dry-run] [--charter <path>] [--allow-external <n>] [--no-cleanup]"
 ---
 
 # Quest
@@ -24,7 +24,7 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
 ## Usage
 
 ```
-/chaos:quest <issue links or numbers...> [--sequential] [--dry-run]
+/chaos:quest <issue links or numbers...> [--sequential] [--parallel] [--dry-run]
              [--charter <path>] [--allow-external <n>] [--no-cleanup]
 ```
 
@@ -42,6 +42,9 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
 - `<issue links or numbers...>` (required): issue numbers (`118`), `#118`,
   `owner/repo#118` or issue URLs. All issues must be in the current repository.
 - `--sequential`: run the quests one after the other, in the order given.
+- `--parallel`: build every quest at the same time, even when plans share files.
+  Merge the pull requests one at a time; the sync step brings the others up to date.
+  Do not use it with `--sequential`.
 - `--dry-run`: print the resolved charter, the charter warnings, the quest
   summary (step 7b) and the cost line. Start no workflow and change nothing.
 - `--charter <path>`: read the charter from a local file instead of the base
@@ -68,6 +71,8 @@ repository, `<base>` is its default branch, and `<n>` is an issue number.
    "All issues in one quest run must be in this repository (`<repo>`). Run
    `/chaos:quest` from the other repository for `<arg>`." Start nothing.
 4. If there are no issue arguments, print the usage block and stop.
+5. If both `--parallel` and `--sequential` are present, stop with one line:
+   "Use `--parallel` or `--sequential`, not both." Start nothing.
 
 ### Step 2 — Read the charter from the base branch
 
@@ -318,7 +323,7 @@ the existing step numbers stable.
    - Branch, PR and `pr_state`: step 4.
    - Skips and stops with reasons: steps 3, 4 and 5.
 2. **Header line.** `Quest run: <k> quests, parallel where files allow`, or
-   `..., sequential` with `--sequential`. Write `1 quest` when `<k>` is 1. `<k>`
+   `..., sequential` with `--sequential`, or `..., all parallel` with `--parallel`. Write `1 quest` when `<k>` is 1. `<k>`
    counts the issues that steps 3–5 did not skip or stop, including the issues
    whose start is "nothing". With `--dry-run`, the line starts `Quest dry run:`.
 3. **One block for each quest**, in the order the person gave:
@@ -397,6 +402,7 @@ starts no agent:
   charter_raw: { /* step 2, as parsed */ },
   contracts: { build: { /* ... */ }, review: { /* ... */ } },  // step 2a: paste the output exactly, with no edits
   sequential: false,                 // true with --sequential
+  parallel: false,                   // true with --parallel
   issues: [{
     n: 118, title: '...', url: '...',
     plan_comment_ids: [], plan_rev: null, plan_parts: null,
@@ -528,15 +534,24 @@ Display only.
    added this way counts only after a person merges the charter pull request;
    then run `/chaos:quest` again.
 5. Print each entry of `warnings` (charter warnings), then each entry of
-   `batch_warnings`.
+   `batch_warnings`, then the `line` of each entry of `order_reasons` as it is
+   (for example `#2 runs after #1 (shares a.js)`; it names why quests run in order).
 6. Print one line for each skipped issue (steps 3–5), then the `line` of each
    quest, in the order the person gave. When a reviewer fell back, its line
    ends with a note such as "Reviewer grumpy-security-nag fell back to
    general-purpose 2x." A line can hold a `; took plan 6m, build 31m` part
    (the minutes of each stage that reported times).
-   Print it as it is. It comes before any fallback note. Example lines:
+   Print it as it is. It comes before any fallback note.
+   A line can also hold an overlaps part. It comes before any
+   `took` part. There are two forms. The `(merged)` form shows only under
+   `--parallel`, when every quest that shares a path has merged (the quest
+   carries `overlaps_merged`). It reads `; overlaps #<m> (merged): run
+   /chaos:quest #<n> again`. When a sharer is still open, it reads `; overlaps #<m>: run
+   /chaos:quest #<n> again after #<m> merges`. Example lines:
    - `#118 → PR #130 merged after 2 bot rounds; took plan 6m, build 31m, ship 2m, bot 40m, after 3m`
    - `#120 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again; took plan 6m. Reviewer grumpy-security-nag fell back to general-purpose 1x.`
+   - `#125 → PR #134 ready; overlaps #118 (merged): run /chaos:quest #125 again; took plan 6m, build 31m`
+   - `#126 → PR #135 ready; overlaps #127: run /chaos:quest #126 again after #127 merges`
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.` (no stage reported times, so no `took` part)
    - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`

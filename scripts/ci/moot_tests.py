@@ -129,8 +129,8 @@ check("filter-comments: an untrusted marker comment is not kept", fo is not None
 check("filter-comments: the output summarises as one log", ql.parse([c for pg in fo for c in pg])[1] == 1 if fo else False, fo)
 check("filter-comments: bad input exits 2", subprocess.run([sys.executable, os.path.join(root, "src", "moot", "moot.py"), "filter-comments"], input="{x", capture_output=True, text=True).returncode == 2)
 
-def L(n, outcome="merged", stop="approved", loops=None, fallbacks=None, limits=0, stages=None):
-    return dict(n=n, pr=n, outcome=outcome, stop_reason=stop, bot_rounds=1, known_limits=limits, fallbacks=fallbacks or {},
+def L(n, outcome="merged", stop="approved", loops=None, fallbacks=None, limits=0, stages=None, low=0):
+    return dict(n=n, pr=n, outcome=outcome, stop_reason=stop, bot_rounds=1, known_limits=limits, low_limits=low, fallbacks=fallbacks or {},
                 stage_seconds=stages or {}, loops=loops or {"plan": [], "build": [], "bot_fix": []}, verdicts=[], bot_verdicts=[])
 LP = lambda stage, rounds, reason: {"plan": [], "build": [], "bot_fix": [], stage: [{"bot_round": 0, "rounds": rounds, "reason": reason}]}
 def summarise(name, logs, extra_issues=(), pages=False, total=None):
@@ -174,6 +174,17 @@ for minutes, fires in ((30, True), (29, False)):
 for limits, fires in ((3, True), (2, False)):
     s, codes = summarise("kl%d" % limits, {1: L(1, limits=limits)})
     check("many-limits at %d" % limits, ("many-limits" in codes) == fires, codes)
+s, codes = summarise("kllow", {1: L(1, limits=4, low=4)})
+check("many-limits: automatic Low limits do not count", "many-limits" not in codes and s["known_limits"]["total"] == 4, (codes, s["known_limits"]))
+s, codes = summarise("klover", {1: L(1, limits=0, low=20), 2: L(2, limits=0, low=20), 3: L(3, limits=6), 4: L(4, limits=6)})
+check("many-limits: low_limits above known_limits is clamped", "many-limits" in codes, codes)
+raw = L(1, limits=3); del raw["low_limits"]
+s, codes = summarise("klold", {1: raw})
+check("many-limits: a log without low_limits still summarises and counts all limits", "many-limits" in codes and s["known_limits"]["total"] == 3, codes)
+s, codes = summarise("klmix", {1: L(1, limits=4, low=1)})
+check("many-limits: other limits still count", "many-limits" in codes, codes)
+s, codes = summarise("pass2", {1: L(1, loops=LP("plan", 1, "low-only")), 2: L(2, loops=LP("plan", 1, "closed-approve"))})
+check("summarise: low-only and closed-approve count as passes", s["loops"]["plan"]["first_round"] == 2, s["loops"])
 s, codes = summarise("fb1", {1: L(1, fallbacks={"grumpy-a": 3})})
 check("repeat-fallback: 3 in one quest does not fire", "repeat-fallback" not in codes, codes)
 s, codes = summarise("fb2", {1: L(1, fallbacks={"grumpy-a": 1}), 2: L(2, fallbacks={"grumpy-a": 1})})
