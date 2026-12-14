@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now prints one
+  more line, `TRIAL checks <i>:<status>:<seconds> ...`, before the `TRIAL status` line. The
+  trial agent copies it, and the quest takes the check times from it, not from numbers the
+  agent types. Each failed check now has a first error line. A difference only in times or
+  error lines in `report.json` is no longer a finding.
 - **`parliament-fanout` 0.2.1: a slow mod test no longer fails the Gate at random.** The
   seam test draws every ghost look at every tick. It took 4.7-5.0 s on CI against the 5 s
   test limit, so the `mod-check` job failed on PR #145. The test now has a 30 s limit.
