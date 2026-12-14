@@ -207,7 +207,14 @@ for (const [label, raw, want, warns] of [
 check('charter: max_mutations 40 -> 15', RC({ review: { max_mutations: 40 } }).charter.review.max_mutations === 15)
 const foo = RC({ foo: 1 })
 check('charter: unknown key gives one warning', foo.warnings.length === 1, foo.warnings)
-check('charter: reserved key gives no warning', RC({ lexicon: {}, dungeon_master: {} }).warnings.length === 0)
+check('charter: reserved key gives no warning', RC({ lexicon: {} }).warnings.length === 0)
+check('charter: empty dungeon_master gives no warning', RC({ dungeon_master: {} }).warnings.length === 0)
+check('charter: dungeon_master.ready_label kept', RC({ dungeon_master: { ready_label: 'needs review' } }).charter.dungeon_master.ready_label === 'needs review' && RC({ dungeon_master: { ready_label: 'needs review' } }).warnings.length === 0)
+for (const bad of ['x; rm', '-x', 5]) {
+  const r = RC({ dungeon_master: { ready_label: bad } })
+  check(`charter: bad dungeon_master.ready_label ${JSON.stringify(bad)} gives ready and one warning`, r.charter.dungeon_master.ready_label === 'ready' && r.warnings.length === 1)
+}
+check('charter: dungeon_master typo gives one unknown-key warning', RC({ dungeon_master: { labl: 'x' } }).warnings.length === 1)
 check('charter: trial is no longer reserved: an unknown trial key gives one warning', RC({ trial: { scroll: 'x' } }).warnings.length === 1)
 check('charter: review.pass gives one warning', RC({ review: { pass: 'plain' } }).warnings.length === 1)
 check('charter: stop.on_repeat gives one warning', RC({ stop: { on_repeat: true } }).warnings.length === 1)

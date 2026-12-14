@@ -40,6 +40,8 @@ const DEFAULTS = {
   cleanup: { after_merge: true },
   // session.naming: used by commands/quest.md steps 8 and 9 and by src/hooks/name_session.sh, not by this script; listed so resolveCharter validates it (#142).
   session: { naming: true },
+  // dungeon_master.ready_label: used by commands/dungeon-master.md, not by this script; listed so resolveCharter validates it (#125).
+  dungeon_master: { ready_label: 'ready' },
   trial: {
     mode: 'checks', surface: 'web', prepare: '', seed: '', start: '', stop: '', ready: '', ready_seconds: 120, check_seconds: 540,
     max_minutes: 30, url: '', env_files: [], pass_env: [], allow_hosts: [], outside_hosts: [], deny_hosts: [], user_paths: [],
@@ -65,21 +67,23 @@ const CHARTER_KEYS = [
   'writing.rules',
   'batch.max_issues',
   'cleanup.after_merge',
+  'dungeon_master.ready_label',
   'session.naming', // also read by awk in src/hooks/name_session.sh charter_off(); keep it a plain top-level bool (fixture case 20)
   'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
   'trial.check_seconds', 'trial.max_minutes', 'trial.url', 'trial.env_files', 'trial.pass_env', 'trial.allow_hosts',
   'trial.outside_hosts', 'trial.deny_hosts', 'trial.user_paths', 'trial.browser', 'trial.screenshots', 'trial.tester_notes', 'trial.max_steps',
 ]
-const RESERVED_KEYS = ['lexicon', 'dungeon_master'] // #124, #125: no warning
+const RESERVED_KEYS = ['lexicon'] // #124: no warning
 const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the loop rule is fixed
 const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
   'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps']
 const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge']
-// bot.* values go into agent shell commands: no leading dash (option injection), no "..", no quotes or spaces.
+// Every value that goes into an agent shell command, not only bot.*: no leading dash (option injection), no "..", no quotes.
 const BOT_SHELL = {
   'bot.author': [/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(\[bot\])?$/, 'a GitHub login'],
   'bot.workflow': [/^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._\/-]*$/, 'a workflow file name'],
   'bot.rerun_comment': [/^\/[a-z0-9-]+$/, 'a slash command such as /council'],
+  'dungeon_master.ready_label': [/^[A-Za-z0-9][A-Za-z0-9 ._:\/-]{0,49}$/, 'a label name: letters, digits, spaces and . _ : / -'],
 }
 const ENUM_KEYS = {
   'plan.open_questions': ['stop', 'build_on_defaults'], 'merge.method': ['merge', 'squash', 'rebase'],

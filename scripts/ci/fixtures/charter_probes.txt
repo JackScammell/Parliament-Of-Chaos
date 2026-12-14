@@ -23,7 +23,9 @@ CLEAN charter session:\n  naming: "false"
 CLEAN charter session:\n  naming: false  # off
 CLEAN charter session: {naming: false}
 CLEAN charter session:\n  naming: no
-CLEAN charter lexicon: {}\ndungeon_master: 1
+CLEAN charter lexicon: {}\ndungeon_master:\n  ready_label: ready
+not-mapping charter dungeon_master: 1
+unknown-key charter dungeon_master:\n  labl: x
 # trial is a real section since #120: its unknown keys warn.
 unknown-key charter trial:\n  anything: goes
 CLEAN charter review:\n  max_mutations: 15\nloops:\n  max_rounds: 1\n  max_fix_rounds: 1\nbatch:\n  max_issues: 3
