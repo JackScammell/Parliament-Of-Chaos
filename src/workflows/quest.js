@@ -393,13 +393,17 @@ function scrubPaths(s) {
 }
 // keepAssign (#154, Known limits text): leave NAME=value alone, so max_fix_rounds=2 stays readable. Assignments whose name looks like a secret are still removed.
 const SECRET_NAME = '(?:pass(?:word|wd)?|pwd|secret|token|key|credential|auth)'
+// The colon form uses a narrower list than SECRET_NAME: 'key:' and 'auth:' occur in normal prose.
+const SECRET_COLON = '(?:password|pwd|secret|token|api[_-]?key)'
 function redact(s, keepAssign) {
   const t = String(s || '').replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
   const names = new RegExp(`\\b((?:[A-Za-z0-9]+_)*${SECRET_NAME}(?:_[A-Za-z0-9]+)*)\\s*=\\s*\\S+`, 'gi')
-  return scrubPaths(keepAssign ? t.replace(names, '$1=…') : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
+  // Glued names: camelCase (dbPassword, authToken) and all-capitals (DBPASSWORD). Case-sensitive, so monkey=1 stays.
+  const camel = /\b([a-z][a-z0-9]*(?:Pass(?:word|wd)?|Pwd|Secret|Token|Key|Credential|Auth)(?:[A-Z0-9][A-Za-z0-9]*)?|[A-Z0-9]*(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN|CREDENTIAL))\s*=\s*\S+/g
+  return scrubPaths(keepAssign ? t.replace(names, '$1=…').replace(camel, '$1=…') : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<e-mail>')
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '<secret>')
-    .replace(/\b(password|pwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi, '$1=…')
+    .replace(new RegExp(`${SECRET_COLON}\\s*[:=]\\s*\\S+`, 'gi'), (m) => m.replace(/\s*[:=][\s\S]*$/, '=…'))
 }
 function cell(s) { return redact(s).replace(/\|/g, '\\|').replace(/`/g, "'").replace(/[\r\n]+/g, ' ').slice(0, 200) }
 function hostOk(h) { return /^[A-Za-z0-9._-]{1,253}$/.test(h) || /^\[[0-9A-Fa-f:.]+\]$/.test(h) }
