@@ -27,6 +27,7 @@ CLEAN charter lexicon: {}\ndungeon_master: 1
 # trial is a real section since #120: its unknown keys warn.
 unknown-key charter trial:\n  anything: goes
 CLEAN charter review:\n  max_mutations: 15\nloops:\n  max_rounds: 1\n  max_fix_rounds: 1\nbatch:\n  max_issues: 3
+CLEAN charter batch:\n  append_only: [README.md, docs/CHANGES.md]
 CLEAN template version: 1\nmerge:\n  allowed: false\n  when: [plain_approve]
 
 # The template turns merges on, or leaves the setting out.
