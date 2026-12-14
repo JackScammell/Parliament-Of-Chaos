@@ -157,4 +157,5 @@ fi
 
 node "$HARNESS" "${EXTRA[@]}" || FAIL=1
 bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1
+bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1
 exit "$FAIL"

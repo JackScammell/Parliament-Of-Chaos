@@ -109,9 +109,11 @@ Checks (see --list-checks):
                              non-floor reviewers or builders); and the build
                              contract prose agrees with its machine block (the
                              Builders table, the work and fixer rules)
- 14. moot-chain            — (#131) scripts/ci/quest_fixture.sh keeps the live
-                             call line bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
-                             so CI runs the moot tests
+ 14. moot-chain            — (#131, #125) scripts/ci/quest_fixture.sh keeps the live
+                             call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1
+                             and bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1,
+                             each before the final exit "$FAIL" line, so CI runs
+                             the moot and dungeon tests
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -448,6 +450,8 @@ BOM_SCAN_GLOBS = (
     # check would have passed that regression silently.
     "scripts/ci/**/*.py",
     "scripts/ci/**/*.sh",
+    "src/dungeon/**/*.py",
+    "scripts/ci/fixtures/dungeon_*.json",
     "scripts/ci/fixtures/*.txt",
     "scripts/measure/**/*.py",
     "src/hooks/**/*.sh",
@@ -1714,21 +1718,38 @@ def _replay_charter_probes(root: Path, rep: Report) -> None:
 
 
 def _replay_moot_chain_probes(rep: Report) -> None:
-    """Check 14's detector: the real call passes; a comment, a call without
-    `|| FAIL=1` and a missing file each give the error."""
-    call = 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1'
-    cases = (
-        ("the call line", call + "\n", False),
-        ("a commented call", "# " + call + "\n", True),
-        ("a call without || FAIL=1", 'bash "$SCRIPT_DIR/moot_fixture.sh"\n', True),
+    """Check 14's detector: the good file passes; for each call a comment, a
+    call without `|| FAIL=1`, a call after the exit line and a missing call
+    give the error; so do a file with no exit line and no file."""
+    calls = {
+        "moot": 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1',
+        "dungeon": 'bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1',
+    }
+    end = 'exit "$FAIL"'
+
+    def body(**changes: str | None) -> str:
+        lines = [changes.get(k, v) for k, v in calls.items()]
+        return "\n".join(x for x in lines if x is not None) + "\n" + end + "\n"
+
+    cases: list[tuple[str, str | None, bool]] = [("the good file", body(), False)]
+    for k, v in calls.items():
+        bare = v.replace(" || FAIL=1", "")
+        cases += [
+            (f"a commented {k} call", body(**{k: "# " + v}), True),
+            (f"a {k} call without || FAIL=1", body(**{k: bare}), True),
+            (f"a {k} call after the exit line", body(**{k: None}) + v + "\n", True),
+            (f"no {k} call", body(**{k: None}), True),
+        ]
+    cases += [
+        ("no exit line", "\n".join(calls.values()) + "\n", True),
         ("no file", None, True),
-    )
-    for name, body, want_error in cases:
+    ]
+    for name, text, want_error in cases:
         with tempfile.TemporaryDirectory(prefix="conformance-c14-") as tmp:
             troot = Path(tmp)
-            if body is not None:
+            if text is not None:
                 (troot / "scripts" / "ci").mkdir(parents=True)
-                (troot / "scripts" / "ci" / "quest_fixture.sh").write_text(body, encoding="utf-8")
+                (troot / "scripts" / "ci" / "quest_fixture.sh").write_text(text, encoding="utf-8")
             sub = Report()
             check_moot_chain(troot, sub)
             if (sub.count("ERROR") > 0) != want_error:
@@ -2743,19 +2764,33 @@ def check_contracts(root: Path, rep: Report) -> None:
         rep.error(path, msg)
 
 
-MOOT_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
+CHAIN_CALLS = (
+    ("moot", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("dungeon", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/dungeon_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+)
+CHAIN_EXIT = re.compile(r'^[ \t]*exit[ \t]+"\$FAIL"[ \t]*$', re.MULTILINE)
 
 
 def check_moot_chain(root: Path, rep: Report) -> None:
-    """#131: quest_fixture.sh runs moot_fixture.sh, so CI runs the moot tests."""
+    """#131, #125: quest_fixture.sh runs moot_fixture.sh and dungeon_fixture.sh,
+    each live and before the final exit line, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         rep.error(rel(root, path), f"unreadable: {exc}")
         return
-    if not MOOT_CALL.search(text):
-        rep.error(rel(root, path), "quest_fixture.sh no longer runs moot_fixture.sh")
+    exits = list(CHAIN_EXIT.finditer(text))
+    if not exits:
+        rep.error(rel(root, path), "quest_fixture.sh has no final exit \"$FAIL\" line")
+        return
+    final = exits[-1].start()
+    for name, pattern in CHAIN_CALLS:
+        found = pattern.search(text)
+        if not found:
+            rep.error(rel(root, path), f"quest_fixture.sh no longer runs {name}_fixture.sh")
+        elif found.start() > final:
+            rep.error(rel(root, path), f"quest_fixture.sh runs {name}_fixture.sh after the final exit line")
 
 
 def _replay_contract_probes(root: Path, rep: Report) -> None:
@@ -2839,7 +2874,7 @@ CHECKS = [
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the four commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("moot-chain", "quest_fixture.sh calls moot_fixture.sh", check_moot_chain),
+    ("moot-chain", "quest_fixture.sh calls moot_fixture.sh and dungeon_fixture.sh", check_moot_chain),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
