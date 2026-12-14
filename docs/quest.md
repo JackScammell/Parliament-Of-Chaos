@@ -180,6 +180,23 @@ You can see each fallback in three places:
 The count includes fallbacks that also returned no result; those reviews count
 as failed.
 
+**A reviewer that crashes (#154).** When a reviewer agent throws an error (it
+returns nothing and the run reports a failed call), quest runs it once more: as
+the same agent type, or as `general-purpose` for a `chaos:` agent. Only reviewers
+get this retry. The fixer, push and post agents run once, so nothing is posted or
+pushed twice. A crash is not a fallback: it has its own note in the result line
+and in the Known limits block, "Reviewer <agent> crashed, retried 1x", and its own
+`crashes` count in the quest log. When the agent budget is low, quest does not
+retry. A reviewer with no result in a round shows as `NONE` in the verdicts of the
+quest log, and the round cannot pass.
+
+**Unpushed local commits (#154).** A stop (or an error) can leave fix commits that
+no reviewer has approved, for example when the bot-fix loop does not converge.
+Quest never pushes them on a stop. The result line then ends with "unpushed local
+commits after <sha>; run /chaos:quest #<n> again to review and push them", and the
+quest log has `unpushed_fixes: true`. A stop that already carries a note ("needs a
+person") says so once, with no second note.
+
 A reviewer that falls back often has a turn budget that is too small for the
 review. In this repository's own build of `/chaos:quest`,
 `chaos:grumpy-security-nag` returned no result in 5 of 5 review rounds and
@@ -498,8 +515,9 @@ codes, so it holds no transcript text and no personal data:
 - the rounds and the end reason of each review loop (`plan`, `build`, `bot_fix`),
   the verdict token of each reviewer in each round, and the bot rounds with their
   verdicts;
-- the count of fallbacks for each reviewer, the count of known limits, the count of
-  automatic Low limits (`low_limits`), and the
+- the count of fallbacks and the count of crashes for each reviewer, whether the
+  run left unpushed local commits (`unpushed_fixes`, a true or false value), the
+  count of known limits, the count of automatic Low limits (`low_limits`), and the
   seconds each stage took.
 
 There is no `tokens` key: the Workflow result gives no token counts today.
@@ -511,6 +529,17 @@ token is `[A-Z][A-Z-]{0,39}` (else `OTHER`), a verdict key is
 `[a-z][a-z0-9-]{0,60}` and a fallback agent is `grumpy-[a-z-]+`. The error
 message of a failed quest is never copied. `scripts/ci/fixtures/quest_log_rules.json`
 tests both copies of the rules.
+
+**How the command reads the log (#154).** Step 9 first removes any old
+`quest-log.json`. Then `quest_log.py extract --output <task output file> --n <n>
+--out <dir>/quest-log.json` takes the `log` of quest `<n>` from the task output
+(the wrapped form `result.quests[i].log`, or a bare `{version, quests}`). With no
+such quest, no `log` or bad JSON, `extract` exits 2 and writes no file, and the
+command posts the `workflow-error` log. `render --expect-stop <code>` exits 2 when
+the log's `stop_reason` (or `outcome`) is not the result, so a log from another
+run is never posted. A path in a Known limits entry shows as `plan.md` for the
+plan, a path relative to the worktree for code, and the file name for any other
+absolute path, so the public pull request body holds no local path.
 
 When the Workflow call fails, the command runs `render --stop workflow-error`
 with no `--log`. That log has the versions, the times, `outcome: "error"` and
@@ -684,7 +713,7 @@ that skips all permission checks.**
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
-| Quest log | `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(gh issue comment:*)` |
+| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(gh issue comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
