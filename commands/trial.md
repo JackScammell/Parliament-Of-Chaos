@@ -90,7 +90,7 @@ branch name, else ask one question: "Which issue does this change close?".
 The plan is the newest trusted comment that starts with
 `<!-- chaos:quest plan rev=` (comment 1 and its Technical detail parts). A trusted draft plan
 (`<!-- chaos:quest plan-draft rev=`) also counts as the plan, when a trusted
-`/accept-plan` reply follows it (the same test as `commands/quest.md` step 4.1
+`/accept-plan` reply follows comment 1 of the newest draft plan (the same test as `commands/quest.md` step 4.1
 rule 3; the draft plan's own comments never count as that reply) and no normal plan has an equal or higher rev. No
 plan → use the issue only; the report says so.
 
