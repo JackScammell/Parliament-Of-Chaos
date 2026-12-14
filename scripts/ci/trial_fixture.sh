@@ -53,16 +53,25 @@ has() { if printf '%s' "$OUT" | grep -qF -- "$2"; then ok; else bad "$1" "output
 lacks() { if printf '%s' "$OUT" | grep -qF -- "$2"; then bad "$1" "output holds a planted value"; else ok; fi; }
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 alive() { kill -0 "$1" 2>/dev/null; }
-# SFX makes each sleep time that left or gone checks unique to this run (sleep 66.<pid>).
-# Add $SFX to any new sleep that a left or gone check reads. left and gone read the
-# whole process list, so a fixed "sleep 66" would also match a second run of this
-# fixture on the same machine and fail a check that nothing is left.
-SFX=".$$"
-# left <text>: a process whose command is exactly <text> still runs. No grep -q:
-# with pipefail, grep -q can close the pipe early and ps then fails the pipeline.
-left() { ps -A -o command= | grep -- "^$1\$" >/dev/null; }
-# gone <text>: polls up to 5 s until no process whose command is exactly <text> runs.
+# left <text>: a process whose command is <text>, or <text> then a space and arguments, still runs.
+# awk reads all of the ps output (no early exit), so ps never gets SIGPIPE under pipefail.
+# The text is compared as a fixed string (awk ENVIRON, no regex), so . or + in it match only themselves.
+left() { ps -A -o command= | LEFT_TEXT="$1" awk 'BEGIN { t = ENVIRON["LEFT_TEXT"] } $0 == t || index($0, t " ") == 1 { f = 1 } END { exit !f }'; }
+# gone <text>: polls up to 5 s until no such process (see left) runs.
 gone() { local _; for _ in $(seq 1 20); do left "$1" || return 0; sleep 0.25; done; return 1; }
+# Positive control for left and gone: a broken left that never matches would make every "leaves nothing" check pass.
+# The running command holds a dot. The second query holds two dots ("..") where the command holds "0.", so a regex
+# match would find the process and a fixed-string match must not.
+CTL="sleep 30.$$"
+sleep "30.$$" 2>/dev/null & CTL_PID=$!; PIDS="$PIDS $CTL_PID"
+# Poll (as gone does) until the background sleep has exec'd and ps shows its command.
+FOUND=1; for _ in $(seq 1 20); do if left "$CTL"; then FOUND=0; break; fi; sleep 0.25; done
+if [ "$FOUND" -eq 0 ]; then ok; else bad "control: left finds a running process"; fi
+if left "sleep 3..$$"; then bad "control: left matches as a fixed string, not a regex"; else ok; fi
+if left "${CTL%?}"; then bad "control: left does not match a prefix of the command"; else ok; fi
+if alive "$CTL_PID"; then ok; else bad "control: the control process still runs for the negative checks"; fi
+kill "$CTL_PID" 2>/dev/null; wait "$CTL_PID" 2>/dev/null
+if gone "$CTL"; then ok; else bad "control: gone returns 0 after the kill"; fi
 
 # ---------- guard: exit 3, one row per case ----------
 # name | rule | .env lines (\n) | extra args (\n)
@@ -204,8 +213,8 @@ new_case; expect "run: more than one word after -- is a usage error" 2 run S1 --
 new_case; expect "run: one shell string runs as written" 0 run S1 -- "printf '%s\\n' 'a&b c'"
 if [ "$(cat "$C/t/runs/1/out/S1.txt")" = "a&b c" ]; then ok; else bad "run: the string keeps its quotes" "$(cat "$C/t/runs/1/out/S1.txt")"; fi
 new_case; expect "run: fail" 1 run S1 -- "false"; has "run: fail reason" "run-S1-fail"
-new_case; arg check_seconds=2; expect "run: timeout" 1 run S2 -- "sleep 36$SFX & wait"; has "run: timeout reason" "run-S2-timeout"
-if gone "sleep 36$SFX"; then ok; else bad "run: timeout leaves nothing"; pkill -f "^sleep 36$SFX\$"; fi
+new_case; arg check_seconds=2; expect "run: timeout" 1 run S2 -- "sleep 36 & wait"; has "run: timeout reason" "run-S2-timeout"
+if gone 'sleep 36'; then ok; else bad "run: timeout leaves nothing"; pkill -f '^sleep 36( |$)'; fi
 
 # ---------- the trial folder must be ours ----------
 new_case; chmod 777 "$C/t"; expect "unsafe: a world-writable trial folder" 2 guard; has "unsafe: reason" "TRIAL guard error unsafe-trial-dir"
@@ -254,18 +263,18 @@ expect "down: twice" 0 down
 
 # Each time-out case starts a child that outlives the leader ("& wait"), so a
 # leader-only stop leaves a process behind and the nothing-left check fails.
-new_case; arg "start=sleep 61$SFX & wait"; arg "ready=false"; arg ready_seconds=3
+new_case; arg "start=sleep 61 & wait"; arg "ready=false"; arg ready_seconds=3
 expect "up: never ready" 1 up
-if gone "sleep 61$SFX"; then ok; else bad "up: never ready leaves nothing"; pkill -f "^sleep 61$SFX\$"; fi
+if gone 'sleep 61'; then ok; else bad "up: never ready leaves nothing"; pkill -f '^sleep 61( |$)'; fi
 new_case; arg "start=true"; arg "ready=true"
 expect "up: detached with no stop" 1 up; has "up: detached reason" "detached-without-stop"
 # A start that fails within 5 s is start-failed, also when a stop is set.
 new_case; arg "start=false"; arg "stop=true"; arg "ready=true"
 expect "up: a start that fails" 1 up; has "up: start-failed reason" "TRIAL up fail start-failed"
 if grep -q "^up${TAB:-	}fail" "$C/t/runs/1/checks.tsv" 2>/dev/null; then ok; else bad "up: start-failed writes an up fail row"; fi
-new_case; arg "start=sleep 69$SFX"
+new_case; arg "start=sleep 69"
 expect "up: no ready key" 1 up; has "up: no-ready reason" "TRIAL up fail no-ready"
-if gone "sleep 69$SFX"; then ok; else bad "up: no-ready stops the app"; pkill -f "^sleep 69$SFX\$"; fi
+if gone 'sleep 69'; then ok; else bad "up: no-ready stops the app"; pkill -f '^sleep 69( |$)'; fi
 new_case; arg "ready=true"
 expect "up: no start key" 2 up; has "up: no-start reason" "TRIAL up error no-start"
 # A detached start with a stop (docker compose up -d / down): up passes, down runs stop.
@@ -277,10 +286,10 @@ new_case; arg "stop=touch $C/stopped; curl -s https://api.example.test/"; echo "
 expect "down: a refused stop" 0 down; has "down: stop not run" "stop not run"
 if [ -f "$C/stopped" ]; then bad "down: a refused stop must not run"; else ok; fi
 # A ready command that hangs is limited, so ready_seconds still applies.
-new_case; arg "start=sleep 67$SFX"; arg "ready=sleep 66$SFX & wait"; arg ready_seconds=3
+new_case; arg "start=sleep 67"; arg "ready=sleep 66 & wait"; arg ready_seconds=3
 expect "up: a hanging ready command" 1 up; has "up: hanging ready reason" "not-ready"
-if gone "sleep 66$SFX"; then ok; else bad "up: a hanging ready leaves nothing"; pkill -f "^sleep 66$SFX\$"; fi
-if gone "sleep 67$SFX"; then ok; else bad "up: not-ready stops the app"; pkill -f "^sleep 67$SFX\$"; fi
+if gone 'sleep 66'; then ok; else bad "up: a hanging ready leaves nothing"; pkill -f '^sleep 66( |$)'; fi
+if gone 'sleep 67'; then ok; else bad "up: not-ready stops the app"; pkill -f '^sleep 67( |$)'; fi
 new_case; echo "999999	Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
 expect "down: a stale own app.pid" 0 down
 [ -f "$C/t/app.pid" ] && bad "down: stale app.pid removed" || ok
@@ -307,10 +316,10 @@ fi
 while alive "$APP_PID" && [ $(( $(date +%s) - T1 )) -lt 30 ]; do sleep 0.5; done
 if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 15 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
 
-new_case; arg check=true; arg check=false; arg "check=sleep 30$SFX & wait"; arg check_seconds=2
+new_case; arg check=true; arg check=false; arg "check=sleep 37 & wait"; arg check_seconds=2
 expect "check: pass" 0 check 1; expect "check: fail" 1 check 2; expect "check: timeout" 1 check 3; has "check: timeout reason" "check-3-timeout"
 if [ "$(cut -f1,2 "$C/t/runs/1/checks.tsv" | tr '\t\n' ':,')" = "1:pass,2:fail,3:timeout," ]; then ok; else bad "check: rows" "$(cat "$C/t/runs/1/checks.tsv")"; fi
-if gone "sleep 30$SFX"; then ok; else bad "check: timeout leaves nothing"; pkill -f "^sleep 30$SFX\$"; fi
+if gone 'sleep 37'; then ok; else bad "check: timeout leaves nothing"; pkill -f '^sleep 37( |$)'; fi
 expect "status: after three checks" 1 status
 has "status: checks line pass" "TRIAL checks 1:pass:"; has "status: checks line fail" " 2:fail:"; has "status: checks line timeout" " 3:timeout:"
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status fail checks=1/3" ]; then ok; else bad "status: last line stays the status line" "$OUT"; fi
@@ -343,12 +352,12 @@ new_case; arg check=true; arg prepare=false
 expect "prepare: fail" 1 prepare; expect "prepare fail: check 1 pass" 0 check 1
 expect "status: a failed prepare fails the status" 1 status; has "status: prepare fail counts" "TRIAL status fail checks=1/1"
 if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+'; then ok; else bad "status: prepare is left out of the checks line" "$OUT"; fi
-new_case; arg "prepare=sleep 34$SFX & wait"; arg check_seconds=2
+new_case; arg "prepare=sleep 34 & wait"; arg check_seconds=2
 expect "prepare: timeout" 1 prepare; has "prepare: reason" "prepare-timeout"
-if gone "sleep 34$SFX"; then ok; else bad "prepare: nothing left"; pkill -f "^sleep 34$SFX\$"; fi
-new_case; arg "seed=sleep 35$SFX & wait"; arg check_seconds=2; arg ready_seconds=300; arg "start=sleep 64"; arg "ready=true"
+if gone 'sleep 34'; then ok; else bad "prepare: nothing left"; pkill -f '^sleep 34( |$)'; fi
+new_case; arg "seed=sleep 35 & wait"; arg check_seconds=2; arg ready_seconds=300; arg "start=sleep 64"; arg "ready=true"
 expect "seed: limited by check_seconds" 1 up; has "seed: timeout" "seed-timeout"
-if gone "sleep 35$SFX"; then ok; else bad "seed: timeout leaves nothing"; pkill -f "^sleep 35$SFX\$"; fi
+if gone 'sleep 35'; then ok; else bad "seed: timeout leaves nothing"; pkill -f '^sleep 35( |$)'; fi
 arg check=true; expect "seed fail: check 1 pass" 0 check 1
 expect "status: a failed seed fails the status" 1 status; has "status: seed fail counts" "TRIAL status fail checks=1/1"
 new_case; arg "seed=sleep 2"; arg check_seconds=60; arg ready_seconds=300; arg "start=sleep 65"; arg "ready=true"

@@ -72,8 +72,14 @@ request. Do not apply the PR round table to a loop round.
 - The loop **stops** when every reviewer approves, or when every open finding repeats a Known
   limits entry from an **earlier** loop round. A `REJECT` with no findings, or no result, never
   passes. At the round cap the loop stops and asks the person.
+- From loop round 3 (`low_stop_from_round`), the loop also stops when every open finding is Low
+  (`low-only`). The quest writes each of those Lows to Known limits with the reason
+  "Low, after round N". With a cap below 3, the stop starts at the cap. A `REJECT` never
+  triggers it, even when all its findings are Low.
 - From loop round 2, a reviewer re-checks only the fixes and its own earlier findings. From loop
-  round 3, only the reviewers that are not done run, plus the floor. From loop round 3, a
+  round 2 (`rerun_from_round`), only a reviewer with an open Medium or higher finding, a `REJECT`,
+  or no usable result runs again, plus the floor. A reviewer that does not run again is recorded
+  as `CLOSED`, never as an approval. From loop round 3, a
   reviewer asks for a change only when the text as written does the wrong thing, and it gives
   the exact replacement text.
 - In loop round 1 the council angles and the panel review at the same time. One fixer gets one
@@ -110,7 +116,8 @@ stop that here.
 First, a note that is not fixed becomes a Known limit, and a repeat of an earlier Known limit no
 longer keeps the loop open. Only a new finding at the same or a higher severity can. Second, the
 round cap stops the loop and gives the decision to a person. So the loop ends at all-approve, at
-known-limits-only, or at the cap. A limit made in this loop round does not count yet, so each
+known-limits-only, at low-only (from round 3, only Low findings are open), or at the cap.
+A limit made in this loop round does not count yet, so each
 new limit gets one more loop round to confirm it.
 
 ## Round counting on a pull request
@@ -209,7 +216,8 @@ names) plus `panel.personal_data` differs from it.
     "max_fix_rounds": 5,
     "bot_max_rounds": 4,
     "max_rounds_wide_panel": 3,
-    "rerun_from_round": 3,
+    "rerun_from_round": 2,
+    "low_stop_from_round": 3,
     "round_notes": {
       "2": "Re-check only the fixes and your own earlier findings; read the Review log in <issue-dir>/plans/plan.md and the Known limits list.",
       "3": "Convergence bar: ask for a change only if following it as written would do the wrong thing, and give the exact replacement text."

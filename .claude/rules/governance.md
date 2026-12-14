@@ -24,7 +24,7 @@ When reviewers or agents disagree, apply this priority hierarchy:
 - Severity is capped by category before any verdict is chosen, and "it must land" is never grounds
   for `REJECT`. See **Blocking eligibility** in `.claude/rules/output-standards.md`
 - Every fix-and-review loop follows the loop rule in `.claude/rules/review-contract.md`. It ends
-  at all-approve, at known-limits-only, or at the round cap, where it asks a person. The floor
+  at all-approve, at known-limits-only, at low-only (from round 3), or at the round cap, where it asks a person. The floor
   re-reviews every loop round, because otherwise fixes merge without security or correctness ever
   having read them, which "Security always wins" does not permit. On a PR target, PR rounds are
   also counted **across invocations**. See **PR review rounds** below

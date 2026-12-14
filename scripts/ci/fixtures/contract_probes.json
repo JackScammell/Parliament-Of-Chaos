@@ -15,7 +15,7 @@
         "pool": ["grumpy-security-nag", "grumpy-code-reviewer", "grumpy-privacy-paranoid", "grumpy-testing-tyrant"], "max_in_loop": 5,
         "default_nine": ["grumpy-security-nag", "grumpy-code-reviewer", "grumpy-testing-tyrant"], "plan_subset": ["grumpy-security-nag"], "task_list": ["grumpy-code-reviewer"]
       },
-      "loop": {"max_rounds": 6, "max_fix_rounds": 5, "bot_max_rounds": 4, "max_rounds_wide_panel": 3, "rerun_from_round": 3, "round_notes": {"2": "Re-check the fixes."}},
+      "loop": {"max_rounds": 6, "max_fix_rounds": 5, "bot_max_rounds": 4, "max_rounds_wide_panel": 3, "rerun_from_round": 2, "low_stop_from_round": 3, "round_notes": {"2": "Re-check the fixes."}},
       "verdicts": ["REJECT", "APPROVE-WITH-NOTES", "APPROVE", "NO-FINDINGS"]
     },
     "agents": {
@@ -50,6 +50,7 @@
     {"case": "1: a key with the wrong type", "patch": [{"set": ["build", "work_rules"], "value": "x"}], "expect": ["key 'work_rules' is missing or not a list"]},
     {"case": "1: a round_notes key that is not in canonical form", "patch": [{"set": ["review", "loop", "round_notes"], "value": {"02": "Re-check the fixes."}}], "expect": ["loop.round_notes must map loop rounds to text"]},
     {"case": "1: a broken loop cap gives only the shape error (no false 5d copy)", "patch": [{"set": ["review", "loop", "rerun_from_round"], "value": 0}, {"replace": ["Uses build-contract.md and review-contract.md. ", "Uses build-contract.md and review-contract.md.\n\nThe floor is grumpy-security-nag, grumpy-code-reviewer and grumpy-privacy-paranoid, plus grumpy-documentation-pedant when docs-only.\n\n"], "in": "commands/summon-council.md"}], "expect": ["loop.rerun_from_round must be"]},
+    {"case": "1: a zero Low-only stop round", "patch": [{"set": ["review", "loop", "low_stop_from_round"], "value": 0}], "expect": ["loop.low_stop_from_round must be"]},
     {"case": "2: a builder that is a reviewer", "patch": [{"set": ["build", "builders", "docs"], "value": "grumpy-testing-tyrant"}], "expect": ["builder 'grumpy-testing-tyrant' is not a specialist", "the Builders table"]},
     {"case": "2: a read-only builder", "patch": [{"set": ["build", "builders", "docs"], "value": "system-architect"}], "expect": ["builder 'system-architect' is read-only", "the Builders table"]},
     {"case": "2: a builder with no agent file", "patch": [{"set": ["build", "builders", "docs"], "value": "ghost-builder"}], "expect": ["builder 'ghost-builder' is not an agent", "the Builders table"]},
