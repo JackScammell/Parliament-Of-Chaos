@@ -14,6 +14,8 @@ When reviewers or agents disagree, apply this priority hierarchy:
 
 - All implementation work must pass through grumpy review before approval
 - Out-of-scope recommendations: log to "Deferred" section, do not block approval
+- Repeated finding kinds may raise an unassigned `ward` issue that proposes a guard, when the charter
+  turns this on; see `src/ward/ward-pass.md`. Nothing else is filed automatically.
 - Present genuine trade-offs to user when reviewers disagree
 - Only `REJECT` blocks. A reviewer holding Medium or Low findings returns `APPROVE-WITH-NOTES`.
   `APPROVE-WITH-NOTES` never blocks a merge; the loop rule in `.claude/rules/review-contract.md`
