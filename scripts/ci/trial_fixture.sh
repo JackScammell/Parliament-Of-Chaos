@@ -249,18 +249,18 @@ expect "down: twice" 0 down
 
 # Each time-out case starts a child that outlives the leader ("& wait"), so a
 # leader-only stop leaves a process behind and the nothing-left check fails.
-new_case; arg "start=sleep 61 & wait"; arg "ready=false"; arg ready_seconds=3
+new_case; arg "start=sleep 61.$$ & wait"; arg "ready=false"; arg ready_seconds=3
 expect "up: never ready" 1 up
-if gone 'sleep 61'; then ok; else bad "up: never ready leaves nothing"; pkill -f '^sleep 61'; fi
+if gone "sleep 61.$$"; then ok; else bad "up: never ready leaves nothing"; pkill -f "^sleep 61.$$"; fi
 new_case; arg "start=true"; arg "ready=true"
 expect "up: detached with no stop" 1 up; has "up: detached reason" "detached-without-stop"
 # A start that fails within 5 s is start-failed, also when a stop is set.
 new_case; arg "start=false"; arg "stop=true"; arg "ready=true"
 expect "up: a start that fails" 1 up; has "up: start-failed reason" "TRIAL up fail start-failed"
 if grep -q "^up${TAB:-	}fail" "$C/t/runs/1/checks.tsv" 2>/dev/null; then ok; else bad "up: start-failed writes an up fail row"; fi
-new_case; arg "start=sleep 69"
+new_case; arg "start=sleep 69.$$"
 expect "up: no ready key" 1 up; has "up: no-ready reason" "TRIAL up fail no-ready"
-if gone 'sleep 69'; then ok; else bad "up: no-ready stops the app"; pkill -f '^sleep 69'; fi
+if gone "sleep 69.$$"; then ok; else bad "up: no-ready stops the app"; pkill -f "^sleep 69.$$"; fi
 new_case; arg "ready=true"
 expect "up: no start key" 2 up; has "up: no-start reason" "TRIAL up error no-start"
 # A detached start with a stop (docker compose up -d / down): up passes, down runs stop.
@@ -272,10 +272,10 @@ new_case; arg "stop=touch $C/stopped; curl -s https://api.example.test/"; echo "
 expect "down: a refused stop" 0 down; has "down: stop not run" "stop not run"
 if [ -f "$C/stopped" ]; then bad "down: a refused stop must not run"; else ok; fi
 # A ready command that hangs is limited, so ready_seconds still applies.
-new_case; arg "start=sleep 67"; arg "ready=sleep 66 & wait"; arg ready_seconds=3
+new_case; arg "start=sleep 67.$$"; arg "ready=sleep 66.$$ & wait"; arg ready_seconds=3
 expect "up: a hanging ready command" 1 up; has "up: hanging ready reason" "not-ready"
-if gone 'sleep 66'; then ok; else bad "up: a hanging ready leaves nothing"; pkill -f '^sleep 66'; fi
-if gone 'sleep 67'; then ok; else bad "up: not-ready stops the app"; pkill -f '^sleep 67'; fi
+if gone "sleep 66.$$"; then ok; else bad "up: a hanging ready leaves nothing"; pkill -f "^sleep 66.$$"; fi
+if gone "sleep 67.$$"; then ok; else bad "up: not-ready stops the app"; pkill -f "^sleep 67.$$"; fi
 new_case; echo "999999	Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
 expect "down: a stale own app.pid" 0 down
 [ -f "$C/t/app.pid" ] && bad "down: stale app.pid removed" || ok

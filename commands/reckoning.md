@@ -39,7 +39,8 @@ Run this command in the main session. Usage and privacy are in `docs/usage.md`,
 
 ## Options
 
-- `--since` / `--until`: the window, as `YYYY-MM-DD` (UTC). `--until` includes
+- `--since` / `--until`: the window, as `YYYY-MM-DD` (UTC). `--since` also takes
+  `YYYY-MM-DDTHH:MM:SSZ`; the command in the chat after a cut custom run uses it. `--until` includes
   that whole day. Default: `--since` is the marker (the end of the last clean
   run); on a first run it is 30 days ago. `--until` is now.
 - A run with `--since` or `--until` is a **custom run**. A custom run never moves
@@ -50,7 +51,8 @@ Run this command in the main session. Usage and privacy are in `docs/usage.md`,
 
 ### Step 0 — Check the dates
 
-Check `--since` and `--until` against `^[0-9]{4}-[0-9]{2}-[0-9]{2}$` before any
+Check `--until` against `^[0-9]{4}-[0-9]{2}-[0-9]{2}$` and `--since` against that
+or `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$` before any
 other step. Use a bash `[[ =~ ]]` check with `[0-9]`, not `\d`. When a value
 fails, refuse with one line and run nothing. Every later command and the report
 path use only the checked values.
@@ -156,7 +158,7 @@ sections. Do not call `findings.py render`. Write these parts, in this order:
    When `truncated` is true, the script ended the window early so that no correction is skipped.
    Say in `## In short` that more corrections exist, and name the window end as a month (`YYYY-MM`) only. The exact end is the second date of `window` in `## Data`.
    On a default run, say: "Run /chaos:reckoning again to read the rest." On a custom run, say: "Run
-   /chaos:reckoning again with --since set to the second date of window in ## Data, and the same --until. Part of the last day can show twice." Never write a date in this bullet, not even a placeholder or the --until value.
+   /chaos:reckoning again to read the rest. The exact command is in the chat." Never write a date or time in this bullet, not even a placeholder or the --until value.
    When the window starts before the oldest record, say so in one bullet: Claude Code deletes old records.
 
 ### Step 5 — Check the report
@@ -185,6 +187,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/src/lore/lore.py" marker set --repo <owner>/<repo
 ```
 
 On a custom run, skip `marker set` and print: "This run used --since or --until, so the marker did not move."
+When the JSON of step 2 has `truncated` true on a custom run, also print in the chat only, never in the report: a line that tells the person to run /chaos:reckoning again with `--since` set to the `until` value of the JSON (it holds the exact time) and the same `--until` as this run, to read the rest. Write the real time in that line. A date would restart at 00:00 of that day and could read the same corrections again.
 
 Print the final report path and these two lines:
 

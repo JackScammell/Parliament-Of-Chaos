@@ -462,7 +462,7 @@ check("clean report exits 0", code == 0, (so, se))
 trunc = report(short="- 201 corrections or more exist. The window ends in 2026-12. Run /chaos:reckoning again to read the rest.",
                data='{"v": 1, "producer": "reckoning", "subject": "reckoning", "date": "2026-12-14", "window": "2026-11-14 - 2026-12-01", "sessions_read": 5, "candidates": 200, "truncated": true, "skipped": 0}')
 check("a truncated-run report written as step 4 says passes check-report", chk(trunc)[0] == 0, chk(trunc))
-trunc_custom = report(short="- 201 corrections or more exist. The window ends in 2026-12. Run /chaos:reckoning again with --since set to the second date of window in ## Data, and the same --until. Part of the last day can show twice.",
+trunc_custom = report(short="- 201 corrections or more exist. The window ends in 2026-12. Run /chaos:reckoning again to read the rest. The exact command is in the chat.",
                       data='{"v": 1, "producer": "reckoning", "subject": "reckoning", "date": "2026-12-14", "window": "2026-11-14 - 2026-12-01", "sessions_read": 5, "candidates": 200, "truncated": true, "skipped": 0}')
 check("a truncated custom-run report written as step 4 says passes check-report", chk(trunc_custom)[0] == 0, chk(trunc_custom))
 code, so, se = chk(report() + "x" * (lore.MAX_LINE_BYTES * 4 + 10))
