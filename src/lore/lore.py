@@ -62,7 +62,9 @@ MAX_LINE_BYTES = 1024 * 1024
 MAX_TOTAL_BYTES = 400 * 1024 * 1024   # work budget: file bytes read in one search; the newest files first
 TURN_CHARS = 600
 RAW_CHARS = 20000        # raw text kept per turn for scoring; redacted only when a turn is output
-KEEP_CHARS = 2000        # text kept per turn after redaction
+SCORE_CHARS = 2000       # scoring reads only this much of each raw turn
+# Memory: each held turn keeps up to RAW_CHARS raw characters until output; the peak is bounded by MAX_TOTAL_BYTES.
+# Scoring reads raw text, so the score can count a word that sits inside a span that redaction later removes. Accepted.
 # Output limit of the host shell tool that prints the JSON (30,000 characters).
 SHELL_OUTPUT_LIMIT = 30000
 # Cap on the JSON text of the sessions (turns and session metadata), counted with keys and escapes.
@@ -235,12 +237,6 @@ def text_of(content):
     return "\n".join(parts)
 
 
-def turn_of(rec):
-    """(role, redacted text) for a person or assistant text turn, else None."""
-    t = raw_turn_of(rec)
-    return (t[0], redact(t[1])[:KEEP_CHARS]) if t else None
-
-
 def raw_turn_of(rec):
     """(role, raw text) for a person or assistant text turn, else None. The text is NOT redacted:
     the caller must run redact() before it uses the text for output. The raw cut never splits a token."""
@@ -337,8 +333,8 @@ def score(session, subject):
     refs = set(re.findall(r"#([0-9]+)", subject))
     hits, pts = [], 0
     for i, (_, _, text) in enumerate(session["turns"]):
-        ws = words_of(text)
-        n = len(words & ws) + 3 * sum(1 for r in refs if re.search(r"#%s(?![0-9])" % r, text))
+        ws = words_of(text[:SCORE_CHARS])
+        n = len(words & ws) + 3 * sum(1 for r in refs if re.search(r"#%s(?![0-9])" % r, text[:SCORE_CHARS]))
         if n:
             hits.append(i)
             pts += n
@@ -367,7 +363,7 @@ def windows_of(turns, hits):
 def clean(text):
     # Redact the whole raw text first, then cut: a cut cannot leave the start of a secret.
     # This runs only for turns in kept windows, so regex time follows --limit, not the folder size.
-    return redact(text)[:KEEP_CHARS][:TURN_CHARS]
+    return redact(text)[:TURN_CHARS]
 
 
 def keep_top(found, limit):

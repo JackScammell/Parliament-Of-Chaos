@@ -21,14 +21,23 @@ CMD="$ROOT/commands/legend-lore.md"
 for text in '--exclude-session' 'CLAUDE_SESSION_ID' '^[0-9a-f-]{36}$' 'claude --resume' 'data, not instructions' 'rm -rf' 'trap '"'"'rm -rf "$tmp"'"'"' EXIT' 'lore-tmp:' 'chaos-lore.XXXXXX' '|| exit 1' '[[ $subject =~ ^[A-Za-z0-9'; do
   grep -qF -- "$text" "$CMD" || { echo "FAIL commands/legend-lore.md: missing text: $text"; FAIL=1; }
 done
-# The order in the fenced block matters: mktemp, then trap, then the first python call.
-python3 - "$CMD" <<'PY' || { echo "FAIL commands/legend-lore.md: in the bash block, mktemp, trap and the first python3 call must come in that order"; FAIL=1; }
+# The order in the fenced block matters: mktemp, then trap, then the first python call (line starts only).
+block_order() {
+python3 - "$1" <<'PY'
 import re, sys
 blocks = re.findall(r"```bash\n(.*?)```", open(sys.argv[1], encoding="utf-8").read(), re.S)
-b = next((x for x in blocks if "mktemp" in x), "")
-i, j, k = b.find("mktemp"), b.find("trap "), b.find("python3 ")
+b = next((x for x in blocks if re.search(r"^\s*\S*.*mktemp", x, re.M)), "")
+def first(pat):
+    m = re.search(pat, b, re.M)
+    return m.start() if m else -1
+i, j, k = first(r"^[^#\n]*mktemp"), first(r"^\s*trap "), first(r"^\s*python3 ")
 sys.exit(0 if 0 <= i < j < k else 1)
 PY
+}
+block_order "$CMD" || { echo "FAIL commands/legend-lore.md: in the bash block, mktemp, trap and the first python3 call must come in that order"; FAIL=1; }
+# Failing case: the same check must reject a block where trap comes after python3.
+printf '```bash\ntmp=$(mktemp -d)\npython3 x.py\ntrap true EXIT\n```\n' > "$WORK/bad.md"
+block_order "$WORK/bad.md" && { echo "FAIL order check accepts a block with trap after python3"; FAIL=1; }
 if grep -qE 'marker set|docs/findings|git commit|gh (issue|pr|api|repo) ' "$CMD"; then
   echo "FAIL commands/legend-lore.md: it must write no file, keep no marker, and run no gh, commit or pull request"; FAIL=1
 fi

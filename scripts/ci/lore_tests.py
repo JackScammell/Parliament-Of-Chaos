@@ -192,15 +192,20 @@ put(proj, "-work-demo", SID + ".jsonl", [
 code, o, se = search(proj)
 blob = json.dumps(o)
 check("no e-mail fragment at either cut", o and "admin@" not in blob and "admi" not in blob and "<e-" in blob, blob)
-check("no e-mail fragment at the KEEP cut", "admin@" not in lore.turn_of(json.loads(rec("2026-12-01T09:00:00Z", pad(1990) + em + " tail")))[1])
+prod = lambda text: lore.clean(lore.raw_turn_of(json.loads(rec("2026-12-01T09:00:00Z", text)))[1])
+check("no e-mail fragment at the TURN cut (production path)", "admin@" not in prod(pad(595) + em + " tail") and "admi" not in prod(pad(595) + em + " tail"))
+check("no key fragment at the TURN cut (production path)", "sk-" not in prod(pad(580) + " sk-ABCDEFGHIJKLMNOPQRSTUV tail"))
 long_url = "https://x/" + "a" * 19980 + " sk-ABCDEFGHIJKLMNOPQRSTUV"
-check("a key crossing the raw cut leaves no sk- fragment", "sk-" not in lore.turn_of(json.loads(rec("2026-12-01T09:00:00Z", long_url)))[1])
+check("a key crossing the raw cut leaves no sk- fragment", "sk-" not in prod(long_url))
 # a turn from a folder outside the worktrees is not kept, even in an in-scope file
 put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache inside"),
     rec("2026-12-01T09:00:01Z", "widget cache elsewhere", cwd="/other/repo")])
 code, o, se = search(proj)
 check("turn of another folder not kept", "inside" in json.dumps(o) and "elsewhere" not in json.dumps(o), o)
-check("a turn that is one token over the raw cut is dropped", lore.turn_of(json.loads(rec("2026-12-01T09:00:00Z", "x" * 20001))) is None)
+check("a turn that is one token over the raw cut is dropped", lore.raw_turn_of(json.loads(rec("2026-12-01T09:00:00Z", "x" * 20001))) is None)
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache here")])
+code, o, se = search(proj, subject="widget sk-ABCDEFGHIJKLMNOPQRSTUV")
+check("a key in the subject is redacted in the output", o and "ABCDEFGHIJ" not in json.dumps(o) and o["subject"] == lore.redact("widget sk-ABCDEFGHIJKLMNOPQRSTUV") and o["subject"] != "widget sk-ABCDEFGHIJKLMNOPQRSTUV", o)
 nocwd = json.loads(rec("2026-12-01T09:01:00Z", "widget cache nocwd")); del nocwd["cwd"]
 put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache inside"), json.dumps(nocwd)])
 code, o, se = search(proj)
