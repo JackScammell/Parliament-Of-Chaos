@@ -170,7 +170,7 @@ check("no session listed without text after the cap", all(s["windows"] for s in 
 # Session metadata counts against the cap: 20 sessions with a control-character branch stay under the host limit.
 proj = home("p6e")
 for c in "abcdefghijklmnopqrst":
-    put(proj, "-work-demo", S(c), [rec("2026-12-01T09:00:%02dZ" % (ord(c) - 96), ("widget cache " + "y" * 900), role="user" if i % 2 else "assistant", gitBranch="\x01" * 100, sessionId=S(c)[:-6]) for i in range(9)])
+    put(proj, "-work-demo", S(c), [rec("2026-12-01T09:00:%02dZ" % (ord(c) - 96), ("widget cache " + "y" * 60), role="user" if i % 2 else "assistant", gitBranch="\x01" * 100, sessionId=S(c)[:-6]) for i in range(9)])
 code, o, se = search(proj, "--limit", "20")
 total = len(json.dumps(o, ensure_ascii=False).encode("utf-8"))
 check("whole JSON stays under the host output limit", total <= lore.SHELL_OUTPUT_LIMIT and o["truncated"] is True, total)
