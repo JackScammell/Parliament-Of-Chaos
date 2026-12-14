@@ -186,14 +186,31 @@ PLAIN = ["The author field is empty", "Tokenizer splits words wrong", "bot.autho
 SECW = ["user input reaches the query unescaped", "raw sql built from text", "session not cleared", "cookie flags missing", "cors is open", "unsafe deserialization", "possible rce", "unvalidated input", "missing authorization check", "auth_token is logged", "Learner date of birth written to the log", "Logs learner email", "stores the phone number", "national insurance number shown", "GDPR special category data", "learner record exposed", "API key in settings", "access key in repo", "Signing key leaked", "Signing keys leaking into logs", "key exposed in logs", "hard-coded secret in config", "hard-coded key in config", "hardcoded keys", "hard-coded credential"]
 check("security words need word limits: ordinary words are not sensitive", not any(ward.sensitive_row(row(source="correctness", severity="low", title=x, summary=x)) for x in PLAIN), [x for x in PLAIN if ward.sensitive_row(row(source="correctness", severity="low", title=x, summary=x))])
 check("each added security word is sensitive", all(ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x)) for x in SECW), [x for x in SECW if not ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x))])
-check("plain use of a personal-data word is sensitive on purpose (fail closed)", all(ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x)) for x in ["email template is long", "phone field is wide"]))
+check("plain use of a personal-data word is sensitive on purpose (fail closed)", all(ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x)) for x in ["email template is long", "phone field is wide"]), [x for x in ["email template is long", "phone field is wide"] if not ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x))])
 NOK = row(key="no-sens-key"); del NOK["sensitive"]
 d = fresh(); c, out, err = rec(d, "pr:1", [row(key="str-false", sensitive="false"), row(key="str-true", sensitive="true"), row(key="str-empty", sensitive=""), row(key="zero-val", sensitive=0), NOK], vis="PUBLIC")
 keys = store(d)["keys"]
-check("public: a string or number sensitive value drops the row, a missing `sensitive` field keeps the row", c == 0 and err.count("dropped") >= 1 and "sensitive finding(s) dropped" in err and not {"str-false", "str-true", "str-empty", "zero-val"} & set(keys) and "no-sens-key" in keys, (c, err, list(keys)))
-SECW_ALL = ["xss in the form", "csrf on save", "ssrf in fetch", "path traversal", "privileges not checked", "data is not encrypted", "exploitable call", "vulnerable parser", "private key committed", "sql built by hand", "sanitize input", "tokens in url", "passwords in log", "credentials in repo", "permissions missing", "authn is skipped", "authz is skipped", "authentication is weak", "authorisation is weak", "injection in query", "sessions never expire", "cookies not secure", "personal data in log", "pii in log", "dates of birth shown", "dob shown", "home address shown", "postal address shown", "street address shown", "ni number shown", "phone shown"]
-check("each entry in the three word lists makes a row sensitive", all(ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x)) for x in SECW_ALL), [x for x in SECW_ALL if not ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x))])
-check("the three word lists hold 42 entries (tripwire)", len(ward._SECURITY_WORDS + ward._KEY_PHRASES + ward._PERSONAL_WORDS) == 42, len(ward._SECURITY_WORDS + ward._KEY_PHRASES + ward._PERSONAL_WORDS))
+check("public: a string or number sensitive value drops the row, a missing `sensitive` field keeps the row", c == 0 and "sensitive finding(s) dropped" in err and not {"str-false", "str-true", "str-empty", "zero-val"} & set(keys) and "no-sens-key" in keys, (c, err, list(keys)))
+WORD_SAMPLES = {
+    r"auth(?:n|z|entic[a-z]*|ori[sz][a-z]*)?": "authorisation", r"inject[a-z]*": "injection", r"xss": "xss", r"csrf": "csrf",
+    r"secrets?": "secret", r"tokens?": "token", r"passwords?": "password", r"credentials?": "credential",
+    r"permissions?": "permission", r"privileges?": "privilege", r"ssrf": "ssrf", r"traversal": "traversal",
+    r"vulnerab[a-z]*": "vulnerable", r"exploit[a-z]*": "exploitable", r"encrypt[a-z]*": "encrypted", r"sql[a-z]*": "sqlite",
+    r"sanitiz[a-z]*": "sanitize", r"sanitis[a-z]*": "sanitise", r"(?:un)?escap[a-z]*": "unescaped", r"sessions?": "session",
+    r"cookies?": "cookie", r"cors": "cors", r"deseriali[sz][a-z]*": "deserialization", r"rce": "rce", r"unvalidated": "unvalidated",
+    r"private key": "private key", r"api[ _-]?keys?": "api_key", r"access[ _-]?keys?": "access key",
+    r"keys? (?:leak(?:s|ed|ing)?|exposed|hard-?coded)": "keys leaking", r"hard-?coded (?:key|secret|credential)s?": "hard-coded secrets",
+    r"personal data": "personal data", r"pii": "pii", r"e-?mails?": "e-mail", r"dates? of birth": "date of birth", r"dob": "dob",
+    r"phone(?: numbers?)?": "phone number", r"(?:home|postal|street) address(?:es)?": "home addresses",
+    r"national insurance": "national insurance", r"ni numbers?": "ni number", r"gdpr": "gdpr", r"special[- ]category": "special-category",
+    r"learner records?": "learner record",
+}
+ALL_WORDS = ward._SECURITY_WORDS + ward._KEY_PHRASES + ward._PERSONAL_WORDS
+check("every word-list entry has one sample, and no sample is left over", sorted(WORD_SAMPLES) == sorted(ALL_WORDS), sorted(set(WORD_SAMPLES) ^ set(ALL_WORDS)))
+bad = [w for w in ALL_WORDS if w in WORD_SAMPLES and not (re.fullmatch(w, WORD_SAMPLES[w], re.I) and re.search(r"(?<![A-Za-z0-9])(?:" + w + r")(?![A-Za-z0-9])", "t " + WORD_SAMPLES[w] + " t", re.I))]
+check("each word-list entry matches its own sample alone", not bad, bad)
+bad = [x for x in WORD_SAMPLES.values() if not ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x))]
+check("each word-list sample makes a row sensitive", not bad, bad)
 d = fresh(); one = jf(d, "one.json", {"number": 3, "title": "t", "body": "x\n" + ward.MARKER % "missing-check", "state": "OPEN"})
 c, out, _ = W(d, "match", "--key", "missing-check", "--issues", one)
 check("match accepts one issue, as gh issue view prints it, and prints its number", c == 0 and json.loads(out).get("number") == 3, out)

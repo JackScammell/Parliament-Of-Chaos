@@ -90,10 +90,11 @@ warning on stderr and no copy.
   title or summary of a row that is not sensitive. The sensitive word list
   catches a row only when it names the kind of data (for example "date of
   birth"). A name, or a bare date or number with no such word, is not caught
-  and would be committed. The prompt rule "never quote personal data" is the main control.
+  and would be committed. The prompt rule "never quote personal data" is the
+  main control.
 - A plain use of a personal-data word (for example "email template") makes a
-  row sensitive. When GitHub does not confirm that the repository is private, ward drops such a row. This is on
-  purpose: the rule fails closed.
+  row sensitive. When GitHub does not confirm that the repository is private,
+  ward drops such a row. This is on purpose: the rule fails closed.
 - A `sensitive` value that is present and is not a JSON boolean (for example
   "true", "false", 0 or "") makes the row sensitive. A missing or null value
   counts as false. The row stays in the counts.

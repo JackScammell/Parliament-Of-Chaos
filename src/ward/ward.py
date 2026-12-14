@@ -47,19 +47,16 @@ GUARDS = ("lint", "hook", "test", "rule")
 SEVERITIES = ("low", "medium", "high", "critical")
 SENSITIVE_SOURCES = ("grumpy-security-nag", "grumpy-privacy-paranoid", "security", "privacy")
 # A finding with a security, key or personal-data word is sensitive, whatever the reviewer.
-# Security words.
 _SECURITY_WORDS = [
     r"auth(?:n|z|entic[a-z]*|ori[sz][a-z]*)?", r"inject[a-z]*", r"xss", r"csrf", r"secrets?", r"tokens?", r"passwords?",
     r"credentials?", r"permissions?", r"privileges?", r"ssrf", r"traversal", r"vulnerab[a-z]*", r"exploit[a-z]*",
     r"encrypt[a-z]*", r"sql[a-z]*", r"sanitiz[a-z]*", r"sanitis[a-z]*", r"(?:un)?escap[a-z]*", r"sessions?", r"cookies?",
     r"cors", r"deseriali[sz][a-z]*", r"rce", r"unvalidated",
 ]
-# Key phrases.
 _KEY_PHRASES = [
     r"private key", r"api[ _-]?keys?", r"access[ _-]?keys?", r"keys? (?:leak(?:s|ed|ing)?|exposed|hard-?coded)",
     r"hard-?coded (?:key|secret|credential)s?",
 ]
-# Personal-data words.
 _PERSONAL_WORDS = [
     r"personal data", r"pii", r"e-?mails?", r"dates? of birth", r"dob", r"phone(?: numbers?)?",
     r"(?:home|postal|street) address(?:es)?", r"national insurance", r"ni numbers?", r"gdpr", r"special[- ]category",
