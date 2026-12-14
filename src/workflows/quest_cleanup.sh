@@ -54,7 +54,7 @@
 # PR whose head equals the local branch tip. Never deletes a remote branch.
 # Needs bash 3.2+, git, gh.
 
-# Must match commands/quest.md Step 5.4 (12 hours). Change both together.
+# Must match commands/quest.md Step 5.4 and 5.8 (12 hours). Change all three together.
 LOCK_MAX_MINUTES=720
 
 set -u
@@ -84,7 +84,7 @@ if [ "$NAME" = "$WORK_REAL" ] || ! printf '%s' "$NAME" | grep -Eq '^[A-Za-z0-9._
 fi
 REPO_REAL=$(rp "$REPO") || usage "--repo-path does not exist"
 # The work folder and its parent must be ours and not group/other writable.
-# One test for every private folder (same find expression as commands/quest.md Step 5.3).
+# One test for every private folder (same find expression as commands/quest.md Step 5.3 and 5.8).
 is_private() {
   [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] \
     && [ -z "$(find "$1" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]
