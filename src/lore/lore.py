@@ -64,7 +64,7 @@ KEEP_CHARS = 2000        # text kept per turn for scoring, after redaction
 # Output limit of the host shell tool that prints the JSON (30,000 characters).
 SHELL_OUTPUT_LIMIT = 30000
 # Cap on the JSON text of the turns, counted with keys and escapes. It derives from the limit and
-# keeps 10 KB for the metadata, so the whole JSON stays under SHELL_OUTPUT_LIMIT.
+# keeps 10 KB for the fixed fields (note, skipped); session metadata is charged to the cap as well.
 OUT_CAP_BYTES = SHELL_OUTPUT_LIMIT - 10 * 1024
 MAX_WINDOWS = 6
 WINDOW_SPAN = 2
@@ -449,6 +449,14 @@ def cmd_search(a):
     sessions, used, truncated = [], 0, False
     for s in found[:limit]:
         wins, first, last = [], s["turns"][0][0][:10], s["turns"][-1][0][:10]
+        sid = s["id"] if SESSION_ID.fullmatch(s["id"]) else None
+        meta = {"id": sid, "first": first, "last": last, "branch": redact(s["branch"])[:100],
+                "score": s["pts"], "windows": []}
+        # The metadata counts against the cap too, so the cap is enforced and not assumed.
+        used += len(json.dumps(meta, ensure_ascii=False).encode("utf-8")) + 2
+        if used > OUT_CAP_BYTES:
+            truncated = True
+            break
         for lo, hi in windows_of(s["turns"], s["hits"]):
             w = []
             for _, r, t in s["turns"][lo:hi + 1]:
@@ -464,9 +472,8 @@ def cmd_search(a):
             if truncated:
                 break
         if wins or not truncated:
-            sid = s["id"] if SESSION_ID.fullmatch(s["id"]) else None
-            sessions.append({"id": sid, "first": first, "last": last, "branch": redact(s["branch"])[:100],
-                             "score": s["pts"], "windows": wins})
+            meta["windows"] = wins
+            sessions.append(meta)
         if truncated:
             break   # the cap is reached: later sessions get no text
     if matched > limit:
