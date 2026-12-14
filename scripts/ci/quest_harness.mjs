@@ -1482,6 +1482,8 @@ const cases_ = [
     }
     const pn = await run(ONE, {}, [onceSync(SYM), [/sync: push( \(retry\))?$/, null]])
     check('push null: push-failed with the unpushed-merge note, no wait 2', pn.q(1).result === 'push-failed' && pn.q(1).line.includes('unpushed merge commit') && !pn.has(/bot wait 2$/), pn.q(1).line)
+    // #154: the note stands alone, with no second needs-a-person text for local commits.
+    check('#154 unpushed: a sync push with no result gives the note once and no unpushed-commits text', (pn.q(1).line.match(/unpushed merge commit/g) || []).length === 1 && !/unpushed local commits/.test(pn.q(1).line) && pn.q(1).log.unpushed_fixes === false, pn.q(1).line)
     const ph = await run(ONE, {}, [onceSync(SYM), [/sync: push$/, { head: H9, pushed: true, on_remote: true }]])
     check('push another head: the line tells the person to check the branch', ph.q(1).line.includes('not the merge commit'), ph.q(1).line)
     // #134: the wait reports only the review id; the read on the merge head gives the verdict.
@@ -1925,20 +1927,38 @@ const cases_ = [
     const base = await run(ONE, {}, [[/build r1: correctness$/, once()]])
     const limit = base.idx(/build r1: correctness$/) + 39
     const low = await run(ONE, {}, [[/build r1: correctness$/, once()]], { main: mainLow(limit) })
-    check('#154 crash: a low agent budget gives no retry or fallback', !low.has(/build r1: correctness \(retry\)$/) && low.q(1).crashes.length === 0, low.q(1).crashes)
+    check('#154 crash: a low agent budget gives no retry or fallback, but the crash is recorded, and the call ran', low.has(/build r1: correctness$/) && !low.has(/build r1: correctness \(retry\)$/) && low.q(1).crashes.length === 1 && low.q(1).crashes[0].as === 'none' && /Reviewer correctness crashed, not retried \(budget\)/.test(low.q(1).line) && !low.has(/build r2: /), [low.q(1).crashes, low.q(1).line])
+    check('#154 crash: the fallback prompt says failed, not no result', /agent failed\./.test(ch.find(/build r1: grumpy-security-nag \(fallback\)$/).prompt) && !/returned no result/.test(ch.find(/build r1: grumpy-security-nag \(fallback\)$/).prompt))
     const fx = await run(ONE, {}, [[/build r1: correctness$/, rej], [/build fix r1$/, () => { throw new Error('fixer boom') }]])
     check('#154 crash: a fixer that throws is not retried', fx.count(/build fix r1/) === 1, fx.calls.map(c => c.label))
     // Local paths in Known limits.
     const md = file => run(ONE, {}, [[/plan r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'Wording', where: { file, line: 227 } }] }], [/plan fix r1$/, fixAll('limit')]])
-    const paths = [['/tmp/cq/issue-1/plans/plan.md', ' plan.md:227'], ['src/a.js', ' src/a.js:227'], ['/tmp/wt/src/a.js', ' a.js:227'], ['/home/x/other/b.js', ' b.js:227']]
+    const paths = [['/tmp/cq/issue-1/plans/plan.md', ' plan.md:227'], ['src/a.js', ' src/a.js:227'], ['/tmp/wt/src/a.js', ' a.js:227'], ['/home/x/other/b.js', ' b.js:227'], ['/tmp/cq/issue-1/reviews/x.json', ' reviews/x.json:227'], ['/tmp/cq/issue-1/wt/src/a.js', ' src/a.js:227']]
     for (const [file, want] of paths) {
       const m = await md(file)
       const body = m.find(/ ship$/).prompt
       check(`#154 paths: ${file} shows as ${want.trim()}`, body.includes(`(plan round 1, medium)${want}: Wording`) && /<!-- kl id=KL-1 file=[^ ]* line=227/.test(body) && !/\/tmp\/|\/home\/|<dir>/.test(body.match(/<!-- kl id=KL-1[^>]*-->/)?.[0] || ''), body.match(/KL-1[^\n]*/g))
     }
-    // A reloaded entry with plan.md matches a new finding with the raw path (loadLimits and the finding both go through normFile).
+    // Plan stage (no worktree yet): the basename. Build stage: the worktree-relative path, for both worktree roots.
+    for (const file of ['/tmp/wt/src/a.js', '/tmp/cq/issue-1/wt/src/a.js']) {
+      const mb = await run(ONE, {}, [[/build r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'Wording', where: { file, line: 227 } }] }], [/build fix r1$/, fixAll('limit')]])
+      const bb = mb.find(/ ship$/).prompt
+      check(`#154 paths: a build finding at ${file} shows as src/a.js`, bb.includes('(build round 1, medium) src/a.js:227: Wording') && /<!-- kl id=KL-1 file=src\/a\.js line=227/.test(bb), bb.match(/KL-1[^\n]*/g))
+    }
+    // Free text: no local path in what or reason.
+    const tx = await run(ONE, {}, [[/plan r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'See /tmp/cq/issue-1/plans/plan.md:12 and /private/tmp/zz/y and /Users/bob/x', where: { file: 'plan.md', line: 5 } }] }], [/plan fix r1$/, (p) => ({ head: H2, files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'limit', kind: 'known-limit', reason: 'kept in /tmp/cq/issue-1/wt/src/a.js and /var/folders/ab/c' })) })]])
+    const tb = tx.find(/ ship$/).prompt.match(/- KL-1[^\n]*/)?.[0] || ''
+    check('#154 paths: what and reason hold no local path', tb.includes('See plan.md:12') && !/\/tmp\/|\/private\/|\/Users\/|\/var\/folders\/|cq\/issue-1/.test(tb) && tb.includes('src/a.js'), tb)
     const rl = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/bot: rebuild$/, { limits: [{ id: 'KL-1', severity: 'medium', what: 'Wording', file: '/tmp/cq/issue-1/plans/plan.md', line: 227, kind: 'known-limit', reason: 'r', stage: 'plan', round: 1 }], dropped: [], max_id: 1 }], [/bot read \d+$/, bot('APPROVE', [])]])
     check('#154 paths: a reloaded raw path is normalised', rl.q(1).known_limits.length === 1 && rl.q(1).result !== 'error', rl.q(1))
+    const rm = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/bot: rebuild$/, { limits: [{ id: 'KL-1', severity: 'medium', what: 'Wording', file: '/tmp/cq/issue-1/plans/plan.md', line: 227, kind: 'known-limit', reason: 'r', stage: 'plan', round: 1 }], dropped: [], max_id: 1 }], [/bot read \d+$/, bot('REJECT', [{ severity: 'medium', what: 'Wording', where: { file: '/tmp/cq/issue-1/plans/plan.md', line: 227 }, comment_id: 'c1' }])]])
+    check('#154 paths: a raw-path finding matches the reloaded plan.md entry (no KL-2, known limits only)', rm.q(1).known_limits.join() === 'KL-1' && rm.q(1).stop_reason === 'known-limits', [rm.q(1).known_limits, rm.q(1).stop_reason])
+    // A bot-fix finding at an absolute worktree path is read as src/a.js: in the fix scope, and it matches a reloaded src/a.js entry.
+    const bfAbs = f => () => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Problem one', where: { file: f, line: 20 } }] })
+    const bw = await run(ONE, { loops: { max_fix_rounds: 2 } }, botRej.concat([[/bot-fix r\d+: correctness$/, bfAbs('/tmp/wt/src/a.js')], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
+    check('#154 paths: a bot-fix finding at <wt>/src/a.js stays in the fix scope (no out-of-scope limit, loop does not converge)', bw.q(1).known_limits.length === 0 && bw.q(1).result === 'botfix-not-converged', [bw.q(1).known_limits, bw.q(1).result])
+    const bo = await run(ONE, { loops: { max_fix_rounds: 2 } }, botRej.concat([[/bot-fix r\d+: correctness$/, bfAbs('/tmp/wt/src/other.js')], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
+    check('#154 paths: a bot-fix finding at <wt>/src/other.js is out of scope, as a known limit with a relative path', bo.q(1).known_limits.length === 1 && bo.calls.some(c => /KL-1[^\n]*src\/other\.js/.test(c.prompt)) && !bo.calls.some(c => /KL-1[^\n]*\/tmp\/wt/.test(c.prompt)), bo.calls.filter(c => /other\.js/.test(c.prompt)).map(c => c.label))
   }],
 ]
 

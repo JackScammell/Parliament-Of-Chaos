@@ -185,9 +185,10 @@ returns nothing and the run reports a failed call), quest runs it once more: as
 the same agent type, or as `general-purpose` for a `chaos:` agent. Only reviewers
 get this retry. The fixer, push and post agents run once, so nothing is posted or
 pushed twice. A crash is not a fallback: it has its own note in the result line
-and in the Known limits block, "Reviewer <agent> crashed, retried 1x", and its own
-`crashes` count in the quest log. When the agent budget is low, quest does not
-retry. A reviewer with no result in a round shows as `NONE` in the verdicts of the
+and in the Known limits block (on a "Reviewer crashes:" line, not the fallbacks
+line), "Reviewer <agent> crashed, retried 1x", and its own `crashes` count in the
+quest log. When the agent budget is low, quest does not retry, but it records the
+crash: "Reviewer <agent> crashed, not retried (budget)". A reviewer with no result in a round shows as `NONE` in the verdicts of the
 quest log, and the round cannot pass.
 
 **Unpushed local commits (#154).** A stop (or an error) can leave fix commits that
