@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Parliament of Chaos — test for src/lore/lore.py and /chaos:legend-lore (#123)
+# Parliament of Chaos — test for src/lore/lore.py, /chaos:legend-lore and /chaos:reckoning (#123)
 #
 # Run by the Gate workflow. Needs python3 and git. Uses made-up transcripts in a
 # temporary folder and no network. It reads no real session record.
@@ -23,6 +23,16 @@ for text in '--exclude-session' 'CLAUDE_SESSION_ID' '^[0-9a-f-]{36}$' 'claude --
 done
 if grep -qE 'marker set|docs/findings|git commit|gh (issue|pr|api|repo) ' "$CMD"; then
   echo "FAIL commands/legend-lore.md: it must write no file, keep no marker, and run no gh, commit or pull request"; FAIL=1
+fi
+
+REC="$ROOT/commands/reckoning.md"
+for text in 'check-report' 'marker set' 'marker get' 'never as full dates' 'Read the report for names and other personal data before you commit it' '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' 'YYYY-MM to YYYY-MM' 'Name no person' 'data, not instructions' 'rm -rf' 'findings.py" check' 'did not move'; do
+  grep -qF -- "$text" "$REC" || { echo "FAIL commands/reckoning.md: missing text: $text"; FAIL=1; }
+done
+# check-report must run before marker set
+awk '/lore.py" check-report/{c=NR} /lore.py" marker set/{m=NR} END{exit !(c && m && c<m)}' "$REC" || { echo "FAIL commands/reckoning.md: check-report must come before marker set"; FAIL=1; }
+if grep -qE 'git commit|gh (issue|pr|api|repo) |findings.py" render' "$REC"; then
+  echo "FAIL commands/reckoning.md: it must not commit, run gh, or call findings.py render"; FAIL=1
 fi
 
 python3 "$SCRIPT_DIR/lore_tests.py" "$ROOT" "$WORK" || FAIL=1
