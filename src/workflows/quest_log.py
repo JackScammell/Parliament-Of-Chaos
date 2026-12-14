@@ -336,7 +336,8 @@ def main(argv=None):
             except (OSError, ValueError) as e:
                 print("render cannot read --log: {}".format(type(e).__name__), file=sys.stderr)
                 return 2
-            if a.expect_stop is not None and (log_code(_dict(raw).get("stop_reason") or _dict(raw).get("outcome")) != log_code(a.expect_stop)):
+            # An error log has stop_reason error-<stage> and outcome error; the session passes the result "error".
+            if a.expect_stop is not None and log_code(a.expect_stop) not in (log_code(_dict(raw).get("stop_reason")), log_code(_dict(raw).get("outcome"))):
                 print("render: the log does not match the expected stop {}".format(log_code(a.expect_stop)), file=sys.stderr)
                 return 2
         else:

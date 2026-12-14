@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, fixScope, normPath, codeChange, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, fixScope, normPath, codeChange, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, redact, scrubPaths, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -1925,12 +1925,26 @@ const cases_ = [
     check('#154 crash: a reviewer that throws twice gives NONE and the round cannot pass', tw.has(/build r2: /) && tw.q(1).log.verdicts.some(v => v.stage === 'build' && v.round === 1 && v.verdicts.correctness === 'NONE'), tw.q(1).log.verdicts)
     // The budget at the retry: budgetCheck passes at the round start, budgetLow() is true at the retry.
     const base = await run(ONE, {}, [[/build r1: correctness$/, once()]])
-    const limit = base.idx(/build r1: correctness$/) + 39
+    const BUDGET_MARGIN = 39 // just under the hidden threshold, max(40, 6 * running): the round-start check passes, the check at the retry fails
+    const limit = base.idx(/build r1: correctness$/) + BUDGET_MARGIN
     const low = await run(ONE, {}, [[/build r1: correctness$/, once()]], { main: mainLow(limit) })
-    check('#154 crash: a low agent budget gives no retry or fallback, but the crash is recorded, and the call ran', low.has(/build r1: correctness$/) && !low.has(/build r1: correctness \(retry\)$/) && low.q(1).crashes.length === 1 && low.q(1).crashes[0].as === 'none' && /Reviewer correctness crashed, not retried \(budget\)/.test(low.q(1).line) && !low.has(/build r2: /), [low.q(1).crashes, low.q(1).line])
+    check('#154 crash: a low agent budget gives no retry or fallback, but the crash is recorded, and the call ran', low.has(/build r1: correctness$/) && !low.has(/build r1: correctness \(retry\)$/) && low.q(1).crashes.length === 1 && low.q(1).crashes[0].retried === false && /Reviewer correctness crashed, not retried \(budget\)/.test(low.q(1).line) && !low.has(/build r2: /), [low.q(1).crashes, low.q(1).line])
     check('#154 crash: the fallback prompt says failed, not no result', /agent failed\./.test(ch.find(/build r1: grumpy-security-nag \(fallback\)$/).prompt) && !/returned no result/.test(ch.find(/build r1: grumpy-security-nag \(fallback\)$/).prompt))
     const fx = await run(ONE, {}, [[/build r1: correctness$/, rej], [/build fix r1$/, () => { throw new Error('fixer boom') }]])
     check('#154 crash: a fixer that throws is not retried', fx.count(/build fix r1/) === 1, fx.calls.map(c => c.label))
+    // The stop the session passes to render (stop_reason, or the result when it has none) equals the log's (stop_reason, or outcome).
+    for (const [name, m] of [['stopped', nc], ['error', er], ['handed over', gp]]) {
+      const q = m.q(1)
+      check(`#154 render: ${name} quest result matches its log stop`, [q.log.stop_reason, q.log.outcome].includes(q.stop_reason || q.result), [q.stop_reason, q.result, q.log.stop_reason, q.log.outcome])
+    }
+    // A crash in the bot-fix stage: the stage and the round are recorded, and the retried finding stays in the fix scope.
+    const bfc = await run(ONE, { loops: { max_fix_rounds: 2 } }, botRej.concat([[/bot-fix r1: correctness$/, once()], [/bot-fix r\d+: correctness \(retry\)$/, () => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Problem one', where: { file: '/tmp/wt/src/a.js', line: 20 } }] })], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
+    check('#154 crash: a bot-fix reviewer crash records the stage and the bot round, and the retried finding stays in scope', bfc.q(1).crashes.length >= 1 && bfc.q(1).crashes[0].stage === 'bot-fix' && bfc.q(1).crashes[0].round === 1 && bfc.q(1).crashes[0].retried === true && bfc.q(1).known_limits.length === 0, [bfc.q(1).crashes, bfc.q(1).known_limits])
+    // Redact: relative paths stay, absolute local paths go, an address wins over a path, NAME=value stays in Known limits text.
+    check('#154 redact: src/tmp/a.js and lib/var/folders.js stay', P.redact('see src/tmp/a.js and lib/var/folders.js') === 'see src/tmp/a.js and lib/var/folders.js', P.redact('see src/tmp/a.js and lib/var/folders.js'))
+    check('#154 redact: " /tmp/x y" becomes " <path> y" and an address with /tmp/ becomes <address>', P.redact(' /tmp/x y') === ' <path> y' && P.redact('https://h/tmp/x') === '<address>')
+    check('#154 redact: keepAssign keeps NAME=value, the default does not, a token is always cut', P.redact('max_fix_rounds=2', true) === 'max_fix_rounds=2' && P.redact('max_fix_rounds=2') === 'max_fix_rounds=…' && P.redact('token=abc', true) === 'token=…')
+    check('#154 limitKey: a local path leaves no trace in the key', !/users|tmp|private|bob/.test(P.limitKey('See /Users/bob/x and /tmp/cq/issue-1/plans/plan.md')), P.limitKey('See /Users/bob/x and /tmp/cq/issue-1/plans/plan.md'))
     // Local paths in Known limits.
     const md = file => run(ONE, {}, [[/plan r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'Wording', where: { file, line: 227 } }] }], [/plan fix r1$/, fixAll('limit')]])
     const paths = [['/tmp/cq/issue-1/plans/plan.md', ' plan.md:227'], ['src/a.js', ' src/a.js:227'], ['/tmp/wt/src/a.js', ' a.js:227'], ['/home/x/other/b.js', ' b.js:227'], ['/tmp/cq/issue-1/reviews/x.json', ' reviews/x.json:227'], ['/tmp/cq/issue-1/wt/src/a.js', ' src/a.js:227']]
@@ -1948,6 +1962,8 @@ const cases_ = [
     // Free text: no local path in what or reason.
     const tx = await run(ONE, {}, [[/plan r[12]: correctness$/, { verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'medium', what: 'See /tmp/cq/issue-1/plans/plan.md:12 and /private/tmp/zz/y and /Users/bob/x', where: { file: 'plan.md', line: 5 } }] }], [/plan fix r1$/, (p) => ({ head: H2, files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'limit', kind: 'known-limit', reason: 'kept in /tmp/cq/issue-1/wt/src/a.js and /var/folders/ab/c' })) })]])
     const tb = tx.find(/ ship$/).prompt.match(/- KL-1[^\n]*/)?.[0] || ''
+    const tm = tx.find(/ ship$/).prompt.match(/<!-- kl id=KL-1[^>]*-->/)?.[0] || ''
+    check('#154 paths: the hidden kl marker holds no local path fragment', tm.includes('key=') && !/users|tmp|private|cq|bob/i.test(tm.replace(/^<!-- kl id=KL-1 file=\S* line=\S* sev=\S* /, '')), tm)
     check('#154 paths: what and reason hold no local path', tb.includes('See plan.md:12') && !/\/tmp\/|\/private\/|\/Users\/|\/var\/folders\/|cq\/issue-1/.test(tb) && tb.includes('src/a.js'), tb)
     const rl = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/bot: rebuild$/, { limits: [{ id: 'KL-1', severity: 'medium', what: 'Wording', file: '/tmp/cq/issue-1/plans/plan.md', line: 227, kind: 'known-limit', reason: 'r', stage: 'plan', round: 1 }], dropped: [], max_id: 1 }], [/bot read \d+$/, bot('APPROVE', [])]])
     check('#154 paths: a reloaded raw path is normalised', rl.q(1).known_limits.length === 1 && rl.q(1).result !== 'error', rl.q(1))
