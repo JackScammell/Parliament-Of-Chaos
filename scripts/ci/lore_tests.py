@@ -388,11 +388,13 @@ check("marker lock file is mode 600", oct(os.stat(mp + ".lock").st_mode & 0o777)
 # the lock really blocks: a second set waits while the lock is held, then moves forward only
 try:
     import fcntl
+    # control run: time one unlocked set, so the wait below scales with a slow runner
+    _t = time.time(); marker("set", "--until", "2026-12-02T10:00:00Z"); t_unlocked = time.time() - _t
     lf = open(mp + ".lock", "w")
     fcntl.flock(lf, fcntl.LOCK_EX)
     pr = subprocess.Popen([sys.executable, LORE, "marker", "set", "--repo", "acme/demo", "--data-dir", data, "--until", "2026-12-02T10:00:00Z"],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    time.sleep(1.0)
+    time.sleep(max(1.0, 3 * t_unlocked))
     waiting = pr.poll() is None
     fcntl.flock(lf, fcntl.LOCK_UN); lf.close()
     pr.wait(timeout=30)
@@ -460,6 +462,9 @@ check("clean report exits 0", code == 0, (so, se))
 trunc = report(short="- 201 corrections or more exist. The window ends in 2026-12. Run /chaos:reckoning again to read the rest.",
                data='{"v": 1, "producer": "reckoning", "subject": "reckoning", "date": "2026-12-14", "window": "2026-11-14 - 2026-12-01", "sessions_read": 5, "candidates": 200, "truncated": true, "skipped": 0}')
 check("a truncated-run report written as step 4 says passes check-report", chk(trunc)[0] == 0, chk(trunc))
+trunc_custom = report(short="- 201 corrections or more exist. The window ends in 2026-12. Run /chaos:reckoning again with --since set to the second date of window in ## Data, and the same --until. Part of the last day can show twice.",
+                      data='{"v": 1, "producer": "reckoning", "subject": "reckoning", "date": "2026-12-14", "window": "2026-11-14 - 2026-12-01", "sessions_read": 5, "candidates": 200, "truncated": true, "skipped": 0}')
+check("a truncated custom-run report written as step 4 says passes check-report", chk(trunc_custom)[0] == 0, chk(trunc_custom))
 code, so, se = chk(report() + "x" * (lore.MAX_LINE_BYTES * 4 + 10))
 check("a report over the size limit exits 2", code == 2, (code, so, se))
 chk(report())

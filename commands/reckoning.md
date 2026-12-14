@@ -156,7 +156,7 @@ sections. Do not call `findings.py render`. Write these parts, in this order:
    When `truncated` is true, the script ended the window early so that no correction is skipped.
    Say in `## In short` that more corrections exist, and name the window end as a month (`YYYY-MM`) only. The exact end is the second date of `window` in `## Data`.
    On a default run, say: "Run /chaos:reckoning again to read the rest." On a custom run, say: "Run
-   /chaos:reckoning --since <the second date of window in the Data block> --until <your until> to read the rest. Part of the last day can show twice."
+   /chaos:reckoning again with --since set to the second date of window in ## Data, and the same --until. Part of the last day can show twice." Never write a date in this bullet, not even a placeholder or the --until value.
    When the window starts before the oldest record, say so in one bullet: Claude Code deletes old records.
 
 ### Step 5 — Check the report

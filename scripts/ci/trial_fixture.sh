@@ -199,8 +199,8 @@ new_case; expect "run: more than one word after -- is a usage error" 2 run S1 --
 new_case; expect "run: one shell string runs as written" 0 run S1 -- "printf '%s\\n' 'a&b c'"
 if [ "$(cat "$C/t/runs/1/out/S1.txt")" = "a&b c" ]; then ok; else bad "run: the string keeps its quotes" "$(cat "$C/t/runs/1/out/S1.txt")"; fi
 new_case; expect "run: fail" 1 run S1 -- "false"; has "run: fail reason" "run-S1-fail"
-new_case; arg check_seconds=2; expect "run: timeout" 1 run S2 -- "sleep 36 & wait"; has "run: timeout reason" "run-S2-timeout"
-if gone 'sleep 36'; then ok; else bad "run: timeout leaves nothing"; pkill -f '^sleep 36'; fi
+new_case; arg check_seconds=2; expect "run: timeout" 1 run S2 -- "sleep 36.$$ & wait"; has "run: timeout reason" "run-S2-timeout"
+if gone "sleep 36.$$"; then ok; else bad "run: timeout leaves nothing"; pkill -f "^sleep 36.$$"; fi
 
 # ---------- the trial folder must be ours ----------
 new_case; chmod 777 "$C/t"; expect "unsafe: a world-writable trial folder" 2 guard; has "unsafe: reason" "TRIAL guard error unsafe-trial-dir"
@@ -302,10 +302,10 @@ fi
 while alive "$APP_PID" && [ $(( $(date +%s) - T1 )) -lt 30 ]; do sleep 0.5; done
 if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 15 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
 
-new_case; arg check=true; arg check=false; arg "check=sleep 30 & wait"; arg check_seconds=2
+new_case; arg check=true; arg check=false; arg "check=sleep 30.$$ & wait"; arg check_seconds=2
 expect "check: pass" 0 check 1; expect "check: fail" 1 check 2; expect "check: timeout" 1 check 3; has "check: timeout reason" "check-3-timeout"
 if [ "$(cut -f1,2 "$C/t/runs/1/checks.tsv" | tr '\t\n' ':,')" = "1:pass,2:fail,3:timeout," ]; then ok; else bad "check: rows" "$(cat "$C/t/runs/1/checks.tsv")"; fi
-if gone 'sleep 30'; then ok; else bad "check: timeout leaves nothing"; pkill -f '^sleep 30'; fi
+if gone "sleep 30.$$"; then ok; else bad "check: timeout leaves nothing"; pkill -f "^sleep 30.$$"; fi
 expect "status: after three checks" 1 status
 has "status: checks line pass" "TRIAL checks 1:pass:"; has "status: checks line fail" " 2:fail:"; has "status: checks line timeout" " 3:timeout:"
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status fail checks=1/3" ]; then ok; else bad "status: last line stays the status line" "$OUT"; fi
@@ -338,12 +338,12 @@ new_case; arg check=true; arg prepare=false
 expect "prepare: fail" 1 prepare; expect "prepare fail: check 1 pass" 0 check 1
 expect "status: a failed prepare fails the status" 1 status; has "status: prepare fail counts" "TRIAL status fail checks=1/1"
 if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+'; then ok; else bad "status: prepare is left out of the checks line" "$OUT"; fi
-new_case; arg "prepare=sleep 34 & wait"; arg check_seconds=2
+new_case; arg "prepare=sleep 34.$$ & wait"; arg check_seconds=2
 expect "prepare: timeout" 1 prepare; has "prepare: reason" "prepare-timeout"
-if gone 'sleep 34'; then ok; else bad "prepare: nothing left"; pkill -f '^sleep 34'; fi
-new_case; arg "seed=sleep 35 & wait"; arg check_seconds=2; arg ready_seconds=300; arg "start=sleep 64"; arg "ready=true"
+if gone "sleep 34.$$"; then ok; else bad "prepare: nothing left"; pkill -f "^sleep 34.$$"; fi
+new_case; arg "seed=sleep 35.$$ & wait"; arg check_seconds=2; arg ready_seconds=300; arg "start=sleep 64"; arg "ready=true"
 expect "seed: limited by check_seconds" 1 up; has "seed: timeout" "seed-timeout"
-if gone 'sleep 35'; then ok; else bad "seed: timeout leaves nothing"; pkill -f '^sleep 35'; fi
+if gone "sleep 35.$$"; then ok; else bad "seed: timeout leaves nothing"; pkill -f "^sleep 35.$$"; fi
 arg check=true; expect "seed fail: check 1 pass" 0 check 1
 expect "status: a failed seed fails the status" 1 status; has "status: seed fail counts" "TRIAL status fail checks=1/1"
 new_case; arg "seed=sleep 2"; arg check_seconds=60; arg ready_seconds=300; arg "start=sleep 65"; arg "ready=true"
