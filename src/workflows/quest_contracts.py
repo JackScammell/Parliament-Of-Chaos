@@ -37,7 +37,7 @@ _BUILD_KEYS = {"version": int, "builders": dict, "default_kind": str, "work_rule
                "fixer_rules": list, "limit_kinds": list}
 _REVIEW_KEYS = {"version": int, "council": dict, "panel": dict, "loop": dict, "verdicts": list}
 PANEL_LISTS = ("floor", "pool", "default_nine", "plan_subset", "task_list")
-LOOP_CAPS = ("max_rounds", "max_fix_rounds", "bot_max_rounds", "max_rounds_wide_panel", "rerun_from_round")
+LOOP_CAPS = ("max_rounds", "max_fix_rounds", "bot_max_rounds", "max_rounds_wide_panel", "rerun_from_round", "low_stop_from_round")
 
 
 class ContractError(Exception):
