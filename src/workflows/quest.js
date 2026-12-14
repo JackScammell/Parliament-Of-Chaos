@@ -73,7 +73,7 @@ const CHARTER_KEYS = [
   'trial.check_seconds', 'trial.max_minutes', 'trial.url', 'trial.env_files', 'trial.pass_env', 'trial.allow_hosts',
   'trial.outside_hosts', 'trial.deny_hosts', 'trial.user_paths', 'trial.browser', 'trial.screenshots', 'trial.tester_notes', 'trial.max_steps',
 ]
-const RESERVED_KEYS = ['lexicon', 'dungeon_master'] // #124, #125: no warning
+const RESERVED_KEYS = ['lexicon', 'dungeon_master', 'scry'] // #124, #125: no warning. #122: scry is read by commands/scry.md
 const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the loop rule is fixed
 const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
   'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps']
@@ -358,6 +358,7 @@ function argsBlock(text) {
 // Text that may go to GitHub: no values, addresses, user paths, e-mail addresses or tokens.
 function redact(s) {
   return String(s || '')
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '<secret>')
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
     .replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…')
     .replace(/(\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s/\\]+/g, '<path>')

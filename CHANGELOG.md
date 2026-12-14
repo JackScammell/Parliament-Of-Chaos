@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/chaos:scry` (#122), experimental.** Sweeps a folder and writes `docs/findings/<date>-<subject>.md`: an "In short" section, then findings grouped into patterns with a count for each, and a `ward` draft for each pattern. Fixes nothing, never commits, opens no pull request. Optional Confluence copy (charter key `scry.confluence_space`). `/chaos:moot` now uses the shared report format in `src/findings/`. A PEM private-key block is now redacted in `redact()`. `ward` now treats a `sensitive` value that is present and not a JSON boolean as sensitive (fail closed), so `/chaos:quest` can drop more rows on a public repo. A missing or null value counts as false.
 - **/chaos:quest: accept a draft plan at the round limit (#159).** When the plan loop
   stops at the round limit (`plan-not-converged`), the quest now posts the plan as a
   draft plan. The first line is `<!-- chaos:quest plan-draft rev=<k> parts=<m> -->`, so

@@ -127,8 +127,10 @@ Issue titles do not go into the report. Use issue numbers only.
 ### Step 6 — Save the report
 
 Write the report to `docs/findings/<until>-moot.md`, built only from the checked
-`--until` value. Make the folder with `mkdir -p`. If the file `docs/findings/TEMPLATE.md`
-(from #122) exists, use it. If that file does not exist, use these sections, in this order:
+`--until` value. Make the folder with `mkdir -p`. The shared report format is in
+`${CLAUDE_PLUGIN_ROOT}/src/findings/TEMPLATE.md`: read it. Use its first line (the
+`chaos:findings` marker with `producer=moot subject=moot`), its `## In short` rule
+and its `## Data` rule. Write these sections, in this order:
 
 1. `## In short`: at most 5 bullets.
 2. `## What went well`: stages with a median under `SLOW_STAGE_MINUTES`, the
@@ -141,11 +143,15 @@ Write the report to `docs/findings/<until>-moot.md`, built only from the checked
 5. `## Tools that could help` (next step). When `discover` returns
    `checked: false`, write only: "Not checked on this run: no marketplace files were found
    under `~/.claude/plugins`."
-6. `## Data`: the window, the quest count, and the stats JSON in a `<details>`
-   block.
+6. `## Data`: a `<details>` block with one `json` code block. The JSON is the
+   envelope with the stats under `stats`:
+   `{"v": 1, "producer": "moot", "subject": "moot", "date": "<until>", "stats": {...}}`.
 
-#122 owns the `docs/findings/<date>-<subject>.md` name. If #122 changes it,
-change this step.
+After the write, run `python3 "${CLAUDE_PLUGIN_ROOT}/src/findings/findings.py" check <file>`.
+When it fails, print its one line and go on: the moot run does not stop.
+
+The name and the sections of the shared format are in `src/findings/TEMPLATE.md`.
+If that file changes them, change this step.
 
 ### Tools that could help
 

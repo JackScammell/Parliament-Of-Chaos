@@ -46,8 +46,23 @@ MAX_KEYS = 1000
 GUARDS = ("lint", "hook", "test", "rule")
 SEVERITIES = ("low", "medium", "high", "critical")
 SENSITIVE_SOURCES = ("grumpy-security-nag", "grumpy-privacy-paranoid", "security", "privacy")
-# A finding about security, whatever the reviewer: its words make it sensitive too.
-SENSITIVE_WORDS = re.compile(r"(?<![A-Za-z0-9])(?:auth(?:n|z|entic[a-z]*|ori[sz][a-z]*)?|inject[a-z]*|xss|csrf|secrets?|tokens?|passwords?|credentials?|permissions?|privileges?|ssrf|traversal|vulnerab[a-z]*|exploit[a-z]*|encrypt[a-z]*|private key|personal data|pii|sql[a-z]*|sanitiz[a-z]*|sanitis[a-z]*|(?:un)?escap[a-z]*|sessions?|cookies?|cors|deseriali[sz][a-z]*|rce|unvalidated)(?![A-Za-z0-9])", re.I)
+# A finding with a security, key or personal-data word is sensitive, whatever the reviewer.
+_SECURITY_WORDS = [
+    r"auth(?:n|z|entic[a-z]*|ori[sz][a-z]*)?", r"inject[a-z]*", r"xss", r"csrf", r"secrets?", r"tokens?", r"passwords?",
+    r"credentials?", r"permissions?", r"privileges?", r"ssrf", r"traversal", r"vulnerab[a-z]*", r"exploit[a-z]*",
+    r"encrypt[a-z]*", r"sql[a-z]*", r"sanitiz[a-z]*", r"sanitis[a-z]*", r"(?:un)?escap[a-z]*", r"sessions?", r"cookies?",
+    r"cors", r"deseriali[sz][a-z]*", r"rce", r"unvalidated",
+]
+_KEY_PHRASES = [
+    r"private key", r"api[ _-]?keys?", r"access[ _-]?keys?", r"keys? (?:leak(?:s|ed|ing)?|exposed|hard-?coded)",
+    r"hard-?coded (?:key|secret|credential)s?",
+]
+_PERSONAL_WORDS = [
+    r"personal data", r"pii", r"e-?mails?", r"dates? of birth", r"dob", r"phone(?: numbers?)?",
+    r"(?:home|postal|street) address(?:es)?", r"national insurance", r"ni numbers?", r"gdpr", r"special[- ]category",
+    r"learner records?",
+]
+SENSITIVE_WORDS = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(_SECURITY_WORDS + _KEY_PHRASES + _PERSONAL_WORDS) + r")(?![A-Za-z0-9])", re.I)
 PRIVATE = ("PRIVATE", "INTERNAL")
 STATES = ("open", "completed", "not_planned", "duplicate")
 KEY_RE = re.compile(r"[a-z][a-z0-9-]{2,60}")
@@ -78,12 +93,23 @@ def warn(msg):
 def redact(s):
     """Port of redact() in src/workflows/quest.js. Shared vectors: scripts/ci/fixtures/ward_vectors.json."""
     s = "" if s is None else str(s)
+    s = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)", "<secret>", s)
     s = re.sub(r"[a-z][a-z0-9+.-]*://[^%s]+" % WS, "<address>", s, flags=re.I | re.A)
     s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^%s]+" % WS, r"\1=…", s, flags=re.A)
     s = re.sub(r"(/Users/|/home/|[A-Za-z]:\\Users\\)[^%s/\\]+" % WS, "<path>", s)
     s = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "<e-mail>", s)
     s = re.sub(r"\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)", "<secret>", s, flags=re.A)
     return re.sub(r"(password|pwd|secret|token|api[_-]?key)[%s]*[:=][%s]*[^%s]+" % (WS, WS, WS), r"\1=…", s, flags=re.I | re.A)
+
+
+def cell(s):
+    """Port of cell() in src/workflows/quest.js: text for one Markdown table cell or one line."""
+    return re.sub(r"[\r\n]+", " ", redact(s).replace("|", "\\|").replace("`", "'"))[:200]
+
+
+def marker_line(key):
+    """The hidden marker line of a ward issue (#121). Pure: no file work."""
+    return MARKER % key
 
 
 def limit_key(what):
@@ -277,9 +303,36 @@ def counting(d):
 
 def sensitive_row(r):
     # An empty source is sensitive too: the reviewer is not known.
-    return (r.get("sensitive") is True or not r.get("source") or r.get("source") in SENSITIVE_SOURCES
+    # A `sensitive` value that is not a boolean (for example the string "true" or "false") fails closed.
+    # A missing or null (None) value counts as unset, not as sensitive.
+    sv = r.get("sensitive")
+    return (sv is True or (sv is not None and not isinstance(sv, bool)) or not r.get("source") or r.get("source") in SENSITIVE_SOURCES
             or r.get("severity") in ("high", "critical")
             or bool(SENSITIVE_WORDS.search("%s %s" % (r.get("title") or "", r.get("summary") or ""))))
+
+
+def is_sensitive(r):
+    """The sensitive test of #121, for other commands (#122)."""
+    return sensitive_row(r)
+
+
+def check_source(source):
+    """Shared field rule (#122 reuses it): a reviewer name or a short tag. Returns the string."""
+    source = source or ""
+    need(isinstance(source, str) and re.fullmatch(r"[A-Za-z0-9._:-]{0,60}", source), "bad source")
+    return source
+
+
+def check_path(f):
+    """Shared field rule: a relative path with no '..' part. Returns the string."""
+    need(isinstance(f, str) and PATH_RE.fullmatch(f) and not f.startswith("/") and ".." not in f.split("/"), "bad file")
+    return f
+
+
+def check_line(line):
+    """Shared field rule: None or a whole number from 0 to 9999999. Returns the value."""
+    need(line is None or (isinstance(line, int) and not isinstance(line, bool) and 0 <= line < 10 ** 7), "bad line")
+    return line
 
 
 def clean_row(r):
@@ -290,12 +343,9 @@ def clean_row(r):
     need(title, "no title")
     need(r.get("guard") in GUARDS, "bad guard")
     need(r.get("severity") in SEVERITIES, "bad severity")
-    source = r.get("source") or ""
-    need(isinstance(source, str) and re.fullmatch(r"[A-Za-z0-9._:-]{0,60}", source), "bad source")
-    f = r.get("file") or ""
-    need(isinstance(f, str) and PATH_RE.fullmatch(f) and not f.startswith("/") and ".." not in f.split("/"), "bad file")
-    line = r.get("line")
-    need(line is None or (isinstance(line, int) and not isinstance(line, bool) and 0 <= line < 10 ** 7), "bad line")
+    source = check_source(r.get("source"))
+    f = check_path(r.get("file") or "")
+    line = check_line(r.get("line"))
     summary = redact(re.sub(r"[\r\n]+", " ", str(r.get("summary") or "")))[:200]
     return {"key": key, "title": title, "guard": r["guard"], "severity": r["severity"], "source": source,
             "file": f, "line": line, "summary": summary, "sensitive": sensitive_row(r)}
@@ -451,7 +501,7 @@ def cmd_body(a):
             where = e.get("file", "") + (":%s" % e["line"] if e.get("line") is not None and e.get("file") else "")
             lines.append("- %s%s (%s, %s): %s" % (e["target"], ", " + where if where else "", e.get("severity", ""), e.get("source", ""), e.get("summary", "")))
     print(scrub_text("\n".join(lines)))
-    print(MARKER % a.key)
+    print(marker_line(a.key))
 
 
 def cmd_scrub(a):
