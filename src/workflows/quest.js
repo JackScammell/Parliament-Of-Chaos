@@ -871,6 +871,7 @@ function groupQuests(ready, { sequential = false, parallel = false, appendOnly =
       for (let e = k - 1; e >= 0 && !via; e--) if (shared(g[e], g[k]).length) via = g[e]
       if (via) { reasons.push({ n: g[k].n, after: g[k - 1].n, via: via.n, files: show(shared(via, g[k])) }); continue }
       const later = g.slice(k + 1).find(l => shared(g[k], l).length)
+      // Defensive: union-find only groups g[k] through a shared file, so `later` exists when `via` is null.
       if (!later) { reasons.push({ n: g[k].n, after: g[k - 1].n }); continue }
       reasons.push({ n: g[k].n, after: g[k - 1].n, via: later.n, files: show(shared(g[k], later)), linked: true })
     }
@@ -2151,7 +2152,7 @@ function resultLineCore(q) {
   if (q.outcome === 'already-merged') return `${head} already merged: PR #${q.pr}`
   if (q.outcome === 'merged') return `${head} PR #${q.pr} merged after ${q.botRound} bot rounds`
   const kl = q.limits.length ? `; ${q.limits.length} known limits under Risks` : ''
-  const overlap = q.overlaps ? `; overlaps #${q.overlaps}: run /chaos:quest #${q.n} again after #${q.overlaps} merges` : ''
+  const overlap = q.overlaps ? (q.overlapsMerged ? `; overlaps #${q.overlaps} (merged): run /chaos:quest #${q.n} again` : `; overlaps #${q.overlaps}: run /chaos:quest #${q.n} again after #${q.overlaps} merges`) : ''
   if (q.outcome === 'handed-over') {
     const who = C.after.request_review.length ? `; review requested from ${C.after.request_review.map(x => `@${x}`).join(', ')}` : ''
     const bot = q.botVerdict ? ` (bot: ${q.botVerdict}${kl})` : (q.stopReason === 'no-bot' ? ' (no review bot)' : '')
@@ -2185,7 +2186,7 @@ const quests = A.issues.map(i => ({
   prState: i.pr_state || null, planCommentIds: i.plan_comment_ids || [], answers: Array.isArray(i.answers) ? i.answers : [],
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
-  wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, trial: null, fallbacks: [], marks: [], loops: [], roundVerdicts: [], botRounds: [],
+  wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, overlapsMerged: false, trial: null, fallbacks: [], marks: [], loops: [], roundVerdicts: [], botRounds: [],
   scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
   builder: null, syncs: 0, syncNotes: [], syncResolved: [],
 }))
@@ -2266,7 +2267,11 @@ await Promise.all(resumed)
 // overlapWith is empty unless parallel won; the guard keeps the build loop's prev.n value in the default case.
 for (const q of ready) {
   const w = overlapWith[q.n]
-  if (A.parallel && !A.sequential && w && w.length && notMerged(q)) q.overlaps = w[w.length - 1]
+  if (A.parallel && !A.sequential && w && w.length && notMerged(q)) {
+    q.overlaps = w[w.length - 1]
+    const sh = quests.find(x => x.n === q.overlaps)
+    q.overlapsMerged = !!sh && !notMerged(sh)
+  }
 }
 
 // After the build: warn when two quests change the same file that their plans did not name.

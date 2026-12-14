@@ -464,7 +464,7 @@ collaborator) and run the command again. The capture stage reads the answers.
   A repository can name more exact paths in the charter key `batch.append_only`.
   `README.md` is not on the default list: its lines are edited, not only added.
   List only files that quests add to, never files that quests edit. Two edits to the
-  same line conflict, and the resolve agent then gets them as code.
+  same line conflict, and the sync step then sends the conflict to the resolve agent like any code conflict.
 - When quests still run in order, the run logs the files that caused the order
   before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
   The result also lists them in `order_reasons`, each with a `line` that holds this text.
