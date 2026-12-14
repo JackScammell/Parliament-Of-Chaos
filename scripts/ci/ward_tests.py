@@ -182,7 +182,7 @@ check("paths with brackets and parentheses count", a is not None and a["count"] 
 d = fresh(); c, out, err = rec(d, "pr:1", [row(key="no-source", source=""), row(key="word-kind", summary="missing authorization check"), row(key="plain-kind")], vis="PUBLIC")
 keys = store(d)["keys"]
 check("public: an empty source or a security word drops the row", "no-source" not in keys and "word-kind" not in keys and "plain-kind" in keys, keys.keys())
-PLAIN = ["The author field is empty", "Tokenizer splits words wrong", "bot.author is wrong"]
+PLAIN = ["The author field is empty", "Tokenizer splits words wrong", "bot.author is wrong", "phonetic match is wrong", "dobby is a bad name", "emailer class is long", "Tokenizer reads phones"]
 SECW = ["user input reaches the query unescaped", "raw sql built from text", "session not cleared", "cookie flags missing", "cors is open", "unsafe deserialization", "possible rce", "unvalidated input", "missing authorization check", "auth_token is logged", "Learner date of birth written to the log", "Logs learner email", "stores the phone number", "national insurance number shown", "GDPR special category data", "learner record exposed", "API key in settings", "access key in repo", "Signing key leaked", "Signing keys leaking into logs", "key exposed in logs", "hard-coded secret in config", "hard-coded key in config", "hardcoded keys", "hard-coded credential"]
 check("security words need word limits: ordinary words are not sensitive", not any(ward.sensitive_row(row(source="correctness", severity="low", title=x, summary=x)) for x in PLAIN), [x for x in PLAIN if ward.sensitive_row(row(source="correctness", severity="low", title=x, summary=x))])
 check("each added security word is sensitive", all(ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x)) for x in SECW), [x for x in SECW if not ward.sensitive_row(row(source="correctness", severity="low", title="t", summary=x))])
@@ -279,7 +279,9 @@ c, out, err = rec(d, "pr:1", [row()])
 check("an invalid store moves to .bad-* with one warning", c == 0 and err.count("not valid") == 1 and any(".bad-" in n for n in os.listdir(os.path.join(d, "ward", "o"))) and out[0]["action"] == "wait", err)
 
 # 15. sensitive rows
-SENS = [row(source="grumpy-security-nag", file="s.py", summary="SECRET-TEXT"), row(severity="high", file="s.py", summary="SECRET-TEXT"), row(severity="critical", source="correctness", file="s.py", summary="SECRET-TEXT"), row(sensitive=True, file="s.py", summary="SECRET-TEXT"), row(source="", file="s.py", summary="SECRET-TEXT"), row(file="s.py", summary="missing authorization SECRET-TEXT")]
+SENS = [row(source="grumpy-security-nag", file="s.py", summary="SECRET-TEXT"), row(severity="high", file="s.py", summary="SECRET-TEXT"), row(severity="critical", source="correctness", file="s.py", summary="SECRET-TEXT"), row(sensitive=True, file="s.py", summary="SECRET-TEXT"), row(source="", file="s.py", summary="SECRET-TEXT"), row(file="s.py", summary="missing authorization SECRET-TEXT"), row(sensitive="true", file="s.py", summary="SECRET-TEXT"), row(sensitive="false", file="s.py", summary="SECRET-TEXT")]
+NOKEY = row(); del NOKEY["sensitive"]
+check("ward: row with no sensitive key is not sensitive", not ward.sensitive_row(NOKEY) and not ward.sensitive_row(dict(NOKEY, sensitive=None)))
 for i, r in enumerate(SENS):
     d = fresh(); rec(d, "pr:1", [r]); rec(d, "pr:2", [r])
     ex = store(d)["keys"]["missing-check"]["examples"]

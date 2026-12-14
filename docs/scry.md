@@ -41,7 +41,7 @@ When the file list was cut by `--max-files`, every count is a lower bound.
 The report file never shows the file, line or text of a sensitive finding, in
 any repository. A row is sensitive when any of these is true: the source is a
 security or privacy reviewer, the source is empty, the severity is `high` or
-`critical`, `sensitive` is `true`, or the title or summary holds a sensitive
+`critical`, `sensitive` is `true` or any other non-null value that is not a boolean (for example "true" or 0), or the title or summary holds a sensitive
 word. So a high-severity performance finding is also hidden. The single source
 is `is_sensitive` in `src/ward/ward.py`. The report file shows only the kind,
 the guard, the severity and the count. The title becomes "Security or privacy
@@ -83,4 +83,10 @@ warning on stderr and no copy.
 - v1 sweeps files in the repository only, not job logs.
 - `redact()` does not catch every secret. The prompt rule "never quote a secret
   value" is the main control.
+- The code checks a key, a `not_checked` file name and `--target` with `redact()`
+  only. The kind-only rule for the key of a sensitive finding is a prompt rule.
+  A path with personal data other than an e-mail address would be published.
+- A `sensitive` value that is present and is not a JSON boolean (for example
+  "true", "false", 0 or "") makes the row sensitive. A missing or null value
+  counts as false. The row stays in the counts.
 - Sensitive detail that scry prints stays in the local session log.
