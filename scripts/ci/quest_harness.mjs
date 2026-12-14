@@ -1825,7 +1825,7 @@ const cases_ = [
     check('#157 gate: a .. path to code runs the council', dd.has(/bot-fix r1: correctness$/), dd.calls.map(c => c.label))
     // The gate reaches the late check: a docs-only round 3 runs no council angle, the floor runs.
     const lg = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-code-reviewer$/, rv(med('src/a.js', 'Gap one'))], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/bot-fix r[3-9]: diff$/, { files: ['docs/x.md', 'scripts/ci/quest_harness.mjs'] }]]))
-    check('#157 gate: a docs-only late check runs no council angle and the floor runs', lg.has(/bot-fix r3: grumpy-code-reviewer$/) && !lg.has(/bot-fix r3: (correctness|tests|standards)$/), lg.calls.map(c => c.label))
+    check('#157 gate: a docs-only late check runs no council angle and the floor runs', lg.has(/bot-fix r3: grumpy-code-reviewer$/) && lg.has(/bot-fix r3: grumpy-security-nag$/) && !lg.has(/bot-fix r3: (correctness|tests|standards)$/), lg.calls.map(c => c.label))
     // A charter extra build angle with floor true still runs on a docs-only round.
     const fa = await run(ONE, { review: { extra_angles: [{ key: 'sec2', role: 'sec2', angle: 'Sec.', stage: 'build', floor: true }] } }, botRules([[/bot-fix r1: diff$/, { files: ['docs/x.md'] }]]))
     check('#157 gate: an extra floor angle runs on a docs-only round, the council does not', fa.has(/bot-fix r1: sec2$/) && !fa.has(/bot-fix r1: correctness$/), fa.calls.map(c => c.label))

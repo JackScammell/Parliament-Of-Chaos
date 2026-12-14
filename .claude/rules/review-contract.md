@@ -19,7 +19,7 @@ machine block. Plan: correctness, risk and scope (`council.plan`). Build: correc
 only angle that may run mutations, in loop round 1 of the build stage only) and standards
 (`council.build`). The bot-fix loop uses the build angles, and only when the fix changes code: a fix of
 docs or tests only (not `commands/`, `agents/` or `.claude/rules/` files) runs no council angle.
-In the bot-fix loop, the late check (the extra round on files that a fix changed after the last full council round) uses the same gate: a docs-only or tests-only late check also leaves out the council.
+In the bot-fix loop, the late check (the extra round on files that a fix changed after the last full round, where a gated docs-only or tests-only round also counts as full) uses the same gate: a docs-only or tests-only late check also leaves out the council.
 An extra angle with `floor: true` still runs. A quest charter can add angles with
 `review.extra_angles`.
 
