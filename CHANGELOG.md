@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **/chaos:quest: the inquisition (#124).** Before a quest writes a plan, it asks the
+  person the open points of the issue, one question at a time, each with a default.
+  The person answers, takes the default, or says `later` to park that issue only. After
+  a `yes`, the quest posts the answers as one Decisions comment, and the planner copies
+  them into the plan so the reviewers see them. An issue that already has a Decisions
+  comment, or has no open point, gets no questions. A new `LEXICON.md` holds the terms
+  of this repository. The quest agents read it. New terms go in through a pull request
+  that a person merges: a quest never merges a change to `LEXICON.md`.
+
 ### Fixed
 
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now
