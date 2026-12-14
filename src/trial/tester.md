@@ -84,7 +84,9 @@ Return this object and save it to `<run-dir>/report.json`:
 ```
 
 - One `checks` row for each check, with its index `i` from 1.
-- `checks_line` is the `TRIAL checks` line from `trial.sh status`, verbatim. Leave `seconds` out of each `checks` row; the quest ignores it and reads the times from `checks_line`. `first_error` is `""` for a check that passed.
+- `checks_line` is the `TRIAL checks` line from `trial.sh status`, verbatim.
+  Leave `seconds` out of each `checks` row; the quest ignores it and reads the
+  times from `checks_line`. `first_error` is `""` for a check that passed.
 - One `steps` row for each scroll step, with the scroll's id. No other ids.
 - `first_error` and `observed` are one short line each, with no values,
   passwords, hosts or user paths.

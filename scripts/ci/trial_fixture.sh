@@ -320,7 +320,7 @@ new_case; arg check=true; arg check=true
 expect "seconds: check 1" 0 check 1
 printf '1\tpass\t133\n2\tfail\t7\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: status" 1 status
-if printf '%s\n' "$OUT" | grep -qx 'TRIAL checks 1:pass:133 2:fail:7'; then ok; else bad "seconds: exact values from checks.tsv" "$OUT"; fi
+if printf '%s\n' "$OUT" | grep -qxF "$(cat "$ROOT/scripts/ci/trial_line.txt")"; then ok; else bad "seconds: exact values from checks.tsv (shared line scripts/ci/trial_line.txt)" "$OUT"; fi
 # A non-numeric seconds column prints x, never 0.
 printf '1\tpass\t\n2\tfail\tabc\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: bad column status" 1 status

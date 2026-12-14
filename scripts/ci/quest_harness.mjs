@@ -327,6 +327,11 @@ for (const [name, r] of [['a missing key', noKey], ['an empty value', rep_({ che
   const v = TV(r)
   check(`trialVerdict: ${name} in checks_line -> APPROVE, seconds null, line not ok`, v.verdict === 'APPROVE' && v.checks[0].seconds === null && v.checks_line_ok === false, v)
 }
+const sharedLine = readFileSync(new URL('./trial_line.txt', import.meta.url), 'utf8').trim()
+const shared = TV(rep_({ checks: [{ i: 1, status: 'pass' }, { i: 2, status: 'fail', first_error: 'boom' }], status_line: `TRIAL status fail checks=1/2 shots=1 head=${HV}`, checks_line: sharedLine }), SC, 'full', ['a', 'b'])
+check('trialVerdict: the line trial.sh prints (trial_line.txt) is readable', shared.checks_line_ok === true && shared.checks[0].seconds === 133 && shared.checks[1].seconds === 7, shared)
+const noCmd = TV(rep_({ checks: [{ i: 1, command: 'make x', status: 'fail', first_error: 'boom' }], status_line: `TRIAL status fail checks=0/0 shots=1 head=${HV}`, checks_line: 'TRIAL checks 1:fail:1' }), SC, 'checks', [])
+check('trialVerdict: a failed check falls back to its command name', noCmd.findings.some(f => f.what === 'trial check fails: make x'), noCmd)
 const lineFail = TV(rep_({ checks_line: 'TRIAL checks 1:fail:3' }))
 check('trialVerdict: the checks line status never decides the result', lineFail.verdict === 'APPROVE' && lineFail.checks[0].status === 'pass' && lineFail.checks[0].seconds === 3, lineFail)
 const both = TV(rep_({ status_line: `TRIAL checks 1:pass:3\nTRIAL status pass checks=1/1 shots=1 head=${HV}` }))

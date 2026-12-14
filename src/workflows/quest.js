@@ -380,6 +380,7 @@ function trialChecks(report) {
   const rows = checks.map(c => {
     let fe = ''
     if (c.status !== 'pass') {
+      // replace <, > and backticks before redact(), so the <path>/<secret> markers stay readable
       fe = redact(String(c.first_error || '').split('\n')[0].replace(/[<>]/g, "'").replace(/`/g, "'")).trim().slice(0, 200)
       if (!fe) fe = `read checks/${c.i}.log`
     }
@@ -396,7 +397,7 @@ function trialVerdict(report, mode, scroll, C) {
   const shape = why => F('trial report does not match the run', 'trial:report', why)
   const cmds = C.checks.commands
   const tc = trialChecks(report)
-  const checks = Array.isArray(report.checks) ? report.checks : []
+  const checks = tc.rows // one source for the index, count and finding checks
   const steps = Array.isArray(report.steps) ? report.steps : []
   const idx = checks.map(c => c.i)
   if (checks.length !== cmds.length || cmds.some((_, i) => idx.filter(x => x === i + 1).length !== 1)) shape(`${checks.length} check results for ${cmds.length} check commands`)
