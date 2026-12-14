@@ -395,11 +395,11 @@ function scrubPaths(s) {
 const SECRET_NAME = '(?:pass(?:word|wd)?|pwd|secret|token|key|credential|auth)'
 function redact(s, keepAssign) {
   const t = String(s || '').replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
-  const names = new RegExp(`\\b([A-Za-z0-9_]*${SECRET_NAME}[A-Za-z0-9_]*)\\s*=\\s*\\S+`, 'gi')
+  const names = new RegExp(`\\b((?:[A-Za-z0-9]+_)*${SECRET_NAME}(?:_[A-Za-z0-9]+)*)\\s*=\\s*\\S+`, 'gi')
   return scrubPaths(keepAssign ? t.replace(names, '$1=…') : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<e-mail>')
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '<secret>')
-    .replace(new RegExp(`(${SECRET_NAME})\\s*[:=]\\s*\\S+`, 'gi'), '$1=…')
+    .replace(/\b(password|pwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi, '$1=…')
 }
 function cell(s) { return redact(s).replace(/\|/g, '\\|').replace(/`/g, "'").replace(/[\r\n]+/g, ' ').slice(0, 200) }
 function hostOk(h) { return /^[A-Za-z0-9._-]{1,253}$/.test(h) || /^\[[0-9A-Fa-f:.]+\]$/.test(h) }
@@ -1161,11 +1161,11 @@ function localRoots(q) {
 }
 function normFile(q, file, wtOnly) {
   const f = String(file || '')
-  if (!f.startsWith('/')) return f
+  if (!f.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(f)) return f
   const roots = wtOnly ? wtRoots(q) : localRoots(q)
   const root = roots.find(r => f.startsWith(r))
   if (root) return f.slice(root.length)
-  return wtOnly ? f : f.split('/').pop()
+  return wtOnly ? f : f.split(/[\\/]/).pop()
 }
 // The same rule for free text (what, reason): local roots out, then redact() that keeps NAME=value unless the name looks like a secret.
 function scrubText(q, text) {
