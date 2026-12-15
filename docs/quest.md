@@ -652,13 +652,14 @@ Four charter keys limit the agent calls and the estimated cost (#183):
 |---|---|---|
 | `budget.max_agents` | `500` | Agent calls in one run of the command. At most 1,000, the cap of the Workflow tool. |
 | `budget.max_agents_per_quest` | `250` | Agent calls for one issue. At most 1,000. |
-| `budget.max_usd` | `null` | Estimated USD for one run. `null` = no cost limit. |
-| `budget.max_usd_per_quest` | `null` | Estimated USD for one issue. `null` = no cost limit. |
+| `budget.max_usd` | `null` | Estimated USD for one run. `null` = no cost limit. A number must be above 0. |
+| `budget.max_usd_per_quest` | `null` | Estimated USD for one issue. `null` = no cost limit. A number must be above 0. |
 
 Each limit counts one run of the command. A local `--charter` file can change the limits.
 
 - **Check points.** The quest checks the limits before each new piece of work: at the
-  start of the plan stage, before the build starts its worktree, before each review round,
+  start of the plan stage, at the start of a resumed quest (an open pull request or a
+  branch with no pull request), before the build starts its worktree, before each review round,
   before each wait for the review bot and before each sync with the base branch. It also
   checks them before it retries a crashed reviewer.
 - **Safe stop.** A limit stops a quest only at a check point, never inside an agent call.
@@ -678,12 +679,16 @@ Each limit counts one run of the command. A local `--charter` file can change th
   rules, and passes the prices to the run as `call_usd`
   (`.claude/rules/review-contract.md` "Cost estimate" step 6). The run has no price list of
   its own. The cost reserve is the price of one round by its real mix of calls, not the
-  count times the most expensive call. Example: with a builder call at $2.00 and a review
-  call at $0.40, one round costs about $6.10, so a limit of $10 for each issue lets the plan
-  run and stops the issue after about $4.40.
+  count times the most expensive call. Example: with a builder call at $2.00, a review
+  call at $0.40 and a mechanics call at $0.10, one round costs about $6.10 and the build
+  start (one round, the implementer, its second try and the worktree call) about $10.20.
+  A limit of $15 for each issue starts the build only when the plan cost at most $4.80,
+  and stops the issue at the first round check after about $8.90. A limit of $10 stops
+  the issue after its plan.
 - **Launch warnings.** Before the first agent starts, the run warns when a cost limit cannot
   work: no prices are known (the cost limit is then off; the agent limits still apply), or
-  the limit is below one round of calls.
+  a limit is below one round of calls or below the build start (for `budget.max_usd`: one
+  round, or the build start, for each issue that runs at the same time).
 - **What you see.** After each stage of each issue, the run logs the agents and the
   estimated cost for that issue and for the run, for example
   `#118 plan done: 41 agents, about $3.20 (run so far: 88 agents, about $7.10)`. The result
@@ -916,7 +921,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `budget.max_agents` | `500` | Most agent calls in one run; at most 1,000. See [Agent and cost limits](#agent-and-cost-limits). |
 | `budget.max_agents_per_quest` | `250` | Most agent calls for one issue; at most 1,000. |
 | `budget.max_usd` | `null` | Most estimated USD for one run. `null` = no cost limit. A number must be above 0. |
-| `budget.max_usd_per_quest` | `null` | Most estimated USD for one issue. `null` = no cost limit. |
+| `budget.max_usd_per_quest` | `null` | Most estimated USD for one issue. `null` = no cost limit. A number must be above 0. |
 | `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 

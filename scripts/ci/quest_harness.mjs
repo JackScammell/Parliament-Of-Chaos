@@ -2975,10 +2975,10 @@ cases_.push(['#183 budget quest: the quest limit stops at a round start', async 
   check('budget quest: the base run has a build round 2', at > 0, base.calls.map(c => c.label))
   const r = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 build r2: diff$/) + R_() - 1 } }, rules)
   const main_ = r.calls.filter(c => !/stash: final$/.test(c.label))
-  check('budget quest: the run stops at the build round 2 check (only the final stash read follows)', main_.length === at && main_.every((c, i) => c.label === base.calls[i].label) && r.calls.length - main_.length <= 1, r.calls.map(c => c.label))
+  check('budget quest: the run stops at the build round 2 check (only the final stash read follows)', main_.length === at && main_.every((c, i) => c.label === base.calls[i].label) && r.calls.length - main_.length === 1 && r.has(/#1 stash: final$/), r.calls.map(c => c.label))
   const q = r.q(1)
   check('budget quest: budget, quest-agents, no ship', q.result === 'budget' && q.detail.limit === 'quest-agents' && !r.has(/ ship$/), q)
-  check('budget quest: the line names the limit and the local branch, and no path', /the quest agent limit \(\d+ agents\) was reached after \d+ agents/.test(q.line) && /only on the local branch/.test(q.line) && /raise budget\.max_agents_per_quest/.test(q.line) && !q.line.includes('/tmp/cq'), q.line)
+  check('budget quest: the line names the limit and the local branch, and no path', /the quest agent limit \(\d+ agents\) was reached after \d+ agents/.test(q.line) && /the new work is only on the local branch issue-1-issue-1/.test(q.line) && /raise budget\.max_agents_per_quest/.test(q.line) && !q.line.includes('/tmp/cq'), q.line)
   check('budget quest: the log has the build done line', r.log.some(l => l.startsWith('#1 build done: ')), r.log)
 }])
 cases_.push(['#183 budget run: a queued quest stops before its worktree', async () => {
@@ -3021,6 +3021,10 @@ cases_.push(['#183 budget cost: the quest cost limit stops mid-run', async () =>
   const q = r.q(1)
   check('budget cost: the plan ran, the build check stopped the quest under the limit', r.has(/#1 plan: planner$/) && r.has(/#1 plan: post$/) && q.agents.usd > 0 && q.agents.usd <= max && !r.has(/#1 worktree$/), [q.agents, r.calls.map(c => c.label)])
   check('budget cost: budget, quest-usd, the line names the cost limit', q.result === 'budget' && q.detail.limit === 'quest-usd' && /the quest cost limit \(\$\d+\.\d\d\) was reached after \d+ agents, about \$/.test(q.line), q)
+  const rr = await run(ONE, { budget: { max_usd: max } }, [], { call_usd: CU183 })
+  const qr = rr.q(1)
+  check('budget cost: the run cost limit stops the quest at the build check', !rr.has(/#1 worktree$/) && qr.result === 'budget' && qr.detail.limit === 'run-usd', [qr, rr.calls.map(c => c.label)])
+  check('budget cost: the line names the run cost limit and budget.max_usd only', /the run cost limit \(\$\d+\.\d\d\)/.test(qr.line) && /raise budget\.max_usd in/.test(qr.line) && !/max_usd_per_quest/.test(qr.line), qr.line)
 }])
 cases_.push(['#183 budget cost: no usable prices turn the limit off, with a warning at launch', async () => {
   const at0 = (r, re) => { const i = r.log.findIndex(l => re.test(l)); return i >= 0 && r.logAt[i] === 0 }
@@ -3031,6 +3035,17 @@ cases_.push(['#183 budget cost: no usable prices turn the limit off, with a warn
   }
   const low = await run(ONE, { budget: { max_usd_per_quest: 3 } }, [], { call_usd: CU183 })
   check('low limit: the warning names one round and is logged before the first call', at0(low, /budget\.max_usd_per_quest \$3\.00 is below one round of calls \(about \$\d+\.\d\d\); the quest stops before its first round/), low.log)
+  const round = P.mixUsd(BR_(), CU183)
+  const mid = await run(ONE, { budget: { max_usd_per_quest: round + 0.5 } }, [], { call_usd: CU183 })
+  check('build start: a quest limit between one round and the build start warns, and the quest stops after its plan', at0(mid, /budget\.max_usd_per_quest \$\d+\.\d\d is below the build start \(one round and the implementer, about \$\d+\.\d\d\); the quest stops after its plan/) && !mid.log.some(l => /below one round/.test(l)) && mid.has(/#1 plan: post$/) && !mid.has(/#1 worktree$/), [mid.log, mid.q(1).result])
+  const RUN_W = /budget\.max_usd \$\d+\.\d\d is below one round of calls for each issue that runs at the same time \(about \$\d+\.\d\d\); a quest may stop before its first round/
+  const many = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183 })
+  check('run limit: two issues and 1.5 rounds warn before the first call', at0(many, RUN_W), many.log)
+  const solo = await run(ONE, { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183 })
+  const seq = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183, sequential: true })
+  check('run limit: one issue, or two with --sequential, and 1.5 rounds give no budget.max_usd warning', ![solo, seq].some(x => x.log.some(l => /budget\.max_usd \$/.test(l))), [solo.log, seq.log])
+  const off = await run(ONE, { budget: { max_usd: 3 } }, [], { call_usd: null })
+  check('run limit: no prices warn that budget.max_usd is off', off.res.warnings.some(w => /budget\.max_usd is set, but no prices are known; the cost limit is off/.test(w)), off.res.warnings)
   for (const cu of [Object.assign({}, CU183, { wait: -1 }), { builder: 1, review: 1, mechanics: 1, wait: 1 }, Object.assign({}, CU183, { read: '1' }), 'x']) {
     const r = await run(ONE, {}, [], { call_usd: cu })
     check(`bad call_usd ${JSON.stringify(cu)}: not valid`, r.res.warnings.includes('args.call_usd is not valid; the run counts agents only') && r.res.usd_estimate === null, r.res.warnings)
@@ -3057,6 +3072,20 @@ cases_.push(['#183 budget retry: no reviewer retry when the quest limit is low',
   const r = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 build r2: diff$/) + R_() } }, crash)
   const c = r.q(1).crashes.find(x => x.stage === 'build' && x.round === 2)
   check('retry: build round 2 ran, the crash is recorded with no retry', r.has(/#1 build r2: correctness$/) && c && c.retried === false && !r.has(/build r2: correctness \(retry\)$/), [r.q(1).crashes, r.calls.map(x => x.label)])
+}])
+cases_.push(['#183 budget defaults: a run with the real 250 and 500 limits', async () => {
+  const r = await run(ONE, {}, [], { charter_raw: {} })
+  const q = r.q(1)
+  check('real defaults: a normal quest hands over under the 250 and 500 limits', q.result === 'handed-over' && q.agents.calls < 250 && r.res.agent_calls < 500, q)
+}])
+cases_.push(['#183 resumed: the limits come first and pre-stage calls move to the first stage', async () => {
+  const PRQ = [{ n: 1, pr: 7, branch: 'b7' }]
+  const r = await run(PRQ)
+  const a = r.q(1).agents
+  check('resumed: the bot rebuild ran before the first stage, no start stage is left', r.has(/#1 bot: rebuild$/) && a.stages.start === undefined, a.stages)
+  check('resumed: the stage counts add up to the quest count', Object.values(a.stages).reduce((x, s) => x + s.calls, 0) === a.calls, a)
+  const low = await run(PRQ, { budget: { max_agents_per_quest: R_() - 1 } })
+  check('resumed: a quest at its limit makes no call and stops on quest-agents', !low.calls.some(c => c.label.startsWith('#1 ')) && low.q(1).detail.limit === 'quest-agents', [low.q(1), low.calls.map(c => c.label)])
 }])
 cases_.push(['#183 stage writes: only setStage() sets q.stage', async () => {
   const hits = text.match(/q\.stage = /g) || []

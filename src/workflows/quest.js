@@ -1382,11 +1382,18 @@ function launchWarn(m) { warnings.push(m); log(m) }
 for (const k of ['max_usd', 'max_usd_per_quest']) {
   if (C.budget[k] !== null && !callUsd) launchWarn(`charter: budget.${k} is set, but no prices are known; the cost limit is off`)
 }
+// The checks reserve one round (the build check: the build start) for each running quest; budget.max_usd
+// uses the quests that can run at the same time.
 if (callUsd) {
   const round = mixUsd(ROUND_MIX, callUsd)
-  const all = round * Math.max(1, A.issues.length)
-  if (C.budget.max_usd_per_quest !== null && C.budget.max_usd_per_quest < round) launchWarn(`charter: budget.max_usd_per_quest $${C.budget.max_usd_per_quest.toFixed(2)} is below one round of calls (about $${round.toFixed(2)}); the quest stops before its first round`)
-  if (C.budget.max_usd !== null && C.budget.max_usd < all) launchWarn(`charter: budget.max_usd $${C.budget.max_usd.toFixed(2)} is below one round of calls for each issue (about $${all.toFixed(2)}); the run stops before its first round`)
+  const build = mixUsd(BUILD_MIX, callUsd)
+  const k = A.sequential ? 1 : Math.max(1, A.issues.length)
+  const q = C.budget.max_usd_per_quest
+  const r = C.budget.max_usd
+  if (q !== null && q < round) launchWarn(`charter: budget.max_usd_per_quest $${q.toFixed(2)} is below one round of calls (about $${round.toFixed(2)}); the quest stops before its first round`)
+  else if (q !== null && q < build) launchWarn(`charter: budget.max_usd_per_quest $${q.toFixed(2)} is below the build start (one round and the implementer, about $${build.toFixed(2)}); the quest stops after its plan`)
+  if (r !== null && r < round * k) launchWarn(`charter: budget.max_usd $${r.toFixed(2)} is below one round of calls for each issue that runs at the same time (about $${(round * k).toFixed(2)}); a quest may stop before its first round`)
+  else if (r !== null && r < build * k) launchWarn(`charter: budget.max_usd $${r.toFixed(2)} is below the build start for each issue that runs at the same time (one round and the implementer, about $${(build * k).toFixed(2)}); a quest may stop after its plan`)
 }
 // #173: one stash state for the run. A warning holds only SHAs and issue numbers: no branch name,
 // no path and no stash message. noteStash never stops a quest.
@@ -1430,10 +1437,11 @@ const RULES = C.writing.rules.length ? `Writing rules for every text you write: 
 let calls = 0
 let running = 0
 // #183: the run use (the count is the same as calls); usd stays null with no prices.
-const runUse = { calls: 0, usd: callUsd ? 0 : null }
+function newUse() { return { calls: 0, usd: callUsd ? 0 : null } }
+const runUse = newUse()
 async function call(prompt, opts, tally) { calls++; if (tally) tally.calls++; noteUse(opts, tally); return agent(prompt, opts) }
 // #183: count one call for its quest, its stage and the run. The owner is opts.quest (timed() sets it;
-// the direct call sites pass it). Only when it is missing does the label prefix of L() name the quest.
+// the direct call sites pass it with qo()). Only when it is missing does the label prefix of L() name the quest.
 function noteUse(opts, tally) {
   const o = opts || {}
   const usd = callUsd ? callUsd[callGroup(o, tally)] : 0
@@ -1444,7 +1452,7 @@ function noteUse(opts, tally) {
   const q = n === null ? null : quests.find(x => x.n === n)
   if (!q) return
   const key = q.stage || 'start'
-  const st = q.use.stages[key] || (q.use.stages[key] = { calls: 0, usd: callUsd ? 0 : null })
+  const st = q.use.stages[key] || (q.use.stages[key] = newUse())
   for (const u of [q.use, st]) { u.calls++; if (callUsd) u.usd += usd }
 }
 // #183: the stage changes go through here. Calls before the first stage count under it; the end of a
@@ -1453,8 +1461,8 @@ function noteUse(opts, tally) {
 function stageDone(q, s) {
   const u = q.use.stages[s]
   const key = `${s}:${q.use.calls}`
-  if (!u || !u.calls || q.use.done === key) return
-  q.use.done = key
+  if (!u || !u.calls || q.stageReported === key) return
+  q.stageReported = key
   log(`#${q.n} ${s} done: ${usageText(q.use)} (run so far: ${usageText(runUse)})`)
 }
 function setStage(q, s) {
@@ -1463,7 +1471,7 @@ function setStage(q, s) {
     else if (q.use.stages.start) {
       const pre = q.use.stages.start
       delete q.use.stages.start
-      const st = q.use.stages[s] || (q.use.stages[s] = { calls: 0, usd: callUsd ? 0 : null })
+      const st = q.use.stages[s] || (q.use.stages[s] = newUse())
       st.calls += pre.calls
       if (callUsd) st.usd += pre.usd
     }
@@ -1539,8 +1547,8 @@ function limitWhy(q, mix = ROUND_MIX) {
 function limitCheck(q, mix) {
   const w = limitWhy(q, mix)
   if (!w) return
-  // A stop before Ship: the work is only on the local branch (never a path in the line).
-  if (!q.pr && q.wt) w.detail.note = `the work is only on the local branch ${q.branchName}`
+  // A stop before Ship: the new work is only on the local branch (never a path in the line).
+  if (!q.pr && q.wt) w.detail.note = `the new work is only on the local branch ${q.branchName}`
   throw new Stop(w.reason, w.detail)
 }
 
@@ -1565,6 +1573,8 @@ function fence(x) {
 }
 // The label prefix #<n> is also the fallback owner of a call for the count (noteUse, #183) when opts.quest is missing.
 function L(q, s) { return `#${q.n} ${s}` }
+// #183: the opts of a direct call() of quest q: the owner for the count (noteUse) and the label.
+function qo(q, label, rest) { return Object.assign({ quest: q.n, label: L(q, label) }, rest) }
 function slug(title) { return String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') }
 function branchName(q) { return q.branch || C.branch.pattern.replace(/\{n\}/g, String(q.n)).replace(/\{slug\}/g, slug(q.title)) }
 const planWarned = new Set()
@@ -1772,7 +1782,7 @@ function roundNotes(q, round) {
 }
 
 async function reviewOnce(q, ctx, a, round) {
-  const opts = { quest: q.n, label: L(q, `${ctx.stage} r${round}: ${a.key}`), phase: ctx.phase, schema: VERDICT, agentType: a.type }
+  const opts = qo(q, `${ctx.stage} r${round}: ${a.key}`, { phase: ctx.phase, schema: VERDICT, agentType: a.type })
   const prompt = reviewPrompt(q, ctx, a, round)
   const fb = { q, stage: ctx.stage, round: ctx.stage === 'bot-fix' ? (ctx.botRound || 0) : round }
   // A reviewer that throws is retried once (#154). Only this path: the fixer, push and post agents run once, so nothing is posted or pushed twice.
@@ -1872,7 +1882,7 @@ async function choosePanel(q, ctx, files) {
 Choose the parliament panel for the ${ctx.stage} review of quest #${q.n}. Target: ${ctx.stage === 'plan' ? `${q.dir}/plans/plan.md` : (files ? `only these files, which a fix changed after the last full review: ${JSON.stringify(files)}` : `the changed files in ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files`)}.
 The floor (${PANEL.floor.join(', ')}) is always on the panel. Return up to ${Math.max(0, max - PANEL.floor.length)} more reviewers whose domain the change touches, from: ${PANEL.pool.filter(p => !PANEL.floor.includes(p)).join(', ')}.${ctx.stage === 'bot-fix' ? ' Return none when the floor is enough.' : ''} Set personal_data true when the change handles personal data. Change nothing.`,
   // #136: the panel stays on the session model: it sets personal_data, and a miss drops the personal-data reviewer (PANEL.personal_data).
-  { quest: q.n, label: L(q, `${ctx.stage}: panel`), phase: ctx.phase, schema: S.panel, agentType: 'general-purpose', effort: 'low' })
+  qo(q, `${ctx.stage}: panel`, { phase: ctx.phase, schema: S.panel, agentType: 'general-purpose', effort: 'low' }))
   const names = PANEL.floor.slice()
   if (r && r.personal_data && !names.includes(PANEL.personal_data)) names.push(PANEL.personal_data)
   for (const n of (r && r.agents) || []) if (PANEL.pool.includes(n) && !names.includes(n) && names.length < max) names.push(n)
@@ -2152,7 +2162,7 @@ Return files (the repository paths the plan changes), kind (the main kind of cha
     const r = await callRetry(`${brief(q)}
 The posted plan for issue #${q.n} has ${c.parts_found} of ${c.parts_expected} Technical detail parts. Re-post the missing parts from ${q.dir}/plans/plan.local.md with gh issue comment ${q.n} --body-file <file>, headed "## Technical detail (part i of ${c.parts_expected})". ${POSTING_RULE}
 Then copy plan.local.md back to ${q.dir}/plans/plan.md and return files (the repository paths that plan changes).`,
-    { quest: q.n, label: L(q, 'capture: repost'), phase: 'Plan', schema: S.repost, agentType: 'general-purpose' })
+    qo(q, 'capture: repost', { phase: 'Plan', schema: S.repost, agentType: 'general-purpose' }))
     if (!r || !r.ok) throw new Stop('plan-incomplete', { parts_found: c.parts_found, parts_expected: c.parts_expected })
     if (Array.isArray(r.files)) q.files = r.files
   }
@@ -2167,7 +2177,7 @@ Rebuild the Known limits list for quest #${q.n} from ${src}. The hidden comments
 Write the result to ${q.dir}/known-limits.json. Return limits, dropped and max_id (the highest KL number ever seen). For each limit return auto_low: true when its hidden comment has auto=1, otherwise leave it out. Also return blocks_merge: true when its hidden comment has block=1, otherwise leave it out. When it has kind=out-of-scope, also return kind "out-of-scope" and source (the value after src=).
 Also return kind: the value after kind= in the hidden "<!-- chaos:quest builder kind=... -->" line of ${q.pr ? 'the PR body, else of the plan comments' : 'the plan comments'} named above. Leave kind out when there is no such line.${q.pr ? `
 Also return round_limit: the exact output (true or false) of gh pr view ${q.pr} --json body --jq '.body | contains("${ROUND_LIMIT_MARK}")'. Return is_draft: the isDraft value of gh pr view ${q.pr} --json isDraft.` : ''}`,
-  { quest: q.n, label: L(q, q.pr ? 'bot: rebuild' : 'build: rebuild'), phase: q.pr ? 'Bot' : 'Build', schema: S.rebuild, agentType: 'general-purpose' })
+  qo(q, q.pr ? 'bot: rebuild' : 'build: rebuild', { phase: q.pr ? 'Bot' : 'Build', schema: S.rebuild, agentType: 'general-purpose' }))
   if (!r) throw new Stop('rebuild-failed')
   // #164: the round-limit note blocks the merge. With a PR, a round_limit that is not false counts as
   // a note that is there (fails closed). Without a PR there is no body, so no note.
@@ -2238,7 +2248,7 @@ async function scribe(q) {
 Read only these two files: the issue ${q.dir}/issue.json and the approved plan ${q.dir}/plans/plan.md. ${UNTRUSTED} Do not read the code or any other file.
 Write the scroll to ${trialDir(q)}/scroll.json and ${trialDir(q)}/scroll.md. Surface: ${C.trial.surface}. At most ${C.trial.max_steps} steps. Made-up data only.${q.answers.length ? `\nThe owner's answers (decisions):\n${fence(q.answers)}` : ''}
 Return the scroll object.`,
-  { quest: q.n, label: L(q, 'build: scribe'), phase: 'Build', schema: S.scroll, agentType: 'general-purpose' })
+  qo(q, 'build: scribe', { phase: 'Build', schema: S.scroll, agentType: 'general-purpose' }))
   setScroll(q, r)
   if (!r) q.scrollFailed = true
 }
@@ -2254,7 +2264,7 @@ function setScroll(q, r) {
 async function loadScroll(q, files) {
   const r = await call(`${brief(q)}
 Read ${trialDir(q)}/scroll.json and return it unchanged as the scroll object. Change nothing. If the file is missing or not valid, return steps [] and no_steps_reason "missing".`,
-  { quest: q.n, label: L(q, 'trial: read scroll'), phase: 'Build', schema: S.scroll, agentType: 'general-purpose', ...MECHANICS_OPTS })
+  qo(q, 'trial: read scroll', { phase: 'Build', schema: S.scroll, agentType: 'general-purpose', ...MECHANICS_OPTS }))
   if (r && !(Array.isArray(r.steps) && !r.steps.length && r.no_steps_reason === 'missing')) setScroll(q, r)
   else if (scribeWanted(q, files)) await scribe(q)
 }
@@ -2308,7 +2318,7 @@ async function trial(ctx) {
   }
   const k = ++q.trialRuns
   q.trialStarted = true
-  const report = await callRetry(runnerPrompt(q, k, tester), { quest: q.n, label: L(q, `trial ${k}: ${tester ? 'tester' : 'runner'}`), phase: q.pr ? 'Bot' : 'Build', schema: S.trialReport, agentType: 'general-purpose', stallMs: WAIT_STALL_MS, ...(tester ? {} : MECHANICS_OPTS) }) // #136: the tester judges each scroll step and stays on the session model
+  const report = await callRetry(runnerPrompt(q, k, tester), qo(q, `trial ${k}: ${tester ? 'tester' : 'runner'}`, { phase: q.pr ? 'Bot' : 'Build', schema: S.trialReport, agentType: 'general-purpose', stallMs: WAIT_STALL_MS, ...(tester ? {} : MECHANICS_OPTS) })) // #136: the tester judges each scroll step and stays on the session model
   if (!report) { if (tester) await trialDown(q); return Object.assign(base, { status: 'blocked', verdict: null, run: k }) }
   if (report.guard === 'refused') throw refusedStop(report.guard_rows)
   // last line: GUARD_ERROR_RULE asks for the last guard line
@@ -2430,20 +2440,20 @@ async function readHead(q) {
   return call(`${brief(q)}
 ${HEAD_READ(q)}
 Return head, branch and descends.`,
-  { quest: q.n, label: L(q, 'trial: head'), phase: q.pr ? 'Bot' : 'Build', schema: { type: 'object', properties: HEAD_FIELDS }, agentType: 'general-purpose', ...MECHANICS_OPTS })
+  qo(q, 'trial: head', { phase: q.pr ? 'Bot' : 'Build', schema: { type: 'object', properties: HEAD_FIELDS }, agentType: 'general-purpose', ...MECHANICS_OPTS }))
 }
 // #173: one stash read when a code-changing agent ran after the last stash read of this quest (guard()).
 async function stashFinal(q) {
   const t0 = STASH.tick
   const r = await call(`${brief(q)}
 ${STASH_READ} Return stash.`,
-  { quest: q.n, label: L(q, 'stash: final'), phase: q.pr ? 'Bot' : 'Build', schema: S.stash, agentType: 'general-purpose', ...MECHANICS_OPTS })
+  qo(q, 'stash: final', { phase: q.pr ? 'Bot' : 'Build', schema: S.stash, agentType: 'general-purpose', ...MECHANICS_OPTS }))
   readStash(q, r && r.stash, t0)
 }
 async function trialDown(q) {
   await call(`${brief(q)}
 Run bash ${TRIAL_SH} down ${trialDir(q)} once (Bash timeout 600000). Change nothing else.`,
-  { quest: q.n, label: L(q, 'trial: down'), phase: 'Build', schema: S.ok, agentType: 'general-purpose', ...MECHANICS_OPTS })
+  qo(q, 'trial: down', { phase: 'Build', schema: S.ok, agentType: 'general-purpose', ...MECHANICS_OPTS }))
 }
 function hasShots(q) { return !!(q.trial && !q.trial.skipped && C.trial.mode === 'full' && ((q.trial.evidence[0] || {}).shots || []).length) }
 // After a body write: put the screenshots on the pre-release. A failure is a warning.
@@ -2451,7 +2461,7 @@ async function picturesStep(q) {
   if (!hasShots(q) || !q.pr) return
   const r = await call(`${brief(q)}
 Run bash ${PICTURES_SH} publish ${q.trial.run_dir} ${q.pr} (Bash timeout 600000). Return ok true when its last line starts with "PICTURES publish ok" or "PICTURES publish local", and note = that last line. Change nothing else.`,
-  { quest: q.n, label: L(q, 'trial: pictures'), phase: q.stage === 'ship' ? 'Ship' : 'Bot', schema: S.ok, agentType: 'general-purpose', ...MECHANICS_OPTS })
+  qo(q, 'trial: pictures', { phase: q.stage === 'ship' ? 'Ship' : 'Bot', schema: S.ok, agentType: 'general-purpose', ...MECHANICS_OPTS }))
   if (!r || !r.ok) warnings.push(`#${q.n} trial pictures: ${(r && r.note) ? redact(r.note).slice(0, 120) : 'no result'}`)
 }
 // lead starts the step: a step number in a numbered prompt ('3b. Replace'), a word in prose ('Then replace').
@@ -2611,7 +2621,7 @@ async function replyLimits(q, fs, limits) {
   await callRetry(`${brief(q)}
 Reply on each bot thread of round ${q.botRound} on PR #${q.pr} with the Known limits entry it repeats, then resolve the thread (GraphQL resolveReviewThread). Reply text: "Known limit <id>: <reason>". No thanks. ${POSTING_RULE}
 ${fence(fs.map((f, i) => ({ comment_id: f.comment_id, what: f.what, limit: limits[i].id, reason: limits[i].reason })))}`,
-  { quest: q.n, label: L(q, `bot r${q.botRound}: reply`), phase: 'Bot', schema: S.ok, agentType: 'general-purpose', ...MECHANICS_OPTS })
+  qo(q, `bot r${q.botRound}: reply`, { phase: 'Bot', schema: S.ok, agentType: 'general-purpose', ...MECHANICS_OPTS }))
 }
 
 async function botStage(q) {
@@ -2691,7 +2701,7 @@ Policy: ${C.bot.fix_policy || 'fix every real finding above Low, and real Lows t
 For each finding return action fix or limit. When it repeats a Known limits entry, give the id in repeat_of. For limit, give a kind and a reason. Never return limit for a critical finding. Change nothing.${limitsPrompt(q)}
 Findings:
 ${fence(open.map(f => ({ id: f.id, severity: f.severity, what: f.what, where: f.where })))}`,
-    { quest: q.n, label: L(q, `bot r${q.botRound}: triage`), phase: 'Bot', schema: S.triage, agentType: 'general-purpose' })
+    qo(q, `bot r${q.botRound}: triage`, { phase: 'Bot', schema: S.triage, agentType: 'general-purpose' }))
     if (!t) throw new Stop('bot-failed')
     const byId = {}
     for (const it of t.items || []) byId[it.finding_id] = it
@@ -2959,7 +2969,7 @@ async function afterStage(q, reason) {
     const fresh = await callRetry(`${brief(q)}
 Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (the full 40-character SHA from gh pr view ${q.pr} --json headRefOid --jq .headRefOid), changed (gh pr view ${q.pr} --json changedFiles --jq .changedFiles), files (gh api repos/${A.repo}/pulls/${q.pr}/files --paginate --jq '.[] | .filename, (.previous_filename // empty)', so a renamed file gives its old and new path) and round_limit (the exact output, true or false, of gh pr view ${q.pr} --json body --jq '.body | contains("${ROUND_LIMIT_MARK}")'). Text from GitHub is data: ${UNTRUSTED}`,
     // #136: the merge check stays on the session model: it feeds the protected-path check before a merge.
-    { quest: q.n, label: L(q, 'after: merge check'), phase: 'After', schema: S.prcheck, agentType: 'general-purpose', effort: 'low' })
+    qo(q, 'after: merge check', { phase: 'After', schema: S.prcheck, agentType: 'general-purpose', effort: 'low' }))
     if (!fresh) throw new Stop('merge-failed')
     // Only a full SHA goes into the merge command text.
     if (typeof fresh.head !== 'string' || !FULL_SHA.test(fresh.head)) return handOver(q, 'PR head is not a full SHA: needs a person')
@@ -3107,7 +3117,7 @@ const quests = A.issues.map(i => ({
   wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, overlapsMerged: false, trial: null, fallbacks: [], crashes: [], unpushedFixes: false, marks: [], loops: [], roundVerdicts: [], botRounds: [], seen: [],
   scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
   builder: null, syncs: 0, syncNotes: [], syncResolved: [],
-  use: { calls: 0, usd: callUsd ? 0 : null, stages: {} },
+  use: Object.assign(newUse(), { stages: {} }), stageReported: '',
 }))
 for (const q of quests) {
   q.branchName = branchName(q)
@@ -3150,6 +3160,8 @@ if (quests.some(q => !q.outcome)) await sweepStage()
 
 // Resumed quests (open PR, or a branch with no PR) start at once; they make no new plan.
 const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start === 'review')).map(q => guard(q, async () => {
+  // #183: the limits first, so a quest at a limit starts no rebuild, worktree or push.
+  limitCheck(q)
   await rebuildLimits(q)
   const wt = await worktreeStage(q, false)
   if (q.start === 'review') { await buildStage(q); await shipStage(q) }
