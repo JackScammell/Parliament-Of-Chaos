@@ -105,7 +105,7 @@ and does not count under `by_hand`.
 
 It prints a stats JSON: `quests`, `by_hand` (issues with no readable newest log),
 `outcomes`, `clean_merges`, `stages`, `loops`, `bot_cap`, `fallbacks`, `stop_reasons`,
-`known_limits`, `reviewer_runs` (`quests`, `total`, `median` and `mean` of the logs that have the count; reviewer agents of this run only; retries, fixer and panel picker agents are not counted; `crashes` and `fallbacks` show most retries; the moot uses the newest run only, so an earlier run of the same issue, for example the plan run, is not in the moot figure) and `problems`. A problem is `{ code, detail }`. The codes and
+`known_limits`, `reviewer_runs` (`quests`, `total`, `median` and `mean` of the logs that have the count; see docs/quest.md, "Reviewer count") and `problems`. A problem is `{ code, detail }`. The codes and
 thresholds are in `docs/quest.md`, "Moot". The limit for a slow stage is the
 constant `SLOW_STAGE_MINUTES` at the top of `moot.py`.
 

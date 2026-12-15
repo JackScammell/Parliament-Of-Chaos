@@ -655,7 +655,7 @@ codes, so it holds no transcript text and no personal data:
   count of known limits, the count of automatic Low limits (`low_limits`), the
   count of flaky trial checks (`flaky_checks`, only of the trials the quest kept),
   the count of reviewer agents that started (`reviewer_runs`, and `reviewers` in each
-  loop entry; reviewer agents of this run only; retries, fixer and panel picker agents are not counted; `crashes` and `fallbacks` show most retries; the moot uses the newest run only, so an earlier run of the same issue, for example the plan run, is not in the moot figure),
+  loop entry; see "Reviewer count" below),
   and the seconds each stage took.
 
 There is no `tokens` key: the Workflow result gives no token counts today.
@@ -694,7 +694,15 @@ no readable newest log show as "done by hand". Each unreadable log adds 1 to
 `unreadable-log`, newest or not. A comments file that is missing or is not a JSON
 list adds 1 to `unreadable-log` and does not count as "done by hand".
 
-The stats key `reviewer_runs` gives `quests`, `total`, `median` and `mean` of the reviewer count for the newest log of each issue. A log with no count (an old log) is left out.
+The stats key `reviewer_runs` gives `quests`, `total`, `median` and `mean` of the reviewer count for the newest log of each issue. A log with no count (an old log) is left out. A log with a count of 0 is kept.
+
+Reviewer count: `reviewer_runs` counts the reviewer agents that started in this run only.
+It does not count a retry, a fallback agent, a fixer or a panel picker.
+The `crashes` and `fallbacks` keys record the retries and the fallbacks.
+The moot reads only the newest log of each issue.
+An earlier run of the same issue, for example the plan run, is not in the figure.
+The quest writes 0 when the count is not a whole number of 0 or more.
+Only a log from before #182 has no `reviewer_runs` key, and the log table shows it as `unknown`.
 
 It writes the report `docs/findings/<until>-moot.md` in the shared report format (`src/findings/TEMPLATE.md`, also used by `/chaos:scry`) and proposes one change for
 each problem. Each proposal has an owner tag: `repo` (a file of this repository)

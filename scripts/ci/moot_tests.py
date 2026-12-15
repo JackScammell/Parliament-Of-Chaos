@@ -165,6 +165,10 @@ check("render: a log without reviewer_runs gives None and the row says unknown",
 lv = block(render(dict(ok, loops=dict(ok["loops"], build=[{"reviewers": True}, {"reviewers": -1}, {"reviewers": "3"}, {}, {"reviewers": 4}]))))
 check("render: a bad loop reviewers gives None", [e["reviewers"] for e in lv["loops"]["build"]] == [None, None, None, None, 4], lv["loops"]["build"])
 
+fx = block(render(ok))
+check("render: the fixture reviewer_runs 10 and the loop reviewers 5, 3, 2 are read back",
+      fx["reviewer_runs"] == 10 and [e["reviewers"] for st in ("plan", "build", "bot_fix") for e in fx["loops"][st]] == [5, 3, 2], fx["loops"])
+
 # summarise
 # filter-comments (the Step 3 filter of commands/moot.md)
 fc_in = [[{"user": {"login": "someone"}, "author_association": "OWNER", "created_at": "2026-01-02T00:00:00Z",
@@ -204,6 +208,11 @@ s, codes = summarise("a", {1: L(1), 2: L(2, fallbacks={"grumpy-a": 1}), 3: L(3, 
 check("summarise: reviewer_runs has no value for logs without the key", s["reviewer_runs"] == {"quests": 0, "total": 0, "median": None, "mean": None}, s["reviewer_runs"])
 sr, _ = summarise("rr", {1: L(1, runs=10), 2: L(2, runs=5), 3: L(3, runs=2), 4: L(4)})
 check("summarise: reviewer_runs counts only logs with a value", sr["reviewer_runs"] == {"quests": 3, "total": 17, "median": 5, "mean": 5.7}, sr["reviewer_runs"])
+sz, _ = summarise("rr0", {1: L(1, runs=0), 2: L(2, runs=4), 3: L(3)})
+check("summarise: a log with reviewer_runs 0 counts, a log without the key does not",
+      sz["reviewer_runs"] == {"quests": 2, "total": 4, "median": 2.0, "mean": 2.0}, sz["reviewer_runs"])
+sv, _ = summarise("rrev", {1: L(1, runs=7), 2: L(2, runs=8)})
+check("summarise: an even count gives the float median", sv["reviewer_runs"]["median"] == 7.5, sv["reviewer_runs"])
 check("summarise: quests and by_hand", s["quests"] == 9 and s["by_hand"] == [9, 11], s)
 md = os.path.join(work, "a"); os.remove(os.path.join(md, "comments-11.json"))
 ms = json.loads(subprocess.run([sys.executable, os.path.join(root, "src", "moot", "moot.py"), "summarise", "--issues", os.path.join(md, "issues.json"), "--comments-dir", md, "--since", "2026-01-01", "--until", "2026-01-08"], capture_output=True, text=True, cwd=work).stdout)
