@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, roundLimitBanner }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -695,6 +695,7 @@ const DEFAULT = [
   [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }],
   [/build: implement$/, { ok: true, head_sha: H1 }],
   [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1 }],
+  [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2, is_draft: true }],
   [/rebuild$/, { limits: [], dropped: [], max_id: 0 }],
   // The wait step returns a hint only (#134); the read step returns the verdict, findings and files.
   [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
@@ -708,7 +709,7 @@ const DEFAULT = [
   [/sync: push$/, p => ({ head: (p.match(/The expected head is ([0-9a-f]{40})\./) || [])[1], pushed: true, on_remote: true, posted_at: '2026-01-01T01:00:00Z' })],
   [/: push/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
   [/(: reply|hand over)$/, ok],
-  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'] }],
+  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false }],
   [/after: merge$/, { merged: true }],
   [/build: scribe$/, { surface: 'web', preconditions: [], steps: [{ id: 'S1', from: 'issue: Done looks like 1', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }],
   [/trial \d+: (runner|tester)$/, p => passReport(p)],
@@ -729,6 +730,8 @@ function passReport(p, over = {}) {
     checks: Array.from({ length: n }, (_, i) => ({ i: i + 1, command: 'c', status: 'pass', seconds: 1 })), up: tester ? 'pass' : 'skipped', steps }, over)))
 }
 
+// #164: a merge-check answer with no round-limit note; a case that leaves round_limit out tests the fail-closed rule.
+const MCK = o => (o && typeof o === 'object' ? { round_limit: false, ...o } : o)
 const PBS = 'abcdef0123456789abcdef0123456789abcdef01'
 const PB = '/tmp/cq/plan-base-abcdef012345'
 
@@ -1037,34 +1040,34 @@ const cases_ = [
   ['merge check: fresh PR file list and head decide again; the merge is pinned to the head', async () => {
     const ok_ = await run(ONE, MERGE)
     check('merge check: runs before the merge, merge pins the head', ok_.idx(/after: merge check$/) >= 0 && ok_.idx(/after: merge check$/) < ok_.idx(/after: merge$/) && new RegExp(`--match-head-commit ${H1}`).test(ok_.find(/after: merge$/).prompt))
-    const prot = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 2, files: ['src/a.js', '.github/workflows/gate.yml'] }]])
+    const prot = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, changed: 2, files: ['src/a.js', '.github/workflows/gate.yml'] })]])
     check('merge check: a protected file in the fresh list -> no merge', !prot.has(/after: merge$/) && /touches protected files/.test(prot.q(1).line), prot.q(1).line)
-    const moved = await run(ONE, MERGE, [[/after: merge check$/, { head: H9, changed: 1, files: ['src/a.js'] }]])
+    const moved = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H9, changed: 1, files: ['src/a.js'] })]])
     check('merge check: head moved -> no merge', !moved.has(/after: merge$/) && /head changed before the merge/.test(moved.q(1).line), moved.q(1).line)
-    const none = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 0, files: [] }]])
+    const none = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, changed: 0, files: [] })]])
     check('merge check: empty fresh list -> no merge', !none.has(/after: merge$/) && /PR file list unknown/.test(none.q(1).line), none.q(1).line)
     const nul = await run(ONE, MERGE, [[/after: merge check/, null]])
     check('merge check: no result -> merge-failed after one re-dispatch, no merge', nul.q(1).result === 'merge-failed' && nul.count(/after: merge check/) === 2 && !nul.has(/after: merge$/), nul.q(1))
     const FULL = 'abc1234' + 'd'.repeat(33)
-    const short = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1234' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
+    const short = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1234' })], [/after: merge check$/, MCK({ head: FULL, changed: 1, files: ['src/a.js'] })]])
     check('merge check: short SHA from the bot read matches the full SHA -> merged, pinned to the full SHA', short.q(1).result === 'merged' && new RegExp(`--match-head-commit ${FULL}`).test(short.find(/after: merge$/).prompt), short.q(1))
-    const rev = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: FULL })], [/after: merge check$/, { head: 'abc1234', changed: 1, files: ['src/a.js'] }]])
+    const rev = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: FULL })], [/after: merge check$/, MCK({ head: 'abc1234', changed: 1, files: ['src/a.js'] })]])
     check('merge check: a short fresh SHA -> no merge', !rev.has(/after: merge$/) && /PR head is not a full SHA/.test(rev.q(1).line), rev.q(1).line)
     for (const head of [FULL.toUpperCase(), `${FULL} --admin`, `--admin ${FULL}`, '', 42]) {
-      const bad = await run(ONE, MERGE, [[/after: merge check$/, { head, changed: 1, files: ['src/a.js'] }]])
+      const bad = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head, changed: 1, files: ['src/a.js'] })]])
       check(`merge check: fresh head ${JSON.stringify(head)} -> no merge`, !bad.has(/after: merge$/) && /PR head is not a full SHA/.test(bad.q(1).line), bad.q(1).line)
     }
-    const other = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1235' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
+    const other = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc1235' })], [/after: merge check$/, MCK({ head: FULL, changed: 1, files: ['src/a.js'] })]])
     check('merge check: a different short SHA -> no merge', !other.has(/after: merge$/) && /head changed before the merge/.test(other.q(1).line), other.q(1).line)
-    const tiny = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc' })], [/after: merge check$/, { head: FULL, changed: 1, files: ['src/a.js'] }]])
+    const tiny = await run(ONE, MERGE, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: 'abc' })], [/after: merge check$/, MCK({ head: FULL, changed: 1, files: ['src/a.js'] })]])
     check('merge check: a SHA prefix under 7 characters -> no merge', !tiny.has(/after: merge$/) && /head changed before the merge/.test(tiny.q(1).line), tiny.q(1).line)
-    const big = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 3000, files: ['src/a.js'] }]])
+    const big = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, changed: 3000, files: ['src/a.js'] })]])
     check('merge check: 3000 changed files -> no merge', !big.has(/after: merge$/) && /PR file list may be incomplete/.test(big.q(1).line), big.q(1).line)
-    const noCount = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, files: ['src/a.js'] }]])
+    const noCount = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, files: ['src/a.js'] })]])
     check('merge check: no changed-file count -> no merge', !noCount.has(/after: merge$/) && /PR file list may be incomplete/.test(noCount.q(1).line), noCount.q(1).line)
-    const cut = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 40, files: Array.from({ length: 30 }, (_, n) => `src/f${n}.js`) }]])
+    const cut = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, changed: 40, files: Array.from({ length: 30 }, (_, n) => `src/f${n}.js`) })]])
     check('merge check: 30 files for 40 changed -> no merge', !cut.has(/after: merge$/) && /PR file list may be incomplete/.test(cut.q(1).line), cut.q(1).line)
-    const dup = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 2, files: ['src/a.js', 'src/a.js'] }]])
+    const dup = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, changed: 2, files: ['src/a.js', 'src/a.js'] })]])
     check('merge check: a repeated path does not count twice -> no merge', !dup.has(/after: merge$/) && /PR file list may be incomplete/.test(dup.q(1).line), dup.q(1).line)
   }],
   ['bot wait: a /council round is found by the review, not by the PR head', async () => {
@@ -1088,7 +1091,7 @@ const cases_ = [
     const SM = { state: 'merged', head: H5, old_head: H1, base_sha: H9, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md'], from_base: [], changed_vs_base: ['src/a.js'] }
     const syncOnce = [/sync: merge$/, (p, k) => (k === 2 ? SM : { state: 'current', head: H1 })]
     const wait2 = [/bot read (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: m[1] === '1' ? H1 : H5 })]
-    const check2 = (second) => [/after: merge check$/, (p, k) => (k === 1 ? { head: H1, changed: 1, files: ['src/a.js'] } : second)]
+    const check2 = (second) => [/after: merge check$/, (p, k) => MCK(k === 1 ? { head: H1, changed: 1, files: ['src/a.js'] } : second)]
     const ok2 = check2({ head: H5, changed: 1, files: ['src/a.js'] })
     const mergeOnce = [/after: merge$/, (p, k) => (k === 1 ? behind : { merged: true })]
     const once = await run(ONE, MB2, [mergeOnce, syncOnce, wait2, ok2])
@@ -1113,7 +1116,7 @@ const cases_ = [
     // Behind twice with a real second sync: the sync round counts against merge.max_bot_rounds.
     const SM2 = Object.assign({}, SM, { head: H3, old_head: H5, pr_files: ['src/a.js'] })
     const wait3 = [/bot read (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: m[1] === '1' ? H1 : (m[1] === '2' ? H5 : H3) })]
-    const ck3 = [/after: merge check$/, (p, k) => ({ head: k === 1 ? H1 : (k === 2 ? H5 : H3), changed: 1, files: ['src/a.js'] })]
+    const ck3 = [/after: merge check$/, (p, k) => MCK({ head: k === 1 ? H1 : (k === 2 ? H5 : H3), changed: 1, files: ['src/a.js'] })]
     const cnt = await run(ONE, MB2, [[/after: merge$/, behind], [/sync: merge$/, (p, k) => (k === 2 ? SM : (k === 4 ? SM2 : { state: 'current', head: H1 }))], wait3, ck3])
     check('behind twice, two syncs: bot round 3 is above max_bot_rounds 2 -> hand-over', cnt.q(1).result === 'handed-over' && cnt.count(/sync: push$/) === 2 && /bot round 3 is above merge\.max_bot_rounds \(2\)/.test(cnt.q(1).line), cnt.q(1).line)
     const curBehind = await run(ONE, MERGE, [[/after: merge$/, behind]])
@@ -1525,7 +1528,7 @@ const cases_ = [
     const sy = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { head: H9 })]])
     check('sync never adopts another head: no head read, no push, undo, sync-checks-failed with a detail', !sy.has(/trial: head$/) && !sy.has(/sync: push$/) && sy.has(/sync: undo$/) && sy.q(1).result === 'sync-checks-failed' && (sy.q(1).detail.checks || []).length > 0 && /trial: blocked \(head difference\)/.test(sy.q(1).line), sy.q(1))
     // 9. Guard: after never adopts another head.
-    const moved = [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, { head: H5, changed: 1, files: ['src/a.js'] }], [/trial 2: runner$/, p => passReport(p, { head: H9 })]]
+    const moved = [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'] })], [/trial 2: runner$/, p => passReport(p, { head: H9 })]]
     const af = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE), moved)
     check('after never adopts another head: no head read, no merge, no merge command with the other head', af.has(/trial 2: runner$/) && !af.has(/trial: head$/) && !af.has(/after: merge$/) && !af.calls.some(c => /merge/.test(c.label) && c.prompt.includes(H9)) && /trial not passed on the PR head/.test(af.q(1).line), af.q(1).line)
   }],
@@ -1604,7 +1607,7 @@ const cases_ = [
   }],
   ['trial: pre-merge re-trial on a moved PR head', async () => {
     const CH = Object.assign({ checks: { commands: ['npm test'] } }, MERGE)
-    const moved = [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, { head: H5, changed: 1, files: ['src/a.js'] }]]
+    const moved = [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'] })]]
     const r = await run(ONE, CH, moved)
     check('re-trial: one more runner before the merge, whose block goes in the merge prompt', r.idx(/trial 2: runner$/) > r.idx(/bot wait 1$/) && r.idx(/trial 2: runner$/) < r.idx(/after: merge$/) && /chaos:trial evidence[\s\S]*`5555555`/.test(r.find(/after: merge$/).prompt) && r.q(1).result === 'merged', r.calls.map(c => c.label))
     const gBot = await run(ONE, CH, moved.concat([[/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })]]))
@@ -2121,6 +2124,7 @@ const cases_ = [
     const capped = (extra, cap = 3) => base(['src/new.js'], extra, { loops: { max_rounds: cap } })
     const A3 = await capped([[/build r4: correctness$/, rejNew]])
     check('cap: a failed check at the cap stops', A3.q(1).result === 'build-not-converged' && A3.has(/build r4: correctness$/) && !A3.has(/build r5: /), A3.q(1))
+    check('#164 cap: a late check past the cap opens one draft PR after round 4', A3.count(/ship: draft$/) === 1 && A3.idx(/ship: draft$/) > A3.idx(/build r4: correctness$/) && !A3.has(/ ship$/) && A3.q(1).detail.draft.pr === 100, A3.calls.map(c => c.label).slice(-4))
     check('log (late check past the cap): a build loop of 4 rounds, not-converged', JSON.stringify(A3.q(1).log.loops.build.map(l => [l.rounds, l.reason])) === '[[4,"not-converged"]]', A3.q(1).log.loops)
     const B3 = await capped([])
     check('cap: a passing check past the cap goes on to ship', B3.has(/build r4: correctness$/) && B3.has(/ ship$/) && B3.q(1).result === 'handed-over', B3.q(1))
@@ -2168,6 +2172,7 @@ const cases_ = [
     check('bot-fix: round 4 reads the new file', r.calls.filter(c => /bot-fix r4: (correctness|grumpy-security-nag)$/.test(c.label)).length === 2 && r.calls.filter(c => /bot-fix r4: (?!diff|grumpy-)/.test(c.label)).every(c => c.prompt.includes('"src/new.js"')) && r.calls.filter(c => /bot-fix r4: grumpy-/.test(c.label)).every(c => !c.prompt.includes('Scope: only these files') && c.prompt.includes('Scope: only the commits since')))
     const cap = await run(ONE, { loops: { max_fix_rounds: 3 } }, rules([[/bot-fix r4: correctness$/, rejIn('src/new.js')]]))
     check('bot-fix: a failed check at the cap stops', cap.q(1).result === 'botfix-not-converged', cap.q(1))
+    check('#164 bot-fix cap: no draft step', !cap.has(/ship: draft$/))
     const bf = cap.q(1).log.loops.bot_fix
     check('log (bot-fix cap): the last loop is not-converged at round 4 for bot round 1 or more', bf.length > 0 && bf[bf.length - 1].reason === 'not-converged' && bf[bf.length - 1].rounds === 4 && bf[bf.length - 1].bot_round >= 1, bf)
     check('log (bot-fix cap): verdicts carry each round and the bot round', [1, 2, 3, 4].every(n => cap.q(1).log.verdicts.some(v => v.stage === 'bot-fix' && v.bot_round >= 1 && v.round === n)), cap.q(1).log.verdicts)
