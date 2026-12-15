@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.40.0] - 2026-12-15
+
 ### Added
 
 - **/chaos:quest: a draft pull request at the build round limit (#164).** When the build review loop stops at the round limit, the quest pushes the branch and opens a draft pull request. The open findings are Known limits, and a note at the top blocks the automatic merge until a person deletes it. A Critical finding stops the push. A High finding from a security, personal-data or standards reviewer stops it too, and so does a silent security, personal-data or standards reviewer. The quest does not wait for the review bot.
@@ -1652,6 +1654,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.40.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.39.0...v1.40.0
 [1.39.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.38.0...v1.39.0
 [1.38.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.37.0...v1.38.0
 [1.37.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.36.0...v1.37.0
