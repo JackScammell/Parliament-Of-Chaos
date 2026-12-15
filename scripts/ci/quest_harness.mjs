@@ -2876,7 +2876,8 @@ cases_.push(['#173: a read that started before an entry was seen does not report
   let now = []
   let p2called, p1returned, overlap = true
   // A wait that never ends fails the case instead of hanging the harness.
-  const capped = p => Promise.race([p, new Promise(res => setTimeout(() => { overlap = false; res() }, 2000))])
+  // The 2 s cap turns a missing overlap into a FAIL, not a hang. It is cancelled once p settles.
+  const capped = p => { let t; return Promise.race([p.then(() => clearTimeout(t)), new Promise(res => { t = setTimeout(() => { overlap = false; res() }, 2000) })]) }
   const called2 = capped(new Promise(res => { p2called = res }))
   const returned1 = capped(new Promise(res => { p1returned = res }))
   const rules = [
