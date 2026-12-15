@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **/chaos:quest: a draft pull request at the build round limit (#164).** When the build review loop stops at the round limit, the quest pushes the branch and opens a draft pull request. The open findings are Known limits, and a note at the top blocks the automatic merge until a person deletes it. A Critical finding, a High security, personal-data or standards finding, or a silent security reviewer stops the push. The quest does not wait for the review bot.
+- **/chaos:quest: a draft pull request at the build round limit (#164).** When the build review loop stops at the round limit, the quest pushes the branch and opens a draft pull request. The open findings are Known limits, and a note at the top blocks the automatic merge until a person deletes it. A Critical finding stops the push. A High finding from a security, personal-data or standards reviewer stops it too, and so does a silent security, personal-data or standards reviewer. The quest does not wait for the review bot.
 
 ### Fixed
 

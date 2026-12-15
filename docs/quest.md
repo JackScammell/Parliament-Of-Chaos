@@ -515,9 +515,11 @@ The draft pull request has:
   Risks. Each reviewer with no result is a Medium entry.
 - A note at the top of the body, between `<!-- chaos:quest round-limit -->` and
   `<!-- /chaos:quest round-limit -->`. It gives the round, the open findings by
-  severity and the trial result. When the trial ran on another head than the
-  pushed head, the note says that the result is stale, and the result line ends
-  with "the trial evidence is not for the PR head".
+  severity and the trial result. The note is written before the push, so it
+  compares the trial head with the head at the round limit. When they differ,
+  the note says that the result is stale. The result line compares the trial
+  head with the head that the push put in the pull request. When they differ,
+  it ends with "the trial evidence is not for the PR head".
 
 The quest always opens it as a draft, whatever `pr.draft` says. Then the quest
 stops. It does not wait for the review bot, request a review or merge. The
@@ -532,8 +534,8 @@ The quest pushes nothing, and the result line says why, when:
    personal-data reviewer, the `standards` council angle or a charter extra
    angle with `floor: true`
    (`a high security or personal-data finding is open; no draft PR opened`).
-3. A security floor reviewer or the personal-data reviewer gave no result
-   (`the security floor gave no result at the round limit; no draft PR opened`).
+3. One of the reviewers in rule 2 gave no result
+   (`a security, personal-data or standards reviewer gave no result at the round limit; no draft PR opened`).
 
 A High finding from another source, for example the trial, does not stop the
 push. When the push or the pull request fails, the result line says
@@ -542,7 +544,8 @@ push. When the push or the pull request fails, the result line says
 To accept the work, do one of these:
 
 - Delete the round-limit note from the pull request body. A later run then
-  treats the pull request as any other open pull request.
+  treats the pull request as any other open pull request. When a later run
+  cannot read whether the note is there, it acts as if the note is there.
 - Merge the pull request by hand.
 
 While the note is in the body, the quest never merges the pull request

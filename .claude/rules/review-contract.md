@@ -77,7 +77,7 @@ request. Do not apply the PR round table to a loop round.
 - The loop **stops** when every reviewer approves, or when every open finding repeats a Known
   limits entry from an **earlier** loop round. A `REJECT` with no findings, or no result, never
   passes. At the round cap the loop stops and asks the person (`/chaos:quest` opens a draft
-  pull request at the build cap; see `docs/quest.md`).
+  pull request at the build cap unless a push is refused; see `docs/quest.md`).
 - From loop round 3 (`low_stop_from_round`), the loop also stops when every open finding is Low
   (`low-only`). The quest writes each of those Lows to Known limits with the reason
   "Low, after round N". With a cap below 3, the stop starts at the cap. A `REJECT` never
