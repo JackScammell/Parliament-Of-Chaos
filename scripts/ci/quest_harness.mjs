@@ -2661,7 +2661,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     const ok_ = await run(RESUME, MERGE, [RB({ round_limit: false, is_draft: false })])
     check('#164 T-4: round_limit false, is_draft false -> merged', ok_.q(1).result === 'merged', ok_.q(1).line)
     const br = await run([{ n: 1, branch: 'issue-1-x' }], {})
-    check('#164 T-4: the no-PR build rebuild prompt does not ask for round_limit', br.has(/build: rebuild$/) && !/round_limit/.test(br.find(/build: rebuild$/).prompt) && !/round_limit/.test(br.find(/build: rebuild$/).prompt), br.calls.map(c => c.label))
+    check('#164 T-4: the no-PR build rebuild prompt asks for neither round_limit nor is_draft', br.has(/build: rebuild$/) && !/round_limit/.test(br.find(/build: rebuild$/).prompt) && !/is_?draft/i.test(br.find(/build: rebuild$/).prompt), br.calls.map(c => c.label))
   }])
   cases_.push(['#164 review fixes: the push prompts always keep the note', async () => {
     // SEC-4: the keep rule is in every body-edit push prompt, with or without a note seen at the rebuild.
