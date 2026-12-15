@@ -477,6 +477,29 @@ function sameSha(full, known) {
 }
 function sameHead(a, b) { return sameSha(a, b) || sameSha(b, a) }
 
+// #162: the head that git reports is the truth; an agent report of a head is only a hint.
+// HEAD_READ is the one prompt fragment that reads the worktree head, and HEAD_FIELDS its result
+// fields. writeDiff() and readHead() both use them. descends is left out on an unclear answer.
+function HEAD_READ(q) {
+  const pushed = /^[0-9a-f]{40}$/.test(String(q.pushedHead || '')) ? ` Run git -C ${q.wt} merge-base --is-ancestor ${q.pushedHead} HEAD: return descends true on exit 0 and false on exit 1; on any other exit leave descends out.` : ''
+  return `Read the worktree head: run git -C ${q.wt} rev-parse HEAD (return it as head, the full 40-character SHA) and git -C ${q.wt} symbolic-ref --short -q HEAD (return it as branch, "" when it prints nothing).${pushed} The quest branch is \`${q.branchName}\`. Change nothing.`
+}
+const HEAD_FIELDS = { head: { type: 'string' }, branch: { type: 'string' }, descends: { type: 'boolean' } }
+// The only place that judges a head. pinned: sync and after, where the head is never adopted.
+// expected: the quest's head; measured: the head the trial measured (unset for the loop read);
+// read: the git read ({ head, branch, descends }); branch: the quest branch; pushed: the last pushed head.
+// Results: same, pinned, moved (positive evidence only), unclear, adopt, rerun (the head moved after the trial).
+function headCheck({ pinned, expected, measured, read, branch, pushed }) {
+  if (measured && expected && sameHead(measured, expected)) return 'same'
+  if (pinned) return 'pinned'
+  const r = read || {}
+  const rb = typeof r.branch === 'string' ? r.branch : ''
+  if ((rb && rb !== branch) || (pushed && r.descends === false)) return 'moved'
+  if (typeof r.head !== 'string' || !/^[0-9a-f]{40}$/.test(r.head) || !rb || (pushed && r.descends !== true)) return 'unclear'
+  if (!measured || sameHead(r.head, measured)) return 'adopt'
+  return 'rerun'
+}
+
 // The check rows for the verdict and the PR table. Seconds come only from checks_line
 // (printed by trial.sh status); report.checks[].seconds is ignored.
 // Index and seconds are capped at 9 digits so Number() stays exact; a longer value makes the line unreadable.
@@ -1119,7 +1142,8 @@ const S = {
   fix: { type: 'object', properties: { head: STR, files_touched: STRS, files: STRS, open_questions: INT, refused: BOOL, guard_error: BOOL, guard: { type: 'array', items: GUARD_ROW }, outcomes: { type: 'array', items: { type: 'object', properties: { finding_id: STR, action: { type: 'string', enum: ['fixed', 'limit'] }, kind: { type: 'string', enum: BUILD.limit_kinds }, reason: STR }, required: ['finding_id', 'action'] } } }, required: ['outcomes'] },
   worktree: { type: 'object', properties: { path: STR, head: STR, ahead: INT, behind: INT, diverged: BOOL, mid_merge: BOOL }, required: ['path'] },
   implement: { type: 'object', properties: { ok: BOOL, head_sha: STR, tests: STR, refused: BOOL, guard: { type: 'array', items: GUARD_ROW } }, required: ['ok'] },
-  diff: { type: 'object', properties: { files: STRS, diff_file: STR }, required: ['files'] },
+  // #162: the diff step also reads the head from git (HEAD_READ).
+  diff: { type: 'object', properties: Object.assign({ files: STRS, diff_file: STR }, HEAD_FIELDS), required: ['files'] },
   panel: { type: 'object', properties: { agents: STRS, personal_data: BOOL }, required: ['agents'] },
   ship: { type: 'object', properties: { pr: INT, url: STR, head: STR, readback: STR }, required: ['pr', 'head'] },
   rebuild: { type: 'object', properties: { limits: { type: 'array', items: ENTRY }, dropped: STRS, max_id: INT, kind: STR }, required: ['limits'] },
@@ -1473,10 +1497,28 @@ function finishReview(q, ctx, r, a, round) {
 async function writeDiff(q, ctx, round) {
   const range = ctx.since ? `${ctx.since}..HEAD` : `origin/${q.base}...HEAD`
   const d = await timed(q, `${brief(q)}
-Write the review target files for ${ctx.stage} round ${round}. Run: git -C ${q.wt} diff ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and git -C ${q.wt} diff --name-only --no-renames ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files. Change nothing else. Return the changed file paths.`,
+Write the review target files for ${ctx.stage} round ${round}. Run: git -C ${q.wt} diff ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and git -C ${q.wt} diff --name-only --no-renames ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files. Change nothing else.
+${HEAD_READ(q)}
+Return the changed file paths, head, branch and descends.`,
   { label: L(q, `${ctx.stage} r${round}: diff`), phase: ctx.phase, schema: S.diff, agentType: 'general-purpose', ...MECHANICS_OPTS })
   if (!d) throw new Stop(`${ctx.name}-failed`)
+  ctx.headRead = { head: d.head, branch: d.branch, descends: d.descends }
   return d.files || []
+}
+// The stop when git clearly shows another branch, or a HEAD that does not follow the last pushed
+// commit. The detail holds only two short SHAs: no worktree path and no branch name.
+function movedStop(expected, git) {
+  const short = x => String(x || '').replace(/[^0-9a-f]/g, '').slice(0, 7)
+  return new Stop('worktree-moved', { expected: short(expected), git: short(git) })
+}
+// After the diff step of each loop round: the git head replaces the fixer's report (a hint only).
+function syncHead(q, ctx) {
+  const read = ctx.headRead || {}
+  const c = headCheck({ read, branch: q.branchName, pushed: q.pushedHead })
+  if (c === 'moved') throw movedStop(q.head, read.head)
+  if (c !== 'adopt' || sameSha(read.head, String(q.head || ''))) return
+  log(`#${q.n} ${ctx.stage} r${ctx.round}: head ${String(q.head || 'none').slice(0, 7)} -> ${read.head.slice(0, 7)} (from git)`)
+  q.head = read.head
 }
 
 async function fixRound(q, ctx, toFix, round, who) {
@@ -1513,6 +1555,7 @@ Return files_touched (paths you changed, relative to the worktree root as git di
     if (Array.isArray(r.files)) q.files = r.files
     if (Number.isInteger(r.open_questions)) q.openQuestions = r.open_questions
   }
+  // hint only: the next writeDiff() replaces it with the git head
   if (r.head) q.head = r.head
   return r.files_touched || []
 }
@@ -1551,7 +1594,7 @@ async function runLoop(q, ctx, angles, opts) {
     ctx.seq++
     ctx.pos = [STAGE_RANK[ctx.stage], ctx.botRound || 0, ctx.seq]
     if (o.scope) ctx.checkScope = o.scope(touched)
-    if (ctx.diff) ctx.files = await writeDiff(q, ctx, round)
+    if (ctx.diff) { ctx.files = await writeDiff(q, ctx, round); syncHead(q, ctx) }
     if (o.pickPanel && round === (o.from || 1)) {
       panel = await choosePanel(q, ctx)
       all = angles.concat(panel)
@@ -1960,9 +2003,10 @@ async function trial(ctx) {
   const v = trialVerdict(report, tester ? 'full' : 'checks', scrollForVerdict, C)
   if (full && q.scrollFailed) v.findings.push(SCROLL_MISSING())
   // The merge gate rests on the head the runner measured, not on the script's own value.
+  // A measured head that differs from q.head is not a finding: runTrial() reads git and decides (#162).
   const rh = String(report.head || ''), qh = String(q.head || '')
   if (!rh) v.findings.push({ severity: 'high', what: 'trial report has no head', where: { section: 'trial:report' }, fix: 'the runner must report the worktree HEAD it measured', source: 'trial' })
-  else if (qh && !sameHead(rh, qh)) v.findings.push({ severity: 'high', what: 'trial ran on another head', where: { section: 'trial:report' }, fix: 'the worktree HEAD differs from the expected head', source: 'trial' })
+  const headDiff = !!rh && !!qh && !sameHead(rh, qh)
   if (!v.checks_line_ok) warnings.push(`#${q.n} trial ${k}: the TRIAL checks line is missing or cannot be read; check times show as -`)
   if (v.findings.length) v.verdict = 'REJECT'
   const steps = (report.steps || [])
@@ -1977,7 +2021,7 @@ async function trial(ctx) {
   const shots = steps.filter(s => (s.evidence || []).some(e => /\.png$/.test(String(e)))).map(s => s.id)
   // The head that trial.sh printed in the status line; trialVerdict checked it against report.head.
   const head = v.head || report.head || q.head
-  return Object.assign(base, {
+  return Object.assign(base, headDiff ? { headDiff: true, expected: qh } : {}, {
     head, status, verdict: v.verdict, findings: v.findings, run: k, run_dir: `${trialDir(q)}/runs/${k}`,
     evidence: [{
       kind: 'trial', head, mode: C.trial.mode, status, summary, outside_hosts: C.trial.outside_hosts,
@@ -1991,7 +2035,8 @@ async function trial(ctx) {
 }
 
 // The re-run rule (section 7.1): HEAD moved, or the last trial failed and a fix round ran
-// since (once per round), or the last result was null, or a scroll came since.
+// since (once per round), or the last result was null, or a scroll came since; or once more
+// when the trial head is not the git head (#162). A blocked run is not repeated on the same head.
 async function runTrial(q, ctx) {
   if (!trialActive()) return q.trial
   if (C.trial.mode === 'full' && !q.scroll && !q.scrollFailed && !q.scribeRan) {
@@ -2006,19 +2051,62 @@ async function runTrial(q, ctx) {
     await scribe(q)
   }
   const last = q.trial
-  const need = !last || last.verdict === null || !sameSha(String(q.head || ''), String(last.head || '')) || (last.status !== 'pass' && !last.skipped && q.fixSeq > (last.fixSeq || 0)) || (q.scrollVersion !== (last.scrollVersion || 0))
+  // A blocked run with findings is not repeated either until a fix: the fixer gets its findings first.
+  const blockedSame = !!last && !!last.headBlocked && sameSha(String(q.head || ''), String(last.expected || '')) && q.fixSeq === (last.fixSeq || 0)
+  const need = !blockedSame && (!last || last.verdict === null || !sameSha(String(q.head || ''), String(last.head || '')) || (last.status !== 'pass' && !last.skipped && q.fixSeq > (last.fixSeq || 0)) || (q.scrollVersion !== (last.scrollVersion || 0)))
   if (last && !need) return last
-  const t = await trialSerial(() => trial(Object.assign({ q }, ctx)))
+  // One serial step: the trial, the head read and the optional second trial, so no other
+  // quest's trial runs between them. At most one head read and one extra trial.
+  const t = await trialSerial(async () => {
+    const first = await trial(Object.assign({ q }, ctx))
+    if (!first.headDiff) return first
+    if (ctx.pinned) return blockOnHead(q, first)
+    const read = (await readHead(q)) || {}
+    const c = headCheck({ expected: q.head, measured: first.head, read, branch: q.branchName, pushed: q.pushedHead })
+    if (c === 'moved') throw movedStop(q.head, read.head)
+    if (c === 'adopt') {
+      warnings.push(`#${q.n} trial ${first.run}: the expected head was stale; git and the trial agree on ${String(first.head).slice(0, 7)}`)
+      q.head = first.head
+      delete first.headDiff
+      delete first.expected
+      return first
+    }
+    if (c !== 'rerun') return blockOnHead(q, first)
+    q.head = read.head
+    const second = await trial(Object.assign({ q }, ctx))
+    return second.headDiff ? blockOnHead(q, second) : second
+  })
   t.fixSeq = q.fixSeq
   t.scrollVersion = q.scrollVersion
   if (!t.head) t.head = q.head
   q.trial = t
   return t
 }
+// A trial blocked by a head difference keeps its measured head and every finding. With findings
+// it is a REJECT for the fixer; with none it is "blocked" and not a review result.
+function blockOnHead(q, t) {
+  const blocked = 'blocked: the trial head is not the git head'
+  t.status = t.findings.length ? 'fail' : 'blocked'
+  t.verdict = t.findings.length ? 'REJECT' : null
+  t.headBlocked = true
+  const ev = t.evidence[0]
+  if (ev) { ev.status = t.status; ev.summary = `${ev.summary}; ${blocked}` }
+  warnings.push(`#${q.n} trial ${t.run}: ${blocked}`)
+  return t
+}
 function trialAngle(q) {
   const t = q.trial
   if (!t || t.skipped) return null
+  // A blocked trial with no findings is not a review result: the round goes on with the reviewers.
+  if (t.headBlocked && t.verdict === null) return null
   return { angle: 'trial', floor: true, result: t.verdict === null ? null : { verdict: t.verdict, findings: t.findings.map((f, i) => Object.assign({ id: `trial-t${t.run || 0}-${i + 1}` }, f)) } }
+}
+// #162: one git read of the worktree head, when the trial head differs from q.head.
+async function readHead(q) {
+  return call(`${brief(q)}
+${HEAD_READ(q)}
+Return head, branch and descends.`,
+  { label: L(q, 'trial: head'), phase: q.pr ? 'Bot' : 'Build', schema: { type: 'object', properties: HEAD_FIELDS }, agentType: 'general-purpose', ...MECHANICS_OPTS })
 }
 async function trialDown(q) {
   await call(`${brief(q)}
@@ -2361,8 +2449,16 @@ ${NO_PUSH}`,
   q.head = mergeHead
   let failed = null
   if (trialActive()) {
-    try { await runTrial(q, { stage: q.stage, round: 0, files: q.prFiles.length ? q.prFiles : prFiles }) } catch (e) { q.head = oldHead; await undoSync(q, oldHead); throw e }
-    if (!(q.trial.status === 'pass' || q.trial.skipped)) failed = trialNames(q)
+    // Pinned (#162): a head difference here is "blocked", never adopted. A worktree-moved stop
+    // never runs undoSync(): its reset --hard must not run in a worktree that something else moved.
+    try { await runTrial(q, { stage: q.stage, round: 0, files: q.prFiles.length ? q.prFiles : prFiles, pinned: true }) } catch (e) {
+      if (e instanceof Stop && e.reason === 'worktree-moved') { e.detail.note = UNPUSHED_NOTE; throw e }
+      q.head = oldHead; await undoSync(q, oldHead); throw e
+    }
+    if (!(q.trial.status === 'pass' || q.trial.skipped)) {
+      failed = trialNames(q)
+      if (!failed.length && q.trial.headBlocked) failed = ['trial: blocked (head difference)']
+    }
   } else if (C.checks.commands.length) {
     const c = await timed(q, `${brief(q)}
 Run each of these commands in ${q.wt}, each in its own call: ${JSON.stringify(C.checks.commands)}. Change nothing. Return failed: the commands that failed (exit code not 0), verbatim. ${NO_PUSH}`,
@@ -2420,7 +2516,7 @@ async function afterStage(q, reason) {
     let retried = false
     if (mayMerge && C.merge.allowed === true && trialActive() && (!q.trial || (!q.trial.skipped && !sameSha(String(q.head || ''), String(q.trial.head || ''))))) {
       q.stage = 'after'
-      await runTrial(q, { stage: 'after', round: 0, files: q.prFiles || [] })
+      await runTrial(q, { stage: 'after', round: 0, files: q.prFiles || [], pinned: true })
       retried = q.trial && q.trial.status === 'pass'
     }
     const trialIn = () => (!trialActive() ? { status: 'skipped', head: q.head, skip_reason: 'no-checks' }
@@ -2489,6 +2585,7 @@ const NEXT = {
   budget: 'Run /chaos:quest again for this issue.',
   'sync-cap': 'Run /chaos:quest again to bring the PR up to date.',
   'ship-failed': 'Run /chaos:quest again to continue from the pushed branch.',
+  'worktree-moved': 'Check the worktree branch and HEAD, then run /chaos:quest again.',
 }
 // The stage times never block a result: an error in the timing code gives no times.
 function timingsOf(q) {
