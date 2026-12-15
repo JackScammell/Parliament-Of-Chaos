@@ -633,10 +633,12 @@ collaborator) and run the command again. The capture stage reads the answers.
 - At most 3 quests wait for the bot at once while others build.
 - Every worktree of a repository shares one stash list with your own checkout, so quest
   agents must not use `git stash`. The quest reads the list from the repository root in the
-  worktree and diff steps, and once more when a quest ends right after a fix. It warns once
-  for each entry that is added or removed during the run; a warning never stops a quest.
-  A warning for an entry from before the run gives a `git stash store` command. Use it only
-  when `git stash list` does not show the entry.
+  worktree and diff steps, and once more when a quest ends right after a fix or a merge-conflict
+  resolve. It warns once for each entry that is added or removed during the run; a warning never
+  stops a quest. A stash made in a detached comparison worktree has no branch, so its warning
+  names no quest. A warning for an entry from before the run gives a `git stash store` command.
+  Use it only when the entry is yours, you did not pop or drop it yourself, and
+  `git stash list` does not show it.
 - A run may call at most 1,000 agents. A quest that would pass the limit stops
   with `budget`; run the command again for it.
 

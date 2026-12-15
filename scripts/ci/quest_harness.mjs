@@ -828,7 +828,7 @@ const cases_ = [
     const r = await run(ONE, MERGE)
     check('agent_calls counts every call', r.res.agent_calls === r.calls.length, r.res.agent_calls)
     const tests = r.find(/build r1: tests$/).prompt
-    check('tests angle: mutations in a throwaway worktree', tests.includes('git -C /tmp/wt worktree add --detach /tmp/cq/issue-1/mut-r1 HEAD') && !/<wt>|<issue-dir>|<seq>/.test(tests))
+    check('tests angle: mutations in a throwaway worktree', tests.includes('git -C /tmp/wt worktree add --detach /tmp/cq/issue-1/mut-r1 HEAD') && !/<wt>|<issue-dir>|<seq>/.test(tests.replace(`${NS} ${NS_DIR(1)}`, '')))
     check('parliament prompt: 5-turn budget', /at most 5 turns/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt) && !/at most 5 turns/.test(tests))
     check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge$/) === 1, r.q(1))
     check('happy merge: result line', r.q(1).line === '#1 → PR #100 merged after 1 bot rounds', r.q(1).line)
@@ -1813,6 +1813,7 @@ const cases_ = [
     check('safe conflicts: the resolve prompt holds the target, the changelog rule and the pinned merge', sr.includes('1.34.3') && sr.includes(`merge --no-ff --no-commit ${H9}`) && sr.includes(`git diff ${H9} -- <file>`) && !sr.includes(`${H9} HEAD -- CHANGELOG.md`) && !/reset --hard/.test(sm + sr), sr)
     check('safe conflicts: the compare link rule holds the base version, no placeholder', sr.includes('compare/v1.34.2...v1.34.3') && !sr.includes('v<theirs>'), sr)
     check('safe conflicts: the resolve prompt holds NO_STASH and the issue folder, the merge check prompt does not (#173)', !!NS && sr.includes(`${NS} ${NS_DIR(1)}`) && !sm.includes(NS), sr)
+    check('safe conflicts: exactly one stash: final, after sync: resolve (#173)', safe.count(/stash: final$/) === 1 && safe.idx(/stash: final$/) > safe.idx(/sync: resolve$/), safe.calls.map(c => c.label))
     check('safe conflicts: resolve < runner < push < bot wait 2; protected comment; line notes it', safe.idx(/sync: resolve$/) < safe.idx(/trial 2: runner$/) && safe.idx(/trial 2: runner$/) < safe.idx(/sync: push$/) && safe.idx(/sync: push$/) < safe.idx(/bot wait 2$/) && /Quest resolved a conflict in protected files \.claude-plugin\/plugin\.json/.test(safe.find(/sync: push$/).prompt) && safe.q(1).line.includes('resolved a conflict in protected files .claude-plugin/plugin.json: check them'), safe.q(1).line)
     const clean = await run(ONE, CK, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [Object.assign({}, SYROW, { fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }), { path: 'CHANGELOG.md', fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }] })), [/sync: resolve$/, Object.assign({}, SYR, { version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.3",', '+  "version": "1.34.4",'] }] })]])
     check('safe conflicts: a clean version merge plus a changelog conflict still resolves, with 1.34.4', clean.has(/sync: resolve$/) && clean.find(/sync: resolve$/).prompt.includes('1.34.4') && clean.has(/sync: push$/), clean.q(1))
@@ -2750,6 +2751,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
   const S40 = 'a'.repeat(40), C40 = 'c'.repeat(40), S64 = 'b'.repeat(64)
   const ps = P.parseStash([`${S40}\tWIP on fix/122-x: 7b2b2fc secret msg`, `${C40}\tOn main: my notes`, `${S64}\tOn dev: x`, 'abc1234\tOn main: short sha', 'no sha here'])
   check('#173 parseStash: keeps the SHA and the branch, drops the message', JSON.stringify(ps) === JSON.stringify([{ sha: S40, branch: 'fix/122-x' }, { sha: C40, branch: 'main' }, { sha: S64, branch: 'dev' }]) && !/secret|notes|msg/.test(JSON.stringify(ps)), ps)
+  check('#173 parseStash: a branch cut at 80 characters (no colon) gives no entry', P.parseStash([`${S40}\tWIP on ${'x'.repeat(75)}..`]).length === 0)
   check('#173 parseStash: a value that is not an array gives null', [undefined, null, 'x', { a: 1 }].every(v => P.parseStash(v) === null))
   const st = () => ({ tick: 0, read: false, known: new Map() })
   const E_ = (sha, branch = 'main') => ({ sha, branch })
@@ -2809,7 +2811,7 @@ cases_.push(['#173: quest-branch entries warn once, and a removed base entry giv
   const br = BR(r.find(/build r1: diff$/).prompt)
   check('#173 warn: one add warning for the quest branch', ws.filter(w => w === `#1: stash entry ${SQ.slice(0, 7)} was added on the quest branch; quest agents must not use git stash`).length === 1, ws)
   check('#173 warn: one removed warning for the quest branch entry', ws.filter(w => w === `#1: stash entry ${SQ.slice(0, 7)} of the quest branch was removed`).length === 1, ws)
-  check('#173 warn: one restore line for the entry from before the run', ws.filter(w => w.includes(`If it is yours and git stash list does not show it, restore it with: git stash store -m restored ${SP}`)).length === 1, ws)
+  check('#173 warn: one restore line for the entry from before the run', ws.filter(w => w.includes(`If it is yours, you did not pop or drop it yourself, and git stash list does not show it, restore it with: git stash store -m restored ${SP}`)).length === 1, ws)
   check('#173 warn: no branch name, path or stash message in a warning', !!br && noLeak(ws, [br, '/tmp/', 'payroll', 'secret wip']), ws)
   check('#173 warn: the result is the same as the run without stash fields', r.q(1).result === base.q(1).result && r.q(1).line === base.q(1).line, [r.q(1).line, base.q(1).line])
 }])
@@ -2822,12 +2824,17 @@ cases_.push(['#173: an entry on a sibling branch names the sibling, and an entry
   const rules = [
     [/#\d worktree$/, read(WT_OK)],
     [/#1 build r1: diff$/, () => { now = [`${SQ}\tWIP on ${br2}: 1234567 sibling wip`, `${SM}\tOn main: person notes`]; return { files: ['src/a.js'], stash: now.slice() } }],
+    // A later diff no longer shows the main entry: it was added during the run and then removed.
+    [/#1 build r2: diff$/, () => { now = now.filter(l => !l.startsWith(SM)); return { files: ['src/a.js'], stash: now.slice() } }],
+    [/#1 build r1: correctness$/, rejOnce],
     [/ r\d+: diff$/, read({ files: ['src/a.js'] })],
   ]
   const r = await run([{ n: 1 }, { n: 2 }], {}, rules)
   const ws = r.res.warnings.filter(w => /stash entry/.test(w))
   check('#173 sibling: one warning names #2, none names #1', ws.filter(w => w.startsWith('#2:')).length === 1 && !ws.some(w => w.startsWith('#1:')), ws)
   check('#173 sibling: the main entry is not on a quest branch', ws.filter(w => w === `stash entry ${SM.slice(0, 7)} was added during the run, not on a quest branch`).length === 1, ws)
+  const sm7 = ws.filter(w => w.includes(SM.slice(0, 7)))
+  check('#173 sibling: the removed main entry gives one warning, and no other warning names it', sm7.length === 2 && sm7.filter(w => w === `stash entry ${SM.slice(0, 7)} was added during the run and was removed`).length === 1, ws)
   check('#173 sibling: no branch name in a warning', !!br1 && !!br2 && noLeak(ws, [br1, br2, 'sibling wip', 'person notes']), ws)
 }])
 cases_.push(['#173: a stop right after a fix makes one final read', async () => {
@@ -2846,6 +2853,53 @@ cases_.push(['#173: a stop right after a fix makes one final read', async () => 
   check('#173 final: one restore warning for the entry from before the run', r.res.warnings.filter(w => w.includes(`git stash store -m restored ${SP}`)).length === 1, r.res.warnings)
   const boom = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw new Error('final read failed') }]]))
   check('#173 final: a failed final read is ignored', boom.has(/stash: final$/) && boom.q(1).result === r.q(1).result, boom.q(1))
+}])
+cases_.push(['#173: the build and bot-fix reviewers get the stash guard; the plan reviewers do not', async () => {
+  const r = await run(ONE, {}, ALL_FIX)
+  for (const re of [/build r1: correctness$/, /build r1: tests$/, /bot-fix r1: correctness$/]) {
+    const c = r.find(re)
+    check(`#173 reviewers: ${re} holds NO_STASH and the issue folder`, !!c && !!NS && c.prompt.includes(`${NS} ${NS_DIR(1)}`), c && c.label)
+  }
+  const pl = r.calls.filter(c => /plan r\d+: /.test(c.label))
+  check('#173 reviewers: no plan reviewer prompt holds NO_STASH', pl.length > 0 && !!NS && pl.every(c => !c.prompt.includes(NS)), pl.map(c => c.label))
+}])
+cases_.push(['#173: a failed implementer makes one final read', async () => {
+  const r = await run(ONE, {}, [[/build: implement$/, { ok: false, tests: 'x' }]])
+  check('#173 implement failed: build-failed and exactly one stash: final', r.q(1).result === 'build-failed' && r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build: implement$/), r.calls.map(c => c.label))
+}])
+cases_.push(['#173: a plan fix round makes no final read', async () => {
+  const r = await run(ONE, {}, [[/plan r\d+: correctness$/, rejOnce], [/plan fix r1$/, (p, k) => Object.assign(fixAll('fixed')(p, k), { files: ['src/a.js'], open_questions: 1 })]])
+  check('#173 plan fix: needs answers after a plan fix round, and no stash: final', r.q(1).result === 'needs-answers' && r.has(/plan fix r1$/) && !r.has(/stash: final$/), r.calls.map(c => c.label))
+}])
+cases_.push(['#173: a read that started before an entry was seen does not report it removed', async () => {
+  const X = '4'.repeat(40)
+  let now = []
+  let p2called, p1returned, overlap = true
+  // A wait that never ends fails the case instead of hanging the harness.
+  const capped = p => Promise.race([p, new Promise(res => setTimeout(() => { overlap = false; res() }, 2000))])
+  const called2 = capped(new Promise(res => { p2called = res }))
+  const returned1 = capped(new Promise(res => { p1returned = res }))
+  const rules = [
+    [/#1 build r1: diff$/, async () => {
+      await called2
+      now = [`${X}\tOn main: person notes`]
+      setTimeout(p1returned, 0)
+      return { files: ['src/a.js'], stash: now.slice() }
+    }],
+    [/#2 build r1: diff$/, async () => {
+      const old = now.slice()
+      p2called()
+      await returned1
+      await new Promise(res => setTimeout(res, 20))
+      return { files: ['src/a.js'], stash: old }
+    }],
+    [/ r\d+: diff$/, () => ({ files: ['src/a.js'], stash: now.slice() })],
+  ]
+  // parallel: the two quests plan the same file, so only --parallel runs their diff steps at the same time.
+  const r = await run([{ n: 1 }, { n: 2 }], {}, rules, { parallel: true })
+  const ws = r.res.warnings.filter(w => w.includes(X.slice(0, 7)))
+  check('#173 out of order: the two diff reads overlap', overlap, r.calls.map(c => c.label))
+  check('#173 out of order: the entry is added once and never reported removed', ws.length === 1 && !ws.some(w => /removed/.test(w)), ws)
 }])
 
 for (const [name, fn] of cases_) {

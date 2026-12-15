@@ -67,6 +67,8 @@ those values in step. A third copy here would drift.
   (`git worktree add --detach <issue-dir>/cmp-<k> <commit>`), run the check there, then remove
   only that folder, and only if your add command made it
   (`git worktree remove --force <issue-dir>/cmp-<k>`). *(in code)*
+- Outside `/chaos:quest`, `<issue-dir>` is a new folder under the system temp folder; never a
+  folder that existed before.
 
 A rule marked *(in code)* is a guard that `src/workflows/quest.js` writes into the quest prompt
 itself (with the posting rule). The machine block holds only the other rules, so a quest prompt
@@ -77,7 +79,9 @@ The forked commands (summon-council, implement-task-list) run no quest code. The
 builder applies every rule in the Work rules list, *(in code)* rules too: each command tells its
 builders to follow the Work rules and the Fixer rules. Check 13 keeps this instruction present;
 see review-contract.md, The loop rule. In these commands the *(in code)* guards (no push, no
-live SQL, worktree only, no git stash) are prose only, so they are best-effort: no code enforces them.
+live SQL, worktree only, no git stash) are prose only, so they are best-effort: no code enforces
+them. The rule that starts "Outside `/chaos:quest`" is for these commands only, so it is not in
+the machine block.
 
 A builder runs as a `general-purpose` agent that reads its role file. The harness does not
 apply the `disallowedTools` of that role file to it, so those tool limits are advice only. In a
@@ -107,6 +111,8 @@ from code. Known limit 9 in docs/trial.md says the same for the guard.
   (`git worktree add --detach <issue-dir>/cmp-<k> <commit>`), run the check there, then remove
   only that folder, and only if your add command made it
   (`git worktree remove --force <issue-dir>/cmp-<k>`). *(in code)*
+- Outside `/chaos:quest`, `<issue-dir>` is a new folder under the system temp folder; never a
+  folder that existed before.
 
 ## Cost estimate
 
