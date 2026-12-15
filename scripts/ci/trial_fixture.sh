@@ -415,18 +415,91 @@ if gone "$S"; then ok; else bad "check: timeout leaves nothing"; reap "$S"; fi
 expect "status: after three checks" 1 status
 has "status: checks line pass" "TRIAL checks 1:pass:"; has "status: checks line fail" " 2:fail:"; has "status: checks line timeout" " 3:timeout:"
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status fail checks=1/3" ]; then ok; else bad "status: last line stays the status line" "$OUT"; fi
-# A re-run replaces the row of a check: the last row counts.
+# A plain re-run is refused (#163): a check runs once in a run, so a fail can never turn into a silent pass.
 new_case; arg "check=test -f $C/flag || { sleep 2; false; }"
-expect "rerun: run 1 fails" 1 check 1; touch "$C/flag"; expect "rerun: run 2 passes" 0 check 1
-expect "rerun: status passes" 0 status
-if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[01]'; then ok; else bad "rerun: one checks entry, last row" "$OUT"; fi
-if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status pass checks=1/1" ]; then ok; else bad "rerun: status uses the last row" "$OUT"; fi
+expect "rerun: run 1 fails" 1 check 1; touch "$C/flag"; expect "rerun: a plain re-run is refused" 2 check 1; has "rerun: reason" "TRIAL check error check-1-ran"
+expect "rerun: status keeps the fail" 1 status
+if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:fail:[0-9]+'; then ok; else bad "rerun: status keeps 1:fail" "$OUT"; fi
+
+# ---------- again: one more run of a failed check (#163) ----------
+rows() { awk -F'\t' '{ printf "%s:%s:%s:%s,", $1, $2, NF, $4 }' "$C/t/runs/1/checks.tsv" 2>/dev/null; }
+same_rows() { if cmp -s "$C/t/runs/1/checks.tsv" "$C/rows.copy"; then ok; else bad "$1" "$(cat "$C/t/runs/1/checks.tsv")"; fi; }
+new_case; arg "check=test -f $C/flag || { sleep 2; false; }"
+expect "again: run 1 fails" 1 check 1; cp "$C/t/runs/1/checks/1.log" "$C/first.log"; touch "$C/flag"
+expect "again: fail then pass is flaky" 0 check 1 --again
+if [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "TRIAL check pass check-1-flaky" ]; then ok; else bad "again: flaky last line" "$OUT"; fi
+if [ "$(rows)" = "1:fail:3:,1:flaky:4:again," ]; then ok; else bad "again: rows 1 fail and 1 flaky again" "$(rows)"; fi
+if cmp -s "$C/t/runs/1/checks/1.log" "$C/first.log" && [ -f "$C/t/runs/1/checks/1.again.log" ]; then ok; else bad "again: checks/1.log unchanged, checks/1.again.log present"; fi
+expect "again: status after a flaky check" 0 status
+if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:flaky:[01]'; then ok; else bad "again: checks line 1:flaky with the last row seconds" "$OUT"; fi
+if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status pass checks=1/1" ]; then ok; else bad "again: flaky counts as passed" "$OUT"; fi
+CF="$C"
+new_case; arg check=false
+expect "again: run 1 fails (fail then fail)" 1 check 1
+expect "again: fail then fail stays fail" 1 check 1 --again; has "again: fail then fail reason" "TRIAL check fail check-1-again-fail"
+expect "again: status after fail then fail" 1 status; has "again: fail then fail checks line" "TRIAL checks 1:fail:"; has "again: fail then fail count" "checks=0/1"
+CFF="$C"
+# No third run and no plain re-run, after a flaky check (a) and after fail then fail (b).
+for CX in "$CF" "$CFF"; do
+  C="$CX"; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
+  expect "again: no third run" 2 check 1 --again; has "again: no third run reason" "check-1-again-used"; same_rows "again: no third run writes no row"
+  expect "again: no plain re-run after again" 2 check 1; has "again: no plain re-run reason" "check-1-ran"; same_rows "again: no plain re-run writes no row"
+done
+# Only right after its own fail: after a pass, a time-out, no run, or a later row.
+new_case; arg check=true
+expect "again: a passed check" 0 check 1; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
+expect "again: refused after a pass" 2 check 1 --again; has "again: after a pass reason" "check-1-no-again"; same_rows "again: after a pass writes no row"
+S="$(tname 38)"
+new_case; arg "check=$S & wait"; arg check_seconds=2
+expect "again: a check that timed out" 1 check 1; has "again: timeout reason" "check-1-timeout"
+if gone "$S"; then ok; else bad "again: timeout leaves nothing"; reap "$S"; fi
+cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
+expect "again: refused after a time-out" 2 check 1 --again; has "again: after a time-out reason" "check-1-no-again"; same_rows "again: after a time-out writes no row"
+new_case; arg check=false
+expect "again: refused for a check that never ran" 2 check 1 --again; has "again: never ran reason" "check-1-no-again"
+if [ ! -s "$C/t/runs/1/checks.tsv" ]; then ok; else bad "again: never ran writes no row"; fi
+new_case; arg check=false; arg check=true
+expect "again: check 1 fails" 1 check 1; expect "again: check 2 passes" 0 check 2; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
+expect "again: refused after a later row" 2 check 1 --again; has "again: later row reason" "check-1-no-again"; same_rows "again: after a later row writes no row"
+# The allowed list (again=<i> lines) and the cap.
+new_case; arg "check=test -f $C/flag || false"; arg again=1; arg again=3
+expect "again: listed check fails" 1 check 1; touch "$C/flag"
+expect "again: a listed check may run again" 0 check 1 --again; has "again: listed reason" "check-1-flaky"
+for L in again=2 again=none again=10; do
+  new_case; arg check=false; arg "$L"
+  expect "again: $L, check 1 fails" 1 check 1; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
+  expect "again: $L refuses check 1" 2 check 1 --again; has "again: $L reason" "check-1-not-allowed"; same_rows "again: $L writes no row"
+done
+new_case; arg check=false; arg check=false; arg check=false
+expect "again cap: check 1" 1 check 1; expect "again cap: check 1 again" 1 check 1 --again; has "again cap: check 1 again reason" "check-1-again-fail"
+expect "again cap: check 2" 1 check 2; expect "again cap: check 2 again" 1 check 2 --again; has "again cap: check 2 again reason" "check-2-again-fail"
+expect "again cap: check 3" 1 check 3; expect "again cap: a third again is refused" 2 check 3 --again; has "again cap: reason" "check-3-again-cap"
+new_case; arg check=false; arg again=x
+expect "again: a bad again value" 2 check 1; has "again: bad-again" "TRIAL check error bad-again"
+# The guard runs first, also for --again (a regression guard).
+new_case; arg "check=echo sql-shared-01 >/dev/null; false"
+expect "again guard: check 1 fails" 1 check 1; arg deny_hosts=sql-shared; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
+expect "again guard: refused" 3 check 1 --again
+if printf '%s\n' "$OUT" | tail -n 1 | grep -q '^TRIAL check refused '; then ok; else bad "again guard: last line TRIAL check refused" "$OUT"; fi
+same_rows "again guard: a refusal writes no row"
+new_case; arg check=false
+expect "again usage: check 1 fails" 1 check 1
+expect "again usage: another 4th argument" 2 check 1 --other; has "again usage: reason" "TRIAL check error usage"
+expect "again usage: a 5th argument" 2 check 1 --again extra; has "again usage: 5th reason" "TRIAL check error usage"
+
 # The seconds come from the third column of checks.tsv, exactly.
 new_case; arg check=true; arg check=true
 expect "seconds: check 1" 0 check 1
 printf '1\tpass\t133\n2\tfail\t7\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: status" 1 status
 if printf '%s\n' "$OUT" | grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line.txt")"; then ok; else bad "seconds: exact values from checks.tsv (shared line scripts/ci/fixtures/trial_line.txt)" "$OUT"; fi
+# A flaky check (#163): the last row counts and flaky counts as passed.
+new_case; arg check=true; arg check=true
+expect "seconds: flaky, check 1" 0 check 1
+printf '1\tpass\t133\n2\tfail\t7\n2\tflaky\t9\tagain\n' > "$C/t/runs/1/checks.tsv"
+expect "seconds: a flaky line" 0 status
+if printf '%s\n' "$OUT" | grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line_flaky.txt")"; then ok; else bad "seconds: the flaky line (shared line scripts/ci/fixtures/trial_line_flaky.txt)" "$OUT"; fi
+has "seconds: a flaky check counts as passed" "TRIAL status pass checks=2/2"
 # A non-numeric seconds column prints x, never 0.
 printf '1\tpass\t\n2\tfail\tabc\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: bad column status" 1 status

@@ -8,14 +8,17 @@
 # Use:  bash trial.sh <command> <trial-dir> [args]
 #   guard [--new-run]   check the settings; --new-run also starts runs/<k>/ empty
 #   prepare             run trial.prepare
-#   check <i>           run check command i (1-based)
+#   check <i> [--again] run check command i (1-based). A check runs once in a run;
+#                       --again runs it one more time, only right after its own fail,
+#                       at most once per check and AGAIN_MAX times per run, and only
+#                       for a check that an again=<i> line names (no again line: any check)
 #   up                  seed, start and wait for ready (with a watchdog)
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
 #   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that
 #                       is uploaded) before an upload
-#   status              TRIAL checks <i>:<status>:<seconds> ...  (one line, then:)
+#   status              TRIAL checks <i>:<pass|fail|timeout|flaky>:<seconds> ...  (one line, then:)
 #                       TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
-#                       (<sha>: the workdir HEAD, 40 hex, or `unknown`)
+#                       (<sha>: the workdir HEAD, 40 hex, or `unknown`; flaky counts in <p>)
 #   down                stop the app this folder started (safe twice)
 #
 # Input: <trial-dir>/trial.args, `key=value` lines (a list repeats its key).
@@ -73,7 +76,7 @@ ARGS="$TDIR/trial.args"
 for f in "$TDIR/app.pid" "$TDIR/watchdog.pid"; do [ ! -L "$f" ] || finish error unsafe-trial-dir; done
 
 # ---------- trial.args ----------
-KNOWN_KEYS=" workdir mode surface prepare seed start stop ready ready_seconds check_seconds max_minutes url env_files pass_env allow_hosts outside_hosts deny_hosts user_paths browser screenshots tester_notes max_steps check watchdog_seconds run "
+KNOWN_KEYS=" workdir mode surface prepare seed start stop ready ready_seconds check_seconds max_minutes url env_files pass_env allow_hosts outside_hosts deny_hosts user_paths browser screenshots tester_notes max_steps check watchdog_seconds run again "
 FENCE_RE='^```+[A-Za-z0-9_-]*[[:space:]]*$'
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in ''|'#'*) continue ;; esac
@@ -87,6 +90,9 @@ while IFS= read -r line || [ -n "$line" ]; do
 done < "$ARGS"
 arg_list() { grep -E "^$1=" "$ARGS" | sed "s/^$1=//"; }
 arg_get() { arg_list "$1" | head -n 1; }
+# again=<i> names a check that may run one more time (check <i> --again); again=none allows none.
+while IFS= read -r v; do case "$v" in none) ;; ''|*[!0-9]*) finish error bad-again ;; esac; done < <(arg_list again)
+AGAIN_MAX=2  # --again runs in one trial run, at most
 int_arg() { # key default
   local v; v="$(arg_get "$1")"
   case "$v" in ''|*[!0-9]*) echo "$2" ;; *) [ "$v" -gt 0 ] && echo "$v" || echo "$2" ;; esac
@@ -158,7 +164,9 @@ run_limited() { # secs log cmd
   RL_SECONDS=$(( $(date +%s) - start ))
   [ -n "$RL_STATUS" ] || { [ "$rc" -eq 0 ] && RL_STATUS=pass || RL_STATUS=fail; }
 }
-row_check() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$RUN_DIR/checks.tsv"; }
+row_check() { printf '%s\t%s\t%s%s\n' "$1" "$2" "$3" "${4:+$TAB$4}" >> "$RUN_DIR/checks.tsv"; } # key status secs [again]
+# check_rows <awk condition>: the number of checks.tsv rows of this run that match ($1 key, $4 again mark).
+check_rows() { [ -f "$RUN_DIR/checks.tsv" ] || { echo 0; return; }; awk -F'\t' -v i="$i" "$1 { n++ } END { print n + 0 }" "$RUN_DIR/checks.tsv"; }
 
 # ---------- the guard ----------
 ROWS=""      # file of host<TAB>rule<TAB>source rows
@@ -645,6 +653,23 @@ case "$CMD" in
   check)
     i="${3:-}"; case "$i" in ''|*[!0-9]*) finish error bad-check-index ;; esac
     c="$(arg_list check | sed -n "${i}p")"; [ -n "$c" ] || finish error no-such-check
+    if [ $# -ge 4 ]; then
+      [ $# -eq 4 ] && [ "$4" = "--again" ] || finish error usage
+      # One more run of a failed check (#163). Each rule below exits 2 and writes no row.
+      [ "$(check_rows '$1 == i && $4 == "again"')" -eq 0 ] || finish error "check-$i-again-used"
+      # Only right after its own plain fail: the last row of checks.tsv must be "<i> fail <secs>".
+      last=""; [ -f "$RUN_DIR/checks.tsv" ] && last="$(tail -n 1 "$RUN_DIR/checks.tsv")"
+      printf '%s\n' "$last" | awk -F'\t' -v i="$i" 'NF == 3 && $1 == i && $2 == "fail" { f = 1 } END { exit !f }' || finish error "check-$i-no-again"
+      if [ -n "$(arg_list again)" ]; then arg_list again | grep -qxF -- "$i" || finish error "check-$i-not-allowed"; fi
+      [ "$(check_rows '$4 == "again"')" -lt "$AGAIN_MAX" ] || finish error "check-$i-again-cap"
+      guard_in_run
+      run_limited "$CHECK_SECONDS" "$RUN_DIR/checks/$i.again.log" "$c"
+      st="$RL_STATUS"; [ "$st" = pass ] && st=flaky
+      row_check "$i" "$st" "$RL_SECONDS" again
+      [ "$st" = flaky ] && finish pass "check-$i-flaky" || finish fail "check-$i-again-$RL_STATUS"
+    fi
+    # A check runs once in a run: start a new run (guard --new-run) for a new result.
+    [ "$(check_rows '$1 == i')" -eq 0 ] || finish error "check-$i-ran"
     guard_in_run
     run_limited "$CHECK_SECONDS" "$RUN_DIR/checks/$i.log" "$c"
     row_check "$i" "$RL_STATUS" "$RL_SECONDS"
@@ -666,14 +691,17 @@ case "$CMD" in
     if [ -f "$RUN_DIR/checks.tsv" ]; then
       # One pass: the last row of each key counts. Prints "<passed> <bad> <entries>",
       # where entries are j:status:seconds for numeric keys in order (no sort needed).
+      # A flaky check (failed, then passed on --again) counts as passed. Only $1-$3 are read.
       read -r passed bad entries <<EOF_STATUS
 $(awk -F'\t' '
+  # JS copy: checkPassed() in src/workflows/quest.js
+  function ok(s) { return s == "pass" || s == "flaky" }
   { s[$1] = $2; t[$1] = $3 }
   END {
     p = 0; b = 0; m = 0
     for (k in s) {
-      if (s[k] != "pass") b++
-      if (k ~ /^[0-9]+$/) { if (s[k] == "pass") p++; if (k + 0 > m) m = k + 0 }
+      if (!ok(s[k])) b++
+      if (k ~ /^[0-9]+$/) { if (ok(s[k])) p++; if (k + 0 > m) m = k + 0 }
     }
     e = ""
     for (j = 1; j <= m; j++) if (j in s) e = e (e == "" ? "" : " ") j ":" s[j] ":" (t[j] ~ /^[0-9]+$/ ? t[j] : "x")
@@ -688,7 +716,8 @@ EOF_STATUS
     head="$(git -C "$WORKDIR" rev-parse HEAD 2>/dev/null)"
     case "$head" in *[!0-9a-f]*|'') head=unknown ;; esac; [ "${#head}" -eq 40 ] || head=unknown
     # Line grammar: TRIAL checks [<i>:<status>:<seconds> ...], for example
-    # "TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:pass:9". Numeric keys only.
+    # "TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:flaky:9". Numeric keys only.
+    # <status> is pass, fail, timeout or flaky; <seconds> is from the last row of the check.
     # The quest reads numbers of 1 to 9 digits only; a longer number makes it treat the whole line as unreadable.
     # <seconds> is x when checks.tsv has no number; the quest then treats the whole
     # line as unreadable.
