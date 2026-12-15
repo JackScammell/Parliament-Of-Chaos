@@ -231,7 +231,8 @@ const fakeQ = () => ({
   title: 'T', url: 'http://u', branchName: 'b', wt: '/Users/x/wt', fallbacks: [{ agent: 'grumpy-security-nag', stage: 'build', round: 1 }],
   crashes: [{ agent: 'grumpy-code-reviewer', stage: 'build', round: 1, as: 'general-purpose' }], unpushedFixes: true,
   marks: [Object.assign(MK('00:00:00', '00:06:00'), { stage: 'plan' }), Object.assign(MK('00:10:00', '00:30:00'), { stage: 'build' }), Object.assign(MK('00:20:00', '00:50:00'), { stage: 'build' }), Object.assign(MK('01:00:00', '01:10:00'), { stage: 'bot' })],
-  loops: [{ stage: 'plan', bot_round: 0, rounds: 2, reason: 'all-approve' }, { stage: 'build', bot_round: 0, rounds: 1, reason: 'known-limits-only' }, { stage: 'bot-fix', bot_round: 1, rounds: 1, reason: 'all-approve' }],
+  loops: [{ stage: 'plan', bot_round: 0, rounds: 2, reason: 'all-approve', reviewers: 5 }, { stage: 'build', bot_round: 0, rounds: 1, reason: 'known-limits-only', reviewers: 3 }, { stage: 'bot-fix', bot_round: 1, rounds: 1, reason: 'all-approve', reviewers: 2 }],
+  reviewerRuns: 10,
   roundVerdicts: [{ stage: 'plan', bot_round: 0, round: 1, verdicts: { correctness: 'REJECT', 'grumpy-security-nag': 'APPROVE' } },
     { stage: 'plan', bot_round: 0, round: 2, verdicts: { correctness: 'APPROVE', 'grumpy-security-nag': 'APPROVE-WITH-NOTES' } },
     { stage: 'bot-fix', bot_round: 1, round: 1, verdicts: { correctness: 'APPROVE' } }],
@@ -1650,6 +1651,7 @@ const cases_ = [
     check('refused (fixer): stop, no ship', fx.q(1).result === 'trial-refused' && !fx.has(/ ship$/) && !/--add-host/.test(fx.q(1).detail.advice), fx.q(1))
     const rn = await run(ONE, CH, [[/trial 1: runner$/, p => passReport(p, { guard: 'refused', guard_rows: [rows[0]], checks: [], steps: [] })]])
     check('refused (runner): stop, no reviewers or ship', rn.q(1).result === 'trial-refused' && !rn.has(/build r1: correctness$| ship$/), rn.q(1))
+    check('#182 trial stop: the refused round counts no build reviewer', (rn.q(1).log.loops.build || []).every(l => l.reviewers === 0) && rn.q(1).log.reviewer_runs === rn.q(1).log.loops.plan.reduce((a, l) => a + l.reviewers, 0) && !rn.has(/build r1: [a-z-]+$/), rn.q(1).log.loops)
     const fullStop = await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester$/, p => passReport(p, { guard: 'refused', guard_rows: [rows[0]], checks: [], steps: [] })]])
     check('refused (tester): a stop after a trial started runs down once', fullStop.count(/trial: down$/) === 1 && fullStop.q(1).result === 'trial-refused')
   }],
@@ -2040,6 +2042,53 @@ const cases_ = [
     check('round notes: loop round 2 has note 2 with the issue folder', p(2).includes('NOTE TWO in /tmp/cq/issue-1.') && !p(2).includes('NOTE THREE') && !p(2).includes('<issue-dir>'))
     check('round notes: loop round 3 has both notes', p(3).includes('NOTE TWO') && p(3).includes('NOTE THREE.'))
   }],
+  ['review: reviewer count (#182)', async () => {
+    // reviewerCalls counts the reviewer starts of a stage from the call labels: not the diff agent, a retry, a fallback, the panel pick, the fixer or a trial agent.
+    const reviewerCalls = (r, stage) => r.calls.filter(c => new RegExp(` ${stage} r\\d+: (?!diff$)[a-z0-9-]+$`).test(c.label)).length
+    const sum = (r, k) => r.q(1).log.loops[k].reduce((a, l) => a + l.reviewers, 0)
+    // Scenario A: the plan stage has no late check, so the smaller re-run panel always costs less.
+    const a3 = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce]], { contracts: CC(c => { c.review.loop.rerun_from_round = 3 }) })
+    const a2 = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce]])
+    const n3 = a3.q(1).log.loops.plan[0].reviewers, n2 = a2.q(1).log.loops.plan[0].reviewers
+    check('#182 A: rerun from 3 starts more plan reviewers than rerun from 2', n3 > n2, [n3, n2])
+    check('#182 A: the plan count is 10 (rerun from 3) and 8 (rerun from 2)', n3 === 10 && n2 === 8, [n3, n2])
+    check('#182 A: the plan loop count equals the reviewer calls', n3 === reviewerCalls(a3, 'plan') && n2 === reviewerCalls(a2, 'plan') && n2 > 0, [n3, n2, reviewerCalls(a3, 'plan'), reviewerCalls(a2, 'plan')])
+    check('#182 A: reviewer_runs equals the loop sum', [a2, a3].every(r => r.q(1).log.reviewer_runs === sum(r, 'plan') + sum(r, 'build') + sum(r, 'bot_fix')), [a2.q(1).log.reviewer_runs, n2])
+    // Scenario B (case 11b): a late check follows, and it shares the count.
+    const lowB = (p, k) => ({ verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: `Low wording gap ${'abcdefgh'[k]}`, where: { file: 'x.js', line: k * 20 } }] })
+    const lateB = (cc, extra = []) => run(ONE, {}, [[/build r\d+: grumpy-code-reviewer$/, lowB], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]].concat(extra), cc ? { contracts: CC(cc) } : {})
+    const b2 = await lateB(null)
+    const b3 = await lateB(c => { c.review.loop.rerun_from_round = 3 }, [[/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
+    check('#182 B: the build count is 14 (rerun from 2) and 12 (rerun from 3)', sum(b2, 'build') === 14 && sum(b3, 'build') === 12, [sum(b2, 'build'), sum(b3, 'build')])
+    check('#182 B: the build count equals the reviewer calls', sum(b2, 'build') === reviewerCalls(b2, 'build') && sum(b3, 'build') === reviewerCalls(b3, 'build'), [reviewerCalls(b2, 'build'), reviewerCalls(b3, 'build')])
+    check('#182 B: reviewer_runs equals the sum of the loop counts', [b2, b3].every(r => r.q(1).log.reviewer_runs === sum(r, 'plan') + sum(r, 'build') + sum(r, 'bot_fix')), [b2.q(1).log.reviewer_runs])
+    // The fallback path: a missing agent is re-run as general-purpose, and the re-run is not counted.
+    const fbk = await run(ONE, {}, [[/build r1: grumpy-security-nag$/, null]])
+    check('#182 fallback: the re-run agent is not counted', fbk.q(1).log.fallbacks['grumpy-security-nag'] === 1 && fbk.q(1).log.reviewer_runs === reviewerCalls(fbk, '(plan|build|bot-fix)') && sum(fbk, 'build') === reviewerCalls(fbk, 'build'), [fbk.q(1).log.fallbacks, fbk.q(1).log.reviewer_runs, reviewerCalls(fbk, 'build')])
+    // Case 10c: a Stop (not-converged) keeps its count.
+    const rejLowC = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'low', what: `Reject on low ${'abcdefgh'[k]}`, where: { file: 'x.js', line: k * 20 } }] })
+    const c10 = await run(ONE, {}, [[/plan r\d+: correctness$/, rejLowC]])
+    check('#182 10c: a stopped plan loop keeps its reviewer count', c10.q(1).log.loops.plan[0].reviewers === reviewerCalls(c10, 'plan') && c10.q(1).log.loops.plan[0].reviewers > 0, c10.q(1).log.loops.plan)
+    check('#182 10c: reviewer_runs equals the loop sum after a Stop', c10.q(1).log.reviewer_runs === sum(c10, 'plan') + sum(c10, 'build') + sum(c10, 'bot_fix'), [c10.q(1).log.reviewer_runs, sum(c10, 'plan')])
+    const c10b = await run(ONE, {}, [[/build r\d+: correctness$/, rejLowC]])
+    check('#182 10c build: a stopped build loop keeps its count and the total equals the loop sum', c10b.q(1).log.loops.build[0].reviewers === reviewerCalls(c10b, 'build') && c10b.q(1).log.loops.build[0].reviewers > 0 && c10b.q(1).log.reviewer_runs === sum(c10b, 'plan') + sum(c10b, 'build') + sum(c10b, 'bot_fix'), [c10b.q(1).log.loops, c10b.q(1).log.reviewer_runs])
+    // The #154 crash case: a retry is not counted.
+    const once = () => (p, k) => { if (k === 1) throw new Error('parallel[4] failed'); return { verdict: 'APPROVE', findings: [] } }
+    const gp = await run(ONE, {}, [[/build r1: correctness$/, once()]])
+    check('#182 crash: a retry is not counted', gp.has(/build r1: correctness \(retry\)$/) && gp.q(1).log.reviewer_runs === reviewerCalls(gp, '(plan|build|bot-fix)') && gp.q(1).log.reviewer_runs > 0, [gp.q(1).log.reviewer_runs, reviewerCalls(gp, '(plan|build|bot-fix)')])
+    // The council gate (#157): a docs-only fix removes the council; a code fix adds it in round 2.
+    const rvB = f => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: f, where: { file: 'docs/x.md', line: 3 } }] })
+    const g10 = await run(ONE, {}, botRules([[/bot-fix r1: diff$/, { files: ['docs/x.md'] }]]))
+    check('#182 gate removal: the bot-fix count equals the reviewer calls and has no council key', sum(g10, 'bot_fix') === reviewerCalls(g10, 'bot-fix') && sum(g10, 'bot_fix') > 0 && !g10.has(/bot-fix r\d+: (correctness|tests|standards)$/), g10.calls.map(c => c.label))
+    const g11 = await run(ONE, {}, botRules([[/bot-fix r1: diff$/, { files: ['docs/x.md'] }], [/bot-fix r1: grumpy-code-reviewer$/, (p, k) => rvB('Doc gap')], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
+    check('#182 gate add: the bot-fix count equals the reviewer calls and counts the council in round 2', sum(g11, 'bot_fix') === reviewerCalls(g11, 'bot-fix') && g11.has(/bot-fix r2: correctness$/), g11.calls.map(c => c.label))
+    // questStats: bad and missing values give exactly 0.
+    const rr = v => P.questStats(Object.assign(fakeQ(), { reviewerRuns: v })).reviewer_runs
+    const noKey = fakeQ(); delete noKey.reviewerRuns
+    check('#182 stats: a bad reviewerRuns gives 0, a missing key gives 0, not NaN', rr('x') === 0 && rr(-1) === 0 && rr(4) === 4 && P.questStats(noKey).reviewer_runs === 0, [rr('x'), rr(-1), P.questStats(noKey).reviewer_runs])
+    const badLoop = Object.assign(fakeQ(), { loops: [{ stage: 'plan', bot_round: 0, rounds: 1, reason: 'all-approve', reviewers: 'x' }] })
+    check('#182 stats: a bad loop reviewers gives 0', P.questStats(badLoop).loops.plan[0].reviewers === 0)
+  }],
   ['review: rerun_from_round is read from the contract', async () => {
     const r = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce]])
     check('rerun_from_round 2 (default): round 2 runs only the angle that is not done', r.has(/plan r2: correctness$/) && !r.has(/plan r2: risk$/) && !r.has(/plan r2: scope$/))
@@ -2095,8 +2144,8 @@ const cases_ = [
     check('11b: the late low-only Known limit holds the real round 4', l2.calls.some(c => (c.prompt || '').includes('Low, after round 4')) && l2.q(1).log.low_limits >= 1, l2.q(1).known_limits)
     const l3 = await late(c => { c.review.loop.rerun_from_round = 3 }, [[/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
     check('11b (rerun from 3): round 2 is a full round, so no late check', l3.count(/build: panel$/) === 1 && !l3.has(/build r4: /), l3.calls.map(c => c.label))
-    const rc2 = l2.calls.filter(c => /build (r\d+: (?!diff)|: panel)/.test(c.label)).length, rc3 = l3.calls.filter(c => /build (r\d+: (?!diff)|: panel)/.test(c.label)).length
-    check('11b: the late check adds review calls: 14 with re-runs from round 2, 12 from round 3', rc2 === 14 && rc3 === 12, [rc2, rc3])
+    const rc2 = l2.calls.filter(c => /build(?: r\d+: (?!diff)|: panel$)/.test(c.label)).length, rc3 = l3.calls.filter(c => /build(?: r\d+: (?!diff)|: panel$)/.test(c.label)).length
+    check('11b: the late check adds review calls and panel picks: 16 with re-runs from round 2, 13 from round 3', rc2 === 16 && rc3 === 13, [rc2, rc3])
   }],
   ['loop: council and parliament review together in round 1, one fixer', async () => {
     const rej = f => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: f, where: { file: 'src/a.js', line: 3 } }] })
