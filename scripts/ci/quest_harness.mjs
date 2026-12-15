@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -506,6 +506,10 @@ const WRAP_RE = new RegExp(`${reEsc(U)}\\n\`{3,}[^\\n]*\\n[a-z_]+=`)
 const ARGS_BLOCK_RE = /(`{3,})trial-args\n([\s\S]*?)\n\1(?!`)/
 const G = (text.match(/const GUARD_ERROR_RULE = '([^']+)'/) || [])[1]
 check('shared sentences: UNTRUSTED and GUARD_ERROR_RULE found in quest.js', !!U && !!G)
+// #173: the stash guard; build-contract.md holds the same sentence (conformance check 13).
+const NS = (text.match(/const NO_STASH = '([^']+)'/) || [])[1]
+check('shared sentences: NO_STASH found in quest.js', !!NS)
+const NS_DIR = n => `<issue-dir> is /tmp/cq/issue-${n}.`
 const flat = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').replace(/\s+/g, ' ')
 const testerMd = flat('src/trial/tester.md')
 const trialMd = flat('commands/trial.md')
@@ -690,9 +694,11 @@ const DEFAULT = [
   [/plan: post$/, { urls: ['https://example.invalid/c/1'], rev: 1 }],
   [/plan: draft$/, { urls: ['https://example.invalid/c/9'], rev: 1 }],
   [/: panel$/, { agents: [], personal_data: false }],
-  [/ r\d+: diff$/, { files: ['src/a.js'] }],
+  // #173: the diff and worktree steps read the stash list; [] = an empty list, so no final read after a fix.
+  [/ r\d+: diff$/, { files: ['src/a.js'], stash: [] }],
   [/ fix r\d+$/, { head: H2, outcomes: [], files_touched: [] }],
-  [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }],
+  [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false, stash: [] }],
+  [/stash: final$/, { stash: [] }],
   [/build: implement$/, { ok: true, head_sha: H1 }],
   [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1 }],
   [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2, is_draft: true }],
@@ -1774,6 +1780,7 @@ const cases_ = [
     for (const re of [/build: implement$/, ...BUILDER_FIXERS]) {
       const c = r.find(re)
       check(`guards: ${re} holds NO_PUSH and the posting rule`, !!c && c.prompt.includes(NO_PUSH_TEXT) && c.prompt.includes(POSTING_TEXT), c && c.label)
+      check(`guards: ${re} holds NO_STASH and the issue folder (#173)`, !!c && !!NS && c.prompt.includes(`${NS} ${NS_DIR(1)}`), c && c.label)
     }
   }],
   ['builder: an inherit model means no model key', async () => {
@@ -1805,6 +1812,7 @@ const cases_ = [
     check('safe conflicts: both prompts hold the version-value rule', [sm, sr].every(t => t.includes('metadata.version') && t.includes('dependency pin')))
     check('safe conflicts: the resolve prompt holds the target, the changelog rule and the pinned merge', sr.includes('1.34.3') && sr.includes(`merge --no-ff --no-commit ${H9}`) && sr.includes(`git diff ${H9} -- <file>`) && !sr.includes(`${H9} HEAD -- CHANGELOG.md`) && !/reset --hard/.test(sm + sr), sr)
     check('safe conflicts: the compare link rule holds the base version, no placeholder', sr.includes('compare/v1.34.2...v1.34.3') && !sr.includes('v<theirs>'), sr)
+    check('safe conflicts: the resolve prompt holds NO_STASH and the issue folder, the merge check prompt does not (#173)', !!NS && sr.includes(`${NS} ${NS_DIR(1)}`) && !sm.includes(NS), sr)
     check('safe conflicts: resolve < runner < push < bot wait 2; protected comment; line notes it', safe.idx(/sync: resolve$/) < safe.idx(/trial 2: runner$/) && safe.idx(/trial 2: runner$/) < safe.idx(/sync: push$/) && safe.idx(/sync: push$/) < safe.idx(/bot wait 2$/) && /Quest resolved a conflict in protected files \.claude-plugin\/plugin\.json/.test(safe.find(/sync: push$/).prompt) && safe.q(1).line.includes('resolved a conflict in protected files .claude-plugin/plugin.json: check them'), safe.q(1).line)
     const clean = await run(ONE, CK, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [Object.assign({}, SYROW, { fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }), { path: 'CHANGELOG.md', fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }] })), [/sync: resolve$/, Object.assign({}, SYR, { version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.3",', '+  "version": "1.34.4",'] }] })]])
     check('safe conflicts: a clean version merge plus a changelog conflict still resolves, with 1.34.4', clean.has(/sync: resolve$/) && clean.find(/sync: resolve$/).prompt.includes('1.34.4') && clean.has(/sync: push$/), clean.q(1))
@@ -1944,7 +1952,7 @@ const cases_ = [
     check('resumed full mode control: with no user path in pr_files, no tester call', !fc.has(/trial \d+: tester$/), fc.calls.map(c => c.label))
   }],
   ['models: the mechanics steps run on sonnet; the panel, the tester and the judgement steps do not', async () => {
-    const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over', 'sync: merge', 'sync: checks', 'sync: push', 'sync: undo']
+    const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over', 'sync: merge', 'sync: checks', 'sync: push', 'sync: undo', 'stash: final']
     const re = a => new RegExp(`^(#\\d+ )?(${a.join('|')})( \\(retry\\))?$`)
     const LOW = /(: panel|after: merge check|sync: resolve)( \(retry\))?$/
     const WAIT = re(['bot wait \\d+', 'bot rerun \\d+']), READ = re(['bot read \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
@@ -2736,6 +2744,109 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     check('#164 docs: commands/quest.md has the draft result line', questRaw.includes('opened at the round limit'))
   }])
 }
+
+// ---------- #173: never use git stash ----------
+{
+  const S40 = 'a'.repeat(40), C40 = 'c'.repeat(40), S64 = 'b'.repeat(64)
+  const ps = P.parseStash([`${S40}\tWIP on fix/122-x: 7b2b2fc secret msg`, `${C40}\tOn main: my notes`, `${S64}\tOn dev: x`, 'abc1234\tOn main: short sha', 'no sha here'])
+  check('#173 parseStash: keeps the SHA and the branch, drops the message', JSON.stringify(ps) === JSON.stringify([{ sha: S40, branch: 'fix/122-x' }, { sha: C40, branch: 'main' }, { sha: S64, branch: 'dev' }]) && !/secret|notes|msg/.test(JSON.stringify(ps)), ps)
+  check('#173 parseStash: a value that is not an array gives null', [undefined, null, 'x', { a: 1 }].every(v => P.parseStash(v) === null))
+  const st = () => ({ tick: 0, read: false, known: new Map() })
+  const E_ = (sha, branch = 'main') => ({ sha, branch })
+  const PE = E_('1'.repeat(40)), QE = E_('2'.repeat(40), 'fix/1-x')
+  const J = d => JSON.stringify(d)
+  const NONE = J({ added: [], removed: [] })
+  {
+    const s = st()
+    const d1 = P.stashDelta(s, [PE], s.tick), d2 = P.stashDelta(s, [PE, QE], s.tick), d3 = P.stashDelta(s, [PE, QE], s.tick)
+    check('#173 stashDelta: the first read is the base, and an add is reported once', J(d1) === NONE && J(d2) === J({ added: [QE], removed: [] }) && J(d3) === NONE, [d1, d2, d3])
+  }
+  {
+    const s = st()
+    P.stashDelta(s, [PE], s.tick)
+    P.stashDelta(s, [PE, QE], s.tick)
+    const early = P.stashDelta(s, [PE], 1)
+    const late = P.stashDelta(s, [PE], 2)
+    const again = P.stashDelta(s, [PE], s.tick)
+    check('#173 stashDelta: a read that started before an entry was seen does not report it removed', J(early) === NONE && J(late) === J({ added: [], removed: [{ sha: QE.sha, branch: 'fix/1-x', before: false }] }) && J(again) === NONE, [early, late, again])
+  }
+  {
+    const s = st()
+    P.stashDelta(s, [PE], s.tick)
+    const miss = P.stashDelta(s, undefined, s.tick)
+    const tick = s.tick
+    const gone = P.stashDelta(s, [], s.tick)
+    const twice = P.stashDelta(s, [], s.tick)
+    check('#173 stashDelta: a missing field reports nothing and does not move the tick', J(miss) === NONE && tick === 1, [miss, tick])
+    check('#173 stashDelta: a removed base entry is reported once with before true', J(gone) === J({ added: [], removed: [{ sha: PE.sha, branch: 'main', before: true }] }) && J(twice) === NONE, [gone, twice])
+    const s2 = st()
+    const m1 = P.stashDelta(s2, undefined, s2.tick), m2 = P.stashDelta(s2, [PE], s2.tick)
+    check('#173 stashDelta: with no first read, the next read is the base', J(m1) === NONE && J(m2) === NONE && s2.read === true, [m1, m2])
+  }
+}
+const STASH_CMD = "git -C /tmp/repo stash list --format='%H%x09%<(80,trunc)%gs'"
+const SP = '7'.repeat(40), SQ = '8'.repeat(40), SM = '6'.repeat(40)
+const WT_OK = { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }
+const noLeak = (ws, words) => ws.every(w => words.every(x => !w.includes(x)))
+cases_.push(['#173: the worktree and diff prompts ask for the stash list', async () => {
+  const r = await run(ONE)
+  for (const re of [/#1 worktree$/, /build r1: diff$/]) {
+    const c = r.find(re)
+    check(`#173 stash read: ${re} asks for the stash list at the repo root, with the untrusted line`, !!c && c.prompt.includes(STASH_CMD) && c.prompt.includes(U) && !!(c.opts.schema.properties || {}).stash, c && c.prompt)
+  }
+  check('#173 stash read: a default run makes no final read', !r.has(/stash: final$/), r.calls.map(c => c.label))
+}])
+cases_.push(['#173: quest-branch entries warn once, and a removed base entry gives the restore line', async () => {
+  const pLine = `${SP}\tOn main: private note about payroll`
+  const rules = ALL_FIX.concat([
+    [/#1 worktree$/, Object.assign({ stash: [pLine] }, WT_OK)],
+    [/build r1: diff$/, p => ({ files: ['src/a.js'], stash: [pLine, `${SQ}\tWIP on ${BR(p)}: 1234567 secret wip`] })],
+    [/build r2: diff$/, { files: ['src/a.js'], stash: [] }],
+  ])
+  const r = await run(ONE, {}, rules)
+  const base = await run(ONE, {}, ALL_FIX)
+  const ws = r.res.warnings
+  const br = BR(r.find(/build r1: diff$/).prompt)
+  check('#173 warn: one add warning for the quest branch', ws.filter(w => w === `#1: stash entry ${SQ.slice(0, 7)} was added on the quest branch; quest agents must not use git stash`).length === 1, ws)
+  check('#173 warn: one removed warning for the quest branch entry', ws.filter(w => w === `#1: stash entry ${SQ.slice(0, 7)} of the quest branch was removed`).length === 1, ws)
+  check('#173 warn: one restore line for the entry from before the run', ws.filter(w => w.includes(`If it is yours and git stash list does not show it, restore it with: git stash store -m restored ${SP}`)).length === 1, ws)
+  check('#173 warn: no branch name, path or stash message in a warning', !!br && noLeak(ws, [br, '/tmp/', 'payroll', 'secret wip']), ws)
+  check('#173 warn: the result is the same as the run without stash fields', r.q(1).result === base.q(1).result && r.q(1).line === base.q(1).line, [r.q(1).line, base.q(1).line])
+}])
+cases_.push(['#173: an entry on a sibling branch names the sibling, and an entry on main names no quest', async () => {
+  const probe = await run([{ n: 1 }, { n: 2 }])
+  const br2 = (probe.find(/#2 worktree$/).prompt.match(/Branch: (\S+)\./) || [])[1]
+  const br1 = (probe.find(/#1 worktree$/).prompt.match(/Branch: (\S+)\./) || [])[1]
+  let now = []
+  const read = over => (p, k) => Object.assign({}, over, { stash: now.slice() })
+  const rules = [
+    [/#\d worktree$/, read(WT_OK)],
+    [/#1 build r1: diff$/, () => { now = [`${SQ}\tWIP on ${br2}: 1234567 sibling wip`, `${SM}\tOn main: person notes`]; return { files: ['src/a.js'], stash: now.slice() } }],
+    [/ r\d+: diff$/, read({ files: ['src/a.js'] })],
+  ]
+  const r = await run([{ n: 1 }, { n: 2 }], {}, rules)
+  const ws = r.res.warnings.filter(w => /stash entry/.test(w))
+  check('#173 sibling: one warning names #2, none names #1', ws.filter(w => w.startsWith('#2:')).length === 1 && !ws.some(w => w.startsWith('#1:')), ws)
+  check('#173 sibling: the main entry is not on a quest branch', ws.filter(w => w === `stash entry ${SM.slice(0, 7)} was added during the run, not on a quest branch`).length === 1, ws)
+  check('#173 sibling: no branch name in a warning', !!br1 && !!br2 && noLeak(ws, [br1, br2, 'sibling wip', 'person notes']), ws)
+}])
+cases_.push(['#173: a stop right after a fix makes one final read', async () => {
+  const pLine = `${SP}\tOn main: x`
+  const rules = [
+    [/#1 worktree$/, Object.assign({ stash: [pLine] }, WT_OK)],
+    [/ r\d+: diff$/, { files: ['src/a.js'], stash: [pLine] }],
+    [/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'critical', what: 'Data loss', where: { file: 'src/a.js', line: 3 } }] }],
+    [/build fix r1$/, fixAll('limit')],
+    [/stash: final$/, { stash: [] }],
+  ]
+  const r = await run(ONE, {}, rules)
+  const fin = r.calls.filter(c => /stash: final$/.test(c.label))
+  check('#173 final: critical-unfixed stops the quest', r.q(1).result === 'critical-unfixed', r.q(1))
+  check('#173 final: exactly one final read, after the fixer, on the mechanics model', fin.length === 1 && r.idx(/stash: final$/) > r.idx(/build fix r1$/) && fin[0].prompt.includes(STASH_CMD) && fin[0].opts.model === 'sonnet' && fin[0].opts.effort === 'low', r.calls.map(c => c.label))
+  check('#173 final: one restore warning for the entry from before the run', r.res.warnings.filter(w => w.includes(`git stash store -m restored ${SP}`)).length === 1, r.res.warnings)
+  const boom = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw new Error('final read failed') }]]))
+  check('#173 final: a failed final read is ignored', boom.has(/stash: final$/) && boom.q(1).result === r.q(1).result, boom.q(1))
+}])
 
 for (const [name, fn] of cases_) {
   try { await fn() } catch (e) { failures++; cases++; console.log(`FAIL ${name}: threw ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`) }
