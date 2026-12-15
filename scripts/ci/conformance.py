@@ -2491,6 +2491,9 @@ FORKED_FLOW_SPLIT = {"commands/summon-council.md": "#### `implement` mode"}
 # The forked commands that build: their build flow must point the builders at the
 # work rules and the Fixer rules (the *(in code)* guards have no code there).
 FORKED_BUILD_PHRASE = "follow its work rules and fixer rules"
+# The *(in code)* guards whose quest.js constant must equal a bullet, word for word, in each
+# named list of build-contract.md, and must stay out of the machine block (#173).
+IN_CODE_SENTENCES = {"NO_STASH": ("Work rules", "Fixer rules")}
 # Every command that cites a contract, except the quest (its own code applies the
 # contracts) and scry (it cites only the cost estimate and has no review loop), is a
 # forked command and must have a FORKED_CAP_PHRASES entry.
@@ -2657,6 +2660,19 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
             bullets = _bullets(_section(build_text, heading))
             out += [(bp, f"{key} entry {rule!r} is not a bullet of the {heading!r} list")
                     for rule in build[key] if _norm(rule) not in bullets]
+        # The IN_CODE_SENTENCES guards: the quest.js constant, the prose bullets and no machine-block copy.
+        machine = {_norm(r) for key in ("work_rules", "fixer_rules") for r in build[key] if isinstance(r, str)}
+        for name, headings in IN_CODE_SENTENCES.items():
+            m = re.search(rf"^const {name} = '([^']+)'", quest_js, re.M)
+            if not m:
+                out.append((qp, f"has no const {name}: the build contract names it as an (in code) guard"))
+                continue
+            said = _norm(m.group(1)).strip()
+            for heading in headings:
+                if said not in _bullets(_section(build_text, heading)):
+                    out.append((bp, f"the {heading!r} list has no bullet with the {name} sentence of quest.js"))
+            if said in machine:
+                out.append((bp, f"the {name} guard is in the machine block; an (in code) rule stays out of it"))
     # The review contract '**Caps:**' bullet agrees with the loop caps of its machine block.
     if review:
         caps = re.search(r"^- \*\*Caps:\*\*(.*?)(?=^- |^[ \t]*$|\Z)", review_text, re.M | re.S)

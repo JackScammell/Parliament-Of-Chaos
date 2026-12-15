@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -506,6 +506,10 @@ const WRAP_RE = new RegExp(`${reEsc(U)}\\n\`{3,}[^\\n]*\\n[a-z_]+=`)
 const ARGS_BLOCK_RE = /(`{3,})trial-args\n([\s\S]*?)\n\1(?!`)/
 const G = (text.match(/const GUARD_ERROR_RULE = '([^']+)'/) || [])[1]
 check('shared sentences: UNTRUSTED and GUARD_ERROR_RULE found in quest.js', !!U && !!G)
+// #173: the stash guard; build-contract.md holds the same sentence (conformance check 13).
+const NS = (text.match(/const NO_STASH = '([^']+)'/) || [])[1]
+check('shared sentences: NO_STASH found in quest.js', !!NS)
+const NS_DIR = n => `<issue-dir> is /tmp/cq/issue-${n}.`
 const flat = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').replace(/\s+/g, ' ')
 const testerMd = flat('src/trial/tester.md')
 const trialMd = flat('commands/trial.md')
@@ -690,9 +694,11 @@ const DEFAULT = [
   [/plan: post$/, { urls: ['https://example.invalid/c/1'], rev: 1 }],
   [/plan: draft$/, { urls: ['https://example.invalid/c/9'], rev: 1 }],
   [/: panel$/, { agents: [], personal_data: false }],
-  [/ r\d+: diff$/, { files: ['src/a.js'] }],
+  // #173: the diff and worktree steps read the stash list; [] = an empty list, so no final read after a fix.
+  [/ r\d+: diff$/, { files: ['src/a.js'], stash: [] }],
   [/ fix r\d+$/, { head: H2, outcomes: [], files_touched: [] }],
-  [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }],
+  [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false, stash: [] }],
+  [/stash: final$/, { stash: [] }],
   [/build: implement$/, { ok: true, head_sha: H1 }],
   [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1 }],
   [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2, is_draft: true }],
@@ -736,6 +742,12 @@ const MCK = o => (o && typeof o === 'object' ? { round_limit: false, ...o } : o)
 const PBS = 'abcdef0123456789abcdef0123456789abcdef01'
 const PB = '/tmp/cq/plan-base-abcdef012345'
 
+// #183: the agent limits are 1000 unless the case sets them, so the older cases keep their call counts.
+const budgetDefault = ch => {
+  if (!ch || typeof ch !== 'object' || Array.isArray(ch)) return ch
+  const b = ch.budget && typeof ch.budget === 'object' ? ch.budget : {}
+  return Object.assign({}, ch, { budget: Object.assign({ max_agents: 1000, max_agents_per_quest: 1000 }, b) })
+}
 async function run(issues, charter = {}, rules = [], extra = {}) {
   const calls = []
   const counts = new Map()
@@ -757,7 +769,7 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   const pipeline = (items, ...stages) => Promise.all(items.map(async (it, i) => { let r = it; for (const s of stages) r = await s(r, it, i); return r }))
   const args = Object.assign({
     version: 2, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
-    plugin_root: '/tmp/plugin', plan_base_sha: PBS, charter_raw: charter, sequential: false, parallel: false, contracts: CC(),
+    plugin_root: '/tmp/plugin', plan_base_sha: PBS, charter_raw: budgetDefault(charter), sequential: false, parallel: false, contracts: CC(),
     issues: issues.map(i => Object.assign({ title: `Issue ${i.n}`, url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, i)),
   }, extra, { main: undefined })
   const logs = []
@@ -822,7 +834,7 @@ const cases_ = [
     const r = await run(ONE, MERGE)
     check('agent_calls counts every call', r.res.agent_calls === r.calls.length, r.res.agent_calls)
     const tests = r.find(/build r1: tests$/).prompt
-    check('tests angle: mutations in a throwaway worktree', tests.includes('git -C /tmp/wt worktree add --detach /tmp/cq/issue-1/mut-r1 HEAD') && !/<wt>|<issue-dir>|<seq>/.test(tests))
+    check('tests angle: mutations in a throwaway worktree', tests.includes('git -C /tmp/wt worktree add --detach /tmp/cq/issue-1/mut-r1 HEAD') && !/<wt>|<issue-dir>|<seq>/.test(tests.replace(`${NS} ${NS_DIR(1)}`, '')))
     check('parliament prompt: 5-turn budget', /at most 5 turns/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt) && !/at most 5 turns/.test(tests))
     check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge$/) === 1, r.q(1))
     check('happy merge: result line', r.q(1).line === '#1 → PR #100 merged after 1 bot rounds', r.q(1).line)
@@ -1774,6 +1786,7 @@ const cases_ = [
     for (const re of [/build: implement$/, ...BUILDER_FIXERS]) {
       const c = r.find(re)
       check(`guards: ${re} holds NO_PUSH and the posting rule`, !!c && c.prompt.includes(NO_PUSH_TEXT) && c.prompt.includes(POSTING_TEXT), c && c.label)
+      check(`guards: ${re} holds NO_STASH and the issue folder (#173)`, !!c && !!NS && c.prompt.includes(`${NS} ${NS_DIR(1)}`), c && c.label)
     }
   }],
   ['builder: an inherit model means no model key', async () => {
@@ -1805,6 +1818,8 @@ const cases_ = [
     check('safe conflicts: both prompts hold the version-value rule', [sm, sr].every(t => t.includes('metadata.version') && t.includes('dependency pin')))
     check('safe conflicts: the resolve prompt holds the target, the changelog rule and the pinned merge', sr.includes('1.34.3') && sr.includes(`merge --no-ff --no-commit ${H9}`) && sr.includes(`git diff ${H9} -- <file>`) && !sr.includes(`${H9} HEAD -- CHANGELOG.md`) && !/reset --hard/.test(sm + sr), sr)
     check('safe conflicts: the compare link rule holds the base version, no placeholder', sr.includes('compare/v1.34.2...v1.34.3') && !sr.includes('v<theirs>'), sr)
+    check('safe conflicts: the resolve prompt holds NO_STASH and the issue folder, the merge check prompt does not (#173)', !!NS && sr.includes(`${NS} ${NS_DIR(1)}`) && !sm.includes(NS), sr)
+    check('safe conflicts: exactly one stash: final, after sync: resolve (#173)', safe.count(/stash: final$/) === 1 && safe.idx(/stash: final$/) > safe.idx(/sync: resolve$/), safe.calls.map(c => c.label))
     check('safe conflicts: resolve < runner < push < bot wait 2; protected comment; line notes it', safe.idx(/sync: resolve$/) < safe.idx(/trial 2: runner$/) && safe.idx(/trial 2: runner$/) < safe.idx(/sync: push$/) && safe.idx(/sync: push$/) < safe.idx(/bot wait 2$/) && /Quest resolved a conflict in protected files \.claude-plugin\/plugin\.json/.test(safe.find(/sync: push$/).prompt) && safe.q(1).line.includes('resolved a conflict in protected files .claude-plugin/plugin.json: check them'), safe.q(1).line)
     const clean = await run(ONE, CK, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [Object.assign({}, SYROW, { fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }), { path: 'CHANGELOG.md', fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }] })), [/sync: resolve$/, Object.assign({}, SYR, { version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.3",', '+  "version": "1.34.4",'] }] })]])
     check('safe conflicts: a clean version merge plus a changelog conflict still resolves, with 1.34.4', clean.has(/sync: resolve$/) && clean.find(/sync: resolve$/).prompt.includes('1.34.4') && clean.has(/sync: push$/), clean.q(1))
@@ -1944,7 +1959,7 @@ const cases_ = [
     check('resumed full mode control: with no user path in pr_files, no tester call', !fc.has(/trial \d+: tester$/), fc.calls.map(c => c.label))
   }],
   ['models: the mechanics steps run on sonnet; the panel, the tester and the judgement steps do not', async () => {
-    const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over', 'sync: merge', 'sync: checks', 'sync: push', 'sync: undo']
+    const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over', 'sync: merge', 'sync: checks', 'sync: push', 'sync: undo', 'stash: final']
     const re = a => new RegExp(`^(#\\d+ )?(${a.join('|')})( \\(retry\\))?$`)
     const LOW = /(: panel|after: merge check|sync: resolve)( \(retry\))?$/
     const WAIT = re(['bot wait \\d+', 'bot rerun \\d+']), READ = re(['bot read \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
@@ -2736,6 +2751,346 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     check('#164 docs: commands/quest.md has the draft result line', questRaw.includes('opened at the round limit'))
   }])
 }
+
+// ---------- #173: never use git stash ----------
+{
+  const S40 = 'a'.repeat(40), C40 = 'c'.repeat(40), S64 = 'b'.repeat(64)
+  const ps = P.parseStash([`${S40}\tWIP on fix/122-x: 7b2b2fc secret msg`, `${C40}\tOn main: my notes`, `${S64}\tOn dev: x`, 'abc1234\tOn main: short sha', 'no sha here'])
+  check('#173 parseStash: keeps the SHA and the branch, drops the message', JSON.stringify(ps) === JSON.stringify([{ sha: S40, branch: 'fix/122-x' }, { sha: C40, branch: 'main' }, { sha: S64, branch: 'dev' }]) && !/secret|notes|msg/.test(JSON.stringify(ps)), ps)
+  check('#173 parseStash: a branch cut at 80 characters (no colon) gives no entry', P.parseStash([`${S40}\tWIP on ${'x'.repeat(75)}..`]).length === 0)
+  check('#173 parseStash: a value that is not an array gives null', [undefined, null, 'x', { a: 1 }].every(v => P.parseStash(v) === null))
+  const st = () => ({ tick: 0, read: false, known: new Map() })
+  const E_ = (sha, branch = 'main') => ({ sha, branch })
+  const PE = E_('1'.repeat(40)), QE = E_('2'.repeat(40), 'fix/1-x')
+  const J = d => JSON.stringify(d)
+  const NONE = J({ added: [], removed: [] })
+  {
+    const s = st()
+    const d1 = P.stashDelta(s, [PE], s.tick), d2 = P.stashDelta(s, [PE, QE], s.tick), d3 = P.stashDelta(s, [PE, QE], s.tick)
+    check('#173 stashDelta: the first read is the base, and an add is reported once', J(d1) === NONE && J(d2) === J({ added: [QE], removed: [] }) && J(d3) === NONE, [d1, d2, d3])
+  }
+  {
+    const s = st()
+    P.stashDelta(s, [PE], s.tick)
+    P.stashDelta(s, [PE, QE], s.tick)
+    const early = P.stashDelta(s, [PE], 1)
+    const late = P.stashDelta(s, [PE], 2)
+    const again = P.stashDelta(s, [PE], s.tick)
+    check('#173 stashDelta: a read that started before an entry was seen does not report it removed', J(early) === NONE && J(late) === J({ added: [], removed: [{ sha: QE.sha, branch: 'fix/1-x', before: false }] }) && J(again) === NONE, [early, late, again])
+  }
+  {
+    const s = st()
+    P.stashDelta(s, [PE], s.tick)
+    const miss = P.stashDelta(s, undefined, s.tick)
+    const tick = s.tick
+    const gone = P.stashDelta(s, [], s.tick)
+    const twice = P.stashDelta(s, [], s.tick)
+    check('#173 stashDelta: a missing field reports nothing and does not move the tick', J(miss) === NONE && tick === 1, [miss, tick])
+    check('#173 stashDelta: a removed base entry is reported once with before true', J(gone) === J({ added: [], removed: [{ sha: PE.sha, branch: 'main', before: true }] }) && J(twice) === NONE, [gone, twice])
+    const s2 = st()
+    const m1 = P.stashDelta(s2, undefined, s2.tick), m2 = P.stashDelta(s2, [PE], s2.tick)
+    check('#173 stashDelta: with no first read, the next read is the base', J(m1) === NONE && J(m2) === NONE && s2.read === true, [m1, m2])
+  }
+  {
+    // A read issued before a code-changing agent, which finishes after the flag is set, must not clear it.
+    const s = st(), q = {}
+    const early = s.tick
+    P.stashDueSet(s, q)
+    P.stashDelta(s, [], early)
+    P.stashDueClear(q, [], early)
+    const kept = q.stashDue
+    const late = s.tick
+    P.stashDueClear(q, undefined, late)
+    const keptMiss = q.stashDue
+    P.stashDueClear(q, [], late)
+    check('#173 stashDue: a read that started before the flag does not clear it; a later list read does', kept === true && keptMiss === true && q.stashDue === false, [kept, keptMiss, q.stashDue, q.stashDueAt])
+  }
+}
+const STASH_CMD = "git -C /tmp/repo stash list --format='%H%x09%<(80,trunc)%gs'"
+const SP = '7'.repeat(40), SQ = '8'.repeat(40), SM = '6'.repeat(40)
+const WT_OK = { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }
+const noLeak = (ws, words) => ws.every(w => words.every(x => !w.includes(x)))
+cases_.push(['#173: the worktree and diff prompts ask for the stash list', async () => {
+  const r = await run(ONE)
+  for (const re of [/#1 worktree$/, /build r1: diff$/]) {
+    const c = r.find(re)
+    check(`#173 stash read: ${re} asks for the stash list at the repo root, with the untrusted line`, !!c && c.prompt.includes(STASH_CMD) && c.prompt.includes(U) && !!(c.opts.schema.properties || {}).stash, c && c.prompt)
+  }
+  check('#173 stash read: a default run makes no final read', !r.has(/stash: final$/), r.calls.map(c => c.label))
+}])
+cases_.push(['#173: quest-branch entries warn once, and a removed base entry gives the restore line', async () => {
+  const pLine = `${SP}\tOn main: private note about payroll`
+  const rules = ALL_FIX.concat([
+    [/#1 worktree$/, Object.assign({ stash: [pLine] }, WT_OK)],
+    [/build r1: diff$/, p => ({ files: ['src/a.js'], stash: [pLine, `${SQ}\tWIP on ${BR(p)}: 1234567 secret wip`] })],
+    [/build r2: diff$/, { files: ['src/a.js'], stash: [] }],
+  ])
+  const r = await run(ONE, {}, rules)
+  const base = await run(ONE, {}, ALL_FIX)
+  const ws = r.res.warnings
+  const br = BR(r.find(/build r1: diff$/).prompt)
+  check('#173 warn: one add warning for the quest branch', ws.filter(w => w === `#1: stash entry ${SQ.slice(0, 7)} was added on the quest branch; quest agents must not use git stash`).length === 1, ws)
+  check('#173 warn: one removed warning for the quest branch entry', ws.filter(w => w === `#1: stash entry ${SQ.slice(0, 7)} of the quest branch was removed`).length === 1, ws)
+  check('#173 warn: one restore line for the entry from before the run', ws.filter(w => w.includes(`If it is yours, you did not pop or drop it yourself, and git stash list does not show it, restore it with: git stash store -m restored ${SP}`)).length === 1, ws)
+  check('#173 warn: no branch name, path or stash message in a warning', !!br && noLeak(ws, [br, '/tmp/', 'payroll', 'secret wip']), ws)
+  check('#173 warn: the result is the same as the run without stash fields', r.q(1).result === base.q(1).result && r.q(1).line === base.q(1).line, [r.q(1).line, base.q(1).line])
+}])
+cases_.push(['#173: an entry on a sibling branch names the sibling, and an entry on main names no quest', async () => {
+  const probe = await run([{ n: 1 }, { n: 2 }])
+  const br2 = (probe.find(/#2 worktree$/).prompt.match(/Branch: (\S+)\./) || [])[1]
+  const br1 = (probe.find(/#1 worktree$/).prompt.match(/Branch: (\S+)\./) || [])[1]
+  let now = []
+  const read = over => (p, k) => Object.assign({}, over, { stash: now.slice() })
+  const rules = [
+    [/#\d worktree$/, read(WT_OK)],
+    [/#1 build r1: diff$/, () => { now = [`${SQ}\tWIP on ${br2}: 1234567 sibling wip`, `${SM}\tOn main: person notes`]; return { files: ['src/a.js'], stash: now.slice() } }],
+    // A later diff no longer shows the main entry: it was added during the run and then removed.
+    [/#1 build r2: diff$/, () => { now = now.filter(l => !l.startsWith(SM)); return { files: ['src/a.js'], stash: now.slice() } }],
+    [/#1 build r1: correctness$/, rejOnce],
+    [/ r\d+: diff$/, read({ files: ['src/a.js'] })],
+  ]
+  const r = await run([{ n: 1 }, { n: 2 }], {}, rules)
+  const ws = r.res.warnings.filter(w => /stash entry/.test(w))
+  check('#173 sibling: one warning names #2, none names #1', ws.filter(w => w.startsWith('#2:')).length === 1 && !ws.some(w => w.startsWith('#1:')), ws)
+  check('#173 sibling: the main entry is not on a quest branch', ws.filter(w => w === `stash entry ${SM.slice(0, 7)} was added during the run, not on a quest branch`).length === 1, ws)
+  const sm7 = ws.filter(w => w.includes(SM.slice(0, 7)))
+  check('#173 sibling: the removed main entry gives one warning, and no other warning names it', sm7.length === 2 && sm7.filter(w => w === `stash entry ${SM.slice(0, 7)} was added during the run and was removed`).length === 1, ws)
+  check('#173 sibling: no branch name in a warning', !!br1 && !!br2 && noLeak(ws, [br1, br2, 'sibling wip', 'person notes']), ws)
+}])
+cases_.push(['#173: a stop right after a fix makes one final read', async () => {
+  const pLine = `${SP}\tOn main: x`
+  const rules = [
+    [/#1 worktree$/, Object.assign({ stash: [pLine] }, WT_OK)],
+    [/ r\d+: diff$/, { files: ['src/a.js'], stash: [pLine] }],
+    [/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'critical', what: 'Data loss', where: { file: 'src/a.js', line: 3 } }] }],
+    [/build fix r1$/, fixAll('limit')],
+    [/stash: final$/, { stash: [] }],
+  ]
+  const r = await run(ONE, {}, rules)
+  const fin = r.calls.filter(c => /stash: final$/.test(c.label))
+  check('#173 final: critical-unfixed stops the quest', r.q(1).result === 'critical-unfixed', r.q(1))
+  check('#173 final: exactly one final read, after the fixer, on the mechanics model', fin.length === 1 && r.idx(/stash: final$/) > r.idx(/build fix r1$/) && fin[0].prompt.includes(STASH_CMD) && fin[0].opts.model === 'sonnet' && fin[0].opts.effort === 'low', r.calls.map(c => c.label))
+  check('#173 final: one restore warning for the entry from before the run', r.res.warnings.filter(w => w.includes(`git stash store -m restored ${SP}`)).length === 1, r.res.warnings)
+  const boom = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw new Error('final read failed') }]]))
+  check('#173 final: a failed final read is ignored', boom.has(/stash: final$/) && boom.q(1).result === r.q(1).result, boom.q(1))
+}])
+cases_.push(['#173: the build and bot-fix reviewers get the stash guard; the plan reviewers do not', async () => {
+  const r = await run(ONE, {}, ALL_FIX)
+  for (const re of [/build r1: correctness$/, /build r1: tests$/, /bot-fix r1: correctness$/]) {
+    const c = r.find(re)
+    check(`#173 reviewers: ${re} holds NO_STASH and the issue folder`, !!c && !!NS && c.prompt.includes(`${NS} ${NS_DIR(1)}`), c && c.label)
+  }
+  const pl = r.calls.filter(c => /plan r\d+: /.test(c.label))
+  check('#173 reviewers: no plan reviewer prompt holds NO_STASH', pl.length > 0 && !!NS && pl.every(c => !c.prompt.includes(NS)), pl.map(c => c.label))
+}])
+cases_.push(['#173: a failed implementer makes one final read', async () => {
+  const r = await run(ONE, {}, [[/build: implement$/, { ok: false, tests: 'x' }]])
+  check('#173 implement failed: build-failed and exactly one stash: final', r.q(1).result === 'build-failed' && r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build: implement$/), r.calls.map(c => c.label))
+}])
+cases_.push(['#173: a plan fix round makes no final read', async () => {
+  const r = await run(ONE, {}, [[/plan r\d+: correctness$/, rejOnce], [/plan fix r1$/, (p, k) => Object.assign(fixAll('fixed')(p, k), { files: ['src/a.js'], open_questions: 1 })]])
+  check('#173 plan fix: needs answers after a plan fix round, and no stash: final', r.q(1).result === 'needs-answers' && r.has(/plan fix r1$/) && !r.has(/stash: final$/), r.calls.map(c => c.label))
+}])
+cases_.push(['#173: a read that started before an entry was seen does not report it removed', async () => {
+  const X = '4'.repeat(40)
+  let now = []
+  let p2called, p1returned, overlap = true
+  // A wait that never ends fails the case instead of hanging the harness.
+  // The 2 s cap turns a missing overlap into a FAIL, not a hang. It is cancelled once p settles.
+  const capped = p => { let t; return Promise.race([p.then(() => clearTimeout(t)), new Promise(res => { t = setTimeout(() => { overlap = false; res() }, 2000) })]) }
+  const called2 = capped(new Promise(res => { p2called = res }))
+  const returned1 = capped(new Promise(res => { p1returned = res }))
+  const rules = [
+    [/#1 build r1: diff$/, async () => {
+      await called2
+      now = [`${X}\tOn main: person notes`]
+      setTimeout(p1returned, 0)
+      return { files: ['src/a.js'], stash: now.slice() }
+    }],
+    [/#2 build r1: diff$/, async () => {
+      const old = now.slice()
+      p2called()
+      await returned1
+      await new Promise(res => setTimeout(res, 20))
+      return { files: ['src/a.js'], stash: old }
+    }],
+    [/ r\d+: diff$/, () => ({ files: ['src/a.js'], stash: now.slice() })],
+  ]
+  // parallel: the two quests plan the same file, so only --parallel runs their diff steps at the same time.
+  const r = await run([{ n: 1 }, { n: 2 }], {}, rules, { parallel: true })
+  const ws = r.res.warnings.filter(w => w.includes(X.slice(0, 7)))
+  check('#173 out of order: the two diff reads overlap', overlap, r.calls.map(c => c.label))
+  check('#173 out of order: the entry is added once and never reported removed', ws.length === 1 && !ws.some(w => /removed/.test(w)), ws)
+}])
+
+// ---------- #183: agent and cost limits ----------
+const BR_ = () => P.roundMix(3, 5)
+const R_ = () => P.mixCalls(BR_())
+const PR183 = { builder: 2.00, review: 0.40, mechanics: 0.10, wait: 0.01, read: 0.40 }
+const CU183 = { builder: 1, review: 0.5, mechanics: 0.1, wait: 0.01, read: 0.5 }
+// The price group of a recorded call: the builder calls pass a tally, which the fake agent cannot see, so they go by label.
+const BUILDER_RE = /^#\d+ (build: implement|(build|bot-fix|bot) fix r\d+)( \((retry|fallback)\))?$/
+const groupOf = c => (BUILDER_RE.test(c.label) ? 'builder' : P.callGroup(c.opts))
+const before = (r, re, n = 1) => r.calls.slice(0, r.idx(re)).filter(c => c.label.startsWith(`#${n} `)).length
+cases_.push(['#183 budget charter: defaults and bad values', async () => {
+  const d = RC({}).charter.budget
+  check('budget charter: defaults 500, 250, null, null', d.max_agents === 500 && d.max_agents_per_quest === 250 && d.max_usd === null && d.max_usd_per_quest === null, d)
+  for (const v of [0, 'x']) {
+    const r = RC({ budget: { max_agents: v } })
+    check(`budget charter: max_agents ${JSON.stringify(v)} gives the default with a warning`, r.charter.budget.max_agents === 500 && r.warnings.length === 1, r.warnings)
+  }
+  const cap = RC({ budget: { max_agents_per_quest: 2000 } })
+  check('budget charter: 2000 gives 1000 with the cap warning', cap.charter.budget.max_agents_per_quest === 1000 && /above the Workflow tool cap; using 1000/.test(cap.warnings.join()), cap.warnings)
+  for (const v of [0, -1, '5']) {
+    const r = RC({ budget: { max_usd: v } })
+    check(`budget charter: max_usd ${JSON.stringify(v)} gives null with a warning`, r.charter.budget.max_usd === null && /must be a number above 0 or null; using no cost limit/.test(r.warnings.join()), r)
+  }
+  const ok = RC({ budget: { max_usd: 12.5, max_usd_per_quest: null } })
+  check('budget charter: 12.5 and null stay, no warning', ok.charter.budget.max_usd === 12.5 && ok.charter.budget.max_usd_per_quest === null && !ok.warnings.length, ok)
+}])
+cases_.push(['#183 budget default: lower than 1000', async () => {
+  const b = P.DEFAULTS.budget
+  check('budget default: the run default is below 1000, the quest default below the run default', b.max_agents < 1000 && b.max_agents_per_quest < b.max_agents, b)
+}])
+cases_.push(['#183 limitHit: edges', async () => {
+  const R = R_()
+  const rs = { calls: R, usd: P.mixUsd(BR_(), PR183) }
+  check('limitHit: the reserve of one round is $6.10 with the example prices', Math.abs(rs.usd - 6.1) < 1e-9, rs)
+  check('limitHit: R calls of room passes', P.limitHit({ calls: 250 - R, usd: null }, { agents: 250, usd: null }, rs) === '')
+  check('limitHit: R - 1 calls of room stops on agents', P.limitHit({ calls: 251 - R, usd: null }, { agents: 250, usd: null }, rs) === 'agents')
+  check('limitHit: a usd limit with no usd use is off', P.limitHit({ calls: 0, usd: null }, { agents: 250, usd: 1 }, rs) === '')
+  check('limitHit: no spend and a $10 limit pass (rev 1 stopped here)', P.limitHit({ calls: 0, usd: 0 }, { agents: 250, usd: 10 }, rs) === '')
+  check('limitHit: $4.40 of $10 stops on usd', P.limitHit({ calls: 0, usd: 4.4 }, { agents: 250, usd: 10 }, rs) === 'usd')
+  check('limitHit: $3.80 of $10 passes', P.limitHit({ calls: 0, usd: 3.8 }, { agents: 250, usd: 10 }, rs) === '')
+  check('usageText: with and without usd', P.usageText({ calls: 41, usd: 3.2 }) === '41 agents, about $3.20' && P.usageText({ calls: 41, usd: null }) === '41 agents')
+}])
+cases_.push(['#183 callGroup: the five groups', async () => {
+  check('callGroup: a tally is builder', P.callGroup(P.MECHANICS_OPTS, { calls: 0 }) === 'builder')
+  check('callGroup: WAIT_OPTS, READ_OPTS, MECHANICS_OPTS, {}', P.callGroup(P.WAIT_OPTS) === 'wait' && P.callGroup(P.READ_OPTS) === 'read' && P.callGroup(P.MECHANICS_OPTS) === 'mechanics' && P.callGroup({}) === 'review')
+}])
+cases_.push(['#183 budget quest: the quest limit stops at a round start', async () => {
+  const rules = [[/build r1: correctness$/, rejOnce]]
+  const base = await run(ONE, {}, rules)
+  const at = base.idx(/#1 build r2: diff$/)
+  check('budget quest: the base run has a build round 2', at > 0, base.calls.map(c => c.label))
+  const r = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 build r2: diff$/) + R_() - 1 } }, rules)
+  const main_ = r.calls.filter(c => !/stash: final$/.test(c.label))
+  check('budget quest: the run stops at the build round 2 check (only the final stash read follows)', main_.length === at && main_.every((c, i) => c.label === base.calls[i].label) && r.calls.length - main_.length === 1 && r.has(/#1 stash: final$/), r.calls.map(c => c.label))
+  const q = r.q(1)
+  check('budget quest: budget, quest-agents, no ship', q.result === 'budget' && q.detail.limit === 'quest-agents' && !r.has(/ ship$/), q)
+  check('budget quest: the line names the limit and the local branch, and no path', /the quest agent limit \(\d+ agents\) was reached after \d+ agents/.test(q.line) && /the new work is only on the local branch issue-1-issue-1/.test(q.line) && /raise budget\.max_agents_per_quest/.test(q.line) && !q.line.includes('/tmp/cq'), q.line)
+  check('budget quest: the log has the build done line', r.log.some(l => l.startsWith('#1 build done: ')), r.log)
+}])
+cases_.push(['#183 budget run: a queued quest stops before its worktree', async () => {
+  const two = [{ n: 1 }, { n: 2 }]
+  const base = await run(two)
+  const B = R_() + 3
+  const r = await run(two, { budget: { max_agents: base.idx(/#2 worktree$/) + B - 1 } })
+  check('budget run: no #2 worktree or implement call', base.has(/#2 worktree$/) && !r.has(/#2 worktree$/) && !r.has(/#2 build: implement$/), r.calls.map(c => c.label))
+  check('budget run: #2 stops on the run agent limit', r.q(2).result === 'budget' && r.q(2).detail.limit === 'run-agents' && /the run agent limit/.test(r.q(2).line) && /raise budget\.max_agents in/.test(r.q(2).line), r.q(2))
+  check('budget run: #1 has the result of the base run', r.q(1).result === base.q(1).result, [r.q(1).result, base.q(1).result])
+}])
+cases_.push(['#183 budget usage: counts, groups and log lines', async () => {
+  const r = await run(ONE, MERGE, ALL_FIX, { call_usd: CU183 })
+  const q = r.q(1)
+  const mine = r.calls.filter(c => c.opts.quest === 1)
+  check('usage: the quest count equals the calls that name it', q.agents.calls === mine.length && mine.length > 0, [q.agents.calls, mine.length])
+  check('usage: the stage counts add up to the quest count', Object.values(q.agents.stages).reduce((a, s) => a + s.calls, 0) === q.agents.calls, q.agents.stages)
+  const sum = cs => cs.reduce((a, c) => a + CU183[groupOf(c)], 0)
+  check('usage: the quest usd is the sum of the group prices', Math.abs(q.agents.usd - sum(mine)) < 1e-9, [q.agents.usd, sum(mine)])
+  check('usage: builder calls are counted as builder', r.calls.some(c => groupOf(c) === 'builder' && /fix r1$/.test(c.label)), r.calls.map(c => c.label))
+  check('usage: the run usd_estimate is the sum of all calls', Math.abs(r.res.usd_estimate - sum(r.calls)) < 1e-9, r.res.usd_estimate)
+  check('usage: the log has the plan and build done lines, plan once', r.log.filter(l => /^#1 plan done: \d+ agents, about \$\d+\.\d\d \(run so far: /.test(l)).length === 1 && r.log.some(l => l.startsWith('#1 build done: ')), r.log)
+  const g = re => (r.find(re) ? P.callGroup(r.find(re).opts) : 'missing')
+  check('usage: the session-model exceptions and the bot calls are in the right group', g(/#1 plan: panel$/) === 'review' && g(/#1 after: merge check$/) === 'review' && g(/#1 bot wait 1$/) === 'wait' && g(/#1 bot read 1$/) === 'read' && (!r.has(/sync: resolve$/) || g(/sync: resolve$/) === 'review'),
+    ['plan: panel', 'after: merge check', 'bot wait 1', 'bot read 1'].map(l => [l, g(new RegExp(`#1 ${l}$`))]))
+  const plain = await run(ONE)
+  check('usage: with no prices the usd is null and the line has no cost', plain.q(1).agents.usd === null && plain.res.usd_estimate === null && plain.log.some(l => /^#1 plan done: \d+ agents \(run so far: \d+ agents\)$/.test(l)), plain.log)
+}])
+cases_.push(['#183 budget usage: every call names its quest', async () => {
+  const runs = [await run(ONE, {}, ALL_FIX, { call_usd: CU183 }), await run(ONE, {}, [[/build: implement$/, { ok: false }]]), await run([{ n: 1 }, { n: 2, pr: 7, branch: 'b7' }], Object.assign({ checks: { commands: ['npm test'] }, trial: FULL_T }, MERGE))]
+  check('every call: the runs hold a stash: final and a trial: sweep call', runs[1].has(/#1 stash: final$/) && runs[2].has(/^trial: sweep$/), runs.map(x => x.calls.map(c => c.label)))
+  const bad = runs.flatMap(x => x.calls).filter(c => c.label !== 'trial: sweep' && !(typeof c.opts.quest === 'number' && c.label.startsWith(`#${c.opts.quest} `)))
+  check('every call: each call except trial: sweep has a number opts.quest that its label names', !bad.length, bad.map(c => c.label))
+}])
+cases_.push(['#183 budget cost: the quest cost limit stops mid-run', async () => {
+  const base = await run(ONE, {}, [], { call_usd: CU183 })
+  const u = base.q(1).agents.stages.plan.usd
+  const max = u + P.mixUsd(BR_(), CU183) + 0.5
+  const r = await run(ONE, { budget: { max_usd_per_quest: max } }, [], { call_usd: CU183 })
+  const q = r.q(1)
+  check('budget cost: the plan ran, the build check stopped the quest under the limit', r.has(/#1 plan: planner$/) && r.has(/#1 plan: post$/) && q.agents.usd > 0 && q.agents.usd <= max && !r.has(/#1 worktree$/), [q.agents, r.calls.map(c => c.label)])
+  check('budget cost: budget, quest-usd, the line names the cost limit', q.result === 'budget' && q.detail.limit === 'quest-usd' && /the quest cost limit \(\$\d+\.\d\d\) was reached after \d+ agents, about \$/.test(q.line), q)
+  const rr = await run(ONE, { budget: { max_usd: max } }, [], { call_usd: CU183 })
+  const qr = rr.q(1)
+  check('budget cost: the run cost limit stops the quest at the build check', !rr.has(/#1 worktree$/) && qr.result === 'budget' && qr.detail.limit === 'run-usd', [qr, rr.calls.map(c => c.label)])
+  check('budget cost: the line names the run cost limit and budget.max_usd only', /the run cost limit \(\$\d+\.\d\d\)/.test(qr.line) && /raise budget\.max_usd in/.test(qr.line) && !/max_usd_per_quest/.test(qr.line), qr.line)
+}])
+cases_.push(['#183 budget cost: no usable prices turn the limit off, with a warning at launch', async () => {
+  const at0 = (r, re) => { const i = r.log.findIndex(l => re.test(l)); return i >= 0 && r.logAt[i] === 0 }
+  for (const [name, cu] of [['five zeros', { builder: 0, review: 0, mechanics: 0, wait: 0, read: 0 }], ['null', null]]) {
+    const r = await run(ONE, { budget: { max_usd_per_quest: 3 } }, [], { call_usd: cu })
+    check(`no prices (${name}): the run ends as normal with no usd`, r.q(1).result === 'handed-over' && r.q(1).agents.usd === null, r.q(1))
+    check(`no prices (${name}): the warning is in warnings and logged before the first call`, r.res.warnings.some(w => /budget\.max_usd_per_quest is set, but no prices are known; the cost limit is off/.test(w)) && at0(r, /the cost limit is off/), [r.res.warnings, r.logAt])
+  }
+  const low = await run(ONE, { budget: { max_usd_per_quest: 3 } }, [], { call_usd: CU183 })
+  check('low limit: the warning names one round and is logged before the first call', at0(low, /budget\.max_usd_per_quest \$3\.00 is below one round of calls \(about \$\d+\.\d\d\); the quest stops before its first round/), low.log)
+  const round = P.mixUsd(BR_(), CU183)
+  const mid = await run(ONE, { budget: { max_usd_per_quest: round + 0.5 } }, [], { call_usd: CU183 })
+  check('build start: a quest limit between one round and the build start warns, and the quest stops after its plan', at0(mid, /budget\.max_usd_per_quest \$\d+\.\d\d is below the build start \(one round and the implementer, about \$\d+\.\d\d\); the quest stops after its plan/) && !mid.log.some(l => /below one round/.test(l)) && mid.has(/#1 plan: post$/) && !mid.has(/#1 worktree$/), [mid.log, mid.q(1).result])
+  const RUN_W = /budget\.max_usd \$\d+\.\d\d is below one round of calls for each issue that runs at the same time \(about \$\d+\.\d\d\); a quest may stop before its first round/
+  const many = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183 })
+  check('run limit: two issues and 1.5 rounds warn before the first call', at0(many, RUN_W), many.log)
+  const solo = await run(ONE, { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183 })
+  const seq = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183, sequential: true })
+  check('run limit: one issue, or two with --sequential, and 1.5 rounds give no budget.max_usd warning', ![solo, seq].some(x => x.log.some(l => /budget\.max_usd \$/.test(l))), [solo.log, seq.log])
+  const off = await run(ONE, { budget: { max_usd: 3 } }, [], { call_usd: null })
+  check('run limit: no prices warn that budget.max_usd is off', off.res.warnings.some(w => /budget\.max_usd is set, but no prices are known; the cost limit is off/.test(w)), off.res.warnings)
+  for (const cu of [Object.assign({}, CU183, { wait: -1 }), { builder: 1, review: 1, mechanics: 1, wait: 1 }, Object.assign({}, CU183, { read: '1' }), 'x']) {
+    const r = await run(ONE, {}, [], { call_usd: cu })
+    check(`bad call_usd ${JSON.stringify(cu)}: not valid`, r.res.warnings.includes('args.call_usd is not valid; the run counts agents only') && r.res.usd_estimate === null, r.res.warnings)
+  }
+}])
+cases_.push(['#183 budget run: a quest at the run limit makes no plan call', async () => {
+  const two = [{ n: 1 }, { n: 2 }]
+  const rules = [[/#2 plan: planner$/, { files: ['src/b.js'], open_questions: 0, kind: 'code' }]]
+  const base = await run(two, {}, rules)
+  const r = await run(two, { budget: { max_agents: base.idx(/#1 plan: planner$/) + 2 * R_() } }, rules)
+  check('run limit at plan: #1 plans, #2 makes no plan, capture or draft call', r.has(/#1 plan: planner$/) && !r.has(/#2 (plan|capture)/), r.calls.map(c => c.label))
+  check('run limit at plan: #2 stops on the run agent limit', r.q(2).result === 'budget' && r.q(2).detail.limit === 'run-agents', r.q(2))
+}])
+cases_.push(['#183 budget build: no worktree when the build reserve is not free', async () => {
+  const base = await run(ONE)
+  check('build check: the worktree call comes right before the implementer in the base run', base.idx(/#1 build: implement$/) === base.idx(/#1 worktree$/) + 1, base.calls.map(c => c.label))
+  const r = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 worktree$/) + R_() + 3 - 1 } })
+  check('build check: no worktree and no implementer, quest-agents', !r.has(/#1 worktree$/) && !r.has(/#1 build: implement$/) && r.q(1).detail.limit === 'quest-agents', [r.q(1), r.calls.map(c => c.label)])
+}])
+cases_.push(['#183 budget retry: no reviewer retry when the quest limit is low', async () => {
+  const REJ = { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap in the code', where: { file: 'src/a.js', line: 3 } }] }
+  const base = await run(ONE, {}, [[/build r\d+: correctness$/, (p, k) => (k === 1 ? REJ : { verdict: 'APPROVE', findings: [] })]])
+  const crash = [[/build r\d+: correctness$/, (p, k) => { if (k === 1) return REJ; throw new Error('parallel[4] failed') }]]
+  const r = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 build r2: diff$/) + R_() } }, crash)
+  const c = r.q(1).crashes.find(x => x.stage === 'build' && x.round === 2)
+  check('retry: build round 2 ran, the crash is recorded with no retry', r.has(/#1 build r2: correctness$/) && c && c.retried === false && !r.has(/build r2: correctness \(retry\)$/), [r.q(1).crashes, r.calls.map(x => x.label)])
+}])
+cases_.push(['#183 budget defaults: a run with the real 250 and 500 limits', async () => {
+  const r = await run(ONE, {}, [], { charter_raw: {} })
+  const q = r.q(1)
+  check('real defaults: a normal quest hands over under the 250 and 500 limits', q.result === 'handed-over' && q.agents.calls < 250 && r.res.agent_calls < 500, q)
+}])
+cases_.push(['#183 resumed: the limits come first and pre-stage calls move to the first stage', async () => {
+  const PRQ = [{ n: 1, pr: 7, branch: 'b7' }]
+  const r = await run(PRQ)
+  const a = r.q(1).agents
+  check('resumed: the bot rebuild ran before the first stage, no start stage is left', r.has(/#1 bot: rebuild$/) && a.stages.start === undefined, a.stages)
+  check('resumed: the stage counts add up to the quest count', Object.values(a.stages).reduce((x, s) => x + s.calls, 0) === a.calls, a)
+  const low = await run(PRQ, { budget: { max_agents_per_quest: R_() - 1 } })
+  check('resumed: a quest at its limit makes no call and stops on quest-agents', !low.calls.some(c => c.label.startsWith('#1 ')) && low.q(1).detail.limit === 'quest-agents', [low.q(1), low.calls.map(c => c.label)])
+}])
+cases_.push(['#183 stage writes: only setStage() sets q.stage', async () => {
+  const hits = text.match(/q\.stage = /g) || []
+  check('stage writes: one q.stage write, inside setStage()', hits.length === 1 && /function setStage\(q, s\) \{[\s\S]*?\n  q\.stage = s\n\}/.test(text), hits.length)
+}])
 
 for (const [name, fn] of cases_) {
   try { await fn() } catch (e) { failures++; cases++; console.log(`FAIL ${name}: threw ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`) }

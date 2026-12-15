@@ -243,6 +243,11 @@ writing:
 batch:
   max_issues: 3
   append_only: []                    # exact paths that quests only add to, such as a changelog; CHANGELOG.md is always included
+budget:
+  max_agents: 500                    # agents in one run; at most 1000
+  max_agents_per_quest: 250          # agents for one issue; at most 1000
+  max_usd: null                      # estimated USD for one run; null = no cost limit
+  max_usd_per_quest: null            # estimated USD for one issue
 cleanup:
   after_merge: true                  # remove a finished quest's worktree, branch and folder
 trial:                               # /chaos:trial; reference: docs/trial.md

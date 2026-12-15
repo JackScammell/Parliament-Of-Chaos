@@ -437,6 +437,12 @@ jobs:
       - name: Test the session lore reader
         run: bash scripts/ci/lore_fixture.sh
 
+      # #186: scripts/ci/trial_parallel_fixture.sh against stub copies. Each failure rule
+      # fails at least once, a good pair passes, and the stubs print the RESULT_FMT line of trial_fixture.sh.
+      - name: Test the two-copy trial test with stub copies
+        timeout-minutes: 1
+        run: bash scripts/ci/trial_parallel_stub_fixture.sh
+
       # #120: src/trial/trial.sh refuses the non-local hosts it can find (URLs, connection
       # strings, database-tool host flags, host keys), runs the checks and starts and
       # stops the app in its own process group; this pins the guard table, the app and check
@@ -447,9 +453,8 @@ jobs:
       # of one copy must not disturb the other. Its own time limit: the app and time-out cases
       # sleep (each copy takes about 2 minutes, the two copies run at the same time, and the
       # extra 2 minutes cover the shared CPU), so a hang shows here, not as the job limit.
-      # A rare port-case failure in one copy ("up: start and ready" or "up: port in use") is the
-      # known free_port race (two copies pick the same port), not the process-name race of #174;
-      # #185 tracks that race.
+      # Each copy reserves its app port in a shared folder before it starts the app, and checks
+      # that the app that answers is its own, so two copies never use the same port (#185).
       - name: Test the /chaos:trial script
         timeout-minutes: 6
         run: bash scripts/ci/trial_parallel_fixture.sh
