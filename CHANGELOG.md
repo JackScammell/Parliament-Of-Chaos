@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **/chaos:quest: a draft pull request at the build round limit (#164).** When the build review loop stops at the round limit, the quest pushes the branch and opens a draft pull request. The open findings are Known limits, and a note at the top blocks the automatic merge until a person deletes it. A Critical finding, a High security, personal-data or standards finding, or a silent security reviewer stops the push. The quest does not wait for the review bot.
+
 ### Fixed
 
 - **/chaos:quest: a stale head no longer blocks the build loop (#162).** Each loop round now reads the worktree head from git with the diff, and the quest uses that head, not the head that the fixer or the implementer reports. A trial that ran on another head than the quest expected is no longer a `trial:report` finding: the quest reads the head from git once more. When git and the trial agree, the result stands; when the head moved after the trial, the trial runs once more. When the heads still differ, and always in sync and before a merge, the trial result is "blocked": check findings from that run stay, the pull request block says so, and the merge gate still needs a trial pass on the PR head. When git shows another branch, or a HEAD that does not follow the last pushed commit, the quest stops with the new reason `worktree-moved`, pushes nothing and changes nothing in the worktree.

@@ -618,6 +618,7 @@ Display only.
    - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`
    - `#123 → stopped: merge-conflict with main in src/a.js (PR #132). Merge main into the branch by hand, then run /chaos:quest again.`
    - `#124 → stopped: checks fail after a merge of main (npm test) (PR #133). Needs a person.`
+   - `#127 → stopped: build-not-converged; draft PR #136 opened at the round limit with 2 open findings (2 known limits under Risks). Needs a person: delete the round-limit note to accept, or delete the limits to fix and run /chaos:quest 127 again.`
 7. **Clean up merged quests.** Run this after the locks are removed (item 1).
    The script keeps a folder with a lock younger than the lock age limit, so this
    run's own lock would keep it. Skip it with `--no-cleanup`, `--dry-run` or a
