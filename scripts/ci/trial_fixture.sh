@@ -585,6 +585,8 @@ expect "args wrapper: two backticks stop" 2 guard; has "args wrapper: two backti
 # Self-check (#174): every sleep of 3 s or more in this file must carry the run token (tname),
 # and no pkill or pgrep may return. A deliberate shared name carries the marker kept in MARK.
 MARK='# shared name on purpose'
+# These greps must not match their own lines: [^#] puts a '#' before the word sleep, and [p] breaks
+# the word pkill. The count 2 is the MARK line plus the one plain control sleep.
 FIXED="$(grep -nE '^[^#]*sleep "?([3-9]|[1-9][0-9]+)([^.0-9]|$)' "${BASH_SOURCE[0]}" | grep -vF "$MARK")"
 [ -z "$FIXED" ] && ok || bad "self-check: no fixed test name (#174)" "$FIXED"
 NAMEKILL="$(grep -nE '^[^#]*[p](kill|grep)[ ]' "${BASH_SOURCE[0]}")"
