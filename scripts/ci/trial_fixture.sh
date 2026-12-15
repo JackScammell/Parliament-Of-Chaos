@@ -70,8 +70,24 @@ tname() { printf 'sleep %s.%s' "$1" "$TOK"; }
 matches() { ps -A -o pid=,command= | MATCH_TEXT="$1" awk 'BEGIN { t = ENVIRON["MATCH_TEXT"] } { p = $1; c = $0; sub(/^[ \t]*[0-9]+[ \t]+/, "", c) } c == t || index(c, t " ") == 1 { print p }'; }
 # left <text>: a process whose command is <text> (see matches) still runs.
 left() { [ -n "$(matches "$1")" ]; }
-# gone <text>: polls up to 5 s until no such process (see left) runs.
-gone() { local _; for _ in $(seq 1 20); do left "$1" || return 0; sleep 0.25; done; return 1; }
+# gone <text>: polls every 0.25 s until no such process (see left) runs, up to a wall-clock deadline of
+# GONE_SECONDS (default 20, read at call time), so a slow machine gets the same time, not the same count
+# of tries (#163). Shared budget: after the first gone that reaches its deadline, later calls in this copy
+# wait at most 5 s (GONE_SPENT=1), so a leak at every site costs about 20 + 8 x 5 s.
+# Rule: a gone target sleeps at least GONE_SECONDS + 10 s, so a process that trial.sh really leaves behind
+# is still alive at the deadline. The only exceptions are the two controls of "gone: waits by the clock",
+# which wait for a process to end on purpose.
+GONE_SPENT=""
+gone() {
+  local limit="${GONE_SECONDS:-20}" end
+  [ -n "$GONE_SPENT" ] && [ "$limit" -gt 5 ] && limit=5
+  end=$(( $(date +%s) + limit ))
+  while left "$1"; do
+    [ "$(date +%s)" -ge "$end" ] && { GONE_SPENT=1; return 1; }
+    sleep 0.25
+  done
+  return 0
+}
 # reap <text>: fallback clean-up. Sends TERM (never KILL) to each process that matches <text>, by PID. It reads the
 # command again just before the kill, so a PID that ended and was reused in the gap is left alone.
 reap() { local p c; for p in $(matches "$1"); do c="$(ps -o command= -p "$p" 2>/dev/null)"; case "$c" in "$1"|"$1 "*) kill -TERM "$p" 2>/dev/null;; esac; done; }
@@ -83,7 +99,7 @@ CTL="$(tname 30)"
 sleep "30.$TOK" 2>/dev/null & CTL_PID=$!; PIDS="$PIDS $CTL_PID"
 sleep "30.$OTHER_TOK" 2>/dev/null & NEXT_PID=$!; PIDS="$PIDS $NEXT_PID"
 sleep 30 2>/dev/null & PLAIN_PID=$!; PIDS="$PIDS $PLAIN_PID" # shared name on purpose
-# Poll (as gone does) until the background sleeps have exec'd and ps shows their commands.
+# Poll 20 times until the background sleeps have exec'd and ps shows their commands.
 FOUND=1; for _ in $(seq 1 20); do if left "$CTL" && left "${CTL}9"; then FOUND=0; break; fi; sleep 0.25; done
 if [ "$FOUND" -eq 0 ]; then ok; else bad "control: left finds a running process"; fi
 if left "sleep 3..$TOK"; then bad "control: left matches as a fixed string, not a regex"; else ok; fi
@@ -487,6 +503,19 @@ expect "again usage: check 1 fails" 1 check 1
 expect "again usage: another 4th argument" 2 check 1 --other; has "again usage: reason" "TRIAL check error usage"
 expect "again usage: a 5th argument" 2 check 1 --again extra; has "again usage: 5th reason" "TRIAL check error usage"
 
+# ---------- gone: waits by the clock (#163) ----------
+# Each control runs in a subshell with a fresh budget, so an earlier time-out cannot shorten it and
+# the shared budget of this copy does not change.
+S="$(tname 12)"; $S & GPID=$!; PIDS="$PIDS $GPID"
+for _ in $(seq 1 20); do left "$S" && break; sleep 0.25; done
+T0=$(date +%s); ( GONE_SPENT=; GONE_SECONDS=20 gone "$S" ); RC=$?; T1=$(date +%s)
+if [ "$RC" -eq 0 ] && [ $(( T1 - T0 )) -ge 10 ]; then ok; else bad "gone: waits by the clock for a process that ends after 12 s" "rc $RC after $(( T1 - T0 )) s"; fi
+wait "$GPID" 2>/dev/null
+S="$(tname 45)"; $S & GPID=$!; PIDS="$PIDS $GPID"
+for _ in $(seq 1 20); do left "$S" && break; sleep 0.25; done
+T0=$(date +%s); ( GONE_SPENT=; GONE_SECONDS=3 gone "$S" ); RC=$?; T1=$(date +%s)
+if [ "$RC" -eq 1 ] && [ $(( T1 - T0 )) -ge 3 ] && [ $(( T1 - T0 )) -lt 15 ]; then ok; else bad "gone: returns 1 at its deadline" "rc $RC after $(( T1 - T0 )) s"; fi
+reap "$S"; wait "$GPID" 2>/dev/null
 # The seconds come from the third column of checks.tsv, exactly.
 new_case; arg check=true; arg check=true
 expect "seconds: check 1" 0 check 1
