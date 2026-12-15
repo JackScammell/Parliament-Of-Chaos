@@ -351,6 +351,16 @@ calls at the session model. Price the mechanics agent calls (Sonnet at effort lo
 which use the session model), the bot wait and bot rerun calls on Haiku, and the bot read calls on Opus, as
 `review-contract.md` steps 1 and 4 say. The estimate is advisory and never a hard block.
 
+Compute `call_usd` for the `args` object as `review-contract.md` "Cost estimate" step 6
+says. Then print one more line:
+`Limits: <a> agents a quest, <b> a run; cost <c>.` <a> and <b> are `budget.max_agents_per_quest`
+and `budget.max_agents` of the resolved charter (defaults 250 and 500). <c> is `no limit` when
+both `budget.max_usd` keys are null, `off (no prices)` when a key is set and `call_usd` is null,
+and else `$<x> a quest, $<y> a run` (`none` for a key that is null). On the next line, print
+the launch warnings that the run also prints (`docs/quest.md` "Agent and cost limits"): a cost
+limit with no prices, or a cost limit below one round of calls or below the build start
+(for `budget.max_usd`: one round, or the build start, for each issue that runs at the same time).
+
 ### Step 7b — Quest summary
 
 Step 6 (`--dry-run`) also prints this block. The step is numbered 7b only to keep
@@ -449,6 +459,7 @@ starts no agent:
   contracts: { build: { /* ... */ }, review: { /* ... */ } },  // step 2a: paste the output exactly, with no edits
   sequential: false,                 // true with --sequential
   parallel: false,                   // true with --parallel
+  call_usd: { builder, review, mechanics, wait, read }, // review-contract.md Cost estimate step 6; null when the USD is n/a
   issues: [{
     n: 118, title: '...', url: '...',
     plan_comment_ids: [], plan_rev: null, plan_parts: null,
@@ -498,12 +509,16 @@ Print the run id that the Workflow tool returns.
 ### Step 9 — When the run returns
 
 The script returns
-`{ version, warnings, batch_warnings, agent_calls, quests: [...] }`, or
+`{ version, warnings, batch_warnings, agent_calls, usd_estimate, quests: [...] }`, or
 `{ version, error, quests: [] }` when `args` is not valid.
 
 Each quest also has `timings`: `{ stages: [{ stage, start, end, minutes }] }` for the stages that
 reported times (plan, build, ship, bot, after), or null when the times could not be read.
 Display only.
+
+Each quest also has `agents`: `{ calls, usd, stages: { <stage>: { calls, usd } } }`, the agent
+calls of the quest and their estimated USD (null with no `call_usd`). `usd_estimate` is the
+same for the whole run. Display only (#183).
 
 1. **Remove the locks.** For each quest in the result, run `rm -f <lock>` (the
    `lock` field). Also remove the lock of every issue that you locked in
@@ -618,6 +633,7 @@ Display only.
    - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`
    - `#123 → stopped: merge-conflict with main in src/a.js (PR #132). Merge main into the branch by hand, then run /chaos:quest again.`
    - `#124 → stopped: checks fail after a merge of main (npm test) (PR #133). Needs a person.`
+   - `#128 → stopped: budget: the quest agent limit (250 agents) was reached after 241 agents, about $38.10 (PR #137). Run /chaos:quest again for this issue. To allow more, raise budget.max_agents_per_quest in the charter.`
    - `#127 → stopped: build-not-converged; draft PR #136 opened at the round limit with 2 open findings (2 known limits under Risks). Needs a person: delete the round-limit note to accept, or delete the limits to fix and run /chaos:quest 127 again.`
 7. **Clean up merged quests.** Run this after the locks are removed (item 1).
    The script keeps a folder with a lock younger than the lock age limit, so this
@@ -628,7 +644,8 @@ Display only.
    and print its lines. The script checks the PR state itself: it does not trust
    the workflow result. A non-zero exit prints one line ("The cleanup failed:
    <stderr>") and the command goes on.
-8. Print `agent_calls` and the run id on one line.
+8. Print `agent_calls`, `usd_estimate` (as `about $<x>`; leave it out when it is null) and
+   the run id on one line.
 9. Say: "Details for each quest (worktree, issue folder, plan comment links,
    Known limits ids, and the builder with its model and call count) are in the
    result. Ask to see them." Print them only when the person asks.

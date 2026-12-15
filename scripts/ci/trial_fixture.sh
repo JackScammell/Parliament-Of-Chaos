@@ -9,8 +9,11 @@
 # of quest.js for the cap comparison). Uses only made-up hosts under
 # example.test and 127.0.0.1.
 # Test processes carry the run token, so two copies can run at once (#174).
+# Each copy reserves its app port, so two copies never share a port (#185).
 # ============================================================================
 set -uo pipefail
+# Tests only (#185): names a function that gives pick_port its candidate ports. Cleared, so a value in the environment never reaches a real run.
+TRIAL_PORT_SRC=""
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TRIAL="$ROOT/src/trial/trial.sh"
@@ -23,11 +26,14 @@ OTHER_TOK="${TOK}9"
 echo "trial fixture: run token $TOK"
 STUB="$WORK/stub"
 PIDS=""
-cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$WORK"; }
+cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; release_ports; rm -rf "$WORK"; }
 trap cleanup EXIT
 mkdir -p "$STUB" "$WORK/home"
 FAIL=0
 PASS=0
+SKIP=0
+# The result line format. trial_parallel_fixture.sh reads the line, and trial_parallel_stub_fixture.sh reads this value.
+RESULT_FMT='trial fixture: passed=%d failed=%d skipped=%d seconds=%d'
 ok() { PASS=$((PASS + 1)); }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1${2:+: $2}"; }
 
@@ -59,7 +65,44 @@ expect() {
 has() { if printf '%s' "$OUT" | grep -qF -- "$2"; then ok; else bad "$1" "output lacks '$2': $(printf '%s' "$OUT" | tail -n 2 | tr '\n' '|')"; fi; }
 lacks() { if printf '%s' "$OUT" | grep -qF -- "$2"; then bad "$1" "output holds a planted value"; else ok; fi; }
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+# #185: a copy reserves its app port with a symlink in PORT_DIR named by the port; the link
+# target is the PID of the copy. ln -s is atomic, so only one copy can hold a port.
+# A copy removes only links that name its own PID; it never removes a link of another live copy. Removal after readlink is a race.
+# Links from a copy stopped with KILL stay until removed by hand. This is expected and harmless:
+# a later pick that meets one skips it, which costs one try.
+PORT_DIR="${TRIAL_PORT_DIR:-${TMPDIR:-/tmp}/chaos-trial-ports-$(id -u)}"
+PORT_TRIES=20
+# port_dir_ok <dir>: 0 when <dir> is a real folder of this user (not a symlink). It then sets the
+# mode to 700 with chmod, because mkdir -m sets the mode only when it makes the folder.
+port_dir_ok() { [ ! -L "$1" ] && mkdir -p -m 700 "$1" 2>/dev/null && [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] && chmod 700 "$1"; }
+PORT_OK=0; port_dir_ok "$PORT_DIR" && PORT_OK=1
+reserve_port() { [ "$PORT_OK" = 1 ] && ln -s "$$" "$PORT_DIR/$1" 2>/dev/null; } # port -> 0 when this copy now holds it
+# pick_port: prints a port that this copy holds. Exit 1: no free port after PORT_TRIES tries.
+# Exit 2: the folder is not safe (PORT_OK=0), so no reservation is used.
+# TRIAL_PORT_SRC (tests only) names a function that prints the next candidate port.
+pick_port() {
+  local i=0 p
+  [ "$PORT_OK" = 1 ] || return 2
+  while [ "$i" -lt "$PORT_TRIES" ]; do
+    i=$((i + 1))
+    p="$(${TRIAL_PORT_SRC:-free_port})" && reserve_port "$p" && { echo "$p"; return 0; }
+  done
+  return 1
+}
+# release_ports: removes every link of this copy (link target = this PID) from PORT_DIR.
+release_ports() {
+  local l
+  [ "$PORT_OK" = 1 ] || return 0
+  for l in "$PORT_DIR"/*; do
+    [ -L "$l" ] && [ "$(readlink "$l")" = "$$" ] && rm -f "$l"
+  done
+  return 0
+}
 alive() { kill -0 "$1" 2>/dev/null; }
+# app_token <port> [secs]: prints what the app on <port> serves at copy.<token> (#185). Time limit: secs, default 3.
+app_token() { curl -s --noproxy '*' --max-time "${2:-3}" "http://127.0.0.1:$1/copy.$TOK" 2>/dev/null; }
+# own_app <port>: the app on <port> serves copy.<token> with this copy's token (#185).
+own_app() { [ "$(app_token "$1")" = "$TOK" ]; }
 # tname <secs>: the name of a test process of this copy ("sleep <secs>.<token>").
 # Every test sleep of 3 s or more must use tname; the self-check at the end fails on a fixed name.
 # A deliberate shared name carries the shared-name marker comment (see MARK at the end).
@@ -348,16 +391,64 @@ git -C "$C/wt" init -q && git -C "$C/wt" -c user.name=t -c user.email=t@example.
 expect "status: head, check 1" 0 check 1; expect "status: head" 0 status
 has "status: the line ends with the workdir HEAD" "TRIAL status pass checks=1/1 shots=0 head=$(git -C "$C/wt" rev-parse HEAD)"
 
+# ---------- port reservation (#185) ----------
+# with_port_dir <dir> <cmd...>: runs <cmd> with the reservation folder <dir>, so cases 1-4 never touch the shared folder.
+with_port_dir() { local PORT_DIR="$1" PORT_OK=0; shift; port_dir_ok "$PORT_DIR" && PORT_OK=1; "$@"; }
+# seq_set <port...> sets the candidate list; seq_src prints the next one. A counter file keeps the
+# place, because pick_port calls the source in a subshell.
+seq_set() { printf '%s\n' "$@" > "$WORK/seq.list"; rm -f "$WORK/seq.n"; }
+seq_src() { local n; n=$(( $(cat "$WORK/seq.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$WORK/seq.n"; sed -n "${n}p" "$WORK/seq.list"; }
+PD="$WORK/ports"; mkdir -p "$PD"
+ln -s 1 "$PD/41001"; seq_set 41001 41002
+GOT="$(TRIAL_PORT_SRC=seq_src with_port_dir "$PD" pick_port)"; RC=$?
+if [ "$RC" -eq 0 ] && [ "$GOT" = 41002 ] && [ "$(readlink "$PD/41002")" = "$$" ] && [ "$(readlink "$PD/41001")" = 1 ]; then ok
+else bad "port: a port held by another live process is skipped" "exit $RC, port '$GOT'"; fi
+ln -s 999999 "$PD/41003"; seq_set 41003 41004
+GOT="$(TRIAL_PORT_SRC=seq_src with_port_dir "$PD" pick_port)"; RC=$?
+if [ "$RC" -eq 0 ] && [ "$GOT" = 41004 ]; then ok; else bad "port: a dead owner's link is skipped" "exit $RC, port '$GOT'"; fi
+ln -s "$$" "$PD/41005"; ln -s 1 "$PD/41006"
+with_port_dir "$PD" release_ports
+if [ ! -L "$PD/41005" ] && [ -L "$PD/41006" ]; then ok; else bad "port: release removes only this copy's links"; fi
+# The source gives the held port PORT_TRIES times, then a free one: the picker must stop before the free one.
+seq_set $(i=0; while [ "$i" -lt "$PORT_TRIES" ]; do i=$((i + 1)); echo 41001; done) 41007
+GOT="$(TRIAL_PORT_SRC=seq_src with_port_dir "$PD" pick_port)"; RC=$?
+if [ "$RC" -eq 1 ] && [ -z "$GOT" ] && [ ! -L "$PD/41007" ]; then ok; else bad "port: the picker gives up after PORT_TRIES tries" "exit $RC, port '$GOT'"; fi
+# An unsafe folder (PORT_OK=0): pick_port gives exit 2 and no port; release_ports removes nothing.
+GOT="$(PORT_OK=0 pick_port)"; RC=$?
+if [ "$RC" -eq 2 ] && [ -z "$GOT" ]; then ok; else bad "port: an unsafe folder gives exit 2 and no port" "exit $RC, port '$GOT'"; fi
+ln -s "$$" "$PD/41008"; PORT_DIR="$PD" PORT_OK=0 release_ports
+if [ -L "$PD/41008" ]; then ok; else bad "port: an unsafe folder: release removes nothing"; fi
+rm -f "$PD/41008"
+# Negative control for own_app: an app that serves another copy's token on a port of this copy.
+QHELD=1; Q="$(pick_port)" || { bad "port: negative control: no port reserved (exit $?)"; QHELD=0; Q="$(free_port)"; }
+mkdir -p "$WORK/other"; printf '%s' "$OTHER_TOK" > "$WORK/other/copy.$TOK"
+(cd "$WORK/other" && exec python3 -m http.server --bind 127.0.0.1 "$Q") >/dev/null 2>&1 & QPID=$!; PIDS="$PIDS $QPID"
+END=$(( $(date +%s) + 15 )); GOT=""
+while [ "$(date +%s)" -lt "$END" ]; do
+  GOT="$(app_token "$Q" 1)"; [ "$GOT" = "$OTHER_TOK" ] && break; sleep 0.1
+done
+if [ "$GOT" != "$OTHER_TOK" ]; then bad "port: negative control: the other app did not answer"
+else own_app "$Q"; RC=$?; [ "$RC" -eq 1 ] && ok || bad "port: another copy's app is not this copy's app" "own_app exit $RC, want 1"; fi
+# Remove only a link this copy made: a fallback Q from free_port may be held by another copy.
+kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; [ "$QHELD" = 1 ] && rm -f "$PORT_DIR/$Q"
+mkdir "$WORK/real"; ln -s "$WORK/real" "$WORK/linkdir"
+if ! port_dir_ok "$WORK/linkdir" && port_dir_ok "$PD"; then ok; else bad "port: a symlinked reservation folder is refused"; fi
+# A folder of this user with mode 755 is accepted and ends at mode 700.
+mkdir -m 755 "$WORK/wide"
+if port_dir_ok "$WORK/wide" && [ "$(ls -ld "$WORK/wide" | cut -c1-10)" = "drwx------" ]; then ok; else bad "port: a 755 reservation folder ends at mode 700" "$(ls -ld "$WORK/wide" | cut -c1-10)"; fi
+
 # ---------- app and checks ----------
-P="$(free_port)"
+P="$(pick_port)" || { bad "port: no port reserved (exit $?)" "${PORT_DIR##*/}"; P="$(free_port)"; }
 new_case
+printf '%s' "$TOK" > "$C/wt/copy.$TOK"
 arg "start=python3 -m http.server --bind 127.0.0.1 $P"; arg "ready=http://127.0.0.1:$P/"; arg "url=http://127.0.0.1:$P/"
 expect "up: start and ready" 0 up
-if curl -s --noproxy '*' --max-time 3 -o /dev/null "http://127.0.0.1:$P/"; then ok; else bad "up: the app answers after up returned"; fi
+if own_app "$P"; then ok; else bad "up: the app that answers is this copy's app"; fi
 APP_PID="$(cut -f1 "$C/t/app.pid")"; WD_PID="$(cut -f1 "$C/t/watchdog.pid")"
 if [ -s "$C/t/runs/1/checks.tsv" ] && grep -q "^up${TAB:-	}pass" "$C/t/runs/1/checks.tsv"; then ok; else bad "up: pass row"; fi
 OTHER="$C"; new_case
 arg "start=python3 -m http.server --bind 127.0.0.1 $P"; arg "url=http://127.0.0.1:$P/"; arg "ready=http://127.0.0.1:$P/"
+if own_app "$P"; then ok; else bad "up: port in use: this copy's app holds the port"; fi
 expect "up: port in use" 3 up; has "up: port rule" "(port-in-use)"
 C="$OTHER"
 expect "down: first" 0 down
@@ -414,8 +505,9 @@ expect "up: with a short watchdog" 0 up
 T1=$(date +%s)
 APP_PID="$(cut -f1 "$C/t/app.pid")"
 if [ $(( T1 - T0 )) -ge 11 ]; then
-  # scripts/ci/trial_parallel_fixture.sh counts lines that start 'NOTE watchdog:'; change both files together.
+  # skipped= in the result line counts this skip. No script reads the NOTE output, but trial_parallel_stub_fixture.sh needs the SKIP line directly after this echo.
   echo "NOTE watchdog: up took 11 s or more; the 'not before its time' check is skipped"
+  SKIP=$((SKIP + 1))
 else
   while [ $(( $(date +%s) - T0 )) -lt 11 ]; do sleep 0.25; done
   if alive "$APP_PID"; then ok; else bad "watchdog: not before its time"; fi
@@ -708,6 +800,6 @@ FIXED="$(grep -nE '^[^#]*sleep "?([3-9]|[1-9][0-9]+)([^.0-9]|$)' "${BASH_SOURCE[
 NAMEKILL="$(grep -nE '^[^#]*[p](kill|grep)[ ]' "${BASH_SOURCE[0]}")"
 [ -z "$NAMEKILL" ] && ok || bad "self-check: no kill or search by name (#174)" "$NAMEKILL"
 [ "$(grep -cF "$MARK" "${BASH_SOURCE[0]}")" -eq 2 ] && ok || bad "self-check: one shared-name exemption only (#174)"
-# scripts/ci/trial_parallel_fixture.sh reads this line, so change both files together.
-echo "trial fixture: $PASS passed, $FAIL failed (${SECONDS}s)"
+# The result line: trial_parallel_fixture.sh reads it with SUM_RE. Change RESULT_FMT and SUM_RE together; trial_parallel_stub_fixture.sh fails when they differ.
+printf "$RESULT_FMT\n" "$PASS" "$FAIL" "$SKIP" "$SECONDS"
 [ "$FAIL" -eq 0 ]

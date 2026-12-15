@@ -24,6 +24,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [A draft pull request at the build round limit](#a-draft-pull-request-at-the-build-round-limit)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
+- [Agent and cost limits](#agent-and-cost-limits)
 - [Quest log](#quest-log)
 - [Moot](#moot)
 - [Ward](#ward)
@@ -72,7 +73,7 @@ The script runs these stages for each quest:
 |---|---|
 | **Plan** | The plan stage reads `origin/<base>` from a read-only `<work dir>/plan-base-<sha12>` (first 12 characters of the SHA), not your checkout. The quest warns when your checkout is behind. The folder shows in `git worktree list` of your repository. A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
-| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. |
+| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The builder and the fixers never use `git stash`. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
 | **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`). |
 | **After** | The script decides: merge when the charter allows it and the last trial passed on the pull request head, else hand over to a person (`after.request_review`). |
@@ -82,7 +83,7 @@ The script runs these stages for each quest:
 
 | Model | Steps |
 |---|---|
-| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over`, `sync: merge`, `sync: checks`, `sync: undo`, `sync: push` |
+| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over`, `sync: merge`, `sync: checks`, `sync: undo`, `sync: push`, `stash: final` |
 | Haiku, effort low | `bot wait <k>`, `bot rerun <k>` |
 | Opus, session effort | `bot read <k>` |
 | Session model | `panel`, `trial <k>: tester`, `after: merge check`, `sync: resolve`, and the judgement steps |
@@ -190,7 +191,8 @@ get this retry. The fixer, push and post agents run once, so nothing is posted o
 pushed twice. A crash is not a fallback: it has its own note in the result line
 and in the Known limits block (on a "Reviewer crashes:" line, not the fallbacks
 line), "Reviewer <agent> crashed, retried 1x", and its own `crashes` count in the
-quest log. When the agent budget is low, quest does not retry, but it records the
+quest log. When an agent or cost limit leaves less than one round of calls
+([Agent and cost limits](#agent-and-cost-limits)), quest does not retry, but it records the
 crash: "Reviewer <agent> crashed, not retried (budget)". A reviewer with no result in a round shows as `NONE` in the verdicts of the
 quest log, and the round cannot pass.
 
@@ -454,7 +456,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `diverged` | The local branch and the remote branch have both moved. |
 | `worktree-moved` | Git shows another branch in the worktree, or a HEAD that does not follow the last pushed commit. Nothing was pushed and the worktree was not changed. Check the worktree, then run `/chaos:quest` again. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
-| `budget` | The run reached the agent limit. |
+| `budget` | The quest or the run reached an agent or cost limit, or the Workflow tool cap of 1,000 agents. The line names the limit. |
 | `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |
 | `trial-guard-error` | The trial guard stopped with an error (for example, a bad `trial.args` line). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. Read the last guard line (for a runner or tester stop, `detail.status_line` in the quest output), fix the cause, then run the command again. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
@@ -631,8 +633,69 @@ collaborator) and run the command again. The capture stage reads the answers.
   One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
   Raise it only when your Claude Code version runs more agents at a time.
 - At most 3 quests wait for the bot at once while others build.
-- A run may call at most 1,000 agents. A quest that would pass the limit stops
-  with `budget`; run the command again for it.
+- Every worktree of a repository shares one stash list with your own checkout, so quest
+  agents must not use `git stash`. The quest reads the list from the repository root in the
+  worktree and diff steps, and once more when a quest ends right after a fix or a merge-conflict
+  resolve. It warns once for each entry that is added or removed during the run; a warning never
+  stops a quest. A stash made in a detached comparison worktree has no branch, so its warning
+  names no quest. A warning for an entry from before the run gives a `git stash store` command.
+  Use it only when the entry is yours, you did not pop or drop it yourself, and
+  `git stash list` does not show it.
+- The agents of one issue and of the whole run have limits: see
+  [Agent and cost limits](#agent-and-cost-limits).
+
+## Agent and cost limits
+
+Four charter keys limit the agent calls and the estimated cost (#183):
+
+| Key | Default | What it limits |
+|---|---|---|
+| `budget.max_agents` | `500` | Agent calls in one run of the command. At most 1,000, the cap of the Workflow tool. |
+| `budget.max_agents_per_quest` | `250` | Agent calls for one issue. At most 1,000. |
+| `budget.max_usd` | `null` | Estimated USD for one run. `null` = no cost limit. A number must be above 0. |
+| `budget.max_usd_per_quest` | `null` | Estimated USD for one issue. `null` = no cost limit. A number must be above 0. |
+
+Each limit counts one run of the command. A local `--charter` file can change the limits.
+
+- **Check points.** The quest checks the limits before each new piece of work: at the
+  start of the plan stage, at the start of a resumed quest (an open pull request or a
+  branch with no pull request), before the build starts its worktree, before each review round,
+  before each wait for the review bot and before each sync with the base branch. It also
+  checks them before it retries a crashed reviewer.
+- **Safe stop.** A limit stops a quest only at a check point, never inside an agent call.
+  Agents that already run finish. The quest stops with `budget`, the same way as at the
+  Workflow tool cap, and the result line names the limit and the charter key to raise, for example
+  `#128 → stopped: budget: the quest agent limit (250 agents) was reached after 241 agents, about $38.10 (PR #137). Run /chaos:quest again for this issue. To allow more, raise budget.max_agents_per_quest in the charter.`
+  A later limit (such as a time limit) can use the same check points and the same stop.
+- **The reserve.** Each check keeps back one round of calls for each running quest: every
+  council angle (with `review.extra_angles`), the full panel, the panel choice, the trial
+  runner or tester, the diff and the fixer. With the default contract that is 12 calls. The
+  check before the worktree also keeps back the implementer, its second try and the
+  worktree call. So no quest starts an implementer that its first round must stop. The
+  limits are soft: a round can pass a limit by its reviewer retries, and the last stash
+  read after a stop is one more call.
+- **The cost.** The cost is an estimate. Step 7a of the command prices one call of each of
+  five groups (builder, review, mechanics, wait and read) with the `/cost-report estimate`
+  rules, and passes the prices to the run as `call_usd`
+  (`.claude/rules/review-contract.md` "Cost estimate" step 6). The run has no price list of
+  its own. The cost reserve is the price of one round by its real mix of calls, not the
+  count times the most expensive call. Example: with a builder call at $2.00, a review
+  call at $0.40 and a mechanics call at $0.10, one round costs about $6.10 and the build
+  start (one round, the implementer, its second try and the worktree call) about $10.20.
+  A limit of $15 for each issue starts the build only when the plan cost at most $4.80,
+  and stops the issue at the first round check after about $8.90. A limit of $10 stops
+  the issue after its plan.
+- **Launch warnings.** Before the first agent starts, the run warns when a cost limit cannot
+  work: no prices are known (the cost limit is then off; the agent limits still apply), or
+  a limit is below one round of calls or below the build start (for `budget.max_usd`: one
+  round, or the build start, for each issue that runs at the same time).
+- **What you see.** After each stage of each issue, the run logs the agents and the
+  estimated cost for that issue and for the run, for example
+  `#118 plan done: 41 agents, about $3.20 (run so far: 88 agents, about $7.10)`. The result
+  has `agent_calls`, `usd_estimate` and, for each quest, `agents`.
+- **A stop in the build stage** keeps the work on the local branch; nothing is pushed and
+  the line says so. The next run builds the issue again. A stop after the pull request
+  opens leaves the pull request open, and the next run continues from it.
 
 ## Quest log
 
@@ -870,6 +933,10 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. |
 | `batch.append_only` | `[]` | Exact repo-relative paths that quests only add to. They add to the built-in `CHANGELOG.md` rule and do not make quests wait for each other. |
+| `budget.max_agents` | `500` | Most agent calls in one run; at most 1,000. See [Agent and cost limits](#agent-and-cost-limits). |
+| `budget.max_agents_per_quest` | `250` | Most agent calls for one issue; at most 1,000. |
+| `budget.max_usd` | `null` | Most estimated USD for one run. `null` = no cost limit. A number must be above 0. |
+| `budget.max_usd_per_quest` | `null` | Most estimated USD for one issue. `null` = no cost limit. A number must be above 0. |
 | `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 
@@ -912,6 +979,7 @@ placeholders only.
 - [`merge-after-two-bot-rounds.yml`](examples/charter/merge-after-two-bot-rounds.yml):
   a team repository that merges after at most two bot rounds, also with known
   limits. When the bot needs a third round, the quest requests `team-reviewer`.
+  It also limits each issue to 150 agents and the run to about $60.
 - [`never-merge-request-review.yml`](examples/charter/never-merge-request-review.yml):
   a repository that never merges, with an extra database angle and a named
   reviewer.

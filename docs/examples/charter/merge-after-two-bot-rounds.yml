@@ -13,3 +13,5 @@ pr:
 bot: { max_rounds: 3 }
 merge: { allowed: true, when: [plain_approve, known_limits], max_bot_rounds: 2, method: squash }
 after: { request_review: ["team-reviewer"] }
+# A run stops a quest at 150 agents, and the whole run at about $60 (estimated from the prices the command passes).
+budget: { max_agents_per_quest: 150, max_usd: 60 }
