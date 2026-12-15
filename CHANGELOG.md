@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:quest: a stale head no longer blocks the build loop (#162).** Each loop round now reads the worktree head from git with the diff, and the quest uses that head, not the head that the fixer or the implementer reports. A trial that ran on another head than the quest expected is no longer a `trial:report` finding: the quest reads the head from git once more. When git and the trial agree, the result stands; when the head moved after the trial, the trial runs once more. When the heads still differ, and always in sync and before a merge, the trial result is "blocked": check findings from that run stay, the pull request block says so, and the merge gate still needs a trial pass on the PR head. When git shows another branch, or a HEAD that does not follow the last pushed commit, the quest stops with the new reason `worktree-moved`, pushes nothing and changes nothing in the worktree.
 - **/chaos:trial test: two copies can run at the same time (#174).** The test processes now carry a run token in their name, so one copy no longer sees or stops the processes of another copy. The fallback clean-up stops processes by PID, and only those with this copy's exact name. `scripts/ci/trial_parallel_fixture.sh` runs two copies at once in the Gate. The Gate step now runs this script in place of `trial_fixture.sh`, and its time limit goes from 4 to 6 minutes.
 
 ## [1.39.0] - 2026-12-14

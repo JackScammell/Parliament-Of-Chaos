@@ -248,9 +248,11 @@ screenshots.
   and runs `trial.sh guard` before anything else. Every fixer and council
   prompt says to run the guard before any check (for council members this is a
   prompt rule only).
-- **In the loop.** After the diff of each round and before the reviewers, the
-  trial runs again when the head moved, when the last trial failed and a fix
-  round ran since, or when the last result was empty. Its result is one more
+- **In the loop.** Each round reads the head from git with the diff; an agent
+  report of a head is only a hint. After the diff of each round and before the
+  reviewers, the trial runs again when the head moved, when the last trial failed
+  and a fix round ran since, or when the last result was empty, or once more when
+  the trial head is not the git head. Its result is one more
   voice in the loop rule, on the floor. A failed check, a failed `prepare` or
   `seed`, a failed or blocked step, an app that is not ready or a report that
   does not match the run is a `high` finding with `source: trial` and a fixed
@@ -432,6 +434,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Nothing is lost. Follow [Recover from `sync-failed`](#recover-from-sync-failed). |
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
+| `worktree-moved` | Git shows another branch in the worktree, or a HEAD that does not follow the last pushed commit. Nothing was pushed and the worktree was not changed. Check the worktree, then run `/chaos:quest` again. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
 | `budget` | The run reached the agent limit. |
 | `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |

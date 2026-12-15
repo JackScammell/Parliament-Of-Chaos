@@ -200,7 +200,8 @@ is not local, with the key name.
 | `report.json` differs from `checks.tsv` only in `seconds` or `first_error` | Not a finding (the times come from the `TRIAL checks` line) |
 | The status line has no `head=` with a full SHA, or its head is not the report head | Fail (`trial:report`) |
 | Mode `checks` with no check commands | Skipped (`skipped: no-checks`); not a pass, and the merge rule allows it |
-| The trial report has no head, or the trial ran on another head than the quest expected | Fail (`trial:report`) |
+| The trial report has no head | Fail (`trial:report`) |
+| The trial ran on another head than the quest expected | Not a finding. The quest reads the head from git. Same head: the result stands. Moved head: one more run. Still different, or in sync or after: Blocked (check findings stay) |
 | The guard refused | Stop (`trial-refused`) |
 | The guard stops with an error (for example, a bad `trial.args` line) | Stop (`trial-guard-error`) |
 
