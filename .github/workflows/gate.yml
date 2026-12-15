@@ -449,7 +449,7 @@ jobs:
       # extra 2 minutes cover the shared CPU), so a hang shows here, not as the job limit.
       # A rare port-case failure in one copy ("up: start and ready" or "up: port in use") is the
       # known free_port race (two copies pick the same port), not the process-name race of #174;
-      # the PR Risks section names the follow-up issue.
+      # #185 tracks that race.
       - name: Test the /chaos:trial script
         timeout-minutes: 6
         run: bash scripts/ci/trial_parallel_fixture.sh
