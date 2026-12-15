@@ -582,7 +582,14 @@ const tgMissing = TG({}, ['npm test'])
 check('trialGateIn: checks_line_ok missing with check commands -> lineOk false, no merge', P.trialGateIn({ skipped: false, evidence: [] }, ['npm test']).lineOk === false && !tgMissing.merge && tgMissing.why === 'trial checks line unreadable: needs a person', tgMissing)
 check('trialGateIn: checks_line_ok missing with no check commands -> lineOk true, merge allowed', P.trialGateIn({ skipped: false, evidence: [] }, []).lineOk === true && TG({}, []).merge)
 check('trialGateIn: checks_line_ok true -> merge; a skipped trial -> flaky 0, lineOk true', TG({ checks_line_ok: true }, ['npm test']).merge && JSON.stringify(P.trialGateIn({ skipped: true }, ['npm test'])) === '{"flaky":0,"lineOk":true}')
-check('trialGateIn: flaky is counted from the evidence', P.trialGateIn({ skipped: false, checks_line_ok: true, flaky: [], evidence: [{ checks: [{ i: 1, status: 'flaky' }, { i: 2, status: 'pass' }] }] }, ['a', 'b']).flaky === 1)
+// #163 (bot r1): the report says flaky but the checks line cannot be read. The verdict keeps the
+// report's flaky row, and the merge still stops: lineOk is false, and the flaky count is 1.
+const flakyBad = TV(rep_({ checks: [{ i: 1, status: 'flaky', first_error: 'boom' }], checks_line: 'TRIAL checks garbage' }))
+const flakyBadT = { skipped: false, checks_line_ok: flakyBad.checks_line_ok, evidence: [{ checks: flakyBad.checks }] }
+const flakyBadIn = P.trialGateIn(flakyBadT, ['npm test'])
+const flakyBadM = MC(Object.assign({ status: 'pass', head: 'a'.repeat(40) }, flakyBadIn))
+check('trialGateIn: report flaky with an unreadable checks line -> checks_line_ok false, flaky 1, lineOk false, no merge', flakyBad.checks_line_ok === false && flakyBadIn.flaky === 1 && flakyBadIn.lineOk === false && !flakyBadM.merge && /needs a person/.test(flakyBadM.why), [flakyBad, flakyBadIn, flakyBadM])
+check('trialGateIn: flaky is counted from the evidence',P.trialGateIn({ skipped: false, checks_line_ok: true, flaky: [], evidence: [{ checks: [{ i: 1, status: 'flaky' }, { i: 2, status: 'pass' }] }] }, ['a', 'b']).flaky === 1)
 const MS = trial => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial, head: 'aaaaaaa' })
 check('mergeDecision trial: a full trial head on a short PR head -> merge (same rule as sameSha)', MS({ status: 'pass', head: 'a'.repeat(40) }).merge && !MS({ status: 'pass', head: 'b'.repeat(40) }).merge)
 check('mergeDecision trial: pass on another head -> no merge', !MC({ status: 'pass', head: 'b'.repeat(40) }).merge && /trial not passed on the PR head/.test(MC({ status: 'pass', head: 'b'.repeat(40) }).why))

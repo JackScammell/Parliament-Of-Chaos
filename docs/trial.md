@@ -224,6 +224,8 @@ bash trial.sh check <trial-dir> <i> --again   # one more run, only right after i
   gets no second run: it already used its full time limit.
 - A check gets at most one `--again` (`check-<i>-again-used`). One trial run
   allows at most 2 `--again` runs (`check-<i>-again-cap`).
+- A fourth argument other than `--again`, or a fifth argument, is refused
+  (`usage`, exit 2, no new row).
 - The guard runs first, as for every check. A refusal still exits 3.
 - The second run writes `checks/<i>.again.log`; `checks/<i>.log` stays as it
   is. Its row has a fourth column, `again`, and the status `flaky` when it
@@ -233,7 +235,8 @@ bash trial.sh check <trial-dir> <i> --again   # one more run, only right after i
   (`check-<i>-ran`). For a new result, start a new run with `guard --new-run`.
 - The `trial.args` key `again` limits which checks may run again: one
   `again=<i>` line for each allowed check, or `again=none`. With no `again`
-  line, every check may. Another value stops with `bad-again` (`down` does not
+  line, every check may. A check that no `again` line names is refused
+  (`check-<i>-not-allowed`, exit 2, no new row). Another value stops with `bad-again` (`down` does not
   check the value, so a bad line never keeps an app up).
   `/chaos:trial` writes no `again` lines. `/chaos:quest` allows only the checks
   that passed (or were flaky) in its last trial, so a real failure in a fix loop

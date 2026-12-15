@@ -11,7 +11,9 @@
 #   check <i> [--again] run check command i (1-based). A check runs once in a run;
 #                       --again runs it one more time, only right after its own fail,
 #                       at most once per check and AGAIN_MAX times per run, and only
-#                       for a check that an again=<i> line names (no again line: any check)
+#                       for a check that an again=<i> line names (no again line: any check).
+#                       Refusals (exit 2, no row): check-<i>-ran, check-<i>-again-used,
+#                       check-<i>-no-again, check-<i>-not-allowed, check-<i>-again-cap, usage
 #   up                  seed, start and wait for ready (with a watchdog)
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
 #   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that

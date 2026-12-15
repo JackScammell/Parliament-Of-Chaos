@@ -76,6 +76,11 @@ A builder runs as a `general-purpose` agent that reads its role file. The harnes
 apply the `disallowedTools` of that role file to it, so those tool limits are advice only. In a
 quest, the guards in the prompt are the enforced rules.
 
+The rule to run a failed check once more (in the Work rules and the Fixer rules) is prompt-only.
+Only `trial.sh check <i> --again` is limited by the script (docs/trial.md, "A failed check runs
+once more"). A builder or fixer that runs the check command outside `trial.sh` gets no limit
+from code. Known limit 9 in docs/trial.md says the same for the guard.
+
 ## Fixer rules
 
 - Verify each finding first: reproduce it, because reviewers are sometimes wrong.
