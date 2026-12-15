@@ -64,26 +64,42 @@ lacks() { if printf '%s' "$OUT" | grep -qF -- "$2"; then bad "$1" "output holds 
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 # #185: a copy reserves its app port with a symlink in PORT_DIR named by the port; the link
 # target is the PID of the copy. ln -s is atomic, so only one copy can hold a port.
-# A copy never removes a link of another copy, live or dead: removal after readlink is a race.
+# A copy removes only links that name its own PID; it never removes a link of another live copy. Removal after readlink is a race.
 # Links from a copy stopped with KILL stay until removed by hand. This is expected and harmless:
 # a later pick that meets one skips it, which costs one try.
 PORT_DIR="${TRIAL_PORT_DIR:-${TMPDIR:-/tmp}/chaos-trial-ports-$(id -u)}"
 PORT_TRIES=20
-# port_dir_ok <dir>: 0 when <dir> is a real folder of this user (not a symlink), mode 700.
-port_dir_ok() { [ ! -L "$1" ] && mkdir -p -m 700 "$1" 2>/dev/null && [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ]; }
+# port_dir_ok <dir>: 0 when <dir> is a real folder of this user (not a symlink). It then sets the
+# mode to 700 with chmod, because mkdir -m sets the mode only when it makes the folder.
+port_dir_ok() { [ ! -L "$1" ] && mkdir -p -m 700 "$1" 2>/dev/null && [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] && chmod 700 "$1"; }
 PORT_OK=0; port_dir_ok "$PORT_DIR" && PORT_OK=1
 reserve_port() { [ "$PORT_OK" = 1 ] && ln -s "$$" "$PORT_DIR/$1" 2>/dev/null; } # port -> 0 when this copy now holds it
 # pick_port: prints a port that this copy holds. Exit 1: no free port after PORT_TRIES tries.
 # Exit 2: the folder is not safe (PORT_OK=0), so no reservation is used.
 # TRIAL_PORT_SRC (tests only) names a function that prints the next candidate port.
-pick_port() { local i=0 p; [ "$PORT_OK" = 1 ] || return 2
-  while [ "$i" -lt "$PORT_TRIES" ]; do i=$((i + 1))
-    p="$(${TRIAL_PORT_SRC:-free_port})" && reserve_port "$p" && { echo "$p"; return 0; }; done; return 1; }
-release_ports() { local l; [ "$PORT_OK" = 1 ] || return 0; for l in "$PORT_DIR"/*; do
-  [ -L "$l" ] && [ "$(readlink "$l")" = "$$" ] && rm -f "$l"; done; return 0; }
+pick_port() {
+  local i=0 p
+  [ "$PORT_OK" = 1 ] || return 2
+  while [ "$i" -lt "$PORT_TRIES" ]; do
+    i=$((i + 1))
+    p="$(${TRIAL_PORT_SRC:-free_port})" && reserve_port "$p" && { echo "$p"; return 0; }
+  done
+  return 1
+}
+# release_ports: removes every link of this copy (link target = this PID) from PORT_DIR.
+release_ports() {
+  local l
+  [ "$PORT_OK" = 1 ] || return 0
+  for l in "$PORT_DIR"/*; do
+    [ -L "$l" ] && [ "$(readlink "$l")" = "$$" ] && rm -f "$l"
+  done
+  return 0
+}
 alive() { kill -0 "$1" 2>/dev/null; }
+# app_token <port> [secs]: prints what the app on <port> serves at copy.<token> (#185). Time limit: secs, default 3.
+app_token() { curl -s --noproxy '*' --max-time "${2:-3}" "http://127.0.0.1:$1/copy.$TOK" 2>/dev/null; }
 # own_app <port>: the app on <port> serves copy.<token> with this copy's token (#185).
-own_app() { [ "$(curl -s --noproxy '*' --max-time 3 "http://127.0.0.1:$1/copy.$TOK" 2>/dev/null)" = "$TOK" ]; }
+own_app() { [ "$(app_token "$1")" = "$TOK" ]; }
 # tname <secs>: the name of a test process of this copy ("sleep <secs>.<token>").
 # Every test sleep of 3 s or more must use tname; the self-check at the end fails on a fixed name.
 # A deliberate shared name carries the shared-name marker comment (see MARK at the end).
@@ -374,7 +390,7 @@ has "status: the line ends with the workdir HEAD" "TRIAL status pass checks=1/1 
 
 # ---------- port reservation (#185) ----------
 # with_port_dir <dir> <cmd...>: runs <cmd> with the reservation folder <dir>, so cases 1-4 never touch the shared folder.
-with_port_dir() { local PORT_DIR="$1" PORT_OK=1; shift; mkdir -p "$PORT_DIR"; "$@"; }
+with_port_dir() { local PORT_DIR="$1" PORT_OK=0; shift; port_dir_ok "$PORT_DIR" && PORT_OK=1; "$@"; }
 # seq_set <port...> sets the candidate list; seq_src prints the next one. A counter file keeps the
 # place, because pick_port calls the source in a subshell.
 seq_set() { printf '%s\n' "$@" > "$WORK/seq.list"; rm -f "$WORK/seq.n"; }
@@ -394,22 +410,31 @@ if [ ! -L "$PD/41005" ] && [ -L "$PD/41006" ]; then ok; else bad "port: release 
 seq_set $(i=0; while [ "$i" -lt "$PORT_TRIES" ]; do i=$((i + 1)); echo 41001; done) 41007
 GOT="$(TRIAL_PORT_SRC=seq_src with_port_dir "$PD" pick_port)"; RC=$?
 if [ "$RC" -eq 1 ] && [ -z "$GOT" ] && [ ! -L "$PD/41007" ]; then ok; else bad "port: the picker gives up after PORT_TRIES tries" "exit $RC, port '$GOT'"; fi
+# An unsafe folder (PORT_OK=0): pick_port gives exit 2 and no port; release_ports removes nothing.
+GOT="$(PORT_OK=0 pick_port)"; RC=$?
+if [ "$RC" -eq 2 ] && [ -z "$GOT" ]; then ok; else bad "port: an unsafe folder gives exit 2 and no port" "exit $RC, port '$GOT'"; fi
+ln -s "$$" "$PD/41008"; PORT_DIR="$PD" PORT_OK=0 release_ports
+if [ -L "$PD/41008" ]; then ok; else bad "port: an unsafe folder: release removes nothing"; fi
+rm -f "$PD/41008"
 # Negative control for own_app: an app that serves another copy's token on a port of this copy.
-Q="$(pick_port)" || Q="$(free_port)"
+Q="$(pick_port)" || { bad "port: negative control: no port reserved (exit $?)"; Q="$(free_port)"; }
 mkdir -p "$WORK/other"; printf '%s' "$OTHER_TOK" > "$WORK/other/copy.$TOK"
 (cd "$WORK/other" && exec python3 -m http.server --bind 127.0.0.1 "$Q") >/dev/null 2>&1 & QPID=$!; PIDS="$PIDS $QPID"
-END=$(( $(date +%s) + 5 )); GOT=""
+END=$(( $(date +%s) + 15 )); GOT=""
 while [ "$(date +%s)" -lt "$END" ]; do
-  GOT="$(curl -s --noproxy '*' --max-time 1 "http://127.0.0.1:$Q/copy.$TOK" 2>/dev/null)"; [ "$GOT" = "$OTHER_TOK" ] && break; sleep 0.1
+  GOT="$(app_token "$Q" 1)"; [ "$GOT" = "$OTHER_TOK" ] && break; sleep 0.1
 done
 if [ "$GOT" != "$OTHER_TOK" ]; then bad "port: negative control: the other app did not answer"
 else own_app "$Q"; RC=$?; [ "$RC" -eq 1 ] && ok || bad "port: another copy's app is not this copy's app" "own_app exit $RC, want 1"; fi
-kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; release_ports
+kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; rm -f "$PORT_DIR/$Q"
 mkdir "$WORK/real"; ln -s "$WORK/real" "$WORK/linkdir"
 if ! port_dir_ok "$WORK/linkdir" && port_dir_ok "$PD"; then ok; else bad "port: a symlinked reservation folder is refused"; fi
+# A folder of this user with mode 755 is accepted and ends at mode 700.
+mkdir -m 755 "$WORK/wide"
+if port_dir_ok "$WORK/wide" && [ "$(ls -ld "$WORK/wide" | cut -c1-10)" = "drwx------" ]; then ok; else bad "port: a 755 reservation folder ends at mode 700" "$(ls -ld "$WORK/wide" | cut -c1-10)"; fi
 
 # ---------- app and checks ----------
-P="$(pick_port)" || { bad "port: no port reserved (exit $?)" "$PORT_DIR"; P="$(free_port)"; }
+P="$(pick_port)" || { bad "port: no port reserved (exit $?)" "${PORT_DIR##*/}"; P="$(free_port)"; }
 new_case
 printf '%s' "$TOK" > "$C/wt/copy.$TOK"
 arg "start=python3 -m http.server --bind 127.0.0.1 $P"; arg "ready=http://127.0.0.1:$P/"; arg "url=http://127.0.0.1:$P/"

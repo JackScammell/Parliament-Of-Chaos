@@ -6,6 +6,7 @@
 # group, and passes only when both copies pass. A test process of one copy must
 # not be seen or stopped by the other copy. Needs what trial_fixture.sh needs
 # (bash, curl, python3, node), plus tail.
+# The port reservation folder (#185) is shared only by the two copies of this run; a plain run uses the default folder.
 # ============================================================================
 set -uo pipefail
 
