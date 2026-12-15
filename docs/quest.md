@@ -701,8 +701,8 @@ It does not count a retry, a fallback agent, a fixer or a panel picker.
 The `crashes` and `fallbacks` keys record the retries and the fallbacks.
 The moot reads only the newest log of each issue.
 An earlier run of the same issue, for example the plan run, is not in the figure.
-The quest writes 0 when the count is not a whole number of 0 or more.
-Only a log from before #182 has no `reviewer_runs` key, and the log table shows it as `unknown`.
+The quest writes 0 when its own count is not a whole number of 0 or more.
+The moot reads a log, not the quest. It reads a missing key (a log from before #182) or a bad value (for example `-1`, `"3"` or `true`, in an edited log) as no count. The log table shows it as `unknown`, and the figures leave it out.
 
 It writes the report `docs/findings/<until>-moot.md` in the shared report format (`src/findings/TEMPLATE.md`, also used by `/chaos:scry`) and proposes one change for
 each problem. Each proposal has an owner tag: `repo` (a file of this repository)
