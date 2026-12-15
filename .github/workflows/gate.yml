@@ -447,9 +447,8 @@ jobs:
       # of one copy must not disturb the other. Its own time limit: the app and time-out cases
       # sleep (each copy takes about 2 minutes, the two copies run at the same time, and the
       # extra 2 minutes cover the shared CPU), so a hang shows here, not as the job limit.
-      # A rare port-case failure in one copy ("up: start and ready" or "up: port in use") is the
-      # known free_port race (two copies pick the same port), not the process-name race of #174;
-      # #185 tracks that race.
+      # Each copy reserves its app port in a shared folder before it starts the app, and checks
+      # that the app that answers is its own, so two copies never use the same port (#185).
       - name: Test the /chaos:trial script
         timeout-minutes: 6
         run: bash scripts/ci/trial_parallel_fixture.sh

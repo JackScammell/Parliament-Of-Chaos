@@ -33,8 +33,8 @@ trap 'exit 143' TERM
 # set -m: each background copy leads its own process group, as trial.sh does for its checks.
 # stdin is /dev/null: under set -m a background group that reads the terminal stops with SIGTTIN.
 set -m
-TRIAL_COPY=a bash "$FIXTURE" </dev/null >"$D/a.log" 2>&1 & PID_A=$!
-TRIAL_COPY=b bash "$FIXTURE" </dev/null >"$D/b.log" 2>&1 & PID_B=$!
+TRIAL_COPY=a TRIAL_PORT_DIR="$D/ports" bash "$FIXTURE" </dev/null >"$D/a.log" 2>&1 & PID_A=$!
+TRIAL_COPY=b TRIAL_PORT_DIR="$D/ports" bash "$FIXTURE" </dev/null >"$D/b.log" 2>&1 & PID_B=$!
 set +m
 echo "copy a pid=$PID_A, copy b pid=$PID_B"
 # Live output, so a hang still shows what the copies printed.
@@ -49,6 +49,9 @@ kill "$TAIL_PID" 2>/dev/null; wait "$TAIL_PID" 2>/dev/null; TAIL_PID=""
 
 FAILS=0
 bad() { FAILS=$((FAILS + 1)); echo "FAIL $1"; }
+# Both copies reserve ports in $D/ports (#185); cleanup() of each copy must release them all.
+[ -d "$D/ports" ] || bad "ports: no copy made the reservation folder"
+[ -z "$(ls -A "$D/ports" 2>/dev/null)" ] || bad "ports: a copy left a reservation behind"
 SUM_RE='^trial fixture: ([0-9]+) passed, 0 failed \('
 # check_copy <name> <exit code>: sets PASS_<name> and NOTE_<name> (plain variables: bash 3.2 has no arrays by name).
 check_copy() {
