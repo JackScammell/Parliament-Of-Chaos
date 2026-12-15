@@ -1202,6 +1202,13 @@ function stashDelta(state, entries, startTick) {
   }
   return out
 }
+// q.stashDue: a code-changing agent ran, so the quest owes one more stash read. stashDueSet moves the
+// tick, so a read that started before the flag has startTick < q.stashDueAt; only a list read that
+// started at or after that tick clears the flag (a read that finishes late cannot clear it).
+function stashDueSet(state, q) { q.stashDue = true; q.stashDueAt = ++state.tick }
+function stashDueClear(q, lines, startTick) {
+  if (Array.isArray(lines) && startTick >= (q.stashDueAt || 0)) q.stashDue = false
+}
 
 // ---- quest main ----
 
@@ -1246,7 +1253,7 @@ function stashGuard(q) { return `${NO_STASH} <issue-dir> is ${q.dir}.` }
 // Call once, just before the prompt of an agent that changes code (implementer, fixer, sync resolve)
 // is built: a code-changing agent that fails or refuses can still have run git, so the quest owes
 // one more stash read (stashFinal) unless a later diff step reads the list.
-function codeAgentGuard(q) { q.stashDue = true; return stashGuard(q) }
+function codeAgentGuard(q) { stashDueSet(STASH, q); return stashGuard(q) }
 
 const STR = { type: 'string' }
 const INT = { type: 'integer' }
@@ -1332,9 +1339,10 @@ function noteStash(lines, startTick) {
     else { const o = owner(e.branch); warnings.push(o ? `#${o.n}: stash entry ${e.sha.slice(0, 7)} of the quest branch was removed` : `stash entry ${e.sha.slice(0, 7)} was added during the run and was removed`) }
   }
 }
-// #173: a stash read of the worktree, diff or final step. A read that returned a list clears q.stashDue.
+// #173: a stash read of the worktree, diff or final step. A list read that started after the last
+// code-changing agent clears q.stashDue (stashDueClear).
 function readStash(q, lines, t0) {
-  if (Array.isArray(lines)) q.stashDue = false
+  stashDueClear(q, lines, t0)
   noteStash(lines, t0)
 }
 // #142: the run stamp names the run log that the stage lines go to; a bad stamp leaves them out.

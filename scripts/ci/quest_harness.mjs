@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -2784,6 +2784,20 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     const s2 = st()
     const m1 = P.stashDelta(s2, undefined, s2.tick), m2 = P.stashDelta(s2, [PE], s2.tick)
     check('#173 stashDelta: with no first read, the next read is the base', J(m1) === NONE && J(m2) === NONE && s2.read === true, [m1, m2])
+  }
+  {
+    // A read issued before a code-changing agent, which finishes after the flag is set, must not clear it.
+    const s = st(), q = {}
+    const early = s.tick
+    P.stashDueSet(s, q)
+    P.stashDelta(s, [], early)
+    P.stashDueClear(q, [], early)
+    const kept = q.stashDue
+    const late = s.tick
+    P.stashDueClear(q, undefined, late)
+    const keptMiss = q.stashDue
+    P.stashDueClear(q, [], late)
+    check('#173 stashDue: a read that started before the flag does not clear it; a later list read does', kept === true && keptMiss === true && q.stashDue === false, [kept, keptMiss, q.stashDue, q.stashDueAt])
   }
 }
 const STASH_CMD = "git -C /tmp/repo stash list --format='%H%x09%<(80,trunc)%gs'"
