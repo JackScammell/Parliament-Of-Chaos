@@ -258,7 +258,11 @@ screenshots.
   does not match the run is a `high` finding with `source: trial` and a fixed
   section (`trial:check:<i>`, `trial:prepare`, `trial:<step id>`, `trial:up`,
   `trial:scroll`, `trial:report`). The fixer gets it like any finding. A finding that cannot be fixed becomes a Known
-  limit that blocks the merge.
+  limit that blocks the merge. A failed check runs exactly once more, right
+  after its fail (#163). A check that then passes is `flaky`: it is not a
+  finding, but it stops the automatic merge. A check that failed in the last
+  trial of the quest gets no second run. `docs/trial.md`, "A failed check runs
+  once more", has the rules.
 - **Evidence.** The reviewers get the check results and the step results. The
   pull request body gets a `## Trial` block between
   `<!-- chaos:trial evidence -->` and `<!-- /chaos:trial evidence -->`; with
@@ -266,7 +270,9 @@ screenshots.
   ship.
 - **Merge.** A quest merges only when the last trial passed on the pull
   request head, or was skipped with `no-checks` or `no-user-paths`. A head
-  that moved since the last trial gets one more trial before the merge.
+  that moved since the last trial gets one more trial before the merge. A
+  flaky check in that trial, or a `TRIAL checks` line that the quest cannot
+  read, stops the automatic merge: a person merges.
 - **Refused.** When the guard refuses a setting, the quest stops with
   `trial-refused`. Before Ship, nothing was pushed; in the bot or after stage,
   the pull request stays open and is not merged. The result line names the hosts, and the
@@ -362,7 +368,11 @@ In the bot loop, after each bot review, in this order:
 - the bot round is at most `merge.max_bot_rounds`, when that is set;
 - the pull request does not touch `.github/charter.yml`, `.github/workflows/**`,
   a `CODEOWNERS` file or `.claude-plugin/**`;
-- no Known limits entry is `high` or `critical`.
+- no Known limits entry is `high` or `critical`;
+- the last trial passed on the pull request head (or was skipped with
+  `no-checks` or `no-user-paths`), has no flaky check ("flaky trial check:
+  needs a person") and has a readable `TRIAL checks` line ("trial checks line
+  unreadable: needs a person").
 
 `merge.when: [known_limits]` alone never merges a plain approve: list
 `plain_approve` as well.
@@ -570,8 +580,9 @@ codes, so it holds no transcript text and no personal data:
   verdicts;
 - the count of fallbacks and the count of crashes for each reviewer, whether the
   run left unpushed local commits (`unpushed_fixes`, a true or false value), the
-  count of known limits, the count of automatic Low limits (`low_limits`), and the
-  seconds each stage took.
+  count of known limits, the count of automatic Low limits (`low_limits`), the
+  count of flaky trial checks (`flaky_checks`, only of the trials the quest kept),
+  and the seconds each stage took.
 
 There is no `tokens` key: the Workflow result gives no token counts today.
 

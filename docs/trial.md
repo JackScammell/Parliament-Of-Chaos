@@ -21,6 +21,7 @@ it inside its build loop; `/chaos:trial` runs it on its own.
 - [The guard](#the-guard)
 - [The announced refusal](#the-announced-refusal)
 - [How a result counts](#how-a-result-counts)
+- [A failed check runs once more](#a-failed-check-runs-once-more)
 - [The pull request block](#the-pull-request-block)
 - [Screenshots](#screenshots)
 - [Browsers](#browsers)
@@ -191,19 +192,65 @@ is not local, with the key name.
 | Every check passes, every step passes | Pass |
 | Checks pass, and the scroll has no steps with a reason | Pass ("no user-visible step") |
 | The scroll has no steps and no reason | Fail (`trial:scroll`) |
-| A check fails or times out | Fail (`trial:check:<i>`) |
+| A check fails, then passes on its one more run | Pass, shown as `flaky` (not a finding; no automatic merge) |
+| A check fails on both runs, or times out | Fail (`trial:check:<i>`) |
+| A check runs again without `--again` | Refused (`check-<i>-ran`) |
 | The `prepare` or `seed` command fails or times out | Fail (`trial:prepare`) |
 | A step fails (after one retry) | Fail (`trial:<id>`) |
 | A step is blocked (`no-browser`, `not-isolated`, `external-redirect`, `sign-in`, `refused`, `tool-error`) | Fail (`trial:<id>`) |
 | The app is not ready | Fail (`trial:up`); its `app-down` steps add nothing |
 | The report does not match the checks, the scroll or the status line | Fail (`trial:report`) |
-| `report.json` differs from `checks.tsv` only in `seconds` or `first_error` | Not a finding (the times come from the `TRIAL checks` line) |
+| `report.json` differs from `checks.tsv` only in `seconds` or `first_error` | Not a finding (the times come from the `TRIAL checks` line). `checks.tsv` can hold two rows for a check; the last row counts |
 | The status line has no `head=` with a full SHA, or its head is not the report head | Fail (`trial:report`) |
 | Mode `checks` with no check commands | Skipped (`skipped: no-checks`); not a pass, and the merge rule allows it |
 | The trial report has no head | Fail (`trial:report`) |
 | The trial ran on another head than the quest expected | Not a finding. The quest reads the head from git. Same head: the result stands. Moved head: one more run. Still different, or in sync or after: Blocked (check findings stay) |
 | The guard refused | Stop (`trial-refused`) |
 | The guard stops with an error (for example, a bad `trial.args` line) | Stop (`trial-guard-error`) |
+
+## A failed check runs once more
+
+A check can fail one time for a reason outside the change, for example a slow
+machine. So `trial.sh` lets a failed check run exactly once more (#163):
+
+```bash
+bash trial.sh check <trial-dir> <i>           # a check runs once in a run
+bash trial.sh check <trial-dir> <i> --again   # one more run, only right after its own fail
+```
+
+- `--again` runs only when the last row of `checks.tsv` is the plain `fail` of
+  check `<i>`. It is refused (exit 2, no new row) after a pass, a time-out, a
+  check that did not run, or any later row (`check-<i>-no-again`). A time-out
+  gets no second run: it already used its full time limit.
+- A check gets at most one `--again` (`check-<i>-again-used`). One trial run
+  allows at most 2 `--again` runs (`check-<i>-again-cap`).
+- The guard runs first, as for every check. A refusal still exits 3.
+- The second run writes `checks/<i>.again.log`; `checks/<i>.log` stays as it
+  is. Its row has a fourth column, `again`, and the status `flaky` when it
+  passes. Then the last line is `TRIAL check pass check-<i>-flaky` (exit 0).
+  When it fails again, the last line is `TRIAL check fail check-<i>-again-<status>`.
+- A plain `check <i>` for a check that already ran in this run is refused
+  (`check-<i>-ran`). For a new result, start a new run with `guard --new-run`.
+- The `trial.args` key `again` limits which checks may run again: one
+  `again=<i>` line for each allowed check, or `again=none`. With no `again`
+  line, every check may. Another value stops with `bad-again`.
+  `/chaos:trial` writes no `again` lines. `/chaos:quest` allows only the checks
+  that passed (or were flaky) in its last trial, so a real failure in a fix loop
+  costs no extra time.
+- `prepare`, `seed`, `up`, `ready`, the guard and the scroll steps get no second
+  run here.
+
+**Time bound.** Each second run is one `trial.sh` call, limited by
+`trial.check_seconds`. The worst case adds 2 x `check_seconds` to one trial run.
+Trials run one at a time, so a second run can also delay the trials of other
+quests in the batch. The checks run before `up`, so the app watchdog
+(`trial.max_minutes`) does not count this time.
+
+**In a quest**, a flaky check is not a finding, so the loop can end and the
+quest opens the pull request. A flaky check stops the automatic merge
+("flaky trial check: needs a person"). It shows in the pull request block, the
+run warnings and the quest log (`flaky_checks`). A check that fails on both
+runs is still a High finding.
 
 ## The pull request block
 
@@ -214,12 +261,18 @@ values, paths or hosts: `NAME=value` shows as `NAME=…`. A quest rewrites the
 block after each new trial.
 
 The time column comes from the `TRIAL checks` line that `trial.sh status` prints
-before its last line, for example `TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:pass:9`.
-Each entry is `<index>:<status>:<seconds>`. The last run of a check counts, and
+before its last line, for example `TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:flaky:9`.
+Each entry is `<index>:<status>:<seconds>`, where `<status>` is `pass`, `fail`,
+`timeout` or `flaky`, and a flaky check counts as passed. The last run of a check counts, and
 `prepare`, `seed` and `up` are left out. With no checks the line is bare
 `TRIAL checks`. A `-` in the time column means that the line was missing, could
 not be read (bad grammar, an `x` time, a number with more than 9 digits or a repeated index), or had no entry for that check. Only a
 missing or unreadable line gives the one warning. The check result still counts.
+When a check is flaky, the block adds one line under the table: "Flaky: check
+`<i>` failed once and passed on the second run. It is not a finding. A person
+must merge this pull request." It holds no log text.
+An unreadable `TRIAL checks` line also stops the automatic merge ("trial checks
+line unreadable: needs a person"), so a flaky check cannot hide that way.
 For a check that did not pass, the quest keeps the first line of `first_error`,
 changes `<`, `>` and backticks to `'`, then redacts it and cuts it to 200
 characters. If it is empty, the fix text is `read checks/<i>.log`.
