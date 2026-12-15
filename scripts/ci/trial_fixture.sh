@@ -489,9 +489,22 @@ done
 new_case; arg check=false; arg check=false; arg check=false
 expect "again cap: check 1" 1 check 1; expect "again cap: check 1 again" 1 check 1 --again; has "again cap: check 1 again reason" "check-1-again-fail"
 expect "again cap: check 2" 1 check 2; expect "again cap: check 2 again" 1 check 2 --again; has "again cap: check 2 again reason" "check-2-again-fail"
-expect "again cap: check 3" 1 check 3; expect "again cap: a third again is refused" 2 check 3 --again; has "again cap: reason" "check-3-again-cap"
-new_case; arg check=false; arg again=x
-expect "again: a bad again value" 2 check 1; has "again: bad-again" "TRIAL check error bad-again"
+expect "again cap: check 3" 1 check 3; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
+expect "again cap: a third again is refused" 2 check 3 --again; has "again cap: reason" "check-3-again-cap"; same_rows "again cap: a refusal writes no row"
+new_case; arg check=false
+expect "again: bad-again, check 1 fails" 1 check 1; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"; arg again=x
+expect "again: a bad again value" 2 check 1 --again; has "again: bad-again" "TRIAL check error bad-again"; same_rows "again: bad-again writes no row"
+expect "again: bad-again at guard" 2 guard; has "again: guard bad-again" "TRIAL guard error bad-again"
+# down skips the again check, so a bad again line never keeps an app up.
+expect "again: down with a bad again value" 0 down; has "again: down is not refused" "TRIAL down pass down"
+new_case; arg check=false; arg "again="
+expect "again: an empty again value" 2 check 1; has "again: empty again reason" "TRIAL check error bad-again"
+# A one more run that times out stays a fail and leaves nothing.
+S="$(tname 39)"
+new_case; arg "check=if [ -f $C/flag ]; then $S & wait; else false; fi"; arg check_seconds=2
+expect "again timeout: check 1 fails" 1 check 1; touch "$C/flag"
+expect "again timeout: the one more run times out" 1 check 1 --again; has "again timeout: reason" "TRIAL check fail check-1-again-timeout"
+if gone "$S"; then ok; else bad "again timeout: leaves nothing"; reap "$S"; fi
 # The guard runs first, also for --again (a regression guard).
 new_case; arg "check=echo sql-shared-01 >/dev/null; false"
 expect "again guard: check 1 fails" 1 check 1; arg deny_hosts=sql-shared; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
@@ -506,9 +519,10 @@ expect "again usage: a 5th argument" 2 check 1 --again extra; has "again usage: 
 # ---------- gone: waits by the clock (#163) ----------
 # Each control runs in a subshell with a fresh budget, so an earlier time-out cannot shorten it and
 # the shared budget of this copy does not change.
-S="$(tname 12)"; $S & GPID=$!; PIDS="$PIDS $GPID"
+# T0 is read before the start, so a slow start cannot shrink the time that gone must wait.
+S="$(tname 12)"; T0=$(date +%s); $S & GPID=$!; PIDS="$PIDS $GPID"
 for _ in $(seq 1 20); do left "$S" && break; sleep 0.25; done
-T0=$(date +%s); ( GONE_SPENT=; GONE_SECONDS=20 gone "$S" ); RC=$?; T1=$(date +%s)
+( GONE_SPENT=; GONE_SECONDS=20 gone "$S" ); RC=$?; T1=$(date +%s)
 if [ "$RC" -eq 0 ] && [ $(( T1 - T0 )) -ge 10 ]; then ok; else bad "gone: waits by the clock for a process that ends after 12 s" "rc $RC after $(( T1 - T0 )) s"; fi
 wait "$GPID" 2>/dev/null
 S="$(tname 45)"; $S & GPID=$!; PIDS="$PIDS $GPID"

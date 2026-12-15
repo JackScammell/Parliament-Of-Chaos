@@ -91,7 +91,10 @@ done < "$ARGS"
 arg_list() { grep -E "^$1=" "$ARGS" | sed "s/^$1=//"; }
 arg_get() { arg_list "$1" | head -n 1; }
 # again=<i> names a check that may run one more time (check <i> --again); again=none allows none.
-while IFS= read -r v; do case "$v" in none) ;; ''|*[!0-9]*) finish error bad-again ;; esac; done < <(arg_list again)
+# down skips this check, so a bad again line never keeps an app up.
+if [ "$CMD" != down ]; then
+  while IFS= read -r v; do case "$v" in none) ;; ''|*[!0-9]*) finish error bad-again ;; esac; done < <(arg_list again)
+fi
 AGAIN_MAX=2  # --again runs in one trial run, at most
 int_arg() { # key default
   local v; v="$(arg_get "$1")"
@@ -165,8 +168,9 @@ run_limited() { # secs log cmd
   [ -n "$RL_STATUS" ] || { [ "$rc" -eq 0 ] && RL_STATUS=pass || RL_STATUS=fail; }
 }
 row_check() { printf '%s\t%s\t%s%s\n' "$1" "$2" "$3" "${4:+$TAB$4}" >> "$RUN_DIR/checks.tsv"; } # key status secs [again]
-# check_rows <awk condition>: the number of checks.tsv rows of this run that match ($1 key, $4 again mark).
-check_rows() { [ -f "$RUN_DIR/checks.tsv" ] || { echo 0; return; }; awk -F'\t' -v i="$i" "$1 { n++ } END { print n + 0 }" "$RUN_DIR/checks.tsv"; }
+# check_rows <i> <awk condition>: the number of checks.tsv rows of this run that match
+# (the awk variable i is the check index; $1 key, $4 again mark).
+check_rows() { [ -f "$RUN_DIR/checks.tsv" ] || { echo 0; return; }; awk -F'\t' -v i="$1" "$2 { n++ } END { print n + 0 }" "$RUN_DIR/checks.tsv"; }
 
 # ---------- the guard ----------
 ROWS=""      # file of host<TAB>rule<TAB>source rows
@@ -656,12 +660,13 @@ case "$CMD" in
     if [ $# -ge 4 ]; then
       [ $# -eq 4 ] && [ "$4" = "--again" ] || finish error usage
       # One more run of a failed check (#163). Each rule below exits 2 and writes no row.
-      [ "$(check_rows '$1 == i && $4 == "again"')" -eq 0 ] || finish error "check-$i-again-used"
+      [ "$(check_rows "$i" '$1 == i && $4 == "again"')" -eq 0 ] || finish error "check-$i-again-used"
       # Only right after its own plain fail: the last row of checks.tsv must be "<i> fail <secs>".
       last=""; [ -f "$RUN_DIR/checks.tsv" ] && last="$(tail -n 1 "$RUN_DIR/checks.tsv")"
       printf '%s\n' "$last" | awk -F'\t' -v i="$i" 'NF == 3 && $1 == i && $2 == "fail" { f = 1 } END { exit !f }' || finish error "check-$i-no-again"
-      if [ -n "$(arg_list again)" ]; then arg_list again | grep -qxF -- "$i" || finish error "check-$i-not-allowed"; fi
-      [ "$(check_rows '$4 == "again"')" -lt "$AGAIN_MAX" ] || finish error "check-$i-again-cap"
+      # A here-string, not a pipe: grep -q can exit early, and under pipefail a SIGPIPE would refuse an allowed check.
+      if [ -n "$(arg_list again)" ]; then grep -qxF -- "$i" <<<"$(arg_list again)" || finish error "check-$i-not-allowed"; fi
+      [ "$(check_rows "$i" '$4 == "again"')" -lt "$AGAIN_MAX" ] || finish error "check-$i-again-cap"
       guard_in_run
       run_limited "$CHECK_SECONDS" "$RUN_DIR/checks/$i.again.log" "$c"
       st="$RL_STATUS"; [ "$st" = pass ] && st=flaky
@@ -669,7 +674,7 @@ case "$CMD" in
       [ "$st" = flaky ] && finish pass "check-$i-flaky" || finish fail "check-$i-again-$RL_STATUS"
     fi
     # A check runs once in a run: start a new run (guard --new-run) for a new result.
-    [ "$(check_rows '$1 == i')" -eq 0 ] || finish error "check-$i-ran"
+    [ "$(check_rows "$i" '$1 == i')" -eq 0 ] || finish error "check-$i-ran"
     guard_in_run
     run_limited "$CHECK_SECONDS" "$RUN_DIR/checks/$i.log" "$c"
     row_check "$i" "$RL_STATUS" "$RL_SECONDS"
