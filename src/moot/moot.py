@@ -116,6 +116,7 @@ def summarise(issues_path, comments_dir, since, until):
     # The automatic Low limits (auto_low) do not count toward many-limits.
     limits = [q["known_limits"] - min(q["low_limits"], q["known_limits"]) for q in qs]
     limit_median = statistics.median(limits) if limits else 0
+    runs = [q["reviewer_runs"] for q in qs if q["reviewer_runs"] is not None]
     problems = []
     for stage, s in stages.items():
         if statistics.median(per_stage[stage]) >= SLOW_STAGE_MINUTES * 60:
@@ -146,6 +147,8 @@ def summarise(issues_path, comments_dir, since, until):
         "fallbacks": fallbacks,
         "stop_reasons": stops,
         "known_limits": {"total": sum(q["known_limits"] for q in qs), "median": limit_median},
+        "reviewer_runs": {"quests": len(runs), "total": sum(runs), "median": statistics.median(runs) if runs else None,
+                          "mean": _round(statistics.mean(runs)) if runs else None},
         "unreadable": unreadable,
         "problems": problems,
     }

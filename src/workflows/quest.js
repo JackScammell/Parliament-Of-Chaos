@@ -863,7 +863,7 @@ function questStats(q) {
     const key = l.stage === 'bot-fix' ? 'bot_fix' : l.stage
     if (!loops[key]) continue
     const reason = logReason(l.reason)
-    loops[key].push({ bot_round: logInt(l.bot_round) || 0, rounds: logInt(l.rounds) || 0, reason })
+    loops[key].push({ bot_round: logInt(l.bot_round) || 0, rounds: logInt(l.rounds) || 0, reason, reviewers: logInt(l.reviewers) || 0 })
   }
   const verdicts = []
   for (const e of q.roundVerdicts || []) {
@@ -899,7 +899,7 @@ function questStats(q) {
     verdicts: verdicts.slice(-LOG_VERDICT_MAX),
     bot_verdicts: (q.botRounds || []).map(b => ({ round: logInt(b.round) || 0, verdict: logToken(b.verdict) })),
     fallbacks, crashes, unpushed_fixes: q.unpushedFixes === true, known_limits: (q.limits || []).length,
-    low_limits: (q.limits || []).filter(l => l.auto_low === true).length, flaky_checks: logInt(q.flakyChecks) || 0, stage_seconds: stageSeconds,
+    low_limits: (q.limits || []).filter(l => l.auto_low === true).length, flaky_checks: logInt(q.flakyChecks) || 0, reviewer_runs: logInt(q.reviewerRuns) || 0, stage_seconds: stageSeconds,
   }
 }
 
@@ -1717,6 +1717,9 @@ async function runLoop(q, ctx, angles, opts) {
     if (ctx.diff && !o.scope && (gated || councilKeys.every(k => run.some(a => a.key === k)))) { fullFiles = ctx.files; lateTouched = [] }
     // A fix round diffs only its own commits; the user_paths test needs the whole PR's files.
     if (ctx.diff) await runTrial(q, { stage: ctx.stage, round, files: ctx.since && Array.isArray(q.prFiles) && q.prFiles.length ? [...new Set(q.prFiles.concat(ctx.files || []))] : ctx.files })
+    // Count the reviewer agents that start in this round (not retries, fixers or the panel picker).
+    ctx.reviewers = (ctx.reviewers || 0) + run.length
+    q.reviewerRuns = (q.reviewerRuns || 0) + run.length
     const res = await parallel(run.map(a => () => reviewOnce(q, ctx, a, round)))
     run.forEach((a, i) => { last[a.key] = res[i] && o.filterResult ? o.filterResult(q, ctx, a, res[i]) : (res[i] || null) })
     // The source is the reviewer agent, never text from the model: the ward pass reads it to find security findings.
@@ -1811,7 +1814,7 @@ async function reviewLoop(q, stage, extra) {
   const ctx = Object.assign({
     stage, name: stage === 'bot-fix' ? 'botfix' : stage, seq: 0, round: 0,
     cap: stage === 'bot-fix' ? C.loops.max_fix_rounds : C.loops.max_rounds,
-    phase: stage === 'plan' ? 'Plan' : (stage === 'build' ? 'Build' : 'Bot'), diff: stage !== 'plan',
+    phase: stage === 'plan' ? 'Plan' : (stage === 'build' ? 'Build' : 'Bot'), diff: stage !== 'plan', reviewers: 0,
   }, extra || {})
   const council = councilAngles(stage)
   let result
@@ -1826,10 +1829,10 @@ async function reviewLoop(q, stage, extra) {
     }
   } catch (e) {
     // The quest log records a loop that stopped: the round at the Stop, not the cap.
-    if (e instanceof Stop) q.loops.push({ stage, bot_round: ctx.botRound || 0, rounds: ctx.round, reason: e.reason })
+    if (e instanceof Stop) q.loops.push({ stage, bot_round: ctx.botRound || 0, rounds: ctx.round, reason: e.reason, reviewers: ctx.reviewers })
     throw e
   }
-  q.loops.push({ stage, bot_round: ctx.botRound || 0, rounds: result.rounds, reason: result.reason })
+  q.loops.push({ stage, bot_round: ctx.botRound || 0, rounds: result.rounds, reason: result.reason, reviewers: ctx.reviewers })
   if (ctx.files && stage === 'build') q.realFiles = ctx.files
   return { rounds: result.rounds, reason: result.reason, touched: result.touched, closed: result.closed || 0 }
 }
@@ -2874,7 +2877,7 @@ const quests = A.issues.map(i => ({
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
   wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, overlapsMerged: false, trial: null, fallbacks: [], crashes: [], unpushedFixes: false, marks: [], loops: [], roundVerdicts: [], botRounds: [], seen: [],
-  scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
+  scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, reviewerRuns: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
   builder: null, syncs: 0, syncNotes: [], syncResolved: [],
 }))
 for (const q of quests) {

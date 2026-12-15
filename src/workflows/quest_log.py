@@ -100,7 +100,7 @@ def clean_log(raw):
     for stage in ("plan", "build", "bot_fix"):
         loops[stage] = [
             {"bot_round": _int(e.get("bot_round")) or 0, "rounds": _int(e.get("rounds")) or 0,
-             "reason": log_reason(e.get("reason"))}
+             "reason": log_reason(e.get("reason")), "reviewers": _int(e.get("reviewers"))}
             for e in _list(_dict(raw.get("loops")).get(stage)) if isinstance(e, dict)
         ]
     verdicts = []
@@ -146,6 +146,7 @@ def clean_log(raw):
         "known_limits": _int(raw.get("known_limits")) or 0,
         "low_limits": _int(raw.get("low_limits")) or 0,
         "flaky_checks": _int(raw.get("flaky_checks")) or 0,
+        "reviewer_runs": _int(raw.get("reviewer_runs")),
         "stage_seconds": seconds,
     }
 
@@ -203,6 +204,7 @@ def table(o):
         ("Unpushed local commits", "yes" if o["unpushed_fixes"] else "no"),
         ("Known limits", str(o["known_limits"])),
         ("Flaky checks", str(o["flaky_checks"])),
+        ("Reviewer runs", "unknown" if o["reviewer_runs"] is None else str(o["reviewer_runs"])),
     ]
     return "\n".join(["| Item | Value |", "|---|---|"] + ["| {} | {} |".format(k, v) for k, v in rows])
 

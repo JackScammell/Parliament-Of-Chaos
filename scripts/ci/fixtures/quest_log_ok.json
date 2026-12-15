@@ -8,21 +8,24 @@
       {
         "bot_round": 0,
         "rounds": 2,
-        "reason": "all-approve"
+        "reason": "all-approve",
+        "reviewers": 5
       }
     ],
     "build": [
       {
         "bot_round": 0,
         "rounds": 1,
-        "reason": "known-limits-only"
+        "reason": "known-limits-only",
+        "reviewers": 3
       }
     ],
     "bot_fix": [
       {
         "bot_round": 1,
         "rounds": 1,
-        "reason": "all-approve"
+        "reason": "all-approve",
+        "reviewers": 2
       }
     ]
   },
@@ -75,6 +78,7 @@
   "known_limits": 2,
   "low_limits": 0,
   "flaky_checks": 0,
+  "reviewer_runs": 10,
   "stage_seconds": {
     "plan": 360,
     "build": 2400,
