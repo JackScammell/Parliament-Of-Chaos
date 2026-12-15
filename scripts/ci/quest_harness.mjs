@@ -2455,6 +2455,27 @@ check('#154 normFile: a Windows absolute path keeps its basename only', normFile
   }],
 ]
 
+// #164 test 1: the normal ship prompts and the plan-draft prompt, recorded before the #164 change.
+// A change to these prompts must be deliberate: record the fixtures again in the same commit.
+cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async () => {
+  const dir = new URL('./fixtures/quest_prompts/', import.meta.url)
+  const shipOf = async c => { const r = await run(ONE, c); return r.has(/ ship$/) ? r.find(/ ship$/).prompt : '' }
+  const planRej = [/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]
+  const pd = await run(ONE, {}, [planRej])
+  const got = {
+    'ship_default.txt': await shipOf({}),
+    'ship_pr_draft.txt': await shipOf({ pr: { draft: true } }),
+    'ship_pr_skill.txt': await shipOf({ pr: { skill: 'x', skill_answers: 'y', labels: ['a'] } }),
+    'plan_draft.txt': pd.has(/plan: draft$/) ? pd.find(/plan: draft$/).prompt : '',
+  }
+  for (const [f, p] of Object.entries(got)) {
+    let want = null
+    try { want = readFileSync(new URL(f, dir), 'utf8') } catch (e) { want = null }
+    check(`#164 golden: ${f} is unchanged`, p.length > 0 && p === want, want === null ? 'fixture missing' : { got: p.slice(0, 300) })
+  }
+  check('#164 golden: the normal ship prompt has no round-limit text and no --undo', !/round-limit/.test(got['ship_default.txt']) && !/--undo/.test(got['ship_default.txt']))
+}])
+
 for (const [name, fn] of cases_) {
   try { await fn() } catch (e) { failures++; cases++; console.log(`FAIL ${name}: threw ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`) }
 }

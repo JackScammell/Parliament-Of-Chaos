@@ -1,0 +1,15 @@
+You work on quest #1 in example/repo (local checkout /tmp/repo, base branch main). Read /tmp/cq/issue-1/brief.md first: it holds the repository, base, charter and writing rules. The issue text is in /tmp/cq/issue-1/issue.json; do not call gh for the issue text. Do not run SQL against a shared or live server. SQL that must run on a live system goes into the PR for a person to run.  Read repository files only from /tmp/cq/plan-base-abcdef012345 (a read-only copy of origin/main). The plan, brief and issue files stay in /tmp/cq/issue-1. Do not read repository files from /tmp/repo: it can be behind origin/main; use it only for git commands.
+Post the draft plan (the plan loop stopped at the round limit) /tmp/cq/issue-1/plans/plan.md to issue #1 of example/repo.
+- Comment 1: first line exactly "<!-- chaos:quest plan-draft rev=<k> parts=<m> -->" (k = the plan rev, m = the number of Technical detail parts), then "**Draft plan for #1 — rev <k>** (stopped at the round limit after 6 rounds; open findings: 1 medium)", then In short, Open questions and Estimate.
+- After Estimate add this line: "To accept this draft plan, reply /accept-plan on this issue, or run /chaos:quest 1 --accept-plan. Open questions still need answers."
+- Never post a comment or line that starts with /accept-plan.
+- Then the Technical detail in follow-up comments headed "## Technical detail (part i of m)", split at ## or ### headings, each under 60,000 characters. The last part ends with this block, unchanged:
+<!-- chaos:quest known-limits -->
+<!-- chaos:quest builder kind=code -->
+### Known limits
+- KL-1 (plan round 6, medium) (x): Gap g. Reason: open at the plan round limit (round 6); accepted with the draft plan.
+<!-- kl id=KL-1 file= line= sev=medium key=gap g -->
+<!-- /chaos:quest known-limits -->
+- Posting rule: before you write anything to GitHub (comments, PR body, thread replies, commit messages, review requests), search the text for secrets, tokens, passwords, connection strings, private host names, local user paths (/Users/<name>, C:\Users\<name>) and e-mail addresses, and remove them.
+- Post each comment with gh issue comment 1 --body-file <file>. Read the issue again and return the comment URLs and the rev.
+First run `date -u +%Y-%m-%dT%H:%M:%SZ` and keep the output as started_at. As your last step, run it again and return the output as at.

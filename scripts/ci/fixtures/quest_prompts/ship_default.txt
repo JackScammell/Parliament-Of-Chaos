@@ -1,0 +1,16 @@
+You work on quest #1 in example/repo (local checkout /tmp/repo, base branch main). Read /tmp/cq/issue-1/brief.md first: it holds the repository, base, charter and writing rules. The issue text is in /tmp/cq/issue-1/issue.json; do not call gh for the issue text. Do not run SQL against a shared or live server. SQL that must run on a live system goes into the PR for a person to run. 
+Ship branch issue-1-issue-1 from /tmp/wt.
+1. If a PR for the branch exists (gh pr list --head issue-1-issue-1 --state open), push to it and return it.
+2. git push -u origin issue-1-issue-1. Never --force.
+3. Open the PR with gh pr create --base main --head issue-1-issue-1 --body-file <file>. Use the repository PR template if one exists. Put the Known limits block below under a "## Risks" heading. The body starts with "Closes #1". Open it ready for review, not draft.
+4. 
+5. Read the PR back with gh pr view <pr> --json body,closingIssuesReferences,baseRefName,isDraft. If issue #1 is not linked and the base is main, fix the body once. If the chaos:quest known-limits markers are missing, add the block under Risks once with gh pr edit --body-file.
+Posting rule: before you write anything to GitHub (comments, PR body, thread replies, commit messages, review requests), search the text for secrets, tokens, passwords, connection strings, private host names, local user paths (/Users/<name>, C:\Users\<name>) and e-mail addresses, and remove them.
+Known limits block:
+<!-- chaos:quest known-limits -->
+<!-- chaos:quest builder kind=code -->
+### Known limits
+None.
+<!-- /chaos:quest known-limits -->
+Return pr, url, head (the full 40-character SHA) and readback.
+First run `date -u +%Y-%m-%dT%H:%M:%SZ` and keep the output as started_at. As your last step, run it again and return the output as at. Also run `printf '%s\n' 'ship' >> '/tmp/cq/issue-1/run-20260101T0900.log'`.
