@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **/chaos:trial test: two copies can run at the same time (#174).** The test processes now carry a run token in their name, so one copy no longer sees or stops the processes of another copy. The fallback clean-up stops processes by PID, and only those with this copy's exact name. `scripts/ci/trial_parallel_fixture.sh` runs two copies at once in the Gate.
+- **/chaos:trial test: two copies can run at the same time (#174).** The test processes now carry a run token in their name, so one copy no longer sees or stops the processes of another copy. The fallback clean-up stops processes by PID, and only those with this copy's exact name. `scripts/ci/trial_parallel_fixture.sh` runs two copies at once in the Gate. The Gate step now runs this script in place of `trial_fixture.sh`, and its time limit goes from 4 to 6 minutes.
 
 ## [1.39.0] - 2026-12-14
 

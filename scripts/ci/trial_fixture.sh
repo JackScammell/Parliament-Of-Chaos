@@ -61,6 +61,8 @@ lacks() { if printf '%s' "$OUT" | grep -qF -- "$2"; then bad "$1" "output holds 
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 alive() { kill -0 "$1" 2>/dev/null; }
 # tname <secs>: the name of a test process of this copy ("sleep <secs>.<token>").
+# Every test sleep of 3 s or more must use tname; the self-check at the end fails on a fixed name.
+# A deliberate shared name carries the shared-name marker comment (see MARK at the end).
 tname() { printf 'sleep %s.%s' "$1" "$TOK"; }
 # matches <text>: prints the PIDs of processes whose command is <text>, or <text> then a space and arguments.
 # awk reads all of the ps output (no early exit), so ps never gets SIGPIPE under pipefail.
@@ -580,8 +582,14 @@ expect "args wrapper: a fence with two words stops" 2 guard; has "args wrapper: 
 new_case; arg '``'
 expect "args wrapper: two backticks stop" 2 guard; has "args wrapper: two backticks" "args-line-without-key"
 
-# scripts/ci/trial_parallel_fixture.sh reads this line, so change both files together.
-FIXED="$(grep -nE '^[^#]*sleep "?[1-9][0-9]+([^.0-9]|$)' "${BASH_SOURCE[0]}" | grep -v '# shared name on purpose')"
+# Self-check (#174): every sleep of 3 s or more in this file must carry the run token (tname),
+# and no pkill or pgrep may return. A deliberate shared name carries the marker kept in MARK.
+MARK='# shared name on purpose'
+FIXED="$(grep -nE '^[^#]*sleep "?([3-9]|[1-9][0-9]+)([^.0-9]|$)' "${BASH_SOURCE[0]}" | grep -vF "$MARK")"
 [ -z "$FIXED" ] && ok || bad "self-check: no fixed test name (#174)" "$FIXED"
+NAMEKILL="$(grep -nE '^[^#]*[p](kill|grep)[ ]' "${BASH_SOURCE[0]}")"
+[ -z "$NAMEKILL" ] && ok || bad "self-check: no kill or search by name (#174)" "$NAMEKILL"
+[ "$(grep -cF "$MARK" "${BASH_SOURCE[0]}")" -eq 2 ] && ok || bad "self-check: one shared-name exemption only (#174)"
+# scripts/ci/trial_parallel_fixture.sh reads this line, so change both files together.
 echo "trial fixture: $PASS passed, $FAIL failed (${SECONDS}s)"
 [ "$FAIL" -eq 0 ]

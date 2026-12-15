@@ -33,8 +33,8 @@ trap 'exit 143' TERM
 # set -m: each background copy leads its own process group, as trial.sh does for its checks.
 # stdin is /dev/null: under set -m a background group that reads the terminal stops with SIGTTIN.
 set -m
-TRIAL_COPY=a bash "$FIXTURE" </dev/null >"$D/a.log" 2>&1 & PID_A=$!
-TRIAL_COPY=b bash "$FIXTURE" </dev/null >"$D/b.log" 2>&1 & PID_B=$!
+bash "$FIXTURE" </dev/null >"$D/a.log" 2>&1 & PID_A=$!
+bash "$FIXTURE" </dev/null >"$D/b.log" 2>&1 & PID_B=$!
 set +m
 echo "copy a pid=$PID_A, copy b pid=$PID_B"
 # Live output, so a hang still shows what the copies printed.
