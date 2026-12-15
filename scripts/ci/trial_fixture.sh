@@ -417,7 +417,7 @@ ln -s "$$" "$PD/41008"; PORT_DIR="$PD" PORT_OK=0 release_ports
 if [ -L "$PD/41008" ]; then ok; else bad "port: an unsafe folder: release removes nothing"; fi
 rm -f "$PD/41008"
 # Negative control for own_app: an app that serves another copy's token on a port of this copy.
-Q="$(pick_port)" || { bad "port: negative control: no port reserved (exit $?)"; Q="$(free_port)"; }
+QHELD=1; Q="$(pick_port)" || { bad "port: negative control: no port reserved (exit $?)"; QHELD=0; Q="$(free_port)"; }
 mkdir -p "$WORK/other"; printf '%s' "$OTHER_TOK" > "$WORK/other/copy.$TOK"
 (cd "$WORK/other" && exec python3 -m http.server --bind 127.0.0.1 "$Q") >/dev/null 2>&1 & QPID=$!; PIDS="$PIDS $QPID"
 END=$(( $(date +%s) + 15 )); GOT=""
@@ -426,7 +426,8 @@ while [ "$(date +%s)" -lt "$END" ]; do
 done
 if [ "$GOT" != "$OTHER_TOK" ]; then bad "port: negative control: the other app did not answer"
 else own_app "$Q"; RC=$?; [ "$RC" -eq 1 ] && ok || bad "port: another copy's app is not this copy's app" "own_app exit $RC, want 1"; fi
-kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; rm -f "$PORT_DIR/$Q"
+# Remove only a link this copy made: a fallback Q from free_port may be held by another copy.
+kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; [ "$QHELD" = 1 ] && rm -f "$PORT_DIR/$Q"
 mkdir "$WORK/real"; ln -s "$WORK/real" "$WORK/linkdir"
 if ! port_dir_ok "$WORK/linkdir" && port_dir_ok "$PD"; then ok; else bad "port: a symlinked reservation folder is refused"; fi
 # A folder of this user with mode 755 is accepted and ends at mode 700.
