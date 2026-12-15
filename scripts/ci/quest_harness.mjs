@@ -2481,6 +2481,171 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
   check('#164 golden: the normal ship prompt has no round-limit text and no --undo', !/round-limit/.test(got['ship_default.txt']) && !/--undo/.test(got['ship_default.txt']))
 }])
 
+// ---------- #164: a draft PR at the build round limit ----------
+{
+  const capRej = [/build r\d+: correctness$/, rejNew] // a new Medium in every build round: the loop never converges
+  const C2 = { contracts: CC(c => { c.review.loop.max_rounds = 2 }) }
+  const between = (s, a, b) => { const i = s.indexOf(a); const j = s.indexOf(b, i + 1); return i >= 0 && j > i ? s.slice(i, j + b.length) : '' }
+  const RL_END = '<!-- /chaos:quest round-limit -->'
+  const RESUME = [{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x' }]
+  const RB = o => [/bot: rebuild$/, Object.assign({ limits: [], dropped: [], max_id: 0 }, o)]
+  cases_.push(['#164 build cap: a draft PR opens once, after the last round, and nothing else runs', async () => {
+    const r = await run(ONE, {}, [capRej])
+    check('#164 cap: result build-not-converged', r.q(1).result === 'build-not-converged', r.q(1).result)
+    check('#164 cap: one draft call after round 6, no normal ship', r.count(/ship: draft$/) === 1 && r.idx(/ship: draft$/) > r.idx(/build r6: correctness$/) && !r.has(/ ship$/), r.calls.map(c => c.label).slice(-4))
+    check('#164 cap: no bot wait, hand-over or merge after the draft', !r.has(/bot wait/) && !r.has(/hand over/) && !r.has(/after: merge/), r.calls.map(c => c.label).slice(-4))
+    const dr = r.q(1).detail.draft || {}
+    check('#164 cap: the draft detail', dr.pr === 100 && dr.open.medium === 1 && dr.is_draft === true && dr.trial === 'none' && dr.trial_stale === false && JSON.stringify(dr.limits) === '["KL-1"]', dr)
+    check('#164 cap: the result line', /^#1 → stopped: build-not-converged; draft PR #100 opened at the round limit with 1 open finding \(1 known limit under Risks\)\. Needs a person: delete the round-limit note to accept, or delete the limits to fix and run \/chaos:quest 1 again\.$/.test(r.q(1).line), r.q(1).line)
+    check('#164 cap: the limit stays, the PR is recorded, no unpushed note', r.q(1).pr === 100 && r.q(1).known_limits.join() === 'KL-1' && r.q(1).log.unpushed_fixes === false && r.q(1).log.known_limits === 1, r.q(1))
+    const dp = r.find(/ship: draft$/).prompt
+    check('#164 cap: the Known limit is an owner decision of round 6', /KL-1 \(build round 6, medium\) x\.js:120: New problem 6\. Reason: open at the build round limit \(round 6\); a person decides\./.test(dp), dp.match(/- KL-1[^\n]*/))
+    check('#164 cap: the build loop is logged as not-converged at round 6', JSON.stringify(r.q(1).log.loops.build.map(l => [l.rounds, l.reason])) === '[[6,"not-converged"]]', r.q(1).log.loops)
+  }])
+  cases_.push(['#164 build cap: the draft prompt has the draft rule and the banner', async () => {
+    const dp = (await run(ONE, {}, [capRej], C2)).find(/ship: draft$/).prompt
+    check('#164 draft prompt: a draft, --undo, the banner, not ready for review', /Open it as a draft\./.test(dp) && dp.includes('gh pr ready <pr> --undo') && dp.includes(P.ROUND_LIMIT_MARK) && dp.includes(RL_END) && !/ready for review/.test(dp) && /Return is_draft as read\./.test(dp), dp)
+    check('#164 draft prompt: the banner goes after the closing line, and is restored when missing', dp.includes('The body starts with "Closes #1", then the round-limit block below, without changes.') && dp.includes('If the chaos:quest round-limit markers are missing, add the round-limit block once'), dp)
+    check('#164 draft prompt: steps 1 and 2 and the posting rule are kept', dp.includes('1. If a PR for the branch exists (gh pr list --head issue-1-issue-1 --state open), push to it and return it.') && dp.includes('2. git push -u origin issue-1-issue-1. Never --force.') && dp.includes(POSTING_TEXT), dp)
+    const sk = (await run(ONE, { pr: { skill: 'x', skill_answers: 'y', labels: ['a'] } }, [capRej], C2)).find(/ship: draft$/).prompt
+    check('#164 draft prompt: the skill path says gh pr create --draft and keeps the labels', sk.includes('gh pr create --draft') && sk.includes('skill "x"') && sk.includes('Add the labels a.'), sk)
+  }])
+  cases_.push(['#164 build cap: no local path or secret in the PR text', async () => {
+    const leak = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Leak at /tmp/wt/src/a.js with GITHUB_TOKEN=abc123 ${k}`, where: { file: '/tmp/wt/src/a.js', line: k * 20 } }] })
+    const r = await run(ONE, {}, [[/build r\d+: correctness$/, leak]], C2)
+    const dp = r.find(/ship: draft$/).prompt
+    const kl = between(dp, '<!-- chaos:quest known-limits -->', '<!-- /chaos:quest known-limits -->')
+    const rl = between(dp, P.ROUND_LIMIT_MARK, RL_END)
+    check('#164 scrub: the Known limits block has src/a.js, no local root and no token value', kl.includes('src/a.js') && !kl.includes('/tmp/wt') && !kl.includes('abc123'), kl)
+    check('#164 scrub: the banner has no path and no token value', rl.length > 0 && !rl.includes('/tmp') && !rl.includes('abc123') && !rl.includes('src/a.js'), rl)
+  }])
+  cases_.push(['#164 build cap: refused pushes', async () => {
+    const crit = { severity: 'critical', what: 'Drops the guard', where: { file: 'src/a.js', line: 5 } }
+    const med = k => ({ severity: 'medium', what: `Gap ${k}`, where: { file: 'src/a.js', line: k * 20 } })
+    const high = k => ({ verdict: 'REJECT', findings: [{ severity: 'high', what: `Unsafe input ${k}`, where: { file: 'src/a.js', line: k * 20 } }] })
+    const runs = [
+      ['a Critical alone', {}, [[/build r\d+: correctness$/, { verdict: 'REJECT', findings: [crit] }]], /a critical finding is open; no draft PR opened/],
+      ['a Critical with Medium findings', {}, [[/build r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [med(k), crit, med(k + 50)] })]], /a critical finding is open; no draft PR opened/],
+      ['a High from grumpy-security-nag', {}, [[/build r\d+: grumpy-security-nag$/, (p, k) => high(k)]], /a high security or personal-data finding is open; no draft PR opened/],
+      ['a null grumpy-security-nag at the cap', {}, [[/build r\d+: grumpy-security-nag(?: \((retry|fallback)\))?$/, null]], /the security floor gave no result at the round limit; no draft PR opened/],
+      ['a High from a floor extra angle', { review: { extra_angles: [{ key: 'guard', role: 'guard reviewer', angle: 'Guards.', stage: 'build', floor: true }] } }, [[/build r\d+: guard$/, (p, k) => high(k)]], /a high security or personal-data finding is open; no draft PR opened/],
+    ]
+    for (const [name, charter, rules, note] of runs) {
+      const r = await run(ONE, charter, rules, C2)
+      check(`#164 refused (${name}): no draft call, the note names the reason, no limits`, r.q(1).result === 'build-not-converged' && !r.has(/ship: draft$/) && !r.has(/ ship$/) && note.test(r.q(1).detail.note || '') && note.test(r.q(1).line) && r.q(1).known_limits.length === 0 && r.q(1).pr === null, [r.q(1).result, r.q(1).detail.note, r.q(1).known_limits])
+    }
+    const other = await run(ONE, { review: { extra_angles: [{ key: 'guard', role: 'guard reviewer', angle: 'Guards.', stage: 'build', floor: false }] } }, [[/build r\d+: guard$/, (p, k) => high(k)]], C2)
+    check('#164 refused: a High from an extra angle that is not a floor angle still opens a draft', other.count(/ship: draft$/) === 1 && other.q(1).detail.draft.open.high === 1, other.q(1).detail)
+  }])
+  cases_.push(['#164 build cap: a High trial finding still opens a draft', async () => {
+    const fail = [/trial \d+: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'x' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]
+    const r = await run(ONE, { checks: { commands: ['npm test'] } }, [fail], C2)
+    const dp = r.has(/ship: draft$/) ? r.find(/ship: draft$/).prompt : ''
+    check('#164 trial High: one draft, the trial finding is a Known limit with sev=high', r.q(1).result === 'build-not-converged' && r.count(/ship: draft$/) === 1 && /<!-- kl id=KL-1 [^>]*sev=high/.test(dp) && /trial check fails/.test(dp), [r.q(1).result, dp.match(/<!-- kl[^>]*-->/g)])
+    check('#164 trial High: the banner and the detail say fail', /> Trial: fail on `2222222`/.test(dp) && r.q(1).detail.draft.trial === 'fail' && r.q(1).detail.draft.open.high === 1, [dp.match(/> Trial:[^\n]*/), r.q(1).detail.draft])
+  }])
+  cases_.push(['#164 build cap: a null or throwing draft step keeps the stop and rolls back the limits', async () => {
+    const nul = await run(ONE, {}, [capRej, [/ship: draft$/, null]], C2)
+    check('#164 null draft: stop kept, note, no draft, no PR, no limits, at most 2 calls', nul.q(1).result === 'build-not-converged' && /draft PR not opened; the work is only on the local branch issue-1-issue-1/.test(nul.q(1).line) && !nul.q(1).detail.draft && nul.q(1).pr === null && nul.q(1).known_limits.length === 0 && nul.count(/ship: draft/) <= 2, [nul.q(1).line, nul.q(1).known_limits, nul.count(/ship: draft/)])
+    const thr = await run(ONE, {}, [capRej, [/ship: draft$/, () => { throw new Error('push boom at /tmp/wt/x GITHUB_TOKEN=abc123') }]], C2)
+    const note = thr.q(1).detail.note || ''
+    check('#164 throwing draft: the scrubbed cause is in the note', thr.q(1).result === 'build-not-converged' && /draft PR not opened.*\(push boom at /.test(note) && !note.includes('/tmp/wt') && !note.includes('abc123') && !thr.q(1).detail.draft && thr.q(1).known_limits.length === 0 && thr.count(/ship: draft/) <= 2, note)
+  }])
+  cases_.push(['#164 build cap: is_draft false gives a note', async () => {
+    const r = await run(ONE, {}, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2, is_draft: false }]], C2)
+    check('#164 not a draft: the line says so', r.q(1).detail.draft.is_draft === false && /the PR is not a draft: needs a person/.test(r.q(1).line), r.q(1).line)
+  }])
+  cases_.push(['#164 build cap: pr.draft and merge.allowed never merge', async () => {
+    for (const charter of [{ pr: { draft: false } }, { pr: { draft: true } }, MERGE_KL]) {
+      const r = await run(ONE, charter, [capRej], C2)
+      check(`#164 charter ${JSON.stringify(charter)}: one draft call, no merge`, r.count(/ship: draft$/) === 1 && !r.has(/after: merge/) && /Open it as a draft\./.test(r.find(/ship: draft$/).prompt), r.calls.map(c => c.label).slice(-3))
+    }
+  }])
+  cases_.push(['#164 mergeDecision: the round-limit banner blocks the merge', async () => {
+    const C_ = P.resolveCharter({ merge: { allowed: true, when: ['plain_approve', 'known_limits'] }, trial: { mode: 'off' } }).charter
+    const inp = { charter: C_, reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial: null, head: '1'.repeat(40) }
+    check('#164 mergeDecision: the same input merges without the banner', P.mergeDecision(inp).merge === true, P.mergeDecision(inp))
+    const d = P.mergeDecision(Object.assign({}, inp, { roundLimit: true }))
+    check('#164 mergeDecision: roundLimit true -> no merge, needs a person', d.merge === false && d.why === 'stopped at the build round limit: needs a person', d)
+  }])
+  cases_.push(['#164 resume: the banner blocks the merge and keeps the draft', async () => {
+    const r = await run(RESUME, MERGE, [RB({ round_limit: true, is_draft: true })])
+    const ho = r.has(/hand over$/) ? r.find(/hand over$/).prompt : ''
+    check('#164 resume: handed over with the round-limit reason, no merge', r.q(1).result === 'handed-over' && /stopped at the build round limit: needs a person/.test(r.q(1).line) && !r.has(/after: merge/), r.q(1).line)
+    check('#164 resume: the hand-over prompt does not mark the PR ready', ho.length > 0 && !/gh pr ready/.test(ho), ho)
+    check('#164 resume: the rebuild prompt asks for round_limit and is_draft', /return round_limit: true when the PR body holds the line <!-- chaos:quest round-limit -->/i.test(r.find(/bot: rebuild$/).prompt) && /--json isDraft/.test(r.find(/bot: rebuild$/).prompt))
+    const fresh = await run(RESUME, MERGE, [RB({ round_limit: false, is_draft: false }), [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], round_limit: true })]])
+    check('#164 resume: the fresh merge check finds the banner -> hand over', fresh.q(1).result === 'handed-over' && /stopped at the build round limit/.test(fresh.q(1).line) && !fresh.has(/after: merge$/) && /round_limit \(true when the PR body/.test(fresh.find(/after: merge check$/).prompt), fresh.q(1).line)
+    const missing = await run(RESUME, MERGE, [RB({ round_limit: false, is_draft: false }), [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'] }]])
+    check('#164 resume: a merge check with no round_limit fails closed -> hand over', missing.q(1).result === 'handed-over' && /stopped at the build round limit/.test(missing.q(1).line) && !missing.has(/after: merge$/), missing.q(1).line)
+    const draftOnly = await run(RESUME, MERGE, [RB({ is_draft: true })])
+    check('#164 resume: no round_limit from the rebuild on a draft -> the banner rule holds', draftOnly.q(1).result === 'handed-over' && /stopped at the build round limit/.test(draftOnly.q(1).line), draftOnly.q(1).line)
+    const plain = await run(RESUME, {}, [RB({ round_limit: false, is_draft: true })])
+    check('#164 resume: with no banner the hand-over still marks a draft ready', /gh pr ready 100/.test(plain.find(/hand over$/).prompt) && !/stopped at the build round limit/.test(plain.q(1).line), plain.q(1).line)
+  }])
+  cases_.push(['#164 resume: a round-limit draft gets the re-run comment before the first wait', async () => {
+    const r = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true })])
+    check('#164 re-run: exactly one re-run comment, before bot wait 1', r.count(/bot rerun \d+$/) === 1 && r.idx(/bot rerun \d+$/) < r.idx(/bot wait 1$/) && r.find(/bot rerun \d+$/).prompt.includes('"/council"'), r.calls.map(c => c.label))
+    check('#164 re-run: the wait uses the post time of the comment', r.find(/bot wait 1$/).prompt.includes('2026-01-01T00:10:00Z'), r.find(/bot wait 1$/).prompt.slice(0, 200))
+    const up = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true }), [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 1, behind: 0, diverged: false }]])
+    const pu = up.has(/bot: push unpushed$/) ? up.find(/bot: push unpushed$/).prompt : ''
+    check('#164 re-run: after a push of unpushed commits, the push comment is the only one', up.count(/bot rerun \d+$/) === 0 && up.idx(/bot: push unpushed$/) < up.idx(/bot wait 1$/) && pu.includes('exactly "/council"'), up.calls.map(c => c.label))
+    check('#164 re-run: the push prompt keeps the round-limit block', pu.includes('Keep the block between the chaos:quest round-limit markers unchanged.'), pu)
+    const plain = await run(RESUME, {}, [RB({ round_limit: false, is_draft: true })])
+    check('#164 re-run: no banner -> no re-run before the first wait', !plain.has(/bot rerun \d+$/) && !plain.calls.some(c => c.prompt.includes('round-limit markers unchanged')), plain.calls.map(c => c.label))
+  }])
+  cases_.push(['#164 resume: a deleted Known limit is fixed again', async () => {
+    const r = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true, dropped: ['KL-1'], max_id: 1 })].concat(botRules([])))
+    check('#164 deleted limit: the bot finding goes to triage and the fixer, not to a reply', r.has(/bot r1: triage$/) && r.find(/bot r1: triage$/).prompt.includes('Problem one') && r.has(/bot fix r1$/) && !r.has(/: reply$/), r.calls.map(c => c.label))
+    check('#164 deleted limit: the bot push keeps the round-limit block', r.find(/bot r1: push$/).prompt.includes('Keep the block between the chaos:quest round-limit markers unchanged.'))
+  }])
+  cases_.push(['#164 roundLimitBanner: trial cases', async () => {
+    const B = (trial, head = H1, mode = 'checks') => P.roundLimitBanner({ n: 7, round: 6, counts: { high: 1, medium: 0, low: 3 }, silent: [], trial, head, mode })
+    const T = (status, head = H1, summary = 'checks 2/3 pass') => ({ skipped: false, status, head, evidence: [{ summary }] })
+    const cases = [
+      ['pass on the head', B(T('pass')), '> Trial: pass on `1111111` (checks 2/3 pass).'],
+      ['fail', B(T('fail')), '> Trial: fail on `1111111` (checks 2/3 pass).'],
+      ['blocked', B(T('blocked')), '> Trial: blocked on `1111111` (checks 2/3 pass).'],
+      ['skipped', B({ skipped: true, status: 'skipped', skip_reason: 'no-checks', head: H1, evidence: [] }), '> Trial: skipped (no-checks).'],
+      ['no trial', B(null), '> Trial: no trial result.'],
+      ['mode off', B(T('pass'), H1, 'off'), '> Trial: no trial result.'],
+      ['another head', B(T('pass'), H2), '> Trial: pass on `1111111` (checks 2/3 pass), which is not the PR head `2222222`: this result is stale.'],
+    ]
+    for (const [name, out, line] of cases) check(`#164 banner (${name})`, out.split('\n').includes(line) && out.startsWith(P.ROUND_LIMIT_MARK + '\n') && out.endsWith('\n' + RL_END), out)
+    const b = B(T('pass'))
+    check('#164 banner: the fixed lines', b.includes('> **Stopped at the build round limit** after 6 rounds. Open findings: 1 high, 3 low (Known limits under Risks). The quest does not merge this pull request while this note is here.') && b.includes('> To accept the work, delete this note, or merge by hand. To ask for more fixes, delete the Known limits to fix and run `/chaos:quest 7` again.'), b)
+    const dirty = B(T('fail', H1, 'checks 0/1 pass at /tmp/wt/x and /Users/jo/y'), H1)
+    check('#164 banner: no local path in any output', cases.every(([, out]) => !/\/(tmp|Users|home|private)\//.test(out)) && !/\/(tmp|Users|home|private)\//.test(dirty), dirty)
+    check('#164 banner: silent reviewers are named', P.roundLimitBanner({ n: 1, round: 2, counts: { high: 0, medium: 1, low: 0 }, silent: ['risk'], trial: null, head: H1, mode: 'checks' }).includes('Open findings: 1 medium; reviewers with no result: risk (Known limits under Risks).'))
+  }])
+  cases_.push(['#164 build cap: a stale trial head is named in the line', async () => {
+    const r = await run(ONE, { checks: { commands: ['npm test'] } }, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H3, is_draft: true }]], C2)
+    check('#164 stale: the line ends with the stale-trial words', r.q(1).detail.draft.trial_stale === true && /; the trial evidence is not for the PR head\.$/.test(r.q(1).line), r.q(1).line)
+    const ok_ = await run(ONE, { checks: { commands: ['npm test'] } }, [capRej], C2)
+    check('#164 stale: a trial on the pushed head is not stale', ok_.q(1).detail.draft.trial === 'pass' && ok_.q(1).detail.draft.trial_stale === false && !/not for the PR head/.test(ok_.q(1).line), ok_.q(1).detail.draft)
+  }])
+  cases_.push(['#164 build cap: a budget Stop opens no draft', async () => {
+    const base = await run(ONE, {}, [capRej])
+    const r = await run(ONE, {}, [capRej], { main: mainLow(base.idx(/build r3: diff$/) + 39) })
+    check('#164 budget: result budget, no draft', r.q(1).result === 'budget' && r.has(/build r2: correctness$/) && !r.has(/ship: draft$/) && r.q(1).pr === null, [r.q(1).result, r.calls.map(c => c.label).slice(-3)])
+  }])
+  cases_.push(['#164 resume review: a branch with no PR also opens a draft at the cap', async () => {
+    const r = await run([{ n: 1, branch: 'issue-1-x' }], {}, [capRej], C2)
+    check('#164 resume review: one draft call, the draft detail', r.q(1).result === 'build-not-converged' && r.count(/ship: draft$/) === 1 && !r.has(/ ship$/) && r.q(1).detail.draft.pr === 100 && !r.has(/implement/), r.calls.map(c => c.label))
+  }])
+  cases_.push(['#164 plan cap: a silent security reviewer gets no block=1', async () => {
+    const r = await run(ONE, {}, [[/plan r\d+: grumpy-security-nag(?: \((retry|fallback)\))?$/, null]], C2)
+    const dp = r.has(/plan: draft$/) ? r.find(/plan: draft$/).prompt : ''
+    const kl = (dp.match(/<!-- kl id=[^>]*-->/g) || [])
+    check('#164 plan cap: the plan path still posts the draft, with a kl line and no block=1', r.q(1).result === 'plan-not-converged' && /reviewer grumpy-security-nag gave no result at the plan round limit/.test(dp) && kl.length === 1 && !kl[0].includes('block=1'), kl)
+  }])
+  cases_.push(['#164 docs: the draft PR at the build round limit', async () => {
+    check('#164 docs: docs/quest.md names the draft pull request on the build-not-converged row', /build-not-converged[^\n]*draft pull request/.test(docsRaw))
+    check('#164 docs: docs/quest.md holds the round-limit marker', docsRaw.includes(P.ROUND_LIMIT_MARK))
+    check('#164 docs: commands/quest.md has the draft result line', questRaw.includes('opened at the round limit'))
+  }])
+}
+
 for (const [name, fn] of cases_) {
   try { await fn() } catch (e) { failures++; cases++; console.log(`FAIL ${name}: threw ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`) }
 }
