@@ -51,6 +51,10 @@ those values in step. A third copy here would drift.
 - Commit in logical commits.
 - Use the charter trailer when one is set. *(in code)*
 - Run the repository checks, then the checks the plan names. Fix failures. *(in code)*
+- When a check fails and your change does not explain the failure, run only that check once
+  more, one time for each check in this task. When it then passes, it is a flaky check: change
+  no code for it, and say so in your result. Do not run a check again when it fails because of
+  your change.
 - Write what ran, and the results, to the build notes. *(in code)*
 - Do not run SQL against a shared or live server. SQL for a live system goes into the PR for a
   person to run. *(in code)*
@@ -72,10 +76,19 @@ A builder runs as a `general-purpose` agent that reads its role file. The harnes
 apply the `disallowedTools` of that role file to it, so those tool limits are advice only. In a
 quest, the guards in the prompt are the enforced rules.
 
+The rule to run a failed check once more (in the Work rules and the Fixer rules) is prompt-only.
+Only `trial.sh check <i> --again` is limited by the script (docs/trial.md, "A failed check runs
+once more"). A builder or fixer that runs the check command outside `trial.sh` gets no limit
+from code. Known limit 9 in docs/trial.md says the same for the guard.
+
 ## Fixer rules
 
 - Verify each finding first: reproduce it, because reviewers are sometimes wrong.
 - Fix the valid findings.
+- When a check fails and your change does not explain the failure, run only that check once
+  more, one time for each check in this task. When it then passes, it is a flaky check: change
+  no code for it, and say so in your result. Do not run a check again when it fails because of
+  your change.
 - Return each other finding as a Known limit with a kind and a short reason. The kinds are
   `limit_kinds` in the machine block. *(in code)*
 - Never record a critical finding as a Known limit. *(in code)*
@@ -116,11 +129,13 @@ script uses by name. Check 13 checks that every builder is a specialist that can
   },
   "default_kind": "code",
   "work_rules": [
-    "Commit in logical commits."
+    "Commit in logical commits.",
+    "When a check fails and your change does not explain the failure, run only that check once more, one time for each check in this task. When it then passes, it is a flaky check: change no code for it, and say so in your result. Do not run a check again when it fails because of your change."
   ],
   "fixer_rules": [
     "Verify each finding first: reproduce it, because reviewers are sometimes wrong.",
-    "Fix the valid findings."
+    "Fix the valid findings.",
+    "When a check fails and your change does not explain the failure, run only that check once more, one time for each check in this task. When it then passes, it is a flaky check: change no code for it, and say so in your result. Do not run a check again when it fails because of your change."
   ],
   "limit_kinds": ["cannot-fix", "known-limit", "not-a-problem", "owner-decision", "out-of-scope"]
 }
