@@ -372,7 +372,8 @@ In the bot loop, after each bot review, in this order:
 - the last trial passed on the pull request head (or was skipped with
   `no-checks` or `no-user-paths`), has no flaky check ("flaky trial check:
   needs a person") and has a readable `TRIAL checks` line ("trial checks line
-  unreadable: needs a person").
+  unreadable: needs a person"; a charter with no check commands needs no line).
+  A trial with no record of a readable line counts as unreadable.
 
 `merge.when: [known_limits]` alone never merges a plain approve: list
 `plain_approve` as well.

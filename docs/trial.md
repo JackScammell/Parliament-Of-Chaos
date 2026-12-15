@@ -233,10 +233,13 @@ bash trial.sh check <trial-dir> <i> --again   # one more run, only right after i
   (`check-<i>-ran`). For a new result, start a new run with `guard --new-run`.
 - The `trial.args` key `again` limits which checks may run again: one
   `again=<i>` line for each allowed check, or `again=none`. With no `again`
-  line, every check may. Another value stops with `bad-again`.
+  line, every check may. Another value stops with `bad-again` (`down` does not
+  check the value, so a bad line never keeps an app up).
   `/chaos:trial` writes no `again` lines. `/chaos:quest` allows only the checks
   that passed (or were flaky) in its last trial, so a real failure in a fix loop
-  costs no extra time.
+  costs no extra time. When that trial has no check rows (the first trial, a
+  skipped trial, a resume) or was blocked by a head difference, every check
+  may: a fail on another head says nothing about the new head.
 - `prepare`, `seed`, `up`, `ready`, the guard and the scroll steps get no second
   run here.
 
@@ -269,10 +272,11 @@ Each entry is `<index>:<status>:<seconds>`, where `<status>` is `pass`, `fail`,
 not be read (bad grammar, an `x` time, a number with more than 9 digits or a repeated index), or had no entry for that check. Only a
 missing or unreadable line gives the one warning. The check result still counts.
 When a check is flaky, the block adds one line under the table: "Flaky: check
-`<i>` failed once and passed on the second run. It is not a finding. A person
+`<i>` (checks, for more than one) failed once and passed on the second run. It is not a finding. A person
 must merge this pull request." It holds no log text.
-An unreadable `TRIAL checks` line also stops the automatic merge ("trial checks
-line unreadable: needs a person"), so a flaky check cannot hide that way.
+An unreadable or missing `TRIAL checks` line also stops the automatic merge
+("trial checks line unreadable: needs a person"), so a flaky check cannot hide
+that way. A charter with no check commands needs no line.
 For a check that did not pass, the quest keeps the first line of `first_error`,
 changes `<`, `>` and backticks to `'`, then redacts it and cuts it to 200
 characters. If it is empty, the fix text is `read checks/<i>.log`.
