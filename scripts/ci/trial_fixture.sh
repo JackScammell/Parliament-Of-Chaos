@@ -31,6 +31,9 @@ trap cleanup EXIT
 mkdir -p "$STUB" "$WORK/home"
 FAIL=0
 PASS=0
+SKIP=0
+# The result line format. trial_parallel_fixture.sh reads the line, and trial_parallel_stub_fixture.sh reads this value.
+RESULT_FMT='trial fixture: passed=%d failed=%d skipped=%d seconds=%d'
 ok() { PASS=$((PASS + 1)); }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1${2:+: $2}"; }
 
@@ -502,8 +505,9 @@ expect "up: with a short watchdog" 0 up
 T1=$(date +%s)
 APP_PID="$(cut -f1 "$C/t/app.pid")"
 if [ $(( T1 - T0 )) -ge 11 ]; then
-  # scripts/ci/trial_parallel_fixture.sh counts lines that start 'NOTE watchdog:'; change both files together.
+  # skipped= in the result line counts this skip; the NOTE line is for people only, and no script reads it.
   echo "NOTE watchdog: up took 11 s or more; the 'not before its time' check is skipped"
+  SKIP=$((SKIP + 1))
 else
   while [ $(( $(date +%s) - T0 )) -lt 11 ]; do sleep 0.25; done
   if alive "$APP_PID"; then ok; else bad "watchdog: not before its time"; fi
@@ -796,6 +800,6 @@ FIXED="$(grep -nE '^[^#]*sleep "?([3-9]|[1-9][0-9]+)([^.0-9]|$)' "${BASH_SOURCE[
 NAMEKILL="$(grep -nE '^[^#]*[p](kill|grep)[ ]' "${BASH_SOURCE[0]}")"
 [ -z "$NAMEKILL" ] && ok || bad "self-check: no kill or search by name (#174)" "$NAMEKILL"
 [ "$(grep -cF "$MARK" "${BASH_SOURCE[0]}")" -eq 2 ] && ok || bad "self-check: one shared-name exemption only (#174)"
-# scripts/ci/trial_parallel_fixture.sh reads this line, so change both files together.
-echo "trial fixture: $PASS passed, $FAIL failed (${SECONDS}s)"
+# The result line: trial_parallel_fixture.sh reads it. Change the form only in RESULT_FMT.
+printf "$RESULT_FMT\n" "$PASS" "$FAIL" "$SKIP" "$SECONDS"
 [ "$FAIL" -eq 0 ]
