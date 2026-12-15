@@ -8,12 +8,19 @@
 # server for the app cases, the PNG files for the scan cases, and the pure part
 # of quest.js for the cap comparison). Uses only made-up hosts under
 # example.test and 127.0.0.1.
+# Test processes carry the run token, so two copies can run at once (#174).
 # ============================================================================
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TRIAL="$ROOT/src/trial/trial.sh"
 WORK="$(mktemp -d)"
+# Run token: 13 digits that start with 1, unique to this copy. Every test process name ends in it.
+TOK="1$(printf '%07d%05d' "$$" "$RANDOM")"
+[[ "$TOK" =~ ^1[0-9]{12}$ ]] || { echo "FAIL run token '$TOK' is not 13 digits that start with 1"; exit 1; }
+# The "another copy" token: one digit longer, so it can never be a real token (the width is fixed).
+OTHER_TOK="${TOK}9"
+echo "trial fixture: run token $TOK"
 STUB="$WORK/stub"
 PIDS=""
 cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$WORK"; }
@@ -53,25 +60,41 @@ has() { if printf '%s' "$OUT" | grep -qF -- "$2"; then ok; else bad "$1" "output
 lacks() { if printf '%s' "$OUT" | grep -qF -- "$2"; then bad "$1" "output holds a planted value"; else ok; fi; }
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 alive() { kill -0 "$1" 2>/dev/null; }
-# left <text>: a process whose command is <text>, or <text> then a space and arguments, still runs.
+# tname <secs>: the name of a test process of this copy ("sleep <secs>.<token>").
+# Every test sleep of 3 s or more must use tname; the self-check at the end fails on a fixed name.
+# A deliberate shared name carries the shared-name marker comment (see MARK at the end).
+tname() { printf 'sleep %s.%s' "$1" "$TOK"; }
+# matches <text>: prints the PIDs of processes whose command is <text>, or <text> then a space and arguments.
 # awk reads all of the ps output (no early exit), so ps never gets SIGPIPE under pipefail.
 # The text is compared as a fixed string (awk ENVIRON, no regex), so . or + in it match only themselves.
-left() { ps -A -o command= | LEFT_TEXT="$1" awk 'BEGIN { t = ENVIRON["LEFT_TEXT"] } $0 == t || index($0, t " ") == 1 { f = 1 } END { exit !f }'; }
+matches() { ps -A -o pid=,command= | MATCH_TEXT="$1" awk 'BEGIN { t = ENVIRON["MATCH_TEXT"] } { p = $1; c = $0; sub(/^[ \t]*[0-9]+[ \t]+/, "", c) } c == t || index(c, t " ") == 1 { print p }'; }
+# left <text>: a process whose command is <text> (see matches) still runs.
+left() { [ -n "$(matches "$1")" ]; }
 # gone <text>: polls up to 5 s until no such process (see left) runs.
 gone() { local _; for _ in $(seq 1 20); do left "$1" || return 0; sleep 0.25; done; return 1; }
+# reap <text>: fallback clean-up. Sends TERM (never KILL) to each process that matches <text>, by PID. It reads the
+# command again just before the kill, so a PID that ended and was reused in the gap is left alone.
+reap() { local p c; for p in $(matches "$1"); do c="$(ps -o command= -p "$p" 2>/dev/null)"; case "$c" in "$1"|"$1 "*) kill -TERM "$p" 2>/dev/null;; esac; done; }
 # Positive control for left and gone: a broken left that never matches would make every "leaves nothing" check pass.
 # The running command holds a dot. The second query holds two dots ("..") where the command holds "0.", so a regex
 # match would find the process and a fixed-string match must not.
-CTL="sleep 30.$$"
-sleep "30.$$" 2>/dev/null & CTL_PID=$!; PIDS="$PIDS $CTL_PID"
-# Poll (as gone does) until the background sleep has exec'd and ps shows its command.
-FOUND=1; for _ in $(seq 1 20); do if left "$CTL"; then FOUND=0; break; fi; sleep 0.25; done
+# A neighbour (this name plus one more digit) and a plain "sleep 30" (an older copy's style) must not count.
+CTL="$(tname 30)"
+sleep "30.$TOK" 2>/dev/null & CTL_PID=$!; PIDS="$PIDS $CTL_PID"
+sleep "30.$OTHER_TOK" 2>/dev/null & NEXT_PID=$!; PIDS="$PIDS $NEXT_PID"
+sleep 30 2>/dev/null & PLAIN_PID=$!; PIDS="$PIDS $PLAIN_PID" # shared name on purpose
+# Poll (as gone does) until the background sleeps have exec'd and ps shows their commands.
+FOUND=1; for _ in $(seq 1 20); do if left "$CTL" && left "${CTL}9"; then FOUND=0; break; fi; sleep 0.25; done
 if [ "$FOUND" -eq 0 ]; then ok; else bad "control: left finds a running process"; fi
-if left "sleep 3..$$"; then bad "control: left matches as a fixed string, not a regex"; else ok; fi
+if left "sleep 3..$TOK"; then bad "control: left matches as a fixed string, not a regex"; else ok; fi
 if left "${CTL%?}"; then bad "control: left does not match a prefix of the command"; else ok; fi
 if alive "$CTL_PID"; then ok; else bad "control: the control process still runs for the negative checks"; fi
-kill "$CTL_PID" 2>/dev/null; wait "$CTL_PID" 2>/dev/null
-if gone "$CTL"; then ok; else bad "control: gone returns 0 after the kill"; fi
+if [ "$(matches "$CTL")" = "$CTL_PID" ]; then ok; else bad "control: matches prints only the control PID" "$(matches "$CTL" | tr '\n' ' ')"; fi
+reap "$CTL"; wait "$CTL_PID" 2>/dev/null
+if gone "$CTL"; then ok; else bad "control: gone returns 0 after reap"; fi
+if alive "$NEXT_PID"; then ok; else bad "control: reap leaves the neighbour running"; fi
+if alive "$PLAIN_PID"; then ok; else bad "control: reap leaves the plain 30 s sleep running"; fi
+kill "$NEXT_PID" "$PLAIN_PID" 2>/dev/null; wait "$NEXT_PID" "$PLAIN_PID" 2>/dev/null
 
 # ---------- guard: exit 3, one row per case ----------
 # name | rule | .env lines (\n) | extra args (\n)
@@ -276,8 +299,9 @@ new_case; expect "run: more than one word after -- is a usage error" 2 run S1 --
 new_case; expect "run: one shell string runs as written" 0 run S1 -- "printf '%s\\n' 'a&b c'"
 if [ "$(cat "$C/t/runs/1/out/S1.txt")" = "a&b c" ]; then ok; else bad "run: the string keeps its quotes" "$(cat "$C/t/runs/1/out/S1.txt")"; fi
 new_case; expect "run: fail" 1 run S1 -- "false"; has "run: fail reason" "run-S1-fail"
-new_case; arg check_seconds=2; expect "run: timeout" 1 run S2 -- "sleep 36 & wait"; has "run: timeout reason" "run-S2-timeout"
-if gone 'sleep 36'; then ok; else bad "run: timeout leaves nothing"; pkill -f '^sleep 36( |$)'; fi
+S="$(tname 36)"
+new_case; arg check_seconds=2; expect "run: timeout" 1 run S2 -- "$S & wait"; has "run: timeout reason" "run-S2-timeout"
+if gone "$S"; then ok; else bad "run: timeout leaves nothing"; reap "$S"; fi
 
 # ---------- the trial folder must be ours ----------
 new_case; chmod 777 "$C/t"; expect "unsafe: a world-writable trial folder" 2 guard; has "unsafe: reason" "TRIAL guard error unsafe-trial-dir"
@@ -326,18 +350,20 @@ expect "down: twice" 0 down
 
 # Each time-out case starts a child that outlives the leader ("& wait"), so a
 # leader-only stop leaves a process behind and the nothing-left check fails.
-new_case; arg "start=sleep 61 & wait"; arg "ready=false"; arg ready_seconds=3
+S="$(tname 61)"
+new_case; arg "start=$S & wait"; arg "ready=false"; arg ready_seconds=3
 expect "up: never ready" 1 up
-if gone 'sleep 61'; then ok; else bad "up: never ready leaves nothing"; pkill -f '^sleep 61( |$)'; fi
+if gone "$S"; then ok; else bad "up: never ready leaves nothing"; reap "$S"; fi
 new_case; arg "start=true"; arg "ready=true"
 expect "up: detached with no stop" 1 up; has "up: detached reason" "detached-without-stop"
 # A start that fails within 5 s is start-failed, also when a stop is set.
 new_case; arg "start=false"; arg "stop=true"; arg "ready=true"
 expect "up: a start that fails" 1 up; has "up: start-failed reason" "TRIAL up fail start-failed"
 if grep -q "^up${TAB:-	}fail" "$C/t/runs/1/checks.tsv" 2>/dev/null; then ok; else bad "up: start-failed writes an up fail row"; fi
-new_case; arg "start=sleep 69"
+S="$(tname 69)"
+new_case; arg "start=$S"
 expect "up: no ready key" 1 up; has "up: no-ready reason" "TRIAL up fail no-ready"
-if gone 'sleep 69'; then ok; else bad "up: no-ready stops the app"; pkill -f '^sleep 69( |$)'; fi
+if gone "$S"; then ok; else bad "up: no-ready stops the app"; reap "$S"; fi
 new_case; arg "ready=true"
 expect "up: no start key" 2 up; has "up: no-start reason" "TRIAL up error no-start"
 # A detached start with a stop (docker compose up -d / down): up passes, down runs stop.
@@ -349,28 +375,30 @@ new_case; arg "stop=touch $C/stopped; curl -s https://api.example.test/"; echo "
 expect "down: a refused stop" 0 down; has "down: stop not run" "stop not run"
 if [ -f "$C/stopped" ]; then bad "down: a refused stop must not run"; else ok; fi
 # A ready command that hangs is limited, so ready_seconds still applies.
-new_case; arg "start=sleep 67"; arg "ready=sleep 66 & wait"; arg ready_seconds=3
+SR="$(tname 66)"; SA="$(tname 67)"
+new_case; arg "start=$SA"; arg "ready=$SR & wait"; arg ready_seconds=3
 expect "up: a hanging ready command" 1 up; has "up: hanging ready reason" "not-ready"
-if gone 'sleep 66'; then ok; else bad "up: a hanging ready leaves nothing"; pkill -f '^sleep 66( |$)'; fi
-if gone 'sleep 67'; then ok; else bad "up: not-ready stops the app"; pkill -f '^sleep 67( |$)'; fi
+if gone "$SR"; then ok; else bad "up: a hanging ready leaves nothing"; reap "$SR"; fi
+if gone "$SA"; then ok; else bad "up: not-ready stops the app"; reap "$SA"; fi
 new_case; echo "999999	Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
 expect "down: a stale own app.pid" 0 down
 [ -f "$C/t/app.pid" ] && bad "down: stale app.pid removed" || ok
-new_case; sleep 62 & SPID=$!; PIDS="$PIDS $SPID"; printf '%s\t%s\n' "$SPID" "Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
+new_case; sleep "62.$TOK" & SPID=$!; PIDS="$PIDS $SPID"; printf '%s\t%s\n' "$SPID" "Thu Jan  1 00:00:00 1970" > "$C/t/app.pid"
 expect "down: another start time" 0 down
 if alive "$SPID"; then ok; else bad "down: another start time kills nothing"; fi
-kill "$SPID" 2>/dev/null
+kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null
 # The watchdog counts from the app start, which lies between T0 (before `up`) and
 # T1 (after `up`). Alive at T0+11 s (its time minus 4), dead by T1+30 s (its time
 # plus 15, room for a loaded runner). If `up` itself takes 11 s or more, the alive
 # check is skipped, so it gives no false FAIL. Both checks use the app PID, not a
 # ps pattern, so another job on the same host cannot change the result.
-new_case; arg "start=sleep 63"; arg "ready=true"; arg watchdog_seconds=15
+new_case; arg "start=$(tname 63)"; arg "ready=true"; arg watchdog_seconds=15
 T0=$(date +%s)
 expect "up: with a short watchdog" 0 up
 T1=$(date +%s)
 APP_PID="$(cut -f1 "$C/t/app.pid")"
 if [ $(( T1 - T0 )) -ge 11 ]; then
+  # scripts/ci/trial_parallel_fixture.sh counts lines that start 'NOTE watchdog:'; change both files together.
   echo "NOTE watchdog: up took 11 s or more; the 'not before its time' check is skipped"
 else
   while [ $(( $(date +%s) - T0 )) -lt 11 ]; do sleep 0.25; done
@@ -379,10 +407,11 @@ fi
 while alive "$APP_PID" && [ $(( $(date +%s) - T1 )) -lt 30 ]; do sleep 0.5; done
 if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 15 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
 
-new_case; arg check=true; arg check=false; arg "check=sleep 37 & wait"; arg check_seconds=2
+S="$(tname 37)"
+new_case; arg check=true; arg check=false; arg "check=$S & wait"; arg check_seconds=2
 expect "check: pass" 0 check 1; expect "check: fail" 1 check 2; expect "check: timeout" 1 check 3; has "check: timeout reason" "check-3-timeout"
 if [ "$(cut -f1,2 "$C/t/runs/1/checks.tsv" | tr '\t\n' ':,')" = "1:pass,2:fail,3:timeout," ]; then ok; else bad "check: rows" "$(cat "$C/t/runs/1/checks.tsv")"; fi
-if gone 'sleep 37'; then ok; else bad "check: timeout leaves nothing"; pkill -f '^sleep 37( |$)'; fi
+if gone "$S"; then ok; else bad "check: timeout leaves nothing"; reap "$S"; fi
 expect "status: after three checks" 1 status
 has "status: checks line pass" "TRIAL checks 1:pass:"; has "status: checks line fail" " 2:fail:"; has "status: checks line timeout" " 3:timeout:"
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status fail checks=1/3" ]; then ok; else bad "status: last line stays the status line" "$OUT"; fi
@@ -415,19 +444,21 @@ new_case; arg check=true; arg prepare=false
 expect "prepare: fail" 1 prepare; expect "prepare fail: check 1 pass" 0 check 1
 expect "status: a failed prepare fails the status" 1 status; has "status: prepare fail counts" "TRIAL status fail checks=1/1"
 if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+'; then ok; else bad "status: prepare is left out of the checks line" "$OUT"; fi
-new_case; arg "prepare=sleep 34 & wait"; arg check_seconds=2
+S="$(tname 34)"
+new_case; arg "prepare=$S & wait"; arg check_seconds=2
 expect "prepare: timeout" 1 prepare; has "prepare: reason" "prepare-timeout"
-if gone 'sleep 34'; then ok; else bad "prepare: nothing left"; pkill -f '^sleep 34( |$)'; fi
-new_case; arg "seed=sleep 35 & wait"; arg check_seconds=2; arg ready_seconds=300; arg "start=sleep 64"; arg "ready=true"
+if gone "$S"; then ok; else bad "prepare: nothing left"; reap "$S"; fi
+S="$(tname 35)"
+new_case; arg "seed=$S & wait"; arg check_seconds=2; arg ready_seconds=300; arg "start=$(tname 64)"; arg "ready=true"
 expect "seed: limited by check_seconds" 1 up; has "seed: timeout" "seed-timeout"
-if gone 'sleep 35'; then ok; else bad "seed: timeout leaves nothing"; pkill -f '^sleep 35( |$)'; fi
+if gone "$S"; then ok; else bad "seed: timeout leaves nothing"; reap "$S"; fi
 arg check=true; expect "seed fail: check 1 pass" 0 check 1
 expect "status: a failed seed fails the status" 1 status; has "status: seed fail counts" "TRIAL status fail checks=1/1"
-new_case; arg "seed=sleep 2"; arg check_seconds=60; arg ready_seconds=300; arg "start=sleep 65"; arg "ready=true"
+new_case; arg "seed=sleep 2"; arg check_seconds=60; arg ready_seconds=300; arg "start=$(tname 65)"; arg "ready=true"
 expect "seed: the min rule never gives zero" 0 up; expect "seed: down" 0 down
 # The caps (580/300): with no cap, ready_seconds=99999 would give the seed a time
 # limit below zero, and the seed would time out at once.
-new_case; arg "seed=sleep 2"; arg check_seconds=99999; arg ready_seconds=99999; arg "start=sleep 68"; arg "ready=true"
+new_case; arg "seed=sleep 2"; arg check_seconds=99999; arg ready_seconds=99999; arg "start=$(tname 68)"; arg "ready=true"
 expect "caps: large check_seconds and ready_seconds are capped" 0 up; expect "caps: down" 0 down
 # The cap values themselves: each key alone, so a missing cap on one key fails.
 new_case; arg check_seconds=99999; EXTRA="TRIAL_PRINT_LIMITS=1"
@@ -551,5 +582,16 @@ expect "args wrapper: a fence with two words stops" 2 guard; has "args wrapper: 
 new_case; arg '``'
 expect "args wrapper: two backticks stop" 2 guard; has "args wrapper: two backticks" "args-line-without-key"
 
+# Self-check (#174): every sleep of 3 s or more in this file must carry the run token (tname),
+# and no pkill or pgrep may return. A deliberate shared name carries the marker kept in MARK.
+MARK='# shared name on purpose'
+# These greps must not match their own lines: [^#] puts a '#' before the word sleep, and [p] breaks
+# the word pkill. The count 2 is the MARK line plus the one plain control sleep.
+FIXED="$(grep -nE '^[^#]*sleep "?([3-9]|[1-9][0-9]+)([^.0-9]|$)' "${BASH_SOURCE[0]}" | grep -vF "$MARK")"
+[ -z "$FIXED" ] && ok || bad "self-check: no fixed test name (#174)" "$FIXED"
+NAMEKILL="$(grep -nE '^[^#]*[p](kill|grep)[ ]' "${BASH_SOURCE[0]}")"
+[ -z "$NAMEKILL" ] && ok || bad "self-check: no kill or search by name (#174)" "$NAMEKILL"
+[ "$(grep -cF "$MARK" "${BASH_SOURCE[0]}")" -eq 2 ] && ok || bad "self-check: one shared-name exemption only (#174)"
+# scripts/ci/trial_parallel_fixture.sh reads this line, so change both files together.
 echo "trial fixture: $PASS passed, $FAIL failed (${SECONDS}s)"
 [ "$FAIL" -eq 0 ]

@@ -443,11 +443,16 @@ jobs:
       # time rules and the screenshot scan, with stub docker, podman, getent and tesseract.
       # It also compares the trial.sh caps with the quest.js TRIAL_CAPS (node, the pure part
       # of quest.js), so a change to src/workflows/quest.js can fail this step.
-      # Its own time limit: the app and time-out cases sleep (about 2 minutes in all,
-      # the last output line gives the run time), so a hang shows here, not as the job limit.
+      # The step runs two copies of the test at the same time (#174), so the test processes
+      # of one copy must not disturb the other. Its own time limit: the app and time-out cases
+      # sleep (each copy takes about 2 minutes, the two copies run at the same time, and the
+      # extra 2 minutes cover the shared CPU), so a hang shows here, not as the job limit.
+      # A rare port-case failure in one copy ("up: start and ready" or "up: port in use") is the
+      # known free_port race (two copies pick the same port), not the process-name race of #174;
+      # the PR Risks section names the follow-up issue.
       - name: Test the /chaos:trial script
-        timeout-minutes: 4
-        run: bash scripts/ci/trial_fixture.sh
+        timeout-minutes: 6
+        run: bash scripts/ci/trial_parallel_fixture.sh
 
       # #120: src/trial/pictures.sh with a stub gh: one orphan-commit release, held and
       # symlinked pictures never uploaded, the body outside the markers unchanged, clean-up.
