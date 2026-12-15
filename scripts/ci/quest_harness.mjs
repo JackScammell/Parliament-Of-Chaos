@@ -581,6 +581,7 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
     ['unclear: empty head', { expected: A40, measured: B40, read: rd('') }, 'unclear'],
     ['unclear: pushed set and descends null', { expected: A40, measured: B40, read: rd(B40, 'fix/1', null), pushed: A40 }, 'unclear'],
     ['unclear: no read at all', { expected: A40, measured: B40 }, 'unclear'],
+    ['adopt: a short pushed head is treated as unset (no descends)', { expected: A40, measured: B40, read: rd(B40), pushed: A40.slice(0, 9) }, 'adopt'],
   ]
   for (const [name, o, want] of rows) check(`headCheck: ${name} -> ${want}`, HC(o) === want, HC(o))
 }
@@ -1392,6 +1393,7 @@ const cases_ = [
     const failBlocked = await run(ONE, CH, [[/trial \d+: runner$/, (p, k) => passReport(p, k === 2 ? { head: H9, checks: [{ i: 1, status: 'fail', first_error: 'boom' }, { i: 2, status: 'pass' }], status_line: 'TRIAL status fail checks=1/2 shots=0' } : { head: H9 })], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]])
     const bfx1 = failBlocked.find(/build fix r1$/)
     check('blocked with a failed check: the fixer gets the check finding, not a head finding', bfx1 && /trial check fails: npm test/.test(bfx1.prompt) && !/trial ran on another head|trial:report/.test(bfx1.prompt), failBlocked.calls.map(c => c.label))
+    check('blocked with a failed check: the trial runs again after the fix', failBlocked.has(/trial 3: runner$/) && failBlocked.idx(/trial 3: runner$/) > failBlocked.idx(/build fix r1$/), failBlocked.calls.map(c => c.label))
     const noHead = await run(ONE, CH, [[/trial \d+: runner$/, p => passReport(p, { head: '' })]])
     const nfx = noHead.find(/build fix r1$/)
     check('checks: a report with no head is a trial:report finding', nfx && /trial report has no head/.test(nfx.prompt) && /trial:report/.test(nfx.prompt), noHead.calls.map(c => c.label))
@@ -1426,6 +1428,10 @@ const cases_ = [
     const t4pre = t4.calls.slice(0, t4.idx(/build r1: correctness$/))
     check('stale implement head: one head read, one runner before the reviewers, no finding', t4.count(/trial: head$/) === 1 && t4pre.filter(c => /trial \d+: runner$/.test(c.label)).length === 1 && !t4.has(/build fix r\d+$/) && !t4.calls.some(c => /trial:report/.test(c.prompt) && / fix /.test(c.label)), t4.calls.map(c => c.label))
     check('stale implement head: a warning names the stale head', t4.res.warnings.some(w => /#1 trial 1: the expected head was stale; git and the trial agree on 2222222/.test(w)), t4.res.warnings)
+    // A short measured head that git confirms: the quest keeps the full head from git, not the short one.
+    const t4s = await run(ONE, CH, [[/trial \d+: runner$/, (p, k) => (k === 1 ? passReport(p, Object.assign({ head: H2.slice(0, 7) }, failCheck)) : passReport(p))], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })], [/build fix r\d+$/, p => ({ outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'fixed' })), files_touched: ['src/a.js'] })]])
+    const t4s2 = t4s.find(/trial 2: runner$/)
+    check('stale implement head, short trial head: the next trial expects the full git head', !!t4s2 && /the expected head is 2{40}/.test(t4s2.prompt), t4s2 ? t4s2.prompt.match(/the expected head is \S+/) : t4s.calls.map(c => c.label))
     // 5. The head moved after the trial: one more run on the git head.
     const t5 = await run(ONE, CH, [[/trial \d+: runner$/, (p, k) => (k === 1 ? passReport(p, { head: H2 }) : passReport(p))], [/trial: head$/, p => ({ head: H3, branch: BR(p) })]])
     const t5r2 = t5.find(/trial 2: runner$/)
@@ -1439,6 +1445,11 @@ const cases_ = [
     const bm = await run(ONE, CH, botRules([[/bot-fix r\d+: diff$/, p => ({ files: ['src/a.js'], head: H2, branch: BR(p), descends: false })]]))
     const bmDiff = bm.find(/bot-fix r1: diff$/)
     check('worktree moved (bot-fix diff read, descends false): stop, no push', bm.q(1).result === 'worktree-moved' && !bm.has(/: push$|sync: undo$/) && noPath(bm), bm.q(1))
+    check('worktree moved (bot-fix): the detail holds only expected and git', JSON.stringify(Object.keys(bm.q(1).detail).sort()) === '["expected","git"]', bm.q(1).detail)
+    check('worktree moved (bot-fix): the line gives no "run again ... push" advice', !/again to review and push|unpushed local commits/.test(bm.q(1).line) && bm.q(1).log.unpushed_fixes === false, bm.q(1).line)
+    const bd = await run(ONE, CH, [[/build r1: diff$/, p => ({ files: ['src/a.js'], head: H2, branch: 'other' })]])
+    check('worktree moved (build diff read, another branch): stop, no ship or push', bd.q(1).result === 'worktree-moved' && !bd.has(/ ship$|push/) && noPath(bd), bd.q(1))
+    check('worktree moved (build diff read): the detail holds only expected and git', JSON.stringify(Object.keys(bd.q(1).detail).sort()) === '["expected","git"]', bd.q(1).detail)
     check('worktree moved: the bot-fix diff read checks the pushed head', !!bmDiff && bmDiff.prompt.includes(`merge-base --is-ancestor ${H1} HEAD`) && !t2.find(/build r1: diff$/).prompt.includes('merge-base --is-ancestor'), bmDiff && bmDiff.prompt)
     // 8. Guard: sync never adopts another head.
     const CK = { checks: { commands: ['npm test'] } }
@@ -1493,6 +1504,9 @@ const cases_ = [
     check('user_paths: evidence says no user-facing path changed', /no user-facing path changed/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
     const late = await run(ONE, FC, [[/ r1: diff$/, { files: ['src/app/page.js'] }]])
     check('late scroll: the scribe runs once before the round-1 trial, then the tester', late.count(/build: scribe$/) === 1 && late.idx(/build: scribe$/) > late.idx(/build r1: diff$/) && late.idx(/build: scribe$/) < late.idx(/trial 2: tester$/), late.calls.map(c => c.label))
+    // #162: a head-blocked trial still runs again when a late scroll arrives on the same head.
+    const lateBlocked = await run(ONE, FC, [[/ r1: diff$/, { files: ['src/app/page.js'] }], [/trial \d+: runner$/, p => passReport(p, { head: H9 })], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]])
+    check('late scroll after a head-blocked trial: the tester runs on the same head', lateBlocked.has(/build: scribe$/) && lateBlocked.has(/trial 3: tester$/) && lateBlocked.idx(/trial 3: tester$/) > lateBlocked.idx(/build: scribe$/), lateBlocked.calls.map(c => c.label))
     const noCheck = await run(ONE, Object.assign({ trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) }, MERGE))
     check('user_paths with no checks: skipped no-user-paths, merge allowed', !noCheck.has(/trial \d+:/) && noCheck.q(1).result === 'merged', noCheck.q(1))
     const bfx = await run(ONE, Object.assign({}, FC, MERGE), [[/build r1: diff$/, { files: ['src/app/page.js'] }], [/bot read \d+$/, (p, k) => Object.assign(bot(k < 2 ? 'REJECT' : 'APPROVE', k < 2 ? [BF('Problem', 'medium')] : [])(p, k), { files: ['src/app/page.js', 'src/b.js'] })], [/bot-fix r1: diff$/, { files: ['src/b.js'] }]])
