@@ -4,15 +4,15 @@
 #
 # Runs the two-copy trial test against stub copies, so each case takes about
 # 1 s. A stub copy prints the RESULT_FMT line of scripts/ci/trial_fixture.sh and
-# exits. Each failure rule of the two-copy test fires once, and a good pair
-# passes. Needs only bash, grep, sed and tail.
+# exits. Each failure rule of the two-copy test fails at least once, and a good
+# pair passes. Needs only bash, grep, sed and tail.
 # ============================================================================
 set -uo pipefail
 
 CI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-W="$(mktemp -d)"
+W="$(mktemp -d)" || { echo "FAIL setup: mktemp"; exit 1; }
 trap 'rm -rf "$W"' EXIT
-WANT=10; RAN=0; FAILS=0
+WANT=13; RAN=0; FAILS=0
 bad() { FAILS=$((FAILS + 1)); echo "FAIL $1"; }
 
 # 1. Format pin: one RESULT_FMT line, single-quoted at column 0. Read as data, never run.
@@ -31,13 +31,19 @@ if [ "$(printf '%s' "$SKIP_AT" | grep -c .)" -ne 1 ] || [ "$(printf '%s' "$NOTE_
 fi
 RAN=$((RAN + 1))
 
-# The stub copy: reads "rc pass fail skip tail" from $W/$TRIAL_COPY. A real copy makes the
-# port folder, and the two-copy test checks that it exists (#185).
+# The stub copy: reads "rc pass fail skip tail ports" from $W/$TRIAL_COPY. A real copy makes the
+# port folder and empties it (#185). ports: make = make the folder; none = no folder;
+# leave = make the folder and leave a reservation in it.
 cat > "$W/stub.sh" <<EOF
 #!/usr/bin/env bash
 set -u
-read -r rc p f s tail < "$W/\$TRIAL_COPY" || exit 99
-mkdir -p "\$TRIAL_PORT_DIR"
+read -r rc p f s tail ports < "$W/\$TRIAL_COPY" || exit 99
+case "\$ports" in
+  make) mkdir -p "\$TRIAL_PORT_DIR" ;;
+  leave) mkdir -p "\$TRIAL_PORT_DIR" && : > "\$TRIAL_PORT_DIR/\$TRIAL_COPY" ;;
+  none) ;;
+  *) exit 98 ;;
+esac
 printf "\$(cat "$W/fmt")\n" "\$p" "\$f" "\$s" 0
 [ "\$tail" = - ] || echo "\$tail"
 exit "\$rc"
@@ -60,18 +66,23 @@ run() {
 }
 
 COUNT0="FAIL count: pass counts a=0 b=5, skipped a=0 b=0; the sums differ"
-run "good pair" 0 "0 5 0 0 -" "0 5 0 0 -"
-run "a watchdog skip balances the count" 0 "0 5 0 0 -" "0 4 0 1 -"
-run "copy a exits non-zero" 1 "1 5 0 0 -" "0 5 0 0 -" "FAIL copy a: exit 1, want 0"
-run "copy b exits non-zero" 1 "0 5 0 0 -" "2 5 0 0 -" "FAIL copy b: exit 2, want 0"
-run "a failed count is not a clean summary" 1 "0 5 1 0 -" "0 5 0 0 -" \
+run "good pair" 0 "0 5 0 0 - make" "0 5 0 0 - make"
+run "a watchdog skip on copy b balances the count" 0 "0 5 0 0 - make" "0 4 0 1 - make"
+run "a watchdog skip on copy a balances the count" 0 "0 4 0 1 - make" "0 5 0 0 - make"
+run "copy a exits non-zero" 1 "1 5 0 0 - make" "0 5 0 0 - make" "FAIL copy a: exit 1, want 0"
+run "copy b exits non-zero" 1 "0 5 0 0 - make" "2 5 0 0 - make" "FAIL copy b: exit 2, want 0"
+run "a failed count is not a clean summary" 1 "0 5 1 0 - make" "0 5 0 0 - make" \
   "FAIL copy a: last line is not a clean summary: trial fixture: passed=5 failed=1 skipped=0 seconds=N" "$COUNT0"
-run "a line after the summary" 1 "0 5 0 0 junk" "0 5 0 0 -" \
+run "a line after the summary" 1 "0 5 0 0 junk make" "0 5 0 0 - make" \
   "FAIL copy a: last line is not a clean summary: junk" "$COUNT0"
-run "the pass count is 0" 1 "0 0 0 0 -" "0 0 0 0 -" \
+run "the pass count is 0" 1 "0 0 0 0 - make" "0 0 0 0 - make" \
   "FAIL copy a: pass count is not above 0" "FAIL copy b: pass count is not above 0"
-run "the pass counts differ" 1 "0 5 0 0 -" "0 4 0 0 -" \
-  "FAIL count: pass counts a=5 b=4, skipped a=0 b=0; the sums differ"
+run "the sums differ" 1 "0 5 0 1 - make" "0 4 0 0 - make" \
+  "FAIL count: pass counts a=5 b=4, skipped a=1 b=0; the sums differ"
+run "no copy makes the port folder" 1 "0 5 0 0 - none" "0 5 0 0 - none" \
+  "FAIL ports: no copy made the reservation folder"
+run "a copy leaves a reservation" 1 "0 5 0 0 - leave" "0 5 0 0 - make" \
+  "FAIL ports: a copy left a reservation behind"
 
 if [ "$FAILS" -eq 0 ] && [ "$RAN" -eq "$WANT" ]; then
   echo "trial parallel stub fixture: $RAN cases pass"; exit 0

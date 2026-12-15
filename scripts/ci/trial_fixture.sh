@@ -505,7 +505,7 @@ expect "up: with a short watchdog" 0 up
 T1=$(date +%s)
 APP_PID="$(cut -f1 "$C/t/app.pid")"
 if [ $(( T1 - T0 )) -ge 11 ]; then
-  # skipped= in the result line counts this skip; the NOTE line is for people only, and no script reads it.
+  # skipped= in the result line counts this skip. No script reads the NOTE output, but trial_parallel_stub_fixture.sh needs the SKIP line directly after this echo.
   echo "NOTE watchdog: up took 11 s or more; the 'not before its time' check is skipped"
   SKIP=$((SKIP + 1))
 else
@@ -800,6 +800,6 @@ FIXED="$(grep -nE '^[^#]*sleep "?([3-9]|[1-9][0-9]+)([^.0-9]|$)' "${BASH_SOURCE[
 NAMEKILL="$(grep -nE '^[^#]*[p](kill|grep)[ ]' "${BASH_SOURCE[0]}")"
 [ -z "$NAMEKILL" ] && ok || bad "self-check: no kill or search by name (#174)" "$NAMEKILL"
 [ "$(grep -cF "$MARK" "${BASH_SOURCE[0]}")" -eq 2 ] && ok || bad "self-check: one shared-name exemption only (#174)"
-# The result line: trial_parallel_fixture.sh reads it. Change the form only in RESULT_FMT.
+# The result line: trial_parallel_fixture.sh reads it with SUM_RE. Change RESULT_FMT and SUM_RE together; trial_parallel_stub_fixture.sh fails when they differ.
 printf "$RESULT_FMT\n" "$PASS" "$FAIL" "$SKIP" "$SECONDS"
 [ "$FAIL" -eq 0 ]

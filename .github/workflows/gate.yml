@@ -438,7 +438,7 @@ jobs:
         run: bash scripts/ci/lore_fixture.sh
 
       # #186: scripts/ci/trial_parallel_fixture.sh against stub copies. Each failure rule
-      # fires once, a good pair passes, and the stubs print the RESULT_FMT line of trial_fixture.sh.
+      # fails at least once, a good pair passes, and the stubs print the RESULT_FMT line of trial_fixture.sh.
       - name: Test the two-copy trial test with stub copies
         timeout-minutes: 1
         run: bash scripts/ci/trial_parallel_stub_fixture.sh
