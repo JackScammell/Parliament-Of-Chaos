@@ -2461,6 +2461,7 @@ check('#154 normFile: a Windows absolute path keeps its basename only', normFile
 ]
 
 // #164 test 1: the normal ship prompts and the plan-draft prompt, recorded before the #164 change.
+// Each fixture is one JSON string, so an editor cannot trim the trailing spaces of a prompt line.
 // A change to these prompts must be deliberate: record the fixtures again in the same commit.
 cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async () => {
   const dir = new URL('./fixtures/quest_prompts/', import.meta.url)
@@ -2468,17 +2469,17 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
   const planRej = [/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]
   const pd = await run(ONE, {}, [planRej])
   const got = {
-    'ship_default.txt': await shipOf({}),
-    'ship_pr_draft.txt': await shipOf({ pr: { draft: true } }),
-    'ship_pr_skill.txt': await shipOf({ pr: { skill: 'x', skill_answers: 'y', labels: ['a'] } }),
-    'plan_draft.txt': pd.has(/plan: draft$/) ? pd.find(/plan: draft$/).prompt : '',
+    'ship_default.json': await shipOf({}),
+    'ship_pr_draft.json': await shipOf({ pr: { draft: true } }),
+    'ship_pr_skill.json': await shipOf({ pr: { skill: 'x', skill_answers: 'y', labels: ['a'] } }),
+    'plan_draft.json': pd.has(/plan: draft$/) ? pd.find(/plan: draft$/).prompt : '',
   }
   for (const [f, p] of Object.entries(got)) {
     let want = null
-    try { want = readFileSync(new URL(f, dir), 'utf8') } catch (e) { want = null }
+    try { want = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) } catch (e) { want = null }
     check(`#164 golden: ${f} is unchanged`, p.length > 0 && p === want, want === null ? 'fixture missing' : { got: p.slice(0, 300) })
   }
-  check('#164 golden: the normal ship prompt has no round-limit text and no --undo', !/round-limit/.test(got['ship_default.txt']) && !/--undo/.test(got['ship_default.txt']))
+  check('#164 golden: the normal ship prompt has no round-limit text and no --undo', !/round-limit/.test(got['ship_default.json']) && !/--undo/.test(got['ship_default.json']))
 }])
 
 // ---------- #164: a draft PR at the build round limit ----------
