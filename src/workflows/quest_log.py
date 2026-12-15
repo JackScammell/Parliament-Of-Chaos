@@ -145,6 +145,7 @@ def clean_log(raw):
         "unpushed_fixes": raw.get("unpushed_fixes") is True,
         "known_limits": _int(raw.get("known_limits")) or 0,
         "low_limits": _int(raw.get("low_limits")) or 0,
+        "flaky_checks": _int(raw.get("flaky_checks")) or 0,
         "stage_seconds": seconds,
     }
 
@@ -201,6 +202,7 @@ def table(o):
         ("Crashes", crashed),
         ("Unpushed local commits", "yes" if o["unpushed_fixes"] else "no"),
         ("Known limits", str(o["known_limits"])),
+        ("Flaky checks", str(o["flaky_checks"])),
     ]
     return "\n".join(["| Item | Value |", "|---|---|"] + ["| {} | {} |".format(k, v) for k, v in rows])
 

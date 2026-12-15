@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -256,6 +256,7 @@ const hostile = Object.assign(fakeQ(), { stopReason: 'oops: /Users/x', fallbacks
 const hs = P.questStats(hostile)
 check('questStats: free text is rewritten or dropped', hs.stop_reason === 'oops' && JSON.stringify(hs.fallbacks) === '{}' && hs.bot_verdicts[0].verdict === 'OTHER' && JSON.stringify(hs.verdicts[0].verdicts) === '{}', hs)
 check('questStats: a null stop reason stays null', P.questStats(Object.assign(fakeQ(), { stopReason: null })).stop_reason === null)
+check('questStats: flakyChecks 2 gives flaky_checks 2, and a bad value gives 0', P.questStats(Object.assign(fakeQ(), { flakyChecks: 2 })).flaky_checks === 2 && P.questStats(Object.assign(fakeQ(), { flakyChecks: 'x' })).flaky_checks === 0 && P.questStats(Object.assign(fakeQ(), { flakyChecks: -1 })).flaky_checks === 0)
 
 // ---------- #140: bumpVersion, conflictPlan, versionDiffOk (pure helpers) ----------
 for (const [a, b, c, want] of [['1.34.1', '1.34.2', '1.34.2', '1.34.3'], ['1.34.1', '1.34.2', '1.35.0', '1.35.1'], ['1.34.0', '1.35.0', '1.34.2', '1.35.0'], ['1.34.0', '1.35.0', '1.35.0', '1.36.0'], ['1.0.0', '2.0.0', '1.5.0', '2.0.0'], ['1.0.0', '1.0.0', '1.2.0', '1.2.0'], ['1.2.0', '1.1.0', '1.3.0', '1.3.0'], ['1.0.0', '3.0.0', '1.0.0', '3.0.0'], ['1.34.0', '1.36.0', '1.34.1', '1.36.0'], ['x', '1.0.0', '1.0.0', null]])
@@ -457,6 +458,19 @@ check('trialVerdict: nested comment marks cannot be rebuilt', !/<!--/.test(neste
 const pw = fe('DB_PASS=<hunter2>').findings[0].fix
 check('trialVerdict: DB_PASS=<value> is redacted', /DB_PASS=…/.test(pw) && !/hunter2/.test(pw), pw)
 check('trialVerdict: the redact markers stay readable', /<path>/.test(fe('Error at /Users/jo/x').findings[0].fix))
+// #163: a flaky check (failed once, then passed on its one more run) is not a finding.
+check('CHECK_STATUSES and checkPassed: flaky is a fourth status and counts as passed', JSON.stringify(P.CHECK_STATUSES) === '["pass","fail","timeout","flaky"]' && P.checkPassed('flaky') && P.checkPassed('pass') && !P.checkPassed('fail') && !P.checkPassed('timeout'))
+const flaky1 = TV(rep_({ checks: [{ i: 1, status: 'flaky', first_error: 'boom' }], checks_line: 'TRIAL checks 1:flaky:9' }))
+check('trialVerdict: a flaky check -> APPROVE, no finding, flaky [1]', flaky1.verdict === 'APPROVE' && flaky1.findings.length === 0 && JSON.stringify(flaky1.flaky) === '[1]' && flaky1.checks[0].status === 'flaky' && flaky1.checks[0].seconds === 9, flaky1)
+const flakyLine = TV(rep_({ checks: [{ i: 1, status: 'pass', first_error: 'boom once' }], checks_line: 'TRIAL checks 1:flaky:9' }))
+check('trialVerdict: flaky in the line, pass in the report -> row flaky with first_error from the report, APPROVE', flakyLine.verdict === 'APPROVE' && flakyLine.checks[0].status === 'flaky' && flakyLine.checks[0].first_error === 'boom once' && JSON.stringify(flakyLine.flaky) === '[1]', flakyLine)
+const flakyLie = TV(rep_({ checks: [{ i: 1, status: 'flaky', first_error: 'boom' }], status_line: 'TRIAL status fail checks=0/1 shots=1', checks_line: 'TRIAL checks 1:fail:3' }))
+check('trialVerdict: report flaky, status line counts 0 pass -> the status line counts finding', flakyLie.verdict === 'REJECT' && flakyLie.findings.some(f => f.where.section === 'trial:report' && f.fix === 'the status line counts differ from the report'), flakyLie)
+const failFlakyLine = TV(rep_({ checks: [{ i: 1, status: 'fail', first_error: 'boom' }], status_line: 'TRIAL status fail checks=0/1 shots=1', checks_line: 'TRIAL checks 1:flaky:9' }))
+check('trialVerdict: report fail, line 1:flaky:9, status line checks=0/1 -> row fail, REJECT trial:check:1', failFlakyLine.verdict === 'REJECT' && failFlakyLine.checks[0].status === 'fail' && secs(failFlakyLine) === 'trial:check:1' && failFlakyLine.flaky.length === 0, failFlakyLine)
+const flakyShared = readFileSync(new URL('./fixtures/trial_line_flaky.txt', import.meta.url), 'utf8').trim()
+const flakyS = TV(rep_({ checks: [{ i: 1, status: 'pass' }, { i: 2, status: 'flaky', first_error: 'boom' }], status_line: `TRIAL status pass checks=2/2 shots=1 head=${HV}`, checks_line: flakyShared }), SC, 'full', ['a', 'b'])
+check('trialVerdict: the flaky line trial.sh prints (trial_line_flaky.txt) is readable', flakyS.verdict === 'APPROVE' && flakyS.checks_line_ok === true && flakyS.checks[0].seconds === 133 && flakyS.checks[1].seconds === 9 && JSON.stringify(flakyS.flaky) === '[2]', flakyS)
 
 const TM = { skipped: false, status: 'pass', head: 'abc1234def', evidence: [{ summary: 'checks 1/1 pass; scroll 1 of 1 steps pass', checks: [{ i: 1, status: 'pass', seconds: 4 }],
   steps: [{ id: 'S1', action: 'Open http://127.0.0.1:3000/x as /Users/jo with DB_PASSWORD=hunter2', expect: 'Server=sql.example.test;Password=hunter2 shows', result: 'pass' }],
@@ -470,10 +484,16 @@ for (const [name, sec, want] of [['0', 0, '| 0 |'], ['133', 133, '| 133 |'], ['n
 }
 const mdRef = P.trialMarkdown({ status: 'refused', guard_rows: [{ host: 'api.example.test', rule: 'unknown', source: '.env:PAYMENTS_URL' }], evidence: [] }, { checks: { commands: [] }, trial: { mode: 'checks' } })
 check('trialMarkdown: a refusal names the key only, never the host', /key `PAYMENTS_URL`/.test(mdRef) && !/example\.test/.test(mdRef), mdRef)
+const mdFlaky = P.trialMarkdown({ skipped: false, status: 'pass', head: 'abc1234', evidence: [{ summary: 'checks 1/1 pass (1 flaky: check 1)', checks: [{ i: 1, status: 'flaky', seconds: 9, first_error: 'DB_PASSWORD=hunter2 at /Users/jo/x' }], steps: [], scroll: [], shots: [] }] }, Object.assign(CHK(['npm test']), { trial: { mode: 'checks' } }))
+check('trialMarkdown: a flaky check shows flaky and the Flaky line, with no log text', mdFlaky.includes('| flaky | 9 |') && mdFlaky.includes('Flaky: check 1 failed once and passed on the second run. It is not a finding. A person must merge this pull request.') && !/hunter2|\/Users\/jo|DB_PASSWORD/.test(mdFlaky), mdFlaky)
+check('trialMarkdown: no Flaky line when no check is flaky', !/Flaky:/.test(md), md)
 const adv = P.refusalAdvice([{ host: 'api.example.test', rule: 'unknown', source: '.env:PAYMENTS_URL' }, { host: 'sql.example.test', rule: 'data-store', source: '.env:DB_HOST' }])
 check('refusalAdvice: unknown -> outside_hosts and deny_hosts YAML and --add-host', /outside_hosts:\n    - api\.example\.test/.test(adv) && /deny_hosts:\n    - api\.example\.test/.test(adv) && /--add-host api\.example\.test/.test(adv))
 check('refusalAdvice: data-store -> no offer', /sql\.example\.test` \(from `\.env:DB_HOST`\) looks like a database server/.test(adv) && !/add-host sql/.test(adv) && /can never be listed/.test(adv))
 const args_ = P.trialArgsText(Object.assign(CHK(['npm test', 'npm run lint']), { trial: P.resolveCharter({ trial: FULL_T }).charter.trial }), '/tmp/wt', 3)
+const argsCfg = Object.assign(CHK(['npm test', 'npm run lint', 'make x']), { trial: P.resolveCharter({ trial: FULL_T }).charter.trial })
+const againL = P.trialArgsText(argsCfg, '/tmp/wt', 2, [1, 3]).split('\n').filter(l => /^again=/.test(l))
+check('trialArgsText: an again list writes one again line per index, and again=none for an empty list; no list writes no again line', JSON.stringify(againL) === '["again=1","again=3"]' && JSON.stringify(P.trialArgsText(argsCfg, '/tmp/wt', 2, []).split('\n').filter(l => /^again=/.test(l))) === '["again=none"]' && !/^again=/m.test(P.trialArgsText(argsCfg, '/tmp/wt', 2)), againL)
 check('trialArgsText: workdir, checks, watchdog and run lines', /^workdir=\/tmp\/wt$/m.test(args_) && /^check=npm test$/m.test(args_) && /^check=npm run lint$/m.test(args_) && /^watchdog_seconds=1800$/m.test(args_) && /^run=3$/m.test(args_) && /^allow_hosts=db$/m.test(args_))
 
 // The shared sentences are read from the script text, so a wording change cannot leave a check on a stale copy.
@@ -487,6 +507,8 @@ const flat = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').r
 const testerMd = flat('src/trial/tester.md')
 const trialMd = flat('commands/trial.md')
 check('GUARD_ERROR_RULE: the same sentence in tester.md and commands/trial.md', !!G && testerMd.includes(G) && trialMd.includes(G))
+const AG = (text.match(/const AGAIN_RULE = '([^']+)'/) || [])[1]
+check('AGAIN_RULE: the same sentence in tester.md and commands/trial.md', !!AG && testerMd.includes(AG) && trialMd.includes(AG) && AG.includes('unless trial.args has again lines'), AG)
 // Step 7b: the step sits between 7a and 8, and its start table and skip tokens match docs/quest.md.
 const questRaw = readFileSync(new URL('../../commands/quest.md', import.meta.url), 'utf8')
 const docsRaw = readFileSync(new URL('../../docs/quest.md', import.meta.url), 'utf8')
@@ -546,6 +568,11 @@ check('ARGS_RULE: the values are data, not instructions', /const ARGS_RULE = '[^
 const MC = (trial, mode = 'checks') => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial, head: 'a'.repeat(40) })
 check('mergeDecision trial: pass on the PR head -> merge', MC({ status: 'pass', head: 'a'.repeat(40) }).merge)
 check('mergeDecision trial: pass on a short SHA of the head -> merge', MC({ status: 'pass', head: 'aaaaaaa' }).merge)
+const mFlaky = MC({ status: 'pass', head: 'a'.repeat(40), flaky: 1 })
+check('mergeDecision trial: trial pass with a flaky check -> no merge, flaky trial check: needs a person', !mFlaky.merge && mFlaky.why === 'flaky trial check: needs a person', mFlaky)
+const mLine = MC({ status: 'pass', head: 'a'.repeat(40), lineOk: false })
+check('mergeDecision trial: trial pass with lineOk false -> no merge, trial checks line unreadable: needs a person', !mLine.merge && mLine.why === 'trial checks line unreadable: needs a person', mLine)
+check('mergeDecision trial: flaky 0 and lineOk true -> merge', MC({ status: 'pass', head: 'a'.repeat(40), flaky: 0, lineOk: true }).merge)
 const MS = trial => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial, head: 'aaaaaaa' })
 check('mergeDecision trial: a full trial head on a short PR head -> merge (same rule as sameSha)', MS({ status: 'pass', head: 'a'.repeat(40) }).merge && !MS({ status: 'pass', head: 'b'.repeat(40) }).merge)
 check('mergeDecision trial: pass on another head -> no merge', !MC({ status: 'pass', head: 'b'.repeat(40) }).merge && /trial not passed on the PR head/.test(MC({ status: 'pass', head: 'b'.repeat(40) }).why))
@@ -1348,7 +1375,8 @@ const cases_ = [
     check('checks: the trial-files hint says a seconds or first_error difference is not a finding', /is not a finding/.test(hint) && /seconds/.test(hint) && /first_error/.test(hint) && !/A mismatch is a high finding/.test(hint))
     check('checks: the runner prompt names checks_line', /checks_line/.test(r.find(/trial 1: runner$/).prompt) && /TRIAL checks/.test(r.find(/trial 1: runner$/).prompt))
     const noLine = await run(ONE, CH, [[/trial \d+: runner$/, p => { const x = passReport(p); delete x.checks_line; return x }]])
-    check('checks: a missing checks line -> one warning and - times, still merged', noLine.res.warnings.filter(w => /TRIAL checks line/.test(w)).length === 1 && /\| - \|/.test(noLine.find(/ ship$/).prompt) && noLine.q(1).result === 'merged', noLine.res.warnings)
+    // #163: an unreadable checks line could hide a flaky check, so it stops the automatic merge.
+    check('checks: a missing checks line -> one warning and - times, no merge: trial checks line unreadable', noLine.res.warnings.filter(w => /TRIAL checks line/.test(w)).length === 1 && /\| - \|/.test(noLine.find(/ ship$/).prompt) && noLine.q(1).result !== 'merged' && /trial checks line unreadable: needs a person/.test(noLine.q(1).line), [noLine.res.warnings, noLine.q(1).line])
     check('checks: parliament prompts carry the evidence', /Trial evidence:/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
     check('checks: council prompts carry the evidence too', /Trial evidence:/.test(r.find(/build r1: correctness$/).prompt))
     check('checks: parliament prompts carry no guard line', !/trial\.sh guard/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
@@ -1362,10 +1390,11 @@ const cases_ = [
       const prompt = tk.find(re).prompt
       return { prompt, m: prompt.match(ARGS_BLOCK_RE) }
     }
-    for (const [re, k] of [[/build: implement$/, 0], [/trial 1: runner$/, 1], [/build r1: correctness$/, 0], [/build fix r1$/, 0]]) {
+    // #163: the first trial allows every check one more run; the k = 0 prompts get no again line.
+    for (const [re, k, again] of [[/build: implement$/, 0], [/trial 1: runner$/, 1, [1, 2, 3]], [/build r1: correctness$/, 0], [/build fix r1$/, 0]]) {
       const { prompt, m } = blockOf(re)
       const inner = m ? m[2] : ''
-      check(`trial-args block (${re.source}): own fence, lines equal trialArgsText, key lines only`, !!m && m[1].length > 3 && inner === P.trialArgsText(trialCfg, '/tmp/wt', k) && inner.split('\n').every(l => /^[a-z_]+=/.test(l)) && !WRAP_RE.test(prompt), m && m[1])
+      check(`trial-args block (${re.source}): own fence, lines equal trialArgsText, key lines only`, !!m && m[1].length > 3 && inner === P.trialArgsText(trialCfg, '/tmp/wt', k, again) && inner.split('\n').every(l => /^[a-z_]+=/.test(l)) && !WRAP_RE.test(prompt), m && m[1])
     }
     check('trial-args block: the wrapper check can catch the bug', WRAP_RE.test(`${U}\n\`\`\`\n${P.trialArgsText(trialCfg, '/tmp/wt', 0)}`))
     check('fence() still wraps findings: the fixer prompt holds the sentence, a fence line, then the findings', new RegExp(`${reEsc(U)}\\n\`\`\`\\n[\\s\\S]*"what": "Bug"`).test(tk.find(/build fix r1$/).prompt))
@@ -1377,6 +1406,21 @@ const cases_ = [
     check('checks: first_error reaches the evidence fence', /"first_error": "boom"/.test(failing.find(/build r1: correctness$/).prompt))
     check('checks: a failed check is a finding for the fixer', fx && /"source": "trial"/.test(fx.prompt) && /trial check fails: npm test/.test(fx.prompt) && /trial:check:1/.test(fx.prompt), failing.calls.map(c => c.label))
     check('checks: the trial re-runs after the fix and the quest goes on', failing.has(/trial 2: runner$/) && failing.q(1).result === 'merged', failing.q(1))
+    // #163: a failed check runs once more (trial.sh check <i> --again); fail then pass is flaky, not a finding.
+    const AGR = (text.match(/const AGAIN_RULE = '([^']+)'/) || [])[1] || 'AGAIN_RULE missing'
+    const rp1 = r.find(/trial 1: runner$/)
+    check('checks: the runner prompt holds AGAIN_RULE (a plain call, -fail, never a third run, any other result is fail), and the runner schema enum holds flaky', rp1.prompt.includes(AGR) && /a plain trial\.sh check call exits 1/.test(rp1.prompt) && /check-<i>-fail/.test(rp1.prompt) && /Never run a check a third time/.test(rp1.prompt) && /Report any other result of the --again call as fail/.test(rp1.prompt) && rp1.opts.schema.properties.checks.items.properties.status.enum.includes('flaky'), rp1.prompt.slice(0, 400))
+    const flakyRule = [/trial \d+: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'flaky', first_error: 'boom' }, { i: 2, status: 'pass' }], checks_line: 'TRIAL checks 1:flaky:9 2:pass:8' })]
+    const fk = await run(ONE, { checks: { commands: ['npm test', 'npm run lint'] } }, [flakyRule])
+    const fkShip = fk.find(/ ship$/)
+    check('checks: a flaky check -> no trial finding, the quest opens the PR, one flaky warning, log flaky_checks 1, PR block says flaky', !fk.calls.some(c => / fix r\d+$/.test(c.label)) && !!fkShip && fk.q(1).result !== 'build-not-converged' && fk.res.warnings.filter(w => /#1 trial 1: check 1 failed once, then passed \(flaky\)/.test(w)).length === 1 && fk.q(1).log.flaky_checks === 1 && /\| flaky \| 9 \|/.test(fkShip.prompt) && /Flaky: check 1 failed once and passed on the second run/.test(fkShip.prompt), [fk.res.warnings, fk.q(1).log && fk.q(1).log.flaky_checks, fk.calls.map(c => c.label)])
+    const fkm = await run(ONE, CH, [flakyRule])
+    check('checks: with merge.allowed true, a flaky check -> hand-over "flaky trial check: needs a person", no merge', fkm.q(1).result !== 'merged' && !fkm.has(/after: merge$/) && /flaky trial check: needs a person/.test(fkm.q(1).line), fkm.q(1).line)
+    const argsOf = re => ((failing.find(re).prompt.match(ARGS_BLOCK_RE) || [])[2] || '').split('\n').filter(l => /^again=/.test(l))
+    check('checks: after a trial where check 1 failed, the next runner prompt writes no again=1 line, and again=2 for a passed check 2', JSON.stringify(argsOf(/trial 1: runner$/)) === '["again=1","again=2"]' && JSON.stringify(argsOf(/trial 2: runner$/)) === '["again=2"]', [argsOf(/trial 1: runner$/), argsOf(/trial 2: runner$/)])
+    const FLAKY_PHRASE = 'it is a flaky check: change no code for it'
+    check('checks: the builder and fixer prompts carry the contract\'s flaky rule', fixed.find(/build: implement$/).prompt.includes(FLAKY_PHRASE) && fixed.find(/build fix r1$/).prompt.includes(FLAKY_PHRASE) && CC().build.work_rules.some(x => x.includes(FLAKY_PHRASE)) && CC().build.fixer_rules.some(x => x.includes(FLAKY_PHRASE)), [CC().build.work_rules, CC().build.fixer_rules])
+    check('checks: the reviewer trial-files rule points to How a result counts', r.find(/build r1: tests$/).prompt.includes('Read checks.tsv by the rules in docs/trial.md, How a result counts: the last row of a check counts, and flaky is not a finding.'))
     check('checks: the runner gets the expected head', /the expected head is 1{40}/.test(r.find(/trial 1: runner$/).prompt))
     check('checks: no existing path reads the head (the diff default has no head)', ![r, fixed, failing, noLine, tk].some(x => x.has(/trial: head$/)), fixed.calls.map(c => c.label))
     // #162: a report on another head is not a finding. The runner always reports H9 and git says H2:
@@ -1472,7 +1516,7 @@ const cases_ = [
     check('full: the tester gets a trial-args block, not the wrapper', !!tfm && tfm[1].length > 3 && tfm[2].split('\n').every(l => /^[a-z_]+=/.test(l)) && /^check=echo ```x```$/m.test(tfm[2]) && !WRAP_RE.test(tfp))
     const tfWd = (tfm && tfm[2].match(/^workdir=(.*)$/m) || [])[1]
     const tfChecks = Object.assign({ checks: { commands: ['npm test', 'echo ```x```'] } }, { trial: P.resolveCharter({ trial: FULL_T }).charter.trial })
-    check('full: the trial-args block lines are exactly P.trialArgsText for run 1', !!tfWd && !!tfm && tfm[2] === P.trialArgsText(tfChecks, tfWd, 1), tfm && tfm[2])
+    check('full: the trial-args block lines are exactly P.trialArgsText for run 1', !!tfWd && !!tfm && tfm[2] === P.trialArgsText(tfChecks, tfWd, 1, [1, 2]), tfm && tfm[2])
     check('full: one pictures call after the ship', r.count(/trial: pictures$/) === 1 && r.idx(/trial: pictures$/) > r.idx(/ ship$/))
     check('full: the ship prompt holds the screenshot placeholder', /<!-- chaos:pic S1 -->/.test(r.find(/ ship$/).prompt))
     check('full: merged, the merge agent deletes the pictures', r.q(1).result === 'merged' && /pictures\.sh delete 100/.test(r.find(/after: merge$/).prompt))

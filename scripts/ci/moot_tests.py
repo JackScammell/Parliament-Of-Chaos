@@ -149,6 +149,11 @@ check("log_token NONE", ql.log_token("NONE") == "NONE")
 nb = block(render(dict(ok, unpushed_fixes="yes", crashes={"grumpy-a": 2, "evil-agent": 1, "grumpy-b": "x"})))
 check("render: unpushed_fixes only a strict boolean, crashes cleaned", nb["unpushed_fixes"] is False and nb["crashes"] == {"grumpy-a": 2}, nb)
 check("render: the table shows both rows", "| Unpushed local commits | yes |" in render(ok) and "| Crashes | grumpy-code-reviewer x1 |" in render(ok))
+# #163: flaky_checks is an int; a bad value gives 0; the table has the row.
+fk = block(render(dict(ok, flaky_checks=2)))
+check("render: flaky_checks is an int, a bad value gives 0, and the row Flaky checks shows",
+      fk["flaky_checks"] == 2 and block(render(dict(ok, flaky_checks="x")))["flaky_checks"] == 0
+      and block(render(dict(ok, flaky_checks=-1)))["flaky_checks"] == 0 and "| Flaky checks | 2 |" in render(dict(ok, flaky_checks=2)), fk)
 
 # summarise
 # filter-comments (the Step 3 filter of commands/moot.md)
