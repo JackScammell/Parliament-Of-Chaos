@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **/chaos:quest: a draft pull request at the build round limit (#164).** When the build review loop stops at the round limit, the quest pushes the branch and opens a draft pull request. The open findings are Known limits, and a note at the top blocks the automatic merge until a person deletes it. A Critical finding stops the push. A High finding from a security, personal-data or standards reviewer stops it too, and so does a silent security, personal-data or standards reviewer. The quest does not wait for the review bot.
 
+### Changed
+
+- **/chaos:quest and /chaos:moot: the quest log counts reviewer agents (#182).** Each review loop entry has `reviewers`, and the log has `reviewer_runs`: the reviewer agents that started in this run. Retries, fixer and panel picker agents are not counted. `/chaos:moot` shows the total, the median and the mean of `reviewer_runs` for the newest log of each issue; an old log with no count is left out. The rule that a reviewer that approved does not run again after round 1 was already in place (#155), so it is not changed.
+
 ### Fixed
 
 - **/chaos:quest: a stale head no longer blocks the build loop (#162).** Each loop round now reads the worktree head from git with the diff, and the quest uses that head, not the head that the fixer or the implementer reports. A trial that ran on another head than the quest expected is no longer a `trial:report` finding: the quest reads the head from git once more. When git and the trial agree, the result stands; when the head moved after the trial, the trial runs once more. When the heads still differ, and always in sync and before a merge, the trial result is "blocked": check findings from that run stay, the pull request block says so, and the merge gate still needs a trial pass on the PR head. When git shows another branch, or a HEAD that does not follow the last pushed commit, the quest stops with the new reason `worktree-moved`, pushes nothing and changes nothing in the worktree.
