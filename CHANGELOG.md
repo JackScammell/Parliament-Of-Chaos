@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest: council reviewers do not run the checks again (#220).** When the trial runs the charter checks for the head, the build council reads the trial result and runs no check. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer gets a written turn budget (8 in the plan stage, 10 in the build stage, 10 plus 4 for each mutation, at most 40, for the tests angle in build round 1). The budget is advice, not a hard limit. `scripts/measure/subagent_cost.py` now reads workflow agents (`subagents/workflows/wf_*/`) and has `--label-regex`, `--per-quest` and `--count-bash`, so it reports the turns and the check runs of each quest. The default `chaos:grumpy-` report also counts grumpy reviewers that ran in workflow folders, so its numbers can go up.
+
 ### Fixed
 
 - **Forked commands load their lead agent (#228).** The twelve commands with an `agent:` line now name the agent with the plugin name (`chaos:senior-council`, `chaos:deliberation-conductor`, `chaos:project-oracle`, `chaos:scope-weaver`). A bare name did not load, so the command ran as a general-purpose agent with no turn limit and the wrong effort. The forked commands hand each file, `git` and `gh` step to a helper agent, because the lead agent has only Task calls. The helpers work on the checkout by absolute path. New conformance check 15 (`command-agents`) fails when an `agent:` line has no `chaos:` prefix or names an agent that does not exist. It also checks the lead agent tools note against the agent files.
