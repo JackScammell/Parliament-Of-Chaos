@@ -32,8 +32,9 @@ and the tool prints the number of wake requests outside any run as `unattributed
 
 The fork of a run is the subagent transcript whose meta `agentType` is a fork
 orchestrator (`senior-council` or `deliberation-conductor`, with or without the
-`chaos:` prefix, or the bare `fork` type that a `Skill` call with `context: fork`
-starts). A run takes the first unclaimed fork that starts at or after the
+`chaos:` prefix), or whose meta has no `toolUseId` and no `parentAgentId` (a fork that
+a `Skill` call starts; its `agentType` can be `general-purpose`). A child of type `fork`
+that an `Agent` call starts is never a run fork. A run takes the first unclaimed fork that starts at or after the
 `Skill` request of the run and before the `Skill` request of the next run. A fork
 outside every run window (for example one started by `/chaos:ask-council`) belongs
 to no run. ORCHESTRATOR_RE must equal FORK_ORCHESTRATOR_RE in scripts/ci/conformance.py
@@ -57,7 +58,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from subagent_cost import parse_ts, tool_result_texts, usage_tokens  # noqa: E402
 
 RUN_COMMANDS = {"chaos:parliament-review", "chaos:summon-council"}
-ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor|fork)$")
+ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor)$")
 REVIEWER_RE = re.compile(r"^(chaos:)?grumpy-")
 TASK_ID_RE = re.compile(r"<task-id>([^<]+)</task-id>")
 AGENT_ID_RE = re.compile(r"agentId:\s*([A-Za-z0-9_.-]+)")
@@ -200,7 +201,10 @@ def find_forks(session_dir: str):
                 meta = json.load(fh)
         except (OSError, ValueError):
             continue
-        if not isinstance(meta, dict) or not ORCHESTRATOR_RE.match(str(meta.get("agentType", ""))):
+        if not isinstance(meta, dict):
+            continue
+        skill_fork = not meta.get("toolUseId") and not meta.get("parentAgentId")
+        if not (ORCHESTRATOR_RE.match(str(meta.get("agentType", ""))) or skill_fork):
             continue
         recs = read_records(jsonl)
         reqs: dict[str, dict] = {}
@@ -266,6 +270,11 @@ def measure(root: str, project: str | None = None) -> dict:
 def measure_session(path: str, forks: list) -> dict:
     """Bind each run to a fork by time, then attribute wakes by task id."""
     events = build_session(path)
+    sub_dir = os.path.join(path[: -len(".jsonl")], "subagents")
+    sub_ids = set()
+    if os.path.isdir(sub_dir):
+        sub_ids = {n[len("agent-"):-len(".jsonl")] for n in os.listdir(sub_dir)
+                   if n.startswith("agent-") and n.endswith(".jsonl")}
     starts = [e["ts"] for k, e in events if k == "req" and e["skills"]]
     fork_for_run = bind_forks(starts, forks)
     runs: list[dict] = []
@@ -293,9 +302,13 @@ def measure_session(path: str, forks: list) -> dict:
         notes, pending_notes = pending_notes, []
         session_requests += 1
         read = (req["tok"] or {}).get("read", 0)
-        if notes:
+        if notes and any(t in sub_ids for t in notes if t):
+            # only a hand-back of a subagent transcript wakes the main session for a run;
+            # a workflow task or an unknown id is not a reviewer hand-back
             wake_active = True
             wake_run = attribute(notes, runs)
+        if req["skills"]:
+            wake_active = False  # a new review run ends the wake turn
         is_wake = wake_active
         if is_wake:
             session_wakes += 1

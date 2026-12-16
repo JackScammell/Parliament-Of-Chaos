@@ -1011,10 +1011,9 @@ def check_agents(root: Path, rep: Report) -> None:
         # No agent sets background: true. Fork fan-out is foreground; the
         # monitor command asks for the background on each call.
         bg = fm.get("background", False)
-        if role == "reviewer" and bg:
-            rep.error(p, "reviewer must not set background: true (fork fan-out is foreground)")
-        elif bg:
-            rep.error(p, f"{role} must not set background: true (no agent sets it)")
+        if bg:
+            why = "fork fan-out is foreground" if role == "reviewer" else "no agent sets it"
+            rep.error(p, f"{role} must not set background: true ({why})")
 
         # Check 2 — Fan-Out Contract section on fan-out-capable agents.
         #
@@ -2908,7 +2907,7 @@ FORK_DISPATCH_PATTERNS = (
 )
 FORK_DISPATCH_RES = tuple(re.compile(x, re.IGNORECASE) for x in FORK_DISPATCH_PATTERNS)
 # Same pattern as ORCHESTRATOR_RE in scripts/measure/review_wakes.py; the check compares them.
-FORK_ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor|fork)$")
+FORK_ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor)$")
 FORK_MEASURE_SCRIPT = "scripts/measure/review_wakes.py"
 FORK_FOREGROUND_MARKERS = ("run_in_background: false", "foreground fan-out")
 FORK_REQUIRED_COMMANDS = ("commands/parliament-review.md", "commands/summon-council.md")

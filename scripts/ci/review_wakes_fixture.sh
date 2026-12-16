@@ -19,10 +19,13 @@
 #           not shift the run: fork_requests 2, fork_cache_read_tokens 100,
 #           reviewer_dispatches 3, reviewer_batches 1
 #   case F  (sess-G) the real record shapes: notifications as queued_command
-#           attachments (text or list prompt), a fork of agentType `fork`, a wake turn
-#           of two requests, and a notification with an unknown task id: run
-#           main_requests 4, wake_requests 2, fork_turns 2, session_wake_requests 3,
-#           unattributed 1
+#           attachments (text or list prompt), a fork with no toolUseId (agentType `general-purpose`) and a child `fork` that must not bind, a wake turn
+#           of three requests (the second notification has an id that is no subagent
+#           transcript, so it starts no wake but joins the open one): run
+#           main_requests 5, wake_requests 3, fork_turns 2, session_wake_requests 3,
+#           unattributed 0
+#   case G  (sess-H) a Skill request that follows a notification in the same turn
+#           starts a new run and is not a wake: wake_requests 0 in both runs
 #   no-leak no transcript text in stdout or stderr (a private marker is grepped)
 #   no-root a --root that does not exist exits 2
 # ============================================================================
@@ -56,7 +59,7 @@ def run(si, ri=0):
 def want(name, got, exp):
     print(("ok   " if got == exp else "FAIL ") + f"{name}: got {got!r}, want {exp!r}")
 
-want("case A session count", len(s), 6)
+want("case A session count", len(s), 7)
 a = run(0)
 want("case A main_requests", a["main_requests"], 5)
 want("case A wake_requests", a["wake_requests"], 3)
@@ -90,13 +93,18 @@ want("case E reviewer_dispatches", f["reviewer_dispatches"], 3)
 want("case E reviewer_batches", f["reviewer_batches"], 1)
 g = run(5)
 want("case F run count", len(s[5]["runs"]), 1)
-want("case F main_requests", g["main_requests"], 4)
-want("case F wake_requests", g["wake_requests"], 2)
+want("case F main_requests", g["main_requests"], 5)
+want("case F wake_requests", g["wake_requests"], 3)
 want("case F fork_turns", g["fork_turns"], 2)
 want("case F reviewer_dispatches", g["reviewer_dispatches"], 2)
 want("case F session_requests", s[5]["session_requests"], 6)
 want("case F session_wake_requests", s[5]["session_wake_requests"], 3)
-want("case F unattributed", s[5]["unattributed"], 1)
+want("case F unattributed", s[5]["unattributed"], 0)
+h = s[6]["runs"]
+want("case G run count", len(h), 2)
+want("case G run 2 wake_requests", h[1]["wake_requests"], 0)
+want("case G run 1 wake_requests", h[0]["wake_requests"], 0)
+want("case G session_wake_requests", s[6]["session_wake_requests"], 0)
 PY
   if grep -q '^FAIL' "$WORK/check.txt"; then
     FAILURES=$((FAILURES + $(grep -c '^FAIL' "$WORK/check.txt")))
