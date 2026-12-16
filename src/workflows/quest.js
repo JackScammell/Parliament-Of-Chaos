@@ -1737,6 +1737,24 @@ function isTrialFilesReviewer(ctx, a) {
   return a.key === 'tests' || (a.key === 'correctness' && !councilAngles(ctx.stage).some(x => x.key === 'tests'))
 }
 
+// #220: written turn budgets for council reviewers. Prompt text only: nothing enforces them.
+const COUNCIL_TURNS = { plan: 8, build: 10 }
+function councilTurns(ctx, a, mut) {
+  const base = ctx.stage === 'plan' ? COUNCIL_TURNS.plan : COUNCIL_TURNS.build
+  return a.key === 'tests' && mut > 0 ? base + 4 * mut : base
+}
+// #220: what a council reviewer does about the charter checks.
+function checksNote(q, ctx, a) {
+  if (ctx.stage === 'plan') return '\nDo not run tests, checks or builds.'
+  if (trialCovers(q)) {
+    const rd = trialRanFor(q) ? q.trial.run_dir : ''
+    return `\nChecks: the trial runs the charter checks for this head. Do not run them; read the Trial evidence.${rd ? ` The check logs are in ${rd}/checks.tsv and ${rd}/checks/.` : ''}`
+  }
+  return a.key === 'correctness'
+    ? '\nChecks: no trial runs the checks for this head. Run the local checks once.'
+    : '\nChecks: no trial runs the checks for this head. The correctness reviewer runs them once. Do not run them.'
+}
+
 function reviewPrompt(q, ctx, a, round) {
   const half = a.half
   // Mutations run in round 1 of the build stage only; every other round and stage gets 0.
@@ -1752,7 +1770,7 @@ function reviewPrompt(q, ctx, a, round) {
     ? (ctx.stage === 'plan'
       ? '\nYou have at most 5 turns. Turn 1: Read the plan. Turn 2: Read at most 4 repository files it names in one parallel turn. Then return the result object.'
       : '\nYou have at most 5 turns. Turn 1: Read the diff file and the files list together. Turn 2: Read at most 4 changed files in one parallel turn. Then return the result object.')
-    : ''
+    : (half === 'council' ? `\nTurn budget: about ${councilTurns(ctx, a, mut)} turns. Write your review file and return the result object before you reach it.` : '')
   const built = ctx.stage !== 'plan'
   // #173: a build or bot-fix reviewer can run git, so it gets the stash guard too. It does not set
   // q.stashDue: a reviewer changes no code, and a flag after each review round would add a final read
@@ -1763,12 +1781,13 @@ function reviewPrompt(q, ctx, a, round) {
     ? `\nTrial files: compare the Trial evidence above and ${rd}/report.json with ${rd}/checks.tsv, the logs in ${rd}/checks/ and ${rd}/shots/. A difference in head, check status, the number of checks or a step result is a high finding with where.section "trial:report". The script takes each check's seconds from the TRIAL checks line, so a difference only in seconds or first_error in report.json is not a finding. Read checks.tsv by the rules in docs/trial.md, How a result counts: the last row of a check counts, and flaky is not a finding. A report status that differs from the last row of a check in checks.tsv, including pass for a flaky row, is still a high finding with where.section "trial:report".`
     : ''
   const guard = built && half === 'council' ? guardLine(q, true) : ''
+  const checks = half === 'council' ? checksNote(q, ctx, a) : ''
   const checkScope = a.floor ? '' : (ctx.checkScope || '') // the floor reads the whole diff (review-contract.md)
   const scopeText = [ctx.scope, checkScope].filter(Boolean).join('\n')
   return `${brief(q)}
 You are the ${a.role || a.key} on the ${half} for the ${ctx.stage} stage of quest #${q.n}, round ${round}. Target: ${target}
 ${angle ? `Your angle: ${angle}` : 'Review from your own angle as your agent definition says.'}
-${scopeText}${trialEvidence}${trialFilesHint}${guard}
+${scopeText}${trialEvidence}${trialFilesHint}${checks}${guard}
 ${roundNotes(q, round)}${limitsPrompt(q)}
 Do not edit the target. ${NO_PUSH}${built ? ` ${stashGuard(q)}` : ''}
 Verdict: APPROVE, NO-FINDINGS, APPROVE-WITH-NOTES or REJECT. Give each finding a severity (critical, high, medium, low), what, where (file and line, or the plan section) and an exact fix. ${out}${turns}`
@@ -2228,13 +2247,31 @@ const PICTURES_SH = `${ROOT}/src/trial/pictures.sh`
 // The guard runs when the trial does: mode full, or mode checks with check commands (decision 2).
 function trialActive() { return C.trial.mode === 'full' || (C.trial.mode === 'checks' && C.checks.commands.length > 0) }
 function trialDir(q) { return `${q.dir}/trial` }
+// #220: a trial result for the current head that counts: not skipped, not blocked, with a run folder.
+function trialRanFor(q) {
+  const t = q.trial
+  return trialActive() && !!t && t.verdict !== null && t.verdict !== undefined && !t.skipped && !!t.run_dir && sameSha(String(q.head || ''), String(t.head || ''))
+}
+// #220: the trial runs the charter checks for this head, so a council reviewer must not run them again.
+// False when no check runs (mode off, no commands) or when the result for this head says it did not run.
+// A trial on an older head does not stop it: runTrial() runs again for the new head.
+function trialCovers(q) {
+  if (!trialActive() || !C.checks.commands.length) return false
+  const t = q.trial
+  if (!t) return true
+  if (sameSha(String(q.head || ''), String(t.head || '')) && (t.skipped || t.verdict === null || t.verdict === undefined)) return false
+  if (t.headBlocked && sameSha(String(q.head || ''), String(t.expected || ''))) return false
+  return true
+}
 // reviewer: a council reviewer returns a verdict, so a guard error becomes a finding there.
 function guardLine(q, reviewer) {
   if (!trialActive()) return ''
+  // #220: a council reviewer must not run the charter checks that the trial runs; the guard line must not invite it.
+  const before = reviewer && trialCovers(q) ? 'before you run any command that is not a charter check (for example in a mutation worktree)' : 'before you run any check'
   const onError = reviewer
     ? 'run no check and give a high finding with where.section "trial:guard" and the last line of the guard output'
     : 'run no check, change nothing more and return guard_error true'
-  return `\nTrial guard: run bash ${TRIAL_SH} guard ${trialDir(q)} before you run any check (if ${trialDir(q)}/trial.args is missing, write the trial-args lines to it first). On exit 3, change nothing more and return refused true with guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). On any other non-zero exit (a guard error, or a missing script), ${onError}. Never run a check outside the guard. Do not change files in the trial folder ${trialDir(q)}, except trial.args when it is missing. ${ARGS_RULE}\n${argsBlock(trialArgsText(C, q.wt, 0))}`
+  return `\nTrial guard: run bash ${TRIAL_SH} guard ${trialDir(q)} ${before} (if ${trialDir(q)}/trial.args is missing, write the trial-args lines to it first). On exit 3, change nothing more and return refused true with guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). On any other non-zero exit (a guard error, or a missing script), ${onError}. Never run a check outside the guard. Do not change files in the trial folder ${trialDir(q)}, except trial.args when it is missing. ${ARGS_RULE}\n${argsBlock(trialArgsText(C, q.wt, 0))}`
 }
 let trialChain = Promise.resolve()
 function trialSerial(fn) { const p = trialChain.then(fn); trialChain = p.catch(() => {}); return p }
