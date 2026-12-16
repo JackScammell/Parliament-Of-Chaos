@@ -21,15 +21,19 @@ Run span (main-session requests, deduplicated by `requestId`):
   2. every later request up to and including the first request after the fork
      hand-back (the `Skill` tool result);
   3. every wake request whose task-notification record is attributed to the run.
-A task-notification record belongs to the run whose fork transcript holds its
-task id. When no fork transcript holds it, it belongs to the latest run that
-started before it. A request that is not in any run counts only in the session
+A task-notification arrives as a `user` record or as an `attachment` record of type
+`queued_command` (the text is in `attachment.prompt`). It starts a wake turn: every
+main-session request up to the next typed prompt or notification is a wake request.
+A notification belongs to the run whose fork transcript holds its task id, or whose
+main-session tool results hold it. When no transcript holds an id, it is unattributed.
+A notification with no task id belongs to the latest run that started before it. A request that is not in any run counts only in the session
 totals. A typed `/chaos:...` start has no `Skill` record: it is not detected,
 and the tool prints the number of wake requests outside any run as `unattributed`.
 
 The fork of a run is the subagent transcript whose meta `agentType` is a fork
 orchestrator (`senior-council` or `deliberation-conductor`, with or without the
-`chaos:` prefix). A run takes the first unclaimed fork that starts at or after the
+`chaos:` prefix, or the bare `fork` type that a `Skill` call with `context: fork`
+starts). A run takes the first unclaimed fork that starts at or after the
 `Skill` request of the run and before the `Skill` request of the next run. A fork
 outside every run window (for example one started by `/chaos:ask-council`) belongs
 to no run. ORCHESTRATOR_RE must equal FORK_ORCHESTRATOR_RE in scripts/ci/conformance.py
@@ -53,7 +57,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from subagent_cost import parse_ts, tool_result_texts, usage_tokens  # noqa: E402
 
 RUN_COMMANDS = {"chaos:parliament-review", "chaos:summon-council"}
-ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor)$")
+ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor|fork)$")
 REVIEWER_RE = re.compile(r"^(chaos:)?grumpy-")
 TASK_ID_RE = re.compile(r"<task-id>([^<]+)</task-id>")
 AGENT_ID_RE = re.compile(r"agentId:\s*([A-Za-z0-9_.-]+)")
@@ -103,9 +107,26 @@ def user_texts(rec):
             yield text
 
 
+def attachment_texts(rec):
+    """Yield the prompt text of a queued_command attachment record (string or text blocks)."""
+    att = rec.get("attachment")
+    if not isinstance(att, dict) or att.get("type") != "queued_command":
+        return
+    prompt = att.get("prompt")
+    if isinstance(prompt, str):
+        yield prompt
+    elif isinstance(prompt, list):
+        for b in prompt:
+            if isinstance(b, dict) and isinstance(b.get("text"), str):
+                yield b["text"]
+            elif isinstance(b, str):
+                yield b
+
+
 def notification_ids(rec) -> list[str]:
     ids: list[str] = []
-    for text in user_texts(rec):
+    texts = attachment_texts(rec) if rec.get("type") == "attachment" else user_texts(rec)
+    for text in texts:
         if "<task-notification" in text:
             ids.extend(TASK_ID_RE.findall(text))
             if not TASK_ID_RE.search(text):
@@ -142,14 +163,22 @@ def build_session(path: str):
                     skill = (b.get("input") or {}).get("skill") if isinstance(b.get("input"), dict) else None
                     if skill in RUN_COMMANDS and b.get("id") not in req["skills"]:
                         req["skills"].append(b.get("id"))
-        elif kind == "user":
+        elif kind == "user" or kind == "attachment":
             msg = rec.get("message")
             results = []
+            agent_ids: list[str] = []
             if isinstance(msg, dict) and isinstance(msg.get("content"), list):
                 for b in msg["content"]:
                     if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id"):
                         results.append(b["tool_use_id"])
-            events.append(("user", {"notifications": notification_ids(rec), "results": results}))
+                for _, text in tool_result_texts(msg["content"]):
+                    agent_ids.extend(AGENT_ID_RE.findall(text))
+            notes = notification_ids(rec)
+            if kind == "attachment" and not notes:
+                continue  # hooks, reminders and queued prompts are not events
+            human = kind == "user" and not notes and not results and not rec.get("isMeta")
+            events.append(("user", {"notifications": notes, "results": results, "human": human,
+                                    "agent_ids": agent_ids}))
     return events
 
 
@@ -245,9 +274,15 @@ def measure_session(path: str, forks: list) -> dict:
     session_wakes = 0
     unattributed = 0
     pending_notes: list[str] = []
+    wake_active = False  # inside a wake turn: after a notification, before the next typed prompt
+    wake_run = None  # the run that the wake turn belongs to (None: no run)
     for kind, ev in events:
         if kind == "user":
             pending_notes.extend(ev["notifications"])
+            if ev["human"]:
+                wake_active = False
+            if runs:
+                runs[-1]["main_ids"].update(ev["agent_ids"])
             for tid in ev["results"]:
                 run = by_skill_id.get(tid)
                 if run is not None:
@@ -258,7 +293,10 @@ def measure_session(path: str, forks: list) -> dict:
         notes, pending_notes = pending_notes, []
         session_requests += 1
         read = (req["tok"] or {}).get("read", 0)
-        is_wake = bool(notes)
+        if notes:
+            wake_active = True
+            wake_run = attribute(notes, runs)
+        is_wake = wake_active
         if is_wake:
             session_wakes += 1
         if req["skills"]:
@@ -269,13 +307,12 @@ def measure_session(path: str, forks: list) -> dict:
             add_request(run, read, is_wake)
             continue
         if is_wake:
-            run = attribute(notes, runs)
-            if run is None:
+            if wake_run is None:
                 unattributed += 1
                 continue
-            add_request(run, read, True)
-            if run["handback_seen"] and not run["post_done"]:
-                run["post_done"] = True
+            add_request(wake_run, read, True)
+            if wake_run["handback_seen"] and not wake_run["post_done"]:
+                wake_run["post_done"] = True
             continue
         if runs:
             run = runs[-1]
@@ -310,7 +347,7 @@ def bind_forks(starts: list, forks: list) -> dict:
 
 def new_run(index: int, fork) -> dict:
     return {"index": index, "fork": fork, "main_requests": 0, "wake_requests": 0, "main_cache_read_tokens": 0,
-            "fork_handbacks": 0, "handback_seen": False, "post_done": False}
+            "fork_handbacks": 0, "handback_seen": False, "post_done": False, "main_ids": set()}
 
 
 def add_request(run: dict, read: int, wake: bool) -> None:
@@ -321,13 +358,21 @@ def add_request(run: dict, read: int, wake: bool) -> None:
 
 
 def attribute(notes: list, runs: list):
-    for tid in notes:
-        if not tid:
-            continue
+    """Return the run of a notification. Fork task ids first, then ids in main-session tool
+    results. An id that no run holds gives None (unattributed); a notification with no id
+    at all goes to the latest run."""
+    ids = [t for t in notes if t]
+    for tid in ids:
         for r in runs:
             f = r["fork"]
             if f is not None and tid in f["task_ids"]:
                 return r
+    for tid in ids:
+        for r in runs:
+            if tid in r["main_ids"]:
+                return r
+    if ids:
+        return None
     return runs[-1] if runs else None
 
 
@@ -338,6 +383,7 @@ def public_run(run: dict) -> dict:
         "wake_requests": run["wake_requests"],
         "main_cache_read_tokens": run["main_cache_read_tokens"],
         "fork_requests": f.get("requests", 0),
+        "fork_turns": f.get("requests", 0),  # the turn-limit name for the maxTurns check
         "fork_cache_read_tokens": f.get("cache_read", 0),
         "fork_handbacks": run["fork_handbacks"],
         "reviewer_dispatches": f.get("dispatches", 0),
@@ -366,7 +412,7 @@ def render_text(res: dict) -> str:
             lines.append(
                 f"  Run {j}: main {r['main_requests']} requests ({r['wake_requests']} wakes, "
                 f"{r['main_cache_read_tokens']} cache-read tokens) | fork {r['fork_requests']} requests "
-                f"({r['fork_cache_read_tokens']} cache-read tokens), {r['fork_handbacks']} hand-backs | "
+                f"({r['fork_cache_read_tokens']} cache-read tokens, {r['fork_turns']} fork turns), {r['fork_handbacks']} hand-backs | "
                 f"{r['reviewer_dispatches']} reviewer calls in {r['reviewer_batches']} batches"
             )
     return "\n".join(lines) if lines else "No sessions found"
@@ -382,6 +428,10 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if not os.path.isdir(args.root):
         print("ERROR: --root is not a folder", file=sys.stderr)
+        return 2
+    if args.project and (os.path.isabs(args.project) or os.sep in args.project or "/" in args.project
+                         or args.project in (".", "..")):
+        print("ERROR: --project must be one folder name under --root", file=sys.stderr)
         return 2
     if args.project and not os.path.isdir(os.path.join(args.root, args.project)):
         print("ERROR: --project is not a folder under --root", file=sys.stderr)

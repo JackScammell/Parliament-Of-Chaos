@@ -7,15 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- `/chaos:parliament-review` and `/chaos:summon-council` (#219): the fork now sends its members as foreground `Task` calls (`run_in_background: false`), waits for every one and returns one result. Before, the fork ended early and each reviewer report woke the main session. A member call that returns a background handle is re-dispatched once, then gives `INCOMPLETE` (floor) or is dropped with a notice. A fork that runs out of turns without a verdict for every floor member returns `INCOMPLETE`.
-- The 12 grumpy reviewers no longer set `background: true`. `/chaos:parliament-monitor` already asks for the background on each call.
-
 ### Added
 
-- `scripts/measure/review_wakes.py` and its fixture `scripts/ci/review_wakes_fixture.sh`: counts requests, wake-ups and tokens per review run.
-- Conformance check `fork-foreground-dispatch` and probe file `scripts/ci/fixtures/fork_dispatch_probes.txt`. The agent check now forbids `background: true` on any agent.
+- **Review measure and probes (#219).** `scripts/measure/review_wakes.py` and its fixture `scripts/ci/review_wakes_fixture.sh` count requests, wake-ups and tokens per review run. The conformance check `fork-foreground-dispatch` and the probe file `scripts/ci/fixtures/fork_dispatch_probes.txt` guard the new wording. The agent check now forbids `background: true` on any agent.
+
+### Changed
+
+- **Grumpy reviewers: no `background: true` (#219).** The 12 grumpy reviewers no longer set `background: true`. `/chaos:parliament-monitor` already asks for the background on each call.
+
+### Fixed
+
+- **/chaos:parliament-review and /chaos:summon-council: one result for each review run (#219).** The fork now sends its members as foreground `Task` calls (`run_in_background: false`), waits for every one and returns one result. Before, the fork ended early and each reviewer report woke the main session. A member call that returns a background handle is re-dispatched once, then gives `INCOMPLETE` (floor) or is dropped with a notice. A fork that runs out of turns without a verdict for every floor member returns `INCOMPLETE`, and the caller treats it as `INCOMPLETE`, never as an approval.
 
 ## [1.40.0] - 2026-12-15
 

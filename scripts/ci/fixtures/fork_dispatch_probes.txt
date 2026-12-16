@@ -18,7 +18,9 @@ DEFECT | Task failed (harness failure notification, or StopFailure logged) | Fai
 DEFECT in a detached fan-out context. A member blocked waiting on input looks
 DEFECT Fan out per the reconcile-on-notification policy loop in `.claude/rules/fan-out-policy.md` (detached dispatch tallied via completion notifications; disk-verified prompts B7;
 DEFECT members run detached and are tallied as their completion notifications arrive; a member with a live task is **Working**
-DEFECT Follow its reconcile-on-notification loop: enumerate the intended member set, then tally each member as its completion notification arrives.
+DEFECT then tally each member as its completion notification arrives.
+DEFECT Dispatch follows the reconcile-on-notification loop in `.claude/rules/fan-out-policy.md`: members run detached and report back via completion notifications
+DEFECT > loop is therefore **reconcile-on-notification** (`.claude/rules/fan-out-policy.md`): a member
 DEFECT > **Dispatch is detached; completion notifications are the primitive**: subagent dispatch is
 DEFECT > Council members dispatched into a detached fan-out must **state their assumptions and
 

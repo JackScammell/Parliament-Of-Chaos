@@ -2908,7 +2908,7 @@ FORK_DISPATCH_PATTERNS = (
 )
 FORK_DISPATCH_RES = tuple(re.compile(x, re.IGNORECASE) for x in FORK_DISPATCH_PATTERNS)
 # Same pattern as ORCHESTRATOR_RE in scripts/measure/review_wakes.py; the check compares them.
-FORK_ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor)$")
+FORK_ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor|fork)$")
 FORK_MEASURE_SCRIPT = "scripts/measure/review_wakes.py"
 FORK_FOREGROUND_MARKERS = ("run_in_background: false", "foreground fan-out")
 FORK_REQUIRED_COMMANDS = ("commands/parliament-review.md", "commands/summon-council.md")
