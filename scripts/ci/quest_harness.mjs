@@ -2195,10 +2195,13 @@ const cases_ = [
     check('221e: a path outside the worktree keeps the floor', e4.has(/build r2: grumpy-security-nag$/), v(e4, 2))
     const e5 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', '../outside.js'] }]])
     check('221e: a path outside the worktree in the git list keeps the floor', e5.has(/build r2: grumpy-security-nag$/), v(e5, 2))
-    const e6 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: ['/tmp/wt/.github/charter.yml'] }]])
-    check('221e: an absolute path to a protected file keeps the floor', e6.has(/build r2: grumpy-security-nag$/), v(e6, 2))
-    const e7 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', 'src/b.js'] }]])
-    check('221e: a file in the git list that the fixer did not report keeps the floor', e7.has(/build r2: grumpy-security-nag$/) && v(e7, 2)[SEC] !== 'CLOSED', v(e7, 2))
+    const e6 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: ['/tmp/wt/.github/charter.yml'] }], [/build r2: diff$/, { files: [], fix_files: [] }]])
+    check('221e: an absolute path to a protected file keeps the floor (the git lists are empty: only the fixer list can keep it)', e6.has(/build r2: grumpy-security-nag$/) && v(e6, 2)[SEC] !== 'CLOSED', v(e6, 2))
+    const e7 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', 'src/b.js'], fix_files: ['src/a.js', 'src/b.js'] }]])
+    check('221e: a file of the fix commits that the fixer did not report keeps the floor', e7.has(/build r2: grumpy-security-nag$/) && v(e7, 2)[SEC] !== 'CLOSED', v(e7, 2))
+    // 221e8: the realistic build shape: the branch holds more files than the fix; the fix commits hold only the reported file.
+    const e8 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', 'src/b.js'], fix_files: ['src/a.js'] }]])
+    check('221e8: a branch with files the fix did not touch still skips the approving floor', !e8.has(/build r2: grumpy-security-nag$/) && v(e8, 2)[SEC] === 'CLOSED', v(e8, 2))
     // 221f: trial off: the floor runs as before.
     const f = await run(ONE, { trial: { mode: 'off' }, checks: { commands: ['npm test'] } }, [[/build r1: correctness$/, lowNew], fixA])
     check('221f: with the trial off the approving floor runs in round 2', f.has(/build r2: grumpy-security-nag$/), v(f, 2))
@@ -2217,6 +2220,9 @@ const cases_ = [
     // 221m: a failing trial on the fixed head: the floor runs in round 2 (in the same round, after the trial).
     const m = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/trial 2: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'boom' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]])
     check('221m: a failing trial on the fixed head keeps the floor in round 2', m.has(/build r2: grumpy-security-nag$/) && v(m, 2)[SEC] !== 'CLOSED', v(m, 2))
+    const bSum = (r, k) => r.q(1).log.loops[k].reduce((a, l) => a + l.reviewers, 0)
+    const bCalls = (r, stage) => r.calls.filter(c => new RegExp(` ${stage} r\\d+: (?!diff$)[a-z0-9-]+$`).test(c.label)).length
+    check('221m: the fallback floor runs are counted: build count equals reviewer calls and reviewer_runs equals the loop sum', bSum(m, 'build') === bCalls(m, 'build') && m.q(1).log.reviewer_runs === bSum(m, 'plan') + bSum(m, 'build') + (m.q(1).log.loops.bot_fix ? bSum(m, 'bot_fix') : 0), [bSum(m, 'build'), bCalls(m, 'build'), m.q(1).log.reviewer_runs])
     // 221m: the trial must be on the fixed head, and it must exist and pass.
     const headR = k => [/trial \d+: runner$/, (p, n) => passReport(p, n >= 2 ? { head: k } : {})]
     const headG = [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]
@@ -2238,9 +2244,10 @@ const cases_ = [
   }],
   ['#221 measure: Low-only late-check cost', async () => {
     const lowNew = (p, k) => ({ verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: `Low wording gap ${'abcdefgh'[k]}`, where: { file: 'src/a.js', line: k * 20 } }] })
-    const r = await run(ONE, { checks: { commands: ['npm test'] } }, [[/build r\d+: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/build r2: diff$/, { files: ['src/new.js'] }]])
+    const r = await run(ONE, { checks: { commands: ['npm test'] } }, [[/build r\d+: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/build r2: diff$/, { files: ['src/a.js', 'src/new.js'], fix_files: ['src/new.js'] }]])
     const labels = r.calls.map(c => c.label).filter(x => /build r\d+: (?!diff)/.test(x))
     const lg = r.q(1).log
+    console.log('MEASURE 221n ' + JSON.stringify({ calls: labels.length, rounds: (lg.loops.build || []).map(x => x.rounds), reviewers: (lg.loops.build || []).map(x => x.reviewers), reviewerRuns: lg.reviewer_runs, late: labels.filter(x => /build r3: /.test(x)) }))
     check('221n: the Low-only late check runs only the floor in round 3', labels.length === 8 && JSON.stringify((lg.loops.build || []).map(x => x.rounds)) === '[3]' && labels.filter(x => /build r3: /.test(x)).length === 2, labels)
   }],
   ['loop: council and parliament review together in round 1, one fixer', async () => {

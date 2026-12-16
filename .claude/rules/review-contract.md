@@ -96,7 +96,7 @@ request. Do not apply the PR round table to a loop round.
   The skip ends after any fix above Low. It does not apply in the plan loop, when the trial is
   off, blocked, failed or has no result, when the fixer reported no files or a path outside the
   worktree, or when a protected file is in the fixer's list or in the git file list. It also ends
-  when git lists a file that the fixer did not report.
+  when the fix commits hold a file that the fixer did not report.
 - In loop round 1 the council angles and the panel review at the same time. One fixer gets one
   combined list of findings.
 - When the loop passes, a file that a fix changed after the last round in which every council

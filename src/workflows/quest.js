@@ -1332,7 +1332,7 @@ const S = {
   worktree: { type: 'object', properties: { path: STR, head: STR, ahead: INT, behind: INT, diverged: BOOL, mid_merge: BOOL, stash: STRS }, required: ['path'] },
   implement: { type: 'object', properties: { ok: BOOL, head_sha: STR, tests: STR, refused: BOOL, guard: { type: 'array', items: GUARD_ROW } }, required: ['ok'] },
   // #162: the diff step also reads the head from git (HEAD_READ).
-  diff: { type: 'object', properties: Object.assign({ files: STRS, diff_file: STR, stash: STRS }, HEAD_FIELDS), required: ['files'] },
+  diff: { type: 'object', properties: Object.assign({ files: STRS, fix_files: STRS, diff_file: STR, stash: STRS }, HEAD_FIELDS), required: ['files'] },
   // #173: the final stash read after the last fix of a quest (stashFinal).
   stash: { type: 'object', properties: { stash: STRS }, required: ['stash'] },
   panel: { type: 'object', properties: { agents: STRS, personal_data: BOOL }, required: ['agents'] },
@@ -1852,18 +1852,21 @@ function finishReview(q, ctx, r, a, round) {
 async function writeDiff(q, ctx, round) {
   const range = ctx.since ? `${ctx.since}..HEAD` : `origin/${q.base}...HEAD`
   const t0 = STASH.tick
+  // #221: after a Low-only fix, a second list holds only the files of the fix commits (head before the fix to HEAD).
+  const fixStep = ctx.fixFrom && /^[0-9a-f]{7,40}$/i.test(String(ctx.fixFrom)) ? ` Also run: git -C ${q.wt} diff --name-only --no-renames ${ctx.fixFrom}..HEAD, and return its paths as fix_files.` : ''
   // #160: the trial runs beside the reviewers, so this step (not a reviewer) writes trial.args when it is missing.
   const argsStep = trialActive()
     ? `Change nothing else, except: when ${trialDir(q)}/trial.args is missing, write the trial-args lines below to it. ${ARGS_RULE}\n${argsBlock(trialArgsText(C, q.wt, 0))}\n`
     : 'Change nothing else.\n'
   const d = await timed(q, `${brief(q)}
-Write the review target files for ${ctx.stage} round ${round}. Run: git -C ${q.wt} diff ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and git -C ${q.wt} diff --name-only --no-renames ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files. ${argsStep}${HEAD_READ(q)} ${STASH_READ}
+Write the review target files for ${ctx.stage} round ${round}. Run: git -C ${q.wt} diff ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and git -C ${q.wt} diff --name-only --no-renames ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files.${fixStep} ${argsStep}${HEAD_READ(q)} ${STASH_READ}
 Return the changed file paths, head, branch, descends and stash.`,
   { label: L(q, `${ctx.stage} r${round}: diff`), phase: ctx.phase, schema: S.diff, agentType: 'general-purpose', ...MECHANICS_OPTS })
   if (!d) throw new Stop(`${ctx.name}-failed`)
   readStash(q, d.stash, t0)
   ctx.headRead = { head: d.head, branch: d.branch, descends: d.descends }
   ctx.diffAt = d.at // #160: the end of the diff step starts the round time
+  ctx.fixFiles = Array.isArray(d.fix_files) ? d.fix_files : null
   return d.files || []
 }
 // The stop when git clearly shows another branch, or a HEAD that does not follow the last pushed
@@ -1955,7 +1958,7 @@ async function runLoop(q, ctx, angles, opts) {
   // skipFiles: the files the fixer reported for the Low-only fix; git must list no other file at the start of the next round.
   const skipped = new Set()
   let skipFiles = new Set()
-  const unskip = () => { for (const k of skipped) delete last[k]; skipped.clear(); skipFiles = new Set() }
+  const unskip = () => { for (const k of skipped) delete last[k]; skipped.clear() }
   for (let round = o.from || 1; ; round++) {
     ctx.round = round
     limitCheck(q)
@@ -1968,10 +1971,12 @@ async function runLoop(q, ctx, angles, opts) {
       all = angles.concat(panel)
       pending = all
     }
-    // #221: a protected path, or a file the fixer did not report, in the git file list ends the skip before the round starts.
+    // #221: a protected path in the git file list, or a file of the fix commits that the fixer did not report, ends the skip before the round starts.
+    // In build the branch list holds every file of the branch: only the list of the fix commits (fix_files) is tested against the reported files.
     if (skipped.size && ctx.diff) {
       const g = relFiles(q, ctx.files)
-      if (g.length !== (ctx.files || []).length || g.some(isProtected) || g.some(f => !skipFiles.has(f))) { pending = pending.concat(all.filter(a => skipped.has(a.key) && !pending.includes(a))); unskip() }
+      const fx = relFiles(q, ctx.fixFiles || ctx.files)
+      if (g.length !== (ctx.files || []).length || g.some(isProtected) || fx.length !== (ctx.fixFiles || ctx.files || []).length || fx.some(f => !skipFiles.has(f))) { pending = pending.concat(all.filter(a => skipped.has(a.key) && !pending.includes(a))); unskip(); skipFiles = new Set() }
     }
     let run = pending
     let roundAll = all
@@ -2034,6 +2039,7 @@ async function runLoop(q, ctx, angles, opts) {
       if (!ok) {
         const extra = all.filter(a => skipped.has(a.key))
         unskip()
+        skipFiles = new Set()
         ctx.reviewers = (ctx.reviewers || 0) + extra.length
         q.reviewerRuns = (q.reviewerRuns || 0) + extra.length
         const res2 = await parallel(extra.map(a => () => reviewOnce(q, ctx, a, round)))
@@ -2064,15 +2070,17 @@ async function runLoop(q, ctx, angles, opts) {
     if (d.stop) throw new Stop(`${ctx.name}-not-converged`, { open: d.open, round, pos: ctx.pos, silent: d.silent })
     // #221: true when this round's fix touched only Low findings, in files git agrees are not protected. An empty list means unknown.
     let lowFix = false
+    let fixRel = []
     if (d.to_fix.length) {
       ctx.fixStart = null
+      ctx.fixFrom = q.head
       const t = await fixRound(q, ctx, d.to_fix, round)
       touched.push(...t)
       lateTouched.push(...t)
       const rel = relFiles(q, t)
+      fixRel = rel
       lowFix = !!(d.low_fix && ctx.diff && t.length > 0 && rel.length === t.length && !rel.some(isProtected))
       lateLowOnly = lateLowOnly && lowFix
-      if (lowFix) skipFiles = new Set(rel)
       // #160: one row for each round that ran a fix: the seconds from the end of the diff step to the start of the fix step.
       const rs = ctx.diff ? secondsOf(ctx.diffAt, ctx.fixStart) : null
       if (rs !== null) {
@@ -2083,9 +2091,8 @@ async function runLoop(q, ctx, angles, opts) {
     // From loop round rerun_from_round, only the angles that are not done run, plus the floor.
     pending = round + 1 >= REVIEW.loop.rerun_from_round ? all.filter(a => d.rerun_angles.includes(a.key) || skipped.has(a.key)) : all
     // #221: a skip lasts one round. Every skipped angle runs in the next round; after a Low-only fix, an approving floor angle skips that round (CLOSED, never an approval).
-    const keepFiles = lowFix ? skipFiles : new Set()
     unskip()
-    skipFiles = keepFiles
+    skipFiles = lowFix ? new Set(fixRel) : new Set()
     if (lowFix && pending !== all) {
       for (const a of all) {
         if (!d.floor_approved.includes(a.key) || !pending.includes(a)) continue
