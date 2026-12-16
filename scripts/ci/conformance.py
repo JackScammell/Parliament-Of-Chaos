@@ -45,7 +45,7 @@ Checks (see --list-checks):
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12 and 13 are replayed against the committed
+                             10, 11, 12, 13 and 15 are replayed against the committed
                              probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
@@ -114,6 +114,15 @@ Checks (see --list-checks):
                              bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1,
                              so CI runs the moot, ward and findings tests
+ 15. command-agents        — (#228) every commands/*.md `agent:` line is
+                             `chaos:<name>` and agents/<name>.md exists, so a
+                             forked command loads its named agent; a command
+                             with the Lead agent tools note has a lead agent
+                             that lists only Task(...) tools, including
+                             doc-bard, pipeline-engineer and Explore, and
+                             helpers with no `tools:` line; a forked command
+                             with a Task-only lead agent has the note, and all
+                             copies of the note share one text
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -710,6 +719,9 @@ CHARTER_PROBES = FIXTURES_DIR / "charter_probes.txt"
 # Check 13's corpus (#127): a good base and patch cases, replayed through
 # contract_errors().
 CONTRACT_PROBES = FIXTURES_DIR / "contract_probes.json"
+# Check 15 (#228): the pure detector cases and a small fixture tree.
+COMMAND_AGENT_PROBES = FIXTURES_DIR / "command_agent_probes.json"
+COMMAND_AGENT_TREE = FIXTURES_DIR / "command_agents"
 
 
 # --------------------------------------------------------------------------
@@ -1623,6 +1635,63 @@ def _replay_pin_table_probes(root: Path, rep: Report) -> None:
             )
 
 
+def _replay_command_agent_probes(root: Path, rep: Report) -> None:
+    """Check 15's corpus: `cases` feed command_agent_errors() against the LIVE
+    agent names; the fixture tree feeds check_command_agents() and the replay
+    asserts the exact files that give an ERROR."""
+    where = str(COMMAND_AGENT_PROBES)
+    try:
+        corpus = json.loads((root / COMMAND_AGENT_PROBES).read_text(encoding="utf-8"))
+        cases = corpus["cases"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        rep.error(where, f"probe corpus missing or malformed — check 15 is unproven: {exc}")
+        return
+    if not cases:
+        rep.error(where, "probe corpus contains no probes")
+        return
+    stems = {f.stem for f in (root / "agents").glob("*.md")}
+    for case in cases:
+        got = command_agent_errors(case.get("agent"), stems)
+        want = case.get("expect") or []
+        if not (len(got) == len(want) and all(w in g for w, g in zip(want, got))):
+            rep.error(
+                where,
+                f"case {case.get('case', '?')!r}: check 15 detector drifted — expected errors "
+                f"containing {want or ['(none)']}, got {got or ['(none)']}",
+            )
+    tree = root / COMMAND_AGENT_TREE
+    if not tree.is_dir():
+        rep.error(str(COMMAND_AGENT_TREE), "fixture tree is missing — check 15's file walk is unproven")
+        return
+    sub = Report()
+    check_command_agents(tree, sub)
+    got_files = sorted(Path(path).name for sev, path, _ in sub.rows if sev == "ERROR")
+    want_files = corpus.get("tree_expect_errors")
+    if not isinstance(want_files, list) or not want_files:
+        rep.error(where, "probe corpus has no 'tree_expect_errors' list — check 15's file walk is unproven")
+        return
+    if got_files != sorted(want_files) or sub.count("WARN") != 0 or len(sub.rows) != len(want_files):
+        rep.error(
+            str(COMMAND_AGENT_TREE),
+            f"check 15 file walk drifted: expected ERROR rows for {want_files} and nothing else, "
+            f"got {[(s, Path(p).name) for s, p, _ in sub.rows] or ['(none)']}",
+        )
+    for case in corpus.get("lead_note_cases") or []:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "agents").mkdir()
+            for name, body in case["agents"].items():
+                (Path(tmp) / "agents" / f"{name}.md").write_text(f"---\nname: {name}\n{body}---\n", encoding="utf-8")
+            got = lead_note_errors(Path(tmp), case["lead"])
+        want = case["expect"]
+        if not (len(got) == len(want) and all(w in g for w, g in zip(want, got))):
+            rep.error(where, f"lead note case {case['case']!r}: check 15 drifted — expected errors "
+                             f"containing {want or ['(none)']}, got {got or ['(none)']}")
+    if not corpus.get("lead_note_cases"):
+        rep.error(where, "probe corpus has no 'lead_note_cases' — lead_note_errors is unproven")
+    if not any(fn is check_command_agents for _, _, fn in CHECKS):
+        rep.error(where, "check_command_agents is not in CHECKS — check 15 does not run")
+
+
 def _replay_model_prices_probes(root: Path, rep: Report) -> None:
     """Check 11's corpus. `cases`: each block text and set of model values is
     fed to model_prices_errors(). `markdown_cases`: each sample markdown is fed
@@ -1773,6 +1842,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_model_prices_probes(root, rep)
     _replay_charter_probes(root, rep)
     _replay_contract_probes(root, rep)
+    _replay_command_agent_probes(root, rep)
     _replay_fixture_chain_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
@@ -2869,6 +2939,128 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 15 — command agents (#228)
+# --------------------------------------------------------------------------
+
+# check_command_agents asserts this equals the `name` key of
+# .claude-plugin/plugin.json plus ':' (when the root has a plugin.json).
+PLUGIN_PREFIX = "chaos:"
+LEAD_NOTE = "> **Lead agent tools.**"
+# The shared part of the note ends here; the text after it is per command.
+LEAD_NOTE_END = "the prompt names the only commands the helper may run."
+LEAD_HELPERS = ("doc-bard", "pipeline-engineer")
+LEAD_TASKS = ("Task(doc-bard)", "Task(pipeline-engineer)", "Task(Explore)")
+
+
+def command_agent_errors(fm_agent, agent_stems) -> list[str]:
+    """Errors for one command's `agent:` value. Pure, so the probe corpus can
+    replay it. A bare name does not load: plugin agents load as `chaos:<name>`."""
+    if not isinstance(fm_agent, str) or not fm_agent.strip():
+        return [f"agent must be a non-empty string 'chaos:<name>', got {fm_agent!r}"]
+    if fm_agent != fm_agent.strip():
+        return [f"agent {fm_agent!r} has leading or trailing spaces; use {fm_agent.strip()!r}"]
+    if not fm_agent.startswith(PLUGIN_PREFIX):
+        return [f"agent {fm_agent!r} has no plugin prefix; use '{PLUGIN_PREFIX}{fm_agent}'"]
+    name = fm_agent[len(PLUGIN_PREFIX):]
+    if not name or name not in agent_stems:
+        return [f"agent {fm_agent!r} does not resolve to agents/{name or '<name>'}.md"]
+    return []
+
+
+def _agent_fm(root: Path, name: str):
+    try:
+        return read_frontmatter(root / "agents" / f"{name}.md")
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+
+
+def _lead_tools(root: Path, agent: str):
+    """The agent's tools list when it lists only Task(...) entries, else None."""
+    lead = _agent_fm(root, agent)
+    tools = lead.get("tools") if lead else None
+    if isinstance(tools, list) and tools and all(isinstance(x, str) and x.startswith("Task(") for x in tools):
+        return tools
+    return None
+
+
+def lead_note_body(text: str, agent: str):
+    """The shared part of the Lead agent tools note, with the agent name
+    masked, or None when the note has no shared part to compare."""
+    for line in text.splitlines():
+        if line.startswith(LEAD_NOTE) and LEAD_NOTE_END in line:
+            body = line[: line.index(LEAD_NOTE_END) + len(LEAD_NOTE_END)]
+            return body.replace(f"`{PLUGIN_PREFIX}{agent}`", "`AGENT`")
+    return None
+
+
+def lead_note_errors(root: Path, agent: str) -> list[str]:
+    """A command with the Lead agent tools note must have a lead agent whose
+    tools are only Task(...) calls and that lists the helpers the note names,
+    and helpers that have no `tools:` line, as the note says."""
+    out = []
+    tools = _lead_tools(root, agent)
+    if tools is None:
+        out.append(f"the Lead agent tools note needs agents/{agent}.md to list only Task(...) tools")
+    else:
+        for need in LEAD_TASKS:
+            if need not in tools:
+                out.append(f"the Lead agent tools note names a helper, but agents/{agent}.md has no '{need}'")
+    for helper in LEAD_HELPERS:
+        fm = _agent_fm(root, helper)
+        if fm is None:
+            out.append(f"the Lead agent tools note names agents/{helper}.md, which is missing or does not parse")
+        elif "tools" in fm:
+            out.append(f"the Lead agent tools note says agents/{helper}.md has no `tools:` line, but it has one")
+    return out
+
+
+def check_command_agents(root: Path, rep: Report) -> None:
+    stems = {f.stem for f in (root / "agents").glob("*.md")}
+    plugin_json = root / ".claude-plugin" / "plugin.json"
+    if plugin_json.is_file():
+        try:
+            want = json.loads(plugin_json.read_text(encoding="utf-8"))["name"] + ":"
+        except (OSError, json.JSONDecodeError, KeyError, TypeError):
+            want = None
+        if want != PLUGIN_PREFIX:
+            rep.error(rel(root, plugin_json),
+                      f"plugin name does not give the prefix {PLUGIN_PREFIX!r} that check 15 expects; "
+                      "update PLUGIN_PREFIX or every command's agent: line")
+    ref_body = ref_path = None
+    for cmd in sorted((root / "commands").glob("*.md")):
+        cp = rel(root, cmd)
+        try:
+            fm = read_frontmatter(cmd)
+        except (ValueError, yaml.YAMLError):
+            continue  # check 3 reports a frontmatter that does not parse
+        if "agent" not in fm:
+            continue
+        errs = command_agent_errors(fm["agent"], stems)
+        for msg in errs:
+            rep.error(cp, msg)
+        if errs:
+            continue
+        agent = fm["agent"][len(PLUGIN_PREFIX):]
+        text = cmd.read_text(encoding="utf-8")
+        if LEAD_NOTE in text:
+            for msg in lead_note_errors(root, agent):
+                rep.error(cp, msg)
+            body = lead_note_body(text, agent)
+            if body is None:
+                rep.error(cp, "the Lead agent tools note has no shared part; keep the sentence "
+                              f"ending '{LEAD_NOTE_END}' on the note line")
+            else:
+                if ref_body is None:
+                    ref_body, ref_path = body, cp
+                elif body != ref_body:
+                    rep.error(cp, f"the Lead agent tools note differs from the one in {ref_path}; "
+                                  "keep the shared part of every copy the same")
+        elif fm.get("context") == "fork" and _lead_tools(root, agent) is not None:
+            rep.error(cp, f"forked command runs agents/{agent}.md, which has only Task(...) tools; "
+                          "add the Lead agent tools note")
+
+
+# --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
 
@@ -2885,13 +3077,14 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12 and 13 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13 and 15 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
     ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh and findings_fixture.sh", check_fixture_chain),
+    ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 

@@ -1,7 +1,7 @@
 ---
 description: Guide a project from idea to structured plan with outline, features, and roadmap
 effort: medium
-agent: project-oracle
+agent: chaos:project-oracle
 ---
 
 # Plan Project
