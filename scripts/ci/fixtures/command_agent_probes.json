@@ -1,0 +1,12 @@
+{
+  "_comment": "Probe corpus for scripts/ci/conformance.py check 15 (#228). Replayed by check 8 against command_agent_errors() with the live agent names. A null agent is a key with no value. expect lists substrings of the errors, in order. The fixture tree command_agents/ is replayed through check_command_agents().",
+  "cases": [
+    {"case": "control: full plugin name", "agent": "chaos:senior-council", "expect": []},
+    {"case": "bare name does not load", "agent": "senior-council", "expect": ["has no plugin prefix; use 'chaos:senior-council'"]},
+    {"case": "other plugin prefix", "agent": "other:senior-council", "expect": ["has no plugin prefix"]},
+    {"case": "misspelt agent after the prefix", "agent": "chaos:senior-councl", "expect": ["does not resolve to agents/senior-councl.md"]},
+    {"case": "empty name after the prefix", "agent": "chaos:", "expect": ["does not resolve to agents/<name>.md"]},
+    {"case": "key with no value", "agent": null, "expect": ["agent must be a non-empty string"]},
+    {"case": "list value", "agent": ["chaos:senior-council"], "expect": ["agent must be a non-empty string"]}
+  ]
+}

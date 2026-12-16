@@ -3,7 +3,7 @@ description: Run a structured multi-agent deliberation on a specified topic
 effort: high
 context: fork
 background: false
-agent: deliberation-conductor
+agent: chaos:deliberation-conductor
 argument-hint: "[topic] --mode [fast|adversarial|consensus|deep] --voting [majority|supermajority|quadratic|influence_weighted]"
 ---
 

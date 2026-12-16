@@ -3,7 +3,7 @@ description: Ask the council a question and get a synthesised answer from the ap
 effort: medium
 context: fork
 background: false
-agent: senior-council
+agent: chaos:senior-council
 argument-hint: "<question>"
 ---
 

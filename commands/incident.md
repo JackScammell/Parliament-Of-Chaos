@@ -3,7 +3,7 @@ description: Structured incident triage, hotfix coordination, and postmortem gen
 effort: high
 context: fork
 background: false
-agent: senior-council
+agent: chaos:senior-council
 argument-hint: "[--severity <level>] [--postmortem] [--runbook <service>]"
 ---
 

@@ -3,7 +3,7 @@ description: Analyse an undocumented codebase and generate comprehensive getting
 effort: medium
 context: fork
 background: false
-agent: senior-council
+agent: chaos:senior-council
 ---
 
 # Onboard Codebase

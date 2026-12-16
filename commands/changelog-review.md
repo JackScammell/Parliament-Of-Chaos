@@ -3,7 +3,7 @@ description: Review new Claude Code changelog entries since last review and prop
 effort: medium
 context: fork
 background: false
-agent: deliberation-conductor
+agent: chaos:deliberation-conductor
 argument-hint: "[--mode fast|consensus|deep] [--focus <area>] [--full]"
 ---
 

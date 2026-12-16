@@ -3,7 +3,7 @@ description: Detect and update project documentation affected by recent code cha
 effort: medium
 context: fork
 background: false
-agent: senior-council
+agent: chaos:senior-council
 argument-hint: "[--scope branch|commit|staged] [--apply] [--create] [--dry-run]"
 ---
 

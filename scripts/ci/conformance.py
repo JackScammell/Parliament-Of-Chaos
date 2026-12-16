@@ -45,7 +45,7 @@ Checks (see --list-checks):
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12 and 13 are replayed against the committed
+                             10, 11, 12, 13 and 15 are replayed against the committed
                              probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
@@ -114,6 +114,9 @@ Checks (see --list-checks):
                              bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1,
                              so CI runs the moot, ward and findings tests
+ 15. command-agents        — (#228) every commands/*.md `agent:` line is
+                             `chaos:<name>` and agents/<name>.md exists, so a
+                             forked command loads its named agent
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -710,6 +713,9 @@ CHARTER_PROBES = FIXTURES_DIR / "charter_probes.txt"
 # Check 13's corpus (#127): a good base and patch cases, replayed through
 # contract_errors().
 CONTRACT_PROBES = FIXTURES_DIR / "contract_probes.json"
+# Check 15 (#228): the pure detector cases and a small fixture tree.
+COMMAND_AGENT_PROBES = FIXTURES_DIR / "command_agent_probes.json"
+COMMAND_AGENT_TREE = FIXTURES_DIR / "command_agents"
 
 
 # --------------------------------------------------------------------------
@@ -1103,6 +1109,40 @@ def check_manifest(root: Path, rep: Report) -> None:
             rep.error(mp, f"entry {name!r} has no owner")
         elif not (root / "agents" / f"{owner}.md").is_file():
             rep.error(mp, f"entry {name!r} owner {owner!r} does not resolve to agents/{owner}.md")
+
+
+# --------------------------------------------------------------------------
+# Check 15 — command agents (#228)
+# --------------------------------------------------------------------------
+
+PLUGIN_PREFIX = "chaos:"
+
+
+def command_agent_errors(fm_agent, agent_stems) -> list[str]:
+    """Errors for one command's `agent:` value. Pure, so the probe corpus can
+    replay it. A bare name does not load: plugin agents load as `chaos:<name>`."""
+    if not isinstance(fm_agent, str) or not fm_agent.strip():
+        return [f"agent must be a non-empty string 'chaos:<name>', got {fm_agent!r}"]
+    if not fm_agent.startswith(PLUGIN_PREFIX):
+        return [f"agent {fm_agent!r} has no plugin prefix; use '{PLUGIN_PREFIX}{fm_agent}'"]
+    name = fm_agent[len(PLUGIN_PREFIX):]
+    if not name or name not in agent_stems:
+        return [f"agent {fm_agent!r} does not resolve to agents/{name or '<name>'}.md"]
+    return []
+
+
+def check_command_agents(root: Path, rep: Report) -> None:
+    stems = {f.stem for f in (root / "agents").glob("*.md")}
+    for cmd in sorted((root / "commands").glob("*.md")):
+        cp = rel(root, cmd)
+        try:
+            fm = read_frontmatter(cmd)
+        except (ValueError, yaml.YAMLError):
+            continue  # check 3 reports a frontmatter that does not parse
+        if "agent" not in fm:
+            continue
+        for msg in command_agent_errors(fm["agent"], stems):
+            rep.error(cp, msg)
 
 
 # --------------------------------------------------------------------------
@@ -1623,6 +1663,46 @@ def _replay_pin_table_probes(root: Path, rep: Report) -> None:
             )
 
 
+def _replay_command_agent_probes(root: Path, rep: Report) -> None:
+    """Check 15's corpus: `cases` feed command_agent_errors() against the LIVE
+    agent names; the fixture tree feeds check_command_agents() and the replay
+    asserts the exact files that give an ERROR."""
+    where = str(COMMAND_AGENT_PROBES)
+    try:
+        corpus = json.loads((root / COMMAND_AGENT_PROBES).read_text(encoding="utf-8"))
+        cases = corpus["cases"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        rep.error(where, f"probe corpus missing or malformed — check 15 is unproven: {exc}")
+        return
+    if not cases:
+        rep.error(where, "probe corpus contains no probes")
+        return
+    stems = {f.stem for f in (root / "agents").glob("*.md")}
+    for case in cases:
+        got = command_agent_errors(case.get("agent"), stems)
+        want = case.get("expect") or []
+        if not (len(got) == len(want) and all(w in g for w, g in zip(want, got))):
+            rep.error(
+                where,
+                f"case {case.get('case', '?')!r}: check 15 detector drifted — expected errors "
+                f"containing {want or ['(none)']}, got {got or ['(none)']}",
+            )
+    tree = root / COMMAND_AGENT_TREE
+    if not tree.is_dir():
+        rep.error(str(COMMAND_AGENT_TREE), "fixture tree is missing — check 15's file walk is unproven")
+        return
+    sub = Report()
+    check_command_agents(tree, sub)
+    got_files = sorted(Path(path).name for sev, path, _ in sub.rows if sev == "ERROR")
+    want_files = ["bad.md", "unknown.md"]
+    if got_files != want_files or sub.count("WARN") != 0 or len(sub.rows) != 2:
+        rep.error(
+            str(COMMAND_AGENT_TREE),
+            f"check 15 file walk drifted: expected ERROR rows for {want_files} and nothing else, "
+            f"got {[(s, Path(p).name) for s, p, _ in sub.rows] or ['(none)']}",
+        )
+
+
 def _replay_model_prices_probes(root: Path, rep: Report) -> None:
     """Check 11's corpus. `cases`: each block text and set of model values is
     fed to model_prices_errors(). `markdown_cases`: each sample markdown is fed
@@ -1773,6 +1853,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_model_prices_probes(root, rep)
     _replay_charter_probes(root, rep)
     _replay_contract_probes(root, rep)
+    _replay_command_agent_probes(root, rep)
     _replay_fixture_chain_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
@@ -2885,13 +2966,14 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12 and 13 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13 and 15 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
     ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh and findings_fixture.sh", check_fixture_chain),
+    ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md", check_command_agents),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 

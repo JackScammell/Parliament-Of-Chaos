@@ -3,7 +3,7 @@ description: Grumpy-reviewer review — relevance- and size-tiered by default, P
 effort: high
 context: fork
 background: false
-agent: senior-council
+agent: chaos:senior-council
 argument-hint: "[target | PR number] [--all] [--round <n>]"
 ---
 

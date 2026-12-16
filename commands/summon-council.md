@@ -3,7 +3,7 @@ description: Orchestrate specialists and grumpy reviewers for ad-hoc planning or
 effort: high
 context: fork
 background: false
-agent: senior-council
+agent: chaos:senior-council
 argument-hint: "<task-description> [plan|implement]"
 ---
 
