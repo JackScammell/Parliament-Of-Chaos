@@ -2220,9 +2220,15 @@ const cases_ = [
     // 221r: the bot-fix loop, a Low-only fix that reports a new file: the late check is floor-only and each floor angle runs once.
     const r = await run(ONE, CK, botRules([[/bot-fix r\d+: grumpy-code-reviewer$/, lowNew], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]]))
     const lbl = r.calls.map(x => x.label)
-    const fl = lbl.filter(x => /bot-fix r\d+: /.test(x))
-    check('221r: bot-fix Low-only fix with a new file: the late check (round 3) runs no council angle and no new panel pick', !lbl.some(x => /bot-fix r[23]: (correctness|tests|standards)$/.test(x)) && r.count(/bot-fix: panel$/) === 1, lbl.filter(x => /bot-fix/.test(x)))
-    check('221r: each floor angle runs exactly once in the late-check round', fl.filter(x => /bot-fix r3: grumpy-security-nag$/.test(x)).length === 1 && fl.filter(x => /bot-fix r3: grumpy-code-reviewer$/.test(x)).length === 1, fl)
+    const ANG = /bot-fix r1: (?!grumpy-(?:security-nag|code-reviewer)$|diff$)/
+    const councilAngles = lbl.filter(x => ANG.test(x)).map(x => x.replace(/^.*bot-fix r1: /, ''))
+    check('221r: the bot-fix council runs angles in round 1 (the positive control for the late-check ban)', councilAngles.length > 0, lbl.filter(x => /bot-fix/.test(x)))
+    check('221r: bot-fix Low-only fix with a new file: the late check (round 3) runs none of the round-1 council angles and no new panel pick', councilAngles.every(a => !r.has(new RegExp('bot-fix r[23]: ' + a + '$'))) && r.count(/bot-fix: panel$/) === 1, lbl.filter(x => /bot-fix/.test(x)))
+    check('221r: each floor angle runs exactly once in the late-check round', r.count(/bot-fix r3: grumpy-security-nag$/) === 1 && r.count(/bot-fix r3: grumpy-code-reviewer$/) === 1, lbl.filter(x => /bot-fix r3: /.test(x)))
+    check('221r: the bot-fix late check ends low-only at round 3, with no round 4', !r.has(/bot-fix r4: /) && r.q(1).log.loops.bot_fix.some(l => l.reason === 'low-only' && l.rounds === 3) && r.calls.some(c => (c.prompt || '').includes('Low, after round 3')), r.q(1).log.loops)
+    // 221s: a Medium fix first in the bot-fix loop: the late check is full (two panel picks, a council angle in round 3).
+    const s2 = await run(ONE, CK, botRules([[/bot-fix r1: grumpy-code-reviewer$/, medNew], [/bot-fix r2: grumpy-code-reviewer$/, lowNew], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]]))
+    check('221s: a Medium fix then Lows in bot-fix: the late check is full (two panel picks, a round-3 council angle)', s2.count(/bot-fix: panel$/) === 2 && councilAngles.some(a => s2.has(new RegExp('bot-fix r3: ' + a + '$'))), s2.calls.map(x => x.label).filter(x => /bot-fix/.test(x)))
     // 221m: a failing trial on the fixed head: the floor runs in round 2 (in the same round, after the trial).
     const m = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/trial 2: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'boom' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]])
     check('221m: a failing trial on the fixed head keeps the floor in round 2', m.has(/build r2: grumpy-security-nag$/) && v(m, 2)[SEC] !== 'CLOSED', v(m, 2))
