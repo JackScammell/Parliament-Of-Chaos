@@ -26,7 +26,7 @@ When reviewers or agents disagree, apply this priority hierarchy:
 - Every fix-and-review loop follows the loop rule in `.claude/rules/review-contract.md`. It ends
   at all-approve, at known-limits-only, at low-only (from round 2), or at the round cap, where it asks a person. The floor
   re-reviews every loop round, because otherwise fixes merge without security or correctness ever
-  having read them, which "Security always wins" does not permit. Exception, `/chaos:quest` build and bot-fix loops only: after a Low-only fix that the trial passed on the fixed head, an approving floor reviewer may skip one round. Its result is `CLOSED`, never an approval, and it runs again after any fix above Low. This is safe because the trial checks the fix, the skip ends after any fix above Low, and the bot review reads the whole diff. On a PR target, PR rounds are
+  having read them, which "Security always wins" does not permit. Exception: the scoped `/chaos:quest` floor skip in the loop rule of `.claude/rules/review-contract.md`. On a PR target, PR rounds are
   also counted **across invocations**. See **PR review rounds** below
 
 ## PR review rounds

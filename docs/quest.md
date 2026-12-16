@@ -139,7 +139,8 @@ repository, so no charter key changes it. In short:
 - After a fix round for Low findings only, a floor reviewer that approved skips the next round
   (build and bot-fix loops only). Its result is `CLOSED`, never an approval, so the loop ends
   `closed-approve`. The skip needs a trial that passed on the fixed head, no protected file in
-  the git file list, and a fix list that the fixer reported. It ends after any fix above Low. The
+  the git file list, a fix list that the fixer reported, and no file in the git list that the fixer
+  did not report. A skipped reviewer runs again in the next round. It ends after any fix above Low. The
   plan loop never skips. When every fix since the last full round was for Lows only, the check on
   new files uses only the floor reviewers.
 - When the loop passes, a file that a fix changed after the last round in which

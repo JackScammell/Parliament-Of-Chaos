@@ -29,7 +29,7 @@ In `/chaos:quest`, the build council does not run the checks that the trial runs
 ## Panel
 
 The **floor** is in `fan-out-policy.md` (the liveness floor): the security and correctness
-reviewers, plus the privacy reviewer when personal data is present. The floor is never dropped. Exception, `/chaos:quest` build and bot-fix loops only: after a Low-only fix that the trial passed on the fixed head, an approving floor reviewer may skip one round. Its result is `CLOSED`, never an approval, and it runs again after any fix above Low.
+reviewers, plus the privacy reviewer when personal data is present. The floor is never dropped. Exception: the scoped `/chaos:quest` floor skip in the loop rule below.
 
 Relevance signals add reviewers whose domain the change touches:
 
@@ -91,10 +91,12 @@ request. Do not apply the PR round table to a loop round.
   reviewer asks for a change only when the text as written does the wrong thing, and it gives
   the exact replacement text.
 - `/chaos:quest` build and bot-fix loops only: after a fix round for Low findings only, an
-  approving floor reviewer skips the next round when the trial passed on the fixed head. Its
-  result is `CLOSED`, never an approval, so the loop ends `closed-approve`. The skip ends after
-  any fix above Low. It does not apply in the plan loop, when the trial is off, blocked, failed or
-  has no result, or when a protected file is in the change (the quest reads the files from git).
+  approving floor reviewer may skip the next round, and only that one round, when the trial passed
+  on the fixed head. Its result is `CLOSED`, never an approval, so the loop ends `closed-approve`.
+  The skip ends after any fix above Low. It does not apply in the plan loop, when the trial is
+  off, blocked, failed or has no result, when the fixer reported no files or a path outside the
+  worktree, or when a protected file is in the fixer's list or in the git file list. It also ends
+  when git lists a file that the fixer did not report.
 - In loop round 1 the council angles and the panel review at the same time. One fixer gets one
   combined list of findings.
 - When the loop passes, a file that a fix changed after the last round in which every council
