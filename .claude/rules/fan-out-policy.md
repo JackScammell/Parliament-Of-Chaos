@@ -32,9 +32,10 @@ Three rules the loop is built on:
   (`senior-council.md`, `deliberation-conductor.md`). If two turns remain and any floor member
   has no terminal verdict, the fork dispatches nothing more and returns `INCOMPLETE`, naming the
   members without a verdict. A fork result that ends without a verdict for every floor member
-  (truncated, out of turns, or ended early) is `INCOMPLETE`, never an approval. The fork result opens with a fixed header: one line per
-  floor member, `<member>: <verdict>` or `<member>: NO VERDICT`. A result without that header
-  is treated as truncated, so the caller reads it as `INCOMPLETE`.
+  (truncated, out of turns, or ended early) is `INCOMPLETE`, never an approval.
+  The fork result opens with a fixed header: one line per floor member, `<member>: <verdict>`
+  or `<member>: NO VERDICT`. A result without that header is treated as truncated, so the
+  caller reads it as `INCOMPLETE`.
 
 The loop:
 

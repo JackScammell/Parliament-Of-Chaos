@@ -1,7 +1,7 @@
 # Probe corpus for scripts/ci/conformance.py check 16 (fork-foreground-dispatch).
 #
 # Replayed by check 8 (probe-corpus) on every gate run, through the SAME predicate
-# the real check uses (scan_fork_dispatch_line).
+# the real check wraps (scan_fork_dispatch_line; the check calls scan_fork_dispatch_text).
 #
 # Format:  <DEFECT|CONTROL><whitespace><one probe line>
 #   DEFECT   at least one regex MUST fire on this line (the old detached wording)

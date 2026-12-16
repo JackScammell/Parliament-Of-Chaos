@@ -78,6 +78,8 @@ When invoked via `/ask-council`, run in a third mode:
 
 ## Output
 
+When you run as a fork, the result opens with the verdict header of rule (iii) in `.claude/rules/fan-out-policy.md`: one line per floor member, `<member>: <verdict>` or `<member>: NO VERDICT`.
+
 ### `/summon-council` modes (`plan`, `implement`)
 
 1. **Mode** — `plan` or `implement`

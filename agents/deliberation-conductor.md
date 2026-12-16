@@ -112,6 +112,8 @@ Conduct formal multi-agent deliberations with:
 
 ## Output Format
 
+When you run as a fork, the result opens with the verdict header of rule (iii) in `.claude/rules/fan-out-policy.md`: one line per floor member, `<member>: <verdict>` or `<member>: NO VERDICT`.
+
 ```markdown
 # Deliberation: [Topic]
 

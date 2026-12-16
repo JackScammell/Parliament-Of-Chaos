@@ -201,7 +201,7 @@ def find_forks(session_dir: str):
     """Return fork transcripts as dicts, sorted by first timestamp."""
     forks = []
     sub = os.path.join(session_dir, "subagents")
-    if not os.path.isdir(sub):
+    if os.path.islink(session_dir) or os.path.islink(sub) or not os.path.isdir(sub):
         return forks
     for name in sorted(safe_listdir(sub)):
         if not (name.startswith("agent-") and name.endswith(".meta.json")):
@@ -286,7 +286,7 @@ def measure_session(path: str, forks: list) -> dict:
     events = build_session(path)
     sub_dir = os.path.join(path[: -len(".jsonl")], "subagents")
     sub_ids = set()
-    if os.path.isdir(sub_dir):
+    if not os.path.islink(sub_dir) and os.path.isdir(sub_dir):
         sub_ids = {n[len("agent-"):-len(".jsonl")] for n in safe_listdir(sub_dir)
                    if n.startswith("agent-") and n.endswith(".jsonl")}
     starts = [e["ts"] for k, e in events if k == "req" and e["skills"]]
@@ -296,7 +296,9 @@ def measure_session(path: str, forks: list) -> dict:
     session_requests = 0
     session_wakes = 0
     unattributed = 0
-    unmatched_notes = 0  # notification ids that match no subagent transcript
+    # notification ids that match no subagent transcript; this includes workflow-task
+    # notifications, which are expected, so read a rise as a hint, not as a fault
+    unmatched_notes = 0
     pending_notes: list[str] = []
     wake_active = False  # inside a wake turn: after a notification, before the next typed prompt
     wake_run = None  # the run that the wake turn belongs to (None: no run)

@@ -120,6 +120,8 @@ if j is None:
 want("case I run wake_requests", j["wake_requests"], 1)
 want("case I session_wake_requests", s[8]["session_wake_requests"], 2)
 want("case I unattributed", s[8]["unattributed"], 1)
+# unmatched_notifications: sess-G holds one id that is no subagent transcript; no other session does
+want("unmatched_notifications per session", [x["unmatched_notifications"] for x in s], [0, 0, 0, 0, 0, 1, 0, 0, 0])
 PY
   rc_check=$?
   if [ "$rc_check" -ne 0 ]; then fail "checker" "the assertion script exited $rc_check: $(head -c 300 "$WORK/check.err")"; fi
@@ -142,6 +144,31 @@ else
   pass "no-leak"
 fi
 if grep -q "review runs" "$WORK/text.out"; then pass "text output names the run count"; else fail "text" "no run count"; fi
+if grep -q "1 unmatched notifications" "$WORK/text.out"; then pass "text output names the unmatched count"; else fail "text" "no unmatched count"; fi
+
+# symlinks: a symlinked session file, subagents folder or agent file is not read (the real files sit outside the root)
+SYM="$WORK/sym"
+mkdir -p "$SYM/root/proj" "$SYM/outside"
+cp -R "$ROOT/proj/." "$SYM/root/proj/"
+cp "$ROOT/proj/sess-B.jsonl" "$SYM/outside/real.jsonl"
+cp -R "$ROOT/proj/sess-B" "$SYM/outside/real"
+ln -s "$SYM/outside/real.jsonl" "$SYM/root/proj/sess-Z.jsonl"
+cp "$ROOT/proj/sess-B.jsonl" "$SYM/root/proj/sess-Y.jsonl"
+mkdir -p "$SYM/root/proj/sess-Y"
+ln -s "$SYM/outside/real/subagents" "$SYM/root/proj/sess-Y/subagents"
+cp "$ROOT/proj/sess-B.jsonl" "$SYM/root/proj/sess-X.jsonl"
+mkdir -p "$SYM/root/proj/sess-X/subagents"
+for f in "$SYM"/outside/real/subagents/agent-*; do ln -s "$f" "$SYM/root/proj/sess-X/subagents/$(basename "$f")"; done
+if python3 -I "$TOOL" --root "$SYM/root" --all-projects --json >"$SYM/out.json" 2>"$SYM/err"; then
+  python3 -I - "$SYM/out.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))["sessions"]
+sys.exit(0 if len(s) == 11 and [x["runs"][0]["fork_requests"] for x in s[-2:]] == [0, 0] and s[1]["runs"][0]["fork_requests"] == 2 else 1)
+PY
+  if [ $? -eq 0 ]; then pass "symlinks are skipped (session count 11, no fork read through a link)"; else fail "symlinks" "a linked file or folder was read"; fi
+else
+  fail "symlinks" "the run exited non-zero"
+fi
 
 # --project limits the walk; an unknown project exits 2
 if ! python3 -I "$TOOL" --root "$ROOT" --project proj --json >"$WORK/proj.json" 2>"$WORK/proj.err"; then

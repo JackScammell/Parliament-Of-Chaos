@@ -2957,10 +2957,10 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
 # An orchestrator in a fork has no later turn, so it dispatches its members in
 # the foreground. These regexes find the old "detached dispatch, tally per
 # completion notification" wording. One shared predicate: the check and the
-# probe replay both call scan_fork_dispatch_line. A bare `background-by-default`
-# is not listed on purpose: the version table in agent-standards.md uses it
-# correctly. The check also joins each line with the next one, so a phrase that
-# wraps over two lines is found (scan_fork_dispatch_text).
+# probe replay call scan_fork_dispatch_line. The check calls scan_fork_dispatch_text,
+# which wraps it and also joins each line with the next one, so a phrase that wraps over
+# two lines is found. A bare `background-by-default` is not listed on purpose: the
+# version table in agent-standards.md uses it correctly.
 FORK_DISPATCH_PATTERNS = (
     r"reconcile-on-notification",
     r"dispatch is detached",
@@ -2988,7 +2988,11 @@ FORK_B4_HEADING = "## Out-of-band watchdog"
 # The caller commands must treat a fork result without a verdict for every floor member as
 # INCOMPLETE (a truncated fork is never an approval). Only this sentence keeps that rule in them.
 FORK_CALLER_MARKERS = ("treats the run as incomplete", "never as an approval")
-FORK_POLICY_MARKERS = ("run_in_background: false", "returns a background handle", "without a verdict for every floor member")
+# The producers and the callers must name the fixed result header (rule (iii) of the policy).
+FORK_HEADER_MARKER = "<member>: NO VERDICT"
+FORK_HEADER_FILES = FORK_REQUIRED_COMMANDS + ("agents/senior-council.md", "agents/deliberation-conductor.md")
+FORK_POLICY_MARKERS = ("run_in_background: false", "returns a background handle", "without a verdict for every floor member",
+                       FORK_HEADER_MARKER)
 
 
 def scan_fork_dispatch_line(line: str) -> list[str]:
@@ -2999,16 +3003,15 @@ def scan_fork_dispatch_line(line: str) -> list[str]:
 def scan_fork_dispatch_text(text: str) -> list[tuple[int, str]]:
     """Return (line number, pattern) for each old-model match, including phrases wrapped over two lines."""
     lines = text.split("\n")
+    per_line = [scan_fork_dispatch_line(ln) for ln in lines]
     hits: list[tuple[int, str]] = []
     for n, line in enumerate(lines, 1):
-        single = set(scan_fork_dispatch_line(line))
-        hits.extend((n, pat) for pat in scan_fork_dispatch_line(line))
+        hits.extend((n, pat) for pat in per_line[n - 1])
         if n < len(lines):
             nxt = re.sub(r"^(?:[>#*\-]+\s*)+", "", lines[n].strip())
             joined = line.rstrip() + " " + nxt
-            nxt_single = set(scan_fork_dispatch_line(lines[n]))
-            hits.extend((n, pat) for pat in scan_fork_dispatch_line(joined)
-                        if pat not in single and pat not in nxt_single)
+            seen = set(per_line[n - 1]) | set(per_line[n])
+            hits.extend((n, pat) for pat in scan_fork_dispatch_line(joined) if pat not in seen)
     return hits
 
 
@@ -3086,6 +3089,12 @@ def check_fork_foreground(root: Path, rep: Report) -> None:
             if marker not in low:
                 rep.error(r, f"missing the caller floor rule text: {marker!r} (a fork result without a "
                              "verdict for every floor member is INCOMPLETE)")
+    for r in FORK_HEADER_FILES:
+        try:
+            if FORK_HEADER_MARKER not in (root / r).read_text(encoding="utf-8"):
+                rep.error(r, f"missing the fork result header text: {FORK_HEADER_MARKER!r} (rule (iii) of the fork policy)")
+        except OSError:
+            continue  # reported above
     # The measure script keeps its own copy of the orchestrator pattern: the copies must agree.
     try:
         m = re.search(r'^ORCHESTRATOR_RE\s*=\s*re\.compile\(r"([^"]+)"', (root / FORK_MEASURE_SCRIPT).read_text(encoding="utf-8"), re.M)
@@ -3131,6 +3140,12 @@ def _fork_helper_self_test(where: str, rep: Report) -> None:
     cut, saw_loop, saw_b4 = _fan_out_without_b4(sample)
     if "reconcile-on-notification" in cut or "after" not in cut or not (saw_loop and saw_b4):
         rep.error(where, "_fan_out_without_b4 drifted — it must cut only the B4 section and report both headings")
+    if (scan_fork_dispatch_text("The fork runs\ndetached.\n") != [(1, r"\bruns? detached\b")]
+            or [n for n, _ in scan_fork_dispatch_text("> The fork runs\n> detached.\n")] != [1]
+            or [n for n, _ in scan_fork_dispatch_text("dispatch is\n- detached\n")] != [1]
+            or len(scan_fork_dispatch_text("The fork runs detached.\nnext\n")) != 1
+            or scan_fork_dispatch_text("The fork runs\nin the foreground.\n")):
+        rep.error(where, "scan_fork_dispatch_text drifted")
     _, none_loop, none_b4 = _fan_out_without_b4("# t\nplain\n")
     if none_loop or none_b4:
         rep.error(where, "_fan_out_without_b4 reports a heading in text that has none")
@@ -3143,6 +3158,7 @@ def _replay_fork_tree(rep: Report) -> None:
     files = {
         "commands/parliament-review.md": "---\ncontext: fork\nagent: chaos:senior-council\n---\nThe fork runs detached.\n",
         "agents/senior-council.md": "---\nname: senior-council\n---\nNo marker here.\n",
+        "agents/deliberation-conductor.md": "---\nname: deliberation-conductor\n---\nThe fork runs\ndetached.\n",
         ".claude/rules/fan-out-policy.md": "# Policy\n## Other\nplain\n",
         FORK_MEASURE_SCRIPT: 'ORCHESTRATOR_RE = re.compile(r"^(senior-council)$")\n',
         "README.md": "Reviewers carry `background: true`.\nAgents pass `run_in_background: true` per call.\n",
@@ -3150,7 +3166,8 @@ def _replay_fork_tree(rep: Report) -> None:
     }
     want = ("fork orchestrator scope too small", "old detached-dispatch wording", "names no foreground dispatch",
             "loop heading containing", "'## Out-of-band watchdog' heading not found", "missing required fork rule text", "differs from FORK_ORCHESTRATOR_RE",
-            "missing the caller floor rule text", "says reviewers have", "audit table asks reviewers")
+            "missing the caller floor rule text", "says reviewers have", "audit table asks reviewers",
+            "missing the fork result header text")
     with tempfile.TemporaryDirectory(prefix="conformance-c16-") as tmp:
         root = Path(tmp)
         for name, text in files.items():
@@ -3163,13 +3180,16 @@ def _replay_fork_tree(rep: Report) -> None:
     for needle in want:
         if not any(needle in m for m in got):
             rep.error(where, f"check 16 file walk drifted: a seeded defect gave no error containing {needle!r}")
+    if not any(loc == "agents/deliberation-conductor.md:4" and "old detached-dispatch wording" in m
+               for sev, loc, m in sub.rows if sev == "ERROR"):
+        rep.error(where, "check 16 file walk drifted: a phrase wrapped over two lines gave no error at its first line")
     if any(loc == "README.md:2" for sev, loc, _ in sub.rows if sev == "ERROR"):
         rep.error(where, "check 16 README guard fired on a run_in_background line")
     # Control tree: both headings present, old wording only inside the B4 section.
     ok_files = dict(files)
     ok_files[".claude/rules/fan-out-policy.md"] = (
         "# Policy\n## The foreground fan-out loop\nrun_in_background: false returns a background handle "
-        "without a verdict for every floor member\n"
+        f"without a verdict for every floor member {FORK_HEADER_MARKER}\n"
         f"{FORK_B4_HEADING}\nreconcile-on-notification\n## Next\nafter\n")
     with tempfile.TemporaryDirectory(prefix="conformance-c16b-") as tmp:
         root = Path(tmp)
