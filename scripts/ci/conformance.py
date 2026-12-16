@@ -3083,8 +3083,10 @@ def check_fork_foreground(root: Path, rep: Report) -> None:
     # Docs must not say that reviewers set background: true (see check 1).
     try:
         readme = (root / "README.md").read_text(encoding="utf-8")
-        if re.search(r"\b(?:have|has|set|sets|with|use|uses)\s+`background:\s*true`", readme, re.I):
-            rep.error("README.md", "says reviewers have `background: true`; no agent sets it")
+        for n, line in enumerate(readme.split("\n"), 1):
+            if re.search(r"`background:\s*true`", line) and re.search(r"reviewer|agent", line, re.I) \
+                    and "run_in_background" not in line:
+                rep.error(f"README.md:{n}", "says reviewers have `background: true`; no agent sets it")
     except OSError as exc:
         rep.error("README.md", f"unreadable: {exc}")
     try:
@@ -3128,11 +3130,11 @@ def _replay_fork_tree(rep: Report) -> None:
         "agents/senior-council.md": "---\nname: senior-council\n---\nNo marker here.\n",
         ".claude/rules/fan-out-policy.md": "# Policy\n## Other\nplain\n",
         FORK_MEASURE_SCRIPT: 'ORCHESTRATOR_RE = re.compile(r"^(senior-council)$")\n',
-        "README.md": "Reviewers have `background: true`.\n",
+        "README.md": "Reviewers carry `background: true`.\nAgents pass `run_in_background: true` per call.\n",
         "commands/parliament-optimize.md": "| Field | Default | Reviewers |\n| background | false | true |\n",
     }
     want = ("fork orchestrator scope too small", "old detached-dispatch wording", "names no foreground dispatch",
-            "not found", "missing required fork rule text", "differs from FORK_ORCHESTRATOR_RE",
+            "loop heading containing", "'## Out-of-band watchdog' heading not found", "missing required fork rule text", "differs from FORK_ORCHESTRATOR_RE",
             "missing the caller floor rule text", "says reviewers have", "audit table asks reviewers")
     with tempfile.TemporaryDirectory(prefix="conformance-c16-") as tmp:
         root = Path(tmp)
@@ -3146,6 +3148,55 @@ def _replay_fork_tree(rep: Report) -> None:
     for needle in want:
         if not any(needle in m for m in got):
             rep.error(where, f"check 16 file walk drifted: a seeded defect gave no error containing {needle!r}")
+    if any(loc == "README.md:2" for sev, loc, _ in sub.rows if sev == "ERROR"):
+        rep.error(where, "check 16 README guard fired on a run_in_background line")
+    # Control tree: both headings present, old wording only inside the B4 section.
+    ok_files = dict(files)
+    ok_files[".claude/rules/fan-out-policy.md"] = (
+        "# Policy\n## The foreground fan-out loop\nrun_in_background: false returns a background handle "
+        "without a verdict for every floor member\n"
+        f"{FORK_B4_HEADING}\nreconcile-on-notification\n## Next\nafter\n")
+    with tempfile.TemporaryDirectory(prefix="conformance-c16b-") as tmp:
+        root = Path(tmp)
+        for name, text in ok_files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        sub2 = Report()
+        check_fork_foreground(root, sub2)
+    bad = [m for sev, loc, m in sub2.rows if sev == "ERROR" and loc.startswith(".claude/rules/fan-out-policy.md")]
+    if bad:
+        rep.error(where, f"check 16 B4 cut drifted: control tree gave a policy error {bad[0]!r}")
+
+
+def _replay_agent_background(rep: Report) -> None:
+    """check_agents must reject background: true on a reviewer and on a specialist, and accept neither flag."""
+    where = "scripts/ci/conformance.py"
+    body = "---\nname: {n}\ndescription: x\n{extra}---\nbody\n"
+    files = {
+        "agents/grumpy-x.md": body.format(n="grumpy-x", extra="background: true\n"),
+        "agents/some-specialist.md": body.format(n="some-specialist", extra="background: true\n"),
+        "agents/grumpy-y.md": body.format(n="grumpy-y", extra=""),
+    }
+    with tempfile.TemporaryDirectory(prefix="conformance-bg-") as tmp:
+        root = Path(tmp)
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        sub = Report()
+        try:
+            check_agents(root, sub)
+        except Exception as exc:  # a crash must not hide the probe result
+            rep.error(where, f"background probe: check_agents crashed on the seeded tree: {exc!r}")
+            return
+    msgs = [(loc, m) for sev, loc, m in sub.rows if sev == "ERROR" and "background: true" in m]
+    if not any(l == "agents/grumpy-x.md" and "fork fan-out is foreground" in m for l, m in msgs):
+        rep.error(where, "background probe: a reviewer with background: true gave no error")
+    if not any(l == "agents/some-specialist.md" and "no agent sets it" in m for l, m in msgs):
+        rep.error(where, "background probe: a non-reviewer with background: true gave no error")
+    if any(l == "agents/grumpy-y.md" for l, _ in msgs):
+        rep.error(where, "background probe: an agent without the field gave a background error")
 
 
 def _replay_fork_dispatch_probes(root: Path, rep: Report) -> None:
@@ -3169,6 +3220,7 @@ def _replay_fork_dispatch_probes(root: Path, rep: Report) -> None:
     if seen == 0:
         rep.error(where, "probe corpus contains no probes")
     _replay_fork_tree(rep)
+    _replay_agent_background(rep)
 
 
 # --------------------------------------------------------------------------
