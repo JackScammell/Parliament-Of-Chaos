@@ -8,6 +8,7 @@ Claude Code subagent transcripts instead:
 
     <root>/<project>/<session>/subagents/agent-<id>.jsonl       (one run)
     <root>/<project>/<session>/subagents/agent-<id>.meta.json   (agentType, request shape)
+    <root>/<project>/<session>/subagents/workflows/wf_<id>/agent-<id>.*   (workflow agents, #220)
 
 It keeps only runs whose meta `agentType` starts with --agent-prefix (default
 `chaos:grumpy-`), removes duplicate assistant records by `requestId`, and reports:
@@ -32,6 +33,17 @@ It keeps only runs whose meta `agentType` starts with --agent-prefix (default
 (--weights). The script does not read or write cost-rates.json. For USD per
 model, see the `model_prices` block in /cost-report (#112).
 
+Quest reviewers (#220) are `general-purpose` workflow agents. Three options find them:
+
+  --label-regex [RE]  keep runs whose meta `description` matches RE (default: the
+                      council angles `#<n> plan|build|bot-fix r<k>: <angle>`, with an
+                      optional ` (retry)`). The retry runs are also counted.
+  --per-quest         one total for each pair of workflow folder and issue number (the
+                      `#<n>` at the start of the description; `#?` when there is none).
+  --count-bash [RE]   count the Bash tool calls whose command matches RE (default: the
+                      charter checks of this repository) and has no `/mut-r` in it
+                      (a mutation worktree). Counts only.
+
 PRIVACY: the script prints counts and ratios only. It never prints transcript
 text, file content, prompts, agent ids or paths.
 """
@@ -53,6 +65,16 @@ CLASSES = ("in", "w5m", "w1h", "read", "out")
 CLAUDE_MD_TYPES = {"User", "Project", "Local"}
 AUTOMEM_TYPES = {"AutoMem"}
 CHARS_PER_TOKEN = 4
+# #220: the council angles of a quest label: `#<n> <stage> r<k>: <angle>`, with the retry mark that secondTry() adds.
+COUNCIL_LABEL_RE = r"^#\d+ (plan|build|bot-fix) r\d+: (correctness|risk|scope|tests|standards)( \(retry\))?$"
+# #220: a charter check of this repository (.github/charter.yml) run by a Bash call: an interpreter word, then the
+# script path. A read of the same file (grep, sed, cat, wc) does not match.
+CHECK_RUN_RE = (
+    r"(?:^|[\s;&|(])(?:time\s+)?(?:(?:bash|sh)\s+\S*scripts/ci/\w+_fixture\.sh"
+    r"|node\s+\S*scripts/ci/quest_harness\.mjs|python3?\s+\S*scripts/ci/conformance\.py)\b"
+)
+MUTATION_DIR = "/mut-r"
+RETRY_SUFFIX = " (retry)"
 GAP_MIN_S = 5 * 60
 GAP_MAX_S = 60 * 60
 # An error tool result counts as a permission denial when its text matches this pattern.
@@ -132,8 +154,13 @@ def tool_result_texts(content):
             )
 
 
-def read_run(path: str, stats: dict):
-    """Read one transcript. Return a run dict, or None when the file is unreadable."""
+def read_run(path: str, stats: dict, bash_re=None):
+    """Read one transcript. Return a run dict, or None when the file is unreadable.
+
+    bash_re: a compiled pattern; the run counts the Bash tool calls whose command matches it
+    and has no mutation worktree path. Only the count is kept, never the command.
+    """
+    check_runs = 0
     requests = {}  # requestId -> {"ts", "tok", "handback", "order"}
     order = 0
     claude_md_chars = 0
@@ -165,6 +192,14 @@ def read_run(path: str, stats: dict):
                     continue
                 rid = rec.get("requestId") or msg.get("id") or f"_line{order}"
                 content = msg.get("content") if isinstance(msg.get("content"), list) else []
+                if bash_re is not None:
+                    for c in content:
+                        if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "Bash":
+                            inp = c.get("input")
+                            cmd = inp.get("command") if isinstance(inp, dict) else None
+                            # A repeated record of one request would count its calls twice: count the first only.
+                            if isinstance(cmd, str) and rid not in requests and MUTATION_DIR not in cmd and bash_re.search(cmd):
+                                check_runs += 1
                 handback = any(
                     isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SubagentHandback"
                     for c in content
@@ -209,6 +244,7 @@ def read_run(path: str, stats: dict):
         "automem_chars": automem_chars,
         "denials": denials,
         "tool_errors": tool_errors,
+        "check_runs": check_runs,
     }
 
 
@@ -230,22 +266,38 @@ def r4(x):
 
 
 def find_runs(root: str):
-    """Yield (meta_path, jsonl_path) for each subagent run under root, in a stable order."""
+    """Yield (meta_path, jsonl_path, workflow) for each subagent run under root, in a stable order.
+
+    workflow is the `wf_<id>` folder name for a workflow agent (<session>/subagents/workflows/wf_<id>/),
+    and None for an agent in <session>/subagents/.
+    """
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort()
-        if os.path.basename(dirpath) != "subagents":
+        parent = os.path.dirname(dirpath)
+        if os.path.basename(dirpath) == "subagents":
+            workflow = None
+        elif (os.path.basename(dirpath).startswith("wf_") and os.path.basename(parent) == "workflows"
+              and os.path.basename(os.path.dirname(parent)) == "subagents"):
+            workflow = os.path.basename(dirpath)
+        else:
             continue
         for name in sorted(filenames):
             if name.startswith("agent-") and name.endswith(".meta.json"):
                 base = name[: -len(".meta.json")]
-                yield os.path.join(dirpath, name), os.path.join(dirpath, base + ".jsonl")
+                yield os.path.join(dirpath, name), os.path.join(dirpath, base + ".jsonl"), workflow
 
 
-def measure(root: str, prefix: str, w: dict) -> dict:
+def issue_of(description) -> str:
+    """The `#<n>` at the start of a quest label, or `#?`."""
+    m = re.match(r"#(\d+)\b", description) if isinstance(description, str) else None
+    return f"#{m.group(1)}" if m else "#?"
+
+
+def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = False, bash_re=None) -> dict:
     stats = {"unreadable_files": 0, "malformed_lines": 0, "duplicate_records": 0}
     runs = []
     shapes = {"background": 0, "non_interactive": 0}
-    for meta_path, jsonl_path in find_runs(root):
+    for meta_path, jsonl_path, workflow in find_runs(root):
         # Open regular files only: a FIFO or device named like a transcript would block open().
         if not os.path.isfile(meta_path):
             stats["unreadable_files"] += 1
@@ -262,13 +314,19 @@ def measure(root: str, prefix: str, w: dict) -> dict:
         agent_type = meta.get("agentType")
         if not isinstance(agent_type, str) or not agent_type.startswith(prefix):
             continue
+        description = meta.get("description")
+        if label_re is not None and not (isinstance(description, str) and label_re.search(description)):
+            continue
         if not os.path.isfile(jsonl_path):
             stats["unreadable_files"] += 1
             continue
-        run = read_run(jsonl_path, stats)
+        run = read_run(jsonl_path, stats, bash_re)
         if run is None or not run["requests"]:
             continue
         run["agent_type"] = agent_type
+        run["workflow"] = workflow or ""
+        run["issue"] = issue_of(description)
+        run["retry"] = isinstance(description, str) and description.endswith(RETRY_SUFFIX)
         if meta.get("requestShape") == "background":
             shapes["background"] += 1
         if meta.get("requestNonInteractive") is True:
@@ -350,6 +408,26 @@ def measure(root: str, prefix: str, w: dict) -> dict:
             first = run["requests"][0]["tok"]
             cross_rewrite_tokens += first["w5m"] + first["w1h"]
 
+    def quest_figures(group):
+        turns = [len(r["requests"]) for r in group]
+        out = {
+            "runs": len(group),
+            "requests": sum(turns),
+            "billed_weight": round(sum(weight_of(q["tok"], w) for r in group for q in r["requests"]), 2),
+            "turns": {"p50": pct(turns, 50), "p95": pct(turns, 95), "max": max(turns) if turns else None},
+            "retries": sum(1 for r in group if r["retry"]),
+        }
+        if bash_re is not None:
+            out["check_runs"] = sum(r["check_runs"] for r in group)
+        return out
+
+    quests = None
+    if per_quest:
+        groups = {}
+        for run in runs:
+            groups.setdefault((run["workflow"], run["issue"]), []).append(run)
+        quests = [dict(workflow=k[0], issue=k[1], **quest_figures(g)) for k, g in sorted(groups.items())]
+
     all_writes = totals["w5m"] + totals["w1h"]
     current_write_cost = totals["w5m"] * w["w5m"] + totals["w1h"] * w["w1h"]
 
@@ -392,6 +470,10 @@ def measure(root: str, prefix: str, w: dict) -> dict:
         "tool_errors": tool_errors,
         "denial_matches": denials,
         "skipped": stats,
+        "turns": quest_figures(runs)["turns"],
+        "retries": sum(1 for r in runs if r["retry"]),
+        **({"check_runs": sum(r["check_runs"] for r in runs)} if bash_re is not None else {}),
+        **({"per_quest": quests} if quests is not None else {}),
     }
 
 
@@ -428,7 +510,20 @@ def render_text(res: dict) -> str:
         f"Error tool results: {res['tool_errors']}; of them, permission denials: {res['denial_matches']}",
         "Skipped: {unreadable_files} unreadable files, {malformed_lines} malformed lines; "
         "{duplicate_records} duplicate records merged".format(**res["skipped"]),
+        "Turns per run: p50 {} p95 {} max {}; retries: {}".format(
+            res["turns"]["p50"], res["turns"]["p95"], res["turns"]["max"], res["retries"]
+        ),
     ]
+    if "check_runs" in res:
+        lines.append(f"Check runs by these agents (outside mutation worktrees): {res['check_runs']}")
+    for q in res.get("per_quest", []):
+        lines.append(
+            "Quest {} {}: {} runs, {} turns (p50 {}, max {}), billed weight {}, {} retries{}".format(
+                q["workflow"] or "-", q["issue"], q["runs"], q["requests"], q["turns"]["p50"], q["turns"]["max"],
+                q["billed_weight"], q["retries"],
+                f", {q['check_runs']} check runs" if "check_runs" in q else "",
+            )
+        )
     return "\n".join(lines)
 
 
@@ -440,12 +535,24 @@ def main(argv=None) -> int:
                     help="keep runs whose agentType starts with this (default: chaos:grumpy-)")
     ap.add_argument("--weights", type=parse_weights, default=dict(DEFAULT_WEIGHTS),
                     help="price ratios to plain input (default: in=1,w5m=1.25,w1h=2,read=0.1,out=5)")
+    ap.add_argument("--label-regex", nargs="?", const=COUNCIL_LABEL_RE, default=None, metavar="RE",
+                    help="keep runs whose meta description matches RE (no value: the council angles)")
+    ap.add_argument("--per-quest", action="store_true",
+                    help="one total for each workflow folder and issue number")
+    ap.add_argument("--count-bash", nargs="?", const=CHECK_RUN_RE, default=None, metavar="RE",
+                    help="count Bash calls that match RE outside mutation worktrees (no value: the charter checks)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
     if not os.path.isdir(args.root):
         print("ERROR: --root is not a folder", file=sys.stderr)
         return 2
-    res = measure(args.root, args.agent_prefix, args.weights)
+    try:
+        label_re = re.compile(args.label_regex) if args.label_regex is not None else None
+        bash_re = re.compile(args.count_bash) if args.count_bash is not None else None
+    except re.error:
+        print("ERROR: a regular expression is not valid", file=sys.stderr)
+        return 2
+    res = measure(args.root, args.agent_prefix, args.weights, label_re, args.per_quest, bash_re)
     if args.json:
         print(json.dumps(res, indent=2, sort_keys=True))
     else:

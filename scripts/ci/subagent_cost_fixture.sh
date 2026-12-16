@@ -23,6 +23,11 @@
 #   prefix        --agent-prefix chaos: also keeps the non-grumpy run
 #   bad-weights   an unknown weight key exits non-zero
 #   no-root       a --root that does not exist exits 2
+#   workflows     runs under subagents/workflows/wf_*/ are read (#220)
+#   label-regex   --label-regex keeps council labels and counts retries
+#   per-quest     one total for each workflow folder and issue number
+#   turns-and-bash, count-bash-default   turns and charter-check Bash calls
+#   no-leak-quest, bad-regex             the new options print no text; a bad RE exits 2
 # ============================================================================
 set -uo pipefail
 
@@ -191,6 +196,64 @@ rc=$?
 if [ "$rc" -ne 2 ]; then fail no-root "exit $rc (want 2)"
 elif grep -q "$MARKER" "$WORK/noroot.err"; then fail no-root "the error message holds the path"
 else pass no-root; fi
+
+# Quest agents (#220): the tree sess-.../subagents/workflows/wf_a and wf_b holds general-purpose runs.
+# wf_a: #1 build r1: correctness (3 turns), the same with (retry) (1), #2 plan r1: risk (2), #1 build r1: fix (1, not a
+# council angle), trial: sweep (1, no issue number). wf_b: #1 build r1: tests (2).
+# Bash calls that count: quest_fixture, conformance, trial_fixture, node harness (4). Not counted: the /mut-r1 call,
+# grep, sed, cat and wc reads.
+GP=(--root "$ROOT" --agent-prefix general-purpose --json)
+python3 -I "$TOOL" "${GP[@]}" >"$WORK/gp-all.json" 2>/dev/null
+if [ "$(json_get "$WORK/gp-all.json" runs)" = "6" ]; then pass workflows; else fail workflows "runs=$(json_get "$WORK/gp-all.json" runs) (want 6)"; fi
+
+python3 -I "$TOOL" "${GP[@]}" --label-regex >"$WORK/gp-label.json" 2>/dev/null
+python3 -I "$TOOL" "${GP[@]}" --label-regex '^#1 build r1: correctness( \(retry\))?$' >"$WORK/gp-label2.json" 2>/dev/null
+if [ "$(json_get "$WORK/gp-label.json" runs)" = "4" ] && [ "$(json_get "$WORK/gp-label.json" retries)" = "1" ] \
+  && [ "$(json_get "$WORK/gp-label2.json" runs)" = "2" ] && [ "$(json_get "$WORK/gp-label2.json" retries)" = "1" ]
+then pass label-regex; else fail label-regex "runs=$(json_get "$WORK/gp-label.json" runs) retries=$(json_get "$WORK/gp-label.json" retries) (want 4 and 1)"; fi
+
+python3 -I "$TOOL" "${GP[@]}" --label-regex --per-quest >"$WORK/gp-pq.json" 2>/dev/null
+python3 -I "$TOOL" "${GP[@]}" --per-quest >"$WORK/gp-pq-all.json" 2>/dev/null
+if python3 -I - "$WORK/gp-pq.json" "$WORK/gp-pq-all.json" <<'PY'
+import json, sys
+def keys(p):
+    return [(q["workflow"], q["issue"], q["runs"], q["requests"]) for q in json.load(open(p))["per_quest"]]
+got = keys(sys.argv[1])
+want = [("wf_a", "#1", 2, 4), ("wf_a", "#2", 1, 2), ("wf_b", "#1", 1, 2)]
+allq = keys(sys.argv[2])
+want_all = [("wf_a", "#1", 3, 5), ("wf_a", "#2", 1, 2), ("wf_a", "#?", 1, 1), ("wf_b", "#1", 1, 2)]
+if got != want or allq != want_all:
+    print(got, allq)
+    sys.exit(1)
+PY
+then pass per-quest; else fail per-quest "totals differ (see above)"; fi
+
+python3 -I "$TOOL" "${GP[@]}" --label-regex --count-bash --per-quest >"$WORK/gp-bash.json" 2>/dev/null
+if python3 -I - "$WORK/gp-bash.json" <<'PY'
+import json, sys
+res = json.load(open(sys.argv[1]))
+per = {(q["workflow"], q["issue"]): q["check_runs"] for q in res["per_quest"]}
+ok = (res["turns"] == {"p50": 2, "p95": 3, "max": 3} and res["check_runs"] == 4
+      and per == {("wf_a", "#1"): 1, ("wf_a", "#2"): 1, ("wf_b", "#1"): 2})
+if not ok:
+    print(res["turns"], res["check_runs"], per)
+    sys.exit(1)
+PY
+then pass turns-and-bash; else fail turns-and-bash "figures differ (see above)"; fi
+# count-bash default: 4 commands count (quest_fixture, conformance after cd, trial_fixture in ( time ... ), node harness)
+# and the grep, sed, cat, wc reads and the /mut-r1 call do not; the total above is 4.
+if [ "$(json_get "$WORK/gp-bash.json" check_runs)" = "4" ]; then pass count-bash-default; else fail count-bash-default "check_runs=$(json_get "$WORK/gp-bash.json" check_runs) (want 4)"; fi
+
+# no-leak with the new options: the marker is in a description, a Bash command and a folder name.
+python3 -I "$TOOL" --root "$ROOT" --agent-prefix general-purpose --label-regex --per-quest --count-bash >"$WORK/gp-out.txt" 2>"$WORK/gp-err.txt"
+python3 -I "$TOOL" --root "$ROOT" --agent-prefix general-purpose --label-regex '.*' --per-quest --count-bash >>"$WORK/gp-out.txt" 2>>"$WORK/gp-err.txt"
+if grep -q "$MARKER" "$WORK/gp-bash.json" "$WORK/gp-pq.json" "$WORK/gp-pq-all.json" "$WORK/gp-out.txt" "$WORK/gp-err.txt"; then
+  fail no-leak-quest "the output holds a description, a command or a name"
+else pass no-leak-quest; fi
+
+# bad-regex: an invalid expression exits 2
+python3 -I "$TOOL" --root "$ROOT" --label-regex '(' >/dev/null 2>&1
+if [ "$?" = "2" ]; then pass bad-regex; else fail bad-regex "an invalid regular expression did not exit 2"; fi
 
 echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
 [ "$FAILURES" -eq 0 ]
