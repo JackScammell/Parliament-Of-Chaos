@@ -7,9 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Review measure and probes (#219).** `scripts/measure/review_wakes.py` and its fixture `scripts/ci/review_wakes_fixture.sh` count requests, wake-ups and tokens per review run. The conformance check `fork-foreground-dispatch` and the probe file `scripts/ci/fixtures/fork_dispatch_probes.txt` guard the new wording. The agent check now forbids `background: true` on any agent.
+
 ### Changed
 
+- **Grumpy reviewers: no `background: true` (#219).** The 12 grumpy reviewers no longer set `background: true`. `/chaos:parliament-monitor` already asks for the background on each call.
 - **/chaos:quest: the trial runs beside the reviewers (#160).** From build round 2, the trial and the reviewers start at the same time, and the round waits for the slower of the two. Build round 1 keeps the trial first, because the tests reviewer runs mutations then. A trial-files step (session model) compares the trial files with the report. Checks-mode trials of different quests can run at the same time. The quest log records trial, trial-files and round times (`trial_seconds`, `files_seconds`, `round_seconds`).
+
+### Fixed
+
+- **/chaos:parliament-review and /chaos:summon-council: one result for each review run (#219).** The fork now sends its members as foreground `Task` calls (`run_in_background: false`), waits for every one and returns one result. Before, the fork ended early and each reviewer report woke the main session. A member call that returns a background handle is re-dispatched once, then gives `INCOMPLETE` (floor) or is dropped with a notice. A fork that runs out of turns without a verdict for every floor member returns `INCOMPLETE`, and the caller treats it as `INCOMPLETE`, never as an approval.
 
 ## [1.41.0] - 2026-12-16
 

@@ -123,6 +123,17 @@ Checks (see --list-checks):
                              helpers with no `tools:` line; a forked command
                              with a Task-only lead agent has the note, and all
                              copies of the note share one text
+ 16. fork-foreground-dispatch — (#219) no detached-dispatch wording in the fork
+                             orchestrator commands, the two orchestrator
+                             agents, agent-standards.md and fan-out-policy.md
+                             (minus its out-of-band watchdog section); the loop
+                             heading and the rule markers are present; the
+                             required commands and senior-council.md name the
+                             foreground dispatch; ORCHESTRATOR_RE in
+                             scripts/measure/review_wakes.py equals
+                             FORK_ORCHESTRATOR_RE; README.md and
+                             parliament-optimize.md do not tell reviewers to
+                             set background: true
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -716,6 +727,7 @@ PIN_TABLE_PROBES = FIXTURES_DIR / "pin_table_probes.json"
 MODEL_PRICES_PROBES = FIXTURES_DIR / "model_prices_probes.json"
 # Check 12 (#118): bad and good charters.
 CHARTER_PROBES = FIXTURES_DIR / "charter_probes.txt"
+FORK_DISPATCH_PROBES = FIXTURES_DIR / "fork_dispatch_probes.txt"
 # Check 13's corpus (#127): a good base and patch cases, replayed through
 # contract_errors().
 CONTRACT_PROBES = FIXTURES_DIR / "contract_probes.json"
@@ -1008,12 +1020,12 @@ def check_agents(root: Path, rep: Report) -> None:
                     f"{{{', '.join(sorted(NO_SPAWN_DISALLOWED))}}}; missing: {', '.join(lacking)}",
                 )
 
-        # background: true on all 12 reviewers, and only on them.
+        # No agent sets background: true. Fork fan-out is foreground; the
+        # monitor command asks for the background on each call.
         bg = fm.get("background", False)
-        if role == "reviewer" and bg is not True:
-            rep.error(p, "reviewer must set background: true")
-        if role != "reviewer" and bg:
-            rep.error(p, f"{role} must not set background: true (reviewers only)")
+        if bg:
+            why = "fork fan-out is foreground" if role == "reviewer" else "no agent sets it"
+            rep.error(p, f"{role} must not set background: true ({why})")
 
         # Check 2 — Fan-Out Contract section on fan-out-capable agents.
         #
@@ -1841,6 +1853,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_pin_table_probes(root, rep)
     _replay_model_prices_probes(root, rep)
     _replay_charter_probes(root, rep)
+    _replay_fork_dispatch_probes(root, rep)
     _replay_contract_probes(root, rep)
     _replay_command_agent_probes(root, rep)
     _replay_fixture_chain_probes(rep)
@@ -2939,6 +2952,313 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 16 — fork-foreground-dispatch
+# --------------------------------------------------------------------------
+# An orchestrator in a fork has no later turn, so it dispatches its members in
+# the foreground. These regexes find the old "detached dispatch, tally per
+# completion notification" wording. One shared predicate: the check and the
+# probe replay call scan_fork_dispatch_line. The check calls scan_fork_dispatch_text,
+# which wraps it and also joins each line with the next one, so a phrase that wraps over
+# two lines is found. A bare `background-by-default` is not listed on purpose: the
+# version table in agent-standards.md uses it correctly.
+FORK_DISPATCH_PATTERNS = (
+    r"reconcile-on-notification",
+    r"dispatch is detached",
+    r"detached dispatch",
+    r"\bruns? detached\b",
+    r"detached fan-out",
+    r"completion notifications? (as (it|they) )?arrives?",
+    r"tallied (as|via) .*completion notification",
+    r"process each completion notification",
+    r"dispatch is background-by-default",
+    r"re-invokes the orchestrator",
+    r"primary signal: harness task notifications",
+    r"harness failure notification",
+)
+FORK_DISPATCH_RES = tuple(re.compile(x, re.IGNORECASE) for x in FORK_DISPATCH_PATTERNS)
+# Same pattern as ORCHESTRATOR_RE in scripts/measure/review_wakes.py; the check compares them.
+FORK_ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor)$")
+FORK_MEASURE_SCRIPT = "scripts/measure/review_wakes.py"
+FORK_FOREGROUND_MARKERS = ("run_in_background: false", "foreground fan-out")
+FORK_REQUIRED_COMMANDS = ("commands/parliament-review.md", "commands/summon-council.md")
+FORK_MARKER_FILES = FORK_REQUIRED_COMMANDS + ("agents/senior-council.md", "agents/deliberation-conductor.md")
+FORK_MIN_COMMANDS = 9
+FORK_LOOP_HEADING = "foreground fan-out"
+FORK_B4_HEADING = "## Out-of-band watchdog"
+# The caller commands must treat a fork result without a verdict for every floor member as
+# INCOMPLETE (a truncated fork is never an approval). Only this sentence keeps that rule in them.
+FORK_CALLER_MARKERS = ("treats the run as incomplete", "never as an approval")
+# The producers and the callers must name the fixed result header (rule (iii) of the policy).
+FORK_HEADER_MARKER = "<member>: NO VERDICT"
+FORK_HEADER_FILES = FORK_REQUIRED_COMMANDS + ("agents/senior-council.md", "agents/deliberation-conductor.md")
+FORK_POLICY_MARKERS = ("run_in_background: false", "returns a background handle", "without a verdict for every floor member",
+                       FORK_HEADER_MARKER)
+
+
+def scan_fork_dispatch_line(line: str) -> list[str]:
+    """Return the pattern text of every old-model regex that matches `line`."""
+    return [rx.pattern for rx in FORK_DISPATCH_RES if rx.search(line)]
+
+
+def scan_fork_dispatch_text(text: str) -> list[tuple[int, str]]:
+    """Return (line number, pattern) for each old-model match, including phrases wrapped over two lines."""
+    lines = text.split("\n")
+    per_line = [scan_fork_dispatch_line(ln) for ln in lines]
+    hits: list[tuple[int, str]] = []
+    for n, line in enumerate(lines, 1):
+        hits.extend((n, pat) for pat in per_line[n - 1])
+        if n < len(lines):
+            nxt = re.sub(r"^(?:[>#*\-]+\s*)+", "", lines[n].strip())
+            joined = line.rstrip() + " " + nxt
+            seen = set(per_line[n - 1]) | set(per_line[n])
+            hits.extend((n, pat) for pat in scan_fork_dispatch_line(joined) if pat not in seen)
+    return hits
+
+
+def has_foreground_marker(text: str) -> bool:
+    """True when the text names the foreground dispatch (positive marker, not old wording)."""
+    low = text.lower()
+    return any(m in low for m in FORK_FOREGROUND_MARKERS)
+
+
+def _fan_out_without_b4(text: str) -> tuple[str, bool, bool]:
+    """Return (text without the B4 section, loop heading found, B4 heading found)."""
+    lines = text.split("\n")
+    out: list[str] = []
+    in_b4 = False
+    saw_b4 = False
+    saw_loop = False
+    for ln in lines:
+        if ln.startswith("## "):
+            in_b4 = ln.startswith(FORK_B4_HEADING)
+            saw_b4 = saw_b4 or in_b4
+            if FORK_LOOP_HEADING in ln.lower():
+                saw_loop = True
+        if not in_b4:
+            out.append(ln)
+    return "\n".join(out), saw_loop, saw_b4
+
+
+def check_fork_foreground(root: Path, rep: Report) -> None:
+    """Fork orchestrators dispatch in the foreground: no old detached wording."""
+    cmds: list[str] = []
+    for path in sorted((root / "commands").glob("*.md")):
+        try:
+            fm = read_frontmatter(path)
+        except (ValueError, yaml.YAMLError):
+            continue
+        if fm.get("context") == "fork" and FORK_ORCHESTRATOR_RE.match(str(fm.get("agent", ""))):
+            cmds.append(rel(root, path))
+    # #228 changes `agent:` in parliament-review and summon-council to
+    # `chaos:senior-council`, so the optional prefix is required here.
+    if len(cmds) < FORK_MIN_COMMANDS or any(c not in cmds for c in FORK_REQUIRED_COMMANDS):
+        rep.error("commands/", f"fork orchestrator scope too small ({len(cmds)} files; need >= {FORK_MIN_COMMANDS} "
+                  f"including {', '.join(FORK_REQUIRED_COMMANDS)}) — the check would scan nothing")
+    scope = cmds + ["agents/senior-council.md", "agents/deliberation-conductor.md", ".claude/rules/agent-standards.md"]
+    policy_rel = ".claude/rules/fan-out-policy.md"
+    for r in scope + [policy_rel]:
+        try:
+            text = (root / r).read_text(encoding="utf-8")
+        except OSError as exc:
+            rep.error(r, f"unreadable: {exc}")
+            continue
+        if r == policy_rel:
+            text, saw_loop, saw_b4 = _fan_out_without_b4(text)
+            if not saw_loop:
+                rep.error(r, f"loop heading containing {FORK_LOOP_HEADING!r} not found")
+            if not saw_b4:
+                rep.error(r, f"{FORK_B4_HEADING!r} heading not found")
+            for marker in FORK_POLICY_MARKERS:
+                if marker not in text:
+                    rep.error(r, f"missing required fork rule text: {marker!r}")
+        for n, pat in scan_fork_dispatch_text(text):
+            rep.error(f"{r}:{n}", f"old detached-dispatch wording (/{pat}/) — a fork dispatches in the foreground")
+    # Positive marker: the commands and the senior-council agent must name the foreground dispatch.
+    for r in FORK_MARKER_FILES:
+        try:
+            if not has_foreground_marker((root / r).read_text(encoding="utf-8")):
+                rep.error(r, f"names no foreground dispatch (none of {', '.join(map(repr, FORK_FOREGROUND_MARKERS))})")
+        except OSError as exc:
+            rep.error(r, f"unreadable: {exc}")
+    for r in FORK_REQUIRED_COMMANDS:
+        try:
+            low = (root / r).read_text(encoding="utf-8").lower()
+        except OSError:
+            continue  # reported just above
+        for marker in FORK_CALLER_MARKERS:
+            if marker not in low:
+                rep.error(r, f"missing the caller floor rule text: {marker!r} (a fork result without a "
+                             "verdict for every floor member is INCOMPLETE)")
+    for r in FORK_HEADER_FILES:
+        try:
+            if FORK_HEADER_MARKER not in (root / r).read_text(encoding="utf-8"):
+                rep.error(r, f"missing the fork result header text: {FORK_HEADER_MARKER!r} (rule (iii) of the fork policy)")
+        except OSError:
+            continue  # reported above
+    # The measure script keeps its own copy of the orchestrator pattern: the copies must agree.
+    try:
+        m = re.search(r'^ORCHESTRATOR_RE\s*=\s*re\.compile\(r"([^"]+)"', (root / FORK_MEASURE_SCRIPT).read_text(encoding="utf-8"), re.M)
+        if m is None:
+            rep.error(FORK_MEASURE_SCRIPT, "ORCHESTRATOR_RE not found — cannot compare it with FORK_ORCHESTRATOR_RE")
+        elif m.group(1) != FORK_ORCHESTRATOR_RE.pattern:
+            rep.error(FORK_MEASURE_SCRIPT, f"ORCHESTRATOR_RE differs from FORK_ORCHESTRATOR_RE in conformance.py ({m.group(1)!r})")
+    except OSError as exc:
+        rep.error(FORK_MEASURE_SCRIPT, f"unreadable: {exc}")
+    # Docs must not say that reviewers set background: true (see check 1).
+    try:
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        for n, line in enumerate(readme.split("\n"), 1):
+            if re.search(r"`background:\s*true`", line) and re.search(r"reviewer|agent", line, re.I) \
+                    and "run_in_background" not in line:
+                rep.error(f"README.md:{n}", "says reviewers have `background: true`; no agent sets it")
+    except OSError as exc:
+        rep.error("README.md", f"unreadable: {exc}")
+    try:
+        opt_lines = (root / "commands/parliament-optimize.md").read_text(encoding="utf-8").split("\n")
+        header: list[str] = []
+        found_row = False
+        for n, line in enumerate(opt_lines, 1):
+            cells = [c.strip() for c in line.split("|")]
+            if len(cells) > 2 and cells[1] == "Field":
+                header = cells
+            elif header and len(cells) > 2 and cells[1] == "background":
+                found_row = True
+                for idx, cell in enumerate(cells[2:], 2):
+                    if idx < len(header) and header[idx].lower().startswith("reviewers") and cell.lower().startswith("true"):
+                        rep.error(f"commands/parliament-optimize.md:{n}", "audit table asks reviewers to set background: true")
+        if not found_row:
+            rep.error("commands/parliament-optimize.md", "audit table has no 'background' row under a 'Field' header — the guard would scan nothing")
+    except OSError as exc:
+        rep.error("commands/parliament-optimize.md", f"unreadable: {exc}")
+
+
+def _fork_helper_self_test(where: str, rep: Report) -> None:
+    """Self-test of the two helpers of check 16 on short made-up text."""
+    if has_foreground_marker("dispatch is detached") or not has_foreground_marker("Use `run_in_background: false`."):
+        rep.error(where, "has_foreground_marker drifted — it must find the positive marker and nothing else")
+    sample = "# t\n## The foreground fan-out loop\nbody\n## Out-of-band watchdog\nreconcile-on-notification\n## Next\nafter\n"
+    cut, saw_loop, saw_b4 = _fan_out_without_b4(sample)
+    if "reconcile-on-notification" in cut or "after" not in cut or not (saw_loop and saw_b4):
+        rep.error(where, "_fan_out_without_b4 drifted — it must cut only the B4 section and report both headings")
+    if (scan_fork_dispatch_text("The fork runs\ndetached.\n") != [(1, r"\bruns? detached\b")]
+            or [n for n, _ in scan_fork_dispatch_text("> The fork runs\n> detached.\n")] != [1]
+            or [n for n, _ in scan_fork_dispatch_text("dispatch is\n- detached\n")] != [1]
+            or len(scan_fork_dispatch_text("The fork runs detached.\nnext\n")) != 1
+            or scan_fork_dispatch_text("The fork runs\nin the foreground.\n")):
+        rep.error(where, "scan_fork_dispatch_text drifted")
+    _, none_loop, none_b4 = _fan_out_without_b4("# t\nplain\n")
+    if none_loop or none_b4:
+        rep.error(where, "_fan_out_without_b4 reports a heading in text that has none")
+
+
+def _replay_fork_tree(rep: Report) -> None:
+    """Run check_fork_foreground on a made-up tree that holds one defect of each kind and
+    assert that each one is reported (the file-level guards are not proven by the line probes)."""
+    where = str(FORK_DISPATCH_PROBES)
+    files = {
+        "commands/parliament-review.md": "---\ncontext: fork\nagent: chaos:senior-council\n---\nThe fork runs detached.\n",
+        "agents/senior-council.md": "---\nname: senior-council\n---\nNo marker here.\n",
+        "agents/deliberation-conductor.md": "---\nname: deliberation-conductor\n---\nThe fork runs\ndetached.\n",
+        ".claude/rules/fan-out-policy.md": "# Policy\n## Other\nplain\n",
+        FORK_MEASURE_SCRIPT: 'ORCHESTRATOR_RE = re.compile(r"^(senior-council)$")\n',
+        "README.md": "Reviewers carry `background: true`.\nAgents pass `run_in_background: true` per call.\n",
+        "commands/parliament-optimize.md": "| Field | Default | Reviewers |\n| background | false | true |\n",
+    }
+    want = ("fork orchestrator scope too small", "old detached-dispatch wording", "names no foreground dispatch",
+            "loop heading containing", "'## Out-of-band watchdog' heading not found", "missing required fork rule text", "differs from FORK_ORCHESTRATOR_RE",
+            "missing the caller floor rule text", "says reviewers have", "audit table asks reviewers",
+            "missing the fork result header text")
+    with tempfile.TemporaryDirectory(prefix="conformance-c16-") as tmp:
+        root = Path(tmp)
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        sub = Report()
+        check_fork_foreground(root, sub)
+    got = [msg for sev, _, msg in sub.rows if sev == "ERROR"]
+    for needle in want:
+        if not any(needle in m for m in got):
+            rep.error(where, f"check 16 file walk drifted: a seeded defect gave no error containing {needle!r}")
+    if not any(loc == "agents/deliberation-conductor.md:4" and "old detached-dispatch wording" in m
+               for sev, loc, m in sub.rows if sev == "ERROR"):
+        rep.error(where, "check 16 file walk drifted: a phrase wrapped over two lines gave no error at its first line")
+    if any(loc == "README.md:2" for sev, loc, _ in sub.rows if sev == "ERROR"):
+        rep.error(where, "check 16 README guard fired on a run_in_background line")
+    # Control tree: both headings present, old wording only inside the B4 section.
+    ok_files = dict(files)
+    ok_files[".claude/rules/fan-out-policy.md"] = (
+        "# Policy\n## The foreground fan-out loop\nrun_in_background: false returns a background handle "
+        f"without a verdict for every floor member {FORK_HEADER_MARKER}\n"
+        f"{FORK_B4_HEADING}\nreconcile-on-notification\n## Next\nafter\n")
+    with tempfile.TemporaryDirectory(prefix="conformance-c16b-") as tmp:
+        root = Path(tmp)
+        for name, text in ok_files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        sub2 = Report()
+        check_fork_foreground(root, sub2)
+    bad = [m for sev, loc, m in sub2.rows if sev == "ERROR" and loc.startswith(".claude/rules/fan-out-policy.md")]
+    if bad:
+        rep.error(where, f"check 16 B4 cut drifted: control tree gave a policy error {bad[0]!r}")
+
+
+def _replay_agent_background(rep: Report) -> None:
+    """check_agents must reject background: true on a reviewer and on a specialist, and accept neither flag."""
+    where = "scripts/ci/conformance.py"
+    body = "---\nname: {n}\ndescription: x\n{extra}---\nbody\n"
+    files = {
+        "agents/grumpy-x.md": body.format(n="grumpy-x", extra="background: true\n"),
+        "agents/some-specialist.md": body.format(n="some-specialist", extra="background: true\n"),
+        "agents/grumpy-y.md": body.format(n="grumpy-y", extra=""),
+    }
+    with tempfile.TemporaryDirectory(prefix="conformance-bg-") as tmp:
+        root = Path(tmp)
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        sub = Report()
+        try:
+            check_agents(root, sub)
+        except Exception as exc:  # a crash must not hide the probe result
+            rep.error(where, f"background probe: check_agents crashed on the seeded tree: {exc!r}")
+            return
+    msgs = [(loc, m) for sev, loc, m in sub.rows if sev == "ERROR" and "background: true" in m]
+    if not any(l == "agents/grumpy-x.md" and "fork fan-out is foreground" in m for l, m in msgs):
+        rep.error(where, "background probe: a reviewer with background: true gave no error")
+    if not any(l == "agents/some-specialist.md" and "no agent sets it" in m for l, m in msgs):
+        rep.error(where, "background probe: a non-reviewer with background: true gave no error")
+    if any(l == "agents/grumpy-y.md" for l, _ in msgs):
+        rep.error(where, "background probe: an agent without the field gave a background error")
+
+
+def _replay_fork_dispatch_probes(root: Path, rep: Report) -> None:
+    where = str(FORK_DISPATCH_PROBES)
+    _fork_helper_self_test(where, rep)
+    path = root / FORK_DISPATCH_PROBES
+    if not path.is_file():
+        rep.error(where, "probe corpus is missing — check 16 is unproven")
+        return
+    seen = 0
+    for lineno, expectation, probe in _read_probe_rows(path):
+        if expectation not in ("DEFECT", "CONTROL"):
+            rep.error(where, f"line {lineno}: expectation must be DEFECT or CONTROL, found {expectation!r}")
+            continue
+        seen += 1
+        found = scan_fork_dispatch_line(probe)
+        if expectation == "DEFECT" and not found:
+            rep.error(where, f"line {lineno}: MISSED DEFECT — {probe!r} is old wording but check 16 does not fire")
+        elif expectation == "CONTROL" and found:
+            rep.error(where, f"line {lineno}: FALSE POSITIVE — {probe!r} is accepted wording but check 16 fires")
+    if seen == 0:
+        rep.error(where, "probe corpus contains no probes")
+    _replay_fork_tree(rep)
+    _replay_agent_background(rep)
+
+
+# --------------------------------------------------------------------------
 # Check 15 — command agents (#228)
 # --------------------------------------------------------------------------
 
@@ -3085,6 +3405,7 @@ CHECKS = [
     ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
     ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh and findings_fixture.sh", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
+    ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 

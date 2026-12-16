@@ -32,7 +32,7 @@ For each agent, verify:
 | memory | project | project | user | project | project |
 | disallowedTools | — | varies | required | — | required |
 | isolation | — | worktree (impl) | — | — | — |
-| background | — | — | true | — | — |
+| background | — | — | — (must not be set) | — | — |
 | model | inherit | see below | inherit | sonnet | haiku |
 
 ### Model and effort check (per agent)
