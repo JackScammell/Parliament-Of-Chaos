@@ -1,15 +1,146 @@
 {
-  "_comment": "tree_expect_errors lists the fixture files that must give an ERROR; add a fixture file and update it. Probe corpus for scripts/ci/conformance.py check 15 (#228). Replayed by check 8 against command_agent_errors() with the live agent names. A null agent is a key with no value. expect lists substrings of the errors, in order. The fixture tree command_agents/ is replayed through check_command_agents().",
-  "tree_expect_errors": ["bad.md", "badlead.md", "empty-agent.md", "unknown.md"],
+  "_comment": "tree_expect_errors lists the fixture files that must give an ERROR; add a fixture file and update it. Probe corpus for scripts/ci/conformance.py check 15 (#228). Replayed by check 8 against command_agent_errors() with the live agent names. A null agent is a key with no value. expect lists substrings of the errors, in order. broken.md has unparseable frontmatter; check 15 must skip it (check 3 owns that error), so it is deliberately absent from tree_expect_errors. note-a.md and note-b.md differ in the shared note text: the second one gives the error. lead_note_cases build a small agents/ folder in a temp directory and feed lead_note_errors(), one error branch each. The fixture tree command_agents/ is replayed through check_command_agents().",
+  "tree_expect_errors": [
+    "bad.md",
+    "badlead.md",
+    "empty-agent.md",
+    "forknonote.md",
+    "note-b.md",
+    "unknown.md"
+  ],
   "cases": [
-    {"case": "control: full plugin name", "agent": "chaos:senior-council", "expect": []},
-    {"case": "bare name does not load", "agent": "senior-council", "expect": ["has no plugin prefix; use 'chaos:senior-council'"]},
-    {"case": "other plugin prefix", "agent": "other:senior-council", "expect": ["has no plugin prefix"]},
-    {"case": "misspelt agent after the prefix", "agent": "chaos:senior-councl", "expect": ["does not resolve to agents/senior-councl.md"]},
-    {"case": "empty name after the prefix", "agent": "chaos:", "expect": ["does not resolve to agents/<name>.md"]},
-    {"case": "key with no value", "agent": null, "expect": ["agent must be a non-empty string"]},
-    {"case": "padded value with a valid name", "agent": " chaos:senior-council ", "expect": []},
-    {"case": "padded bare name", "agent": " senior-council", "expect": ["has no plugin prefix; use 'chaos:senior-council'"]},
-    {"case": "list value", "agent": ["chaos:senior-council"], "expect": ["agent must be a non-empty string"]}
+    {
+      "case": "control: full plugin name",
+      "agent": "chaos:senior-council",
+      "expect": []
+    },
+    {
+      "case": "bare name does not load",
+      "agent": "senior-council",
+      "expect": [
+        "has no plugin prefix; use 'chaos:senior-council'"
+      ]
+    },
+    {
+      "case": "other plugin prefix",
+      "agent": "other:senior-council",
+      "expect": [
+        "has no plugin prefix"
+      ]
+    },
+    {
+      "case": "misspelt agent after the prefix",
+      "agent": "chaos:senior-councl",
+      "expect": [
+        "does not resolve to agents/senior-councl.md"
+      ]
+    },
+    {
+      "case": "empty name after the prefix",
+      "agent": "chaos:",
+      "expect": [
+        "does not resolve to agents/<name>.md"
+      ]
+    },
+    {
+      "case": "key with no value",
+      "agent": null,
+      "expect": [
+        "agent must be a non-empty string"
+      ]
+    },
+    {
+      "case": "padded value with a valid name",
+      "agent": " chaos:senior-council ",
+      "expect": [
+        "has leading or trailing spaces"
+      ]
+    },
+    {
+      "case": "padded bare name",
+      "agent": " senior-council",
+      "expect": [
+        "has leading or trailing spaces"
+      ]
+    },
+    {
+      "case": "list value",
+      "agent": [
+        "chaos:senior-council"
+      ],
+      "expect": [
+        "agent must be a non-empty string"
+      ]
+    }
+  ],
+  "lead_note_cases": [
+    {
+      "case": "control: valid lead and helpers",
+      "lead": "lead",
+      "agents": {
+        "lead": "tools:\n  - Task(doc-bard)\n  - Task(pipeline-engineer)\n  - Task(Explore)\n",
+        "doc-bard": "",
+        "pipeline-engineer": ""
+      },
+      "expect": []
+    },
+    {
+      "case": "lead has a tool that is not Task",
+      "lead": "lead",
+      "agents": {
+        "lead": "tools:\n  - Read\n  - Task(doc-bard)\n  - Task(pipeline-engineer)\n  - Task(Explore)\n",
+        "doc-bard": "",
+        "pipeline-engineer": ""
+      },
+      "expect": [
+        "to list only Task(...) tools"
+      ]
+    },
+    {
+      "case": "lead file missing",
+      "lead": "lead",
+      "agents": {
+        "doc-bard": "",
+        "pipeline-engineer": ""
+      },
+      "expect": [
+        "to list only Task(...) tools"
+      ]
+    },
+    {
+      "case": "lead lacks a helper Task entry",
+      "lead": "lead",
+      "agents": {
+        "lead": "tools:\n  - Task(doc-bard)\n  - Task(pipeline-engineer)\n",
+        "doc-bard": "",
+        "pipeline-engineer": ""
+      },
+      "expect": [
+        "has no 'Task(Explore)'"
+      ]
+    },
+    {
+      "case": "helper has a tools line",
+      "lead": "lead",
+      "agents": {
+        "lead": "tools:\n  - Task(doc-bard)\n  - Task(pipeline-engineer)\n  - Task(Explore)\n",
+        "doc-bard": "tools:\n  - Read\n",
+        "pipeline-engineer": ""
+      },
+      "expect": [
+        "agents/doc-bard.md has no `tools:` line, but it has one"
+      ]
+    },
+    {
+      "case": "helper file missing",
+      "lead": "lead",
+      "agents": {
+        "lead": "tools:\n  - Task(doc-bard)\n  - Task(pipeline-engineer)\n  - Task(Explore)\n",
+        "doc-bard": ""
+      },
+      "expect": [
+        "agents/pipeline-engineer.md, which is missing or does not parse"
+      ]
+    }
   ]
 }

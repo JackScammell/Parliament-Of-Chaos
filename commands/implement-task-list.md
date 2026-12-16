@@ -42,7 +42,7 @@ Example:
 
 2. **Load Tasks**:
    - Read `<checkout>/.project-files/roadmap/<item>/tasks.md` (absolute path; Task call to `doc-bard`)
-   - Read `.project-files/roadmap/<item>/Spec.md` for context (same call)
+   - Read `<checkout>/.project-files/roadmap/<item>/Spec.md` for context (absolute path; same call)
    - Identify task dependencies and execution order
 
 ### Phase 2: Council Orchestration (Senior-Council Role)
@@ -63,7 +63,7 @@ For each task:
 
 ### Phase 3: Documentation (Task-Executor Role)
 
-Create `.project-files/roadmap/<item>/work_complete.md`:
+Create `<checkout>/.project-files/roadmap/<item>/work_complete.md` (absolute path; Task call to `doc-bard`):
 - Summary of what was accomplished
 - All files modified/created
 - Agents consulted and review rounds

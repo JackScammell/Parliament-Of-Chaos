@@ -1,6 +1,6 @@
 ---
 description: probe
-agent: chaos:senior-council
+agent: chaos:thin-lead
 ---
 
 > **Lead agent tools.** probe
