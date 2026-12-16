@@ -2985,6 +2985,9 @@ FORK_MARKER_FILES = FORK_REQUIRED_COMMANDS + ("agents/senior-council.md", "agent
 FORK_MIN_COMMANDS = 9
 FORK_LOOP_HEADING = "foreground fan-out"
 FORK_B4_HEADING = "## Out-of-band watchdog"
+# The caller commands must treat a fork result without a verdict for every floor member as
+# INCOMPLETE (a truncated fork is never an approval). Only this sentence keeps that rule in them.
+FORK_CALLER_MARKERS = ("treats the run as incomplete", "never as an approval")
 FORK_POLICY_MARKERS = ("run_in_background: false", "returns a background handle", "without a verdict for every floor member")
 
 
@@ -3057,8 +3060,17 @@ def check_fork_foreground(root: Path, rep: Report) -> None:
         try:
             if not has_foreground_marker((root / r).read_text(encoding="utf-8")):
                 rep.error(r, f"names no foreground dispatch (none of {', '.join(map(repr, FORK_FOREGROUND_MARKERS))})")
+        except OSError as exc:
+            rep.error(r, f"unreadable: {exc}")
+    for r in FORK_REQUIRED_COMMANDS:
+        try:
+            low = (root / r).read_text(encoding="utf-8").lower()
         except OSError:
-            pass  # unreadable files are reported by the scope loop above
+            continue  # reported just above
+        for marker in FORK_CALLER_MARKERS:
+            if marker not in low:
+                rep.error(r, f"missing the caller floor rule text: {marker!r} (a fork result without a "
+                             "verdict for every floor member is INCOMPLETE)")
     # The measure script keeps its own copy of the orchestrator pattern: the copies must agree.
     try:
         m = re.search(r'^ORCHESTRATOR_RE\s*=\s*re\.compile\(r"([^"]+)"', (root / FORK_MEASURE_SCRIPT).read_text(encoding="utf-8"), re.M)
@@ -3073,8 +3085,8 @@ def check_fork_foreground(root: Path, rep: Report) -> None:
         readme = (root / "README.md").read_text(encoding="utf-8")
         if re.search(r"\b(?:have|has|set|sets|with|use|uses)\s+`background:\s*true`", readme, re.I):
             rep.error("README.md", "says reviewers have `background: true`; no agent sets it")
-    except OSError:
-        pass
+    except OSError as exc:
+        rep.error("README.md", f"unreadable: {exc}")
     try:
         opt_lines = (root / "commands/parliament-optimize.md").read_text(encoding="utf-8").split("\n")
         header: list[str] = []
@@ -3090,8 +3102,8 @@ def check_fork_foreground(root: Path, rep: Report) -> None:
                         rep.error(f"commands/parliament-optimize.md:{n}", "audit table asks reviewers to set background: true")
         if not found_row:
             rep.error("commands/parliament-optimize.md", "audit table has no 'background' row under a 'Field' header — the guard would scan nothing")
-    except OSError:
-        pass
+    except OSError as exc:
+        rep.error("commands/parliament-optimize.md", f"unreadable: {exc}")
 
 
 def _fork_helper_self_test(where: str, rep: Report) -> None:
@@ -3105,6 +3117,35 @@ def _fork_helper_self_test(where: str, rep: Report) -> None:
     _, none_loop, none_b4 = _fan_out_without_b4("# t\nplain\n")
     if none_loop or none_b4:
         rep.error(where, "_fan_out_without_b4 reports a heading in text that has none")
+
+
+def _replay_fork_tree(rep: Report) -> None:
+    """Run check_fork_foreground on a made-up tree that holds one defect of each kind and
+    assert that each one is reported (the file-level guards are not proven by the line probes)."""
+    where = str(FORK_DISPATCH_PROBES)
+    files = {
+        "commands/parliament-review.md": "---\ncontext: fork\nagent: chaos:senior-council\n---\nThe fork runs detached.\n",
+        "agents/senior-council.md": "---\nname: senior-council\n---\nNo marker here.\n",
+        ".claude/rules/fan-out-policy.md": "# Policy\n## Other\nplain\n",
+        FORK_MEASURE_SCRIPT: 'ORCHESTRATOR_RE = re.compile(r"^(senior-council)$")\n',
+        "README.md": "Reviewers have `background: true`.\n",
+        "commands/parliament-optimize.md": "| Field | Default | Reviewers |\n| background | false | true |\n",
+    }
+    want = ("fork orchestrator scope too small", "old detached-dispatch wording", "names no foreground dispatch",
+            "not found", "missing required fork rule text", "differs from FORK_ORCHESTRATOR_RE",
+            "missing the caller floor rule text", "says reviewers have", "audit table asks reviewers")
+    with tempfile.TemporaryDirectory(prefix="conformance-c16-") as tmp:
+        root = Path(tmp)
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        sub = Report()
+        check_fork_foreground(root, sub)
+    got = [msg for sev, _, msg in sub.rows if sev == "ERROR"]
+    for needle in want:
+        if not any(needle in m for m in got):
+            rep.error(where, f"check 16 file walk drifted: a seeded defect gave no error containing {needle!r}")
 
 
 def _replay_fork_dispatch_probes(root: Path, rep: Report) -> None:
@@ -3127,6 +3168,10 @@ def _replay_fork_dispatch_probes(root: Path, rep: Report) -> None:
             rep.error(where, f"line {lineno}: FALSE POSITIVE — {probe!r} is accepted wording but check 16 fires")
     if seen == 0:
         rep.error(where, "probe corpus contains no probes")
+    _replay_fork_tree(rep)
+
+
+# --------------------------------------------------------------------------
 # Check 15 — command agents (#228)
 # --------------------------------------------------------------------------
 

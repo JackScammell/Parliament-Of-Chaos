@@ -1,4 +1,4 @@
-# Probe corpus for scripts/ci/conformance.py check 15 (fork-foreground-dispatch).
+# Probe corpus for scripts/ci/conformance.py check 16 (fork-foreground-dispatch).
 #
 # Replayed by check 8 (probe-corpus) on every gate run, through the SAME predicate
 # the real check uses (scan_fork_dispatch_line).

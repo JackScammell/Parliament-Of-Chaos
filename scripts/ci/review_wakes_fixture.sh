@@ -26,6 +26,10 @@
 #           unattributed 0
 #   case G  (sess-H) a Skill request that follows a notification in the same turn
 #           starts a new run and is a wake of that run: run 1 wake_requests 0, run 2 wake_requests 1, session_wake_requests 1
+#   case H  (sess-I) a run with no fork does not take the fork of the next run (run 1
+#           fork_requests 0, run 2 fork_requests 1); a child with only parentAgentId binds to no run
+#   case I  (sess-J) a notification for an id that a main-session tool result holds counts for
+#           that run (wake_requests 1); one for an id that nothing holds is unattributed (1)
 #   no-leak no transcript text in stdout or stderr (a private marker is grepped)
 #   no-root a --root that does not exist exits 2
 # ============================================================================
@@ -47,7 +51,7 @@ CASES=0
 pass() { CASES=$((CASES + 1)); echo "ok   $1"; }
 fail() { CASES=$((CASES + 1)); FAILURES=$((FAILURES + 1)); echo "FAIL $1: $2"; }
 
-if python3 -I "$TOOL" --root "$ROOT" --json >"$WORK/out.json" 2>"$WORK/err"; then
+if python3 -I "$TOOL" --root "$ROOT" --all-projects --json >"$WORK/out.json" 2>"$WORK/err"; then
   python3 -I - "$WORK/out.json" >"$WORK/check.txt" <<'PY'
 import json, sys
 res = json.load(open(sys.argv[1]))
@@ -59,7 +63,7 @@ def run(si, ri=0):
 def want(name, got, exp):
     print(("ok   " if got == exp else "FAIL ") + f"{name}: got {got!r}, want {exp!r}")
 
-want("case A session count", len(s), 7)
+want("case A session count", len(s), 9)
 a = run(0)
 want("case A main_requests", a["main_requests"], 5)
 want("case A wake_requests", a["wake_requests"], 3)
@@ -105,6 +109,13 @@ want("case G run count", len(h), 2)
 want("case G run 2 wake_requests", h[1]["wake_requests"], 1)
 want("case G run 1 wake_requests", h[0]["wake_requests"], 0)
 want("case G session_wake_requests", s[6]["session_wake_requests"], 1)
+i1, i2 = s[7]["runs"]
+want("case H run 1 fork_requests", i1["fork_requests"], 0)
+want("case H run 2 fork_requests", i2["fork_requests"], 1)
+j = run(8)
+want("case I run wake_requests", j["wake_requests"], 1)
+want("case I session_wake_requests", s[8]["session_wake_requests"], 2)
+want("case I unattributed", s[8]["unattributed"], 1)
 PY
   if grep -q '^FAIL' "$WORK/check.txt"; then
     FAILURES=$((FAILURES + $(grep -c '^FAIL' "$WORK/check.txt")))
@@ -116,7 +127,9 @@ else
 fi
 
 # no-leak: counts only
-python3 -I "$TOOL" --root "$ROOT" >"$WORK/text.out" 2>"$WORK/text.err"
+if ! python3 -I "$TOOL" --root "$ROOT" --all-projects >"$WORK/text.out" 2>"$WORK/text.err"; then
+  fail "text" "the text run exited non-zero: $(head -c 300 "$WORK/text.err")"
+fi
 if grep -q "$MARKER" "$WORK/out.json" "$WORK/err" "$WORK/text.out" "$WORK/text.err"; then
   fail "no-leak" "transcript text reached the output"
 else
@@ -125,7 +138,9 @@ fi
 if grep -q "review runs" "$WORK/text.out"; then pass "text output names the run count"; else fail "text" "no run count"; fi
 
 # --project limits the walk; an unknown project exits 2
-python3 -I "$TOOL" --root "$ROOT" --project proj --json >"$WORK/proj.json" 2>/dev/null
+if ! python3 -I "$TOOL" --root "$ROOT" --project proj --json >"$WORK/proj.json" 2>"$WORK/proj.err"; then
+  fail "--project" "the run exited non-zero: $(head -c 300 "$WORK/proj.err")"
+fi
 if cmp -s "$WORK/proj.json" "$WORK/out.json"; then pass "--project proj equals the full walk"; else fail "--project" "figures differ"; fi
 python3 -I "$TOOL" --root "$ROOT" --project nope >/dev/null 2>&1
 if [ $? -eq 2 ]; then pass "--project unknown exits 2"; else fail "--project" "expected exit 2"; fi
@@ -134,8 +149,28 @@ for bad in .. . "$ROOT" proj/sess-A; do
   if [ $? -eq 2 ]; then pass "--project $(basename "$bad") leaving --root exits 2"; else fail "--project" "expected exit 2 for a path value"; fi
 done
 
+# neither --project nor --all-projects exits 2 (the tool does not walk every project by default)
+python3 -I "$TOOL" --root "$ROOT" >/dev/null 2>&1
+if [ $? -eq 2 ]; then pass "no scope flag exits 2"; else fail "scope" "expected exit 2"; fi
+python3 -I "$TOOL" --root "$ROOT" --project proj --all-projects >/dev/null 2>&1
+if [ $? -eq 2 ]; then pass "both scope flags exit 2"; else fail "scope" "expected exit 2 for both flags"; fi
+
+# an unreadable subagents folder gives no traceback and no path (skipped when chmod does not bind, e.g. as root)
+UNREAD="$WORK/unread/proj"
+mkdir -p "$UNREAD/s/subagents"
+echo '{"type":"user","message":{"role":"user","content":"x"}}' >"$UNREAD/s.jsonl"
+chmod 000 "$UNREAD/s/subagents"
+if [ -r "$UNREAD/s/subagents" ]; then
+  echo "skip unreadable subagents folder (chmod does not bind)"
+else
+  python3 -I "$TOOL" --root "$WORK/unread" --all-projects >"$WORK/unread.out" 2>"$WORK/unread.err"
+  rc=$?
+  if [ $rc -eq 0 ] && ! grep -q "Traceback\|$WORK" "$WORK/unread.out" "$WORK/unread.err"; then pass "unreadable subagents folder prints no path"; else fail "unreadable" "exit $rc or a path in the output"; fi
+fi
+chmod 755 "$UNREAD/s/subagents"
+
 # no-root
-python3 -I "$TOOL" --root "$WORK/does-not-exist" >/dev/null 2>&1
+python3 -I "$TOOL" --root "$WORK/does-not-exist" --all-projects >/dev/null 2>&1
 if [ $? -eq 2 ]; then pass "no-root exits 2"; else fail "no-root" "expected exit 2"; fi
 
 echo "review_wakes fixture: $CASES checks, $FAILURES failed"

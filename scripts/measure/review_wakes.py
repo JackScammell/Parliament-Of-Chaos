@@ -26,7 +26,8 @@ A task-notification arrives as a `user` record or as an `attachment` record of t
 main-session request up to the next typed prompt or notification is a wake request.
 A notification belongs to the run whose fork transcript holds its task id, or whose
 main-session tool results hold it. When no transcript holds an id, it is unattributed.
-A notification with no task id belongs to the latest run that started before it. A request that is not in any run counts only in the session
+A notification with no task id starts no wake (only the hand-back of a subagent
+transcript does). A request that is not in any run counts only in the session
 totals. A typed `/chaos:...` start has no `Skill` record: it is not detected,
 and the tool prints the number of wake requests outside any run as `unattributed`.
 
@@ -38,12 +39,12 @@ that an `Agent` call starts is never a run fork. A run takes the first unclaimed
 `Skill` request of the run and before the `Skill` request of the next run. A fork
 outside every run window (for example one started by `/chaos:ask-council`) belongs
 to no run. ORCHESTRATOR_RE must equal FORK_ORCHESTRATOR_RE in scripts/ci/conformance.py
-(check 15 compares them).
+(check 16, fork-foreground-dispatch, compares them).
 
 PRIVACY: the script prints counts only. It never prints transcript text, prompts,
 file content, ids or paths. Of a fork transcript it keeps only the task ids (the
-`agentId: <id>` tokens of its tool results) and counts. Use --project to read one
-project folder under the root and not all of them.
+`agentId: <id>` tokens of its tool results) and counts. Name one project folder
+with --project; --all-projects is the only way to read every folder under the root.
 """
 
 from __future__ import annotations
@@ -135,6 +136,11 @@ def notification_ids(rec) -> list[str]:
     return ids
 
 
+def request_key(rec: dict, msg: dict, n: int) -> str:
+    """One dedupe key for an assistant record: the same rule in the main session and in forks."""
+    return rec.get("requestId") or msg.get("id") or f"_rec{n}"
+
+
 def build_session(path: str):
     """Group the main-session records into ordered events.
 
@@ -150,7 +156,7 @@ def build_session(path: str):
             msg = rec.get("message")
             if not isinstance(msg, dict):
                 continue
-            rid = rec.get("requestId") or msg.get("id") or f"_rec{n}"
+            rid = request_key(rec, msg, n)
             n += 1
             req = reqs.get(rid)
             if req is None:
@@ -183,13 +189,21 @@ def build_session(path: str):
     return events
 
 
+def safe_listdir(path: str) -> list[str]:
+    """os.listdir that gives [] on an error, so no traceback prints a path."""
+    try:
+        return os.listdir(path)
+    except OSError:
+        return []
+
+
 def find_forks(session_dir: str):
     """Return fork transcripts as dicts, sorted by first timestamp."""
     forks = []
     sub = os.path.join(session_dir, "subagents")
     if not os.path.isdir(sub):
         return forks
-    for name in sorted(os.listdir(sub)):
+    for name in sorted(safe_listdir(sub)):
         if not (name.startswith("agent-") and name.endswith(".meta.json")):
             continue
         meta_path = os.path.join(sub, name)
@@ -220,7 +234,7 @@ def find_forks(session_dir: str):
                 msg = rec.get("message")
                 if not isinstance(msg, dict):
                     continue
-                rid = rec.get("requestId") or msg.get("id") or f"_rec{n}"
+                rid = request_key(rec, msg, n)
                 n += 1
                 req = reqs.setdefault(rid, {"tok": None, "reviewers": 0})
                 if isinstance(msg.get("usage"), dict):
@@ -273,7 +287,7 @@ def measure_session(path: str, forks: list) -> dict:
     sub_dir = os.path.join(path[: -len(".jsonl")], "subagents")
     sub_ids = set()
     if os.path.isdir(sub_dir):
-        sub_ids = {n[len("agent-"):-len(".jsonl")] for n in os.listdir(sub_dir)
+        sub_ids = {n[len("agent-"):-len(".jsonl")] for n in safe_listdir(sub_dir)
                    if n.startswith("agent-") and n.endswith(".jsonl")}
     starts = [e["ts"] for k, e in events if k == "req" and e["skills"]]
     fork_for_run = bind_forks(starts, forks)
@@ -372,8 +386,7 @@ def add_request(run: dict, read: int, wake: bool) -> None:
 
 def attribute(notes: list, runs: list):
     """Return the run of a notification. Fork task ids first, then ids in main-session tool
-    results. An id that no run holds gives None (unattributed); a notification with no id
-    at all goes to the latest run."""
+    results. An id that no run holds gives None (unattributed)."""
     ids = [t for t in notes if t]
     for tid in ids:
         for r in runs:
@@ -384,9 +397,7 @@ def attribute(notes: list, runs: list):
         for r in runs:
             if tid in r["main_ids"]:
                 return r
-    if ids:
-        return None
-    return runs[-1] if runs else None
+    return None
 
 
 def public_run(run: dict) -> dict:
@@ -425,7 +436,8 @@ def render_text(res: dict) -> str:
             lines.append(
                 f"  Run {j}: main {r['main_requests']} requests ({r['wake_requests']} wakes, "
                 f"{r['main_cache_read_tokens']} cache-read tokens) | fork {r['fork_requests']} requests "
-                f"({r['fork_cache_read_tokens']} cache-read tokens, {r['fork_turns']} fork turns), {r['fork_handbacks']} hand-backs | "
+                f"({r['fork_cache_read_tokens']} cache-read tokens, {r['fork_turns']} fork turns), "
+                f"{r['fork_handbacks']} hand-backs | "
                 f"{r['reviewer_dispatches']} reviewer calls in {r['reviewer_batches']} batches"
             )
     return "\n".join(lines) if lines else "No sessions found"
@@ -436,11 +448,20 @@ def main(argv=None) -> int:
     ap.add_argument("--root", default=os.path.expanduser("~/.claude/projects"),
                     help="Claude Code projects folder (default: ~/.claude/projects)")
     ap.add_argument("--project", default=None,
-                    help="read only this project folder under --root (default: all projects)")
+                    help="read only this project folder under --root")
+    ap.add_argument("--all-projects", action="store_true",
+                    help="read every project folder under --root (needed when --project is not given)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
     if not os.path.isdir(args.root):
         print("ERROR: --root is not a folder", file=sys.stderr)
+        return 2
+    if args.project and args.all_projects:
+        print("ERROR: use --project or --all-projects, not both", file=sys.stderr)
+        return 2
+    if not args.project and not args.all_projects:
+        print("ERROR: name one project folder with --project, or pass --all-projects to read all of them",
+              file=sys.stderr)
         return 2
     if args.project and (os.path.isabs(args.project) or os.sep in args.project or "/" in args.project
                          or args.project in (".", "..")):
