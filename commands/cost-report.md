@@ -277,7 +277,8 @@ A *part* is the main thread or one agent.
      USD can be wrong.
 - **The run to come** (`estimate`): the agent's `model:` line. A forked command
   (`context: fork`) runs its main thread as the command's `agent:`, so use that agent's
-  `model:` line. Both orchestrators are `inherit` today. Remove the `chaos:` prefix from the `agent:` value before you look up `agents/<name>.md`.
+  `model:` line. Both orchestrators are `inherit` today. Remove the `chaos:` prefix from the
+  `agent:` value before you look up `agents/<name>.md`.
 - **The session model** (for `inherit`): the `--session-model <name>` flag on `estimate`.
   Else the `model` attribute on the newest main-thread `api_request` record (one with no
   `agent_id`) in the current session. Else `unknown`.

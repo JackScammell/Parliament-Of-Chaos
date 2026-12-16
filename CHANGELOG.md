@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Forked commands load their lead agent (#228).** The twelve commands with an `agent:` line now name the agent with the plugin name (`chaos:senior-council`, `chaos:deliberation-conductor`, `chaos:project-oracle`, `chaos:scope-weaver`). A bare name did not load, so the command ran as a general-purpose agent with no turn limit and the wrong effort. The forked commands hand each file, `git` and `gh` step to a helper agent, because the lead agent has only Task calls. The helpers work on the checkout by absolute path. New conformance check 15 (`command-agents`) fails when an `agent:` line has no `chaos:` prefix or names an agent that does not exist. It also checks the lead agent tools note against the agent files.
+
 ## [1.40.0] - 2026-12-15
 
 ### Added

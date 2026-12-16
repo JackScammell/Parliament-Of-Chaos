@@ -1112,40 +1112,6 @@ def check_manifest(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
-# Check 15 — command agents (#228)
-# --------------------------------------------------------------------------
-
-PLUGIN_PREFIX = "chaos:"
-
-
-def command_agent_errors(fm_agent, agent_stems) -> list[str]:
-    """Errors for one command's `agent:` value. Pure, so the probe corpus can
-    replay it. A bare name does not load: plugin agents load as `chaos:<name>`."""
-    if not isinstance(fm_agent, str) or not fm_agent.strip():
-        return [f"agent must be a non-empty string 'chaos:<name>', got {fm_agent!r}"]
-    if not fm_agent.startswith(PLUGIN_PREFIX):
-        return [f"agent {fm_agent!r} has no plugin prefix; use '{PLUGIN_PREFIX}{fm_agent}'"]
-    name = fm_agent[len(PLUGIN_PREFIX):]
-    if not name or name not in agent_stems:
-        return [f"agent {fm_agent!r} does not resolve to agents/{name or '<name>'}.md"]
-    return []
-
-
-def check_command_agents(root: Path, rep: Report) -> None:
-    stems = {f.stem for f in (root / "agents").glob("*.md")}
-    for cmd in sorted((root / "commands").glob("*.md")):
-        cp = rel(root, cmd)
-        try:
-            fm = read_frontmatter(cmd)
-        except (ValueError, yaml.YAMLError):
-            continue  # check 3 reports a frontmatter that does not parse
-        if "agent" not in fm:
-            continue
-        for msg in command_agent_errors(fm["agent"], stems):
-            rep.error(cp, msg)
-
-
-# --------------------------------------------------------------------------
 # Check 4 — version sync (RELEASE_INSTRUCTIONS.md pre-release rule)
 # --------------------------------------------------------------------------
 
@@ -1694,13 +1660,18 @@ def _replay_command_agent_probes(root: Path, rep: Report) -> None:
     sub = Report()
     check_command_agents(tree, sub)
     got_files = sorted(Path(path).name for sev, path, _ in sub.rows if sev == "ERROR")
-    want_files = ["bad.md", "unknown.md"]
-    if got_files != want_files or sub.count("WARN") != 0 or len(sub.rows) != 2:
+    want_files = corpus.get("tree_expect_errors")
+    if not isinstance(want_files, list) or not want_files:
+        rep.error(where, "probe corpus has no 'tree_expect_errors' list — check 15's file walk is unproven")
+        return
+    if got_files != sorted(want_files) or sub.count("WARN") != 0 or len(sub.rows) != len(want_files):
         rep.error(
             str(COMMAND_AGENT_TREE),
             f"check 15 file walk drifted: expected ERROR rows for {want_files} and nothing else, "
             f"got {[(s, Path(p).name) for s, p, _ in sub.rows] or ['(none)']}",
         )
+    if not any(fn is check_command_agents for _, _, fn in CHECKS):
+        rep.error(where, "check_command_agents is not in CHECKS — check 15 does not run")
 
 
 def _replay_model_prices_probes(root: Path, rep: Report) -> None:
@@ -2947,6 +2918,76 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
         if not all(any(w in g for g in got) for w in want) or not all(any(w in g for w in want) for g in got):
             rep.error(where, f"case {name!r}: check 13 drifted — expected errors containing "
                              f"{want or ['(none)']}, got {got or ['(none)']}")
+
+
+# --------------------------------------------------------------------------
+# Check 15 — command agents (#228)
+# --------------------------------------------------------------------------
+
+# Must match the `name` key of .claude-plugin/plugin.json plus ':'.
+PLUGIN_PREFIX = "chaos:"
+LEAD_NOTE = "> **Lead agent tools.**"
+LEAD_HELPERS = ("doc-bard", "pipeline-engineer")
+LEAD_TASKS = ("Task(doc-bard)", "Task(pipeline-engineer)", "Task(Explore)")
+
+
+def command_agent_errors(fm_agent, agent_stems) -> list[str]:
+    """Errors for one command's `agent:` value. Pure, so the probe corpus can
+    replay it. A bare name does not load: plugin agents load as `chaos:<name>`."""
+    if not isinstance(fm_agent, str) or not fm_agent.strip():
+        return [f"agent must be a non-empty string 'chaos:<name>', got {fm_agent!r}"]
+    value = fm_agent.strip()
+    if not value.startswith(PLUGIN_PREFIX):
+        return [f"agent {fm_agent!r} has no plugin prefix; use '{PLUGIN_PREFIX}{value}'"]
+    name = value[len(PLUGIN_PREFIX):]
+    if not name or name not in agent_stems:
+        return [f"agent {fm_agent!r} does not resolve to agents/{name or '<name>'}.md"]
+    return []
+
+
+def _agent_fm(root: Path, name: str):
+    try:
+        return read_frontmatter(root / "agents" / f"{name}.md")
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+
+
+def lead_note_errors(root: Path, agent: str) -> list[str]:
+    """A command with the Lead agent tools note must have a lead agent whose
+    tools are only Task(...) calls and that lists the helpers the note names,
+    and helpers that have no `tools:` line, as the note says."""
+    out = []
+    lead = _agent_fm(root, agent)
+    tools = lead.get("tools") if lead else None
+    if not isinstance(tools, list) or not all(isinstance(x, str) and x.startswith("Task(") for x in tools):
+        out.append(f"the Lead agent tools note needs agents/{agent}.md to list only Task(...) tools")
+    else:
+        for need in LEAD_TASKS:
+            if need not in tools:
+                out.append(f"the Lead agent tools note names a helper, but agents/{agent}.md has no '{need}'")
+    for helper in LEAD_HELPERS:
+        fm = _agent_fm(root, helper)
+        if fm is not None and "tools" in fm:
+            out.append(f"the Lead agent tools note says agents/{helper}.md has no `tools:` line, but it has one")
+    return out
+
+
+def check_command_agents(root: Path, rep: Report) -> None:
+    stems = {f.stem for f in (root / "agents").glob("*.md")}
+    for cmd in sorted((root / "commands").glob("*.md")):
+        cp = rel(root, cmd)
+        try:
+            fm = read_frontmatter(cmd)
+        except (ValueError, yaml.YAMLError):
+            continue  # check 3 reports a frontmatter that does not parse
+        if "agent" not in fm:
+            continue
+        errs = command_agent_errors(fm["agent"], stems)
+        for msg in errs:
+            rep.error(cp, msg)
+        if not errs and LEAD_NOTE in cmd.read_text(encoding="utf-8"):
+            for msg in lead_note_errors(root, fm["agent"].strip()[len(PLUGIN_PREFIX):]):
+                rep.error(cp, msg)
 
 
 # --------------------------------------------------------------------------
