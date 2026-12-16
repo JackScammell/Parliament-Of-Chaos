@@ -55,6 +55,10 @@ imply security review coverage the conductor could not actually dispatch. The
 remaining seven reviewers are intentionally excluded: full-panel code review is
 `/parliament-review`'s job, not a debate's.
 
+Dispatch every member in the foreground (`run_in_background: false`), as the **foreground fan-out** loop in
+`.claude/rules/fan-out-policy.md` says. Apply rule (iii) of that file (turn reserve): with two turns left
+and a floor member without a verdict, dispatch nothing more and return `INCOMPLETE`.
+
 ## Role
 
 Conduct formal multi-agent deliberations with:

@@ -85,6 +85,8 @@ def parse_weights(text: str) -> dict:
     return weights
 
 
+# parse_ts, usage_tokens and tool_result_texts are also imported by
+# scripts/measure/review_wakes.py (#219): a rename here breaks that script.
 def parse_ts(value) -> float | None:
     if not isinstance(value, str):
         return None

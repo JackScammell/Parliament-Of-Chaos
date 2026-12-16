@@ -45,7 +45,7 @@ Checks (see --list-checks):
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12 and 13 are replayed against the committed
+                             10, 11, 12, 13 and 15 are replayed against the committed
                              probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
@@ -114,6 +114,17 @@ Checks (see --list-checks):
                              bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1,
                              so CI runs the moot, ward and findings tests
+ 15. fork-foreground-dispatch — (#219) no detached-dispatch wording in the fork
+                             orchestrator commands, the two orchestrator
+                             agents, agent-standards.md and fan-out-policy.md
+                             (minus its out-of-band watchdog section); the loop
+                             heading and the rule markers are present; the
+                             required commands and senior-council.md name the
+                             foreground dispatch; ORCHESTRATOR_RE in
+                             scripts/measure/review_wakes.py equals
+                             FORK_ORCHESTRATOR_RE; README.md and
+                             parliament-optimize.md do not tell reviewers to
+                             set background: true
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -2896,8 +2907,12 @@ FORK_DISPATCH_PATTERNS = (
     r"harness failure notification",
 )
 FORK_DISPATCH_RES = tuple(re.compile(x, re.IGNORECASE) for x in FORK_DISPATCH_PATTERNS)
+# Same pattern as ORCHESTRATOR_RE in scripts/measure/review_wakes.py; the check compares them.
 FORK_ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor)$")
+FORK_MEASURE_SCRIPT = "scripts/measure/review_wakes.py"
+FORK_FOREGROUND_MARKERS = ("run_in_background: false", "foreground fan-out")
 FORK_REQUIRED_COMMANDS = ("commands/parliament-review.md", "commands/summon-council.md")
+FORK_MARKER_FILES = FORK_REQUIRED_COMMANDS + ("agents/senior-council.md", "agents/deliberation-conductor.md")
 FORK_MIN_COMMANDS = 9
 FORK_LOOP_HEADING = "foreground fan-out"
 FORK_B4_HEADING = "## Out-of-band watchdog"
@@ -2907,6 +2922,12 @@ FORK_POLICY_MARKERS = ("run_in_background: false", "returns a background handle"
 def scan_fork_dispatch_line(line: str) -> list[str]:
     """Return the pattern text of every old-model regex that matches `line`."""
     return [rx.pattern for rx in FORK_DISPATCH_RES if rx.search(line)]
+
+
+def has_foreground_marker(text: str) -> bool:
+    """True when the text names the foreground dispatch (positive marker, not old wording)."""
+    low = text.lower()
+    return any(m in low for m in FORK_FOREGROUND_MARKERS)
 
 
 def _fan_out_without_b4(text: str) -> tuple[str, bool, bool]:
@@ -2962,23 +2983,64 @@ def check_fork_foreground(root: Path, rep: Report) -> None:
         for n, line in enumerate(text.split("\n"), 1):
             for pat in scan_fork_dispatch_line(line):
                 rep.error(f"{r}:{n}", f"old detached-dispatch wording (/{pat}/) — a fork dispatches in the foreground")
+    # Positive marker: the commands and the senior-council agent must name the foreground dispatch.
+    for r in FORK_MARKER_FILES:
+        try:
+            if not has_foreground_marker((root / r).read_text(encoding="utf-8")):
+                rep.error(r, f"names no foreground dispatch (none of {', '.join(map(repr, FORK_FOREGROUND_MARKERS))})")
+        except OSError:
+            pass  # unreadable files are reported by the scope loop above
+    # The measure script keeps its own copy of the orchestrator pattern: the copies must agree.
+    try:
+        m = re.search(r'^ORCHESTRATOR_RE\s*=\s*re\.compile\(r"([^"]+)"', (root / FORK_MEASURE_SCRIPT).read_text(encoding="utf-8"), re.M)
+        if m is None:
+            rep.error(FORK_MEASURE_SCRIPT, "ORCHESTRATOR_RE not found — cannot compare it with FORK_ORCHESTRATOR_RE")
+        elif m.group(1) != FORK_ORCHESTRATOR_RE.pattern:
+            rep.error(FORK_MEASURE_SCRIPT, f"ORCHESTRATOR_RE differs from FORK_ORCHESTRATOR_RE in conformance.py ({m.group(1)!r})")
+    except OSError as exc:
+        rep.error(FORK_MEASURE_SCRIPT, f"unreadable: {exc}")
     # Docs must not say that reviewers set background: true (see check 1).
     try:
-        if "have `background: true`" in (root / "README.md").read_text(encoding="utf-8"):
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        if re.search(r"\b(?:have|has|set|sets|with|use|uses)\s+`background:\s*true`", readme, re.I):
             rep.error("README.md", "says reviewers have `background: true`; no agent sets it")
     except OSError:
         pass
     try:
-        for n, line in enumerate((root / "commands/parliament-optimize.md").read_text(encoding="utf-8").split("\n"), 1):
+        opt_lines = (root / "commands/parliament-optimize.md").read_text(encoding="utf-8").split("\n")
+        header: list[str] = []
+        found_row = False
+        for n, line in enumerate(opt_lines, 1):
             cells = [c.strip() for c in line.split("|")]
-            if len(cells) > 4 and cells[1] == "background" and cells[4] == "true":
-                rep.error(f"commands/parliament-optimize.md:{n}", "audit table asks reviewers to set background: true")
+            if len(cells) > 2 and cells[1] == "Field":
+                header = cells
+            elif header and len(cells) > 2 and cells[1] == "background":
+                found_row = True
+                for idx, cell in enumerate(cells[2:], 2):
+                    if idx < len(header) and header[idx].lower().startswith("reviewers") and cell.lower().startswith("true"):
+                        rep.error(f"commands/parliament-optimize.md:{n}", "audit table asks reviewers to set background: true")
+        if not found_row:
+            rep.error("commands/parliament-optimize.md", "audit table has no 'background' row under a 'Field' header — the guard would scan nothing")
     except OSError:
         pass
 
 
+def _fork_helper_self_test(where: str, rep: Report) -> None:
+    """Self-test of the two helpers of check 15 on short made-up text."""
+    if has_foreground_marker("dispatch is detached") or not has_foreground_marker("Use `run_in_background: false`."):
+        rep.error(where, "has_foreground_marker drifted — it must find the positive marker and nothing else")
+    sample = "# t\n## The foreground fan-out loop\nbody\n## Out-of-band watchdog\nreconcile-on-notification\n## Next\nafter\n"
+    cut, saw_loop, saw_b4 = _fan_out_without_b4(sample)
+    if "reconcile-on-notification" in cut or "after" not in cut or not (saw_loop and saw_b4):
+        rep.error(where, "_fan_out_without_b4 drifted — it must cut only the B4 section and report both headings")
+    _, none_loop, none_b4 = _fan_out_without_b4("# t\nplain\n")
+    if none_loop or none_b4:
+        rep.error(where, "_fan_out_without_b4 reports a heading in text that has none")
+
+
 def _replay_fork_dispatch_probes(root: Path, rep: Report) -> None:
     where = str(FORK_DISPATCH_PROBES)
+    _fork_helper_self_test(where, rep)
     path = root / FORK_DISPATCH_PROBES
     if not path.is_file():
         rep.error(where, "probe corpus is missing — check 15 is unproven")
@@ -3015,7 +3077,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12 and 13 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13 and 15 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),

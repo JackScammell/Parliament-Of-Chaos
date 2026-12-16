@@ -29,10 +29,16 @@ and the tool prints the number of wake requests outside any run as `unattributed
 
 The fork of a run is the subagent transcript whose meta `agentType` is a fork
 orchestrator (`senior-council` or `deliberation-conductor`, with or without the
-`chaos:` prefix). Forks are matched to runs in time order.
+`chaos:` prefix). A run takes the first unclaimed fork that starts at or after the
+`Skill` request of the run and before the `Skill` request of the next run. A fork
+outside every run window (for example one started by `/chaos:ask-council`) belongs
+to no run. ORCHESTRATOR_RE must equal FORK_ORCHESTRATOR_RE in scripts/ci/conformance.py
+(check 15 compares them).
 
 PRIVACY: the script prints counts only. It never prints transcript text, prompts,
-file content, ids or paths.
+file content, ids or paths. Of a fork transcript it keeps only the task ids (the
+`agentId: <id>` tokens of its tool results) and counts. Use --project to read one
+project folder under the root and not all of them.
 """
 
 from __future__ import annotations
@@ -50,6 +56,7 @@ RUN_COMMANDS = {"chaos:parliament-review", "chaos:summon-council"}
 ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor)$")
 REVIEWER_RE = re.compile(r"^(chaos:)?grumpy-")
 TASK_ID_RE = re.compile(r"<task-id>([^<]+)</task-id>")
+AGENT_ID_RE = re.compile(r"agentId:\s*([A-Za-z0-9_.-]+)")
 
 
 def read_records(path: str):
@@ -169,8 +176,9 @@ def find_forks(session_dir: str):
         recs = read_records(jsonl)
         reqs: dict[str, dict] = {}
         dispatches = 0
-        text_blobs: list[str] = []
+        task_ids: set[str] = set()
         first_ts = None
+        n = 0
         for rec in recs:
             ts = parse_ts(rec.get("timestamp"))
             if ts is not None and (first_ts is None or ts < first_ts):
@@ -179,7 +187,8 @@ def find_forks(session_dir: str):
                 msg = rec.get("message")
                 if not isinstance(msg, dict):
                     continue
-                rid = rec.get("requestId") or msg.get("id") or f"_rec{len(reqs)}"
+                rid = rec.get("requestId") or msg.get("id") or f"_rec{n}"
+                n += 1
                 req = reqs.setdefault(rid, {"tok": None, "reviewers": 0})
                 if isinstance(msg.get("usage"), dict):
                     req["tok"] = usage_tokens(msg["usage"])
@@ -190,7 +199,8 @@ def find_forks(session_dir: str):
                         req["reviewers"] += 1
                         dispatches += 1
             elif rec.get("type") == "user":
-                text_blobs.extend(user_texts(rec))
+                for text in user_texts(rec):
+                    task_ids.update(AGENT_ID_RE.findall(text))
         batches = sum(1 for r in reqs.values() if r["reviewers"] > 0)
         forks.append({
             "first_ts": first_ts if first_ts is not None else 0.0,
@@ -199,15 +209,16 @@ def find_forks(session_dir: str):
             "cache_read": sum((r["tok"] or {}).get("read", 0) for r in reqs.values()),
             "dispatches": dispatches,
             "batches": batches,
-            "blob": "\n".join(text_blobs),
+            "task_ids": task_ids,
         })
     forks.sort(key=lambda f: (f["first_ts"], f["name"]))
     return forks
 
 
-def measure(root: str) -> dict:
+def measure(root: str, project: str | None = None) -> dict:
     sessions = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    walk_root = os.path.join(root, project) if project else root
+    for dirpath, dirnames, filenames in os.walk(walk_root):
         dirnames.sort()
         if os.path.basename(dirpath) == "subagents":
             dirnames[:] = []
@@ -224,10 +235,10 @@ def measure(root: str) -> dict:
 
 
 def measure_session(path: str, forks: list) -> dict:
-    """Assign forks to runs in time order, then attribute wakes by task id."""
+    """Bind each run to a fork by time, then attribute wakes by task id."""
     events = build_session(path)
-    run_count = sum(1 for k, e in events if k == "req" and e["skills"])
-    fork_for_run = {i: forks[i] for i in range(min(run_count, len(forks)))}
+    starts = [e["ts"] for k, e in events if k == "req" and e["skills"]]
+    fork_for_run = bind_forks(starts, forks)
     runs: list[dict] = []
     by_skill_id: dict[str, dict] = {}
     session_requests = 0
@@ -277,6 +288,26 @@ def measure_session(path: str, forks: list) -> dict:
             "unattributed": unattributed, "forks": forks}
 
 
+def bind_forks(starts: list, forks: list) -> dict:
+    """Map run index to the first unclaimed fork that starts inside the run window.
+
+    The window of a run opens at its Skill request and closes at the Skill request of
+    the next run. A fork outside every window (a fork of another command) is not bound.
+    """
+    bound: dict = {}
+    claimed: set[int] = set()
+    for i, start in enumerate(starts):
+        lo = start if start is not None else float("-inf")
+        nxt = starts[i + 1] if i + 1 < len(starts) else None
+        hi = nxt if nxt is not None else float("inf")
+        for j, f in enumerate(forks):
+            if j not in claimed and lo <= f["first_ts"] < hi:
+                bound[i] = f
+                claimed.add(j)
+                break
+    return bound
+
+
 def new_run(index: int, fork) -> dict:
     return {"index": index, "fork": fork, "main_requests": 0, "wake_requests": 0, "main_cache_read_tokens": 0,
             "fork_handbacks": 0, "handback_seen": False, "post_done": False}
@@ -295,7 +326,7 @@ def attribute(notes: list, runs: list):
             continue
         for r in runs:
             f = r["fork"]
-            if f is not None and tid in f["blob"]:
+            if f is not None and tid in f["task_ids"]:
                 return r
     return runs[-1] if runs else None
 
@@ -309,7 +340,6 @@ def public_run(run: dict) -> dict:
         "fork_requests": f.get("requests", 0),
         "fork_cache_read_tokens": f.get("cache_read", 0),
         "fork_handbacks": run["fork_handbacks"],
-        "fork_turns": f.get("requests", 0),
         "reviewer_dispatches": f.get("dispatches", 0),
         "reviewer_batches": f.get("batches", 0),
     }
@@ -336,8 +366,8 @@ def render_text(res: dict) -> str:
             lines.append(
                 f"  Run {j}: main {r['main_requests']} requests ({r['wake_requests']} wakes, "
                 f"{r['main_cache_read_tokens']} cache-read tokens) | fork {r['fork_requests']} requests "
-                f"({r['fork_cache_read_tokens']} cache-read tokens), {r['fork_handbacks']} hand-backs, "
-                f"{r['fork_turns']} turns | {r['reviewer_dispatches']} reviewer calls in {r['reviewer_batches']} batches"
+                f"({r['fork_cache_read_tokens']} cache-read tokens), {r['fork_handbacks']} hand-backs | "
+                f"{r['reviewer_dispatches']} reviewer calls in {r['reviewer_batches']} batches"
             )
     return "\n".join(lines) if lines else "No sessions found"
 
@@ -346,12 +376,17 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--root", default=os.path.expanduser("~/.claude/projects"),
                     help="Claude Code projects folder (default: ~/.claude/projects)")
+    ap.add_argument("--project", default=None,
+                    help="read only this project folder under --root (default: all projects)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
     if not os.path.isdir(args.root):
         print("ERROR: --root is not a folder", file=sys.stderr)
         return 2
-    res = to_result(measure(args.root))
+    if args.project and not os.path.isdir(os.path.join(args.root, args.project)):
+        print("ERROR: --project is not a folder under --root", file=sys.stderr)
+        return 2
+    res = to_result(measure(args.root, args.project))
     if args.json:
         print(json.dumps(res, indent=2, sort_keys=True))
     else:

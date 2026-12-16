@@ -9,12 +9,15 @@
 #           main session. main_requests 5 (1 invoke + 1 post-hand-back + 3 wakes),
 #           wake_requests 3, fork_handbacks 1
 #   case B  new model: one hand-back and no notifications. main_requests 2,
-#           wake_requests 0, fork_handbacks 1, fork_requests 2, fork_turns 2,
+#           wake_requests 0, fork_handbacks 1, fork_requests 2,
 #           reviewer_dispatches 3 and reviewer_batches 1
 #   case C  a duplicate requestId counts once: main_requests 2
 #   case D  a notification after the next typed prompt counts for its own run:
 #           run 1 wake_requests 1 (main_requests 3), run 2 wake_requests 0
 #           (main_requests 2); the session totals equal the sum of the runs
+#   case F  a fork of another command (ask-council) before a review run does not
+#           shift the run: fork_requests 2, fork_cache_read_tokens 100,
+#           reviewer_dispatches 3, reviewer_batches 1
 #   case E  no transcript text in stdout or stderr (a private marker is grepped)
 #   no-root a --root that does not exist exits 2
 # ============================================================================
@@ -48,7 +51,7 @@ def run(si, ri=0):
 def want(name, got, exp):
     print(("ok   " if got == exp else "FAIL ") + f"{name}: got {got!r}, want {exp!r}")
 
-want("case A session count", len(s), 4)
+want("case A session count", len(s), 5)
 a = run(0)
 want("case A main_requests", a["main_requests"], 5)
 want("case A wake_requests", a["wake_requests"], 3)
@@ -58,7 +61,6 @@ want("case B main_requests", b["main_requests"], 2)
 want("case B wake_requests", b["wake_requests"], 0)
 want("case B fork_handbacks", b["fork_handbacks"], 1)
 want("case B fork_requests", b["fork_requests"], 2)
-want("case B fork_turns", b["fork_turns"], 2)
 want("case B reviewer_dispatches", b["reviewer_dispatches"], 3)
 want("case B reviewer_batches", b["reviewer_batches"], 1)
 want("case B main_cache_read_tokens", b["main_cache_read_tokens"], 110)
@@ -74,6 +76,12 @@ want("case D run 2 main_requests", d2["main_requests"], 2)
 want("case D session_requests", s[3]["session_requests"], d1["main_requests"] + d2["main_requests"])
 want("case D session_wake_requests", s[3]["session_wake_requests"], d1["wake_requests"] + d2["wake_requests"])
 want("case D unattributed", s[3]["unattributed"], 0)
+f = run(4)
+want("case F run count", len(s[4]["runs"]), 1)
+want("case F fork_requests", f["fork_requests"], 2)
+want("case F fork_cache_read_tokens", f["fork_cache_read_tokens"], 100)
+want("case F reviewer_dispatches", f["reviewer_dispatches"], 3)
+want("case F reviewer_batches", f["reviewer_batches"], 1)
 PY
   if grep -q '^FAIL' "$WORK/check.txt"; then
     FAILURES=$((FAILURES + $(grep -c '^FAIL' "$WORK/check.txt")))
@@ -92,6 +100,12 @@ else
   pass "case E no-leak"
 fi
 if grep -q "review runs" "$WORK/text.out"; then pass "text output names the run count"; else fail "text" "no run count"; fi
+
+# --project limits the walk; an unknown project exits 2
+python3 -I "$TOOL" --root "$ROOT" --project proj --json >"$WORK/proj.json" 2>/dev/null
+if cmp -s "$WORK/proj.json" "$WORK/out.json"; then pass "--project proj equals the full walk"; else fail "--project" "figures differ"; fi
+python3 -I "$TOOL" --root "$ROOT" --project nope >/dev/null 2>&1
+if [ $? -eq 2 ]; then pass "--project unknown exits 2"; else fail "--project" "expected exit 2"; fi
 
 # no-root
 python3 -I "$TOOL" --root "$WORK/does-not-exist" >/dev/null 2>&1
