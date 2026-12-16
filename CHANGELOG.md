@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.41.0] - 2026-12-16
+
 ### Changed
 
 - **/chaos:quest: council reviewers do not run the checks again (#220).** When the trial runs the charter checks for the head, the build council reads the trial result and runs no check. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer gets a written turn budget (8 in the plan stage, 10 in the build stage, 10 plus 4 for each mutation, at most 40, for the tests angle in build round 1). The budget is advice, not a hard limit. `scripts/measure/subagent_cost.py` now reads workflow agents (`subagents/workflows/wf_*/`) and has `--label-regex`, `--per-quest` and `--count-bash`, so it reports the turns and the check runs of each quest. The default `chaos:grumpy-` report also counts grumpy reviewers that ran in workflow folders, so its numbers can go up.
@@ -1662,6 +1664,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.41.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.40.0...v1.41.0
 [1.40.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.39.0...v1.40.0
 [1.39.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.38.0...v1.39.0
 [1.38.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.37.0...v1.38.0
