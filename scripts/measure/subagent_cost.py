@@ -554,7 +554,7 @@ def main(argv=None) -> int:
     ap.add_argument("--per-quest", action="store_true",
                     help="one total for each workflow folder and issue number")
     ap.add_argument("--count-bash", nargs="?", const=CHECK_RUN_RE, default=None, metavar="RE",
-                    help="count Bash calls that match RE outside mutation worktrees (no value: the charter checks)")
+                    help="count Bash calls that match RE outside mutation worktrees (no value: the Parliament-Of-Chaos scripts/ci checks only; pass RE for another repository)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
     if not os.path.isdir(args.root):

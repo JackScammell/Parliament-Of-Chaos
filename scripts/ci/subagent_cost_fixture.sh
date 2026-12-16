@@ -249,6 +249,11 @@ if [ "$(json_get "$WORK/gp-bash.json" check_runs)" = "5" ]; then pass count-bash
 python3 -I "$TOOL" "${GP[@]}" --label-regex --count-bash 'node scripts/ci/quest_harness' >"$WORK/gp-bash2.json" 2>/dev/null
 if [ "$(json_get "$WORK/gp-bash2.json" check_runs)" = "1" ]; then pass count-bash-regex; else fail count-bash-regex "check_runs=$(json_get "$WORK/gp-bash2.json" check_runs) (want 1)"; fi
 
+# check_pattern is "default" only when --count-bash has no value.
+if [ "$(json_get "$WORK/gp-bash.json" check_pattern)" = "default" ] \
+  && python3 -I -c 'import json,sys; sys.exit("check_pattern" in json.load(open(sys.argv[1])))' "$WORK/gp-bash2.json"; then pass check-pattern-key
+else fail check-pattern-key "check_pattern is not default for the default pattern, or is set for an explicit RE"; fi
+
 # no-leak with the new options: the marker is in a description, a Bash command and a folder name.
 python3 -I "$TOOL" --root "$ROOT" --agent-prefix general-purpose --label-regex --per-quest --count-bash >"$WORK/gp-out.txt" 2>"$WORK/gp-err.txt" && GP_RC1=0 || GP_RC1=$?
 python3 -I "$TOOL" --root "$ROOT" --agent-prefix general-purpose --label-regex '.*' --per-quest --count-bash >>"$WORK/gp-out.txt" 2>>"$WORK/gp-err.txt" && GP_RC2=0 || GP_RC2=$?
@@ -258,7 +263,8 @@ else pass no-leak-quest; fi
 # the text mode prints the new lines (a traceback would leave the output empty and the case above green).
 if [ "$GP_RC1" = 0 ] && [ "$GP_RC2" = 0 ] && grep -q 'Turns per run: p50 3' "$WORK/gp-out.txt" \
   && grep -q 'Check runs by these agents (outside mutation worktrees): 5' "$WORK/gp-out.txt" \
-  && grep -q 'Quest wf_b #1: 1 runs, 3 turns' "$WORK/gp-out.txt"; then pass text-mode-quest
+  && grep -q 'Quest wf_b #1: 1 runs, 3 turns' "$WORK/gp-out.txt" \
+  && grep -q 'Check pattern: the default matches only' "$WORK/gp-out.txt"; then pass text-mode-quest
 else fail text-mode-quest "rc=$GP_RC1/$GP_RC2; the text output lacks the turns, check runs or per-quest line"; fi
 
 # bad-regex: an invalid expression exits 2
