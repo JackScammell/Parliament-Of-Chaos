@@ -2188,13 +2188,17 @@ const cases_ = [
     const off = await run(ONE, { trial: { mode: 'off' }, checks: { commands: ['npm test'] } })
     const offC = off.find(/build r1: correctness$/).prompt
     check('council build: no trial -> run checks once', offC.includes(RUN1) && !offC.includes('Do not run them; read') && [/build r1: tests$/, /build r1: standards$/].every(re => off.find(re).prompt.includes('The correctness reviewer runs them once') && !off.find(re).prompt.includes(RUN1)))
+    const bfOff = await run(ONE, { trial: { mode: 'off' }, checks: { commands: ['npm test'] } }, botRules([]))
+    check('council bot-fix: no trial -> correctness runs checks once, tests does not', bfOff.find(/bot-fix r1: correctness$/).prompt.includes(RUN1) && bfOff.find(/bot-fix r1: tests$/).prompt.includes(NOCORR) && !bfOff.find(/bot-fix r1: tests$/).prompt.includes(RUN1))
+    const planX = await run(ONE, { review: { extra_angles: [{ key: 'pl', role: 'pl', angle: 'Plan extra.', stage: 'plan', floor: false }] } })
+    check('council plan: an extra angle with no no-tests text gets the rule', planX.find(/plan r1: pl$/).prompt.includes('Do not run tests, checks or builds.') && !planX.find(/plan r1: scope$/).prompt.includes('Do not run tests, checks or builds.'))
     const blk = await run(ONE, CHK(['npm test']), [[/trial \d+: runner( \(retry\))?$/, null]])
     const blkC = blk.find(/build r1: correctness$/).prompt
     check('council build: blocked trial (null report) -> run checks once', blkC.includes(RUN1) && !blkC.includes(NOT) && !blkC.includes('checks.tsv') && !blkC.includes('undefined') && blkC.includes('before you run any check') && !blkC.includes('that is not a charter check'))
     const onOther = await run(ONE, CHK(['npm test']), [[/trial \d+: runner$/, p => passReport(p, { head: H9 })], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })], [/build r1: correctness( \(retry\))?$/, null]])
     const ooC = onOther.find(/build r2: correctness$/).prompt
     check('council build: head-blocked trial -> run checks once', ooC.includes(RUN1) && !ooC.includes(NOT) && !ooC.includes('checks.tsv') && !ooC.includes('undefined') && ooC.includes('before you run any check') && !ooC.includes('that is not a charter check'))
-    check('council plan: no tests', ['correctness', 'risk', 'scope'].every(k => on.find(new RegExp(`plan r1: ${k}$`)).prompt.includes('Do not run tests')))
+    check('council plan: no tests', [on, off].every(r => ['correctness', 'risk', 'scope'].every(k => { const p = r.find(new RegExp(`plan r1: ${k}$`)).prompt; return p.includes('Do not run tests') && !p.includes('\nChecks:') })))
     const t = await run(ONE, CHK(['npm test']), ALL_FIX, { contracts: CC(c => { c.review.loop.rerun_from_round = 3 }) })
     const has = (re, txt) => t.find(re).prompt.includes(txt)
     check('council turns: plan 8, build 10, tests r1 30, tests r2 10', ['correctness', 'risk', 'scope'].every(k => has(new RegExp(`plan r1: ${k}$`), 'about 8 turns')) && has(/build r1: correctness$/, 'about 10 turns') && has(/build r1: standards$/, 'about 10 turns') && has(/build r1: tests$/, 'about 30 turns') && has(/build r2: tests$/, 'about 10 turns'))

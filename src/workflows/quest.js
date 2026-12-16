@@ -1745,7 +1745,7 @@ function councilTurns(ctx, a, mut) {
 }
 // #220: what a council reviewer does about the charter checks.
 function checksNote(q, ctx, a) {
-  if (ctx.stage === 'plan') return '' // the plan angles in review-contract.md carry the no-tests rule
+  if (ctx.stage === 'plan') return /Do not run tests/.test(a.angle || '') ? '' : '\nDo not run tests, checks or builds.' // the contract plan angles carry their own no-tests rule
   if (trialCovers(q)) {
     const rd = trialRanFor(q) ? q.trial.run_dir : ''
     return `\nChecks: the trial runs the charter checks for this head. Do not run them; read the Trial evidence.${rd ? ` The check logs are in ${rd}/checks.tsv and ${rd}/checks/.` : ''}`

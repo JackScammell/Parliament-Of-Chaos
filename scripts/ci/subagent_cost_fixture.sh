@@ -250,11 +250,16 @@ python3 -I "$TOOL" "${GP[@]}" --label-regex --count-bash 'node scripts/ci/quest_
 if [ "$(json_get "$WORK/gp-bash2.json" check_runs)" = "1" ]; then pass count-bash-regex; else fail count-bash-regex "check_runs=$(json_get "$WORK/gp-bash2.json" check_runs) (want 1)"; fi
 
 # no-leak with the new options: the marker is in a description, a Bash command and a folder name.
-python3 -I "$TOOL" --root "$ROOT" --agent-prefix general-purpose --label-regex --per-quest --count-bash >"$WORK/gp-out.txt" 2>"$WORK/gp-err.txt"
-python3 -I "$TOOL" --root "$ROOT" --agent-prefix general-purpose --label-regex '.*' --per-quest --count-bash >>"$WORK/gp-out.txt" 2>>"$WORK/gp-err.txt"
+python3 -I "$TOOL" --root "$ROOT" --agent-prefix general-purpose --label-regex --per-quest --count-bash >"$WORK/gp-out.txt" 2>"$WORK/gp-err.txt" && GP_RC1=0 || GP_RC1=$?
+python3 -I "$TOOL" --root "$ROOT" --agent-prefix general-purpose --label-regex '.*' --per-quest --count-bash >>"$WORK/gp-out.txt" 2>>"$WORK/gp-err.txt" && GP_RC2=0 || GP_RC2=$?
 if grep -q "$MARKER" "$WORK/gp-bash.json" "$WORK/gp-pq.json" "$WORK/gp-pq-all.json" "$WORK/gp-out.txt" "$WORK/gp-err.txt"; then
   fail no-leak-quest "the output holds a description, a command or a name"
 else pass no-leak-quest; fi
+# the text mode prints the new lines (a traceback would leave the output empty and the case above green).
+if [ "$GP_RC1" = 0 ] && [ "$GP_RC2" = 0 ] && grep -q 'Turns per run: p50 3' "$WORK/gp-out.txt" \
+  && grep -q 'Check runs by these agents (outside mutation worktrees): 5' "$WORK/gp-out.txt" \
+  && grep -q 'Quest wf_b #1: 1 runs, 3 turns' "$WORK/gp-out.txt"; then pass text-mode-quest
+else fail text-mode-quest "rc=$GP_RC1/$GP_RC2; the text output lacks the turns, check runs or per-quest line"; fi
 
 # bad-regex: an invalid expression exits 2
 python3 -I "$TOOL" --root "$ROOT" --label-regex '(' >/dev/null 2>&1
