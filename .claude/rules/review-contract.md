@@ -73,8 +73,8 @@ request. Do not apply the PR round table to a loop round.
   writes each other note in the Known limits list with a reason; a valid note that is worth a
   later issue gets the kind `follow-up`. That reviewer is then `CLOSED` and does not run again
   for those notes. The loop continues. A High or Critical finding under this verdict is a wrong
-  verdict: that reviewer runs again, as for a `REJECT`. A note that the fixer did not sort keeps
-  its reviewer open.
+  verdict: that reviewer runs again, as for a `REJECT`. A note with no fixer outcome (neither fixed
+  nor a Known limit) keeps its reviewer open.
 - `REJECT` (or a bot change-request verdict): the fixer fixes. A wrong finding, or one it cannot
   fix, goes to Known limits with a reason. The loop continues.
 - No result: one fresh re-dispatch (`fan-out-policy.md` B2). Still no result counts as changes.
@@ -90,8 +90,7 @@ request. Do not apply the PR round table to a loop round.
   triggers it, even when all its findings are Low.
 - From loop round 2, a reviewer re-checks only the fixes and its own earlier findings. From loop
   round 2 (`rerun_from_round`), only a reviewer with an open High or Critical finding, a `REJECT`,
-  or no usable result runs again, plus the floor. The floor checks each fix of a Medium or
-  higher note. A reviewer that does not run again is recorded
+  or no usable result runs again, plus the floor. The floor re-checks the fixes of the round. A reviewer that does not run again is recorded
   as `CLOSED`, never as an approval. From loop round 3, a
   reviewer asks for a change only when the text as written does the wrong thing, and it gives
   the exact replacement text.
