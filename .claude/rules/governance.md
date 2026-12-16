@@ -24,8 +24,8 @@ When reviewers or agents disagree, apply this priority hierarchy:
 - Severity is capped by category before any verdict is chosen, and "it must land" is never grounds
   for `REJECT`. See **Blocking eligibility** in `.claude/rules/output-standards.md`
 - Every fix-and-review loop follows the loop rule in `.claude/rules/review-contract.md`. It ends
-  at all-approve, at known-limits-only, at low-only (from round 3), or at the round cap, where it asks a person. The floor
-  re-reviews every loop round, because otherwise fixes merge without security or correctness ever
+  at all-approve, at known-limits-only, at low-only (from round 2), or at the round cap, where it asks a person. The floor
+  re-reviews every loop round. Exception, `/chaos:quest` build and bot-fix loops only: after a Low-only fix that the trial passed on the fixed head, an approving floor reviewer may skip one round. Its result is `CLOSED`, never an approval, and it runs again after any fix above Low. The floor re-reviews because otherwise fixes merge without security or correctness ever
   having read them, which "Security always wins" does not permit. On a PR target, PR rounds are
   also counted **across invocations**. See **PR review rounds** below
 
@@ -84,7 +84,7 @@ head. The next invocation is the next PR round.
   Critical security or data-loss.
 - The floor stays unconditional in every follow-up round, exactly as in every loop round. The floor
   reviews the delta with the full diff as context, and a non-reporting floor member forces
-  `INCOMPLETE`.
+  `INCOMPLETE`. Exception, `/chaos:quest` build and bot-fix loops only: after a Low-only fix that the trial passed on the fixed head, an approving floor reviewer may skip one round. Its result is `CLOSED`, never an approval, and it runs again after any fix above Low.
 - The round number never lowers the severity of a finding. It changes only whether the finding
   **blocks**. A Deferred High finding is still recorded as High.
 

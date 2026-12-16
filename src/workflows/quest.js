@@ -198,10 +198,11 @@ function loopDecision({ round, cap, results, limits, pos, lowFrom }) {
   let vacuous = !(results || []).length
   let rejected = false
   const silent = []
+  const floorApproved = []
   for (const r of results || []) {
     if (r.result && r.result.carried) { allApprove = false; continue }
     const cls = r.result ? reviewerClass(r.result.verdict) : 'none'
-    if (cls === 'approve') { if (r.floor) rerun.push(r.angle); continue }
+    if (cls === 'approve') { if (r.floor) { rerun.push(r.angle); floorApproved.push(r.angle) } continue }
     allApprove = false
     allOk = false
     const fs = r.result && Array.isArray(r.result.findings) ? r.result.findings : []
@@ -216,7 +217,7 @@ function loopDecision({ round, cap, results, limits, pos, lowFrom }) {
     if (again) rerun.push(r.angle)
     else closedAngles.push(r.angle)
   }
-  const base = { stop: false, open: [], to_fix: [], rerun_angles: rerun, closed_angles: closedAngles, silent }
+  const base = { stop: false, open: [], to_fix: [], rerun_angles: rerun, closed_angles: closedAngles, silent, floor_approved: floorApproved, low_fix: false }
   if (allApprove) return Object.assign({}, base, { pass: true, reason: 'all-approve' })
   if (allOk) return Object.assign({}, base, { pass: true, reason: 'closed-approve' })
   if (!vacuous && !open.length) return Object.assign({}, base, { pass: true, reason: 'known-limits-only' })
@@ -224,7 +225,9 @@ function loopDecision({ round, cap, results, limits, pos, lowFrom }) {
     return Object.assign({}, base, { pass: true, reason: 'low-only', to_limit: open })
   }
   const stop = round >= cap
-  return Object.assign({}, base, { pass: false, stop, reason: stop ? 'not-converged' : 'another-round', open, to_fix: open })
+  // #221: low_fix is true when this round's fix closes only Low findings (no REJECT, no silent reviewer).
+  const lowFix = !stop && !vacuous && !rejected && open.length > 0 && lowOnly(open)
+  return Object.assign({}, base, { pass: false, stop, reason: stop ? 'not-converged' : 'another-round', open, to_fix: open, low_fix: lowFix })
 }
 
 // Make a relative path canonical: drop '.' and resolve '..'. A '..' that leaves the root stays, so the path matches nothing.
@@ -1947,6 +1950,11 @@ async function runLoop(q, ctx, angles, opts) {
   const councilKeys = angles.filter(a => a.half === 'council').map(a => a.key)
   let fullFiles = null
   let lateTouched = []
+  let lateLowOnly = true
+  // #221: floor angles that skip one round after a Low-only fix (their result is a carried CLOSED, never an approval).
+  const skipped = new Set()
+  let lowFix = false
+  const unskip = () => { const back = all.filter(a => skipped.has(a.key)); for (const a of back) delete last[a.key]; skipped.clear(); return back }
   for (let round = o.from || 1; ; round++) {
     ctx.round = round
     limitCheck(q)
@@ -1975,7 +1983,7 @@ async function runLoop(q, ctx, angles, opts) {
       }
     }
     // A full council round: every council angle runs with no check scope, or the gate skipped the council. Only the first loop uses fullFiles.
-    if (ctx.diff && !o.scope && (gated || councilKeys.every(k => run.some(a => a.key === k)))) { fullFiles = ctx.files; lateTouched = [] }
+    if (ctx.diff && !o.scope && (gated || councilKeys.every(k => run.some(a => a.key === k)))) { fullFiles = ctx.files; lateTouched = []; lateLowOnly = true }
     // A fix round diffs only its own commits; the user_paths test needs the whole PR's files.
     // #160: from build round 2 the trial and its files step start together with the reviewers, so the round waits for the slower of the two.
     // Build round 1 keeps the trial first: the tests reviewer runs mutations in that round, and a mutation run could disturb the trial.
@@ -1998,6 +2006,11 @@ async function runLoop(q, ctx, angles, opts) {
         trialP = trialWithFiles(q, Object.assign({ parallel: true }, trialArgs))
       }
     }
+    // #221: the skip needs a git file list with no protected path. A path that relFiles drops counts as protected.
+    if (skipped.size && ctx.diff) {
+      const g = relFiles(q, ctx.files)
+      if (g.length !== (ctx.files || []).length || g.some(isProtected)) run = run.concat(unskip().filter(a => !run.includes(a)))
+    }
     // Count the reviewer agents that start in this round (not retries, fixers or the panel picker).
     ctx.reviewers = (ctx.reviewers || 0) + run.length
     q.reviewerRuns = (q.reviewerRuns || 0) + run.length
@@ -2011,6 +2024,17 @@ async function runLoop(q, ctx, angles, opts) {
       if (q.trial && q.trial.portBusy) {
         await runTrial(q, Object.assign({ parallel: false, portRetry: true }, trialArgs))
         await filesSafe(q, ctx.rt)
+      }
+    }
+    // #221: the skip also needs a trial that passed on the fixed head. Otherwise the skipped floor runs now, in this round.
+    if (skipped.size && !(trialAngle(q) && q.trial && reviewerClass(q.trial.verdict) === 'approve' && sameSha(String(q.head || ''), String(q.trial.head || '')))) {
+      const back = unskip().filter(a => !run.includes(a))
+      if (back.length) {
+        ctx.reviewers = (ctx.reviewers || 0) + back.length
+        q.reviewerRuns = (q.reviewerRuns || 0) + back.length
+        const more = await parallel(back.map(a => () => reviewOnce(q, ctx, a, round)))
+        run = run.concat(back)
+        res = res.concat(more)
       }
     }
     run.forEach((a, i) => { last[a.key] = res[i] && o.filterResult ? o.filterResult(q, ctx, a, res[i]) : (res[i] || null) })
@@ -2031,14 +2055,19 @@ async function runLoop(q, ctx, angles, opts) {
       // Low findings that end the loop become Known limits; no fixer call, no extra round.
       if (d.reason === 'low-only') for (const f of d.to_limit) addLimit(q, f, { kind: 'known-limit', reason: `${LOW_LIMIT_REASON} ${round}`, auto_low: true }, ctx)
       const closed = Object.values(last).filter(r => r && r.carried).length
-      return { rounds: round, reason: d.reason, touched, panel, fullFiles, lateTouched, closed }
+      return { rounds: round, reason: d.reason, touched, panel, fullFiles, lateTouched, lateLowOnly, closed }
     }
     if (d.stop) throw new Stop(`${ctx.name}-not-converged`, { open: d.open, round, pos: ctx.pos, silent: d.silent })
+    lowFix = false
     if (d.to_fix.length) {
       ctx.fixStart = null
       const t = await fixRound(q, ctx, d.to_fix, round)
       touched.push(...t)
       lateTouched.push(...t)
+      lateLowOnly = lateLowOnly && d.low_fix
+      // #221: the fixer's own list is not trusted alone. An empty list is unknown, a dropped or protected path is no skip, and the plan has no trial.
+      const rel = relFiles(q, t)
+      lowFix = !!(d.low_fix && ctx.diff && t.length > 0 && rel.length === t.length && !rel.some(isProtected))
       // #160: one row for each round that ran a fix: the seconds from the end of the diff step to the start of the fix step.
       const rs = ctx.diff ? secondsOf(ctx.diffAt, ctx.fixStart) : null
       if (rs !== null) {
@@ -2050,6 +2079,20 @@ async function runLoop(q, ctx, angles, opts) {
     pending = round + 1 >= REVIEW.loop.rerun_from_round ? all.filter(a => d.rerun_angles.includes(a.key)) : all
     // A closed reviewer keeps no stale findings: only runLoop sets `carried`, so a reviewer cannot close itself.
     if (pending !== all) for (const a of all) if (d.closed_angles.includes(a.key) && !pending.includes(a)) last[a.key] = { verdict: 'CLOSED', findings: [], carried: round }
+    // #221: a fix above Low ends every skip; a Low-only fix lets an approving floor angle skip the next round.
+    if (!lowFix) {
+      const back = unskip()
+      if (back.length && pending !== all) pending = pending.concat(back.filter(a => !pending.includes(a)))
+    }
+    if (lowFix && pending !== all && o.skipFloor !== false) {
+      for (const k of d.floor_approved) {
+        const a = all.find(x => x.key === k)
+        if (!a || !pending.includes(a)) continue
+        pending = pending.filter(x => x !== a)
+        skipped.add(k)
+        last[k] = { verdict: 'CLOSED', findings: [], carried: round, floor_skip: true }
+      }
+    }
   }
 }
 
@@ -2093,10 +2136,22 @@ function botFixFilter(q, ctx, a, result) {
 // same cap. Reviewers: the council, a panel for those files, and the round-1 floor. The scope
 // line goes to the council and the panel only: the floor reads the whole diff, because the
 // file list comes from the fixer's own report.
-async function lateCheck(q, ctx, council, loop, newFiles, gates) {
+async function lateCheck(q, ctx, council, loop, newFiles, gates, floorOnly) {
   const dropped = c => log(`#${q.n} ${ctx.stage} late check: scope dropped (${c.bad} bad entries, ${c.reason || 'ok'}); reviewers read the whole diff`)
   const first = checkPaths(newFiles)
   if (!first.files) dropped(first)
+  // #221: fixes that closed only Lows get a floor-only late check, with no council and no new panel pick.
+  if (floorOnly) {
+    const floor = council.filter(a => a.floor).concat(loop.panel.filter(p => p.floor))
+    const scopeF = touched => {
+      const c = checkPaths([...new Set(newFiles.concat(relFiles(q, touched)))])
+      if (!c.files && touched.length && first.files) dropped(c)
+      return scopeLine(c.files)
+    }
+    try {
+      return await runLoop(q, ctx, floor, Object.assign({ from: loop.rounds + 1, pickPanel: false, scope: scopeF, skipFloor: false }, gates))
+    } finally { ctx.checkScope = '' }
+  }
   const panel = await choosePanel(q, ctx, first.files)
   const keep = loop.panel.filter(p => p.floor && !panel.some(x => x.key === p.key))
   const scope = touched => {
@@ -2126,7 +2181,7 @@ async function reviewLoop(q, stage, extra) {
     if (stage !== 'plan') {
       const seen = new Set(result.fullFiles || [])
       const newFiles = [...new Set(relFiles(q, result.lateTouched))].filter(f => !seen.has(f))
-      if (newFiles.length) result = await lateCheck(q, ctx, council, result, newFiles, gates)
+      if (newFiles.length) result = await lateCheck(q, ctx, council, result, newFiles, gates, !!result.lateLowOnly)
     }
   } catch (e) {
     // The quest log records a loop that stopped: the round at the Stop, not the cap.
