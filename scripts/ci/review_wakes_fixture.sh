@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# ============================================================================
+# Parliament of Chaos — test for scripts/measure/review_wakes.py (#219)
+#
+# Bash + python3 (stdlib) only; no claude CLI. Runs the script on a synthetic
+# projects tree (scripts/ci/fixtures/review-wakes/projects) and asserts, per
+# session (sessions are read in name order):
+#   case A  old model: the fork ends early and 3 reviewer notifications reach the
+#           main session. main_requests 5 (1 invoke + 1 post-hand-back + 3 wakes),
+#           wake_requests 3, fork_handbacks 1
+#   case B  new model: one hand-back and no notifications. main_requests 2,
+#           wake_requests 0, fork_handbacks 1, fork_requests 2, fork_turns 2,
+#           reviewer_dispatches 3 and reviewer_batches 1
+#   case C  a duplicate requestId counts once: main_requests 2
+#   case D  a notification after the next typed prompt counts for its own run:
+#           run 1 wake_requests 1 (main_requests 3), run 2 wake_requests 0
+#           (main_requests 2); the session totals equal the sum of the runs
+#   case E  no transcript text in stdout or stderr (a private marker is grepped)
+#   no-root a --root that does not exist exits 2
+# ============================================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+TOOL="$REPO_ROOT/scripts/measure/review_wakes.py"
+ROOT="$SCRIPT_DIR/fixtures/review-wakes/projects"
+MARKER="FIXTURE-PRIVATE-MARKER"
+
+command -v python3 >/dev/null 2>&1 || { echo "ERROR: required tool not found: python3" >&2; exit 2; }
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+FAILURES=0
+CASES=0
+
+pass() { CASES=$((CASES + 1)); echo "ok   $1"; }
+fail() { CASES=$((CASES + 1)); FAILURES=$((FAILURES + 1)); echo "FAIL $1: $2"; }
+
+if python3 -I "$TOOL" --root "$ROOT" --json >"$WORK/out.json" 2>"$WORK/err"; then
+  python3 -I - "$WORK/out.json" >"$WORK/check.txt" <<'PY'
+import json, sys
+res = json.load(open(sys.argv[1]))
+s = res["sessions"]
+
+def run(si, ri=0):
+    return s[si]["runs"][ri]
+
+def want(name, got, exp):
+    print(("ok   " if got == exp else "FAIL ") + f"{name}: got {got!r}, want {exp!r}")
+
+want("case A session count", len(s), 4)
+a = run(0)
+want("case A main_requests", a["main_requests"], 5)
+want("case A wake_requests", a["wake_requests"], 3)
+want("case A fork_handbacks", a["fork_handbacks"], 1)
+b = run(1)
+want("case B main_requests", b["main_requests"], 2)
+want("case B wake_requests", b["wake_requests"], 0)
+want("case B fork_handbacks", b["fork_handbacks"], 1)
+want("case B fork_requests", b["fork_requests"], 2)
+want("case B fork_turns", b["fork_turns"], 2)
+want("case B reviewer_dispatches", b["reviewer_dispatches"], 3)
+want("case B reviewer_batches", b["reviewer_batches"], 1)
+want("case B main_cache_read_tokens", b["main_cache_read_tokens"], 110)
+want("case B fork_cache_read_tokens", b["fork_cache_read_tokens"], 100)
+c = run(2)
+want("case C main_requests", c["main_requests"], 2)
+want("case C session_requests", s[2]["session_requests"], 2)
+d1, d2 = run(3, 0), run(3, 1)
+want("case D run 1 wake_requests", d1["wake_requests"], 1)
+want("case D run 1 main_requests", d1["main_requests"], 3)
+want("case D run 2 wake_requests", d2["wake_requests"], 0)
+want("case D run 2 main_requests", d2["main_requests"], 2)
+want("case D session_requests", s[3]["session_requests"], d1["main_requests"] + d2["main_requests"])
+want("case D session_wake_requests", s[3]["session_wake_requests"], d1["wake_requests"] + d2["wake_requests"])
+want("case D unattributed", s[3]["unattributed"], 0)
+PY
+  if grep -q '^FAIL' "$WORK/check.txt"; then
+    FAILURES=$((FAILURES + $(grep -c '^FAIL' "$WORK/check.txt")))
+  fi
+  CASES=$((CASES + $(wc -l <"$WORK/check.txt")))
+  cat "$WORK/check.txt"
+else
+  fail "figures" "the tool exited non-zero: $(head -c 300 "$WORK/err")"
+fi
+
+# case E: counts only
+python3 -I "$TOOL" --root "$ROOT" >"$WORK/text.out" 2>"$WORK/text.err"
+if grep -q "$MARKER" "$WORK/out.json" "$WORK/err" "$WORK/text.out" "$WORK/text.err"; then
+  fail "case E no-leak" "transcript text reached the output"
+else
+  pass "case E no-leak"
+fi
+if grep -q "review runs" "$WORK/text.out"; then pass "text output names the run count"; else fail "text" "no run count"; fi
+
+# no-root
+python3 -I "$TOOL" --root "$WORK/does-not-exist" >/dev/null 2>&1
+if [ $? -eq 2 ]; then pass "no-root exits 2"; else fail "no-root" "expected exit 2"; fi
+
+echo "review_wakes fixture: $CASES checks, $FAILURES failed"
+[ "$FAILURES" -eq 0 ]

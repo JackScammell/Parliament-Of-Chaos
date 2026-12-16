@@ -431,6 +431,11 @@ jobs:
       - name: Test the subagent cost measurement script
         run: bash scripts/ci/subagent_cost_fixture.sh
 
+      # scripts/measure/review_wakes.py counts the main-session requests, wake-ups and tokens of
+      # each review run (#219); this pins its figures and that it prints no transcript text.
+      - name: Test the review wake measurement script
+        run: bash scripts/ci/review_wakes_fixture.sh
+
       # #123: src/lore/lore.py reads Claude Code session records for /chaos:legend-lore;
       # this pins the repository scope, the file limits, the redaction and the output caps,
       # with made-up records only. It reads no real session record.

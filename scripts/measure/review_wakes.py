@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Count the main-session requests, wake-ups and tokens of each Parliament review run.
+
+Read-only. Standard library only. Issue #219.
+
+A review run is one call of the `Skill` tool in the main session for
+`chaos:parliament-review` or `chaos:summon-council`. Both commands run in a fork
+(`context: fork`). The measure answers one question: how many main-session
+requests did the run cost, and how many of them were wake-ups caused by a
+task-notification record (a reviewer that reported to the main session instead
+of to the fork).
+
+Input layout (the Claude Code transcript layout):
+
+    <root>/<project>/<session>.jsonl                          (main session)
+    <root>/<project>/<session>/subagents/agent-<id>.jsonl     (fork and members)
+    <root>/<project>/<session>/subagents/agent-<id>.meta.json (agentType)
+
+Run span (main-session requests, deduplicated by `requestId`):
+  1. the request that emits the `Skill` call;
+  2. every later request up to and including the first request after the fork
+     hand-back (the `Skill` tool result);
+  3. every wake request whose task-notification record is attributed to the run.
+A task-notification record belongs to the run whose fork transcript holds its
+task id. When no fork transcript holds it, it belongs to the latest run that
+started before it. A request that is not in any run counts only in the session
+totals. A typed `/chaos:...` start has no `Skill` record: it is not detected,
+and the tool prints the number of wake requests outside any run as `unattributed`.
+
+The fork of a run is the subagent transcript whose meta `agentType` is a fork
+orchestrator (`senior-council` or `deliberation-conductor`, with or without the
+`chaos:` prefix). Forks are matched to runs in time order.
+
+PRIVACY: the script prints counts only. It never prints transcript text, prompts,
+file content, ids or paths.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from subagent_cost import parse_ts, tool_result_texts, usage_tokens  # noqa: E402
+
+RUN_COMMANDS = {"chaos:parliament-review", "chaos:summon-council"}
+ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor)$")
+REVIEWER_RE = re.compile(r"^(chaos:)?grumpy-")
+TASK_ID_RE = re.compile(r"<task-id>([^<]+)</task-id>")
+
+
+def read_records(path: str):
+    """Return the parsed JSON records of a transcript, skipping bad lines."""
+    out = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict):
+                    out.append(rec)
+    except OSError:
+        pass
+    return out
+
+
+def content_blocks(rec):
+    msg = rec.get("message")
+    if not isinstance(msg, dict):
+        return []
+    content = msg.get("content")
+    return content if isinstance(content, list) else []
+
+
+def user_texts(rec):
+    """Yield the text of a user record (string content, text blocks and tool results)."""
+    msg = rec.get("message")
+    if not isinstance(msg, dict):
+        return
+    content = msg.get("content")
+    if isinstance(content, str):
+        yield content
+    elif isinstance(content, list):
+        for b in content:
+            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+                yield b["text"]
+        for _, text in tool_result_texts(content):
+            yield text
+
+
+def notification_ids(rec) -> list[str]:
+    ids: list[str] = []
+    for text in user_texts(rec):
+        if "<task-notification" in text:
+            ids.extend(TASK_ID_RE.findall(text))
+            if not TASK_ID_RE.search(text):
+                ids.append("")  # a notification with no task id
+    return ids
+
+
+def build_session(path: str):
+    """Group the main-session records into ordered events.
+
+    Events: ("req", request_dict) at the first record of a request, and
+    ("user", {"notifications": [...], "results": [tool_use_id, ...]}).
+    """
+    reqs: dict[str, dict] = {}
+    events = []
+    n = 0
+    for rec in read_records(path):
+        kind = rec.get("type")
+        if kind == "assistant":
+            msg = rec.get("message")
+            if not isinstance(msg, dict):
+                continue
+            rid = rec.get("requestId") or msg.get("id") or f"_rec{n}"
+            n += 1
+            req = reqs.get(rid)
+            if req is None:
+                req = {"rid": rid, "ts": parse_ts(rec.get("timestamp")), "tok": None, "skills": []}
+                reqs[rid] = req
+                events.append(("req", req))
+            if isinstance(msg.get("usage"), dict):
+                req["tok"] = usage_tokens(msg["usage"])  # the last record carries the final usage
+            for b in content_blocks(rec):
+                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Skill":
+                    skill = (b.get("input") or {}).get("skill") if isinstance(b.get("input"), dict) else None
+                    if skill in RUN_COMMANDS and b.get("id") not in req["skills"]:
+                        req["skills"].append(b.get("id"))
+        elif kind == "user":
+            msg = rec.get("message")
+            results = []
+            if isinstance(msg, dict) and isinstance(msg.get("content"), list):
+                for b in msg["content"]:
+                    if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id"):
+                        results.append(b["tool_use_id"])
+            events.append(("user", {"notifications": notification_ids(rec), "results": results}))
+    return events
+
+
+def find_forks(session_dir: str):
+    """Return fork transcripts as dicts, sorted by first timestamp."""
+    forks = []
+    sub = os.path.join(session_dir, "subagents")
+    if not os.path.isdir(sub):
+        return forks
+    for name in sorted(os.listdir(sub)):
+        if not (name.startswith("agent-") and name.endswith(".meta.json")):
+            continue
+        meta_path = os.path.join(sub, name)
+        jsonl = os.path.join(sub, name[: -len(".meta.json")] + ".jsonl")
+        if not (os.path.isfile(meta_path) and os.path.isfile(jsonl)):
+            continue
+        try:
+            with open(meta_path, encoding="utf-8") as fh:
+                meta = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict) or not ORCHESTRATOR_RE.match(str(meta.get("agentType", ""))):
+            continue
+        recs = read_records(jsonl)
+        reqs: dict[str, dict] = {}
+        dispatches = 0
+        text_blobs: list[str] = []
+        first_ts = None
+        for rec in recs:
+            ts = parse_ts(rec.get("timestamp"))
+            if ts is not None and (first_ts is None or ts < first_ts):
+                first_ts = ts
+            if rec.get("type") == "assistant":
+                msg = rec.get("message")
+                if not isinstance(msg, dict):
+                    continue
+                rid = rec.get("requestId") or msg.get("id") or f"_rec{len(reqs)}"
+                req = reqs.setdefault(rid, {"tok": None, "reviewers": 0})
+                if isinstance(msg.get("usage"), dict):
+                    req["tok"] = usage_tokens(msg["usage"])
+                for b in content_blocks(rec):
+                    if (isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Task", "Agent")
+                            and isinstance(b.get("input"), dict)
+                            and REVIEWER_RE.match(str(b["input"].get("subagent_type", "")))):
+                        req["reviewers"] += 1
+                        dispatches += 1
+            elif rec.get("type") == "user":
+                text_blobs.extend(user_texts(rec))
+        batches = sum(1 for r in reqs.values() if r["reviewers"] > 0)
+        forks.append({
+            "first_ts": first_ts if first_ts is not None else 0.0,
+            "name": name,
+            "requests": len(reqs),
+            "cache_read": sum((r["tok"] or {}).get("read", 0) for r in reqs.values()),
+            "dispatches": dispatches,
+            "batches": batches,
+            "blob": "\n".join(text_blobs),
+        })
+    forks.sort(key=lambda f: (f["first_ts"], f["name"]))
+    return forks
+
+
+def measure(root: str) -> dict:
+    sessions = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        if os.path.basename(dirpath) == "subagents":
+            dirnames[:] = []
+            continue
+        for name in sorted(filenames):
+            if name.endswith(".jsonl"):
+                path = os.path.join(dirpath, name)
+                if os.path.isfile(path):
+                    sessions.append(path)
+    out_sessions = []
+    for path in sessions:
+        out_sessions.append(measure_session(path, find_forks(path[: -len(".jsonl")])))
+    return {"sessions": out_sessions}
+
+
+def measure_session(path: str, forks: list) -> dict:
+    """Assign forks to runs in time order, then attribute wakes by task id."""
+    events = build_session(path)
+    run_count = sum(1 for k, e in events if k == "req" and e["skills"])
+    fork_for_run = {i: forks[i] for i in range(min(run_count, len(forks)))}
+    runs: list[dict] = []
+    by_skill_id: dict[str, dict] = {}
+    session_requests = 0
+    session_wakes = 0
+    unattributed = 0
+    pending_notes: list[str] = []
+    for kind, ev in events:
+        if kind == "user":
+            pending_notes.extend(ev["notifications"])
+            for tid in ev["results"]:
+                run = by_skill_id.get(tid)
+                if run is not None:
+                    run["fork_handbacks"] += 1
+                    run["handback_seen"] = True
+            continue
+        req = ev
+        notes, pending_notes = pending_notes, []
+        session_requests += 1
+        read = (req["tok"] or {}).get("read", 0)
+        is_wake = bool(notes)
+        if is_wake:
+            session_wakes += 1
+        if req["skills"]:
+            run = new_run(len(runs), fork_for_run.get(len(runs)))
+            runs.append(run)
+            for sid in req["skills"]:
+                by_skill_id[sid] = run
+            add_request(run, read, is_wake)
+            continue
+        if is_wake:
+            run = attribute(notes, runs)
+            if run is None:
+                unattributed += 1
+                continue
+            add_request(run, read, True)
+            if run["handback_seen"] and not run["post_done"]:
+                run["post_done"] = True
+            continue
+        if runs:
+            run = runs[-1]
+            if not run["handback_seen"]:
+                add_request(run, read, False)
+            elif not run["post_done"]:
+                run["post_done"] = True
+                add_request(run, read, False)
+    return {"runs": runs, "session_requests": session_requests, "session_wake_requests": session_wakes,
+            "unattributed": unattributed, "forks": forks}
+
+
+def new_run(index: int, fork) -> dict:
+    return {"index": index, "fork": fork, "main_requests": 0, "wake_requests": 0, "main_cache_read_tokens": 0,
+            "fork_handbacks": 0, "handback_seen": False, "post_done": False}
+
+
+def add_request(run: dict, read: int, wake: bool) -> None:
+    run["main_requests"] += 1
+    run["main_cache_read_tokens"] += read
+    if wake:
+        run["wake_requests"] += 1
+
+
+def attribute(notes: list, runs: list):
+    for tid in notes:
+        if not tid:
+            continue
+        for r in runs:
+            f = r["fork"]
+            if f is not None and tid in f["blob"]:
+                return r
+    return runs[-1] if runs else None
+
+
+def public_run(run: dict) -> dict:
+    f = run["fork"] or {}
+    return {
+        "main_requests": run["main_requests"],
+        "wake_requests": run["wake_requests"],
+        "main_cache_read_tokens": run["main_cache_read_tokens"],
+        "fork_requests": f.get("requests", 0),
+        "fork_cache_read_tokens": f.get("cache_read", 0),
+        "fork_handbacks": run["fork_handbacks"],
+        "fork_turns": f.get("requests", 0),
+        "reviewer_dispatches": f.get("dispatches", 0),
+        "reviewer_batches": f.get("batches", 0),
+    }
+
+
+def to_result(raw: dict) -> dict:
+    sessions = []
+    for s in raw["sessions"]:
+        sessions.append({
+            "session_requests": s["session_requests"],
+            "session_wake_requests": s["session_wake_requests"],
+            "unattributed": s["unattributed"],
+            "runs": [public_run(r) for r in s["runs"]],
+        })
+    return {"sessions": sessions}
+
+
+def render_text(res: dict) -> str:
+    lines = []
+    for i, s in enumerate(res["sessions"], 1):
+        lines.append(f"Session {i}: {s['session_requests']} requests, {s['session_wake_requests']} wake requests, "
+                     f"{s['unattributed']} unattributed, {len(s['runs'])} review runs")
+        for j, r in enumerate(s["runs"], 1):
+            lines.append(
+                f"  Run {j}: main {r['main_requests']} requests ({r['wake_requests']} wakes, "
+                f"{r['main_cache_read_tokens']} cache-read tokens) | fork {r['fork_requests']} requests "
+                f"({r['fork_cache_read_tokens']} cache-read tokens), {r['fork_handbacks']} hand-backs, "
+                f"{r['fork_turns']} turns | {r['reviewer_dispatches']} reviewer calls in {r['reviewer_batches']} batches"
+            )
+    return "\n".join(lines) if lines else "No sessions found"
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--root", default=os.path.expanduser("~/.claude/projects"),
+                    help="Claude Code projects folder (default: ~/.claude/projects)")
+    ap.add_argument("--json", action="store_true", help="print JSON instead of text")
+    args = ap.parse_args(argv)
+    if not os.path.isdir(args.root):
+        print("ERROR: --root is not a folder", file=sys.stderr)
+        return 2
+    res = to_result(measure(args.root))
+    if args.json:
+        print(json.dumps(res, indent=2, sort_keys=True))
+    else:
+        print(render_text(res))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
