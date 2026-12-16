@@ -8,6 +8,8 @@ agent: chaos:senior-council
 
 # Onboard Codebase
 
+> **Lead agent tools.** This command runs as `chaos:senior-council`, whose only tools are `Task(...)` calls. The lead agent cannot read or write a file, run `git` or `gh`, or run a shell command. It hands each such step to one Task call: file reads and writes go to `doc-bard`, and `git`, `gh` and shell work goes to `pipeline-engineer` (neither has a `tools:` line). The prompt carries every path, command and text the helper needs, because the helper does not see the lead agent's context. The directory checks, the write-access check and the files under `docs/getting_started/` are handled by `doc-bard` (files) and `pipeline-engineer` (checks).
+
 Generate comprehensive onboarding documentation for an undocumented codebase by running specialists in parallel.
 
 ## Purpose

@@ -9,6 +9,8 @@ argument-hint: "[--scope branch|commit|staged] [--apply] [--create] [--dry-run]"
 
 # Update Docs
 
+> **Lead agent tools.** This command runs as `chaos:senior-council`, whose only tools are `Task(...)` calls. The lead agent cannot read or write a file, run `git` or `gh`, or run a shell command. It hands each such step to one Task call: file reads and writes go to `doc-bard`, and `git`, `gh` and shell work goes to `pipeline-engineer` (neither has a `tools:` line). The prompt carries every path, command and text the helper needs, because the helper does not see the lead agent's context. The `git diff` reads, including `--diff-filter=R`, are done by `pipeline-engineer`.
+
 After completing work on an issue or feature, detect project documentation that has become stale due to code changes and update it. Conservative by default — previews all changes and requires confirmation before applying.
 
 ## Usage
@@ -41,7 +43,7 @@ After completing work on an issue or feature, detect project documentation that 
 
 ### Phase 1: Change Analysis
 
-Delegate to relevant specialists to build a structured change manifest from the git diff:
+Delegate to relevant specialists to build a structured change manifest from the git diff (the `git diff` commands run in a Task call to `pipeline-engineer`):
 
 - **Changed symbols**: Functions, classes, methods that were added, removed, renamed, or had signatures changed
 - **Changed config**: New or modified environment variables, settings keys, feature flags

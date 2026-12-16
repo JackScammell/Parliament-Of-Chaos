@@ -9,6 +9,8 @@ argument-hint: "<question>"
 
 # Ask the Council
 
+> **Lead agent tools.** This command runs as `chaos:senior-council`, whose only tools are `Task(...)` calls. The lead agent cannot read or write a file, run `git` or `gh`, or run a shell command. It hands each such step to one Task call: file reads and writes go to `doc-bard`, and `git`, `gh` and shell work goes to `pipeline-engineer` (neither has a `tools:` line). The prompt carries every path, command and text the helper needs, because the helper does not see the lead agent's context. Rule files that this command cites are read by `doc-bard` when the lead agent needs their text.
+
 Pose a question to the Parliament. The Senior Council auto-selects 2–5 relevant specialists, consults them in parallel, and returns a single synthesised answer with points of agreement and disagreement surfaced.
 
 This is a **question-answering** command. There is no fix loop, no artifact, no code edits, no voting.

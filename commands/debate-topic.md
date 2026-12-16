@@ -9,6 +9,8 @@ argument-hint: "[topic] --mode [fast|adversarial|consensus|deep] --voting [major
 
 # Debate Topic
 
+> **Lead agent tools.** This command runs as `chaos:deliberation-conductor`, whose only tools are `Task(...)` calls. The lead agent cannot read or write a file, run `git` or `gh`, or run a shell command. It hands each such step to one Task call: file reads and writes go to `doc-bard`, and `git`, `gh` and shell work goes to `pipeline-engineer` (neither has a `tools:` line). The prompt carries every path, command and text the helper needs, because the helper does not see the lead agent's context.
+
 Run a structured multi-agent deliberation on a specified topic using the Parliament of Chaos deliberation system.
 
 ## Purpose

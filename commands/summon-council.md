@@ -9,6 +9,8 @@ argument-hint: "<task-description> [plan|implement]"
 
 # Summon the Council
 
+> **Lead agent tools.** This command runs as `chaos:senior-council`, whose only tools are `Task(...)` calls. The lead agent cannot read or write a file, run `git` or `gh`, or run a shell command. It hands each such step to one Task call: file reads and writes go to `doc-bard`, and `git`, `gh` and shell work goes to `pipeline-engineer` (neither has a `tools:` line). The prompt carries every path, command and text the helper needs, because the helper does not see the lead agent's context. The plan file `.project-files/plans/<slug>.md` and the rule files it cites are read and written by `doc-bard`.
+
 Two-mode orchestrator for ad-hoc multi-domain work that doesn't fit the roadmap state machine.
 
 - `plan` mode — produce a structured plan/spec without editing code.
@@ -64,7 +66,7 @@ Output (always present, even if empty):
 3. **Specialist analysis** — each produces options + recommendation, referencing inventory findings.
 4. **Plan-shaped review** — route the draft plan through the plan-shaped subset, `panel.plan_subset` in `.claude/rules/review-contract.md` (Panel), with the reviewers that section adds for infra-heavy, personal-data or test-strategy plans.
 5. **Iterate** — revise the plan against reviewer feedback under the loop rule in `.claude/rules/review-contract.md`. It ends at all-approve, at known-limits-only, at low-only (from round 3), or at the round cap, where it asks the user. When the panel has more reviewers than `max_in_loop`, the wide-panel cap (3 loop rounds) applies. A High floor finding becomes a Known limit only when the user agrees. A Critical finding is never a Known limit: fix it, or stop and ask the user. The synthesis lists every High Known limit first. Conflict priority: security > correctness > maintainability > performance > convenience.
-6. **Write the plan** — save to `.project-files/plans/<slug>.md` (create the directory if missing). Filename slug is a kebab-case derivation of the topic.
+6. **Write the plan** — save to `.project-files/plans/<slug>.md` (a helper writes it, see Lead agent tools; create the directory if missing). Filename slug is a kebab-case derivation of the topic.
 
 Plan artifact structure:
 

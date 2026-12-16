@@ -9,6 +9,8 @@ argument-hint: "[--severity <level>] [--postmortem] [--runbook <service>]"
 
 # Incident
 
+> **Lead agent tools.** This command runs as `chaos:senior-council`, whose only tools are `Task(...)` calls. The lead agent cannot read or write a file, run `git` or `gh`, or run a shell command. It hands each such step to one Task call: file reads and writes go to `doc-bard`, and `git`, `gh` and shell work goes to `pipeline-engineer` (neither has a `tools:` line). The prompt carries every path, command and text the helper needs, because the helper does not see the lead agent's context. The `git log` read of recent deploys is done by `pipeline-engineer`.
+
 Guide structured incident response: severity classification, blast radius assessment, hotfix coordination, and postmortem template generation.
 
 ## Usage
@@ -40,7 +42,7 @@ Guide structured incident response: severity classification, blast radius assess
    - Assign severity based on blast radius and data impact
 
 2. **Identify Affected Systems**
-   - Analyse recent changes (`git log --since` recent deploys)
+   - Analyse recent changes (Task call to `pipeline-engineer` for `git log --since` recent deploys)
    - Map dependencies of affected components
    - Identify potential root causes from recent commits
 

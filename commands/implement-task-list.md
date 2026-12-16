@@ -9,6 +9,8 @@ argument-hint: "<roadmap-item-name>"
 
 # Implement Task List
 
+> **Lead agent tools.** This command runs as `chaos:senior-council`, whose only tools are `Task(...)` calls. The lead agent cannot read or write a file, run `git` or `gh`, or run a shell command. It hands each such step to one Task call: file reads and writes go to `doc-bard`, and `git`, `gh` and shell work goes to `pipeline-engineer` (neither has a `tools:` line). The prompt carries every path, command and text the helper needs, because the helper does not see the lead agent's context. `tasks.md` and `Spec.md` are read, and `tasks.md` is updated, by `doc-bard`.
+
 Implement a roadmap item's tasks with full Parliament oversight. The senior-council orchestrator coordinates specialists and grumpy reviewers to ensure quality.
 
 ## Purpose
@@ -39,8 +41,8 @@ Example:
    - Report potential overlaps to user
 
 2. **Load Tasks**:
-   - Read `.project-files/roadmap/<item>/tasks.md`
-   - Read `.project-files/roadmap/<item>/Spec.md` for context
+   - Read `.project-files/roadmap/<item>/tasks.md` (Task call to `doc-bard`)
+   - Read `.project-files/roadmap/<item>/Spec.md` for context (same call)
    - Identify task dependencies and execution order
 
 ### Phase 2: Council Orchestration (Senior-Council Role)
@@ -57,7 +59,7 @@ For each task:
 
 4. **Iterate**: Follow the loop rule in `.claude/rules/review-contract.md`. The specialists answer every `REJECT` finding and every `APPROVE-WITH-NOTES` note: they fix it, or record it as a Known limit with a reason. This panel has more reviewers than `max_in_loop`, so the wide-panel cap (3 loop rounds) applies; at the cap, stop and ask the user. A High floor finding becomes a Known limit only when the user agrees. A Critical finding is never a Known limit: fix it, or stop and ask the user. The output lists every High Known limit first.
 
-5. **Mark Complete**: Update tasks.md when the loop passes: every reviewer approves, or every open finding repeats an earlier Known limit
+5. **Mark Complete**: Update tasks.md (Task call to `doc-bard`) when the loop passes: every reviewer approves, or every open finding repeats an earlier Known limit
 
 ### Phase 3: Documentation (Task-Executor Role)
 

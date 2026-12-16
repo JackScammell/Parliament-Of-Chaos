@@ -9,6 +9,8 @@ argument-hint: "[--mode fast|consensus|deep] [--focus <area>] [--full]"
 
 # Changelog Review
 
+> **Lead agent tools.** This command runs as `chaos:deliberation-conductor`, whose only tools are `Task(...)` calls. The lead agent cannot read or write a file, run `git` or `gh`, or run a shell command. It hands each such step to one Task call: file reads and writes go to `doc-bard`, and `git`, `gh` and shell work goes to `pipeline-engineer` (neither has a `tools:` line). The prompt carries every path, command and text the helper needs, because the helper does not see the lead agent's context. `last-reviewed.json`, `CHANGELOG.md`, `.claude/rules/agent-standards.md` and `hooks/hooks.json` are read, and `last-reviewed.json` and the review file are written, by `doc-bard`.
+
 Fetch the Claude Code changelog, identify **only new entries since the last review**, and run a structured deliberation to propose implementation plans for Parliament of Chaos.
 
 ## Usage
@@ -62,7 +64,7 @@ This file is updated after each review so that subsequent runs only process **ne
 ## Process
 
 1. **Load Review State**
-   - Read `${CLAUDE_PLUGIN_DATA}/changelog-review/last-reviewed.json`
+   - Read `${CLAUDE_PLUGIN_DATA}/changelog-review/last-reviewed.json` (Task call to `doc-bard`)
    - If file does not exist or `--full` is passed, treat as first run (review everything)
    - Extract `last_reviewed_version` to determine the cutoff point
 
@@ -97,7 +99,7 @@ This file is updated after each review so that subsequent runs only process **ne
    - **grumpy-maintainability-curmudgeon**: Challenge complexity
 
 6. **Update State and Produce Plan**
-   - Write updated `last-reviewed.json` with the newest version reviewed
+   - Write (Task call to `doc-bard`) updated `last-reviewed.json` with the newest version reviewed
    - Save review results to `${CLAUDE_PLUGIN_DATA}/changelog-review/reviews/YYYY-MM-DD.md`
    - Generate implementation proposal
 
