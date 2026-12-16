@@ -52,7 +52,7 @@ pass() { CASES=$((CASES + 1)); echo "ok   $1"; }
 fail() { CASES=$((CASES + 1)); FAILURES=$((FAILURES + 1)); echo "FAIL $1: $2"; }
 
 if python3 -I "$TOOL" --root "$ROOT" --all-projects --json >"$WORK/out.json" 2>"$WORK/err"; then
-  python3 -I - "$WORK/out.json" >"$WORK/check.txt" <<'PY'
+  python3 -I - "$WORK/out.json" >"$WORK/check.txt" 2>"$WORK/check.err" <<'PY'
 import json, sys
 res = json.load(open(sys.argv[1]))
 s = res["sessions"]
@@ -109,14 +109,20 @@ want("case G run count", len(h), 2)
 want("case G run 2 wake_requests", h[1]["wake_requests"], 1)
 want("case G run 1 wake_requests", h[0]["wake_requests"], 0)
 want("case G session_wake_requests", s[6]["session_wake_requests"], 1)
-i1, i2 = s[7]["runs"]
+want("case H run count", len(s[7]["runs"]), 2)
+i1, i2 = s[7]["runs"][0], s[7]["runs"][-1]
 want("case H run 1 fork_requests", i1["fork_requests"], 0)
 want("case H run 2 fork_requests", i2["fork_requests"], 1)
-j = run(8)
+j = s[8]["runs"][0] if len(s) > 8 and s[8]["runs"] else None
+if j is None:
+    print("FAIL case I: sess-J has no run")
+    sys.exit(0)
 want("case I run wake_requests", j["wake_requests"], 1)
 want("case I session_wake_requests", s[8]["session_wake_requests"], 2)
 want("case I unattributed", s[8]["unattributed"], 1)
 PY
+  rc_check=$?
+  if [ "$rc_check" -ne 0 ]; then fail "checker" "the assertion script exited $rc_check: $(head -c 300 "$WORK/check.err")"; fi
   if grep -q '^FAIL' "$WORK/check.txt"; then
     FAILURES=$((FAILURES + $(grep -c '^FAIL' "$WORK/check.txt")))
   fi

@@ -186,8 +186,8 @@ The full council fan-out policy — dispatch loop, the security-critical livenes
 per-member terminal-state detection table, batching, and graceful degradation — lives in its single source,
 `.claude/rules/fan-out-policy.md`. Two facts about it belong in the frontmatter standards:
 
-> **Fork dispatch is foreground; one result per fan-out**: subagent dispatch is
-> background-by-default upstream (v2.1.198+), but an orchestrator in a fork has no later turn,
+> **Fork dispatch is foreground; one result per fan-out**: upstream (v2.1.198+) runs a subagent
+> call in the background by default, but an orchestrator in a fork has no later turn,
 > so it sends every member `Task` call with `run_in_background: false` and waits for all of
 > them (`.claude/rules/fan-out-policy.md`, foreground fan-out). No agent sets `background: true`;
 > a background run is chosen per call, as `/chaos:parliament-monitor` does. The orchestrator
