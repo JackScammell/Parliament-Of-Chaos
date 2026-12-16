@@ -2217,6 +2217,12 @@ const cases_ = [
     // 221l: the bot-fix loop skips the approving floor too.
     const l = await run(ONE, CK, botRules([[/bot-fix r\d+: grumpy-code-reviewer$/, lowNew], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
     check('221l: bot-fix round 2 runs; the approving security floor is skipped (CLOSED)', l.has(/bot-fix r2: grumpy-code-reviewer$/) && !l.has(/bot-fix r2: grumpy-security-nag$/), l.calls.map(x => x.label).filter(x => /bot-fix/.test(x)))
+    // 221r: the bot-fix loop, a Low-only fix that reports a new file: the late check is floor-only and each floor angle runs once.
+    const r = await run(ONE, CK, botRules([[/bot-fix r\d+: grumpy-code-reviewer$/, lowNew], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]]))
+    const lbl = r.calls.map(x => x.label)
+    const fl = lbl.filter(x => /bot-fix r\d+: /.test(x))
+    check('221r: bot-fix Low-only fix with a new file: the late check (round 3) runs no council angle and no new panel pick', !lbl.some(x => /bot-fix r[23]: (correctness|tests|standards)$/.test(x)) && r.count(/bot-fix: panel$/) === 1, lbl.filter(x => /bot-fix/.test(x)))
+    check('221r: each floor angle runs exactly once in the late-check round', fl.filter(x => /bot-fix r3: grumpy-security-nag$/.test(x)).length === 1 && fl.filter(x => /bot-fix r3: grumpy-code-reviewer$/.test(x)).length === 1, fl)
     // 221m: a failing trial on the fixed head: the floor runs in round 2 (in the same round, after the trial).
     const m = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/trial 2: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'boom' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]])
     check('221m: a failing trial on the fixed head keeps the floor in round 2', m.has(/build r2: grumpy-security-nag$/) && v(m, 2)[SEC] !== 'CLOSED', v(m, 2))
