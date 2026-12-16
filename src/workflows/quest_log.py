@@ -93,6 +93,21 @@ def log_reason(text):
     return "not-converged" if c is not None and c.endswith("-not-converged") else c
 
 
+def _int_list(v):
+    """A list of non-negative ints, oldest first, at most 40; a bad entry is dropped."""
+    return [x for x in (_int(i) for i in _list(v)) if x is not None][-40:]
+
+
+def _round_row(e):
+    """One round_seconds row: the eight keys, each cleaned; None when seconds is not an int."""
+    if not isinstance(e, dict) or _int(e.get("seconds")) is None:
+        return None
+    return {"stage": _stop(e.get("stage")), "bot_round": _int(e.get("bot_round")) or 0,
+            "round": _int(e.get("round")) or 0, "seconds": _int(e.get("seconds")),
+            "trials": _int(e.get("trials")) or 0, "trial_seconds": _int(e.get("trial_seconds")),
+            "files_seconds": _int(e.get("files_seconds")), "serial": e.get("serial") is True}
+
+
 def clean_log(raw):
     """The allow-list: keep the known keys and rewrite or drop each value with its rule."""
     raw = _dict(raw)
@@ -147,6 +162,9 @@ def clean_log(raw):
         "low_limits": _int(raw.get("low_limits")) or 0,
         "flaky_checks": _int(raw.get("flaky_checks")) or 0,
         "reviewer_runs": _int(raw.get("reviewer_runs")),
+        "trial_seconds": _int_list(raw.get("trial_seconds")),
+        "files_seconds": _int_list(raw.get("files_seconds")),
+        "round_seconds": [r for r in (_round_row(e) for e in _list(raw.get("round_seconds"))) if r is not None][-40:],
         "stage_seconds": seconds,
     }
 
@@ -178,6 +196,19 @@ def _minutes(sec):
     return "{}m".format(round(sec / 60))
 
 
+def _secs_list(v):
+    return ", ".join("{}s".format(x) for x in v) or "none"
+
+
+def _round_list(rows):
+    def one(r):
+        t = "-" if r["trial_seconds"] is None else "{}s".format(r["trial_seconds"])
+        f = "-" if r["files_seconds"] is None else "{}s".format(r["files_seconds"])
+        return "{} r{}: {}s (trial {}, files {}{})".format(
+            r["stage"] or "other", r["round"], r["seconds"], t, f, ", serial" if r["serial"] else "")
+    return ", ".join(one(r) for r in rows) or "none"
+
+
 def table(o):
     loops = o["loops"]
 
@@ -205,6 +236,9 @@ def table(o):
         ("Known limits", str(o["known_limits"])),
         ("Flaky checks", str(o["flaky_checks"])),
         ("Reviewer runs", "unknown" if o["reviewer_runs"] is None else str(o["reviewer_runs"])),
+        ("Trial times", _secs_list(o["trial_seconds"])),
+        ("Files times", _secs_list(o["files_seconds"])),
+        ("Round times", _round_list(o["round_seconds"])),
     ]
     return "\n".join(["| Item | Value |", "|---|---|"] + ["| {} | {} |".format(k, v) for k, v in rows])
 

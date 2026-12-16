@@ -79,6 +79,9 @@
   "low_limits": 0,
   "flaky_checks": 0,
   "reviewer_runs": 10,
+  "trial_seconds": [],
+  "files_seconds": [],
+  "round_seconds": [],
   "stage_seconds": {
     "plan": 360,
     "build": 2400,
