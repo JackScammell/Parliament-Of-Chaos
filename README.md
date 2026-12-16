@@ -333,7 +333,7 @@ Then use `/roadmap-item-scope` to expand items into specs and tasks, and `/imple
 - **Automatic Cleanup**: Worktrees are cleaned up after the agent finishes
 
 ### Background Monitoring (v1.4.0)
-- **Continuous Oversight**: All 12 grumpy reviewers have `background: true` for persistent monitoring
+- **Continuous Oversight**: `/chaos:parliament-monitor` runs the grumpy reviewers in the background on each call for persistent monitoring
 - **Managed via `/parliament-monitor`**: Start, stop, and check status of background agents
 - **Low Overhead**: Reviewers use `maxTurns: 5`; checklist reviewers also use `effort: low`
 

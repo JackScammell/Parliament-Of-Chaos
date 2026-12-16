@@ -1,0 +1,34 @@
+# Probe corpus for scripts/ci/conformance.py check 15 (fork-foreground-dispatch).
+#
+# Replayed by check 8 (probe-corpus) on every gate run, through the SAME predicate
+# the real check uses (scan_fork_dispatch_line).
+#
+# Format:  <DEFECT|CONTROL><whitespace><one probe line>
+#   DEFECT   at least one regex MUST fire on this line (the old detached wording)
+#   CONTROL  no regex may fire on this line (the new foreground wording)
+# Blank lines and lines starting with `#` are ignored.
+
+# --- DEFECT: the sentences that the old model used ---------------------------
+DEFECT ## The fan-out policy loop (reconcile-on-notification — dispatch is DETACHED)
+DEFECT **Dispatch is background-by-default** (upstream since v2.1.198): a `Task(...)` call returns
+DEFECT immediately and the member runs detached. The harness then **re-invokes the orchestrator with a
+DEFECT 3. **Wait and tally** — process each completion notification as it arrives, recording the
+DEFECT **Primary signal: harness task notifications** — the completion/failure notification the
+DEFECT | Task failed (harness failure notification, or StopFailure logged) | Failed | re-dispatch once |
+DEFECT in a detached fan-out context. A member blocked waiting on input looks
+DEFECT Fan out per the reconcile-on-notification policy loop in `.claude/rules/fan-out-policy.md` (detached dispatch tallied via completion notifications; disk-verified prompts B7;
+DEFECT members run detached and are tallied as their completion notifications arrive; a member with a live task is **Working**
+DEFECT Follow its reconcile-on-notification loop: enumerate the intended member set, then tally each member as its completion notification arrives.
+DEFECT > **Dispatch is detached; completion notifications are the primitive**: subagent dispatch is
+DEFECT > Council members dispatched into a detached fan-out must **state their assumptions and
+
+# --- CONTROL: the new wording and lines that must stay legal -----------------
+CONTROL ## The fan-out policy loop (foreground fan-out — one result per run)
+CONTROL **Primary signal in a fork: the result that the foreground `Task` call returns.** A returned
+CONTROL | Task failed (the call returns an error, or StopFailure logged) | Failed | re-dispatch once |
+CONTROL | Call returned a background handle, not a result (rule (ii)) | Non-reporting | re-dispatch once in the foreground, then INCOMPLETE if floor / drop-with-notice if non-floor |
+CONTROL 2. **Dispatch** with `run_in_background: false`. At or below the concurrency cap, send the whole
+CONTROL > **Fork dispatch is foreground; one result per fan-out**: subagent dispatch is
+CONTROL council fan-out context. A member blocked waiting on input looks
+CONTROL > 1. **Interactive commands stay foreground.** All twelve `context: fork` commands set `background: false` explicitly
+CONTROL | `context: fork` skills | background-by-default; `background: false` opt-out |

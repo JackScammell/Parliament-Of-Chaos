@@ -8,16 +8,31 @@ mod mirrors the floor, the orchestrators, and the four-token vocabulary for disp
 `scripts/ci/conformance.py` check 10 (`mod-policy-literals`) fails the build when its copies drift
 from this file and `output-standards.md`.
 
-## The fan-out policy loop (reconcile-on-notification — dispatch is DETACHED)
+## The fan-out policy loop (foreground fan-out — one result per run)
 
-**Dispatch is background-by-default** (upstream since v2.1.198): a `Task(...)` call returns
-immediately and the member runs detached. The harness then **re-invokes the orchestrator with a
-completion notification** as each member finishes. Two consequences the loop is built on:
+An orchestrator that runs in a fork (`context: fork`) has **no later turn**: when its turn ends,
+the fork returns and anything still running reports to the main session instead. So a forked
+orchestrator dispatches its members in the **foreground** — every `Task(...)` call is sent with
+`run_in_background: false`, and the fork's turn blocks until every call returns. It then
+reconciles all members at once and returns **one result**. No member report reaches the main
+session on its own.
 
-- The orchestrator **never blocks on the fan-out** — there is no "after the fan-out returns"
-  moment. Reconciliation happens **per notification**, not once at the end.
-- A member that has not yet delivered a verdict while its task is still live is **Working** —
-  not non-reporting, not hung, not failed. **Silence during a live run is not a signal.**
+Three rules the loop is built on:
+
+- **(i) No background dispatch in a fork.** A fork never dispatches with `run_in_background: true`
+  and never ends its turn while a member task is live. This covers every `Task` call the fork
+  makes: reviewers, specialists, `Explore`, the ward-pass `pipeline-engineer` call, and any
+  `Task` call that moves file, `gh` or `git` steps out of the fork.
+- **(ii) Runtime guard.** If a member `Task` call returns a background handle and not a result,
+  the member is Non-reporting (detection table). The fork re-dispatches it **once** in the
+  foreground. If that call also returns a handle, a floor member makes the run `INCOMPLETE`
+  and a non-floor member is dropped with a notice. The fork never ends with "waiting". The
+  result names every member that did not report, floor members first.
+- **(iii) Turn reserve.** The fork counts its own turns against its `maxTurns`
+  (`senior-council.md`, `deliberation-conductor.md`). If two turns remain and any floor member
+  has no terminal verdict, the fork dispatches nothing more and returns `INCOMPLETE`, naming the
+  members without a verdict. A fork result that ends without a verdict for every floor member
+  (truncated, out of turns, or ended early) is `INCOMPLETE`, never an approval.
 
 The loop:
 
@@ -25,29 +40,28 @@ The loop:
    file/path named in each dispatch prompt **against disk** (B7); run **ONE** cost estimate on
    the set; if over the soft cap, surface floor-preserving trim options (warn / confirm,
    **never** hard-block).
-2. **Dispatch** the whole selected set at once, respecting the concurrency cap (see Batching).
-3. **Wait and tally** — process each completion notification as it arrives, recording the
-   member's explicit verdict (B6). The orchestrator **must not end the review or emit any
-   terminal result while any member's task is still live.** If the orchestrator's own turn ends
-   mid-fan-out, the next notification re-opens it — resume tallying; do **not** restart or
-   duplicate the run.
-4. **Reconcile per terminal state** — only when a member's task reaches a terminal state
-   (completed / failed per the harness) is it classified via the detection table. A member that
-   completed *without* an explicit verdict, or whose task failed, gets its **ONE re-dispatch** —
-   a **fresh, full-context dispatch**, never a nudge (B2).
-5. **Synthesize** only when **every** member is terminal (verdict tallied, or re-dispatch
-   exhausted), subject to the floor (below).
+2. **Dispatch** with `run_in_background: false`. At or below the concurrency cap, send the whole
+   selected set in **ONE** message. Above the cap, send foreground waves one after another, each
+   wave in one message (see Batching).
+3. **Reconcile each returned result** through the detection table, recording the member's
+   explicit verdict (B6). A member that returned *without* an explicit verdict, or whose call
+   returned an error or a background handle, gets its **ONE re-dispatch** — a **fresh,
+   full-context foreground dispatch**, never a nudge (B2).
+4. **Synthesize** only when **every** member is terminal (verdict tallied, or re-dispatch
+   exhausted), subject to the floor (below). Return one result.
 
 State it plainly: there are **NO wall-clock deadlines** in this loop — not because the
 orchestrator lacks a clock, but because **elapsed time is not a member-state signal**. An
 orchestrator that "gives up" on a live fan-out and substitutes its own review has produced the
 most dangerous artefact this policy exists to prevent: a confident, well-formatted review that
 no dispatched reviewer performed. `INCOMPLETE` on impatience is a policy violation exactly as
-much as a false `APPROVE`. True mid-flight hang-detection is the **out-of-band watchdog** (B4,
-below) — a separate, interactive mechanism, never an excuse for the orchestrator to self-time.
+much as a false `APPROVE`. Hang protection in a fork is each reviewer's `maxTurns: 5` plus the
+person's interrupt (see B4, below).
 
-**Late reports:** if a member's report arrives after synthesis has already been emitted (e.g.
-the run was wrongly terminated early, or a re-dispatched original also completes), the
+**Late reports:** in a fork no later orchestrator turn exists, so a late report cannot be
+amended there. Rule (ii) handles the member instead (`INCOMPLETE` for a floor member,
+drop-with-notice for a non-floor member). For an orchestrator that runs in the main session, the
+rule stays: if a member's report arrives after synthesis has already been emitted, the
 **orchestrator alone** amends the synthesis — never a bystander session or agent. Amendment is
 gated on provenance: the report must correspond to a **known dispatched task ID** from this
 run's enumerated member set; anything else is discarded as untrusted. An amended synthesis
@@ -72,17 +86,19 @@ and never double-dispatched.
 
 ## Detection table (per-member, at that member's terminal state)
 
-**Primary signal: harness task notifications** — the completion/failure notification the
-harness delivers for each backgrounded member. **Secondary signal: `activity.jsonl` telemetry**
-(the rows below), used to disambiguate when notifications are absent or ambiguous. A member
+**Primary signal in a fork: the result that the foreground `Task` call returns.** A returned
+background handle goes to rule (ii). Harness task notifications stay the primary signal only for
+an orchestrator that runs in the main session. **Secondary signal: `activity.jsonl` telemetry**
+(the rows below), used to disambiguate when results are absent or ambiguous. A member
 classifies **only when terminal**; while its task is live it is **Working** and no row applies.
 
 | Signal state | Verdict | Action |
 | --- | --- | --- |
 | Task completed, explicit verdict delivered **with the mandated review structure** (one of the four tokens — `REJECT`, `APPROVE-WITH-NOTES`, `APPROVE`, `NO-FINDINGS`, B6) | Done | tally |
 | Task completed, **no explicit verdict** in output (incl. output the harness marks **partial** — `maxTurns`-truncated, v2.1.246+; see B2.5 for why the one re-dispatch must change scope or budget) | Non-reporting | re-dispatch once (fresh, full-context), then INCOMPLETE if floor / drop-with-notice if non-floor |
-| Task failed (harness failure notification, or StopFailure logged) | Failed | re-dispatch once |
-| Task live / running (or TaskCreated but no SubagentStart — queued behind cap) | Working / Queued | **wait — never re-dispatch, never nudge** (security invariant for floor members) |
+| Task failed (the call returns an error, or StopFailure logged) | Failed | re-dispatch once |
+| Call returned a background handle, not a result (rule (ii)) | Non-reporting | re-dispatch once in the foreground, then INCOMPLETE if floor / drop-with-notice if non-floor |
+| Task live / running (only inside a blocked foreground call, or TaskCreated but no SubagentStart — queued behind cap) | Working / Queued | **wait — never re-dispatch, never nudge** (security invariant for floor members) |
 
 > The "Returned a verdict" → Done and the Done/Failed distinctions require the **`TaskCompleted`**
 > hook event to be written to `activity.jsonl` (emitted with `type: "task_completed"`).
@@ -167,7 +183,7 @@ On a member classified Failed or Non-reporting **at its terminal state**:
 ## Prompt-standards rule (B5)
 
 Council members must **STATE ASSUMPTIONS AND PROCEED** — they must **never** ask clarifying
-questions in a detached fan-out context. A member blocked waiting on input looks
+questions in a council fan-out context. A member blocked waiting on input looks
 indistinguishable from a hung member and cannot be recovered by the orchestrator.
 
 ## Explicit-verdict rule (B6) — silence is never a pass
@@ -223,6 +239,11 @@ the remedy is the member's one **re-dispatch with the corrected prompt at its te
 unpredictably with its in-progress review.
 
 ## Out-of-band watchdog for true hang-recovery (B4) — committed
+
+**This section is for an orchestrator that runs in the main session.** A fork is blocked inside
+its foreground calls and has no `Monitor` tool, so the watchdog cannot run there. Hang protection
+in a fork is each reviewer's `maxTurns: 5` plus the person's interrupt. The breaker rules below
+still apply.
 
 This is the **only** mechanism that can recover a genuine mid-flight hang. Completion
 notifications tell the orchestrator when a member *finishes* — nothing tells it about a member
