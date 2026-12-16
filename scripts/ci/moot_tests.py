@@ -155,6 +155,26 @@ check("render: flaky_checks is an int, a bad value gives 0, and the row Flaky ch
       fk["flaky_checks"] == 2 and block(render(dict(ok, flaky_checks="x")))["flaky_checks"] == 0
       and block(render(dict(ok, flaky_checks=-1)))["flaky_checks"] == 0 and "| Flaky checks | 2 |" in render(dict(ok, flaky_checks=2)), fk)
 
+# #160: trial_seconds and files_seconds are int lists; round_seconds holds cleaned rows with the eight keys.
+ts = block(render(dict(ok, trial_seconds=[120, -1, "x", 1.5, True, 30], files_seconds=[10, None, 20])))
+check("render: trial_seconds and files_seconds are int lists, a bad value is dropped, and the rows Trial times and Files times show",
+      ts["trial_seconds"] == [120, 30] and ts["files_seconds"] == [10, 20] and block(render(dict(ok, trial_seconds="x")))["trial_seconds"] == []
+      and "| Trial times | 120s, 30s |" in render(dict(ok, trial_seconds=[120, 30])) and "| Files times | 10s, 20s |" in render(dict(ok, files_seconds=[10, 20]))
+      and "| Trial times | none |" in render(ok), ts)
+row = {"stage": "build", "bot_round": 0, "round": 2, "seconds": 90, "trials": 1, "trial_seconds": 60, "files_seconds": 5, "serial": True}
+rs = block(render(dict(ok, round_seconds=[row, "x", None, dict(row, seconds=-1), dict(row, stage="oops: /Users/x", serial="yes", trial_seconds=-1, path="/Users/x")])))
+check("render: round_seconds rows are cleaned dicts with the eight keys, a non-dict row or a row with a bad seconds is dropped, a hostile stage is cleaned, serial is a strict boolean, and the row Round times shows",
+      len(rs["round_seconds"]) == 2 and rs["round_seconds"][0] == row and list(rs["round_seconds"][1].keys()) == list(row.keys())
+      and rs["round_seconds"][1]["stage"] == "oops" and rs["round_seconds"][1]["serial"] is False and rs["round_seconds"][1]["trial_seconds"] is None
+      and "/Users/" not in json.dumps(rs["round_seconds"]) and "| Round times | build r2: 90s (trial 60s, files 5s, serial)" in render(dict(ok, round_seconds=[row])), rs)
+
+# An older log has none of the three keys: each gives [] and the rows say none.
+old = {k: v for k, v in ok.items() if k not in ("trial_seconds", "files_seconds", "round_seconds")}
+ob = block(render(old))
+check("render: a log with no trial_seconds, files_seconds or round_seconds gives [] for each and the rows say none",
+      ob["trial_seconds"] == [] and ob["files_seconds"] == [] and ob["round_seconds"] == []
+      and "| Trial times | none |" in render(old) and "| Round times | none |" in render(old), ob)
+
 # #182: reviewer_runs and the loop reviewers are ints; a missing or bad value gives None.
 rr = lambda v: block(render(dict(ok, reviewer_runs=v)))["reviewer_runs"]
 no_key = {k: v for k, v in ok.items() if k != "reviewer_runs"}

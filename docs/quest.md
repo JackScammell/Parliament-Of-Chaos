@@ -73,7 +73,7 @@ The script runs these stages for each quest:
 |---|---|
 | **Plan** | The plan stage reads `origin/<base>` from a read-only `<work dir>/plan-base-<sha12>` (first 12 characters of the SHA), not your checkout. The quest warns when your checkout is behind. The folder shows in `git worktree list` of your repository. A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
-| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The builder and the fixers never use `git stash`. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. When the trial runs the checks for the head, the build council reads the trial result and does not run the checks again. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer has a written turn budget in its prompt: 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. The budget is advice, not a hard limit; `scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash` reports the turns and the check runs of each quest. |
+| **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The builder and the fixers never use `git stash`. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. The build council does not run the checks that the trial runs. In build round 1 the trial ends before the reviewers start; from round 2 it runs beside them, and the trial-files step reads its result. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer has a written turn budget in its prompt: 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. The budget is advice, not a hard limit; `scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash` reports the turns and the check runs of each quest. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
 | **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`). |
 | **After** | The script decides: merge when the charter allows it and the last trial passed on the pull request head, else hand over to a person (`after.request_review`). |
@@ -255,13 +255,21 @@ screenshots.
 - **Guard first.** The builder writes `<issue folder>/trial/trial.args`
   and runs `trial.sh guard` before anything else. Every fixer and council
   prompt says to run the guard before any check (for council members this is a
-  prompt rule only). A council member that the trial covers is told to run the guard
+  prompt rule only). The diff step of each round writes `trial.args` when it is missing, so a council member never writes it. A council member that the trial covers is told to run the guard
   before a command that is not a charter check, for example in a mutation worktree, and before any charter check it runs anyway.
 - **In the loop.** Each round reads the head from git with the diff; an agent
-  report of a head is only a hint. After the diff of each round and before the
-  reviewers, the trial runs again when the head moved, when the last trial failed
+  report of a head is only a hint. After the diff of each round, the trial runs again when the head moved, when the last trial failed
   and a fix round ran since, or when the last result was empty, or once more when
-  the trial head is not the git head. Its result is one more
+  the trial head is not the git head. In build round 1 the trial ends before the
+  reviewers start, because the tests reviewer runs mutations in that round. The trial-files step still runs beside those reviewers. In every other
+  round the trial starts at the same time as the reviewers, and the round waits for the slower of the two
+  (a Stop from the trial still ends the quest, and the results of the reviewers are not used). The round log line ends with `trial=<seconds>s` when a new trial ran. Reviewers
+  are told that the trial runs the checks: they do not run them again and do not start the app.
+  A short trial-files step compares `report.json` with `checks.tsv`, the logs and the shots. It runs on the
+  session model, as soon as a new trial ends, and its result is one more voice on the floor
+  (`trial-files`, findings with `trial:report`). A silent step counts as a silent reviewer. In mode `full`,
+  when a reviewer holds the charter address and the tester is refused with `port-in-use`, the tester runs
+  once more after the reviewers end; a second refusal stops the quest with `trial-refused`. The trial result is one more
   voice in the loop rule, on the floor. A failed check, a failed `prepare` or
   `seed`, a failed or blocked step, an app that is not ready or a report that
   does not match the run is a `high` finding with `source: trial` and a fixed
@@ -272,8 +280,8 @@ screenshots.
   finding, but it stops the automatic merge. A check that failed in the last
   trial of the quest gets no second run. `docs/trial.md`, "A failed check runs
   once more", has the rules.
-- **Evidence.** The reviewers get the check results and the step results. The
-  pull request body gets a `## Trial` block between
+- **Evidence.** The trial-files step gets the check results and the step results;
+  the reviewers of the loop do not (the trial runs beside them). The pull request body gets a `## Trial` block between
   `<!-- chaos:trial evidence -->` and `<!-- /chaos:trial evidence -->`; with
   mode `full`, the screenshots go to the `chaos-trial` pre-release after the
   ship.
@@ -288,7 +296,9 @@ screenshots.
   command prints the advice (see `docs/trial.md`, "The announced refusal").
 - **Cost.** Mode `checks`: one small runner agent for each code change. Mode
   `full`: one scribe, one tester for each code change and one pictures agent
-  for each body write. Trials run one at a time in a run. The runner and the pictures agent
+  for each body write, and one trial-files step (session model) for each new trial. Trials that start the app
+  run one at a time in a run; the trials of two quests that do not start the app (mode `checks`, or a
+  change outside `trial.user_paths`) can run at the same time. The runner and the pictures agent
   run on Sonnet at effort low. The scribe and the tester run on the session model.
 
 ## Behind or in conflict with the base branch
@@ -718,6 +728,10 @@ codes, so it holds no transcript text and no personal data:
   run left unpushed local commits (`unpushed_fixes`, a true or false value), the
   count of known limits, the count of automatic Low limits (`low_limits`), the
   count of flaky trial checks (`flaky_checks`, only of the trials the quest kept),
+  the seconds of each trial (`trial_seconds`) and each trial-files step (`files_seconds`), and one row for each
+  round that ran a fix (`round_seconds`: `stage`, `bot_round`, `round`, `seconds` from the end of the diff step to
+  the start of the fix step, `trials`, `trial_seconds`, `files_seconds` and `serial`, true for build round 1;
+  lists are whole seconds, oldest first, at most 40),
   the count of reviewer agents that started (`reviewer_runs`, and `reviewers` in each
   loop entry; see "Reviewer count" below),
   and the seconds each stage took.

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Grumpy reviewers: no `background: true` (#219).** The 12 grumpy reviewers no longer set `background: true`. `/chaos:parliament-monitor` already asks for the background on each call.
+- **/chaos:quest: the trial runs beside the reviewers (#160).** From build round 2, the trial and the reviewers start at the same time, and the round waits for the slower of the two. Build round 1 keeps the trial first, because the tests reviewer runs mutations then. A trial-files step (session model) compares the trial files with the report. Checks-mode trials of different quests can run at the same time. The quest log records trial, trial-files and round times (`trial_seconds`, `files_seconds`, `round_seconds`).
 
 ### Fixed
 
