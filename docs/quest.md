@@ -129,10 +129,16 @@ repository, so no charter key changes it. In short:
   passes.
 - In round 1 the council angles and the panel review at the same time. One fixer
   gets one combined list of findings.
-- From round 2, only a reviewer with an open Medium or higher finding, a `REJECT`, or no usable
-  result runs again, plus the floor. A reviewer that does not run again is recorded as `CLOSED`,
+- From round 2, only a reviewer with an open High or Critical finding, a `REJECT`, or no usable
+  result runs again, plus the floor. A reviewer that approves with notes is done after the
+  fixer sorts its notes into fixed now or follow-up; the floor checks each fix of a Medium or
+  higher note. A reviewer that does not run again is recorded as `CLOSED`,
   never as an approval. When the floor approves and every other reviewer approved or closed, the
   loop passes as `closed-approve`.
+- The quest posts the follow-ups as one PR comment with a box to tick for each. It never waits
+  for a tick. A later `/chaos:quest <n>` run on the same open PR raises one issue for each
+  ticked box. A merged PR raises none: a person raises them. A security or personal-data note
+  that the fixer does not fix blocks the auto-merge, whatever its kind.
 - From round 3, the loop stops when every open finding is Low (`low-only`). The quest writes each
   Low to Known limits with the reason "Low, after round N". A `REJECT` never triggers this stop.
   With a cap below 3, the stop starts at the cap.
