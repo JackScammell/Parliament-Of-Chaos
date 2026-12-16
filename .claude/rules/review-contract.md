@@ -24,7 +24,7 @@ In the bot-fix loop, the late check (the extra round on files that a fix changed
 An extra angle with `floor: true` still runs. A quest charter can add angles with
 `review.extra_angles`.
 
-In `/chaos:quest`, the build council reads the trial result and does not run the checks that the trial runs for the head. When no trial runs them, only the correctness reviewer runs the local checks, once. The plan council runs no tests, because no code exists yet. Each council reviewer gets a written turn budget in its prompt: about 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. It is advice, not a hard limit.
+In `/chaos:quest`, the build council does not run the checks that the trial runs. In build round 1 the trial ends before the reviewers start; from round 2 it runs beside them, and the trial-files step reads its result. When no trial runs them, only the correctness reviewer runs the local checks, once. The plan council runs no tests, because no code exists yet. Each council reviewer gets a written turn budget in its prompt: about 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. It is advice, not a hard limit.
 
 ## Panel
 
@@ -148,7 +148,7 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    included, plus the 3 council angles, counted as a code fix in both figures): builders and code fixers (the model in each builder's
    agent file, `build-contract.md`), council angles, reviewers and the plan fixer (the session model), and
    mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`,
-   except the panel choice, the trial tester, the merge check and `sync: resolve`, which use the
+   except the panel choice, the trial tester, the trial-files step, the merge check and `sync: resolve`, which use the
    session model; bot wait and bot rerun run on Haiku at effort low, and bot read runs on Opus at
    the session effort).
 2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price

@@ -248,8 +248,8 @@ bash trial.sh check <trial-dir> <i> --again   # one more run, only right after i
 
 **Time bound.** Each second run is one `trial.sh` call, limited by
 `trial.check_seconds`. The worst case adds 2 x `check_seconds` to one trial run.
-Trials run one at a time, so a second run can also delay the trials of other
-quests in the batch. The checks run before `up`, so the app watchdog
+Trials that start the app run one at a time, so a second run can also delay the trials of other
+quests in the batch that start the app. Checks-mode trials of different quests can run at the same time. The checks run before `up`, so the app watchdog
 (`trial.max_minutes`) does not count this time.
 
 **In a quest**, a flaky check is not a finding, so the loop can end and the
