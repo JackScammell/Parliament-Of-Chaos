@@ -19,6 +19,7 @@ tools:
   - Task(pipeline-engineer)
   - Task(api-keeper)
   - Task(doc-bard)
+  - Task(Explore)
   - Task(package-wizard)
   - Task(resilience-tamer)
   - Task(migration-monk)

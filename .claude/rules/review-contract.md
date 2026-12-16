@@ -24,6 +24,8 @@ In the bot-fix loop, the late check (the extra round on files that a fix changed
 An extra angle with `floor: true` still runs. A quest charter can add angles with
 `review.extra_angles`.
 
+In `/chaos:quest`, the build council reads the trial result and does not run the checks that the trial runs for the head. When no trial runs them, only the correctness reviewer runs the local checks, once. The plan council runs no tests, because no code exists yet. Each council reviewer gets a written turn budget in its prompt: about 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. It is advice, not a hard limit.
+
 ## Panel
 
 The **floor** is in `fan-out-policy.md` (the liveness floor): the security and correctness
@@ -198,13 +200,13 @@ names) plus `panel.personal_data` differs from it.
   "version": 1,
   "council": {
     "plan": [
-      { "key": "correctness", "role": "plan correctness reviewer", "angle": "Every claim in the plan is true on origin/BASE: paths, line numbers, names, commands." },
-      { "key": "risk", "role": "risk, CI and tests reviewer", "angle": "Gate jobs, CI impact and proportionate tests. Flag tests over 2x the production lines." },
-      { "key": "scope", "role": "scope and clarity reviewer", "angle": "Smallest change that closes the issue. The plain-English part follows the writing rules. Open questions are real and each has a default." }
+      { "key": "correctness", "role": "plan correctness reviewer", "angle": "Every claim in the plan is true on origin/BASE: paths, line numbers, names, commands. Do not run tests or checks: no code exists yet." },
+      { "key": "risk", "role": "risk, CI and tests reviewer", "angle": "Gate jobs, CI impact and proportionate tests. Flag tests over 2x the production lines. Judge test plans by reading. Do not run tests or checks." },
+      { "key": "scope", "role": "scope and clarity reviewer", "angle": "Smallest change that closes the issue. The plain-English part follows the writing rules. Open questions are real and each has a default. Do not run tests or checks." }
     ],
     "build": [
-      { "key": "correctness", "role": "correctness reviewer", "angle": "Run the local checks. The code does what the plan says, with no regressions." },
-      { "key": "tests", "role": "testing reviewer (the only angle that may run mutations)", "angle": "Tests prove the change and fail when it breaks. Run mutations only in round 1 of the build stage, never in the bot-fix stage: at most MUT, one at a time, only in a throwaway worktree: git -C <wt> worktree add --detach <issue-dir>/mut-r<seq> HEAD; mutate and test there; then git -C <wt> worktree remove --force <issue-dir>/mut-r<seq>. In other rounds, re-check only the fixes and your earlier findings. Never edit <wt>." },
+      { "key": "correctness", "role": "correctness reviewer", "angle": "Do not re-run a check that the trial runs for this head; read its result. The code does what the plan says, with no regressions." },
+      { "key": "tests", "role": "testing reviewer (the only angle that may run mutations)", "angle": "Tests prove the change and fail when it breaks. Run mutations only in round 1 of the build stage, never in the bot-fix stage: at most MUT, one at a time, only in a throwaway worktree: git -C <wt> worktree add --detach <issue-dir>/mut-r<seq> HEAD; mutate and test there; then git -C <wt> worktree remove --force <issue-dir>/mut-r<seq>. In other rounds, re-check only the fixes and your earlier findings. Do not run the full test suite: the trial runs it for the head, or, with no trial, the correctness reviewer runs it once. Run tests only inside a mutation worktree. Never edit <wt>." },
       { "key": "standards", "role": "standards, docs and scope reviewer", "angle": "Repository conventions, changelog and docs, nothing outside the plan. No secrets, personal data or local user paths committed." }
     ]
   },

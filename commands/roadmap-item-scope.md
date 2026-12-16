@@ -1,7 +1,7 @@
 ---
 description: Create a detailed specification and task breakdown for a roadmap item
 effort: medium
-agent: scope-weaver
+agent: chaos:scope-weaver
 argument-hint: "<roadmap-item-name>"
 ---
 
