@@ -19,13 +19,13 @@
 #           not shift the run: fork_requests 2, fork_cache_read_tokens 100,
 #           reviewer_dispatches 3, reviewer_batches 1
 #   case F  (sess-G) the real record shapes: notifications as queued_command
-#           attachments (text or list prompt), a fork with no toolUseId (agentType `general-purpose`) and a child `fork` that must not bind, a wake turn
+#           attachments (text or list prompt), a fork whose first record is an attachment with an older timestamp, a fork with no toolUseId (agentType `general-purpose`) and a child `fork` that must not bind, a wake turn
 #           of three requests (the second notification has an id that is no subagent
 #           transcript, so it starts no wake but joins the open one): run
 #           main_requests 5, wake_requests 3, fork_turns 2, session_wake_requests 3,
 #           unattributed 0
 #   case G  (sess-H) a Skill request that follows a notification in the same turn
-#           starts a new run and is not a wake: wake_requests 0 in both runs
+#           starts a new run and is a wake of that run: run 1 wake_requests 0, run 2 wake_requests 1, session_wake_requests 1
 #   no-leak no transcript text in stdout or stderr (a private marker is grepped)
 #   no-root a --root that does not exist exits 2
 # ============================================================================
@@ -102,9 +102,9 @@ want("case F session_wake_requests", s[5]["session_wake_requests"], 3)
 want("case F unattributed", s[5]["unattributed"], 0)
 h = s[6]["runs"]
 want("case G run count", len(h), 2)
-want("case G run 2 wake_requests", h[1]["wake_requests"], 0)
+want("case G run 2 wake_requests", h[1]["wake_requests"], 1)
 want("case G run 1 wake_requests", h[0]["wake_requests"], 0)
-want("case G session_wake_requests", s[6]["session_wake_requests"], 0)
+want("case G session_wake_requests", s[6]["session_wake_requests"], 1)
 PY
   if grep -q '^FAIL' "$WORK/check.txt"; then
     FAILURES=$((FAILURES + $(grep -c '^FAIL' "$WORK/check.txt")))

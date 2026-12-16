@@ -214,8 +214,8 @@ def find_forks(session_dir: str):
         n = 0
         for rec in recs:
             ts = parse_ts(rec.get("timestamp"))
-            if ts is not None and (first_ts is None or ts < first_ts):
-                first_ts = ts
+            if rec.get("type") == "assistant" and ts is not None and (first_ts is None or ts < first_ts):
+                first_ts = ts  # a fork can open with copies of older parent records; its own requests set its start
             if rec.get("type") == "assistant":
                 msg = rec.get("message")
                 if not isinstance(msg, dict):
@@ -307,14 +307,14 @@ def measure_session(path: str, forks: list) -> dict:
             # a workflow task or an unknown id is not a reviewer hand-back
             wake_active = True
             wake_run = attribute(notes, runs)
-        if req["skills"]:
-            wake_active = False  # a new review run ends the wake turn
         is_wake = wake_active
         if is_wake:
             session_wakes += 1
         if req["skills"]:
             run = new_run(len(runs), fork_for_run.get(len(runs)))
             runs.append(run)
+            if is_wake:
+                wake_run = run  # a run that the model starts in a wake turn takes the rest of that turn
             for sid in req["skills"]:
                 by_skill_id[sid] = run
             add_request(run, read, is_wake)
