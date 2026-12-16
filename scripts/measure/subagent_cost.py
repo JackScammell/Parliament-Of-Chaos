@@ -525,6 +525,11 @@ def render_text(res: dict) -> str:
     ]
     if "check_runs" in res:
         lines.append(f"Check runs by these agents (outside mutation worktrees): {res['check_runs']}")
+        if res.get("check_pattern") == "default":
+            lines.append(
+                "Check pattern: the default matches only the Parliament-Of-Chaos scripts/ci checks; "
+                "pass --count-bash RE for another repository."
+            )
     for q in res.get("per_quest", []):
         lines.append(
             "Quest {} {}: {} runs, {} turns (p50 {}, max {}), billed weight {}, {} retries{}".format(
@@ -562,6 +567,8 @@ def main(argv=None) -> int:
         print("ERROR: a regular expression is not valid", file=sys.stderr)
         return 2
     res = measure(args.root, args.agent_prefix, args.weights, label_re, args.per_quest, bash_re)
+    if args.count_bash == CHECK_RUN_RE:
+        res["check_pattern"] = "default"
     if args.json:
         print(json.dumps(res, indent=2, sort_keys=True))
     else:
