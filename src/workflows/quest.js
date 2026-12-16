@@ -1770,7 +1770,7 @@ function councilTurns(ctx, a, mut) {
 // #220: what a council reviewer does about the charter checks.
 function checksNote(q, ctx, a) {
   if (ctx.stage === 'plan') return /Do not run tests/.test(a.angle || '') ? '' : '\nDo not run tests, checks or builds.' // the contract plan angles carry their own no-tests rule
-  if (trialCovers(q)) {
+  if (trialCovers(q, ctx.trialBeside)) {
     // #160: the trial runs beside the reviewers, so a reviewer has no trial result to read; the script counts it.
     return '\nChecks: the trial runs the charter checks at the same time as this review. Do not run them. The script counts the trial result in this round.'
   }
@@ -1799,7 +1799,7 @@ function reviewPrompt(q, ctx, a, round) {
   // #173: a build or bot-fix reviewer can run git, so it gets the stash guard too. It does not set
   // q.stashDue: a reviewer changes no code, and a flag after each review round would add a final read
   // to every quest. A later diff step still reads the list and warns.
-  const guard = built && half === 'council' ? guardLine(q, true) : ''
+  const guard = built && half === 'council' ? guardLine(q, true, ctx.trialBeside) : ''
   const checks = half === 'council' ? checksNote(q, ctx, a) : ''
   const checkScope = a.floor ? '' : (ctx.checkScope || '') // the floor reads the whole diff (review-contract.md)
   const scopeText = [ctx.scope, checkScope].filter(Boolean).join('\n')
@@ -1983,19 +1983,24 @@ async function runLoop(q, ctx, angles, opts) {
     const serialTrial = ctx.stage === 'build' && round === 1
     const trialArgs = { stage: ctx.stage, round, files: ctx.since && Array.isArray(q.prFiles) && q.prFiles.length ? [...new Set(q.prFiles.concat(ctx.files || []))] : ctx.files, rt: ctx.rt }
     let trialP = null
+    ctx.trialBeside = false
     if (ctx.diff) {
       if (serialTrial) {
         await runTrial(q, trialArgs)
+        // The files step only reads the trial folder, so it still runs beside the round-1 reviewers.
         trialP = filesSafe(q, ctx.rt).then(() => ({}), e => ({ e }))
       } else {
         // Not inside parallel(): a failed job there gives null, and a Stop such as trial-refused would be lost.
+        // The reviewer prompts say whether a trial runs beside them: read the re-run test before the trial starts.
+        ctx.trialBeside = trialActive() && trialNeed(q)
         trialP = trialWithFiles(q, Object.assign({ parallel: true }, trialArgs))
       }
     }
     // Count the reviewer agents that start in this round (not retries, fixers or the panel picker).
     ctx.reviewers = (ctx.reviewers || 0) + run.length
     q.reviewerRuns = (q.reviewerRuns || 0) + run.length
-    const res = await parallel(run.map(a => () => reviewOnce(q, ctx, a, round)))
+    let res
+    try { res = await parallel(run.map(a => () => reviewOnce(q, ctx, a, round))) } catch (e) { if (trialP) await trialP; throw e }
     if (trialP) {
       // A Stop of the trial or its files step ends the quest; the results of the reviewers of this round are not used.
       const tr = await trialP
@@ -2309,8 +2314,10 @@ function trialNoResult(t) { return !!t.skipped || t.verdict === null || t.verdic
 // #220: the trial runs the charter checks for this head, so a council reviewer must not run them again.
 // False when no check runs (mode off, no commands) or when the result for this head says it did not run.
 // A trial on an older head does not stop it: runTrial() runs again for the new head.
-function trialCovers(q) {
+// beside: a trial starts in this round beside the reviewers (#160), so it covers the checks whatever the last result was.
+function trialCovers(q, beside) {
   if (!trialActive() || !C.checks.commands.length) return false
+  if (beside) return true
   const t = q.trial
   if (!t) return true
   if (trialSameHead(q) && trialNoResult(t)) return false
@@ -2318,10 +2325,10 @@ function trialCovers(q) {
   return true
 }
 // reviewer: a council reviewer returns a verdict, so a guard error becomes a finding there.
-function guardLine(q, reviewer) {
+function guardLine(q, reviewer, beside) {
   if (!trialActive()) return ''
   // #220: a council reviewer must not run the charter checks that the trial runs; the guard line must not invite it.
-  const covered = reviewer && trialCovers(q)
+  const covered = reviewer && trialCovers(q, beside)
   const lead = covered
     ? `If you must run a command that is not a charter check on the head (for example a test in a mutation worktree), run bash ${TRIAL_SH} guard ${trialDir(q)} first`
     : `run bash ${TRIAL_SH} guard ${trialDir(q)} before you run any check`
@@ -2345,6 +2352,7 @@ function trialSerial(key, fn) {
 }
 // The one test for "this trial starts the app": the tester runs trial.sh up; the runner never does.
 function startsApp(q, files) { return C.trial.mode === 'full' && !!q.scroll && matchesUserPaths(C.trial.user_paths, files) }
+function allPortInUse(rows) { return rows.length > 0 && rows.every(r => r && r.rule === 'port-in-use') }
 function refusedStop(rows, note) {
   const guard = (rows || []).map(r => ({ host: String(r.host || ''), rule: String(r.rule || ''), source: String(r.source || '') }))
   return new Stop('trial-refused', Object.assign({ guard, advice: refusalAdvice(guard) }, note ? { note } : {}))
@@ -2434,11 +2442,11 @@ async function trial(ctx) {
   // #160: a tester that runs beside the reviewers can find the charter address taken by a reviewer. That refusal alone is not a stop:
   // runLoop runs the tester once more after the reviewers end. Any other refusal stops at once.
   const rows = Array.isArray(report.guard_rows) ? report.guard_rows : []
-  if (report.guard === 'refused' && ctx.parallel && tester && rows.length && rows.every(r => r && r.rule === 'port-in-use')) {
+  if (report.guard === 'refused' && ctx.parallel && tester && allPortInUse(rows)) {
     return Object.assign(base, { status: 'blocked', verdict: null, run: k, portBusy: true, guard_rows: rows })
   }
   // The second refusal, after the reviewers ended, is a stop with the reason named.
-  if (report.guard === 'refused') throw refusedStop(report.guard_rows, ctx.portRetry && rows.every(r => r && r.rule === 'port-in-use') ? 'port in use while reviewers ran' : '')
+  if (report.guard === 'refused') throw refusedStop(report.guard_rows, ctx.portRetry && allPortInUse(rows) ? 'port in use while reviewers ran' : '')
   // last line: GUARD_ERROR_RULE asks for the last guard line
   if (report.guard === 'error') throw new Stop('trial-guard-error', { status_line: redact(String(report.status_line || '').trim().split('\n').pop()).slice(0, 300) })
   const scrollForVerdict = tester ? q.scroll : null
@@ -2484,6 +2492,14 @@ async function trial(ctx) {
 // since (once per round), or the last result was null, or a scroll came since; or once more
 // when the trial head is not the git head (#162). A blocked run is not repeated on the same head
 // until a fix, a new head or a new scroll.
+// The re-run test of runTrial(), also read by runLoop before the reviewers start (#160).
+// A blocked run (with or without findings) is not repeated on the same head until a fix runs.
+// A new scroll still runs it again.
+function trialNeed(q) {
+  const last = q.trial
+  const blockedSame = !!last && !!last.headBlocked && sameSha(String(q.head || ''), String(last.expected || '')) && q.fixSeq === (last.fixSeq || 0) && q.scrollVersion === (last.scrollVersion || 0)
+  return !blockedSame && (!last || last.verdict === null || !sameSha(String(q.head || ''), String(last.head || '')) || (last.status !== 'pass' && !last.skipped && q.fixSeq > (last.fixSeq || 0)) || (q.scrollVersion !== (last.scrollVersion || 0)))
+}
 async function runTrial(q, ctx) {
   if (!trialActive()) return q.trial
   if (C.trial.mode === 'full' && !q.scroll && !q.scrollFailed && !q.scribeRan) {
@@ -2499,11 +2515,7 @@ async function runTrial(q, ctx) {
     await scribe(q)
   }
   const last = q.trial
-  // A blocked run (with or without findings) is not repeated on the same head until a fix runs.
-  // A new scroll still runs it again.
-  const blockedSame = !!last && !!last.headBlocked && sameSha(String(q.head || ''), String(last.expected || '')) && q.fixSeq === (last.fixSeq || 0) && q.scrollVersion === (last.scrollVersion || 0)
-  const need = !blockedSame && (!last || last.verdict === null || !sameSha(String(q.head || ''), String(last.head || '')) || (last.status !== 'pass' && !last.skipped && q.fixSeq > (last.fixSeq || 0)) || (q.scrollVersion !== (last.scrollVersion || 0)))
-  if (last && !need) return last
+  if (last && !trialNeed(q)) return last
   // One serial step: the trial, the head read and the optional second trial, so no other
   // trial with the same key runs between them. At most one head read and one extra trial.
   // #160: only a trial that starts the app shares the key 'app'; the others have one key for each quest.

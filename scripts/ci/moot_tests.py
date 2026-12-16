@@ -168,6 +168,13 @@ check("render: round_seconds rows are cleaned dicts with the eight keys, a non-d
       and rs["round_seconds"][1]["stage"] == "oops" and rs["round_seconds"][1]["serial"] is False and rs["round_seconds"][1]["trial_seconds"] is None
       and "/Users/" not in json.dumps(rs["round_seconds"]) and "| Round times | build r2: 90s (trial 60s, files 5s, serial)" in render(dict(ok, round_seconds=[row])), rs)
 
+# An older log has none of the three keys: each gives [] and the rows say none.
+old = {k: v for k, v in ok.items() if k not in ("trial_seconds", "files_seconds", "round_seconds")}
+ob = block(render(old))
+check("render: a log with no trial_seconds, files_seconds or round_seconds gives [] for each and the rows say none",
+      ob["trial_seconds"] == [] and ob["files_seconds"] == [] and ob["round_seconds"] == []
+      and "| Trial times | none |" in render(old) and "| Round times | none |" in render(old), ob)
+
 # #182: reviewer_runs and the loop reviewers are ints; a missing or bad value gives None.
 rr = lambda v: block(render(dict(ok, reviewer_runs=v)))["reviewer_runs"]
 no_key = {k: v for k, v in ok.items() if k != "reviewer_runs"}
