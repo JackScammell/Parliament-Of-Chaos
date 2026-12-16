@@ -95,8 +95,7 @@ This file is updated after each review so that subsequent runs only process **ne
    - **config-curator**: Evaluate configuration implications
    - **pipeline-engineer**: Evaluate deployment/CI implications
    - **refactor-ranger**: Evaluate code quality opportunities
-   - **grumpy-architecture-skeptic**: Challenge proposals
-   - **grumpy-maintainability-curmudgeon**: Challenge complexity
+   - **grumpy-code-reviewer**: Challenge the proposals and their complexity
 
 6. **Update State and Produce Plan**
    - Write (Task call to `doc-bard`) updated `last-reviewed.json` with the newest version reviewed

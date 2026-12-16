@@ -3046,7 +3046,10 @@ def check_command_agents(root: Path, rep: Report) -> None:
             for msg in lead_note_errors(root, agent):
                 rep.error(cp, msg)
             body = lead_note_body(text, agent)
-            if body is not None:
+            if body is None:
+                rep.error(cp, "the Lead agent tools note has no shared part; keep the sentence "
+                              f"ending '{LEAD_NOTE_END}' on the note line")
+            else:
                 if ref_body is None:
                     ref_body, ref_path = body, cp
                 elif body != ref_body:
