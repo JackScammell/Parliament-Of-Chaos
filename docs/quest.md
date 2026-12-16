@@ -258,10 +258,18 @@ screenshots.
   prompt rule only). A council member that the trial covers is told to run the guard
   before a command that is not a charter check, for example in a mutation worktree, and before any charter check it runs anyway.
 - **In the loop.** Each round reads the head from git with the diff; an agent
-  report of a head is only a hint. After the diff of each round and before the
-  reviewers, the trial runs again when the head moved, when the last trial failed
+  report of a head is only a hint. After the diff of each round, the trial runs again when the head moved, when the last trial failed
   and a fix round ran since, or when the last result was empty, or once more when
-  the trial head is not the git head. Its result is one more
+  the trial head is not the git head. In build round 1 the trial ends before the
+  reviewers start, because the tests reviewer runs mutations in that round. In every other
+  round the trial starts at the same time as the reviewers, and the round waits for the slower of the two
+  (a Stop from the trial still ends the quest, and the results of the reviewers are not used). Reviewers
+  are told that the trial runs the checks: they do not run them again and do not start the app.
+  A short trial-files step compares `report.json` with `checks.tsv`, the logs and the shots. It runs on the
+  session model, as soon as a new trial ends, and its result is one more voice on the floor
+  (`trial-files`, findings with `trial:report`). A silent step counts as a silent reviewer. In mode `full`,
+  when a reviewer holds the charter address and the tester is refused with `port-in-use`, the tester runs
+  once more after the reviewers end; a second refusal stops the quest with `trial-refused`. The trial result is one more
   voice in the loop rule, on the floor. A failed check, a failed `prepare` or
   `seed`, a failed or blocked step, an app that is not ready or a report that
   does not match the run is a `high` finding with `source: trial` and a fixed
@@ -272,8 +280,8 @@ screenshots.
   finding, but it stops the automatic merge. A check that failed in the last
   trial of the quest gets no second run. `docs/trial.md`, "A failed check runs
   once more", has the rules.
-- **Evidence.** The reviewers get the check results and the step results. The
-  pull request body gets a `## Trial` block between
+- **Evidence.** The trial-files step gets the check results and the step results;
+  the reviewers of the loop do not (the trial runs beside them). The pull request body gets a `## Trial` block between
   `<!-- chaos:trial evidence -->` and `<!-- /chaos:trial evidence -->`; with
   mode `full`, the screenshots go to the `chaos-trial` pre-release after the
   ship.
@@ -288,7 +296,9 @@ screenshots.
   command prints the advice (see `docs/trial.md`, "The announced refusal").
 - **Cost.** Mode `checks`: one small runner agent for each code change. Mode
   `full`: one scribe, one tester for each code change and one pictures agent
-  for each body write. Trials run one at a time in a run. The runner and the pictures agent
+  for each body write, and one trial-files step (session model) for each new trial. Trials that start the app
+  run one at a time in a run; the trials of two quests that do not start the app (mode `checks`, or a
+  change outside `trial.user_paths`) can run at the same time. The runner and the pictures agent
   run on Sonnet at effort low. The scribe and the tester run on the session model.
 
 ## Behind or in conflict with the base branch
@@ -718,6 +728,10 @@ codes, so it holds no transcript text and no personal data:
   run left unpushed local commits (`unpushed_fixes`, a true or false value), the
   count of known limits, the count of automatic Low limits (`low_limits`), the
   count of flaky trial checks (`flaky_checks`, only of the trials the quest kept),
+  the seconds of each trial (`trial_seconds`) and each trial-files step (`files_seconds`), and one row for each
+  round that ran a fix (`round_seconds`: `stage`, `bot_round`, `round`, `seconds` from the end of the diff step to
+  the start of the fix step, `trials`, `trial_seconds`, `files_seconds` and `serial`, true for build round 1;
+  lists are whole seconds, oldest first, at most 40),
   the count of reviewer agents that started (`reviewer_runs`, and `reviewers` in each
   loop entry; see "Reviewer count" below),
   and the seconds each stage took.

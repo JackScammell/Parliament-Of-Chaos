@@ -721,6 +721,7 @@ const DEFAULT = [
   [/after: merge$/, { merged: true }],
   [/build: scribe$/, { surface: 'web', preconditions: [], steps: [{ id: 'S1', from: 'issue: Done looks like 1', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }],
   [/trial \d+: (runner|tester)$/, p => passReport(p)],
+  [/trial \d+: files$/, { verdict: 'APPROVE', findings: [] }],
   [/trial: read scroll$/, { steps: [], no_steps_reason: 'missing' }],
   [/trial: (down|pictures|sweep)$/, ok],
   [/trial: head$/, p => ({ head: H1, branch: (p.match(/The quest branch is `?([^`\s]+)`?\./) || [])[1], descends: true })],
@@ -751,6 +752,8 @@ const budgetDefault = ch => {
 }
 async function run(issues, charter = {}, rules = [], extra = {}) {
   const calls = []
+  const ends = []
+  let seq = 0
   const counts = new Map()
   const respond = (label, prompt) => {
     for (const [re, v] of rules.concat(DEFAULT)) {
@@ -765,7 +768,11 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
     }
     throw new Error(`no fake answer for label ${label}`)
   }
-  const agent = async (prompt, opts) => { calls.push({ label: opts.label, prompt, opts }); return respond(opts.label, prompt) }
+  // #160: one sequence number for the start and the end of each call, so a test can order a start against an end.
+  const agent = async (prompt, opts) => {
+    calls.push({ label: opts.label, prompt, opts, seq: seq++ })
+    try { return await respond(opts.label, prompt) } finally { ends.push({ label: opts.label, seq: seq++ }) }
+  }
   const parallel = thunks => Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null)))
   const pipeline = (items, ...stages) => Promise.all(items.map(async (it, i) => { let r = it; for (const s of stages) r = await s(r, it, i); return r }))
   const args = Object.assign({
@@ -784,7 +791,7 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   Math.random = () => { throw new Error('Math.random() in the script') }
   try {
     const res = await (extra.main || main)(args, agent, parallel, pipeline, m => { logs.push(String(m)); logAt.push(calls.length) }, () => {}, { total: null }, null)
-    return { res, calls, log: logs, logAt, q: n => res.quests.find(x => x.n === n), has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
+    return { res, calls, log: logs, logAt, q: n => res.quests.find(x => x.n === n), startSeq: re => { const c = calls.find(x => re.test(x.label)); return c ? c.seq : NaN }, endIdx: re => { const e = ends.find(x => re.test(x.label)); return e ? e.seq : NaN }, has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
   } finally { globalThis.Date = RealDate; Math.random = realRandom }
 }
 
@@ -1398,22 +1405,22 @@ const cases_ = [
     const impl = r.find(/build: implement$/).prompt
     check('checks: the implementer runs the guard first', /Before anything else, write the trial-args lines to \/tmp\/cq\/issue-1\/trial\/trial\.args and run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard/.test(impl) && /check=npm run lint/.test(impl))
     check('checks: one runner, no tester or scribe', r.count(/trial \d+: runner$/) === 1 && !r.has(/tester|scribe/), r.calls.map(c => c.label))
-    check('checks: the runner runs before the reviewers, low effort, stall limit', r.idx(/trial 1: runner$/) < r.idx(/build r1: correctness$/) && r.find(/trial 1: runner$/).opts.effort === 'low' && r.find(/trial 1: runner$/).opts.stallMs === 15 * 60 * 1000)
-    check('checks: council prompts carry the guard line and the run folder', /trial\.sh guard \/tmp\/cq\/issue-1\/trial/.test(r.find(/build r1: correctness$/).prompt) && /runs\/1\/report\.json/.test(r.find(/build r1: tests$/).prompt))
+    check('checks: the runner runs before the reviewers (build round 1, mutations), low effort, stall limit', r.idx(/trial 1: runner$/) < r.idx(/build r1: correctness$/) && r.find(/trial 1: runner$/).opts.effort === 'low' && r.find(/trial 1: runner$/).opts.stallMs === 15 * 60 * 1000)
+    check('checks: council prompts carry the guard line and the run folder', /trial\.sh guard \/tmp\/cq\/issue-1\/trial/.test(r.find(/build r1: correctness$/).prompt) && /runs\/1\/report\.json/.test(r.find(/trial 1: files$/).prompt))
     // #146: the times come from the TRIAL checks line, not from the agent's numbers.
-    const evFence = r.find(/build r1: correctness$/).prompt
+    const evFence = r.find(/trial 1: files$/).prompt
     check('checks: evidence seconds come from the checks line', /"seconds": 7/.test(evFence) && /"first_error": ""/.test(evFence), evFence.slice(-600))
     check('checks: the PR trial block shows the line seconds', /\| 7 \|/.test(r.find(/ ship$/).prompt) && !r.res.warnings.some(w => /TRIAL checks line/.test(w)), r.res.warnings)
     const rsch = r.find(/trial 1: runner$/).opts.schema
     check('checks: schema needs first_error per check, checks_line optional', rsch.properties.checks.items.required.includes('first_error') && !rsch.required.includes('checks_line') && 'checks_line' in rsch.properties)
-    const hint = r.find(/build r1: tests$/).prompt
+    const hint = r.find(/trial 1: files$/).prompt
     check('checks: the trial-files hint says a seconds or first_error difference is not a finding', /is not a finding/.test(hint) && /seconds/.test(hint) && /first_error/.test(hint) && !/A mismatch is a high finding/.test(hint))
     check('checks: the runner prompt names checks_line', /checks_line/.test(r.find(/trial 1: runner$/).prompt) && /TRIAL checks/.test(r.find(/trial 1: runner$/).prompt))
     const noLine = await run(ONE, CH, [[/trial \d+: runner$/, p => { const x = passReport(p); delete x.checks_line; return x }]])
     // #163: an unreadable checks line could hide a flaky check, so it stops the automatic merge.
     check('checks: a missing checks line -> one warning and - times, no merge: trial checks line unreadable', noLine.res.warnings.filter(w => /TRIAL checks line/.test(w)).length === 1 && /\| - \|/.test(noLine.find(/ ship$/).prompt) && noLine.q(1).result !== 'merged' && /trial checks line unreadable: needs a person/.test(noLine.q(1).line), [noLine.res.warnings, noLine.q(1).line])
-    check('checks: parliament prompts carry the evidence', /Trial evidence:/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
-    check('checks: council prompts carry the evidence too', /Trial evidence:/.test(r.find(/build r1: correctness$/).prompt))
+    check('checks: parliament prompts carry no evidence (the trial runs beside the review)', !/Trial evidence:/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
+    check('checks: council prompts carry no evidence and say do not run the checks', !/Trial evidence:/.test(r.find(/build r1: correctness$/).prompt) && /Do not run them\./.test(r.find(/build r1: correctness$/).prompt) && !/Trial files:/.test(r.find(/build r1: tests$/).prompt))
     check('checks: parliament prompts carry no guard line', !/trial\.sh guard/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
     check('checks: the PR body gets the trial block', /<!-- chaos:trial evidence -->/.test(r.find(/ ship$/).prompt) && /## Trial/.test(r.find(/ ship$/).prompt))
     check('checks: merged on a passing trial', r.q(1).result === 'merged', r.q(1))
@@ -1426,7 +1433,7 @@ const cases_ = [
       return { prompt, m: prompt.match(ARGS_BLOCK_RE) }
     }
     // #163: the first trial allows every check one more run; the k = 0 prompts get no again line.
-    for (const [re, k, again] of [[/build: implement$/, 0], [/trial 1: runner$/, 1, [1, 2, 3]], [/build r1: correctness$/, 0], [/build fix r1$/, 0]]) {
+    for (const [re, k, again] of [[/build: implement$/, 0], [/trial 1: runner$/, 1, [1, 2, 3]], [/build r1: diff$/, 0], [/build fix r1$/, 0]]) {
       const { prompt, m } = blockOf(re)
       const inner = m ? m[2] : ''
       check(`trial-args block (${re.source}): own fence, lines equal trialArgsText, key lines only`, !!m && m[1].length > 3 && inner === P.trialArgsText(trialCfg, '/tmp/wt', k, again) && inner.split('\n').every(l => /^[a-z_]+=/.test(l)) && !WRAP_RE.test(prompt), m && m[1])
@@ -1434,11 +1441,11 @@ const cases_ = [
     check('trial-args block: the wrapper check can catch the bug', WRAP_RE.test(`${U}\n\`\`\`\n${P.trialArgsText(trialCfg, '/tmp/wt', 0)}`))
     check('fence() still wraps findings: the fixer prompt holds the sentence, a fence line, then the findings', new RegExp(`${reEsc(U)}\\n\`\`\`\\n[\\s\\S]*"what": "Bug"`).test(tk.find(/build fix r1$/).prompt))
     const fixed = await run(ONE, CH, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]])
-    check('checks: a fix round (head moved) -> one more runner', fixed.calls.slice(0, fixed.idx(/ ship$/)).filter(c => /trial \d+: runner$/.test(c.label)).length === 2 && fixed.idx(/trial 2: runner$/) > fixed.idx(/build r2: diff$/) && fixed.idx(/trial 2: runner$/) < fixed.idx(/build r2: correctness$/), fixed.calls.map(c => c.label))
+    check('checks: a fix round (head moved) -> one more runner', fixed.calls.slice(0, fixed.idx(/ ship$/)).filter(c => /trial \d+: runner$/.test(c.label)).length === 2 && fixed.idx(/trial 2: runner$/) > fixed.idx(/build r2: diff$/), fixed.calls.map(c => c.label))
     check('checks: the fixer prompt carries the guard line', /Run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard|run bash \/tmp\/plugin\/src\/trial\/trial\.sh guard/.test(fixed.find(/build fix r1$/).prompt))
     const failing = await run(ONE, CH, [[/trial \d+: runner$/, (p, k) => passReport(p, k === 1 ? { checks: [{ i: 1, status: 'fail', first_error: 'boom' }, { i: 2, status: 'pass' }], status_line: 'TRIAL status fail checks=1/2 shots=0' } : {})]])
     const fx = failing.find(/build fix r1$/)
-    check('checks: first_error reaches the evidence fence', /"first_error": "boom"/.test(failing.find(/build r1: correctness$/).prompt))
+    check('checks: first_error reaches the evidence fence', /"first_error": "boom"/.test(failing.find(/trial 1: files$/).prompt))
     check('checks: a failed check is a finding for the fixer', fx && /"source": "trial"/.test(fx.prompt) && /trial check fails: npm test/.test(fx.prompt) && /trial:check:1/.test(fx.prompt), failing.calls.map(c => c.label))
     check('checks: the trial re-runs after the fix and the quest goes on', failing.has(/trial 2: runner$/) && failing.q(1).result === 'merged', failing.q(1))
     // #163: a failed check runs once more (trial.sh check <i> --again); fail then pass is flaky, not a finding.
@@ -1461,7 +1468,7 @@ const cases_ = [
     check('againList: a trial with checks [] -> the next runner prompt allows every check', noRows.has(/trial 2: runner$/) && JSON.stringify(againOf(noRows, /trial 2: runner$/)) === '["again=1","again=2"]', [againOf(noRows, /trial 2: runner$/), noRows.calls.map(c => c.label)])
     const FLAKY_PHRASE = 'it is a flaky check: change no code for it'
     check('checks: the builder and fixer prompts carry the contract\'s flaky rule', fixed.find(/build: implement$/).prompt.includes(FLAKY_PHRASE) && fixed.find(/build fix r1$/).prompt.includes(FLAKY_PHRASE) && CC().build.work_rules.some(x => x.includes(FLAKY_PHRASE)) && CC().build.fixer_rules.some(x => x.includes(FLAKY_PHRASE)), [CC().build.work_rules, CC().build.fixer_rules])
-    check('checks: the reviewer trial-files rule points to How a result counts, and a status that differs from the last row is still a finding', r.find(/build r1: tests$/).prompt.includes('Read checks.tsv by the rules in docs/trial.md, How a result counts: the last row of a check counts, and flaky is not a finding.') && r.find(/build r1: tests$/).prompt.includes('A report status that differs from the last row of a check in checks.tsv, including pass for a flaky row, is still a high finding with where.section "trial:report".'))
+    check('checks: the trial-files rule points to How a result counts, and a status that differs from the last row is still a finding', r.find(/trial 1: files$/).prompt.includes('Read checks.tsv by the rules in docs/trial.md, How a result counts: the last row of a check counts, and flaky is not a finding.') && r.find(/trial 1: files$/).prompt.includes('A report status that differs from the last row of a check in checks.tsv, including pass for a flaky row, is still a high finding with where.section "trial:report".'))
     check('checks: the runner gets the expected head', /the expected head is 1{40}/.test(r.find(/trial 1: runner$/).prompt))
     check('checks: no existing path reads the head (the diff default has no head)', ![r, fixed, failing, noLine, tk].some(x => x.has(/trial: head$/)), fixed.calls.map(c => c.label))
     // #162: a report on another head is not a finding. The runner always reports H9 and git says H2:
@@ -1588,11 +1595,11 @@ const cases_ = [
     const FC = { checks: { commands: ['npm test'] }, trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) }
     const r = await run(ONE, FC)
     check('user_paths: no scribe and no tester, the runner checks', !r.has(/scribe|tester/) && r.has(/trial 1: runner$/), r.calls.map(c => c.label))
-    check('user_paths: evidence says no user-facing path changed', /no user-facing path changed/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))
+    check('user_paths: evidence says no user-facing path changed', /no user-facing path changed/.test(r.find(/trial 1: files$/).prompt))
     const late = await run(ONE, FC, [[/ r1: diff$/, { files: ['src/app/page.js'] }]])
-    check('late scroll: the scribe runs once before the round-1 trial, then the tester', late.count(/build: scribe$/) === 1 && late.idx(/build: scribe$/) > late.idx(/build r1: diff$/) && late.idx(/build: scribe$/) < late.idx(/trial 2: tester$/), late.calls.map(c => c.label))
+    check('late scroll: the scribe runs once before the round-1 trial, then the tester', late.count(/build: scribe$/) === 1 && late.idx(/build: scribe$/) > late.idx(/build r1: diff$/) && late.idx(/build: scribe$/) < late.idx(/trial 1: tester$/) && !late.has(/trial 1: runner$/), late.calls.map(c => c.label))
     // #162: a head-blocked trial still runs again when a late scroll arrives on the same head.
-    const lateBlocked = await run(ONE, FC, [[/ r1: diff$/, { files: ['src/app/page.js'] }], [/trial \d+: runner$/, p => passReport(p, { head: H9 })], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]])
+    const lateBlocked = await run(ONE, FC, [[/build r1: correctness$/, rejOnce], [/ r2: diff$/, { files: ['src/app/page.js'] }], [/trial \d+: runner$/, p => passReport(p, { head: H9 })], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]])
     check('late scroll after a head-blocked trial: the tester runs on the same head', lateBlocked.has(/build: scribe$/) && lateBlocked.has(/trial 3: tester$/) && lateBlocked.idx(/trial 3: tester$/) > lateBlocked.idx(/build: scribe$/), lateBlocked.calls.map(c => c.label))
     const noCheck = await run(ONE, Object.assign({ trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) }, MERGE))
     check('user_paths with no checks: skipped no-user-paths, merge allowed', !noCheck.has(/trial \d+:/) && noCheck.q(1).result === 'merged', noCheck.q(1))
@@ -1611,9 +1618,9 @@ const cases_ = [
     check('scroll []: no reason -> a trial:scroll finding', /trial scroll has no steps and no reason/.test(none.find(/build fix r1$/).prompt))
     const sn = await run(ONE, Object.assign({}, FC, MERGE), [[/build: scribe/, null], [/build fix r1$/, fixAll('limit')]])
     check('scribe null: one re-dispatch, then the runner and a high finding', sn.idx(/build: scribe/) < sn.idx(/trial 1: runner$/) && sn.has(/trial 1: runner$/) && /trial scroll missing/.test(sn.find(/build fix r1$/).prompt))
-    check('scribe null: exactly one more try in the next round (each try re-dispatched once), then no more', sn.count(/build: scribe/) === 4 && sn.calls.filter(c => /build: scribe/.test(c.label)).length === 4 && sn.calls.findIndex((c, i) => i > sn.idx(/trial 1: runner$/) && /build: scribe/.test(c.label)) > sn.idx(/build r1: diff$/), sn.calls.map(c => c.label))
+    check('scribe null: exactly one more try in the next round (each try re-dispatched once), then no more', sn.count(/build: scribe/) === 4 && sn.calls.filter(c => /build: scribe/.test(c.label)).length === 4 && sn.calls.findIndex((c, i) => i > sn.idx(/build r1: diff$/) && /build: scribe/.test(c.label)) < sn.idx(/trial 1: runner$/), sn.calls.map(c => c.label))
     const snr = await run(ONE, FC, [[/build: scribe/, (p, k) => k <= 2 ? null : { surface: 'web', preconditions: [], steps: [{ id: 'S1', from: 'issue: Done looks like 1', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }], [/build fix r1$/, fixAll('limit')]])
-    check('scribe null once: the retry brings a scroll, the tester runs and the finding goes', snr.count(/build: scribe/) === 3 && snr.has(/trial 2: tester$/) && !/trial scroll missing/.test((snr.find(/build fix r1$/) || {}).prompt || ''), snr.calls.map(c => c.label).join(' | '))
+    check('scribe null once: the retry brings a scroll, the tester runs and the finding goes', snr.count(/build: scribe/) === 3 && snr.has(/trial 1: tester$/) && !snr.has(/trial 1: runner$/) && !/trial scroll missing/.test((snr.find(/build fix r1$/) || {}).prompt || ''), snr.calls.map(c => c.label).join(' | '))
     check('scribe null: the high known limit blocks the merge', !sn.has(/after: merge$/) && /high known limit KL-1/.test(sn.q(1).line), sn.q(1).line)
     const snc = await run(ONE, Object.assign({ trial: FULL_T }, MERGE), [[/build: scribe/, null]])
     check('scribe null, no checks: not skipped, a high finding, no merge', !snc.has(/after: merge$/) && /trial scroll missing/.test(snc.find(/build fix r1$/).prompt) && snc.q(1).result !== 'merged', snc.q(1))
@@ -1651,7 +1658,7 @@ const cases_ = [
     check('refused (fixer): stop, no ship', fx.q(1).result === 'trial-refused' && !fx.has(/ ship$/) && !/--add-host/.test(fx.q(1).detail.advice), fx.q(1))
     const rn = await run(ONE, CH, [[/trial 1: runner$/, p => passReport(p, { guard: 'refused', guard_rows: [rows[0]], checks: [], steps: [] })]])
     check('refused (runner): stop, no reviewers or ship', rn.q(1).result === 'trial-refused' && !rn.has(/build r1: correctness$| ship$/), rn.q(1))
-    check('#182 trial stop: the refused round counts no build reviewer', (rn.q(1).log.loops.build || []).every(l => l.reviewers === 0) && rn.q(1).log.reviewer_runs === rn.q(1).log.loops.plan.reduce((a, l) => a + l.reviewers, 0) && !rn.has(/build r1: [a-z-]+$/), rn.q(1).log.loops)
+    check('#182 trial stop: the refused round counts no build reviewer', (rn.q(1).log.loops.build || []).every(l => l.reviewers === 0) && rn.q(1).log.reviewer_runs === rn.q(1).log.loops.plan.reduce((a, l) => a + l.reviewers, 0) && !rn.has(/build r1: (?!diff$)[a-z-]+$/), rn.q(1).log.loops)
     const fullStop = await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester$/, p => passReport(p, { guard: 'refused', guard_rows: [rows[0]], checks: [], steps: [] })]])
     check('refused (tester): a stop after a trial started runs down once', fullStop.count(/trial: down$/) === 1 && fullStop.q(1).result === 'trial-refused')
   }],
@@ -2175,19 +2182,19 @@ const cases_ = [
     check('tests r2: the same text with 0', r.find(/build r2: tests$/).prompt.includes(exp(0, 2)))
     check('tests bot-fix r1: the same text with 0', r.find(/bot-fix r1: tests$/).prompt.includes(exp(0, 1)))
   }],
-  ['#220: council reviewers read the trial result and keep to a turn budget', async () => {
+  ['#220: council reviewers do not run the checks the trial runs, and keep to a turn budget', async () => {
     const RUN1 = 'Run the local checks once'
     const NOT = 'Do not run them'
     const on = await run(ONE, CHK(['npm test']))
     const onC = on.find(/build r1: correctness$/).prompt
-    const READ = 'read the Trial evidence'
+    const READ = 'at the same time as this review'
     const NOCORR = 'The correctness reviewer runs them once'
-    check('council build: trial on -> no re-run line', onC.includes(NOT) && onC.includes('checks.tsv') && !onC.includes(RUN1) && [/build r1: tests$/, /build r1: standards$/].every(re => on.find(re).prompt.includes(READ) && !on.find(re).prompt.includes(NOCORR) && !on.find(re).prompt.includes(RUN1)))
+    check('council build: trial on -> no re-run line', onC.includes(NOT) && onC.includes(READ) && !onC.includes('Trial evidence') && !onC.includes(RUN1) && [/build r1: tests$/, /build r1: standards$/].every(re => on.find(re).prompt.includes(READ) && !on.find(re).prompt.includes(NOCORR) && !on.find(re).prompt.includes(RUN1)))
     const bf = await run(ONE, CHK(['npm test']), botRules([]))
     check('council bot-fix: trial on -> no re-run line', bf.has(/bot-fix r1: correctness$/) && bf.find(/bot-fix r1: correctness$/).prompt.includes(READ) && !bf.find(/bot-fix r1: correctness$/).prompt.includes(NOCORR) && !bf.find(/bot-fix r1: correctness$/).prompt.includes(RUN1))
     const off = await run(ONE, { trial: { mode: 'off' }, checks: { commands: ['npm test'] } })
     const offC = off.find(/build r1: correctness$/).prompt
-    check('council build: no trial -> run checks once', offC.includes(RUN1) && !offC.includes('Do not run them; read') && [/build r1: tests$/, /build r1: standards$/].every(re => off.find(re).prompt.includes('The correctness reviewer runs them once') && !off.find(re).prompt.includes(RUN1)))
+    check('council build: no trial -> run checks once', offC.includes(RUN1) && !offC.includes('at the same time as this review') && [/build r1: tests$/, /build r1: standards$/].every(re => off.find(re).prompt.includes('The correctness reviewer runs them once') && !off.find(re).prompt.includes(RUN1)))
     const bfOff = await run(ONE, { trial: { mode: 'off' }, checks: { commands: ['npm test'] } }, botRules([]))
     check('council bot-fix: no trial -> correctness runs checks once, tests does not', bfOff.find(/bot-fix r1: correctness$/).prompt.includes(RUN1) && bfOff.find(/bot-fix r1: tests$/).prompt.includes(NOCORR) && !bfOff.find(/bot-fix r1: tests$/).prompt.includes(RUN1))
     const planX = await run(ONE, { review: { extra_angles: [{ key: 'pl', role: 'pl', angle: 'Plan extra.', stage: 'plan', floor: false }] } })
@@ -3035,13 +3042,13 @@ cases_.push(['#183 budget default: lower than 1000', async () => {
 cases_.push(['#183 limitHit: edges', async () => {
   const R = R_()
   const rs = { calls: R, usd: P.mixUsd(BR_(), PR183) }
-  check('limitHit: the reserve of one round is $6.10 with the example prices', Math.abs(rs.usd - 6.1) < 1e-9, rs)
+  check('limitHit: the reserve of one round is $6.50 with the example prices', Math.abs(rs.usd - 6.5) < 1e-9, rs)
   check('limitHit: R calls of room passes', P.limitHit({ calls: 250 - R, usd: null }, { agents: 250, usd: null }, rs) === '')
   check('limitHit: R - 1 calls of room stops on agents', P.limitHit({ calls: 251 - R, usd: null }, { agents: 250, usd: null }, rs) === 'agents')
   check('limitHit: a usd limit with no usd use is off', P.limitHit({ calls: 0, usd: null }, { agents: 250, usd: 1 }, rs) === '')
   check('limitHit: no spend and a $10 limit pass (rev 1 stopped here)', P.limitHit({ calls: 0, usd: 0 }, { agents: 250, usd: 10 }, rs) === '')
   check('limitHit: $4.40 of $10 stops on usd', P.limitHit({ calls: 0, usd: 4.4 }, { agents: 250, usd: 10 }, rs) === 'usd')
-  check('limitHit: $3.80 of $10 passes', P.limitHit({ calls: 0, usd: 3.8 }, { agents: 250, usd: 10 }, rs) === '')
+  check('limitHit: $3.30 of $10 passes', P.limitHit({ calls: 0, usd: 3.3 }, { agents: 250, usd: 10 }, rs) === '')
   check('usageText: with and without usd', P.usageText({ calls: 41, usd: 3.2 }) === '41 agents, about $3.20' && P.usageText({ calls: 41, usd: null }) === '41 agents')
 }])
 cases_.push(['#183 callGroup: the five groups', async () => {
@@ -3170,6 +3177,139 @@ cases_.push(['#183 resumed: the limits come first and pre-stage calls move to th
 cases_.push(['#183 stage writes: only setStage() sets q.stage', async () => {
   const hits = text.match(/q\.stage = /g) || []
   check('stage writes: one q.stage write, inside setStage()', hits.length === 1 && /function setStage\(q, s\) \{[\s\S]*?\n  q\.stage = s\n\}/.test(text), hits.length)
+}])
+
+// ---------- #160: the trial runs beside the reviewers ----------
+// A gate: waits until release() runs, or 2000 ms pass (so serial code ends the wait on the timeout, and the order check then fails or passes by the order).
+const gate160 = () => {
+  let release
+  const g = new Promise(res => { release = res })
+  const t = setTimeout(() => release(), 2000)
+  return { wait: () => g, release: () => release(), done: () => clearTimeout(t) }
+}
+const REJ160 = { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap in the code', where: { file: 'src/a.js', line: 3 } }] }
+const APP160 = { verdict: 'APPROVE', findings: [] }
+const REFUSE160 = (rule, host = 'api.example.test') => p => passReport(p, { guard: 'refused', guard_rows: [{ host, rule, source: 'charter:trial.url' }], checks: [], steps: [] })
+const failReport160 = p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'boom' }], status_line: 'TRIAL status fail checks=0/1 shots=0', checks_line: 'TRIAL checks 1:fail:5' })
+// Round 2 is reached with a REJECT in round 1, so a fix runs and a new trial starts in round 2.
+const R2 = [[/build r1: correctness$/, REJ160]]
+cases_.push(['#160: the trial and the reviewers start together from build round 2', async () => {
+  const CH160 = CHK(['npm test'])
+  const g = gate160()
+  const r = await run(ONE, CH160, R2.concat([[/trial 2: runner$/, async p => { await g.wait(); return passReport(p) }], [/build r2: correctness$/, () => { g.release(); return APP160 }]]))
+  g.done()
+  check('trial: round 2 runs the trial beside the reviewers', r.has(/trial 2: runner$/) && r.startSeq(/build r2: correctness$/) < r.endIdx(/trial 2: runner$/), r.calls.map(c => c.label))
+  check('trial: round 2 still starts the trial after the diff step', r.idx(/trial 2: runner$/) > r.idx(/build r2: diff$/))
+  const g2 = gate160()
+  const one = await run(ONE, CH160, [[/trial 1: runner$/, async p => { await g2.wait(); return passReport(p) }], [/build r1: tests$/, () => { g2.release(); return APP160 }]])
+  g2.done()
+  check('trial: build round 1 runs the trial before the reviewers (mutations)', one.endIdx(/trial 1: runner$/) < one.startSeq(/build r1: tests$/), one.calls.map(c => c.label))
+  const fail = await run(ONE, CH160, R2.concat([[/trial 2: runner$/, failReport160]]))
+  const fx = fail.find(/build fix r2$/)
+  check('trial: a failed trial in a parallel round is still a floor REJECT and sends the round to the fixer', !!fx && /"source": "trial"/.test(fx.prompt) && /trial check fails: npm test/.test(fx.prompt), fail.calls.map(c => c.label))
+  const g3 = gate160()
+  const files = await run(ONE, CH160, R2.concat([[/build r2: correctness$/, async () => { await g3.wait(); return APP160 }], [/trial 2: files$/, () => { g3.release(); return APP160 }]]))
+  g3.done()
+  check('trial: trial 2: files starts before the reviewers end', files.startSeq(/trial 2: files$/) < files.endIdx(/build r2: correctness$/), files.calls.map(c => c.label))
+  const sweep = await run(ONE, CH160)
+  check('trial: with default fakes a one-quest checks-mode run still hands over, and trial 1: files runs once', sweep.q(1).result === 'handed-over' && sweep.count(/trial 1: files$/) === 1 && !sweep.has(/trial 2:/), sweep.q(1))
+  const f1 = sweep.find(/trial 1: files$/)
+  check('trial: trial 1: files runs on the session model with agentType general-purpose and the clock text', f1.opts.agentType === 'general-purpose' && !('model' in f1.opts) && !('effort' in f1.opts) && /date -u/.test(f1.prompt), f1.opts)
+  check('trial: loop prompts have no trial evidence and no trial-files hint, and the diff step writes the trial args', !/Trial evidence:|Trial files:/.test(sweep.find(/build r1: tests$/).prompt) && !ARGS_BLOCK_RE.test(sweep.find(/build r1: correctness$/).prompt) && !/write the trial-args lines/.test(sweep.find(/build r1: correctness$/).prompt) && /when \/tmp\/cq\/issue-1\/trial\/trial\.args is missing, write the trial-args lines below to it/.test(sweep.find(/build r1: diff$/).prompt))
+  check('trial: a trial-files finding reaches the fixer with where.section trial:report and does not change the trial status', await (async () => {
+    const t = await run(ONE, CH160, [[/trial 1: files$/, { verdict: 'REJECT', findings: [{ severity: 'high', what: 'report.json differs from checks.tsv', where: { section: 'trial:report' }, fix: 'read the files' }] }]])
+    const fix = t.find(/build fix r1$/)
+    return !!fix && /trial:report/.test(fix.prompt) && /"source": "trial-files"/.test(fix.prompt) && /checks 1\/1 pass/.test(t.find(/ ship$/).prompt) && t.q(1).log.verdicts.some(v => v.stage === 'build' && v.round === 1 && v.verdicts['trial-files'] === 'REJECT')
+  })())
+  const silent = await run(ONE, CH160, [[/trial 1: files( \(retry\))?$/, (p, k) => (k <= 2 ? null : APP160)]])
+  check('trial: a silent trial-files step makes the round another-round, and the step runs again next round for the same run', /build r1: .*trial-files=none -> another-round/.test(silent.log.join('\n')) && silent.count(/trial 1: files/) >= 3 && silent.q(1).result === 'handed-over' && !silent.has(/trial 2:/), silent.log.filter(l => /build r1/.test(l)))
+  const thrown = await run(ONE, CH160, [[/trial 1: files( \(retry\))?$/, (p, k) => { if (k <= 2) throw new Error('boom'); return APP160 }]])
+  check('trial: a throwing trial-files step gives trial-files=none, the round is another-round, and the quest does not end as error', /trial-files=none -> another-round/.test(thrown.log.join('\n')) && thrown.q(1).result === 'handed-over', thrown.q(1))
+  const refused = await run(ONE, CH160, R2.concat([[/trial 2: runner$/, REFUSE160('deny-host')]]))
+  check('trial: a trial-refused Stop thrown while reviewers run still stops the quest with trial-refused', refused.q(1).result === 'trial-refused' && !refused.has(/ ship$/), refused.q(1))
+  const nullTrial = await run(ONE, CH160, [[/trial 1: files$/, { verdict: 'REJECT', findings: [{ severity: 'high', what: 'files differ', where: { section: 'trial:report' } }] }], [/trial 2: runner( \(retry\))?$/, null]])
+  const v1 = nullTrial.q(1).log.verdicts
+  check('trial: a null-report trial after a files REJECT does not carry the old trial-files findings', v1.find(v => v.stage === 'build' && v.round === 1).verdicts['trial-files'] === 'REJECT' && !('trial-files' in v1.find(v => v.stage === 'build' && v.round === 2).verdicts) && nullTrial.q(1).result === 'handed-over', v1)
+  const blocked = await run(ONE, CH160, R2.concat([[/trial 1: runner( \(retry\))?$/, null], [/build fix r1$/, { head: H1, outcomes: [], files_touched: [] }]]))
+  check('trial: a blocked trial on this head gives "Run the local checks once" to correctness in the next round', /Run the local checks once/.test(blocked.find(/build r2: correctness$/).prompt) && !/at the same time as this review/.test(blocked.find(/build r2: correctness$/).prompt), blocked.calls.map(c => c.label))
+  const still = await run(ONE, CH160, [[/build r1: correctness( \(retry\))?$/, null]])
+  check('trial: no trial-files step when the head did not move and the trial was not run again', still.count(/trial 1: files$/) === 1 && !still.has(/trial 2: runner/), still.calls.map(c => c.label))
+}])
+cases_.push(['#160: full mode, the port retry and the files of the diff', async () => {
+  const FC160 = { checks: { commands: ['npm test'] }, trial: FULL_T }
+  const port = REFUSE160('port-in-use', '-')
+  const a = await run(ONE, FC160, R2.concat([[/trial 2: tester$/, port]]))
+  check('trial: full mode, a port-in-use refusal in a parallel round runs the tester once more after the reviewers', a.has(/trial 3: tester$/) && a.startSeq(/trial 3: tester$/) > a.endIdx(/build r2: correctness$/) && a.startSeq(/trial 3: tester$/) > a.endIdx(/build r2: grumpy-code-reviewer$/) && a.q(1).result === 'handed-over' && a.count(/trial 2: files$/) === 0 && a.count(/trial 3: files$/) === 1, a.calls.map(c => c.label))
+  const b = await run(ONE, FC160, R2.concat([[/trial [23]: tester$/, port]]))
+  check('trial: a second port-in-use refusal stops with trial-refused and the port note', b.q(1).result === 'trial-refused' && /port in use while reviewers ran/.test(JSON.stringify(b.q(1).detail)), b.q(1))
+  const c = await run(ONE, FC160, R2.concat([[/trial 2: tester$/, REFUSE160('deny-host')]]))
+  check('trial: full mode, a refusal with any other rule in a parallel round stops at once', c.q(1).result === 'trial-refused' && !c.has(/trial 3: tester$/), c.q(1))
+  const UP = Object.assign({}, FC160, { trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) })
+  const d = await run(ONE, UP, [[/plan: planner$/, { files: ['docs/x.md'], open_questions: 0 }], [/build r1: diff$/, { files: ['src/app/page.js'] }]])
+  check('trial: build round 1 uses the diff files, not the planner files, for the tester choice', d.has(/trial 1: tester$/) && !d.has(/trial 1: runner$/), d.calls.map(c => c.label))
+}])
+// Two quests with the same trial call: the first call to start waits on the gate, the second releases it.
+const orderFree160 = () => {
+  const g = gate160()
+  return { g, rule: async (p, k) => { if (k === 1) await g.wait(); else g.release(); return passReport(p) } }
+}
+cases_.push(['#160: two quests in one batch', async () => {
+  const PL = [/#(\d) plan: planner$/, (p, k, m) => ({ files: [`f${m[1]}.js`], open_questions: 0 })]
+  const two = async (charter, label) => {
+    const o = orderFree160()
+    const r = await run([{ n: 1 }, { n: 2 }], charter, [PL, [new RegExp(`#\\d trial 1: ${label}$`), o.rule]])
+    o.g.done()
+    const s1 = r.startSeq(new RegExp(`#1 trial 1: ${label}$`)), s2 = r.startSeq(new RegExp(`#2 trial 1: ${label}$`))
+    const [A, B] = s1 < s2 ? [1, 2] : [2, 1]
+    return { r, A: new RegExp(`#${A} trial 1: ${label}$`), B: new RegExp(`#${B} trial 1: ${label}$`) }
+  }
+  const ck = await two(CHK(['npm test']), 'runner')
+  check('trial: checks mode, two quests in one batch: the two runners overlap', ck.r.startSeq(ck.B) < ck.r.endIdx(ck.A), ck.r.calls.map(c => c.label))
+  // Full mode: the tester takes turns. The builds must overlap, so the second tester can start while the first waits.
+  const o = orderFree160()
+  const b = gate160()
+  const full = await run([{ n: 1 }, { n: 2 }], { checks: { commands: ['npm test'] }, trial: FULL_T }, [PL,
+    [/#1 build: implement$/, async () => { await b.wait(); return { ok: true, head_sha: H1 } }],
+    [/#2 build: implement$/, () => { b.release(); return { ok: true, head_sha: H1 } }],
+    [/#\d trial 1: tester$/, o.rule]])
+  o.g.done(); b.done()
+  const s1 = full.startSeq(/#1 trial 1: tester$/), s2 = full.startSeq(/#2 trial 1: tester$/)
+  const [A, B] = s1 < s2 ? [/#1 trial 1: tester$/, /#2 trial 1: tester$/] : [/#2 trial 1: tester$/, /#1 trial 1: tester$/]
+  check('trial: full mode, two quests in one batch: the builds overlap and the two testers do not', full.startSeq(/#2 build: implement$/) < full.endIdx(/#1 build: implement$/) && full.endIdx(A) < full.startSeq(B), full.calls.map(c => c.label))
+  const none = await two({ checks: { commands: ['npm test'] }, trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) }, 'runner')
+  check('trial: full mode, two quests in one batch whose files miss trial.user_paths: the two runners overlap', none.r.startSeq(none.B) < none.r.endIdx(none.A), none.r.calls.map(c => c.label))
+}])
+cases_.push(['#160: trial, files and round times in the quest log', async () => {
+  const CH160 = CHK(['npm test'])
+  const at = (m, s) => `2026-01-01T00:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}Z`
+  const stamped = await run(ONE, CH160, R2.concat([
+    [/build r1: diff$/, { files: ['src/a.js'], head: H1, descends: true, at: at(0, 10), started_at: at(0, 5), stash: [] }],
+    [/trial 1: runner$/, p => passReport(p, { started_at: at(0, 20), at: at(2, 20) })],
+    [/trial 1: files$/, { verdict: 'APPROVE', findings: [], started_at: at(2, 20), at: at(2, 50) }],
+    [/build fix r1$/, { head: H2, outcomes: [], files_touched: [], started_at: at(3, 10), at: at(4, 0) }],
+    [/trial 2: runner$/, p => passReport(p, { started_at: at(4, 10), at: at(4, 40) })]]))
+  const lg = stamped.q(1).log
+  const row = lg.round_seconds[0]
+  check('log: trial_seconds and files_seconds list each kept value in order', JSON.stringify(lg.trial_seconds) === '[120,30]' && JSON.stringify(lg.files_seconds) === '[30]', [lg.trial_seconds, lg.files_seconds])
+  check('log: a round row carries seconds, trials, trial_seconds, files_seconds and serial', !!row && JSON.stringify(row) === JSON.stringify({ stage: 'build', bot_round: 0, round: 1, seconds: 180, trials: 1, trial_seconds: 120, files_seconds: 30, serial: true }), lg.round_seconds)
+  check('log: the round log line has the trial seconds', stamped.log.some(l => /build r1: .* trial=120s$/.test(l)), stamped.log.filter(l => /build r1/.test(l)))
+  const plain = await run(ONE, CH160, R2)
+  const pr = plain.q(1).log
+  check('log: with no stamps there is no time value and no round row, and a bad stamp is not a number', pr.trial_seconds.length === 0 && pr.files_seconds.length === 0 && pr.round_seconds.length === 0, pr)
+  const bad = await run(ONE, CH160, R2.concat([[/build r1: diff$/, { files: ['src/a.js'], head: H1, descends: true, at: at(0, 10), stash: [] }], [/trial 1: runner$/, p => passReport(p, { started_at: 'x', at: 'y' })], [/build fix r1$/, { head: H2, outcomes: [], files_touched: [], started_at: at(3, 10) }]]))
+  check('log: a bad trial stamp gives a null trial_seconds on the row', bad.q(1).log.round_seconds.length === 1 && bad.q(1).log.round_seconds[0].trial_seconds === null && bad.q(1).log.round_seconds[0].trials === 1, bad.q(1).log.round_seconds)
+}])
+cases_.push(['#160: roundMix and questStats rows', async () => {
+  const m = P.roundMix(3, 5)
+  check('roundMix: one round counts council + panel + 3 review calls', m.review === 3 + 5 + 3 && m.mechanics === 1 && m.builder === 1, m)
+  const hostile = { n: 1, outcome: 'handed-over', stopReason: null, trialTimes: [12, -1, 1.5, 'x', 30], filesTimes: [7, null], roundTimes: [
+    { stage: 'oops: /Users/x', bot_round: 0, round: 2, seconds: 90, trials: 1, trial_seconds: -1, files_seconds: 1.5, serial: 'yes', path: '/Users/x' },
+    { stage: 'build', bot_round: 0, round: 3, seconds: -1, trials: 1, trial_seconds: 5, files_seconds: 5, serial: false }] }
+  const st = P.questStats(Object.assign(fakeQ(), hostile))
+  check('questStats: trial_seconds and files_seconds keep only whole non-negative numbers, in order', JSON.stringify(st.trial_seconds) === '[12,30]' && JSON.stringify(st.files_seconds) === '[7]', [st.trial_seconds, st.files_seconds])
+  check('questStats: round_seconds rows are an allow-list', st.round_seconds.length === 1 && JSON.stringify(Object.keys(st.round_seconds[0])) === JSON.stringify(['stage', 'bot_round', 'round', 'seconds', 'trials', 'trial_seconds', 'files_seconds', 'serial']) && st.round_seconds[0].stage === 'oops' && st.round_seconds[0].trial_seconds === null && st.round_seconds[0].files_seconds === null && st.round_seconds[0].serial === false && !JSON.stringify(st).includes('/Users/'), st.round_seconds)
+  const many = P.questStats(Object.assign(fakeQ(), { trialTimes: Array.from({ length: 50 }, (_, i) => i) }))
+  check('questStats: the time lists keep the last 40', many.trial_seconds.length === 40 && many.trial_seconds[0] === 10, many.trial_seconds.length)
 }])
 
 for (const [name, fn] of cases_) {

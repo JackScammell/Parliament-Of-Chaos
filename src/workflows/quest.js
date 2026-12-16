@@ -843,6 +843,7 @@ const LOG_KEY = /^[a-z][a-z0-9-]{0,60}$/
 const LOG_AGENT = new RegExp('^' + 'grum' + 'py-[a-z-]+$')
 const LOG_OUTCOMES = ['merged', 'already-merged', 'handed-over', 'stopped', 'error']
 const LOG_VERDICT_MAX = 60
+const LOG_TIME_MAX = 40
 // A code: the text before the first ":" when it fits the rule, else "other". null stays null.
 function logCode(text) {
   if (text === null || text === undefined) return null
@@ -903,6 +904,16 @@ function questStats(q) {
     for (const s of timeline(q.marks).stages) m[s.stage] = Math.max(0, secs(s.end) - secs(s.start))
     stageSeconds = m
   } catch (e) { /* malformed marks: no stage times */ }
+  // #160: trial, trial-files and round times: integer seconds, oldest first, at most LOG_TIME_MAX each.
+  const secList = l => (l || []).map(logInt).filter(v => v !== null).slice(-LOG_TIME_MAX)
+  const rounds = []
+  for (const r of q.roundTimes || []) {
+    if (!r || logInt(r.seconds) === null) continue
+    rounds.push({
+      stage: logCode(r.stage), bot_round: logInt(r.bot_round) || 0, round: logInt(r.round) || 0, seconds: logInt(r.seconds),
+      trials: logInt(r.trials) || 0, trial_seconds: logInt(r.trial_seconds), files_seconds: logInt(r.files_seconds), serial: r.serial === true,
+    })
+  }
   const outcome = LOG_OUTCOMES.includes(q.outcome) ? q.outcome : 'error'
   let stop = q.stopReason === null || q.stopReason === undefined ? null : logCode(q.stopReason)
   if (outcome === 'error') stop = logCode(`error-${/^[a-z][a-z-]{0,30}$/.test(String(q.stage)) ? q.stage : 'start'}`)
@@ -912,7 +923,8 @@ function questStats(q) {
     verdicts: verdicts.slice(-LOG_VERDICT_MAX),
     bot_verdicts: (q.botRounds || []).map(b => ({ round: logInt(b.round) || 0, verdict: logToken(b.verdict) })),
     fallbacks, crashes, unpushed_fixes: q.unpushedFixes === true, known_limits: (q.limits || []).length,
-    low_limits: (q.limits || []).filter(l => l.auto_low === true).length, flaky_checks: logInt(q.flakyChecks) || 0, reviewer_runs: logInt(q.reviewerRuns) || 0, stage_seconds: stageSeconds,
+    low_limits: (q.limits || []).filter(l => l.auto_low === true).length, flaky_checks: logInt(q.flakyChecks) || 0, reviewer_runs: logInt(q.reviewerRuns) || 0,
+    trial_seconds: secList(q.trialTimes), files_seconds: secList(q.filesTimes), round_seconds: rounds.slice(-LOG_TIME_MAX), stage_seconds: stageSeconds,
   }
 }
 
@@ -1242,8 +1254,8 @@ function callGroup(opts, tally) {
   return 'review'
 }
 // The calls that one loop round can start: every council angle and the panel, plus the fixed calls:
-// review + 2 = the panel choice and the trial runner or tester; mechanics 1 = the diff; builder 1 = the fixer.
-function roundMix(council, panel) { return { review: council + panel + 2, mechanics: 1, builder: 1 } }
+// review + 3 = the panel choice, the trial runner or tester and the trial-files step (#160); mechanics 1 = the diff; builder 1 = the fixer.
+function roundMix(council, panel) { return { review: council + panel + 3, mechanics: 1, builder: 1 } }
 function mixCalls(mix) { return Object.values(mix).reduce((a, b) => a + b, 0) }
 // The USD of a mix of calls, by group price; null with no prices. Never the count times the top price.
 function mixUsd(mix, prices) {
@@ -1357,6 +1369,7 @@ const S = {
     checks: { type: 'array', items: { type: 'object', properties: { i: INT, command: STR, status: { type: 'string', enum: CHECK_STATUSES }, first_error: STR }, required: ['i', 'status', 'first_error'] } },
     up: { type: 'string', enum: ['pass', 'fail', 'skipped'] },
     steps: { type: 'array', items: { type: 'object', properties: { id: STR, result: { type: 'string', enum: ['pass', 'fail', 'blocked'] }, code: STR, observed: STR, evidence: STRS, retried: BOOL }, required: ['id', 'result'] } },
+    started_at: STR, at: STR, // #160: the clock of the call (CLOCK); the script takes the seconds of the trial from them
   }, required: ['head', 'guard', 'checks', 'steps'] },
 }
 
@@ -1502,6 +1515,22 @@ You replace a read-only reviewer: the disallowedTools in that role file apply to
 }
 // The clock: stage-level agents run shell commands, so they report their own start and end.
 const CLOCK = 'First run `date -u +%Y-%m-%dT%H:%M:%SZ` and keep the output as started_at. As your last step, run it again and return the output as at.'
+// #160: whole seconds between two stamps, or null when either is not a stamp (secs() checks the form).
+function secondsOf(a, b) {
+  const x = secs(a)
+  const y = secs(b)
+  return x === null || y === null ? null : Math.max(0, y - x)
+}
+// The seconds of one trial call: a display list for the quest log, and the sum of the round (ctx.rt). A bad stamp gives no value.
+function noteTrialTime(q, ctx, report) {
+  const sec = report ? secondsOf(report.started_at, report.at) : null
+  if (sec !== null) q.trialTimes.push(sec)
+  const rt = ctx.rt
+  if (!rt) return
+  rt.trials++
+  if (sec === null) rt.trialBad = true
+  else rt.trial += sec
+}
 function mark(q, r) {
   if (!r || !STAMP.test(String(r.started_at)) || !STAMP.test(String(r.at))) return
   q.marks.push({ stage: q.stage, start: r.started_at, end: r.at })
@@ -1732,11 +1761,6 @@ function councilAngles(stage) {
   return base.concat(extra)
 }
 
-// The council member that compares the trial files: tests, or correctness when there is no tests angle.
-function isTrialFilesReviewer(ctx, a) {
-  return a.key === 'tests' || (a.key === 'correctness' && !councilAngles(ctx.stage).some(x => x.key === 'tests'))
-}
-
 // #220: written turn budgets for council reviewers. Prompt text only: nothing enforces them.
 const COUNCIL_TURNS = { plan: 8, build: 10, cap: 40 }
 function councilTurns(ctx, a, mut) {
@@ -1747,8 +1771,8 @@ function councilTurns(ctx, a, mut) {
 function checksNote(q, ctx, a) {
   if (ctx.stage === 'plan') return /Do not run tests/.test(a.angle || '') ? '' : '\nDo not run tests, checks or builds.' // the contract plan angles carry their own no-tests rule
   if (trialCovers(q)) {
-    const rd = trialRanFor(q) ? q.trial.run_dir : ''
-    return `\nChecks: the trial runs the charter checks for this head. Do not run them; read the Trial evidence.${rd ? ` The check logs are in ${rd}/checks.tsv and ${rd}/checks/.` : ''}`
+    // #160: the trial runs beside the reviewers, so a reviewer has no trial result to read; the script counts it.
+    return '\nChecks: the trial runs the charter checks at the same time as this review. Do not run them. The script counts the trial result in this round.'
   }
   return a.key === 'correctness'
     ? '\nChecks: no trial runs the checks for this head. Run the local checks once.'
@@ -1775,11 +1799,6 @@ function reviewPrompt(q, ctx, a, round) {
   // #173: a build or bot-fix reviewer can run git, so it gets the stash guard too. It does not set
   // q.stashDue: a reviewer changes no code, and a flag after each review round would add a final read
   // to every quest. A later diff step still reads the list and warns.
-  const trialEvidence = built && q.trial && q.trial.evidence.length ? `\nTrial evidence:\n${fence(q.trial.evidence)}` : ''
-  const rd = q.trial && q.trial.run_dir
-  const trialFilesHint = built && half === 'council' && rd && isTrialFilesReviewer(ctx, a)
-    ? `\nTrial files: compare the Trial evidence above and ${rd}/report.json with ${rd}/checks.tsv, the logs in ${rd}/checks/ and ${rd}/shots/. A difference in head, check status, the number of checks or a step result is a high finding with where.section "trial:report". The script takes each check's seconds from the TRIAL checks line, so a difference only in seconds or first_error in report.json is not a finding. Read checks.tsv by the rules in docs/trial.md, How a result counts: the last row of a check counts, and flaky is not a finding. A report status that differs from the last row of a check in checks.tsv, including pass for a flaky row, is still a high finding with where.section "trial:report".`
-    : ''
   const guard = built && half === 'council' ? guardLine(q, true) : ''
   const checks = half === 'council' ? checksNote(q, ctx, a) : ''
   const checkScope = a.floor ? '' : (ctx.checkScope || '') // the floor reads the whole diff (review-contract.md)
@@ -1787,7 +1806,7 @@ function reviewPrompt(q, ctx, a, round) {
   return `${brief(q)}
 You are the ${a.role || a.key} on the ${half} for the ${ctx.stage} stage of quest #${q.n}, round ${round}. Target: ${target}
 ${angle ? `Your angle: ${angle}` : 'Review from your own angle as your agent definition says.'}
-${scopeText}${trialEvidence}${trialFilesHint}${checks}${guard}
+${scopeText}${checks}${guard}
 ${roundNotes(q, round)}${limitsPrompt(q)}
 Do not edit the target. ${NO_PUSH}${built ? ` ${stashGuard(q)}` : ''}
 Verdict: APPROVE, NO-FINDINGS, APPROVE-WITH-NOTES or REJECT. Give each finding a severity (critical, high, medium, low), what, where (file and line, or the plan section) and an exact fix. ${out}${turns}`
@@ -1830,14 +1849,18 @@ function finishReview(q, ctx, r, a, round) {
 async function writeDiff(q, ctx, round) {
   const range = ctx.since ? `${ctx.since}..HEAD` : `origin/${q.base}...HEAD`
   const t0 = STASH.tick
+  // #160: the trial runs beside the reviewers, so this step (not a reviewer) writes trial.args when it is missing.
+  const argsStep = trialActive()
+    ? `Change nothing else, except: when ${trialDir(q)}/trial.args is missing, write the trial-args lines below to it. ${ARGS_RULE}\n${argsBlock(trialArgsText(C, q.wt, 0))}\n`
+    : 'Change nothing else.\n'
   const d = await timed(q, `${brief(q)}
-Write the review target files for ${ctx.stage} round ${round}. Run: git -C ${q.wt} diff ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and git -C ${q.wt} diff --name-only --no-renames ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files. Change nothing else.
-${HEAD_READ(q)} ${STASH_READ}
+Write the review target files for ${ctx.stage} round ${round}. Run: git -C ${q.wt} diff ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and git -C ${q.wt} diff --name-only --no-renames ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files. ${argsStep}${HEAD_READ(q)} ${STASH_READ}
 Return the changed file paths, head, branch, descends and stash.`,
   { label: L(q, `${ctx.stage} r${round}: diff`), phase: ctx.phase, schema: S.diff, agentType: 'general-purpose', ...MECHANICS_OPTS })
   if (!d) throw new Stop(`${ctx.name}-failed`)
   readStash(q, d.stash, t0)
   ctx.headRead = { head: d.head, branch: d.branch, descends: d.descends }
+  ctx.diffAt = d.at // #160: the end of the diff step starts the round time
   return d.files || []
 }
 // The stop when git clearly shows another branch, or a HEAD that does not follow the last pushed
@@ -1875,6 +1898,7 @@ For each finding return one outcome: action "fixed", or action "limit" with a ki
 Return files_touched (paths you changed, relative to the worktree root as git diff --name-only prints them; leave out files outside the worktree, such as the review files in ${q.dir})${plan ? ', files (every repository path the plan now changes) and open_questions (the count in the plan)' : ' and head (the new HEAD SHA)'}.`,
   plan ? opts : builderOpts(q, opts), { tally: plan ? null : builderOf(q) })
   if (!r) throw new Stop(`${ctx.name}-failed`)
+  ctx.fixStart = r.started_at // #160: the start of the fix step ends the round time
   if (r.refused) throw refusedStop(r.guard)
   if (r.guard_error) throw new Stop('trial-guard-error')
   if (ctx.stage !== 'plan') q.fixSeq++
@@ -1953,11 +1977,35 @@ async function runLoop(q, ctx, angles, opts) {
     // A full council round: every council angle runs with no check scope, or the gate skipped the council. Only the first loop uses fullFiles.
     if (ctx.diff && !o.scope && (gated || councilKeys.every(k => run.some(a => a.key === k)))) { fullFiles = ctx.files; lateTouched = [] }
     // A fix round diffs only its own commits; the user_paths test needs the whole PR's files.
-    if (ctx.diff) await runTrial(q, { stage: ctx.stage, round, files: ctx.since && Array.isArray(q.prFiles) && q.prFiles.length ? [...new Set(q.prFiles.concat(ctx.files || []))] : ctx.files })
+    // #160: from build round 2 the trial and its files step start together with the reviewers, so the round waits for the slower of the two.
+    // Build round 1 keeps the trial first: the tests reviewer runs mutations in that round, and a mutation run could disturb the trial.
+    ctx.rt = { trial: 0, trialBad: false, files: 0, filesBad: false, trials: 0 }
+    const serialTrial = ctx.stage === 'build' && round === 1
+    const trialArgs = { stage: ctx.stage, round, files: ctx.since && Array.isArray(q.prFiles) && q.prFiles.length ? [...new Set(q.prFiles.concat(ctx.files || []))] : ctx.files, rt: ctx.rt }
+    let trialP = null
+    if (ctx.diff) {
+      if (serialTrial) {
+        await runTrial(q, trialArgs)
+        trialP = filesSafe(q, ctx.rt).then(() => ({}), e => ({ e }))
+      } else {
+        // Not inside parallel(): a failed job there gives null, and a Stop such as trial-refused would be lost.
+        trialP = trialWithFiles(q, Object.assign({ parallel: true }, trialArgs))
+      }
+    }
     // Count the reviewer agents that start in this round (not retries, fixers or the panel picker).
     ctx.reviewers = (ctx.reviewers || 0) + run.length
     q.reviewerRuns = (q.reviewerRuns || 0) + run.length
     const res = await parallel(run.map(a => () => reviewOnce(q, ctx, a, round)))
+    if (trialP) {
+      // A Stop of the trial or its files step ends the quest; the results of the reviewers of this round are not used.
+      const tr = await trialP
+      if (tr.e) throw tr.e
+      // A reviewer held the charter address while the tester started the app: run the tester once more, now that no reviewer of this quest runs.
+      if (q.trial && q.trial.portBusy) {
+        await runTrial(q, Object.assign({ parallel: false, portRetry: true }, trialArgs))
+        await filesSafe(q, ctx.rt)
+      }
+    }
     run.forEach((a, i) => { last[a.key] = res[i] && o.filterResult ? o.filterResult(q, ctx, a, res[i]) : (res[i] || null) })
     // The source is the reviewer agent, never text from the model: the ward pass reads it to find security findings.
     // The ward pass sees the raw reviewer findings, not the bot-fix filtered ones.
@@ -1965,8 +2013,10 @@ async function runLoop(q, ctx, angles, opts) {
     const results = roundAll.map(a => ({ angle: a.key, floor: !!a.floor, result: last[a.key] || null }))
     const ta = ctx.diff ? trialAngle(q) : null
     if (ta) results.push(ta)
+    const tfa = ctx.diff ? trialFilesAngle(q) : null
+    if (tfa) results.push(tfa)
     const d = loopDecision({ round, cap: ctx.cap, results, limits: q.limits, pos: ctx.pos, lowFrom: REVIEW.loop.low_stop_from_round })
-    log(`#${q.n} ${ctx.stage} r${round}: ${results.map(r => `${r.angle}=${r.result ? r.result.verdict + (r.result.scoped_from ? `(scoped from ${r.result.scoped_from})` : '') : 'none'}`).join(', ')} -> ${d.reason}`)
+    log(`#${q.n} ${ctx.stage} r${round}: ${results.map(r => `${r.angle}=${r.result ? r.result.verdict + (r.result.scoped_from ? `(scoped from ${r.result.scoped_from})` : '') : 'none'}`).join(', ')} -> ${d.reason}${ctx.rt && ctx.rt.trials && !ctx.rt.trialBad ? ` trial=${ctx.rt.trial}s` : ''}`)
     const rv = {}
     for (const r of results) rv[r.angle] = r.result ? (r.result.scoped_from || r.result.verdict) : 'NONE'
     q.roundVerdicts.push({ stage: ctx.stage, bot_round: ctx.botRound || 0, round, verdicts: rv })
@@ -1978,9 +2028,16 @@ async function runLoop(q, ctx, angles, opts) {
     }
     if (d.stop) throw new Stop(`${ctx.name}-not-converged`, { open: d.open, round, pos: ctx.pos, silent: d.silent })
     if (d.to_fix.length) {
+      ctx.fixStart = null
       const t = await fixRound(q, ctx, d.to_fix, round)
       touched.push(...t)
       lateTouched.push(...t)
+      // #160: one row for each round that ran a fix: the seconds from the end of the diff step to the start of the fix step.
+      const rs = ctx.diff ? secondsOf(ctx.diffAt, ctx.fixStart) : null
+      if (rs !== null) {
+        const rt = ctx.rt
+        q.roundTimes.push({ stage: ctx.stage, bot_round: ctx.botRound || 0, round, seconds: rs, trials: rt.trials, trial_seconds: rt.trialBad ? null : rt.trial, files_seconds: rt.filesBad ? null : rt.files, serial: serialTrial })
+      }
     }
     // From loop round rerun_from_round, only the angles that are not done run, plus the floor.
     pending = round + 1 >= REVIEW.loop.rerun_from_round ? all.filter(a => d.rerun_angles.includes(a.key)) : all
@@ -2247,13 +2304,8 @@ const PICTURES_SH = `${ROOT}/src/trial/pictures.sh`
 // The guard runs when the trial does: mode full, or mode checks with check commands (decision 2).
 function trialActive() { return C.trial.mode === 'full' || (C.trial.mode === 'checks' && C.checks.commands.length > 0) }
 function trialDir(q) { return `${q.dir}/trial` }
-// #220: a trial result for the current head that counts: not skipped, not blocked, with a run folder.
 function trialSameHead(q) { return !!q.trial && sameSha(String(q.head || ''), String(q.trial.head || '')) }
 function trialNoResult(t) { return !!t.skipped || t.verdict === null || t.verdict === undefined }
-function trialRanFor(q) {
-  const t = q.trial
-  return trialActive() && !!t && !trialNoResult(t) && !!t.run_dir && trialSameHead(q)
-}
 // #220: the trial runs the charter checks for this head, so a council reviewer must not run them again.
 // False when no check runs (mode off, no commands) or when the result for this head says it did not run.
 // A trial on an older head does not stop it: runTrial() runs again for the new head.
@@ -2274,16 +2326,28 @@ function guardLine(q, reviewer) {
     ? `If you must run a command that is not a charter check on the head (for example a test in a mutation worktree), run bash ${TRIAL_SH} guard ${trialDir(q)} first`
     : `run bash ${TRIAL_SH} guard ${trialDir(q)} before you run any check`
   const fallback = covered ? ' If you run any charter check despite the Checks line above, run the guard first.' : ''
+  const fullPort = C.trial.mode === 'full' ? ' Do not start the app and do not bind the charter address.' : ''
   const onError = reviewer
     ? 'run no check and give a high finding with where.section "trial:guard" and the last line of the guard output'
     : 'run no check, change nothing more and return guard_error true'
-  return `\nTrial guard: ${lead} (if ${trialDir(q)}/trial.args is missing, write the trial-args lines to it first). On exit 3, change nothing more and return refused true with guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). On any other non-zero exit (a guard error, or a missing script), ${onError}. Never run a check outside the guard.${fallback} Do not change files in the trial folder ${trialDir(q)}, except trial.args when it is missing. ${ARGS_RULE}\n${argsBlock(trialArgsText(C, q.wt, 0))}`
+  const onExit3 = `On exit 3, change nothing more and return refused true with guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). On any other non-zero exit (a guard error, or a missing script), ${onError}. Never run a check outside the guard.${fallback}`
+  // #160: the trial runs beside the reviewers, so a reviewer never writes trial.args: the diff step of the round writes it (writeDiff).
+  if (reviewer) return `\nTrial guard: ${lead}. ${onExit3} Do not change files in the trial folder ${trialDir(q)}.${fullPort}`
+  return `\nTrial guard: ${lead} (if ${trialDir(q)}/trial.args is missing, write the trial-args lines to it first). ${onExit3} Do not change files in the trial folder ${trialDir(q)}, except trial.args when it is missing. ${ARGS_RULE}\n${argsBlock(trialArgsText(C, q.wt, 0))}`
 }
-let trialChain = Promise.resolve()
-function trialSerial(fn) { const p = trialChain.then(fn); trialChain = p.catch(() => {}); return p }
-function refusedStop(rows) {
+// #160: one chain for each key. Trials that start the app share the key 'app' and take turns (one app address).
+// Every other trial has its own key (q<n>): its trial folder and worktree are its own, so two such trials can run at the same time.
+const trialChains = new Map()
+function trialSerial(key, fn) {
+  const p = (trialChains.get(key) || Promise.resolve()).then(fn)
+  trialChains.set(key, p.catch(() => {}))
+  return p
+}
+// The one test for "this trial starts the app": the tester runs trial.sh up; the runner never does.
+function startsApp(q, files) { return C.trial.mode === 'full' && !!q.scroll && matchesUserPaths(C.trial.user_paths, files) }
+function refusedStop(rows, note) {
   const guard = (rows || []).map(r => ({ host: String(r.host || ''), rule: String(r.rule || ''), source: String(r.source || '') }))
-  return new Stop('trial-refused', { guard, advice: refusalAdvice(guard) })
+  return new Stop('trial-refused', Object.assign({ guard, advice: refusalAdvice(guard) }, note ? { note } : {}))
 }
 
 // The scroll (section 5): written from the issue and the plan only, never from the code.
@@ -2335,7 +2399,7 @@ ${argsBlock(trialArgsText(C, q.wt, k, againList(q)))}
 2. Run bash ${TRIAL_SH} guard ${td} --new-run. On exit 3, run nothing else: return guard "refused" and guard_rows (each row of ${rd}/guard.tsv as host, rule, source), checks [] and steps []. ${GUARD_ERROR_RULE}
 3. Run bash ${TRIAL_SH} prepare ${td}, then ${cmds.length ? `bash ${TRIAL_SH} check ${td} <i> for i = 1 to ${cmds.length}` : 'no checks (there are none)'}. A failed check does not stop the trial. ${AGAIN_RULE} On exit 3 from any call, do as step 2.`
   const end = `At the end, always: bash ${TRIAL_SH} status ${td} (its last line is status_line; the line before it, which starts with TRIAL checks, is checks_line), then bash ${TRIAL_SH} down ${td}.
-Return the report: head (git -C ${q.wt} rev-parse HEAD; the expected head is ${q.head || 'unknown'}: report what git prints, even when it differs, and change nothing), guard, guard_rows, status_line, checks_line, browser, checks (i, command, status, first_error: "" for a check that passed, else one short line from ${rd}/checks/<i>.log with no values, hosts or paths), up and steps. Save the same object to ${rd}/report.json. ${NO_LIVE} ${NO_PUSH} Change no repository file.`
+Return the report: head (git -C ${q.wt} rev-parse HEAD; the expected head is ${q.head || 'unknown'}: report what git prints, even when it differs, and change nothing), guard, guard_rows, status_line, checks_line, browser, checks (i, command, status, first_error: "" for a check that passed, else one short line from ${rd}/checks/<i>.log with no values, hosts or paths), up and steps. Save the same object to ${rd}/report.json. ${NO_LIVE} ${NO_PUSH} Change no repository file. ${CLOCK}`
   if (!tester) return `${brief(q)}\nYou are the trial runner for quest #${q.n}, trial run ${k}: checks only.\n${common}\n4. Set up "skipped", browser "none" and steps [].\n${end}`
   return `${brief(q)}
 You are the trial tester for quest #${q.n}, trial run ${k}. Read ${A.plugin_root ? `${ROOT}/src/trial/tester.md` : 'src/trial/tester.md of the Parliament of Chaos plugin'} first and follow it.
@@ -2353,7 +2417,7 @@ async function trial(ctx) {
   const base = { skipped: false, head: q.head, status: 'skipped', skip_reason: '', verdict: null, findings: [], guard_rows: [], evidence: [] }
   if (C.trial.mode === 'off') return Object.assign(base, { skipped: true, skip_reason: 'off' })
   const full = C.trial.mode === 'full'
-  const tester = full && !!q.scroll && matchesUserPaths(C.trial.user_paths, files)
+  const tester = startsApp(q, files)
   if (!tester && !C.checks.commands.length) {
     // A failed scribe on a user-facing change is never a skip: with no checks to run,
     // the merge gate would otherwise accept 'no-user-paths'.
@@ -2365,8 +2429,16 @@ async function trial(ctx) {
   const k = ++q.trialRuns
   q.trialStarted = true
   const report = await callRetry(runnerPrompt(q, k, tester), qo(q, `trial ${k}: ${tester ? 'tester' : 'runner'}`, { phase: q.pr ? 'Bot' : 'Build', schema: S.trialReport, agentType: 'general-purpose', stallMs: WAIT_STALL_MS, ...(tester ? {} : MECHANICS_OPTS) })) // #136: the tester judges each scroll step and stays on the session model
+  noteTrialTime(q, ctx, report)
   if (!report) { if (tester) await trialDown(q); return Object.assign(base, { status: 'blocked', verdict: null, run: k }) }
-  if (report.guard === 'refused') throw refusedStop(report.guard_rows)
+  // #160: a tester that runs beside the reviewers can find the charter address taken by a reviewer. That refusal alone is not a stop:
+  // runLoop runs the tester once more after the reviewers end. Any other refusal stops at once.
+  const rows = Array.isArray(report.guard_rows) ? report.guard_rows : []
+  if (report.guard === 'refused' && ctx.parallel && tester && rows.length && rows.every(r => r && r.rule === 'port-in-use')) {
+    return Object.assign(base, { status: 'blocked', verdict: null, run: k, portBusy: true, guard_rows: rows })
+  }
+  // The second refusal, after the reviewers ended, is a stop with the reason named.
+  if (report.guard === 'refused') throw refusedStop(report.guard_rows, ctx.portRetry && rows.every(r => r && r.rule === 'port-in-use') ? 'port in use while reviewers ran' : '')
   // last line: GUARD_ERROR_RULE asks for the last guard line
   if (report.guard === 'error') throw new Stop('trial-guard-error', { status_line: redact(String(report.status_line || '').trim().split('\n').pop()).slice(0, 300) })
   const scrollForVerdict = tester ? q.scroll : null
@@ -2419,8 +2491,9 @@ async function runTrial(q, ctx) {
     // user_paths, but this round's changed files match.
     if (!q.scrollLoadTried && q.start !== 'plan' && q.start !== 'capture') { q.scrollLoadTried = true; await loadScroll(q, ctx.files) }
     else if (scribeWanted(q, ctx.files)) await scribe(q)
-  } else if (C.trial.mode === 'full' && !q.scroll && q.scrollFailed && !q.scribeRetried && q.trial && scribeWanted(q, ctx.files)) {
+  } else if (C.trial.mode === 'full' && !q.scroll && q.scrollFailed && !q.scribeRetried && (q.trial || (ctx.stage === 'build' && ctx.round === 1)) && scribeWanted(q, ctx.files)) {
     // A failed scribe gets exactly one more try, on the round after the trial that reported it.
+    // #160: there is no round-0 trial any more, so build round 1 (the first trial of the quest) takes that try before its trial.
     // No fixer can act on 'trial scroll missing'; when this try also fails, the finding stays.
     q.scribeRetried = true
     await scribe(q)
@@ -2432,8 +2505,10 @@ async function runTrial(q, ctx) {
   const need = !blockedSame && (!last || last.verdict === null || !sameSha(String(q.head || ''), String(last.head || '')) || (last.status !== 'pass' && !last.skipped && q.fixSeq > (last.fixSeq || 0)) || (q.scrollVersion !== (last.scrollVersion || 0)))
   if (last && !need) return last
   // One serial step: the trial, the head read and the optional second trial, so no other
-  // quest's trial runs between them. At most one head read and one extra trial.
-  const t = await trialSerial(async () => {
+  // trial with the same key runs between them. At most one head read and one extra trial.
+  // #160: only a trial that starts the app shares the key 'app'; the others have one key for each quest.
+  const key = startsApp(q, ctx.files || q.files || []) ? 'app' : `q${q.n}`
+  const t = await trialSerial(key, async () => {
     const first = await trial(Object.assign({ q }, ctx))
     if (!first.headDiff) return first
     if (ctx.pinned) return markHeadBlocked(q, first)
@@ -2480,6 +2555,53 @@ function trialAngle(q) {
   // A blocked trial with no findings is not a review result: the round goes on with the reviewers.
   if (t.headBlocked && t.verdict === null) return null
   return { angle: 'trial', floor: true, result: t.verdict === null ? null : { verdict: t.verdict, findings: t.findings.map((f, i) => Object.assign({ id: `trial-t${t.run || 0}-${i + 1}` }, f)) } }
+}
+// #160: the trial-files step. It compares report.json with checks.tsv, the logs and the shots, and it checks the trial runner for
+// false results. It runs on the session model: a gate that judges the runner (on Sonnet low) stays off MECHANICS_OPTS (#136).
+// It runs after each new trial and starts as soon as that trial ends, so it overlaps the reviewers.
+function trialFilesHint(rd) {
+  return `Trial files: compare the Trial evidence and ${rd}/report.json with ${rd}/checks.tsv, the logs in ${rd}/checks/ and ${rd}/shots/. A difference in head, check status, the number of checks or a step result is a high finding with where.section "trial:report". The script takes each check's seconds from the TRIAL checks line, so a difference only in seconds or first_error in report.json is not a finding. Read checks.tsv by the rules in docs/trial.md, How a result counts: the last row of a check counts, and flaky is not a finding. A report status that differs from the last row of a check in checks.tsv, including pass for a flaky row, is still a high finding with where.section "trial:report".`
+}
+function trialFilesDue(q) {
+  const t = q.trial
+  if (!trialActive() || !t || t.skipped || t.portBusy || !t.run_dir) return false
+  return !(q.trialFiles && q.trialFiles.run === t.run && q.trialFiles.result)
+}
+async function trialFiles(q, rt) {
+  if (!trialFilesDue(q)) return
+  const t = q.trial
+  const k = t.run
+  const r = await timed(q, `${brief(q)}
+You are the trial-files reviewer for quest #${q.n}, trial run ${k}. Read only the trial files named below. Change nothing.
+Trial evidence:
+${fence(t.evidence)}
+${trialFilesHint(t.run_dir)}
+Verdict: APPROVE, NO-FINDINGS, APPROVE-WITH-NOTES or REJECT. Give each finding a severity (critical, high, medium, low), what, where (the section "trial:report") and an exact fix. Return your review only through the result object.`,
+  qo(q, `trial ${k}: files`, { phase: q.pr ? 'Bot' : 'Build', schema: VERDICT, agentType: 'general-purpose' }))
+  const sec = r ? secondsOf(r.started_at, r.at) : null
+  if (sec !== null) q.filesTimes.push(sec)
+  if (rt) { if (sec === null) rt.filesBad = true; else rt.files += sec }
+  q.trialFiles = {
+    run: k,
+    result: r ? { verdict: r.verdict, findings: normFindings(r.findings, `trial-files-t${k}`, 'trial-files').map(f => normWhere(q, Object.assign(f, { half: 'council' }), false)) } : null,
+  }
+}
+// The trial and its files step as one promise that never rejects: a Stop (or an error) comes back as { e }.
+// An agent crash in the files step is not a stop: the result is null, so the silence rule of loopDecision counts it.
+function trialWithFiles(q, ctx) {
+  return runTrial(q, ctx).then(() => filesSafe(q, ctx.rt)).then(() => ({}), e => ({ e }))
+}
+async function filesSafe(q, rt) {
+  try { await trialFiles(q, rt) } catch (e) {
+    if (e instanceof Stop) throw e
+    q.trialFiles = { run: q.trial && q.trial.run, result: null }
+  }
+}
+// The files step is a voice only for a trial that left a run folder, and only for that trial's own run.
+function trialFilesAngle(q) {
+  const t = q.trial
+  if (!trialActive() || !t || t.skipped || !t.run_dir || !q.trialFiles || q.trialFiles.run !== t.run) return null
+  return { angle: 'trial-files', floor: true, result: q.trialFiles.result }
 }
 // #162: one git read of the worktree head, when the trial head differs from q.head.
 async function readHead(q) {
@@ -2541,7 +2663,7 @@ Write what you ran and the results to ${q.dir}/build-notes.md. Return ok, head_s
     if (!r || !r.ok) throw new Stop('build-failed')
     q.head = r.head_sha || q.head
   }
-  await runTrial(q, { stage: 'build', round: 0, files: q.files || [] })
+  // #160: no round-0 trial: build round 1 runs the trial before its reviewers (runLoop), with the files of the diff.
   try { await reviewLoop(q, 'build') } catch (e) {
     // #164: the build loop stopped at the round limit: open a draft PR, then keep the original Stop.
     if (e instanceof Stop && e.reason === 'build-not-converged') await shipDraft(q, e)
@@ -3161,7 +3283,7 @@ const quests = A.issues.map(i => ({
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
   wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, overlapsMerged: false, trial: null, fallbacks: [], crashes: [], unpushedFixes: false, marks: [], loops: [], roundVerdicts: [], botRounds: [], seen: [],
-  scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, reviewerRuns: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null,
+  scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, reviewerRuns: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null, trialFiles: null, trialTimes: [], filesTimes: [], roundTimes: [],
   builder: null, syncs: 0, syncNotes: [], syncResolved: [],
   use: Object.assign(newUse(), { stages: {} }), stageReported: '',
 }))

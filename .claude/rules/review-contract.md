@@ -148,7 +148,7 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    included, plus the 3 council angles, counted as a code fix in both figures): builders and code fixers (the model in each builder's
    agent file, `build-contract.md`), council angles, reviewers and the plan fixer (the session model), and
    mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`,
-   except the panel choice, the trial tester, the merge check and `sync: resolve`, which use the
+   except the panel choice, the trial tester, the trial-files step, the merge check and `sync: resolve`, which use the
    session model; bot wait and bot rerun run on Haiku at effort low, and bot read runs on Opus at
    the session effort).
 2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price
