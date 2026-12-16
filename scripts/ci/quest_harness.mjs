@@ -3255,10 +3255,11 @@ cases_.push(['#160: full mode, the port retry and the files of the diff', async 
     [/build r2: diff$/, { files: ['src/a.js'], head: H2, descends: true, at: at(0, 10), started_at: at(0, 5), stash: [] }],
     [/trial 2: tester$/, p => passReport(p, { guard: 'refused', guard_rows: [{ host: '-', rule: 'port-in-use', source: 'charter:trial.url' }], checks: [], steps: [], started_at: at(0, 20), at: at(0, 30) })],
     [/trial 3: tester$/, p => passReport(p, { started_at: at(1, 0), at: at(1, 40) })],
+    [/trial 3: files$/, { verdict: 'APPROVE', findings: [], started_at: at(1, 45), at: at(1, 57) }],
     [/build r2: correctness$/, REJ160],
     [/build fix r2$/, { head: H2, outcomes: [], files_touched: [], started_at: at(2, 0), at: at(2, 30) }]]))
   const tr2 = (timed.q(1).log.round_seconds || []).find(r => r.round === 2)
-  check('log: a port retry in a parallel round counts both trials: trials 2, the trial seconds added, serial false', !!tr2 && tr2.trials === 2 && tr2.trial_seconds === 50 && tr2.serial === false, timed.q(1).log.round_seconds)
+  check('log: a port retry in a parallel round counts both trials: trials 2, the trial seconds added, the files seconds of the retried trial, serial false', !!tr2 && tr2.trials === 2 && tr2.trial_seconds === 50 && tr2.files_seconds === 12 && tr2.serial === false, timed.q(1).log.round_seconds)
   const mixed = await run(ONE, FC160, R2.concat([[/trial 2: tester$/, p => passReport(p, { guard: 'refused', guard_rows: [{ host: '-', rule: 'port-in-use', source: 'charter:trial.url' }, { host: 'api.example.test', rule: 'deny-host', source: 'charter:trial.url' }], checks: [], steps: [] })]]))
   check('trial: full mode, a refusal with port-in-use and another rule in a parallel round stops at once', mixed.q(1).result === 'trial-refused' && !mixed.has(/trial 3: tester$/), mixed.q(1))
   const UP = Object.assign({}, FC160, { trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) })
