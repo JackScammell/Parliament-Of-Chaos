@@ -208,7 +208,7 @@ def find_forks(session_dir: str):
             continue
         meta_path = os.path.join(sub, name)
         jsonl = os.path.join(sub, name[: -len(".meta.json")] + ".jsonl")
-        if not (os.path.isfile(meta_path) and os.path.isfile(jsonl)):
+        if os.path.islink(meta_path) or os.path.islink(jsonl) or not (os.path.isfile(meta_path) and os.path.isfile(jsonl)):
             continue
         try:
             with open(meta_path, encoding="utf-8") as fh:
@@ -273,7 +273,7 @@ def measure(root: str, project: str | None = None) -> dict:
         for name in sorted(filenames):
             if name.endswith(".jsonl"):
                 path = os.path.join(dirpath, name)
-                if os.path.isfile(path):
+                if os.path.isfile(path) and not os.path.islink(path):
                     sessions.append(path)
     out_sessions = []
     for path in sessions:
@@ -296,6 +296,7 @@ def measure_session(path: str, forks: list) -> dict:
     session_requests = 0
     session_wakes = 0
     unattributed = 0
+    unmatched_notes = 0  # notification ids that match no subagent transcript
     pending_notes: list[str] = []
     wake_active = False  # inside a wake turn: after a notification, before the next typed prompt
     wake_run = None  # the run that the wake turn belongs to (None: no run)
@@ -316,6 +317,7 @@ def measure_session(path: str, forks: list) -> dict:
         notes, pending_notes = pending_notes, []
         session_requests += 1
         read = (req["tok"] or {}).get("read", 0)
+        unmatched_notes += sum(1 for t in notes if t and t not in sub_ids)
         if notes and any(t in sub_ids for t in notes if t):
             # only a hand-back of a subagent transcript wakes the main session for a run;
             # a workflow task or an unknown id is not a reviewer hand-back
@@ -349,7 +351,8 @@ def measure_session(path: str, forks: list) -> dict:
                 run["post_done"] = True
                 add_request(run, read, False)
     return {"runs": runs, "session_requests": session_requests, "session_wake_requests": session_wakes,
-            "unattributed": unattributed, "forks": forks}
+            "unattributed": unattributed, "unmatched_notifications": unmatched_notes,
+            "forks": forks}
 
 
 def bind_forks(starts: list, forks: list) -> dict:
@@ -422,6 +425,7 @@ def to_result(raw: dict) -> dict:
             "session_requests": s["session_requests"],
             "session_wake_requests": s["session_wake_requests"],
             "unattributed": s["unattributed"],
+            "unmatched_notifications": s["unmatched_notifications"],
             "runs": [public_run(r) for r in s["runs"]],
         })
     return {"sessions": sessions}
@@ -431,7 +435,8 @@ def render_text(res: dict) -> str:
     lines = []
     for i, s in enumerate(res["sessions"], 1):
         lines.append(f"Session {i}: {s['session_requests']} requests, {s['session_wake_requests']} wake requests, "
-                     f"{s['unattributed']} unattributed, {len(s['runs'])} review runs")
+                     f"{s['unattributed']} unattributed, "
+                     f"{s['unmatched_notifications']} unmatched notifications, {len(s['runs'])} review runs")
         for j, r in enumerate(s["runs"], 1):
             lines.append(
                 f"  Run {j}: main {r['main_requests']} requests ({r['wake_requests']} wakes, "

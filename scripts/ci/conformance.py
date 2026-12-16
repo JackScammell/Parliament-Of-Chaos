@@ -2959,8 +2959,8 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
 # completion notification" wording. One shared predicate: the check and the
 # probe replay both call scan_fork_dispatch_line. A bare `background-by-default`
 # is not listed on purpose: the version table in agent-standards.md uses it
-# correctly. The check reads one line at a time, so a phrase that wraps over
-# two lines is not found (known gap).
+# correctly. The check also joins each line with the next one, so a phrase that
+# wraps over two lines is found (scan_fork_dispatch_text).
 FORK_DISPATCH_PATTERNS = (
     r"reconcile-on-notification",
     r"dispatch is detached",
@@ -2994,6 +2994,22 @@ FORK_POLICY_MARKERS = ("run_in_background: false", "returns a background handle"
 def scan_fork_dispatch_line(line: str) -> list[str]:
     """Return the pattern text of every old-model regex that matches `line`."""
     return [rx.pattern for rx in FORK_DISPATCH_RES if rx.search(line)]
+
+
+def scan_fork_dispatch_text(text: str) -> list[tuple[int, str]]:
+    """Return (line number, pattern) for each old-model match, including phrases wrapped over two lines."""
+    lines = text.split("\n")
+    hits: list[tuple[int, str]] = []
+    for n, line in enumerate(lines, 1):
+        single = set(scan_fork_dispatch_line(line))
+        hits.extend((n, pat) for pat in scan_fork_dispatch_line(line))
+        if n < len(lines):
+            nxt = re.sub(r"^(?:[>#*\-]+\s*)+", "", lines[n].strip())
+            joined = line.rstrip() + " " + nxt
+            nxt_single = set(scan_fork_dispatch_line(lines[n]))
+            hits.extend((n, pat) for pat in scan_fork_dispatch_line(joined)
+                        if pat not in single and pat not in nxt_single)
+    return hits
 
 
 def has_foreground_marker(text: str) -> bool:
@@ -3052,9 +3068,8 @@ def check_fork_foreground(root: Path, rep: Report) -> None:
             for marker in FORK_POLICY_MARKERS:
                 if marker not in text:
                     rep.error(r, f"missing required fork rule text: {marker!r}")
-        for n, line in enumerate(text.split("\n"), 1):
-            for pat in scan_fork_dispatch_line(line):
-                rep.error(f"{r}:{n}", f"old detached-dispatch wording (/{pat}/) — a fork dispatches in the foreground")
+        for n, pat in scan_fork_dispatch_text(text):
+            rep.error(f"{r}:{n}", f"old detached-dispatch wording (/{pat}/) — a fork dispatches in the foreground")
     # Positive marker: the commands and the senior-council agent must name the foreground dispatch.
     for r in FORK_MARKER_FILES:
         try:
