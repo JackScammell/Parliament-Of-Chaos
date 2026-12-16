@@ -24,7 +24,7 @@ In the bot-fix loop, the late check (the extra round on files that a fix changed
 An extra angle with `floor: true` still runs. A quest charter can add angles with
 `review.extra_angles`.
 
-In `/chaos:quest`, the build council does not run the checks that the trial runs for the head; the trial runs beside the reviewers and the trial-files step reads its result. When no trial runs them, only the correctness reviewer runs the local checks, once. The plan council runs no tests, because no code exists yet. Each council reviewer gets a written turn budget in its prompt: about 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. It is advice, not a hard limit.
+In `/chaos:quest`, the build council does not run the checks that the trial runs. In build round 1 the trial ends before the reviewers start; from round 2 it runs beside them, and the trial-files step reads its result. When no trial runs them, only the correctness reviewer runs the local checks, once. The plan council runs no tests, because no code exists yet. Each council reviewer gets a written turn budget in its prompt: about 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. It is advice, not a hard limit.
 
 ## Panel
 

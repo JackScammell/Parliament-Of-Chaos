@@ -1992,6 +1992,8 @@ async function runLoop(q, ctx, angles, opts) {
       } else {
         // Not inside parallel(): a failed job there gives null, and a Stop such as trial-refused would be lost.
         // The reviewer prompts say whether a trial runs beside them: read the re-run test before the trial starts.
+        await prepareScroll(q, trialArgs)
+        trialArgs.scrollReady = true
         ctx.trialBeside = trialActive() && trialNeed(q)
         trialP = trialWithFiles(q, Object.assign({ parallel: true }, trialArgs))
       }
@@ -2500,8 +2502,10 @@ function trialNeed(q) {
   const blockedSame = !!last && !!last.headBlocked && sameSha(String(q.head || ''), String(last.expected || '')) && q.fixSeq === (last.fixSeq || 0) && q.scrollVersion === (last.scrollVersion || 0)
   return !blockedSame && (!last || last.verdict === null || !sameSha(String(q.head || ''), String(last.head || '')) || (last.status !== 'pass' && !last.skipped && q.fixSeq > (last.fixSeq || 0)) || (q.scrollVersion !== (last.scrollVersion || 0)))
 }
-async function runTrial(q, ctx) {
-  if (!trialActive()) return q.trial
+// The scroll work that comes before a trial. runLoop awaits it first in a parallel round (ctx.scrollReady), so that
+// the decision "a trial runs beside the reviewers" is made after any late scroll, from the same trialNeed(q) that runTrial reads.
+async function prepareScroll(q, ctx) {
+  if (!trialActive()) return
   if (C.trial.mode === 'full' && !q.scroll && !q.scrollFailed && !q.scribeRan) {
     // On resume, read scroll.json back; else the late scroll: the scribe was skipped by
     // user_paths, but this round's changed files match.
@@ -2514,6 +2518,10 @@ async function runTrial(q, ctx) {
     q.scribeRetried = true
     await scribe(q)
   }
+}
+async function runTrial(q, ctx) {
+  if (!trialActive()) return q.trial
+  if (!ctx.scrollReady) await prepareScroll(q, ctx)
   const last = q.trial
   if (last && !trialNeed(q)) return last
   // One serial step: the trial, the head read and the optional second trial, so no other
@@ -2574,9 +2582,14 @@ function trialAngle(q) {
 function trialFilesHint(rd) {
   return `Trial files: compare the Trial evidence and ${rd}/report.json with ${rd}/checks.tsv, the logs in ${rd}/checks/ and ${rd}/shots/. A difference in head, check status, the number of checks or a step result is a high finding with where.section "trial:report". The script takes each check's seconds from the TRIAL checks line, so a difference only in seconds or first_error in report.json is not a finding. Read checks.tsv by the rules in docs/trial.md, How a result counts: the last row of a check counts, and flaky is not a finding. A report status that differs from the last row of a check in checks.tsv, including pass for a flaky row, is still a high finding with where.section "trial:report".`
 }
+// One test for "this trial left a run folder and counts", used by the files step and its voice.
+function trialHasRun(q) {
+  const t = q.trial
+  return trialActive() && !!t && !t.skipped && !t.portBusy && !!t.run_dir
+}
 function trialFilesDue(q) {
   const t = q.trial
-  if (!trialActive() || !t || t.skipped || t.portBusy || !t.run_dir) return false
+  if (!trialHasRun(q)) return false
   return !(q.trialFiles && q.trialFiles.run === t.run && q.trialFiles.result)
 }
 async function trialFiles(q, rt) {
@@ -2612,7 +2625,7 @@ async function filesSafe(q, rt) {
 // The files step is a voice only for a trial that left a run folder, and only for that trial's own run.
 function trialFilesAngle(q) {
   const t = q.trial
-  if (!trialActive() || !t || t.skipped || !t.run_dir || !q.trialFiles || q.trialFiles.run !== t.run) return null
+  if (!trialHasRun(q) || !q.trialFiles || q.trialFiles.run !== t.run) return null
   return { angle: 'trial-files', floor: true, result: q.trialFiles.result }
 }
 // #162: one git read of the worktree head, when the trial head differs from q.head.

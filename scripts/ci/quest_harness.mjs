@@ -773,7 +773,7 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
     calls.push({ label: opts.label, prompt, opts, seq: seq++ })
     try { return await respond(opts.label, prompt) } finally { ends.push({ label: opts.label, seq: seq++ }) }
   }
-  const parallel = thunks => Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null)))
+  const parallel = extra.parallelFn || (thunks => Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null))))
   const pipeline = (items, ...stages) => Promise.all(items.map(async (it, i) => { let r = it; for (const s of stages) r = await s(r, it, i); return r }))
   const args = Object.assign({
     version: 2, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
@@ -3246,6 +3246,8 @@ cases_.push(['#160: full mode, the port retry and the files of the diff', async 
   check('trial: full mode, a port-in-use refusal in a parallel round runs the tester once more after the reviewers', a.has(/trial 3: tester$/) && a.startSeq(/trial 3: tester$/) > a.endSeq(/build r2: correctness$/) && a.startSeq(/trial 3: tester$/) > a.endSeq(/build r2: grumpy-code-reviewer$/) && a.q(1).result === 'handed-over' && a.count(/trial 2: files$/) === 0 && a.count(/trial 3: files$/) === 1, a.calls.map(c => c.label))
   const b = await run(ONE, FC160, R2.concat([[/trial [23]: tester$/, port]]))
   check('trial: a second port-in-use refusal stops with trial-refused and the port note', b.q(1).result === 'trial-refused' && /port in use while reviewers ran/.test(JSON.stringify(b.q(1).detail)), b.q(1))
+  const r1 = await run(ONE, FC160, [[/trial 1: tester$/, port]])
+  check('trial: full mode, a port-in-use refusal in serial build round 1 stops at once and does not retry', r1.q(1).result === 'trial-refused' && !r1.has(/trial 2: tester$/) && !/port in use while reviewers ran/.test(JSON.stringify(r1.q(1).detail)), r1.q(1))
   const c = await run(ONE, FC160, R2.concat([[/trial 2: tester$/, REFUSE160('deny-host')]]))
   check('trial: full mode, a refusal with any other rule in a parallel round stops at once', c.q(1).result === 'trial-refused' && !c.has(/trial 3: tester$/), c.q(1))
   const at = (m, s) => `2026-01-01T00:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}Z`
@@ -3311,8 +3313,31 @@ cases_.push(['#160: trial, files and round times in the quest log', async () => 
   const plain = await run(ONE, CH160, R2)
   const pr = plain.q(1).log
   check('log: with no stamps there is no time value and no round row, and a bad stamp is not a number', pr.trial_seconds.length === 0 && pr.files_seconds.length === 0 && pr.round_seconds.length === 0, pr)
+  const cached = await run(ONE, CH160, R2.concat([
+    [/build r1: diff$/, { files: ['src/a.js'], head: H1, descends: true, at: at(0, 10), started_at: at(0, 5), stash: [] }],
+    [/trial 1: runner$/, p => passReport(p, { started_at: at(0, 20), at: at(2, 20) })],
+    [/build fix r1$/, { head: H1, outcomes: [], files_touched: [], started_at: at(3, 10), at: at(4, 0) }],
+    [/build r2: diff$/, { files: ['src/a.js'], head: H1, descends: true, at: at(4, 10), started_at: at(4, 5), stash: [] }],
+    [/build r2: correctness$/, REJ160],
+    [/build fix r2$/, { head: H1, outcomes: [], files_touched: [], started_at: at(5, 10), at: at(6, 0) }]]))
+  const cr = (cached.q(1).log.round_seconds || []).find(r => r.round === 2)
+  check('log: a round with a cached trial has trials 0, trial_seconds 0 and files_seconds 0', !cached.has(/trial 2: runner$/) && !!cr && cr.trials === 0 && cr.trial_seconds === 0 && cr.files_seconds === 0, cached.q(1).log.round_seconds)
   const bad = await run(ONE, CH160, R2.concat([[/build r1: diff$/, { files: ['src/a.js'], head: H1, descends: true, at: at(0, 10), stash: [] }], [/trial 1: runner$/, p => passReport(p, { started_at: 'x', at: 'y' })], [/build fix r1$/, { head: H2, outcomes: [], files_touched: [], started_at: at(3, 10) }]]))
   check('log: a bad trial stamp gives a null trial_seconds on the row', bad.q(1).log.round_seconds.length === 1 && bad.q(1).log.round_seconds[0].trial_seconds === null && bad.q(1).log.round_seconds[0].trials === 1, bad.q(1).log.round_seconds)
+}])
+cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async () => {
+  const NOAPP = 'Do not start the app and do not bind the charter address.'
+  const FC = { checks: { commands: ['npm test'] }, trial: FULL_T }
+  const f = await run(ONE, FC, R2)
+  check('prompt: full mode, the round 2 reviewer is told not to start the app or bind the charter address', f.find(/build r2: correctness$/).prompt.includes(NOAPP), f.calls.map(c => c.label))
+  const k = await run(ONE, CHK(['npm test']), R2)
+  check('prompt: checks mode, the reviewer prompt has no app rule', !k.find(/build r2: correctness$/).prompt.includes(NOAPP) && !k.find(/build r1: correctness$/).prompt.includes(NOAPP))
+  // A reviewer error in a parallel round: the trial finishes before the quest ends, and no fixer runs.
+  const g = gate160()
+  let armed = false
+  const boom = await run(ONE, CHK(['npm test']), R2.concat([[/build r2: diff$/, () => { armed = true; return { files: ['src/a.js'], head: H2, descends: true, stash: [] } }], [/build fix r1$/, { head: H2, outcomes: [], files_touched: [] }], [/trial 2: runner$/, async p => { await g.wait(); return passReport(p) }]]), { parallelFn: async thunks => { if (armed) throw new Error('boom'); return Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null))) } })
+  g.done()
+  check('trial: a reviewer error in a parallel round waits for the trial, then the quest ends with error and no fixer runs', boom.has(/trial 2: runner$/) && Number.isFinite(boom.endSeq(/trial 2: runner$/)) && boom.q(1).result === 'error' && !boom.has(/build fix r2$/), [boom.q(1).result, boom.calls.map(c => c.label)])
 }])
 cases_.push(['#160: roundMix and questStats rows', async () => {
   const m = P.roundMix(3, 5)
