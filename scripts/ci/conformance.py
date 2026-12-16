@@ -2552,7 +2552,7 @@ RETIRED_PHRASES = (
     "one delta-focused second pass", "delta-focused second pass", "no third pass",
     "bounded to one delta-focused", "soft-cap band as a", "merge-ready — do not re-dispatch",
     "what terminates that loop", "what makes the loop terminate",
-    "high or critical floor finding becomes a known limit",
+    "high or critical floor finding becomes a known limit", "open medium or higher finding",
 )
 _GRUMPY_RE = re.compile(r"\bgrumpy-[a-z0-9]+(?:-[a-z0-9]+)*")
 # Rule 7: no code runs the forked commands, so each one must keep the wide-panel
