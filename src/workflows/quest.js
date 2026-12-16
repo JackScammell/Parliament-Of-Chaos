@@ -1738,14 +1738,14 @@ function isTrialFilesReviewer(ctx, a) {
 }
 
 // #220: written turn budgets for council reviewers. Prompt text only: nothing enforces them.
-const COUNCIL_TURNS = { plan: 8, build: 10 }
+const COUNCIL_TURNS = { plan: 8, build: 10, cap: 40 }
 function councilTurns(ctx, a, mut) {
   const base = ctx.stage === 'plan' ? COUNCIL_TURNS.plan : COUNCIL_TURNS.build
-  return a.key === 'tests' && mut > 0 ? base + 4 * mut : base
+  return a.key === 'tests' && mut > 0 ? Math.min(base + 4 * mut, COUNCIL_TURNS.cap) : base
 }
 // #220: what a council reviewer does about the charter checks.
 function checksNote(q, ctx, a) {
-  if (ctx.stage === 'plan') return '\nDo not run tests, checks or builds.'
+  if (ctx.stage === 'plan') return '' // the plan angles in review-contract.md carry the no-tests rule
   if (trialCovers(q)) {
     const rd = trialRanFor(q) ? q.trial.run_dir : ''
     return `\nChecks: the trial runs the charter checks for this head. Do not run them; read the Trial evidence.${rd ? ` The check logs are in ${rd}/checks.tsv and ${rd}/checks/.` : ''}`
@@ -2248,9 +2248,11 @@ const PICTURES_SH = `${ROOT}/src/trial/pictures.sh`
 function trialActive() { return C.trial.mode === 'full' || (C.trial.mode === 'checks' && C.checks.commands.length > 0) }
 function trialDir(q) { return `${q.dir}/trial` }
 // #220: a trial result for the current head that counts: not skipped, not blocked, with a run folder.
+function trialSameHead(q) { return !!q.trial && sameSha(String(q.head || ''), String(q.trial.head || '')) }
+function trialNoResult(t) { return !!t.skipped || t.verdict === null || t.verdict === undefined }
 function trialRanFor(q) {
   const t = q.trial
-  return trialActive() && !!t && t.verdict !== null && t.verdict !== undefined && !t.skipped && !!t.run_dir && sameSha(String(q.head || ''), String(t.head || ''))
+  return trialActive() && !!t && !trialNoResult(t) && !!t.run_dir && trialSameHead(q)
 }
 // #220: the trial runs the charter checks for this head, so a council reviewer must not run them again.
 // False when no check runs (mode off, no commands) or when the result for this head says it did not run.
@@ -2259,7 +2261,7 @@ function trialCovers(q) {
   if (!trialActive() || !C.checks.commands.length) return false
   const t = q.trial
   if (!t) return true
-  if (sameSha(String(q.head || ''), String(t.head || '')) && (t.skipped || t.verdict === null || t.verdict === undefined)) return false
+  if (trialSameHead(q) && trialNoResult(t)) return false
   if (t.headBlocked && sameSha(String(q.head || ''), String(t.expected || ''))) return false
   return true
 }
@@ -2267,11 +2269,15 @@ function trialCovers(q) {
 function guardLine(q, reviewer) {
   if (!trialActive()) return ''
   // #220: a council reviewer must not run the charter checks that the trial runs; the guard line must not invite it.
-  const before = reviewer && trialCovers(q) ? 'before you run any command that is not a charter check (for example in a mutation worktree)' : 'before you run any check'
+  const covered = reviewer && trialCovers(q)
+  const lead = covered
+    ? `If you must run a command that is not a charter check on the head (for example a test in a mutation worktree), run bash ${TRIAL_SH} guard ${trialDir(q)} first`
+    : `run bash ${TRIAL_SH} guard ${trialDir(q)} before you run any check`
+  const fallback = covered ? ' If you run any charter check despite the Checks line above, run the guard first.' : ''
   const onError = reviewer
     ? 'run no check and give a high finding with where.section "trial:guard" and the last line of the guard output'
     : 'run no check, change nothing more and return guard_error true'
-  return `\nTrial guard: run bash ${TRIAL_SH} guard ${trialDir(q)} ${before} (if ${trialDir(q)}/trial.args is missing, write the trial-args lines to it first). On exit 3, change nothing more and return refused true with guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). On any other non-zero exit (a guard error, or a missing script), ${onError}. Never run a check outside the guard. Do not change files in the trial folder ${trialDir(q)}, except trial.args when it is missing. ${ARGS_RULE}\n${argsBlock(trialArgsText(C, q.wt, 0))}`
+  return `\nTrial guard: ${lead} (if ${trialDir(q)}/trial.args is missing, write the trial-args lines to it first). On exit 3, change nothing more and return refused true with guard (each row of ${trialDir(q)}/preflight/guard.tsv as host, rule, source). On any other non-zero exit (a guard error, or a missing script), ${onError}. Never run a check outside the guard.${fallback} Do not change files in the trial folder ${trialDir(q)}, except trial.args when it is missing. ${ARGS_RULE}\n${argsBlock(trialArgsText(C, q.wt, 0))}`
 }
 let trialChain = Promise.resolve()
 function trialSerial(fn) { const p = trialChain.then(fn); trialChain = p.catch(() => {}); return p }

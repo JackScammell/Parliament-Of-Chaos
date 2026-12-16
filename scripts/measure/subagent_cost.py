@@ -35,17 +35,22 @@ model, see the `model_prices` block in /cost-report (#112).
 
 Quest reviewers (#220) are `general-purpose` workflow agents. Three options find them:
 
+  python3 -I scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash
+  (--agent-prefix general-purpose is needed: the default prefix drops every council run)
+
   --label-regex [RE]  keep runs whose meta `description` matches RE (default: the
                       council angles `#<n> plan|build|bot-fix r<k>: <angle>`, with an
                       optional ` (retry)`). The retry runs are also counted.
   --per-quest         one total for each pair of workflow folder and issue number (the
                       `#<n>` at the start of the description; `#?` when there is none).
   --count-bash [RE]   count the Bash tool calls whose command matches RE (default: the
-                      charter checks of this repository) and has no `/mut-r` in it
+                      charter checks of Parliament-Of-Chaos: scripts/ci/*_fixture.sh,
+                      quest_harness.mjs, conformance.py; pass RE for other repositories) and has no `/mut-r` in it
                       (a mutation worktree). Counts only.
 
 PRIVACY: the script prints counts and ratios only. It never prints transcript
-text, file content, prompts, agent ids or paths.
+text, file content, prompts, agent ids or paths. With --per-quest it prints the workflow
+folder name (`wf_<id>`) and the issue number of each group.
 """
 
 from __future__ import annotations
@@ -161,6 +166,7 @@ def read_run(path: str, stats: dict, bash_re=None):
     and has no mutation worktree path. Only the count is kept, never the command.
     """
     check_runs = 0
+    seen_tools = set()  # tool_use ids already counted: Claude Code writes one record for each content block
     requests = {}  # requestId -> {"ts", "tok", "handback", "order"}
     order = 0
     claude_md_chars = 0
@@ -193,12 +199,15 @@ def read_run(path: str, stats: dict, bash_re=None):
                 rid = rec.get("requestId") or msg.get("id") or f"_line{order}"
                 content = msg.get("content") if isinstance(msg.get("content"), list) else []
                 if bash_re is not None:
-                    for c in content:
+                    for idx, c in enumerate(content):
                         if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "Bash":
                             inp = c.get("input")
                             cmd = inp.get("command") if isinstance(inp, dict) else None
-                            # A repeated record of one request would count its calls twice: count the first only.
-                            if isinstance(cmd, str) and rid not in requests and MUTATION_DIR not in cmd and bash_re.search(cmd):
+                            # The records of one request share a requestId, so count by tool_use id: a call in a
+                            # later record counts, and a repeated record does not count twice.
+                            tid = c.get("id") or (rid, idx)
+                            if isinstance(cmd, str) and tid not in seen_tools and MUTATION_DIR not in cmd and bash_re.search(cmd):
+                                seen_tools.add(tid)
                                 check_runs += 1
                 handback = any(
                     isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SubagentHandback"

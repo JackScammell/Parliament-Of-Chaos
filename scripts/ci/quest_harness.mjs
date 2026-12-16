@@ -2180,25 +2180,27 @@ const cases_ = [
     const NOT = 'Do not run them'
     const on = await run(ONE, CHK(['npm test']))
     const onC = on.find(/build r1: correctness$/).prompt
-    check('council build: trial on -> no re-run line', onC.includes(NOT) && onC.includes('checks.tsv') && !onC.includes(RUN1) && [/build r1: tests$/, /build r1: standards$/].every(re => on.find(re).prompt.includes(NOT) && !on.find(re).prompt.includes(RUN1)))
+    const READ = 'read the Trial evidence'
+    const NOCORR = 'The correctness reviewer runs them once'
+    check('council build: trial on -> no re-run line', onC.includes(NOT) && onC.includes('checks.tsv') && !onC.includes(RUN1) && [/build r1: tests$/, /build r1: standards$/].every(re => on.find(re).prompt.includes(READ) && !on.find(re).prompt.includes(NOCORR) && !on.find(re).prompt.includes(RUN1)))
     const bf = await run(ONE, CHK(['npm test']), botRules([]))
-    check('council bot-fix: trial on -> no re-run line', bf.has(/bot-fix r1: correctness$/) && bf.find(/bot-fix r1: correctness$/).prompt.includes(NOT) && !bf.find(/bot-fix r1: correctness$/).prompt.includes(RUN1))
+    check('council bot-fix: trial on -> no re-run line', bf.has(/bot-fix r1: correctness$/) && bf.find(/bot-fix r1: correctness$/).prompt.includes(READ) && !bf.find(/bot-fix r1: correctness$/).prompt.includes(NOCORR) && !bf.find(/bot-fix r1: correctness$/).prompt.includes(RUN1))
     const off = await run(ONE, { trial: { mode: 'off' }, checks: { commands: ['npm test'] } })
     const offC = off.find(/build r1: correctness$/).prompt
     check('council build: no trial -> run checks once', offC.includes(RUN1) && !offC.includes('Do not run them; read') && [/build r1: tests$/, /build r1: standards$/].every(re => off.find(re).prompt.includes('The correctness reviewer runs them once') && !off.find(re).prompt.includes(RUN1)))
     const blk = await run(ONE, CHK(['npm test']), [[/trial \d+: runner( \(retry\))?$/, null]])
     const blkC = blk.find(/build r1: correctness$/).prompt
-    check('council build: blocked trial (null report) -> run checks once', blkC.includes(RUN1) && !blkC.includes(NOT) && !blkC.includes('checks.tsv') && !blkC.includes('undefined'))
+    check('council build: blocked trial (null report) -> run checks once', blkC.includes(RUN1) && !blkC.includes(NOT) && !blkC.includes('checks.tsv') && !blkC.includes('undefined') && blkC.includes('before you run any check') && !blkC.includes('that is not a charter check'))
     const onOther = await run(ONE, CHK(['npm test']), [[/trial \d+: runner$/, p => passReport(p, { head: H9 })], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })], [/build r1: correctness( \(retry\))?$/, null]])
     const ooC = onOther.find(/build r2: correctness$/).prompt
-    check('council build: head-blocked trial -> run checks once', ooC.includes(RUN1) && !ooC.includes(NOT) && !ooC.includes('checks.tsv') && !ooC.includes('undefined'))
+    check('council build: head-blocked trial -> run checks once', ooC.includes(RUN1) && !ooC.includes(NOT) && !ooC.includes('checks.tsv') && !ooC.includes('undefined') && ooC.includes('before you run any check') && !ooC.includes('that is not a charter check'))
     check('council plan: no tests', ['correctness', 'risk', 'scope'].every(k => on.find(new RegExp(`plan r1: ${k}$`)).prompt.includes('Do not run tests')))
     const t = await run(ONE, CHK(['npm test']), ALL_FIX, { contracts: CC(c => { c.review.loop.rerun_from_round = 3 }) })
     const has = (re, txt) => t.find(re).prompt.includes(txt)
     check('council turns: plan 8, build 10, tests r1 30, tests r2 10', ['correctness', 'risk', 'scope'].every(k => has(new RegExp(`plan r1: ${k}$`), 'about 8 turns')) && has(/build r1: correctness$/, 'about 10 turns') && has(/build r1: standards$/, 'about 10 turns') && has(/build r1: tests$/, 'about 30 turns') && has(/build r2: tests$/, 'about 10 turns'))
     const mx = await run(ONE, { review: { max_mutations: 15 } })
-    check('council turns: mutation ceiling', mx.find(/build r1: tests$/).prompt.includes('about 70 turns'))
-    check('guard line: reviewer vs fixer', has(/build r1: correctness$/, 'If you must run a command') === false && has(/build r1: correctness$/, 'before you run any command that is not a charter check') && has(/build fix r1$/, 'before you run any check'))
+    check('council turns: capped at 40 for 15 mutations', mx.find(/build r1: tests$/).prompt.includes('about 40 turns'))
+    check('guard line: reviewer vs fixer', has(/build r1: correctness$/, 'If you must run a command that is not a charter check on the head') && has(/build r1: correctness$/, 'If you run any charter check despite') && !has(/build r1: correctness$/, ' before you run any check (') && has(/build fix r1$/, 'before you run any check') && !has(/build fix r1$/, 'that is not a charter check'))
   }],
   ['late check: a late fix to a new file gets a check on that file', async () => {
     const base = (fixR2, extra = [], charter = {}) => run(ONE, charter, [[/build r[12]: grumpy-code-reviewer$/, rejNew], [/build fix r2$/, { head: H2, outcomes: [], files_touched: fixR2 }]].concat(extra))
