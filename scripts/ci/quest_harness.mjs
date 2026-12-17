@@ -3406,7 +3406,7 @@ cases_.push(['#222: waitNext decides when a bot wait ends', async () => {
   const sc = W(O({}), Object.assign({}, T0, { n: 7 }), 60, 0)
   check('waitNext: the 8th slice at 60 minutes ends the wait (slice cap), however short the slices', sc.end === 'timeout' && /slice cap \(8\)/.test(sc.why), sc)
   check('waitNext: the last slice is cut to the minutes left', W(O({}), T0, 15).next === 5)
-  check('waitNext: a full first slice measured at 9.6 minutes with no run -> no-run (CR-5)', W(O({ runs: 0, running: 0 }), T0, 60, 9.6).end === 'no-run' && W(O({ runs: 0, running: 0 }), T0, 60, 9.4).next === 10)
+  check('waitNext: a full first slice measured at 9.6 minutes with no run -> no-run (CR-5)', W(O({ runs: 0, running: 0 }), T0, 60, 9.6).end === 'no-run' && W(O({ runs: 0, running: 0 }), T0, 60, 9.4).next === 1)
   check('waitNext: wait_minutes 5 and no run -> timeout, not no-run', W(O({ runs: 0, running: 0 }), Object.assign({}, T0, { slice: 5 }), 5).end === 'timeout')
 }])
 cases_.push(['#222: a merged or closed PR stops the quest cleanly', async () => {
@@ -3522,12 +3522,20 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
   check('slices: no matching run in the first slice -> the script posts the one re-run comment', nr.has(/bot rerun 1$/) && !nr.has(/bot wait 1: slice 2$/) && nr.has(/bot wait 2$/), nr.calls.map(c => c.label))
   // PERF-1: a slice that came back after 30 s with no run is not a no-run.
   const quick = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0, started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:30Z' }]])
+  const quick20 = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0, started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:20Z' }]])
+  check('slices: a 20-second slice with no run -> another slice, no re-run', quick20.has(/bot wait 1: slice 2$/) && !quick20.has(/bot rerun/), quick20.calls.map(c => c.label))
+  // PERF-7: a no-run slice of 9.4 minutes is followed by a 1-minute slice, not a 10-minute one.
+  const topUp = P.waitNext({ found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0 }, { used: 0, slice: 10, n: 0, graced: false, grace: false }, 60, 9.4)
+  check('waitNext: a 9.4-minute slice with no run -> a 1-minute slice, then no-run', topUp.next === 1 && P.waitNext({ found: false, pr_state: 'OPEN', runs: 0, running: 0 }, topUp.t, 60, 1).end === 'no-run', topUp)
+  // SEC-4 with PERF-7: quick no-run slices are charged their real time and stop at the slice cap, never a re-run.
+  const q20all = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0, started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:20Z' }]])
+  check('slices: 20-second no-run slices stop at the slice cap of 8, no re-run', q20all.count(/bot wait 1(: slice \d+)?$/) === 8 && !q20all.has(/bot rerun/) && q20all.q(1).result === 'bot-timeout', q20all.calls.map(c => c.label))
   check('slices: a 30-second slice with no run -> another slice, no re-run', quick.has(/bot wait 1: slice 2$/) && !quick.has(/bot rerun/) && quick.has(/bot read 1$/), quick.calls.map(c => c.label))
   // PERF-6: stamps that give 0 seconds, on a slice that did not return for completed runs: charged the planned 10 minutes.
   const zero = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, ST('2026-01-01T00:30:00Z', SLOW)]])
   check('slices: zero-second stamps on running runs -> 6 slices by wait_minutes, not the cap', zero.count(/bot wait 1(: slice \d+)?$/) === 6 && zero.log.some(l => /timeout \(bot.wait_minutes \(60\) reached\)/.test(l)), zero.calls.map(c => c.label))
-  const zeroDone = await run(ONE, {}, [[/bot wait 1$/, ST('2026-01-01T00:30:00Z', DONE)], [/bot wait 1: slice 2$/, Object.assign({ started_at: '2026-01-01T00:30:10Z', at: '2026-01-01T00:35:10Z' }, SLOW)]])
-  check('slices: a quick early return for completed runs is charged its real time', zeroDone.has(/bot wait 1: slice 2$/) && zeroDone.find(/bot wait 1: slice 2$/).prompt.includes('for 5 minutes') && zeroDone.find(/bot wait 1: slice 3$/).prompt.includes('for 10 minutes'), zeroDone.calls.map(c => c.label))
+  const zeroDone = await run(ONE, { bot: { wait_minutes: 18 } }, [[/bot wait 1$/, ST('2026-01-01T00:30:00Z', DONE)], [/bot wait 1: slice 2$/, Object.assign({ started_at: '2026-01-01T00:30:10Z', at: '2026-01-01T00:35:10Z' }, SLOW)]])
+  check('slices: a quick early return for completed runs is charged its real time', zeroDone.has(/bot wait 1: slice 2$/) && zeroDone.find(/bot wait 1: slice 2$/).prompt.includes('for 5 minutes') && zeroDone.find(/bot wait 1: slice 3$/).prompt.includes('for 10 minutes') && !zeroDone.find(/bot wait 1: slice 3$/).prompt.includes('for 3 minutes'), zeroDone.calls.map(c => c.label))
   check('wait prompt: an early return for completed runs polls the reviews once more first (CR-6)', s1.includes('then run the poll command once more first'), s1)
   const six = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, SLOW]])
   check('slices: the default bot.wait_minutes (60) gives 6 slices of running runs', six.count(/bot wait 1(: slice \d+)?$/) === 6 && six.q(1).result === 'bot-timeout', six.calls.map(c => c.label))

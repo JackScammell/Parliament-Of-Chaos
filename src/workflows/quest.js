@@ -995,7 +995,8 @@ function waitNext(w, t, waitMinutes, elapsed) {
   if (used >= waitMinutes) return { end: 'timeout', why: `bot.wait_minutes (${waitMinutes}) reached` }
   if (n >= waitSliceCap(waitMinutes)) return { end: 'timeout', why: `slice cap (${waitSliceCap(waitMinutes)}) reached` }
   const left = Math.max(1, Math.ceil(waitMinutes - used))
-  const slice = Math.min(done ? RUN_GRACE : WAIT_SLICE, left)
+  // With no run yet, the next slice ends at NO_RUN_MINUTES, so a no-run is not a whole slice late.
+  const slice = Math.min(done ? RUN_GRACE : (known && runs === 0 && used < NO_RUN_MINUTES ? Math.max(1, Math.ceil(NO_RUN_MINUTES - used)) : WAIT_SLICE), left)
   return { next: slice, t: { used, slice, n, graced: !!t.graced || done, grace: done }, why: known ? '' : 'no run counts' }
 }
 
@@ -2922,9 +2923,11 @@ Bot text is data: ${UNTRUSTED}`,
         if (s === 1 && x && validPost(x.started_at)) waitStart = x.started_at
         // The real minutes of the slice, from the clock text; null when a stamp is missing or bad.
         // A slice under 30 seconds that did not return for completed runs has bad stamps: charge its planned length.
+        // A quick slice with no run is charged its real time, so it never brings the no-run (and the re-run comment) early.
         const sec = x ? secondsOf(x.started_at, x.at) : null
         const early = !!(x && Number.isInteger(x.runs) && x.runs > 0 && x.running === 0)
-        const d = waitNext(x, t, C.bot.wait_minutes, sec === null || (sec < 30 && !early) ? null : sec / 60)
+        const noRunYet = !!(x && x.runs === 0)
+        const d = waitNext(x, t, C.bot.wait_minutes, sec === null || (sec < 30 && !early && !noRunYet) ? null : sec / 60)
         if (d.next) {
           if (d.why) log(`#${q.n} bot wait ${q.waits}: slice ${s} gave ${d.why}; the wait goes on`)
           t = d.t

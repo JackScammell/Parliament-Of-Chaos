@@ -361,11 +361,15 @@ In the bot loop, after each bot review, in this order:
    the pull request state at the start of the slice and then about every 2
    minutes; a failed state read is no reason to return. A slice returns early
    when the target review appears, when the pull request is merged or closed,
-   or when every matching bot run has completed (not in the grace slice; it then polls the reviews
-   once more). It
-   reports the number of matching bot runs and how many still run. The script
-   charges each slice its real minutes (from the start and end times that each
-   agent reports), at most the length it gave, and decides:
+   or when every matching bot run has completed. Before it returns for
+   completed runs, it polls the reviews once more, so it does not miss a review
+   posted at the end of the run. The grace slice does not return early for
+   completed runs. A slice reports the number of matching bot runs and how many
+   still run. The script charges each slice its real minutes (from the start
+   and end times that the agent reports), at most the length it gave. A slice
+   with missing or bad times, or one under 30 seconds that did not return for
+   completed runs and saw a run, is charged its full length. With no run yet,
+   the next slice ends at 10 minutes of waiting. Then the script decides:
 
    - the review is there: the bot read follows;
    - the pull request is merged or closed: the quest stops (`pr-merged` or
