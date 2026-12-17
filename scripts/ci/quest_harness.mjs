@@ -3447,6 +3447,13 @@ cases_.push(['#225: a docs-only change after a passed trial skips the trial', as
     [/trial [23]: runner$/, p => Object.assign(failReport160(p), { head: H9, status_line: `TRIAL status fail checks=0/1 shots=0 head=${H9}` })],
     [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]].concat(R2))
   check('#225 head-blocked fail: a head-blocked trial with failed checks drops the pass, so the next docs-only head runs the trial', blk.res.warnings.includes('#1 trial 3: blocked: the trial head is not the git head') && blk.has(/trial 4: runner$/) && !blk.log.some(l => /trial skipped/.test(l)), blk.calls.map(c => c.label))
+  // SEC-6: a head-blocked trial with no findings keeps the older pass, so the next docs-only head carries it.
+  const blk0 = await run(ONE, CHK(['npm test']), [
+    [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }], [/build fix r2$/, { head: H3, outcomes: [], files_touched: ['docs/x.md'] }],
+    [/build r2: correctness$/, REJ160], [/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: false })], [/build r3: diff$/, H3d],
+    [/trial [23]: runner$/, p => Object.assign(passReport(p), { head: H9, status_line: `TRIAL status pass checks=1/1 shots=0 head=${H9}` })],
+    [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]].concat(R2))
+  check('#225 head-blocked, no findings: the pass is kept, so the next docs-only head carries it', blk0.res.warnings.includes('#1 trial 3: blocked: the trial head is not the git head') && blk0.log.some(l => /build r3: trial skipped on/.test(l)), [blk0.res.warnings, blk0.log.filter(l => /trial/.test(l))])
   // A round on the pass head itself (the fix made no commit) carries nothing and runs no trial.
   const same = await run(ONE, CHK(['npm test']), [[/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { head: H1 })], [/build fix r1$/, { head: H1, outcomes: [], files_touched: ['docs/x.md'] }]].concat(R2))
   check('#225 same head: a round on the pass head carries nothing and runs no new trial', !same.log.some(l => /trial skipped/.test(l)) && !same.has(/trial 2: /), same.calls.map(c => c.label))

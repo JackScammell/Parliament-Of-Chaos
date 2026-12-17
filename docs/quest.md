@@ -285,7 +285,7 @@ screenshots.
   files changed since that head (`git diff --name-only <pass head> HEAD`, a tree diff,
   so a merge from the base branch counts) and checks that the pass head is an ancestor
   of `HEAD`. When every one of those files is docs, no trial runs: the pass carries to
-  the new head. Docs here means `CHANGELOG.md`, `README*.md`, and Markdown, text or
+  the new head. Docs here means `CHANGELOG.md`, `README*.md`, and Markdown, rst, AsciiDoc or
   image files under `docs/` (`.md`, `.markdown`, `.rst`, `.adoc`, `.png`, `.jpg`,
   `.jpeg`, `.gif`, `.webp`; not `.txt`, which can be a dependency list such as
   `docs/requirements.txt`), but nothing under `docs/examples/` or
