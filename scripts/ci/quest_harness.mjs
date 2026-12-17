@@ -3185,11 +3185,10 @@ cases_.push(['#173: an entry on a sibling branch names the sibling, and an entry
   check('#173 sibling: no branch name in a warning', !!br1 && !!br2 && noLeak(ws, [br1, br2, 'sibling wip', 'person notes']), ws)
 }])
 cases_.push(['#173: a stop right after a fix makes one final read', async () => {
-  let br = ''
   const pLine = `${SP}\tOn main: x`
   const rules = [
     [/#1 worktree$/, Object.assign({ stash: [pLine] }, WT_OK)],
-    [/ r\d+: diff$/, p => { br = br || BR(p); return { files: ['src/a.js'], stash: [pLine] } }],
+    [/ r\d+: diff$/, { files: ['src/a.js'], stash: [pLine] }],
     [/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'critical', what: 'Data loss', where: { file: 'src/a.js', line: 3 } }] }],
     [/build fix r1$/, fixAll('limit')],
     [/stash: final$/, { stash: [] }],
@@ -3215,7 +3214,7 @@ cases_.push(['#200: a failed or empty final stash read gives one warning', async
   const clean = await run(ONE)
   check('#200 final: a run with no late fix makes no final read and gives no miss warning', !clean.has(/stash: final$/) && misses(clean.res.warnings).length === 0, clean.res.warnings)
   const boom = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw new Error(`fatal: /tmp/wt/q1 on ${br}: final read failed`) }]]))
-  check('#173 final: a failed final read gives one warning', boom.has(/stash: final$/) && boom.q(1).result === r.q(1).result && boom.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(boom.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [boom.q(1), boom.res.warnings])
+  check('#200 final: a failed final read gives one warning', boom.has(/stash: final$/) && boom.q(1).result === r.q(1).result && boom.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(boom.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [boom.q(1), boom.res.warnings])
   check('#200 final: the warning holds no branch, path or error text', !!br && noLeak(boom.res.warnings, [br, '/tmp/', 'final read failed', 'fatal:']), boom.res.warnings)
   for (const [name, rule] of [['empty object', () => ({})], ['null', () => null], ['stash not an array', () => ({ stash: 'x' })]]) {
     const nl = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, rule]]))

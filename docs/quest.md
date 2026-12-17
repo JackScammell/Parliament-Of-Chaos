@@ -792,8 +792,9 @@ collaborator) and run the command again. The capture stage reads the answers.
   `#<n>: the stash list was not checked after the last code change (the last read failed or gave no list)`.
   The warning names no branch, path or stash message. Run `git stash list` in the repository
   root to check the list yourself. The quest also warns once for each entry that is added or
-  removed during the run; a warning never stops a quest. A stash made in a detached comparison worktree has no branch, so its warning
-  names no quest. A warning for an entry from before the run gives a `git stash store` command.
+  removed during the run; a warning never stops a quest. A stash made in a detached comparison
+  worktree has no branch, so its warning names no quest. A warning for an entry from before the
+  run gives a `git stash store` command.
   Use it only when the entry is yours, you did not pop or drop it yourself, and
   `git stash list` does not show it.
 - The agents of one issue and of the whole run have limits: see
