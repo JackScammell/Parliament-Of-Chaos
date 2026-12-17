@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, waitNext, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, waitNext, waitSliceCap, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -641,7 +641,7 @@ const BOTD = RC({}).charter.bot
 const BW = (botRound, lastPost, head = HW) => P.botWaitRules({ repo: 'o/r', pr: 100, head, botRound, lastPost, bot: BOTD })
 const POLL = `gh api repos/o/r/pulls/100/reviews --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | [.id, .commit_id, .submitted_at] | @tsv'`
 // #222: one call is one slice; the agent reports the PR state and the run counts, the script ends the wait.
-const COMMON = ['Ignore runs whose conclusion is skipped', 'the matching runs are the runs above that are not skipped', 'default branch', 'issue_comment', '--limit 100', 'Never filter the run list by commit (-c)', 'the script decides when the wait ends', 'gh pr view 100 --json state --jq .state', 'When the PR state is not OPEN, return found false and pr_state', 'runs (the number of matching runs) and running (how many of them do not have status completed)', 'End the slice early for no other reason', 'Do not post anything', POLL]
+const COMMON = ['Ignore runs whose conclusion is skipped', 'the matching runs are the runs above that are not skipped', 'default branch', 'issue_comment', '--limit 100', 'Never filter the run list by commit (-c)', 'the script decides when the wait ends', 'gh pr view 100 --json state --jq .state', 'When the PR state is MERGED or CLOSED, return found false and pr_state', 'a failed state read is no reason to return, poll on', 'or as soon as there is at least one matching run and every matching run has status completed', 'runs (the number of matching runs) and running (how many of them do not have status completed)', 'End the slice early for no other reason', 'Do not post anything', POLL]
 const LP = '2026-01-01T00:00:00Z'
 const hasAll = (t, a) => a.every(x => t.includes(x))
 const hasNone = (t, a) => a.every(x => !t.includes(x))
@@ -1290,7 +1290,7 @@ const cases_ = [
     check('repost: its file list replaces the capture list', !two.res.batch_warnings.some(w => /both change src\/a\.js/.test(w)), two.res.batch_warnings)
   }],
   ['bot wait found false -> bot-timeout', async () => {
-    const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: false }]])
+    const r = await run(ONE, MERGE, [[/bot wait \d+$/, null]])
     check('timeout: result', r.q(1).result === 'bot-timeout', r.q(1))
     check('timeout: no triage, fix or merge', !r.has(/triage|bot fix|after: merge$/))
   }],
@@ -1814,8 +1814,8 @@ const cases_ = [
     }
   }],
   // ---------- #140: sync with the base branch ----------
-  // #222: the after-stage sync runs only when merge.allowed is true. runS adds MERGE_KL, whose merge.when
-  // has no plain_approve, so a plain approve still hands over as these cases expect.
+  // #222: the after-stage sync runs only when merge.allowed is true. runS adds SYNC_ON (merge allowed,
+  // merge.when ['known_limits'] only), so a plain approve still hands over as these cases expect.
   ['sync: current, only behind, and safe conflicts', async () => {
     const CK = { checks: { commands: ['npm test'] } }
     const cur = await runS(ONE)
@@ -1940,13 +1940,13 @@ const cases_ = [
     const ph = await runS(ONE, {}, [onceSync(SYM), [/sync: push$/, { head: H9, pushed: true, on_remote: true }]])
     check('push another head: the line tells the person to check the branch', ph.q(1).line.includes('not the merge commit'), ph.q(1).line)
     // #134: the wait reports only the review id; the read on the merge head gives the verdict.
-    const to = [/bot wait (\d+)$/, (p, k) => (k === 1 ? { found: false } : { found: true, head: H5, review_id: '202', reviews: 2 })]
+    const to = [/bot wait (\d+)$/, (p, k) => (k === 1 ? null : { found: true, head: H5, review_id: '202', reviews: 2 })]
     const toRead = [/bot read (\d+)$/, { found: true, round: 2, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 }]
     const t3 = await runS(ONE, {}, [to, toRead, onceSync(SYM)])
     check('bot timeout then sync merged: a second wait and a hand-over', t3.q(1).result === 'handed-over' && t3.has(/bot wait 2$/) && t3.has(/sync: push$/), t3.q(1))
-    const t4 = await runS(ONE, {}, [[/bot wait \d+$/, { found: false }]])
+    const t4 = await runS(ONE, {}, [[/bot wait \d+$/, null]])
     check('bot timeout then sync current: bot-timeout as before', t4.q(1).result === 'bot-timeout' && !t4.has(/sync: push$/), t4.q(1))
-    const t5 = await runS(ONE, {}, [[/bot wait \d+$/, { found: false }], onceSync(SYM)])
+    const t5 = await runS(ONE, {}, [[/bot wait \d+$/, null], onceSync(SYM)])
     check('both waits time out after a sync: bot-timeout, one push, the line notes the sync', t5.q(1).result === 'bot-timeout' && t5.count(/sync: push$/) === 1 && t5.q(1).line.includes('merged main into the branch (syncs: 1)'), t5.q(1).line)
     const always = [/sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]
     const cap = await runS(ONE, {}, [always])
@@ -3367,65 +3367,114 @@ cases_.push(['#160: roundMix and questStats rows', async () => {
 
 // ---------- #222: a PR that a person merges or closes, and the script-decided bot wait ----------
 cases_.push(['#222: waitNext decides when a bot wait ends', async () => {
-  const W = (w, t = { used: 0, slice: 10, done: false }, max = 60) => P.waitNext(w, t, max)
+  const T0 = { used: 0, slice: 10, n: 0, graced: false, grace: false }
+  const W = (w, t = T0, max = 60, el) => P.waitNext(w, t, max, el)
   const O = o => Object.assign({ found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }, o)
   check('waitNext: no result -> timeout', W(null).end === 'timeout')
   check('waitNext: MERGED -> merged, also with found true', W(O({ pr_state: 'MERGED' })).end === 'merged' && W(O({ pr_state: 'MERGED', found: true })).end === 'merged')
   check('waitNext: closed (any case, spaces) -> closed', W(O({ pr_state: ' closed ' })).end === 'closed')
   check('waitNext: found -> found', W(O({ found: true })).end === 'found')
-  check('waitNext: an unknown state goes on like OPEN', W(O({ pr_state: 'DRAFT' })).next === 10)
-  for (const [n, o] of [['no runs', { runs: undefined }], ['no running', { running: undefined }], ['running above runs', { runs: 1, running: 2 }], ['negative runs', { runs: -1 }], ['fractional', { running: 0.5 }]]) {
+  for (const st of ['DRAFT', '', 'gh: HTTP 502', undefined]) check(`waitNext: state ${JSON.stringify(st)} goes on like OPEN`, W(O({ pr_state: st })).next === 10)
+  // PERF-2: missing or inconsistent counts decide nothing; the wait goes on within bot.wait_minutes.
+  for (const [n, o] of [['no counts at all', { runs: undefined, running: undefined }], ['no running', { running: undefined }], ['running above runs', { runs: 1, running: 2 }], ['negative runs', { runs: -1 }], ['fractional', { running: 0.5 }], ['zero runs, no running', { runs: 0, running: undefined }]]) {
     const d = W(O(o))
-    check(`waitNext: ${n} -> timeout with a reason`, d.end === 'timeout' && /no run counts/.test(d.why), d)
+    check(`waitNext: ${n} -> another slice, no decision`, d.next === 10 && d.why === 'no run counts' && d.t.graced === false, d)
   }
+  check('waitNext: unknown counts at the wait_minutes cap -> timeout', W(O({ runs: undefined }), Object.assign({}, T0, { used: 50 })).end === 'timeout')
   check('waitNext: no matching run after 10 minutes -> no-run', W(O({ runs: 0, running: 0 })).end === 'no-run')
   const run1 = W(O({}))
-  check('waitNext: a running run -> another 10-minute slice', run1.next === 10 && run1.t.used === 10 && run1.t.done === false, run1)
-  const done1 = W(O({ running: 0 }))
-  check('waitNext: every run completed -> one 5-minute slice', done1.next === 5 && done1.t.done === true && done1.t.used === 10, done1)
-  check('waitNext: still completed after the 5-minute slice -> no-review', W(O({ running: 0 }), done1.t).end === 'no-review')
+  check('waitNext: a running run -> another 10-minute slice', run1.next === 10 && run1.t.used === 10 && run1.t.n === 1 && run1.t.graced === false, run1)
+  // PERF-1: real minutes from the clock text, at most the planned slice.
+  const short = W(O({ runs: 0, running: 0 }), T0, 60, 0.5)
+  check('waitNext: a slice back after 30 s with no run -> charged 0.5 minutes, not no-run', short.next === 10 && short.t.used === 0.5, short)
+  check('waitNext: a slice that overran is charged its planned length', W(O({}), T0, 60, 25).t.used === 10)
+  check('waitNext: a negative or not-a-number elapsed falls back to the planned slice', W(O({}), T0, 60, -3).t.used === 10 && W(O({}), T0, 60, NaN).t.used === 10)
+  const late = W(O({}), Object.assign({}, T0, { used: 52.5 }), 60, 3)
+  check('waitNext: the next slice is cut to the whole minutes left', late.next === 5 && late.t.used === 55.5, late)
+  // PERF-4 / SEC-3: completed runs -> one grace slice per wait; completed again -> no-review.
+  const done1 = W(O({ running: 0 }), T0, 60, 2)
+  check('waitNext: every run completed (early return) -> one 5-minute grace slice', done1.next === 5 && done1.t.grace === true && done1.t.graced === true && done1.t.used === 2, done1)
+  check('waitNext: still completed after the grace slice -> no-review', W(O({ running: 0 }), done1.t).end === 'no-review')
   const again = W(O({ runs: 2, running: 1 }), done1.t)
-  check('waitNext: a new run after a completed one -> a 10-minute slice, done reset', again.next === 10 && again.t.done === false && again.t.used === 15, again)
-  const cap = W(O({}), { used: 50, slice: 10, done: false })
+  check('waitNext: a new run after the grace -> a 10-minute slice, no second grace', again.next === 10 && again.t.grace === false && again.t.graced === true && again.t.used === 7, again)
+  check('waitNext: completed again after the grace -> no-review at once', W(O({ runs: 2, running: 0 }), again.t).end === 'no-review')
+  const cap = W(O({}), Object.assign({}, T0, { used: 50 }))
   check('waitNext: bot.wait_minutes reached -> timeout', cap.end === 'timeout' && /wait_minutes \(60\)/.test(cap.why), cap)
-  check('waitNext: the last slice is cut to the minutes left', W(O({}), { used: 0, slice: 10, done: false }, 15).next === 5)
-  check('waitNext: wait_minutes 5 and no run -> timeout, not no-run', W(O({ runs: 0, running: 0 }), { used: 0, slice: 5, done: false }, 5).end === 'timeout')
+  check('waitNext: the slice cap is ceil(wait_minutes / 10) + 2', P.waitSliceCap(60) === 8 && P.waitSliceCap(25) === 5 && P.waitSliceCap(5) === 3)
+  const sc = W(O({}), Object.assign({}, T0, { n: 7 }), 60, 0)
+  check('waitNext: the 8th slice at 60 minutes ends the wait (slice cap), however short the slices', sc.end === 'timeout' && /slice cap \(8\)/.test(sc.why), sc)
+  check('waitNext: the last slice is cut to the minutes left', W(O({}), T0, 15).next === 5)
+  check('waitNext: wait_minutes 5 and no run -> timeout, not no-run', W(O({ runs: 0, running: 0 }), Object.assign({}, T0, { slice: 5 }), 5).end === 'timeout')
 }])
 cases_.push(['#222: a merged or closed PR stops the quest cleanly', async () => {
   const MS = { state: 'current', pr_state: 'MERGED' }
+  const STATE = 'gh pr view 100 --json state --jq .state. If the command fails, run it once more; if it fails again, go on with the steps below. Only when it prints MERGED or CLOSED: return pr_state (the state as printed)'
   // Before a sync (merge allowed): no sync push, no wait, no merge, no hand-over.
   const s1 = await run(ONE, MERGE, [[/sync: merge$/, MS]])
   const q1 = s1.q(1)
   check('merged before a sync: already-merged, stop reason pr-merged, nothing after it', q1.result === 'already-merged' && q1.stop_reason === 'pr-merged' && !s1.has(/sync: (resolve|checks|push|undo)$/) && !s1.has(/bot wait 2$/) && !s1.has(/after: merge/) && !s1.has(/hand over$/), [q1, s1.calls.map(c => c.label)])
   check('merged before a sync: the line and the log', q1.line === '#1 → already merged: PR #100 (merged while the quest ran; the quest stopped)' && q1.log.outcome === 'already-merged' && q1.log.stop_reason === 'pr-merged' && q1.log.unpushed_fixes === false && s1.log.some(l => l === '#1 sync: merge: PR #100 is merged; the quest stops'), [q1.line, q1.log, s1.log])
   const sp = s1.find(/sync: merge$/).prompt
-  check('sync prompt: the PR state is read before step 1', sp.indexOf('gh pr view 100 --json state --jq .state') > 0 && sp.indexOf('gh pr view 100 --json state --jq .state') < sp.indexOf('1. Run git'), sp)
+  check('sync prompt: the PR state is read before step 1, and only MERGED or CLOSED stops', sp.includes(STATE) && sp.indexOf(STATE) < sp.indexOf('1. Run git') && sp.includes('Never return pr_state in any other case.'), sp)
   // An agent that merged anyway and then saw the merged PR: still a clean stop, no push.
   const s1b = await run(ONE, MERGE, [[/sync: merge$/, Object.assign({}, SYM, { pr_state: 'MERGED' })]])
   check('merged before a sync, merge made anyway: already-merged, no checks and no push', s1b.q(1).result === 'already-merged' && !s1b.has(/sync: (checks|push)$/) && !s1b.has(/trial 2: runner$/), s1b.calls.map(c => c.label))
   // Before the sync push: the merge commit stays local and is not an unpushed fix.
   const s2 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pr_state: 'MERGED' }]])
-  check('merged before the sync push: already-merged, no wait 2, no hand-over, no unpushed fixes', s2.q(1).result === 'already-merged' && !s2.has(/bot wait 2$/) && !s2.has(/hand over$/) && !s2.has(/sync: undo$/) && s2.q(1).log.unpushed_fixes === false, s2.q(1))
-  check('sync push prompt: the PR state is read before the push', /gh pr view 100 --json state --jq \.state[^\n]*push nothing, post nothing and stop\.\nPush with/.test(s2.find(/sync: push$/).prompt), s2.find(/sync: push$/).prompt)
+  check('merged before the sync push: already-merged, no wait 2, no hand-over, no unpushed fixes', s2.q(1).result === 'already-merged' && !s2.has(/bot wait 2$/) && !s2.has(/hand over$/) && !s2.has(/sync: undo$/) && s2.q(1).log.unpushed_fixes === false && s2.q(1).line === '#1 → already merged: PR #100 (merged while the quest ran; the quest stopped)', s2.q(1))
+  check('sync push prompt: the PR state is read before the push', /gh pr view 100 --json state --jq \.state[^\n]*push nothing, post nothing and stop\. Never return pr_state in any other case\.\nPush with/.test(s2.find(/sync: push$/).prompt), s2.find(/sync: push$/).prompt)
   const s3 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pr_state: 'CLOSED' }]])
-  check('closed before the sync push: pr-closed, the next step and the unpushed-merge note', s3.q(1).result === 'pr-closed' && s3.q(1).log.outcome === 'stopped' && s3.q(1).line.includes('stopped: pr-closed (PR #100). A person closed the PR while the quest ran.') && s3.q(1).line.includes('unpushed merge commit') && !s3.has(/bot wait 2$/) && !s3.has(/hand over$/), s3.q(1).line)
+  check('closed before the sync push: pr-closed, the next step and the unpushed-merge note, no unpushed fixes', s3.q(1).result === 'pr-closed' && s3.q(1).log.outcome === 'stopped' && s3.q(1).line.includes('stopped: pr-closed (PR #100). A person closed the PR while the quest ran.') && s3.q(1).line.includes('unpushed merge commit') && !/unpushed local commits/.test(s3.q(1).line) && s3.q(1).log.unpushed_fixes === false && !s3.has(/bot wait 2$/) && !s3.has(/hand over$/), s3.q(1).line)
+  // CR-1: a state the script does not know never looks like a push.
+  for (const st of ['gh: HTTP 502', 'unknown']) {
+    const o1 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pr_state: st }]])
+    check(`sync push with pr_state ${JSON.stringify(st)}: push-failed with the unpushed-merge note, no wait 2, no sync note`, o1.q(1).result === 'push-failed' && o1.q(1).line.includes('unpushed merge commit') && !o1.q(1).line.includes('merged main into the branch') && !o1.has(/bot wait 2$/) && o1.q(1).log.unpushed_fixes === false, o1.q(1).line)
+    const o2 = await run(ONE, {}, botRules([[/bot r1: push$/, { head: H2, pr_state: st }]]))
+    check(`bot push with pr_state ${JSON.stringify(st)}: push-failed, no wait 2, unpushed fixes noted`, o2.q(1).result === 'push-failed' && !o2.has(/bot wait 2$/) && o2.q(1).log.unpushed_fixes === true, o2.q(1))
+    const o3 = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pr_state: st }]])
+    check(`push unpushed with pr_state ${JSON.stringify(st)}: push-failed, no sync and no wait`, o3.q(1).result === 'push-failed' && !o3.has(/sync: merge$/) && !o3.has(/bot wait/), o3.calls.map(c => c.label))
+    const o4 = await run(ONE, MERGE, [[/sync: merge$/, { state: 'current', pr_state: st }]])
+    check(`sync merge with pr_state ${JSON.stringify(st)}: sync-failed, no merge`, o4.q(1).result === 'sync-failed' && !o4.has(/after: merge/), o4.q(1))
+  }
+  for (const st of ['OPEN', 'open', '']) {
+    const ok2 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true, posted_at: '2026-01-01T01:00:00Z', pr_state: st }]])
+    check(`sync push with pr_state ${JSON.stringify(st)}: the push counts and wait 2 runs`, ok2.has(/bot wait 2$/) && ok2.q(1).result === 'merged', ok2.q(1))
+  }
   // During a bot wait: no read, no sync, no hand-over.
   const w1 = await run(ONE, MERGE, [[/bot wait 1$/, { found: false, pr_state: 'MERGED' }]])
   check('merged during a bot wait: already-merged, no read, no sync, no hand-over', w1.q(1).result === 'already-merged' && w1.q(1).stop_reason === 'pr-merged' && !w1.has(/bot read/) && !w1.has(/sync: merge$/) && !w1.has(/hand over$/) && !w1.has(/after: merge/), w1.calls.map(c => c.label))
+  const wl = await run(ONE, MERGE, [[/bot wait 1$/, { found: false, pr_state: 'merged' }]])
+  check('merged (lower case) during a bot wait: already-merged', wl.q(1).result === 'already-merged' && !wl.has(/bot read/), wl.q(1))
   const wp = w1.find(/bot wait 1$/).prompt
-  check('wait prompt: each poll reads the PR state, and gh pr view is an allowed command', wp.includes('Each poll first reads the PR state with gh pr view 100 --json state --jq .state') && wp.includes('run only gh pr view, gh run list'), wp)
-  const w2 = await run(ONE, MERGE, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0, started_at: '2026-01-01T00:30:00Z' }], [/bot wait 1: slice 2$/, { found: false, pr_state: 'MERGED' }]])
+  check('wait prompt: the PR state is read at the start and every 2 minutes, and gh pr view is an allowed command', wp.includes('Read the PR state with gh pr view 100 --json state --jq .state at the start of the slice and then about every 2 minutes') && wp.includes('run only gh pr view, gh run list'), wp)
+  const w2 = await run(ONE, MERGE, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }], [/bot wait 1: slice 2$/, { found: false, pr_state: 'MERGED' }]])
   check('merged in a later slice of a bot wait: already-merged, no third slice, no read', w2.q(1).result === 'already-merged' && w2.has(/bot wait 1: slice 2$/) && !w2.has(/slice 3$/) && !w2.has(/bot read/), w2.calls.map(c => c.label))
   const w3 = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'CLOSED' }]])
-  check('closed during a bot wait: pr-closed, no read, no sync', w3.q(1).result === 'pr-closed' && !w3.has(/bot read/) && !w3.has(/sync: merge$/) && /Reopen it and run \/chaos:quest again/.test(w3.q(1).line), w3.q(1).line)
-  // Before the push of a bot round: the fixes stay local; the PR is merged.
+  check('closed during a bot wait: pr-closed, no read, no sync, no hand-over', w3.q(1).result === 'pr-closed' && !w3.has(/bot read/) && !w3.has(/sync: merge$/) && !w3.has(/hand over$/) && /Reopen it and run \/chaos:quest again/.test(w3.q(1).line), w3.q(1).line)
+  // CR-1 scenario 2: one failed state read in a slice does not end the wait.
+  const w4 = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: '' }]])
+  check('a slice with an empty state and no counts: the wait goes on to slice 2 and finds the review', w4.has(/bot wait 1: slice 2$/) && w4.has(/bot read 1$/) && w4.q(1).result === 'handed-over' && w4.log.some(l => l === '#1 bot wait 1: slice 1 gave no run counts; the wait goes on'), [w4.calls.map(c => c.label), w4.log])
+  // Before the push of a bot round: the fixes stay local; the PR is merged (SEC-1: the line says so).
   const b1 = await run(ONE, {}, botRules([[/bot r1: push$/, { head: H2, pr_state: 'MERGED' }]]))
   check('merged before a bot round push: already-merged, no second wait', b1.q(1).result === 'already-merged' && b1.has(/bot r1: push$/) && !b1.has(/bot wait 2$/), b1.calls.map(c => c.label))
-  check('bot push prompt: the PR state is read before step 1', /gh pr view 100 --json state --jq \.state[^\n]*\n1\. Push/.test(b1.find(/bot r1: push$/).prompt))
+  check('merged before a bot round push: the line names the unpushed fix commits', b1.q(1).log.unpushed_fixes === true && b1.q(1).line.startsWith('#1 → already merged: PR #100 (merged while the quest ran; the quest stopped); unpushed local commits after 111111111: the merged PR does not hold them: needs a person'), b1.q(1).line)
+  check('bot push prompt: the PR state is read before step 1', /gh pr view 100 --json state --jq \.state[^\n]*Never return pr_state in any other case\.\n1\. Push/.test(b1.find(/bot r1: push$/).prompt))
   // A resumed quest with unpushed commits: the push step finds the PR merged.
   const u1 = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pr_state: 'MERGED' }]])
   check('merged before a push of unpushed commits: already-merged, no sync and no wait', u1.q(1).result === 'already-merged' && !u1.has(/sync: merge$/) && !u1.has(/bot wait/), u1.calls.map(c => c.label))
-  // An OPEN state and no state at all go on as before.
+  check('push unpushed prompt: the PR state is read before the push', /gh pr view 7 --json state --jq \.state[^\n]*push nothing, post nothing and stop\. Never return pr_state in any other case\.\nPush branch/.test(u1.find(/bot: push unpushed$/).prompt), u1.find(/bot: push unpushed$/).prompt)
+  // CR-4: the hand-over reads the state too (merge off: a person merged right after the approve).
+  const h1 = await run(ONE, {}, [[/after: hand over$/, { ok: true, pr_state: 'MERGED' }]])
+  check('merged before the hand-over: already-merged, not handed-over', h1.q(1).result === 'already-merged' && h1.q(1).stop_reason === 'pr-merged', h1.q(1))
+  check('hand-over prompt: the PR state is read first', h1.find(/after: hand over$/).prompt.includes(STATE) && h1.find(/after: hand over$/).prompt.indexOf(STATE) < h1.find(/after: hand over$/).prompt.indexOf('Hand PR #100 over'), h1.find(/after: hand over$/).prompt)
+  // TT-1: the schemas carry the fields the script reads.
+  for (const [x, re] of [[s2, /sync: merge$/], [s2, /sync: push$/], [b1, /bot r1: push$/], [u1, /bot: push unpushed$/], [h1, /after: hand over$/]]) check(`schema: ${re} has pr_state`, 'pr_state' in x.find(re).opts.schema.properties, x.find(re).opts.schema)
+  const ws = w2.find(/bot wait 1$/).opts.schema.properties
+  check('schema: bot wait has pr_state, runs and running, and no no_run', ['pr_state', 'runs', 'running'].every(k => k in ws) && !('no_run' in ws), Object.keys(ws))
+  // TT-2: a merged first quest makes the next quest of the group fetch the base branch.
+  const two = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 bot wait 1$/, { found: false, pr_state: 'MERGED' }]], { sequential: true })
+  check('a quest merged by a person: the next quest in its group fetches main, no overlaps hint', two.q(1).result === 'already-merged' && two.find(/#2 worktree$/).prompt.includes('fetch origin main: an earlier quest in this batch merged') && !two.q(2).overlaps, [two.q(2).overlaps, two.find(/#2 worktree$/).prompt.slice(0, 600)])
+  // An OPEN state goes on as before.
   const ok1 = await run(ONE, MERGE, [[/sync: merge$/, { state: 'current', pr_state: 'OPEN' }]])
   check('an OPEN PR state: the quest merges as before', ok1.q(1).result === 'merged', ok1.q(1))
 }])
@@ -3441,26 +3490,45 @@ cases_.push(['#222: merge.allowed false does not sync after the bot', async () =
   const on = await run(ONE, MERGE)
   check('merge on, approve: one sync before the merge', on.count(/sync: merge$/) === 1 && on.idx(/sync: merge$/) < on.idx(/after: merge$/) && on.q(1).result === 'merged', on.calls.map(c => c.label))
   // The bot-timeout sync is not an after-stage sync: it still runs with merge off.
-  const to = await run(ONE, {}, [[/bot wait \d+$/, { found: false }]])
+  const to = await run(ONE, {}, [[/bot wait \d+$/, null]])
   check('merge off, bot timeout: the sync that restarts the bot still runs', to.count(/sync: merge$/) === 1 && to.q(1).result === 'bot-timeout', to.calls.map(c => c.label))
 }])
 cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () => {
-  const SLOW = { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0, started_at: '2026-01-01T00:30:00Z' }
-  const r = await run(ONE, {}, [[/bot wait 1$/, SLOW]])
+  const SLOW = { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }
+  const ST = (s, o) => Object.assign({ started_at: s, at: s }, o)
+  const r = await run(ONE, {}, [[/bot wait 1$/, ST('2026-01-01T00:30:00Z', SLOW)]])
   const s1 = r.find(/bot wait 1$/).prompt, s2 = r.find(/bot wait 1: slice 2$/).prompt
   check('slices: a running bot run -> a second slice of wait 1, then the read', r.count(/bot wait 1(: slice \d+)?$/) === 2 && r.idx(/bot wait 1: slice 2$/) < r.idx(/bot read 1$/) && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
   check('slices: slice 2 counts the runs since the started_at of slice 1', s2.includes('created at or after 2026-01-01T00:30:00Z minus 60 seconds') && s1.includes('created at or after the time you started this wait minus 60 seconds'), s2)
-  check('slices: both slices are 10 minutes on haiku', s1.includes('for 10 minutes') && s2.includes('for 10 minutes') && r.find(/bot wait 1: slice 2$/).opts.model === 'haiku', s2)
+  check('slices: slice 1 lasts 10 minutes and slice 2 the minutes left, on haiku', s1.includes('for 10 minutes') && s2.includes('for 10 minutes') && r.find(/bot wait 1: slice 2$/).opts.model === 'haiku', s2)
+  // TT-5 (c): a later slice's own started_at does not move the time filter.
+  const r3 = await run(ONE, {}, [[/bot wait 1$/, ST('2026-01-01T00:30:00Z', SLOW)], [/bot wait 1: slice 2$/, ST('2026-01-01T00:40:00Z', SLOW)]])
+  check('slices: slice 3 still names the start of slice 1', r3.find(/bot wait 1: slice 3$/).prompt.includes('created at or after 2026-01-01T00:30:00Z minus 60 seconds') && !r3.find(/bot wait 1: slice 3$/).prompt.includes('00:40:00Z'), r3.calls.map(c => c.label))
+  // PERF-4: an early return for completed runs, then one grace slice that does not return early for them.
   const DONE = { found: false, pr_state: 'OPEN', runs: 1, running: 0, reviews: 0 }
   const d = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, DONE]])
-  check('slices: every run completed -> one 5-minute slice, then the wait ends (no-review)', d.has(/bot wait 1: slice 2$/) && d.find(/bot wait 1: slice 2$/).prompt.includes('for 5 minutes') && !d.has(/bot wait 1: slice 3$/) && !d.has(/bot read/) && d.log.some(l => l === '#1 bot wait 1: ended after 2 slices: no-review'), [d.calls.map(c => c.label), d.log])
-  check('slices: a no-review end is a bot timeout', d.q(1).result === 'bot-timeout', d.q(1))
+  const g = d.find(/bot wait 1: slice 2$/).prompt
+  check('slices: every run completed -> one 5-minute grace slice, then the wait ends (no-review)', g.includes('for 5 minutes') && !g.includes('every matching run has status completed') && s1.includes('or as soon as there is at least one matching run and every matching run has status completed') && !d.has(/bot wait 1: slice 3$/) && !d.has(/bot read/) && d.log.some(l => l === '#1 bot wait 1: ended after 2 slices: no-review (every bot run ended with no review)'), [d.calls.map(c => c.label), d.log])
+  check('slices: a no-review end is a bot timeout, and the line says why', d.q(1).result === 'bot-timeout' && d.q(1).line === '#1 → stopped: no bot review on PR #100 (the wait ended: every bot run ended with no review). Run /chaos:quest again to continue from the open PR.', d.q(1).line)
   const cap = await run(ONE, { bot: { wait_minutes: 25 } }, [[/bot wait 1(: slice \d+)?$/, SLOW]])
-  check('slices: bot.wait_minutes 25 -> slices of 10, 10 and 5 minutes, then bot-timeout', cap.count(/bot wait 1(: slice \d+)?$/) === 3 && cap.find(/bot wait 1: slice 3$/).prompt.includes('for 5 minutes') && cap.q(1).result === 'bot-timeout' && cap.log.some(l => /bot wait 1: ended after 3 slices: timeout \(bot.wait_minutes \(25\) reached\)/.test(l)), [cap.calls.map(c => c.label), cap.log])
+  check('slices: bot.wait_minutes 25 -> slices of 10, 10 and 5 minutes, then bot-timeout', cap.count(/bot wait 1(: slice \d+)?$/) === 3 && cap.find(/bot wait 1: slice 3$/).prompt.includes('for 5 minutes') && cap.q(1).result === 'bot-timeout' && cap.log.some(l => /bot wait 1: ended after 3 slices: timeout \(bot.wait_minutes \(25\) reached\)/.test(l)) && cap.q(1).line.includes('(the wait ended: bot.wait_minutes (25) reached)'), [cap.calls.map(c => c.label), cap.log])
+  // TT-5 (b): a short wait starts with a short slice.
+  const w5 = await run(ONE, { bot: { wait_minutes: 5 } })
+  check('slices: bot.wait_minutes 5 -> the first slice is 5 minutes', w5.find(/bot wait 1$/).prompt.includes('for 5 minutes'), w5.find(/bot wait 1$/).prompt.slice(0, 900))
   const nr = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0 }]])
   check('slices: no matching run in the first slice -> the script posts the one re-run comment', nr.has(/bot rerun 1$/) && !nr.has(/bot wait 1: slice 2$/) && nr.has(/bot wait 2$/), nr.calls.map(c => c.label))
+  // PERF-1: a slice that came back after 30 s with no run is not a no-run.
+  const quick = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0, started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:30Z' }]])
+  check('slices: a 30-second slice with no run -> another slice, no re-run', quick.has(/bot wait 1: slice 2$/) && !quick.has(/bot rerun/) && quick.has(/bot read 1$/), quick.calls.map(c => c.label))
   const six = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, SLOW]])
-  check('slices: the default bot.wait_minutes (60) gives at most 6 slices', six.count(/bot wait 1(: slice \d+)?$/) === 6 && six.q(1).result === 'bot-timeout', six.calls.map(c => c.label))
+  check('slices: the default bot.wait_minutes (60) gives 6 slices of running runs', six.count(/bot wait 1(: slice \d+)?$/) === 6 && six.q(1).result === 'bot-timeout', six.calls.map(c => c.label))
+  // Slices that come back at once (0 minutes each) stop at the slice cap.
+  const fast = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, ST('2026-01-01T00:30:00Z', SLOW)]])
+  check('slices: instant slices stop at the cap of 8', fast.count(/bot wait 1(: slice \d+)?$/) === 8 && fast.q(1).result === 'bot-timeout' && fast.log.some(l => /slice cap \(8\) reached/.test(l)), fast.calls.map(c => c.label))
+  // TT-3: the limits are checked before each later slice.
+  const base = await run(ONE, {}, [[/bot wait 1$/, SLOW]])
+  const lim = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 bot wait 1: slice 2$/) + R_() - 1 } }, [[/bot wait 1$/, SLOW]])
+  check('slices: a budget limit between slice 1 and slice 2 stops the quest before slice 2', base.has(/bot wait 1: slice 2$/) && lim.has(/bot wait 1$/) && !lim.has(/bot wait 1: slice 2$/) && lim.q(1).result === 'budget', [lim.q(1).result, lim.calls.map(c => c.label).slice(-4)])
 }])
 
 for (const [name, fn] of cases_) {
