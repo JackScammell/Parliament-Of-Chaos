@@ -652,7 +652,7 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
   // #196: storePushedHead is the only writer of q.pushedHead (the initial `pushedHead: null` is a property, not an assignment).
   {
     const W = /\bpushedHead\s*=(?!=)/g
-    const code = text.replace(/\/\/.*$/gm, '')
+    const code = text // raw text: stripping '//' would also cut a line at a URL in a string; no comment in quest.js contains 'pushedHead ='
     const all = (code.match(W) || []).length
     const at = code.indexOf('function storePushedHead(')
     const body = at < 0 ? '' : code.slice(at, code.indexOf('\n}', at))
@@ -1667,9 +1667,8 @@ const cases_ = [
     const t4pre = t4.calls.slice(0, t4.idx(/build r1: correctness$/))
     check('stale implement head: one head read, one runner before the reviewers, no finding', t4.count(/trial: head$/) === 1 && t4pre.filter(c => /trial \d+: runner$/.test(c.label)).length === 1 && !t4.has(/build fix r\d+$/) && !t4.calls.some(c => /trial:report/.test(c.prompt) && / fix /.test(c.label)), t4.calls.map(c => c.label))
     check('stale implement head: a warning names the stale head', t4.res.warnings.some(w => /#1 trial 1: the expected head was stale; git and the trial agree on 2222222/.test(w)), t4.res.warnings)
-    // #196: a 9-character trial head and a full git head: the warning names the 7 characters of the git head, and q.head is the full head.
-    const t4n = await run(ONE, CH, [[/trial \d+: runner$/, p => passReport(p, { head: H2.slice(0, 9) })], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]])
-    check('#196 stale head, 9-character trial head: the warning names the git head', t4n.res.warnings.some(w => /git and the trial agree on 2222222$/.test(w)), t4n.res.warnings)
+    // #196: no quest run can tell the git head from a 9-character trial head apart, because sameSha() is a case-sensitive prefix compare: both give the same 7 characters. So this is a source-text guard only.
+    check('#196 adopt warning names the git head (text guard only)', /agree on \$\{read\.head\.slice\(0, 7\)\}/.test(text) && !/agree on \$\{String\(first\.head\)/.test(text))
     // A short measured head that git confirms: the quest keeps the full head from git, not the short one.
     const t4s = await run(ONE, CH, [[/trial \d+: runner$/, (p, k) => (k === 1 ? passReport(p, Object.assign({ head: H2.slice(0, 7) }, failCheck)) : passReport(p))], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })], [/build fix r\d+$/, p => ({ outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'fixed' })), files_touched: ['src/a.js'] })]])
     const t4s2 = t4s.find(/trial 2: runner$/)
