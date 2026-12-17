@@ -1231,8 +1231,9 @@ const cases_ = [
     const fr = await run(ONE, C1, [[/bot read \d+$/, bot('APPROVE', [])]])
     check('fresh quest: no newest-on-head log line when posted_at is unset', !fr.log.some(l => l.includes('newest-on-head rule only')), fr.log)
     // q.head comes from the read, never from the wait hint.
-    const hd = await run(ONE, MERGE, [[/bot wait 1$/, { found: true, head: H2, review_id: '101', reviews: 1 }], [/bot read 1$/, bot('APPROVE', [])]])
-    check('head from the read, not the wait: merged, pinned to the read head', hd.q(1).result === 'merged' && hd.find(/after: merge$/).prompt.includes(`--match-head-commit ${H1}`), hd.q(1))
+    // #235: a short wait head, so the commit rule (full SHAs only) skips it and the hint reaches read 1.
+    const hd = await run(ONE, MERGE, [[/bot wait 1$/, { found: true, head: H2.slice(0, 7), review_id: '101', reviews: 1 }], [/bot read 1$/, bot('APPROVE', [])]])
+    check('head from the read, not the wait: merged, pinned to the read head', hd.q(1).result === 'merged' && !hd.has(/bot wait 2$/) && hd.find(/after: merge$/).prompt.includes(`--match-head-commit ${H1}`), hd.q(1))
     // A re-run with no posted_at: the second wait falls back to the wait-start rule.
     const np = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true }]])
     check('rerun without posted_at: the second wait uses the wait-start rule', np.find(/bot wait 2$/).prompt.includes('created at or after the time you started this wait minus 60 seconds'), np.calls.map(c => c.label))

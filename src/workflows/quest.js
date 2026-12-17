@@ -1362,7 +1362,7 @@ const S = {
   // #164: is_draft comes from the draft PR read-back; round_limit = the PR body holds ROUND_LIMIT_MARK.
   ship: { type: 'object', properties: { pr: INT, url: STR, head: STR, readback: STR, is_draft: BOOL }, required: ['pr', 'head'] },
   rebuild: { type: 'object', properties: { limits: { type: 'array', items: ENTRY }, dropped: STRS, max_id: INT, kind: STR, round_limit: BOOL, is_draft: BOOL }, required: ['limits'] },
-  // Filled by the bot wait step (Haiku). review_id and head are hints: only the bot read step checks them.
+  // Filled by the bot wait step (Haiku). review_id and head are hints: the script only uses them to spot an older review (#235); the bot read step checks the review.
   // #235: submitted_at lets the script check that the review is after the re-run comment.
   botWait: { type: 'object', properties: { found: BOOL, head: STR, review_id: STR, reviews: INT, submitted_at: STR, no_run: BOOL }, required: ['found'] },
   // Filled by the bot rerun step (Haiku), which only posts the re-run comment.
