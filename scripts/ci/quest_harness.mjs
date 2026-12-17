@@ -3438,6 +3438,13 @@ cases_.push(['#222: a merged or closed PR stops the quest cleanly', async () => 
     check(`push unpushed with pr_state ${JSON.stringify(st)}: push-failed, no sync and no wait`, o3.q(1).result === 'push-failed' && !o3.has(/sync: merge$/) && !o3.has(/bot wait/), o3.calls.map(c => c.label))
     const o4 = await run(ONE, MERGE, [[/sync: merge$/, { state: 'current', pr_state: st }]])
     check(`sync merge with pr_state ${JSON.stringify(st)}: sync-failed, no merge`, o4.q(1).result === 'sync-failed' && !o4.has(/after: merge/), o4.q(1))
+    // At the hand-over nothing can be lost: the quest still hands over, and the line says the step changed nothing.
+    const o5 = await run(ONE, {}, [[/hand over$/, { ok: true, pr_state: st }]])
+    check(`hand-over with pr_state ${JSON.stringify(st)}: handed over with the unknown-state note`, o5.q(1).result === 'handed-over' && o5.q(1).line.includes('the hand-over read an unknown PR state and changed nothing: needs a person'), o5.q(1).line)
+  }
+  for (const st of ['OPEN', '']) {
+    const h = await run(ONE, {}, [[/hand over$/, { ok: true, pr_state: st }]])
+    check(`hand-over with pr_state ${JSON.stringify(st)}: handed over with no unknown-state note`, h.q(1).result === 'handed-over' && !h.q(1).line.includes('unknown PR state'), h.q(1).line)
   }
   for (const st of ['OPEN', 'open', '']) {
     const ok2 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true, posted_at: '2026-01-01T01:00:00Z', pr_state: st }]])

@@ -3070,6 +3070,7 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   notePost(q, p.posted_at, q.head)
 }
 
+const HANDOVER_ODD_NOTE = 'the hand-over read an unknown PR state and changed nothing: needs a person'
 async function handOver(q, why) {
   const who = C.after.request_review
   const h = await timed(q, `${brief(q)}
@@ -3077,8 +3078,12 @@ ${prStateStep(q, 'and ok true, change nothing')}
 Hand PR #${q.pr} over to a person.${who.length ? ` Request review with gh pr edit ${q.pr} --add-reviewer ${who.join(',')}.` : ''}${C.after.mark_ready && !q.roundLimit ? ` If the PR is a draft, mark it ready with gh pr ready ${q.pr}.` : ''} Do not merge. ${why || q.syncNotes.length ? `Reason: ${[why].concat(q.syncNotes).filter(Boolean).join('; ')}.` : ''}`,
   { label: L(q, 'after: hand over'), phase: 'After', schema: S.handOver, agentType: 'general-purpose', ...MECHANICS_OPTS })
   prGone(q, h, 'after: hand over')
+  // Any other state text: the agent stopped and changed nothing (no review request, not marked ready). Unlike a push,
+  // nothing is lost, so the quest still hands over, and the line says that the step did nothing.
+  const odd = prStateOdd(h) ? HANDOVER_ODD_NOTE : ''
+  if (odd) log(`#${q.n} after: hand over: unknown PR state; the hand-over changed nothing`)
   q.outcome = 'handed-over'
-  q.why = [why].concat(q.syncNotes).filter(Boolean).join('; ')
+  q.why = [why, odd].concat(q.syncNotes).filter(Boolean).join('; ')
 }
 
 // ---------- sync with the base branch (#140) ----------

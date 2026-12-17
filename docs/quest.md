@@ -368,8 +368,10 @@ In the bot loop, after each bot review, in this order:
    still run. The script charges each slice its real minutes (from the start
    and end times that the agent reports), at most the length it gave. A slice
    with missing or bad times, or one under 30 seconds that did not return for
-   completed runs and saw a run, is charged its full length. With no run yet,
-   the next slice ends at 10 minutes of waiting. Then the script decides:
+   completed runs and saw a run, is charged its full length. A slice under 30
+   seconds that reported no run is charged its real minutes, so it never brings
+   the no-run (and the re-run comment) forward. With no run yet, the next slice
+   ends at 10 minutes of waiting. Then the script decides:
 
    - the review is there: the bot read follows;
    - the pull request is merged or closed: the quest stops (`pr-merged` or
@@ -507,7 +509,9 @@ person`. A local sync merge commit stays in the worktree too; after a close the 
 A failed state read is read once more and then the step goes on as before, so a gh error never
 stops the quest by itself. When a push step stops on any other state text, the quest treats the
 push as not done and stops with `push-failed` (for `sync: push`, with the note that the worktree
-may hold an unpushed merge commit). `sync: merge` stops with `sync-failed`. The merge
+may hold an unpushed merge commit). `sync: merge` stops with `sync-failed`. The hand-over does not stop on other state text: it
+changes nothing, and the quest still hands over with the note `the hand-over read an unknown PR
+state and changed nothing: needs a person`. The merge
 check and the merge step do not read the state. A pull request that a person merges after the
 last state read reaches the merge step, and the result depends on what that step reports. Most
 often it is a hand-over with `not mergeable: needs a person`. The cleanup reads the pull request
