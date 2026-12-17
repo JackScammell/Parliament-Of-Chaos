@@ -34,6 +34,7 @@ RAN=$((RAN + 1))
 # The stub copy: reads "rc pass fail skip tail ports" from $W/$TRIAL_COPY. A real copy makes the
 # port folder and empties it (#185). ports: make = make the folder; none = no folder;
 # leave = make the folder and leave a reservation in it.
+# Stub exit codes: 99 no spec line, 98 bad ports value, 97 no format line.
 cat > "$W/stub.sh" <<EOF
 #!/usr/bin/env bash
 set -u
@@ -44,7 +45,8 @@ case "\$ports" in
   none) ;;
   *) exit 98 ;;
 esac
-printf "\$(cat "$W/fmt")\n" "\$p" "\$f" "\$s" 0
+IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
+printf "\$fmt\n" "\$p" "\$f" "\$s" 0
 [ "\$tail" = - ] || echo "\$tail"
 exit "\$rc"
 EOF
