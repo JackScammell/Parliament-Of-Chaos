@@ -289,6 +289,7 @@ screenshots.
   once more", has the rules.
   When the stored pushed commit is not a full SHA, the quest skips the check that
   HEAD follows it, and the run warnings say `#<n>: pushed head <sha> is not a full SHA; ancestry check skipped`.
+  A full SHA is 40 lower-case hex characters. An upper-case value also gives the warning, and the warning shows it in lower case.
   `<sha>` is the first 9 hex characters, `none` when no head was stored, or `invalid`
   when the value is not hex. The quest does not stop.
 - **A docs-only change (#225).** After a trial passed on a head, and its trial-files

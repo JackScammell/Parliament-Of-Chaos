@@ -553,7 +553,7 @@ function headCheck({ pinned, expected, measured, read, branch, pushed }) {
   const r = read || {}
   const rb = typeof r.branch === 'string' ? r.branch : ''
   if ((rb && rb !== branch) || (pushed && r.descends === false)) return 'moved'
-  if (typeof r.head !== 'string' || !SHA40.test(r.head) || !rb || (pushed && r.descends !== true)) return 'unclear'
+  if (typeof r.head !== 'string' || !isFullSha(r.head) || !rb || (pushed && r.descends !== true)) return 'unclear'
   if (!measured || sameHead(r.head, measured)) return 'adopt'
   return 'rerun'
 }
