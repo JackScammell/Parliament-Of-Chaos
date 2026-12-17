@@ -822,10 +822,10 @@ Each limit counts one run of the command. A local `--charter` file can change th
   therefore pass early in a run and stop a quest later, when more quests run at the same
   time. At the check before the worktree, both keep back the build start in place of one
   round: the round, the implementer, its second try and the worktree call. So no quest
-  starts an implementer that its first round must stop. The Workflow tool cap keeps back at least
-  40 calls, or 6 for each running quest when that is more. The limits are soft: a round can
-  pass a limit by its reviewer retries, and the last stash read after a stop is one more
-  call.
+  starts an implementer that its first round must stop. The Workflow tool cap keeps back
+  at least 40 calls, or 6 for each running quest when that is more. The limits are soft: a
+  round can pass a limit by its reviewer retries, and the last stash read after a stop is
+  one more call.
 - **The cost.** The cost is an estimate. Step 7a of the command prices one call of each of
   five groups (builder, review, mechanics, wait and read) with the `/cost-report estimate`
   rules, and passes the prices to the run as `call_usd`
