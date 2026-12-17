@@ -162,7 +162,10 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    calls on Opus` before the full stop. <m> counts every expected Sonnet call.
    <d> is one for each expected bot round (worst case: `bot.max_rounds`). <w> is one bot wait for
    each expected bot round. The worst case adds one bot rerun call and one more bot wait to <w>
-   in each quest run: a re-run happens at most once in a run. The expected <m> counts one
+   in each quest run: a re-run happens at most once in a run. The worst case also adds 4 bot
+   waits to <w> and 4 bot reads to <d> for each bot round: after an older review the quest
+   waits again, at most 4 times in a bot round, and each extra wait can lead to a read (#235).
+   The expected <m> counts one
    `sync: merge` for each quest (two for a resumed pull request). The worst case counts
    (`SYNC_MAX` + 1) × `sync: merge` (when the charter allows a merge: (2 × `SYNC_MAX` + 2) ×
    `sync: merge`, because each behind answer from the merge step adds one sync) and `SYNC_MAX` ×
