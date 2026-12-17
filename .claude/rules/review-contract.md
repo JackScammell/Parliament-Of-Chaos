@@ -75,7 +75,8 @@ request. Do not apply the PR round table to a loop round.
   fix, goes to Known limits with a reason. The loop continues.
 - No result: one fresh re-dispatch (`fan-out-policy.md` B2). Still no result counts as changes.
   Silence is never a pass. A trial that is blocked by a head difference is not a review result.
-  The merge gate still needs a trial pass on the PR head.
+  The merge gate still needs a trial pass on the PR head. A pass that `/chaos:quest` carries to a
+  docs-only head (#225, `docs/quest.md`, "A docs-only change") counts as that pass.
 - The loop **stops** when every reviewer approves, or when every open finding repeats a Known
   limits entry from an **earlier** loop round. A `REJECT` with no findings, or no result, never
   passes. At the round cap the loop stops and asks the person (`/chaos:quest` opens a draft

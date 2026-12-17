@@ -57,6 +57,7 @@ The `trial` section of `.github/charter.yml`. Every key is optional. With no
 | `trial.screenshots` | `release` | `release` (the `chaos-trial` pre-release, shown in the pull request) or `local`. |
 | `trial.tester_notes` | `[]` | Notes for the tester, for example a test account. Made-up accounts only. |
 | `trial.max_steps` | `25` | The most steps in a scroll. |
+| `trial.docs_carry` | `true` | `/chaos:quest` (#225): a docs-only change after a passed trial runs no trial, and the pass carries to the new head. `false` (or any value other than `true`) runs the trial on every new head. See `docs/quest.md`, "A docs-only change". |
 
 A bad value gives a warning and a safe value. `full` (web or api) with no
 `start`, `ready` or `url` becomes `checks`; a non-local `url` becomes `checks`.
@@ -203,6 +204,7 @@ is not local, with the key name.
 | The status line has no `head=` with a full SHA, or its head is not the report head | Fail (`trial:report`) |
 | Mode `checks` with no check commands | Skipped (`skipped: no-checks`); not a pass, and the merge rule allows it |
 | The trial report has no head | Fail (`trial:report`) |
+| `/chaos:quest`: the change since the head of the last pass touches docs only (#225) | Pass, carried: no trial runs. The pull request block names the head the trial ran on. `docs/quest.md`, "A docs-only change", has the rules |
 | The trial ran on another head than the quest expected | Not a finding. The quest reads the head from git. Same head: the result stands. Moved head: one more run. Still different, or in sync or after: Blocked (check findings stay) |
 | The guard refused | Stop (`trial-refused`) |
 | The guard stops with an error (for example, a bad `trial.args` line) | Stop (`trial-guard-error`) |
@@ -276,7 +278,10 @@ Between `<!-- chaos:trial evidence -->` and `<!-- /chaos:trial evidence -->`:
 the head SHA, the mode, one row for each check and each step, the scroll in a
 `<details>` part and a "Screenshots" `<details>` part. It holds no log text,
 values, paths or hosts: `NAME=value` shows as `NAME=…`. A quest rewrites the
-block after each new trial.
+block after each new trial. When a quest carries a pass to a docs-only head
+(#225), the first line reads "**Trial** on `<pass head>`, carried to `<new
+head>` (no trial ran on it: the change since touches docs only)"; the rows are
+those of the run on the pass head.
 
 The time column comes from the `TRIAL checks` line that `trial.sh status` prints
 before its last line, for example `TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:flaky:9`.
@@ -439,3 +444,19 @@ of the process), and it is safe to run twice.
     link. If a screenshot showed a secret, rotate the secret; deleting the
     picture is not enough. Use `trial.screenshots: local` where this risk is
     not acceptable.
+20. In `/chaos:quest`, a docs-only change after a passed trial runs no trial
+    (#225). A check that reads Markdown (for example a link, format or
+    conformance check) does not run on that change in the trial. In the build
+    stage the correctness reviewer runs the checks once; in a bot-fix round no
+    reviewer runs them, and the merge step waits for the required GitHub
+    checks. In the Parliament of Chaos repository, the Gate workflow's
+    conformance, hook-fixture and install-smoke checks are required on `main`. In a
+    repository where a docs change can break a check that is not required, set
+    `trial.docs_carry: false` or make that check required. The file list and
+    the ancestry come from an agent that runs git; the script cannot read git
+    itself. A wrong answer from that agent (a false ancestor answer and a
+    docs-only list) skips a trial that should run; the required GitHub checks
+    before the merge are then the only check of that head.
+    After a sync, no docs-only fix can carry a pass until a loop trial passes
+    again: the sync trial has no trial-files step, so its pass is never
+    carried.

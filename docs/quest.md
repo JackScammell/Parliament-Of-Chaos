@@ -265,13 +265,13 @@ screenshots.
   prompt rule only). The diff step of each round writes `trial.args` when it is missing, so a council member never writes it. A council member that the trial covers is told to run the guard
   before a command that is not a charter check, for example in a mutation worktree, and before any charter check it runs anyway.
 - **In the loop.** Each round reads the head from git with the diff; an agent
-  report of a head is only a hint. After the diff of each round, the trial runs again when the head moved, when the last trial failed
+  report of a head is only a hint. After the diff of each round, the trial runs again when the head moved (except a docs-only change after a pass: see "A docs-only change" below), when the last trial failed
   and a fix round ran since, or when the last result was empty, or once more when
   the trial head is not the git head. In build round 1 the trial ends before the
   reviewers start, because the tests reviewer runs mutations in that round. The trial-files step still runs beside those reviewers. In every other
   round the trial starts at the same time as the reviewers, and the round waits for the slower of the two
   (a Stop from the trial still ends the quest, and the results of the reviewers are not used). The round log line ends with `trial=<seconds>s` when a new trial ran. Reviewers
-  are told that the trial runs the checks: they do not run them again and do not start the app.
+  are told that the trial runs the checks: they do not run them again and do not start the app (on a carried pass the correctness reviewer runs them once).
   A short trial-files step compares `report.json` with `checks.tsv`, the logs and the shots. It runs on the
   session model, as soon as a new trial ends, and its result is one more voice on the floor
   (`trial-files`, findings with `trial:report`). A silent step counts as a silent reviewer. In mode `full`,
@@ -287,6 +287,38 @@ screenshots.
   finding, but it stops the automatic merge. A check that failed in the last
   trial of the quest gets no second run. `docs/trial.md`, "A failed check runs
   once more", has the rules.
+- **A docs-only change (#225).** After a trial passed on a head, and its trial-files
+  step approved it, the diff step of each later loop round also lists, from git, the
+  files changed since that head (`git diff --name-only <pass head> HEAD`, a tree diff,
+  so a merge from the base branch counts) and checks that the pass head is an ancestor
+  of `HEAD`. When every one of those files is docs, no trial runs: the pass carries to
+  the new head. Docs here means `CHANGELOG.md`, `README*.md`, and Markdown, rst, AsciiDoc or
+  image files under `docs/` (`.md`, `.markdown`, `.rst`, `.adoc`, `.png`, `.jpg`,
+  `.jpeg`, `.gif`, `.webp`; not `.txt`, which can be a dependency list such as
+  `docs/requirements.txt`), but nothing under `docs/examples/` or
+  `docs/schemas/`, no file in a `test`, `tests`, `__tests__`, `spec`, `fixture` or `fixtures` folder, and no
+  protected path. This list is much narrower than the one of the council gate: tests,
+  harness files, fixtures, examples and schemas are what the charter checks run or
+  read, and a file such as `docs/conf.py` is code. The round's own files must be docs
+  too: in a bot-fix round the files of the fix commits, and in a later build round the
+  files that the last fixer reported, when it reported any. The trial still runs when no trial has passed
+  yet, when the last real trial failed (a fail drops the older pass), when the
+  trial-files step of the pass did not approve it, when the pass head is not an
+  ancestor, when git returns no head or no list, when the list is empty, when a new
+  scroll came, when a trial already ran on this head, or, in mode `full`, when a
+  changed docs file is in `trial.user_paths` (an empty `user_paths` counts every
+  file). Sync and the after stage never carry a pass, and their own passes are never
+  carried (they have no trial-files step): a merge from the base branch always runs
+  the trial. `trial.docs_carry: false` in the charter turns the carry off. The round
+  log line says "trial skipped on <head>" and the run warnings say "trial: skipped
+  on <head>", each with both heads (the first 7 characters) and up to five files. The
+  pull request trial block reads "**Trial** on `<pass head>`, carried to `<new head>`
+  (no trial ran on it: the change since touches docs only)". With a carried pass, no
+  trial ran the checks on this head, so the correctness reviewer runs the local
+  checks once; in a bot-fix round the council gate leaves the council out for such a
+  change, so no check runs there before the merge step, which waits for the required
+  GitHub checks. The merge rule still asks for a pass on the PR head; a carried pass
+  counts as that pass.
 - **Evidence.** The trial-files step gets the check results and the step results;
   the reviewers of the loop do not (the trial runs beside them). The pull request body gets a `## Trial` block between
   `<!-- chaos:trial evidence -->` and `<!-- /chaos:trial evidence -->`; with
