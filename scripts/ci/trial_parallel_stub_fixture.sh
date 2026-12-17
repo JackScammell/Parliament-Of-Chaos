@@ -45,7 +45,7 @@ case "\$ports" in
   none) ;;
   *) exit 98 ;;
 esac
-IFS= read -r fmt < "$W/fmt" || exit 97
+IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
 printf "\$fmt\n" "\$p" "\$f" "\$s" 0
 [ "\$tail" = - ] || echo "\$tail"
 exit "\$rc"
