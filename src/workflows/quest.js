@@ -1375,7 +1375,7 @@ const POSTING_RULE = 'Posting rule: before you write anything to GitHub (comment
 const NO_LIVE = 'Do not run SQL against a shared or live server. SQL that must run on a live system goes into the PR for a person to run.'
 const NO_PUSH = 'Do not push. Do not call gh except where this prompt says so.'
 // build-contract.md (Work rules and Fixer rules) holds this sentence word for word; check 13 compares them (#173).
-const NO_STASH = 'Never run git stash in any form (push, pop, apply, drop, clear): all worktrees of the repository share one stash list with the checkout of the person. To compare with and without a change, make a throwaway detached worktree at a new folder that does not exist yet (git worktree add --detach <issue-dir>/cmp-<k> <commit>), run the check there, then remove only that folder, and only if your add command made it (git worktree remove --force <issue-dir>/cmp-<k>).'
+const NO_STASH = 'Never run git stash in any form (push, pop, apply, drop, clear): all worktrees of the repository share one stash list with the checkout of the person. To compare with and without a change, make a throwaway detached worktree at a new folder that does not exist yet (git worktree add --detach <issue-dir>/cmp-<k> <commit>, where <k> is a label of letters, digits and hyphens), run the check there, then remove only that folder, and only if your add command made it (git worktree remove --force <issue-dir>/cmp-<k>).'
 const WAIT_STALL_MS = 15 * 60 * 1000
 
 const A = args || {}
