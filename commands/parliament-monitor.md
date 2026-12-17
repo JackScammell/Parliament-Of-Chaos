@@ -22,7 +22,7 @@ Manage background monitoring agents that provide continuous oversight of your co
 
 ## Available Monitoring Agents
 
-These agents have `background: true` in their frontmatter, enabling background execution (one review per agent):
+These agents run in the background when this command starts them with `run_in_background: true` on each call (one review per agent):
 
 | Agent | Focus Area | Best started after |
 |-------|-----------|---------|
@@ -41,7 +41,7 @@ These agents have `background: true` in their frontmatter, enabling background e
 ### Start Monitors
 
 1. **Select agents**: Use specified agents or default set
-2. **Launch as background tasks**: Spawn each agent with `background: true` and `run_in_background: true`
+2. **Launch as background tasks**: Spawn each agent with `run_in_background: true`
 3. **Configure monitoring scope**: Set agents to watch for relevant file changes
 4. **Confirm activation**: Display list of active monitors
 
@@ -98,6 +98,6 @@ Each monitor reviews the current changes once, then ends. Use `/parliament-loop`
 - Monitors leverage the `TeammateIdle` and `TaskCompleted` hooks for event tracking
 - Use `StopFailure` hook to detect and recover from API failures during monitoring
 - Ctrl+C or Ctrl+F (two-press within 3s) kills all background agents
-- Requires Claude Code v2.1.49+ for `background: true` agent support
+- Requires Claude Code v2.1.49+ for background agent support (`run_in_background: true`)
 - **Claude Code v2.1.140+**: when a background monitor is driven on an interval via `/parliament-loop`, `/loop` no longer redundantly wakes for a self-notifying background task — the monitor's own completion signal drives cadence, not the loop tick. Size the loop interval as a staleness ceiling, not an exact polling period. See `/parliament-loop` Notes for the full behaviour.
 - **Not a background shell command.** These monitors are background subagents (the Agent tool), and they cannot run Bash. The background shell time limit that Claude Code 2.1.285 added (unattended sessions only since 2.1.288) does not apply to them. Each agent ends after its review (`maxTurns: 5`).

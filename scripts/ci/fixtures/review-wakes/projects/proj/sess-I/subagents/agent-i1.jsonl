@@ -1,0 +1,1 @@
+{"type": "assistant", "requestId": "fi1", "timestamp": "2026-01-01T11:00:20.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "FIXTURE-PRIVATE-MARKER"}], "usage": {"input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 10, "output_tokens": 2, "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0}}}}

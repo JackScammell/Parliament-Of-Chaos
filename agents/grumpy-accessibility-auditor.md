@@ -7,7 +7,6 @@ model: inherit
 color: cyan
 permissionMode: default
 memory: user
-background: true
 effort: low
 maxTurns: 5
 disallowedTools:
