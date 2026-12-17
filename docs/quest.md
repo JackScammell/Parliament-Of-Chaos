@@ -361,7 +361,8 @@ In the bot loop, after each bot review, in this order:
    the pull request state at the start of the slice and then about every 2
    minutes; a failed state read is no reason to return. A slice returns early
    when the target review appears, when the pull request is merged or closed,
-   or when every matching bot run has completed (not in the grace slice). It
+   or when every matching bot run has completed (not in the grace slice; it then polls the reviews
+   once more). It
    reports the number of matching bot runs and how many still run. The script
    charges each slice its real minutes (from the start and end times that each
    agent reports), at most the length it gave, and decides:
@@ -501,11 +502,13 @@ person`. A local sync merge commit stays in the worktree too; after a close the 
 
 A failed state read is read once more and then the step goes on as before, so a gh error never
 stops the quest by itself. When a push step stops on any other state text, the quest treats the
-push as not done and stops with `push-failed`; a sync step stops with `sync-failed`. The merge
+push as not done and stops with `push-failed` (for `sync: push`, with the note that the worktree
+may hold an unpushed merge commit). `sync: merge` stops with `sync-failed`. The merge
 check and the merge step do not read the state. A pull request that a person merges after the
 last state read reaches the merge step, and the result depends on what that step reports. Most
-often it is a hand-over with `not mergeable: needs a person`. The cleanup checks on GitHub that
-a pull request is merged before it removes anything.
+often it is a hand-over with `not mergeable: needs a person`. The cleanup reads the pull request
+state on GitHub itself. It keeps the folder of an open pull request, and of a closed one whose
+worktree holds commits that are not the PR head.
 
 Other stop reasons that the script reports (the `stop_reason` of the quest):
 

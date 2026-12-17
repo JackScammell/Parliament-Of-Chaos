@@ -1289,7 +1289,7 @@ const cases_ = [
       [/capture: repost$/, { ok: true, files: ['src/a.js'] }]])
     check('repost: its file list replaces the capture list', !two.res.batch_warnings.some(w => /both change src\/a\.js/.test(w)), two.res.batch_warnings)
   }],
-  ['bot wait found false -> bot-timeout', async () => {
+  ['bot wait gives no result -> bot-timeout', async () => {
     const r = await run(ONE, MERGE, [[/bot wait \d+$/, null]])
     check('timeout: result', r.q(1).result === 'bot-timeout', r.q(1))
     check('timeout: no triage, fix or merge', !r.has(/triage|bot fix|after: merge$/))
@@ -1940,13 +1940,15 @@ const cases_ = [
     const ph = await runS(ONE, {}, [onceSync(SYM), [/sync: push$/, { head: H9, pushed: true, on_remote: true }]])
     check('push another head: the line tells the person to check the branch', ph.q(1).line.includes('not the merge commit'), ph.q(1).line)
     // #134: the wait reports only the review id; the read on the merge head gives the verdict.
-    const to = [/bot wait (\d+)$/, (p, k) => (k === 1 ? null : { found: true, head: H5, review_id: '202', reviews: 2 })]
+    const to = [/bot wait (\d+)(: slice \d+)?$/, (p, k, m) => (m[1] === '1' ? { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 } : { found: true, head: H5, review_id: '202', reviews: 2 })]
     const toRead = [/bot read (\d+)$/, { found: true, round: 2, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 }]
     const t3 = await runS(ONE, {}, [to, toRead, onceSync(SYM)])
     check('bot timeout then sync merged: a second wait and a hand-over', t3.q(1).result === 'handed-over' && t3.has(/bot wait 2$/) && t3.has(/sync: push$/), t3.q(1))
-    const t4 = await runS(ONE, {}, [[/bot wait \d+$/, null]])
+    // TT-6: the waits run out bot.wait_minutes with a running bot run.
+    const SLOWW = [/bot wait \d+(: slice \d+)?$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }]
+    const t4 = await runS(ONE, {}, [SLOWW])
     check('bot timeout then sync current: bot-timeout as before', t4.q(1).result === 'bot-timeout' && !t4.has(/sync: push$/), t4.q(1))
-    const t5 = await runS(ONE, {}, [[/bot wait \d+$/, null], onceSync(SYM)])
+    const t5 = await runS(ONE, {}, [SLOWW, onceSync(SYM)])
     check('both waits time out after a sync: bot-timeout, one push, the line notes the sync', t5.q(1).result === 'bot-timeout' && t5.count(/sync: push$/) === 1 && t5.q(1).line.includes('merged main into the branch (syncs: 1)'), t5.q(1).line)
     const always = [/sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]
     const cap = await runS(ONE, {}, [always])
@@ -3404,6 +3406,7 @@ cases_.push(['#222: waitNext decides when a bot wait ends', async () => {
   const sc = W(O({}), Object.assign({}, T0, { n: 7 }), 60, 0)
   check('waitNext: the 8th slice at 60 minutes ends the wait (slice cap), however short the slices', sc.end === 'timeout' && /slice cap \(8\)/.test(sc.why), sc)
   check('waitNext: the last slice is cut to the minutes left', W(O({}), T0, 15).next === 5)
+  check('waitNext: a full first slice measured at 9.6 minutes with no run -> no-run (CR-5)', W(O({ runs: 0, running: 0 }), T0, 60, 9.6).end === 'no-run' && W(O({ runs: 0, running: 0 }), T0, 60, 9.4).next === 10)
   check('waitNext: wait_minutes 5 and no run -> timeout, not no-run', W(O({ runs: 0, running: 0 }), Object.assign({}, T0, { slice: 5 }), 5).end === 'timeout')
 }])
 cases_.push(['#222: a merged or closed PR stops the quest cleanly', async () => {
@@ -3520,11 +3523,18 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
   // PERF-1: a slice that came back after 30 s with no run is not a no-run.
   const quick = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0, started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:30Z' }]])
   check('slices: a 30-second slice with no run -> another slice, no re-run', quick.has(/bot wait 1: slice 2$/) && !quick.has(/bot rerun/) && quick.has(/bot read 1$/), quick.calls.map(c => c.label))
+  // PERF-6: stamps that give 0 seconds, on a slice that did not return for completed runs: charged the planned 10 minutes.
+  const zero = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, ST('2026-01-01T00:30:00Z', SLOW)]])
+  check('slices: zero-second stamps on running runs -> 6 slices by wait_minutes, not the cap', zero.count(/bot wait 1(: slice \d+)?$/) === 6 && zero.log.some(l => /timeout \(bot.wait_minutes \(60\) reached\)/.test(l)), zero.calls.map(c => c.label))
+  const zeroDone = await run(ONE, {}, [[/bot wait 1$/, ST('2026-01-01T00:30:00Z', DONE)], [/bot wait 1: slice 2$/, Object.assign({ started_at: '2026-01-01T00:30:10Z', at: '2026-01-01T00:35:10Z' }, SLOW)]])
+  check('slices: a quick early return for completed runs is charged its real time', zeroDone.has(/bot wait 1: slice 2$/) && zeroDone.find(/bot wait 1: slice 2$/).prompt.includes('for 5 minutes') && zeroDone.find(/bot wait 1: slice 3$/).prompt.includes('for 10 minutes'), zeroDone.calls.map(c => c.label))
+  check('wait prompt: an early return for completed runs polls the reviews once more first (CR-6)', s1.includes('then run the poll command once more first'), s1)
   const six = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, SLOW]])
   check('slices: the default bot.wait_minutes (60) gives 6 slices of running runs', six.count(/bot wait 1(: slice \d+)?$/) === 6 && six.q(1).result === 'bot-timeout', six.calls.map(c => c.label))
-  // Slices that come back at once (0 minutes each) stop at the slice cap.
-  const fast = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, ST('2026-01-01T00:30:00Z', SLOW)]])
-  check('slices: instant slices stop at the cap of 8', fast.count(/bot wait 1(: slice \d+)?$/) === 8 && fast.q(1).result === 'bot-timeout' && fast.log.some(l => /slice cap \(8\) reached/.test(l)), fast.calls.map(c => c.label))
+  // Slices that come back after 40 seconds each: the slice cap still holds.
+  const ALT = Object.assign({ started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:40Z' }, SLOW)
+  const fast = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, ALT]])
+  check('slices: 40-second slices stop at the cap of 8', fast.count(/bot wait 1(: slice \d+)?$/) === 8 && fast.q(1).result === 'bot-timeout' && fast.log.some(l => /slice cap \(8\) reached/.test(l)), fast.calls.map(c => c.label))
   // TT-3: the limits are checked before each later slice.
   const base = await run(ONE, {}, [[/bot wait 1$/, SLOW]])
   const lim = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 bot wait 1: slice 2$/) + R_() - 1 } }, [[/bot wait 1$/, SLOW]])

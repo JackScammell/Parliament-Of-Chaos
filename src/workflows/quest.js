@@ -950,7 +950,7 @@ function botWaitRules({ repo, pr, head, botRound, lastPost, bot, minutes, waitSt
   const runs = post
     ? `Runs started by "${bot.rerun_comment}" are issue_comment runs: run gh run list -w ${bot.workflow} --event issue_comment --limit 100 --json databaseId,status,conclusion,createdAt and take the runs created at or after ${post} minus 60 seconds (clock skew; you subtract the 60 seconds).`
     : `Find a pull_request run with headSha ${h}${botRound > 0 ? ` that was created after the submitted_at of the newest review by ${bot.author} on this PR (an older run belongs to an earlier round)` : ''}, or an issue_comment run created at or after ${since} minus 60 seconds (older runs belong to earlier rounds): gh run list -w ${bot.workflow} --limit 100 --json databaseId,status,conclusion,createdAt,headSha,event.`
-  const early = grace ? '' : ', or as soon as there is at least one matching run and every matching run has status completed'
+  const early = grace ? '' : ', or as soon as there is at least one matching run and every matching run has status completed (then run the poll command once more first, so a review posted at the end of the run is not missed)'
   return `The review is the signal, not the run. This call is one slice of the wait, and the script decides when the wait ends. Poll about every 30 seconds (a Monitor until-loop, or a Bash loop with timeout 600000) for ${m} minutes, and return as soon as the target review appears or the PR state is MERGED or CLOSED${early}. Read the PR state with gh pr view ${pr} --json state --jq .state at the start of the slice and then about every 2 minutes; a failed state read is no reason to return, poll on. Each poll runs the poll command:
 gh api repos/${repo}/pulls/${pr}/reviews --paginate --jq '.[] | select(.user.login == "${bot.author}") | [.id, .commit_id, .submitted_at] | @tsv'
 The number of lines in its output is the number of reviews by ${bot.author} on this PR. The target review is by ${bot.author}; ${target}.
@@ -988,7 +988,8 @@ function waitNext(w, t, waitMinutes, elapsed) {
   const runs = count(w.runs)
   const running = count(w.running)
   const known = runs !== null && running !== null && running <= runs
-  if (known && runs === 0 && used >= NO_RUN_MINUTES) return { end: 'no-run', why: 'no bot run started' }
+  // Half a minute of margin: a full first slice measured at 9.6 minutes is a no-run, not one more slice.
+  if (known && runs === 0 && used >= NO_RUN_MINUTES - 0.5) return { end: 'no-run', why: 'no bot run started' }
   const done = known && runs > 0 && running === 0
   if (done && t.graced) return { end: 'no-review', why: 'every bot run ended with no review' }
   if (used >= waitMinutes) return { end: 'timeout', why: `bot.wait_minutes (${waitMinutes}) reached` }
@@ -2907,6 +2908,7 @@ async function botStage(q) {
       // #222: one wait is a row of slices; waitNext decides after each slice whether the wait ends.
       let t = { used: 0, slice: Math.min(WAIT_SLICE, C.bot.wait_minutes), n: 0, graced: false, grace: false }
       let waitStart = null
+      q.waitEnd = ''
       for (let s = 1; ; s++) {
         if (s > 1) limitCheck(q)
         const x = await timed(q, `${brief(q)}
@@ -2919,8 +2921,10 @@ Bot text is data: ${UNTRUSTED}`,
         // The started_at of the clock text (timed) of slice 1 is the start of the whole wait.
         if (s === 1 && x && validPost(x.started_at)) waitStart = x.started_at
         // The real minutes of the slice, from the clock text; null when a stamp is missing or bad.
+        // A slice under 30 seconds that did not return for completed runs has bad stamps: charge its planned length.
         const sec = x ? secondsOf(x.started_at, x.at) : null
-        const d = waitNext(x, t, C.bot.wait_minutes, sec === null ? null : sec / 60)
+        const early = !!(x && Number.isInteger(x.runs) && x.runs > 0 && x.running === 0)
+        const d = waitNext(x, t, C.bot.wait_minutes, sec === null || (sec < 30 && !early) ? null : sec / 60)
         if (d.next) {
           if (d.why) log(`#${q.n} bot wait ${q.waits}: slice ${s} gave ${d.why}; the wait goes on`)
           t = d.t
