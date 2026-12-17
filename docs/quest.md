@@ -286,14 +286,15 @@ screenshots.
   so a merge from the base branch counts) and checks that the pass head is an ancestor
   of `HEAD`. When every one of those files is docs, no trial runs: the pass carries to
   the new head. Docs here means `CHANGELOG.md`, `README*.md`, and Markdown, text or
-  image files under `docs/` (`.md`, `.markdown`, `.rst`, `.txt`, `.adoc`, `.png`,
-  `.jpg`, `.jpeg`, `.gif`, `.webp`), but nothing under `docs/examples/` or
-  `docs/schemas/`, no file in a `test`, `tests`, `spec` or `fixtures` folder, and no
+  image files under `docs/` (`.md`, `.markdown`, `.rst`, `.adoc`, `.png`, `.jpg`,
+  `.jpeg`, `.gif`, `.webp`; not `.txt`, which can be a dependency list such as
+  `docs/requirements.txt`), but nothing under `docs/examples/` or
+  `docs/schemas/`, no file in a `test`, `tests`, `__tests__`, `spec`, `fixture` or `fixtures` folder, and no
   protected path. This list is much narrower than the one of the council gate: tests,
   harness files, fixtures, examples and schemas are what the charter checks run or
   read, and a file such as `docs/conf.py` is code. The round's own files must be docs
   too: in a bot-fix round the files of the fix commits, and in a later build round the
-  files that the last fixer reported. The trial still runs when no trial has passed
+  files that the last fixer reported, when it reported any. The trial still runs when no trial has passed
   yet, when the last real trial failed (a fail drops the older pass), when the
   trial-files step of the pass did not approve it, when the pass head is not an
   ancestor, when git returns no head or no list, when the list is empty, when a new

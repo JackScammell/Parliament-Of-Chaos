@@ -3357,15 +3357,19 @@ cases_.push(['#160: roundMix and questStats rows', async () => {
 
 // #225: a change since the last passed trial that touches docs only skips the trial; the pass carries to the new head.
 // docsOnly comes from its own Function, so the P export list above stays unchanged.
-const P225 = new Function(`${above}\nreturn { docsOnly }`)()
+const P225 = new Function(`${above}\nreturn { docsOnly, codeChange }`)()
 cases_.push(['#225: a docs-only change after a passed trial skips the trial', async () => {
   const D = P225.docsOnly
-  check('#225 docsOnly: CHANGELOG.md, README*.md and text or image files under docs/', D(['CHANGELOG.md', 'README.md', 'docs/quest.md', './docs/x.md', 'docs/a/b.rst', 'docs/img/a.PNG', 'docs/notes.txt']), D)
+  check('#225 docsOnly: CHANGELOG.md, README*.md and text or image files under docs/', D(['CHANGELOG.md', 'README.md', 'docs/quest.md', './docs/x.md', 'docs/a/b.rst', 'docs/img/a.PNG', 'docs/a.adoc']))
   for (const f of ['src/a.js', 'tests/a.test.js', 'scripts/ci/quest_harness.mjs', 'scripts/ci/x_fixture.sh', 'scripts/ci/fixtures/a.json', 'docs/CODEOWNERS', '../docs/x.md', 'docs/../src/a.js', 'commands/quest.md',
-    'docs/conf.py', 'docs/conftest.py', 'docs/test_x.py', 'docs/package.json', 'docs/app.js', 'docs/Makefile', 'docs/page.mdx', 'docs/a.svg', 'docs/examples/charter/a.yml', 'docs/examples/a.md', 'docs/schemas/x.md', 'docs/tests/a.md', 'docs/fixtures/a.md']) {
+    'docs/conf.py', 'docs/conftest.py', 'docs/test_x.py', 'docs/package.json', 'docs/app.js', 'docs/Makefile', 'docs/page.mdx', 'docs/a.svg', 'docs/examples/charter/a.yml', 'docs/examples/a.md', 'docs/schemas/x.md', 'docs/tests/a.md', 'docs/fixtures/a.md', 'docs/requirements.txt', 'docs/source/requirements.txt', 'docs/notes.txt']) {
     check(`#225 docsOnly: ${f} is not docs for the carry`, !D([f]) && !D(['docs/x.md', f]))
   }
   check('#225 docsOnly: an empty or missing list is not docs only', !D([]) && !D(null))
+  // ARCH-6: a file the trial may skip must also be non-code for the council gate.
+  for (const f of ['CHANGELOG.md', 'README.md', 'docs/quest.md', 'docs/a.png', 'docs/a.rst', 'docs/a.adoc', 'docs/a/b.markdown']) {
+    check(`#225 docsOnly: ${f} is docs for the carry and not code for the council gate`, D([f]) && P225.codeChange([f]) === false)
+  }
   const CH = Object.assign(CHK(['npm test']), MERGE)
   const diff = since => p => Object.assign({ files: ['docs/x.md'], head: H2, branch: BR(p), descends: true, stash: [] }, since ? { since_pass: since, pass_ancestor: true } : {})
   // Round 2 of the bot reads the pushed docs-only head H2.
@@ -3401,7 +3405,8 @@ cases_.push(['#225: a docs-only change after a passed trial skips the trial', as
     ['a list with no pass_ancestor answer', p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: undefined })],
     ['a pass_ancestor answer with no since_pass list', p => Object.assign(diff(['docs/x.md'])(p), { since_pass: undefined })],
     ['an empty since_pass list', diff([])],
-    ['a protected docs path', diff(['docs/CODEOWNERS'])],
+    // The !isProtected guard in docsOnly is a defence for a future protected docs text path; docs/CODEOWNERS already fails on its extension.
+    ['a protected path that is not docs text (docs/CODEOWNERS)', diff(['docs/CODEOWNERS'])],
     ['a test file', diff(['tests/a.test.js'])],
     ['a path outside the worktree that relFiles drops', diff(['docs/x.md', '/tmp/cq/issue-1/notes.md'])],
     ['no head from git', p => Object.assign(diff(['docs/x.md'])(p), { head: undefined })],
@@ -3435,6 +3440,13 @@ cases_.push(['#225: a docs-only change after a passed trial skips the trial', as
     [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }], [/build fix r2$/, { head: H3, outcomes: [], files_touched: ['docs/x.md'] }],
     [/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: false })], [/build r3: diff$/, H3d], [/trial 2: runner$/, failReport160]].concat(R2))
   check('#225 newer fail: a failed trial after the pass drops it, so the next docs-only head runs the trial and asks no since_pass', newer.has(/trial 3: runner$/) && !/since_pass/.test(newer.find(/build r3: diff$/).prompt) && !newer.log.some(l => /trial skipped/.test(l)), newer.calls.map(c => c.label))
+  // SEC-6: a head-blocked trial with failed checks drops the older pass too.
+  const blk = await run(ONE, CHK(['npm test']), [
+    [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }], [/build fix r2$/, { head: H3, outcomes: [], files_touched: ['docs/x.md'] }],
+    [/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: false })], [/build r3: diff$/, H3d],
+    [/trial [23]: runner$/, p => Object.assign(failReport160(p), { head: H9, status_line: `TRIAL status fail checks=0/1 shots=0 head=${H9}` })],
+    [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]].concat(R2))
+  check('#225 head-blocked fail: a head-blocked trial with failed checks drops the pass, so the next docs-only head runs the trial', blk.res.warnings.includes('#1 trial 3: blocked: the trial head is not the git head') && blk.has(/trial 4: runner$/) && !blk.log.some(l => /trial skipped/.test(l)), blk.calls.map(c => c.label))
   // A round on the pass head itself (the fix made no commit) carries nothing and runs no trial.
   const same = await run(ONE, CHK(['npm test']), [[/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { head: H1 })], [/build fix r1$/, { head: H1, outcomes: [], files_touched: ['docs/x.md'] }]].concat(R2))
   check('#225 same head: a round on the pass head carries nothing and runs no new trial', !same.log.some(l => /trial skipped/.test(l)) && !same.has(/trial 2: /), same.calls.map(c => c.label))

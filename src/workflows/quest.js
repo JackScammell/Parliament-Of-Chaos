@@ -260,6 +260,7 @@ function fixScope(result, files) {
 // True when a fix changes code, so the council runs. Docs and tests do not count as code.
 // A protected path always counts, and so does an empty list (fail safe). Not every *.md is docs:
 // commands/, agents/ and .claude/rules/ files are behaviour in this repository.
+// #225: every file that docsOnly() accepts (DOCS_TEXT below) must stay non-code here too; the harness checks it.
 const NON_CODE = [
   /^CHANGELOG\.md$/, /^README[^/]*\.md$/, /^docs\//,
   /(^|\/)(tests?|__tests__|spec)\//, /\.(test|spec)\.[cm]?[jt]sx?$/, /(^|\/)test_[^/]+\.py$/, /_test\.(py|go)$/,
@@ -271,10 +272,11 @@ function codeChange(files) {
   const norm = f => normPath(String(f).replace(/^\.\//, ''))
   return list.some(f => isProtected(f) || !NON_CODE.some(re => re.test(norm(f))))
 }
-// #225: the docs a trial may skip: CHANGELOG.md, README*.md, and text or image files under docs/. Much narrower than
+// #225: the docs a trial may skip: CHANGELOG.md, README*.md, and Markdown, rst, AsciiDoc or image files under docs/
+// (no .txt: docs/requirements.txt is a dependency list). Much narrower than
 // NON_CODE (the council gate): tests, harness files, fixtures, examples and schemas are what the charter checks run or
 // read, and a docs/ file can be code (docs/conf.py, docs/app.js, MDX). DOCS_NOT wins over DOCS_TEXT.
-const DOCS_TEXT = [/^CHANGELOG\.md$/, /^README[^/]*\.md$/, /^docs\/.+\.(md|markdown|rst|txt|adoc|png|jpe?g|gif|webp)$/i]
+const DOCS_TEXT = [/^CHANGELOG\.md$/, /^README[^/]*\.md$/, /^docs\/.+\.(md|markdown|rst|adoc|png|jpe?g|gif|webp)$/i]
 const DOCS_NOT = [/^docs\/(examples|schemas)\//, /(^|\/)(tests?|__tests__|spec|fixtures?)\//]
 // True when every file is such a docs file and none is protected; an empty list is false (fail safe).
 function docsOnly(files) {
@@ -2575,7 +2577,8 @@ async function runTrial(q, ctx) {
   q.trial = t
   // #225: the last real result on a full SHA: a pass that docsCarry() may carry to a later docs-only head (once its
   // trial-files step approves it: filesOk), or null after any other result, so an older pass never hides a newer fail.
-  if (!t.skipped && !t.headBlocked) q.trialPass = t.status === 'pass' && SHA40.test(String(t.head || '')) ? t : null
+  // A head-blocked result with findings (failed checks on another head) drops the pass too; one with none keeps it.
+  if (!t.skipped && (!t.headBlocked || (t.findings || []).length)) q.trialPass = t.status === 'pass' && !t.headBlocked && SHA40.test(String(t.head || '')) ? t : null
   // #163: count only the kept result; a trial that the head re-run dropped is not counted.
   q.flakyChecks = (q.flakyChecks || 0) + (t.flaky || []).length
   for (const i of t.flaky || []) warnings.push(`#${q.n} trial ${t.run}: check ${i} failed once, then passed (flaky)`)
