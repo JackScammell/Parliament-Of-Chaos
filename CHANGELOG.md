@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:trial test: a slow runner no longer fails the flaky-check case (#236).** The case "again: checks line 1:flaky with the last row seconds" expected the one more run to take 0 or 1 seconds, so a busy runner that took 2 seconds failed it. The first run now sleeps 6 seconds, and the test checks that the `TRIAL checks` line shows the seconds of the second row and that these are fewer than the seconds of the first row. The other time checks in `scripts/ci/trial_fixture.sh` already allow for a slow runner.
 - **/chaos:parliament-review and /chaos:summon-council: one result for each review run (#219).** The fork now sends its members as foreground `Task` calls (`run_in_background: false`), waits for every one and returns one result. Before, the fork ended early and each reviewer report woke the main session. A member call that returns a background handle is re-dispatched once, then gives `INCOMPLETE` (floor) or is dropped with a notice. A fork that runs out of turns without a verdict for every floor member returns `INCOMPLETE`, and the caller treats it as `INCOMPLETE`, never as an approval.
 
 ## [1.41.0] - 2026-12-16
