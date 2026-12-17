@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -1196,6 +1196,26 @@ const cases_ = [
     for (const [n, o, why] of [['reviews 1.5', { reviews: 1.5 }, 'no review count'], ['reviews -1', { reviews: -1 }, 'no review count'], ['reviews missing', { reviews: undefined }, 'no review count'], ['reviews at the cap', { reviews: 4 }, 'round cap'], ['low reviews, botRound at the cap', { reviews: 0, botRound: 4 }, 'round cap'], ['rerunFor is the head', { rerunFor: H1 }, 'same head'], ['reruns 1', { reruns: 1 }, 're-run already used']])
       check(`rerunRefusal: ${n} -> ${why}`, RA(o) === why)
     check('rerunRefusal: no head -> allowed (the reruns counter caps it)', RA({ head: null }) === '')
+    // #195: the draft re-run guard counts a post only when it has a time and is for the current head.
+    {
+      const T = '2026-01-01T00:05:00Z'
+      const DR = o => P.draftRerunDue(Object.assign({ roundLimit: true, isDraft: true, reruns: 0, lastPost: null, lastPostHead: null, head: H5 }, o))
+      for (const [n, o, want] of [['no post', {}, true], ['post for the head', { lastPost: T, lastPostHead: H5 }, false], ['short lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 7) }, false], ['short head', { lastPost: T, lastPostHead: H5, head: H5.slice(0, 7) }, false], ['6-character lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 6) }, true], ['upper-case lastPostHead', { lastPost: T, lastPostHead: H5.toUpperCase() }, false], ['post for another head', { lastPost: T, lastPostHead: H1 }, true], ['post with no head', { lastPost: T, lastPostHead: null }, true], ['head with no post time', { lastPost: null, lastPostHead: H5 }, true], ['unknown head', { lastPost: T, lastPostHead: H5, head: null }, true], ['roundLimit false', { roundLimit: false }, false], ['isDraft false', { isDraft: false }, false], ['reruns 1', { reruns: 1 }, false]])
+        check(`#195 draftRerunDue: ${n} -> ${want}`, DR(o) === want)
+      const nq = { lastPost: null, lastPostHead: null, rerunFor: null }
+      P.notePost(nq, T, H1)
+      check('#195 notePost: a timed post sets all three', nq.lastPost === T && nq.lastPostHead === H1 && nq.rerunFor === H1, nq)
+      P.notePost(nq, undefined, H5)
+      check('#195 notePost: a post with no time moves only rerunFor', nq.lastPost === T && nq.lastPostHead === H1 && nq.rerunFor === H5, nq)
+      P.notePost(nq, '2026-01-01T00:06:00Z', undefined)
+      check('#195 notePost: a timed post with no head clears lastPostHead', nq.lastPost === '2026-01-01T00:06:00Z' && nq.lastPostHead === null && nq.rerunFor === H5, nq)
+      const body = text.slice(text.indexOf('function notePost('), text.indexOf('\n}', text.indexOf('function notePost(')))
+      // Any assignment to a lastPost or lastPostHead name counts, with any receiver or spacing, and so does Object.assign onto q. Only notePost may assign.
+      const W = /\blastPost(Head)?\s*=(?!=)/g
+      const all = (text.replace(/\/\/.*$/gm, '').match(W) || []).length
+      const inBody = (body.match(W) || []).length
+      check('#195 notePost is the only writer of lastPost and lastPostHead', all === 2 && inBody === 2 && /q\.lastPost\s*=(?!=)/.test(body) && /q\.lastPostHead\s*=(?!=)/.test(body) && !/Object\.assign\(\s*q\b/.test(text), { all, inBody })
+    }
     const r = await run(ONE, C1, [[/bot wait 1$/, NR]])
     const wp = r.calls.filter(c => /bot wait \d+$/.test(c.label)).map(c => c.prompt), rp = r.calls.filter(c => /bot rerun \d+$/.test(c.label))
     check('rerun path: one rerun, no retry, then a second wait and a read', rp.length === 1 && !r.has(/bot rerun \d+ \(retry\)$/) && r.count(/bot wait \d+$/) === 2 && r.count(/bot read \d+$/) === 1 && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
@@ -2901,6 +2921,24 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     const plain = await run(RESUME, {}, [RB({ round_limit: false, is_draft: true })])
     check('#164 re-run: no banner -> no re-run before the first wait', !plain.has(/bot rerun \d+$/), plain.calls.map(c => c.label))
   }])
+  cases_.push(['#195 resume: a stale post before the sync gets a new re-run comment', async () => {
+    const WT = [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 1, behind: 0, diverged: false }]
+    const PU = [/bot: push unpushed$/, { head: H1, pushed: true, on_remote: true, posted_at: '2026-01-01T00:05:00Z' }]
+    const base = [RB({ round_limit: true, is_draft: true }), WT, PU]
+    const r = await run(RESUME, {}, [...base, onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true }]])
+    const w1 = r.has(/bot wait 1$/) ? r.find(/bot wait 1$/).prompt : ''
+    check('#195 stale: push unpushed, sync push, then one re-run comment, then the wait', r.idx(/bot: push unpushed$/) < r.idx(/sync: push$/) && r.idx(/sync: push$/) < r.idx(/bot rerun \d+$/) && r.idx(/bot rerun \d+$/) < r.idx(/bot wait 1$/) && r.count(/sync: push$/) === 1 && r.count(/bot rerun \d+$/) === 1 && r.find(/bot rerun \d+$/).prompt.includes('"/council"'), r.calls.map(c => c.label))
+    check('#195 stale: the wait targets the new head and the new post time, not the old one', w1.includes(`commit_id is ${H5}`) && w1.includes('2026-01-01T00:10:00Z') && !w1.includes('2026-01-01T00:05:00Z'), w1.slice(0, 300))
+    const ctl = await run(RESUME, {}, [...base, onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true, posted_at: '2026-01-01T00:07:00Z' }]])
+    const cw = ctl.has(/bot wait 1$/) ? ctl.find(/bot wait 1$/).prompt : ''
+    check('#195 control: a sync push that posted for the current head gets no second comment', !ctl.has(/bot rerun \d+$/) && cw.includes('2026-01-01T00:07:00Z') && cw.includes(`commit_id is ${H5}`), ctl.calls.map(c => c.label))
+    const cur = await run(RESUME, {}, [...base, [/sync: merge$/, SYCUR]])
+    const uw = cur.has(/bot wait 1$/) ? cur.find(/bot wait 1$/).prompt : ''
+    check('#195 current: a post for the current head and no sync push gets no re-run comment', !cur.has(/bot rerun \d+$/) && uw.includes(`commit_id is ${H1}`) && uw.includes('2026-01-01T00:05:00Z'), cur.calls.map(c => c.label))
+    const to = await runS(RESUME, {}, [...base, [/sync: merge$/, (p, k) => (k === 2 ? SYM : SYCUR)], [/bot wait \d+(: slice \d+)?$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }], [/sync: push$/, { head: H5, pushed: true, on_remote: true }]])
+    const w2 = to.has(/bot wait 2$/) ? to.find(/bot wait 2$/).prompt : ''
+    check('#195 timeout path: wait 1, sync push, one re-run comment, wait 2 for the new head', to.idx(/bot wait 1$/) < to.idx(/sync: push$/) && to.idx(/sync: push$/) < to.idx(/bot rerun \d+$/) && to.idx(/bot rerun \d+$/) < to.idx(/bot wait 2$/) && to.count(/bot rerun \d+$/) === 1 && to.count(/sync: push$/) === 1 && w2.includes(`commit_id is ${H5}`) && to.q(1).result === 'bot-timeout', to.calls.map(c => c.label))
+  }])
   cases_.push(['#164 resume: a deleted Known limit is fixed again', async () => {
     const r = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true, dropped: ['KL-1'], max_id: 1 })].concat(botRules([])))
     check('#164 deleted limit: the bot finding goes to triage and the fixer, not to a reply', r.has(/bot r1: triage$/) && r.find(/bot r1: triage$/).prompt.includes('Problem one') && r.has(/bot fix r1$/) && !r.has(/: reply$/), r.calls.map(c => c.label))
@@ -3210,6 +3248,78 @@ cases_.push(['#173: the build and bot-fix reviewers get the stash guard; the pla
 cases_.push(['#173: a failed implementer makes one final read', async () => {
   const r = await run(ONE, {}, [[/build: implement$/, { ok: false, tests: 'x' }]])
   check('#173 implement failed: build-failed and exactly one stash: final', r.q(1).result === 'build-failed' && r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build: implement$/), r.calls.map(c => c.label))
+}])
+// #199: the final stash read is marked as due where a code-changing agent starts, not where its prompt is built.
+const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
+// The last timed( / runCodeAgent( / runFixer( token in joined between from and to, or null.
+const lastCallToken = (joined, from, to) => {
+  const toks = [...joined.slice(from, to).matchAll(/\b(timed|runCodeAgent|runFixer)\(/g)]
+  return toks.length ? toks[toks.length - 1][1] : null
+}
+// Returns the problems of source check 5 for one quest.js text: every builderOpts( call must start through runCodeAgent or runFixer.
+const builderCallProblems = src => {
+  const code = codeLines(src)
+  const joined = code.map(([, l]) => l).join('\n')
+  const lineAt = off => code[joined.slice(0, off).split('\n').length - 1][0]
+  const sites = [...joined.matchAll(/builderOpts\(/g)].map(m => m.index)
+  const out = []
+  const calls = sites.filter(o => joined.slice(Math.max(0, o - 9), o) !== 'function ')
+  if (calls.length < 2) out.push(`#199: expected at least two builderOpts( call sites, found ${calls.length}`)
+  for (const o of calls) {
+    const prev = sites.filter(s => s < o).pop()
+    const from = prev === undefined ? 0 : prev
+    const last = lastCallToken(joined, from, o)
+    if (!last) out.push(`#199: no call token found before builderOpts( at line ${lineAt(o)}`)
+    else if (last === 'timed') out.push(`#199: a builder (code-changing) agent must start through runCodeAgent, not timed. Line ${lineAt(o)}.`)
+  }
+  return out
+}
+cases_.push(['#199: every code fixer marks the final read as due when it starts', async () => {
+  const retryRe = re => new RegExp(re.source.replace(/\$$/, '(?: \\(retry\\))?$')) // timed retries a null answer as '<label> (retry)'
+  const lastIdx = (calls, re) => calls.map(c => c.label).findLastIndex(l => re.test(l))
+  const CODE = [/build: implement$/, ...BUILDER_FIXERS]
+  const STOP = { 'build fix r1$': 'build-failed', 'bot-fix fix r1$': 'botfix-failed', 'bot fix r1$': 'botfix-failed' }
+  const DIFF = / r\d+: diff$/
+  for (const re of BUILDER_FIXERS) {
+    const r = await run(ONE, {}, [[retryRe(re), () => null]].concat(ALL_FIX))
+    check(`#199: label ${re} never ran under ALL_FIX`, r.has(re), r.calls.map(c => c.label))
+    check(`#199 ${re}: the quest stops with ${STOP[re.source]}`, r.q(1).result === STOP[re.source], r.q(1).result)
+    const pre = r.calls.slice(0, r.idx(re))
+    check(`#199 ${re}: a diff step cleared the flag of every earlier code-changing step`, CODE.every(c => lastIdx(pre, DIFF) > lastIdx(pre, c)), pre.map(c => c.label))
+    check(`#199 ${re}: exactly one final read, after this step`, r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > lastIdx(r.calls, retryRe(re)), r.calls.map(c => c.label))
+  }
+  // A throw is not retried: the final read must still be due when the implementer throws (regression guard; the placement itself is pinned by the source case below).
+  const t = await run(ONE, {}, [[/build: implement$/, () => { throw new Error('agent died') }]].concat(ALL_FIX))
+  check('#199 throw: the implementer ran', t.has(/build: implement$/), t.calls.map(c => c.label))
+  check('#199 throw: the quest stops with build-failed', t.q(1).result === 'build-failed', t.q(1).result)
+  check('#199 throw: exactly one final read, after the implementer', t.count(/stash: final$/) === 1 && t.idx(/stash: final$/) > t.idx(/build: implement$/), t.calls.map(c => c.label))
+  // Negative control: every code step is followed by a diff step, so no final read is due.
+  const c = await run(ONE, {}, ALL_FIX)
+  check('#199 control: a code-changing step never ran under ALL_FIX, so the control is vacuous', CODE.every(x => c.has(x) && lastIdx(c.calls, DIFF) > lastIdx(c.calls, x)), c.calls.map(x => x.label))
+  check('#199 control: no final read when a diff step follows every code step', c.count(/stash: final$/) === 0, c.calls.map(x => x.label))
+}])
+cases_.push(['#199: the flag is set in one place, and every builder call goes through it', async () => {
+  const code = codeLines(text)
+  check('#199 source: codeAgentGuard is gone', !text.includes('codeAgentGuard'))
+  const sites = code.filter(([, l]) => /(?<!function )\bstashDueSet\(/.test(l))
+  check(`#199 source: stashDueSet is called from exactly one place. Lines: ${sites.map(s => s[0]).join(', ')}`, sites.length === 1, sites.map(s => s[0]))
+  const site = sites.length === 1 ? sites[0][1] : ''
+  check('#199 source: the one stashDueSet call is inside function runCodeAgent(', /^\s*function runCodeAgent\(/.test(site), site)
+  check('#199 source: runCodeAgent sets the flag (stashDueSet) before it starts the agent (timed)', site.includes('stashDueSet(STASH, q)') && site.indexOf('stashDueSet(') < site.indexOf('timed('), site)
+  // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label.
+  const joined = code.map(([, l]) => l).join('\n')
+  const at = joined.indexOf("L(q, 'sync: resolve')")
+  check('#199 source: the sync: resolve label was found', at >= 0)
+  check('#199 source: sync: resolve starts through runCodeAgent, not timed', at >= 0 && lastCallToken(joined, 0, at) === 'runCodeAgent', at >= 0 && lastCallToken(joined, 0, at))
+  // Self-test of builderCallProblems on synthetic text, so check 5 is shown able to fail.
+  const syn = (...ls) => builderCallProblems(ls.join('\n'))
+  check('#199 self-test: timed( before builderOpts( is a problem', syn('x = timed(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 1)
+  check('#199 self-test: no token before builderOpts( is a problem', syn('x = builderOpts(a)', 'y = runCodeAgent(q, p, builderOpts(b))').some(m => /no call token/.test(m)))
+  check('#199 self-test: one call site is too few', syn('x = runCodeAgent(q, p, builderOpts(a))').some(m => /expected at least two/.test(m)))
+  check('#199 self-test: runCodeAgent( and runFixer( are clean', syn('x = runCodeAgent(q, p, builderOpts(a))', 'y = runFixer(q, p, builderOpts(b))').length === 0)
+  check('#199 self-test: a function builderOpts( definition is skipped', syn('function builderOpts(a) {}', 'x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
+  const bad = builderCallProblems(text)
+  check(`#199 source: ${bad.join(' | ')}`, bad.length === 0, bad)
 }])
 cases_.push(['#173: a plan fix round makes no final read', async () => {
   const r = await run(ONE, {}, [[/plan r\d+: correctness$/, rejOnce], [/plan fix r1$/, (p, k) => Object.assign(fixAll('fixed')(p, k), { files: ['src/a.js'], open_questions: 1 })]])
