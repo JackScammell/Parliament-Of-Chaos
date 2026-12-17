@@ -91,8 +91,8 @@ The script runs these stages for each quest:
 The panel step sets the personal-data flag, and a miss drops the privacy reviewer. The tester
 judges each scroll step. The merge check copies the file list that the protected-path check
 reads. The conflict resolve step edits files. So these four keep the session model. The bot
-wait only reports that a review is there and its id. The Opus read checks the author, the head
-and the newest review before it reads the verdict (#134).
+wait only reports that a review is there, its id, its commit, its time and the review count. The Opus
+read checks the author, the head and the newest review before it reads the verdict (#134).
 
 The parliament panel is the floor from the review contract (security and
 correctness, plus privacy when personal data is involved), and up to three more
@@ -362,11 +362,29 @@ In the bot loop, after each bot review, in this order:
    count. Without one, a pull_request run for the PR head counts (after the
    first bot round of this run, only a run created after the newest bot
    review), or an issue_comment run created at or after the wait start minus
-   60 seconds. The bot wait (Haiku) only reports that a review is there and its id.
+   60 seconds. The bot wait (Haiku) only reports that a review is there, its id,
+   its commit, its time and the review count.
    Then the bot read (Opus) checks the review and returns the verdict, the findings and
    the PR file list.
    Skipped runs are ignored. When the wait ends with no review, the quest
    stops with this rule, `bot-timeout`.
+
+   The script does not trust the wait on its own (#235). When the review count
+   is not above the last round count, the review commit is not the quest head,
+   or the review time is not after the rerun comment, the review is an older
+   one. Each of these checks applies only when the wait returns that value (a
+   full 40-character SHA, or a UTC time such as `2026-01-01T00:00:00Z`);
+   otherwise the read checks it. The quest then waits again and tells the next
+   wait to ignore that review. It does the same when the read refuses the
+   review because it is on another commit, is not the newest bot review on the
+   head, or is not after the rerun comment. Each extra wait pauses 60 seconds
+   before its first poll and can last up to `bot.wait_minutes`; an extra wait
+   that ends with no review stops the quest with `bot-timeout`. The quest
+   waits again at most 2 times in a bot round. A wait that returned the older
+   review in under 60 seconds by its own clock does not count toward the 2,
+   but there are never more than 4 extra waits in a bot round. After that, an
+   older review stops the quest with `bot-failed`. A read that refuses the
+   review for another reason (head or author) still stops the quest at once.
 
    If no bot run starts within 10 minutes, the script (not the wait agent)
    decides on the rerun comment. It posts the comment at most once in each
@@ -458,7 +476,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 
 | Reason | Meaning |
 |---|---|
-| `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `bot-failed` also means that the bot read could not confirm the review: the wait gave no numeric review id, or the review was not by the bot, not on the current PR head, not the newest bot review on that head, or not after the last re-run comment. Run `/chaos:quest` again. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
+| `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `bot-failed` also means that the bot read could not confirm the review: the wait gave no numeric review id, or the review was not by the bot, or the PR head changed. For an older review (on another commit, not the newest bot review on the head, or not after the last re-run comment), the quest first waits again, at most 2 full waits (4 in all) in a bot round. Run `/chaos:quest` again. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
 | `ship-failed` | The pull request was not opened. Run the command again to continue from the pushed branch. |
 | `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. For `plan-not-converged`, the plan is posted as a draft plan; accept it with a reply `/accept-plan` or `--accept-plan`. For `build-not-converged`, the quest pushes the branch and opens a draft pull request, unless a push is refused (see [A draft pull request at the build round limit](#a-draft-pull-request-at-the-build-round-limit)). |
 | `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. |
