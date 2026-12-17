@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -1196,6 +1196,26 @@ const cases_ = [
     for (const [n, o, why] of [['reviews 1.5', { reviews: 1.5 }, 'no review count'], ['reviews -1', { reviews: -1 }, 'no review count'], ['reviews missing', { reviews: undefined }, 'no review count'], ['reviews at the cap', { reviews: 4 }, 'round cap'], ['low reviews, botRound at the cap', { reviews: 0, botRound: 4 }, 'round cap'], ['rerunFor is the head', { rerunFor: H1 }, 'same head'], ['reruns 1', { reruns: 1 }, 're-run already used']])
       check(`rerunRefusal: ${n} -> ${why}`, RA(o) === why)
     check('rerunRefusal: no head -> allowed (the reruns counter caps it)', RA({ head: null }) === '')
+    // #195: the draft re-run guard counts a post only when it has a time and is for the current head.
+    {
+      const T = '2026-01-01T00:05:00Z'
+      const DR = o => P.draftRerunDue(Object.assign({ roundLimit: true, isDraft: true, reruns: 0, lastPost: null, lastPostHead: null, head: H5 }, o))
+      for (const [n, o, want] of [['no post', {}, true], ['post for the head', { lastPost: T, lastPostHead: H5 }, false], ['short lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 7) }, false], ['short head', { lastPost: T, lastPostHead: H5, head: H5.slice(0, 7) }, false], ['6-character lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 6) }, true], ['upper-case lastPostHead', { lastPost: T, lastPostHead: H5.toUpperCase() }, false], ['post for another head', { lastPost: T, lastPostHead: H1 }, true], ['post with no head', { lastPost: T, lastPostHead: null }, true], ['head with no post time', { lastPost: null, lastPostHead: H5 }, true], ['unknown head', { lastPost: T, lastPostHead: H5, head: null }, true], ['roundLimit false', { roundLimit: false }, false], ['isDraft false', { isDraft: false }, false], ['reruns 1', { reruns: 1 }, false]])
+        check(`#195 draftRerunDue: ${n} -> ${want}`, DR(o) === want)
+      const nq = { lastPost: null, lastPostHead: null, rerunFor: null }
+      P.notePost(nq, T, H1)
+      check('#195 notePost: a timed post sets all three', nq.lastPost === T && nq.lastPostHead === H1 && nq.rerunFor === H1, nq)
+      P.notePost(nq, undefined, H5)
+      check('#195 notePost: a post with no time moves only rerunFor', nq.lastPost === T && nq.lastPostHead === H1 && nq.rerunFor === H5, nq)
+      P.notePost(nq, '2026-01-01T00:06:00Z', undefined)
+      check('#195 notePost: a timed post with no head clears lastPostHead', nq.lastPost === '2026-01-01T00:06:00Z' && nq.lastPostHead === null && nq.rerunFor === H5, nq)
+      const body = text.slice(text.indexOf('function notePost('), text.indexOf('\n}', text.indexOf('function notePost(')))
+      // Any assignment to a lastPost or lastPostHead name counts, with any receiver or spacing, and so does Object.assign onto q. Only notePost may assign.
+      const W = /\blastPost(Head)?\s*=(?!=)/g
+      const all = (text.replace(/\/\/.*$/gm, '').match(W) || []).length
+      const inBody = (body.match(W) || []).length
+      check('#195 notePost is the only writer of lastPost and lastPostHead', all === 2 && inBody === 2 && /q\.lastPost\s*=(?!=)/.test(body) && /q\.lastPostHead\s*=(?!=)/.test(body) && !/Object\.assign\(\s*q\b/.test(text), { all, inBody })
+    }
     const r = await run(ONE, C1, [[/bot wait 1$/, NR]])
     const wp = r.calls.filter(c => /bot wait \d+$/.test(c.label)).map(c => c.prompt), rp = r.calls.filter(c => /bot rerun \d+$/.test(c.label))
     check('rerun path: one rerun, no retry, then a second wait and a read', rp.length === 1 && !r.has(/bot rerun \d+ \(retry\)$/) && r.count(/bot wait \d+$/) === 2 && r.count(/bot read \d+$/) === 1 && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
@@ -2900,6 +2920,24 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     check('#164 re-run: the push prompt keeps the round-limit block', pu.includes(KEEP_TEXT), pu)
     const plain = await run(RESUME, {}, [RB({ round_limit: false, is_draft: true })])
     check('#164 re-run: no banner -> no re-run before the first wait', !plain.has(/bot rerun \d+$/), plain.calls.map(c => c.label))
+  }])
+  cases_.push(['#195 resume: a stale post before the sync gets a new re-run comment', async () => {
+    const WT = [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 1, behind: 0, diverged: false }]
+    const PU = [/bot: push unpushed$/, { head: H1, pushed: true, on_remote: true, posted_at: '2026-01-01T00:05:00Z' }]
+    const base = [RB({ round_limit: true, is_draft: true }), WT, PU]
+    const r = await run(RESUME, {}, [...base, onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true }]])
+    const w1 = r.has(/bot wait 1$/) ? r.find(/bot wait 1$/).prompt : ''
+    check('#195 stale: push unpushed, sync push, then one re-run comment, then the wait', r.idx(/bot: push unpushed$/) < r.idx(/sync: push$/) && r.idx(/sync: push$/) < r.idx(/bot rerun \d+$/) && r.idx(/bot rerun \d+$/) < r.idx(/bot wait 1$/) && r.count(/sync: push$/) === 1 && r.count(/bot rerun \d+$/) === 1 && r.find(/bot rerun \d+$/).prompt.includes('"/council"'), r.calls.map(c => c.label))
+    check('#195 stale: the wait targets the new head and the new post time, not the old one', w1.includes(`commit_id is ${H5}`) && w1.includes('2026-01-01T00:10:00Z') && !w1.includes('2026-01-01T00:05:00Z'), w1.slice(0, 300))
+    const ctl = await run(RESUME, {}, [...base, onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true, posted_at: '2026-01-01T00:07:00Z' }]])
+    const cw = ctl.has(/bot wait 1$/) ? ctl.find(/bot wait 1$/).prompt : ''
+    check('#195 control: a sync push that posted for the current head gets no second comment', !ctl.has(/bot rerun \d+$/) && cw.includes('2026-01-01T00:07:00Z') && cw.includes(`commit_id is ${H5}`), ctl.calls.map(c => c.label))
+    const cur = await run(RESUME, {}, [...base, [/sync: merge$/, SYCUR]])
+    const uw = cur.has(/bot wait 1$/) ? cur.find(/bot wait 1$/).prompt : ''
+    check('#195 current: a post for the current head and no sync push gets no re-run comment', !cur.has(/bot rerun \d+$/) && uw.includes(`commit_id is ${H1}`) && uw.includes('2026-01-01T00:05:00Z'), cur.calls.map(c => c.label))
+    const to = await runS(RESUME, {}, [...base, [/sync: merge$/, (p, k) => (k === 2 ? SYM : SYCUR)], [/bot wait \d+(: slice \d+)?$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }], [/sync: push$/, { head: H5, pushed: true, on_remote: true }]])
+    const w2 = to.has(/bot wait 2$/) ? to.find(/bot wait 2$/).prompt : ''
+    check('#195 timeout path: wait 1, sync push, one re-run comment, wait 2 for the new head', to.idx(/bot wait 1$/) < to.idx(/sync: push$/) && to.idx(/sync: push$/) < to.idx(/bot rerun \d+$/) && to.idx(/bot rerun \d+$/) < to.idx(/bot wait 2$/) && to.count(/bot rerun \d+$/) === 1 && to.count(/sync: push$/) === 1 && w2.includes(`commit_id is ${H5}`) && to.q(1).result === 'bot-timeout', to.calls.map(c => c.label))
   }])
   cases_.push(['#164 resume: a deleted Known limit is fixed again', async () => {
     const r = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true, dropped: ['KL-1'], max_id: 1 })].concat(botRules([])))
