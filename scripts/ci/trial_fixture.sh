@@ -610,6 +610,47 @@ expect "again: bad-again at guard" 2 guard; has "again: guard bad-again" "TRIAL 
 expect "again: down with a bad again value" 0 down; has "again: down is not refused" "TRIAL down pass down"
 new_case; arg check=false; arg "again="
 expect "again: an empty again value" 2 check 1; has "again: empty again reason" "TRIAL check error bad-again"
+# #197: down skips the trial.args line and key checks, also for the watchdog; other commands still stop.
+S="$(tname 70)"
+new_case; arg "start=$S & wait"; arg ready=true
+expect "args: up before a bad line" 0 up
+WD_PID="$(cut -f1 "$C/t/watchdog.pid")"
+if [ -n "$WD_PID" ]; then ok; else bad "args: the watchdog pid is recorded"; fi
+arg hello; arg bogus_key=1
+expect "args: down with a bad trial.args line" 0 down; has "args: down is not stopped by a bad line" "TRIAL down pass down"
+if gone "$S"; then ok; else bad "args: down stopped the app despite a bad line"; reap "$S"; fi
+if [ -n "$WD_PID" ] && alive "$WD_PID"; then bad "args: down stopped the watchdog despite a bad line"; kill -TERM -- "-$WD_PID" 2>/dev/null; else ok; fi
+expect "args: second down with a bad line" 0 down; has "args: second down is safe" "TRIAL down pass down"
+expect "args: guard still stops on a bad line" 2 guard; has "args: guard reason" "args-line-without-key"
+S="$(tname 71)"
+new_case; arg "start=$S & wait"; arg ready=true
+expect "args: up before a bad line (watchdog)" 0 up
+WD_PID="$(cut -f1 "$C/t/watchdog.pid")"
+if [ -n "$WD_PID" ]; then ok; else bad "args: the watchdog pid is recorded (watchdog case)"; fi
+arg hello; arg bogus_key=1
+EXTRA="TRIAL_WATCHDOG=1"
+expect "args: the watchdog down with a bad line" 0 down; has "args: the watchdog down is not stopped" "TRIAL down pass down"
+EXTRA=""
+if gone "$S"; then ok; else bad "args: the watchdog down stopped the app"; reap "$S"; fi
+if [ ! -e "$C/t/watchdog.pid" ]; then ok; else bad "args: the watchdog down removed watchdog.pid"; fi
+[ -z "$WD_PID" ] || kill -TERM -- "-$WD_PID" 2>/dev/null
+# #197: a check number has one spelling.
+new_case; arg check=true
+if [ ! -e "$C/t/runs/1" ]; then ok; else bad "check index: no run folder before the calls"; fi
+for I in 01 00 0; do
+  expect "check index: $I is refused" 2 check "$I"; has "check index: $I reason" "TRIAL check error bad-check-index"
+  if printf '%s' "$OUT" | grep -q 'sed:'; then bad "check index: $I runs no sed"; else ok; fi
+done
+expect "check index: 01 --again is refused" 2 check 01 --again; has "check index: 01 --again reason" "TRIAL check error bad-check-index"
+if [ ! -e "$C/t/runs/1" ]; then ok; else bad "check index: a refused call makes no run folder"; fi
+expect "check index: 1 still runs" 0 check 1
+if [ -s "$C/t/runs/1/checks.tsv" ] && [ "$(wc -l < "$C/t/runs/1/checks.tsv" | tr -d ' ')" = 1 ] && grep -q "^1${TAB:-	}pass" "$C/t/runs/1/checks.tsv"; then ok; else bad "check index: one pass row for check 1"; fi
+# #197: an again value has the same rule.
+new_case; arg check=false; arg again=01
+expect "again: a leading zero" 2 guard; has "again: leading zero reason" "TRIAL guard error bad-again"
+expect "again: down with a leading zero" 0 down; has "again: down with a leading zero is not refused" "TRIAL down pass down"
+new_case; arg check=false; arg again=0
+expect "again: zero" 2 check 1; has "again: zero reason" "TRIAL check error bad-again"
 # A one more run that times out stays a fail and leaves nothing.
 S="$(tname 39)"
 new_case; arg "check=if [ -f $C/flag ]; then $S & wait; else false; fi"; arg check_seconds=2
