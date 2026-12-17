@@ -546,14 +546,19 @@ if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:fail:[0-9]+'; then ok; else 
 # ---------- again: one more run of a failed check (#163) ----------
 rows() { awk -F'\t' '{ printf "%s:%s:%s:%s,", $1, $2, NF, $4 }' "$C/t/runs/1/checks.tsv" 2>/dev/null; }
 same_rows() { if cmp -s "$C/t/runs/1/checks.tsv" "$C/rows.copy"; then ok; else bad "$1" "$(cat "$C/t/runs/1/checks.tsv")"; fi; }
-new_case; arg "check=test -f $C/flag || { sleep 2; false; }"
+# The first run sleeps 6 s, so its row is clearly slower than the one more run, even on a busy runner (#236).
+new_case; arg "check=test -f $C/flag || { $(tname 6); false; }"
 expect "again: run 1 fails" 1 check 1; cp "$C/t/runs/1/checks/1.log" "$C/first.log"; touch "$C/flag"
 expect "again: fail then pass is flaky" 0 check 1 --again
 if [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "TRIAL check pass check-1-flaky" ]; then ok; else bad "again: flaky last line" "$OUT"; fi
 if [ "$(rows)" = "1:fail:3:,1:flaky:4:again," ]; then ok; else bad "again: rows 1 fail and 1 flaky again" "$(rows)"; fi
 if cmp -s "$C/t/runs/1/checks/1.log" "$C/first.log" && [ -f "$C/t/runs/1/checks/1.again.log" ]; then ok; else bad "again: checks/1.log unchanged, checks/1.again.log present"; fi
 expect "again: status after a flaky check" 0 status
-if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:flaky:[01]'; then ok; else bad "again: checks line 1:flaky with the last row seconds" "$OUT"; fi
+# The checks line shows the seconds of the last row (the pass), and these are fewer than those of the first row
+# (the fail). The test compares the two rows, not a fixed number, so a slow runner cannot fail it (#236).
+S1="$(awk -F'\t' 'NR == 1 { print $3 }' "$C/t/runs/1/checks.tsv")"; S2="$(awk -F'\t' 'NR == 2 { print $3 }' "$C/t/runs/1/checks.tsv")"
+if [[ "$S1" =~ ^[0-9]+$ && "$S2" =~ ^[0-9]+$ ]] && [ "$S2" -lt "$S1" ] && printf '%s\n' "$OUT" | grep -qxF "TRIAL checks 1:flaky:$S2"; then ok
+else bad "again: checks line 1:flaky with the last row seconds" "rows $S1 then $S2; $OUT"; fi
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status pass checks=1/1" ]; then ok; else bad "again: flaky counts as passed" "$OUT"; fi
 CF="$C"
 new_case; arg check=false
