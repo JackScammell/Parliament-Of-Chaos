@@ -1200,7 +1200,7 @@ const cases_ = [
     {
       const T = '2026-01-01T00:05:00Z'
       const DR = o => P.draftRerunDue(Object.assign({ roundLimit: true, isDraft: true, reruns: 0, lastPost: null, lastPostHead: null, head: H5 }, o))
-      for (const [n, o, want] of [['no post', {}, true], ['post for the head', { lastPost: T, lastPostHead: H5 }, false], ['short lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 7) }, false], ['short head', { lastPost: T, lastPostHead: H5, head: H5.slice(0, 7) }, false], ['6-character lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 6) }, true], ['post for another head', { lastPost: T, lastPostHead: H1 }, true], ['post with no head', { lastPost: T, lastPostHead: null }, true], ['head with no post time', { lastPost: null, lastPostHead: H5 }, true], ['unknown head', { lastPost: T, lastPostHead: H5, head: null }, true], ['roundLimit false', { roundLimit: false }, false], ['isDraft false', { isDraft: false }, false], ['reruns 1', { reruns: 1 }, false]])
+      for (const [n, o, want] of [['no post', {}, true], ['post for the head', { lastPost: T, lastPostHead: H5 }, false], ['short lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 7) }, false], ['short head', { lastPost: T, lastPostHead: H5, head: H5.slice(0, 7) }, false], ['6-character lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 6) }, true], ['upper-case lastPostHead', { lastPost: T, lastPostHead: H5.toUpperCase() }, false], ['post for another head', { lastPost: T, lastPostHead: H1 }, true], ['post with no head', { lastPost: T, lastPostHead: null }, true], ['head with no post time', { lastPost: null, lastPostHead: H5 }, true], ['unknown head', { lastPost: T, lastPostHead: H5, head: null }, true], ['roundLimit false', { roundLimit: false }, false], ['isDraft false', { isDraft: false }, false], ['reruns 1', { reruns: 1 }, false]])
         check(`#195 draftRerunDue: ${n} -> ${want}`, DR(o) === want)
       const nq = { lastPost: null, lastPostHead: null, rerunFor: null }
       P.notePost(nq, T, H1)
@@ -1210,8 +1210,11 @@ const cases_ = [
       P.notePost(nq, '2026-01-01T00:06:00Z', undefined)
       check('#195 notePost: a timed post with no head clears lastPostHead', nq.lastPost === '2026-01-01T00:06:00Z' && nq.lastPostHead === null && nq.rerunFor === H5, nq)
       const body = text.slice(text.indexOf('function notePost('), text.indexOf('\n}', text.indexOf('function notePost(')))
-      const writes = s => text.split(s).length - 1
-      check('#195 notePost is the only writer of lastPost and lastPostHead', writes('q.lastPost =') === 1 && writes('q.lastPostHead =') === 1 && body.includes('q.lastPost =') && body.includes('q.lastPostHead ='))
+      // Any assignment to a lastPost or lastPostHead name counts, with any receiver or spacing, and so does Object.assign onto q. Only notePost may assign.
+      const W = /\blastPost(Head)?\s*=(?!=)/g
+      const all = (text.replace(/\/\/.*$/gm, '').match(W) || []).length
+      const inBody = (body.match(W) || []).length
+      check('#195 notePost is the only writer of lastPost and lastPostHead', all === 2 && inBody === 2 && /q\.lastPost\s*=(?!=)/.test(body) && /q\.lastPostHead\s*=(?!=)/.test(body) && !/Object\.assign\(\s*q\b/.test(text), { all, inBody })
     }
     const r = await run(ONE, C1, [[/bot wait 1$/, NR]])
     const wp = r.calls.filter(c => /bot wait \d+$/.test(c.label)).map(c => c.prompt), rp = r.calls.filter(c => /bot rerun \d+$/.test(c.label))
@@ -2929,6 +2932,9 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     const ctl = await run(RESUME, {}, [...base, onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true, posted_at: '2026-01-01T00:07:00Z' }]])
     const cw = ctl.has(/bot wait 1$/) ? ctl.find(/bot wait 1$/).prompt : ''
     check('#195 control: a sync push that posted for the current head gets no second comment', !ctl.has(/bot rerun \d+$/) && cw.includes('2026-01-01T00:07:00Z') && cw.includes(`commit_id is ${H5}`), ctl.calls.map(c => c.label))
+    const cur = await run(RESUME, {}, [...base, [/sync: merge$/, SYCUR]])
+    const uw = cur.has(/bot wait 1$/) ? cur.find(/bot wait 1$/).prompt : ''
+    check('#195 current: a post for the current head and no sync push gets no re-run comment', !cur.has(/bot rerun \d+$/) && uw.includes(`commit_id is ${H1}`) && uw.includes('2026-01-01T00:05:00Z'), cur.calls.map(c => c.label))
     const to = await runS(RESUME, {}, [...base, [/sync: merge$/, (p, k) => (k === 2 ? SYM : SYCUR)], [/bot wait \d+(: slice \d+)?$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }], [/sync: push$/, { head: H5, pushed: true, on_remote: true }]])
     const w2 = to.has(/bot wait 2$/) ? to.find(/bot wait 2$/).prompt : ''
     check('#195 timeout path: wait 1, sync push, one re-run comment, wait 2 for the new head', to.idx(/bot wait 1$/) < to.idx(/sync: push$/) && to.idx(/sync: push$/) < to.idx(/bot rerun \d+$/) && to.idx(/bot rerun \d+$/) < to.idx(/bot wait 2$/) && to.count(/bot rerun \d+$/) === 1 && to.count(/sync: push$/) === 1 && w2.includes(`commit_id is ${H5}`) && to.q(1).result === 'bot-timeout', to.calls.map(c => c.label))

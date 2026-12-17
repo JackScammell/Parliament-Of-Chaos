@@ -1053,10 +1053,11 @@ function notePost(q, postedAt, head) {
 // #195: true = post the re-run comment before the first wait. A round-limit draft gets it unless
 // this run already posted one, with a post time, for the current head (pushUnpushed or a sync push).
 // A post for an older head, a post with no time or no head, or an unknown head does not count.
+// The commit ids are compared in lower case, because an upper-case read-back id is valid (#194).
 function draftRerunDue({ roundLimit, isDraft, reruns, lastPost, lastPostHead, head }) {
   if (!roundLimit || !isDraft || reruns !== 0) return false
   if (!lastPost || !lastPostHead || !head) return true
-  return !sameHead(String(lastPostHead), String(head))
+  return !sameHead(String(lastPostHead).toLowerCase(), String(head).toLowerCase())
 }
 // #235: the script, not the wait agent, checks that the review the wait found is new. A count that is
 // not above the round count, a commit that is not the quest head, or a submitted_at that is not after
