@@ -811,28 +811,37 @@ Each limit counts one run of the command. A local `--charter` file can change th
   Workflow tool cap, and the result line names the limit and the charter key to raise, for example
   `#128 → stopped: budget: the quest agent limit (250 agents) was reached after 241 agents, about $38.10 (PR #137). Run /chaos:quest again for this issue. To allow more, raise budget.max_agents_per_quest in the charter.`
   A later limit (such as a time limit) can use the same check points and the same stop.
-- **The reserve.** Each check keeps back one round of calls for each running quest: every
-  council angle (with `review.extra_angles`), the full panel, the panel choice, the trial
-  runner or tester, the diff and the fixer. With the default contract that is 12 calls. The
-  check before the worktree also keeps back the implementer, its second try and the
-  worktree call. So no quest starts an implementer that its first round must stop. The
-  limits are soft: a round can pass a limit by its reviewer retries, and the last stash
-  read after a stop is one more call.
+- **The reserve.** A check keeps back the calls of one round: every council angle (with
+  `review.extra_angles`), the full panel, the panel choice, the trial runner or tester, the
+  trial-files step, the diff and the fixer. With the default review contract (3 council
+  angles and a panel of at most 5, `.claude/rules/review-contract.md`) and no
+  `review.extra_angles`, one round is 13 calls. Each extra angle adds one call. The quest
+  limits (`budget.max_agents_per_quest`, `budget.max_usd_per_quest`) keep back one round.
+  The run limits (`budget.max_agents`, `budget.max_usd`) keep back the same amount for each
+  quest that runs at the time of the check, and at least one. At the check before the
+  worktree, both keep back the build start in place of one round: the round, the
+  implementer, its second try and the worktree call. So no quest starts an implementer that
+  its first round must stop. So a run-limit check can pass early in a run and stop a quest
+  later, when more quests run at the same time. The Workflow tool cap keeps back at least
+  40 calls, or 6 for each running quest when that is more. The limits are soft: a round can
+  pass a limit by its reviewer retries, and the last stash read after a stop is one more
+  call.
 - **The cost.** The cost is an estimate. Step 7a of the command prices one call of each of
   five groups (builder, review, mechanics, wait and read) with the `/cost-report estimate`
   rules, and passes the prices to the run as `call_usd`
   (`.claude/rules/review-contract.md` "Cost estimate" step 6). The run has no price list of
   its own. The cost reserve is the price of one round by its real mix of calls, not the
   count times the most expensive call. Example: with a builder call at $2.00, a review
-  call at $0.40 and a mechanics call at $0.10, one round costs about $6.10 and the build
-  start (one round, the implementer, its second try and the worktree call) about $10.20.
-  A limit of $15 for each issue starts the build only when the plan cost at most $4.80,
-  and stops the issue at the first round check after about $8.90. A limit of $10 stops
+  call at $0.40 and a mechanics call at $0.10, one round costs about $6.50 and the build
+  start (one round, the implementer, its second try and the worktree call) about $10.60.
+  A limit of $15 for each issue starts the build only when the plan cost at most $4.40,
+  and stops the issue at the first round check after about $8.50. A limit of $10 stops
   the issue after its plan.
 - **Launch warnings.** Before the first agent starts, the run warns when a cost limit cannot
   work: no prices are known (the cost limit is then off; the agent limits still apply), or
   a limit is below one round of calls or below the build start (for `budget.max_usd`: one
-  round, or the build start, for each issue that runs at the same time).
+  round, or the build start, for each issue of the run, or for one issue with `--sequential`).
+  This count can differ from the count at a check, which uses the quests that run at that time.
 - **What you see.** After each stage of each issue, the run logs the agents and the
   estimated cost for that issue and for the run, for example
   `#118 plan done: 41 agents, about $3.20 (run so far: 88 agents, about $7.10)`. The result

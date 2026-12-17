@@ -3541,6 +3541,7 @@ cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async (
 cases_.push(['#160: roundMix and questStats rows', async () => {
   const m = P.roundMix(3, 5)
   check('roundMix: one round counts council + panel + 3 review calls', m.review === 3 + 5 + 3 && m.mechanics === 1 && m.builder === 1, m)
+  check('#212 docs: docs/quest.md names the default round size', docsRaw.replace(/\s+/g, ' ').includes(`one round is ${P.mixCalls(P.roundMix(3, 5))} calls`))
   const hostile = { n: 1, outcome: 'handed-over', stopReason: null, trialTimes: [12, -1, 1.5, 'x', true, 30], filesTimes: [7, null, true], roundTimes: [
     { stage: 'oops: /Users/x', bot_round: 0, round: 2, seconds: 90, trials: 1, trial_seconds: -1, files_seconds: 1.5, serial: 'yes', path: '/Users/x' },
     { stage: 'build', bot_round: 0, round: 3, seconds: -1, trials: 1, trial_seconds: 5, files_seconds: 5, serial: false }] }

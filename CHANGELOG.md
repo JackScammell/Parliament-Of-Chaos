@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest docs: the limit reserve (#212).** The guide now says that one round is 13 calls only with the default review contract and no extra angles, and that the run limits keep back one round for each quest that runs at the time of the check. The old figure of 12 calls left out the trial-files step (#160). The cost example uses the 13-call round, and the launch-warning text says that it counts every issue of the run.
+
 ## [1.42.0] - 2026-12-17
 
 ### Added
