@@ -65,7 +65,7 @@ those values in step. A third copy here would drift.
   repository share one stash list with the checkout of the person. To compare with and without
   a change, make a throwaway detached worktree at a new folder that does not exist yet
   (`git worktree add --detach <issue-dir>/cmp-<k> <commit>`, where `<k>` is a label of letters,
-  digits and hyphens that is not yet used in `<issue-dir>`), run the check there, then remove
+  digits and hyphens), run the check there, then remove
   only that folder, and only if your add command made it
   (`git worktree remove --force <issue-dir>/cmp-<k>`). *(in code)*
 - Outside `/chaos:quest`, `<issue-dir>` is a new folder under the system temp folder; never a
@@ -110,7 +110,7 @@ from code. Known limit 9 in docs/trial.md says the same for the guard.
   repository share one stash list with the checkout of the person. To compare with and without
   a change, make a throwaway detached worktree at a new folder that does not exist yet
   (`git worktree add --detach <issue-dir>/cmp-<k> <commit>`, where `<k>` is a label of letters,
-  digits and hyphens that is not yet used in `<issue-dir>`), run the check there, then remove
+  digits and hyphens), run the check there, then remove
   only that folder, and only if your add command made it
   (`git worktree remove --force <issue-dir>/cmp-<k>`). *(in code)*
 - Outside `/chaos:quest`, `<issue-dir>` is a new folder under the system temp folder; never a

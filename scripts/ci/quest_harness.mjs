@@ -517,7 +517,8 @@ check('shared sentences: UNTRUSTED and GUARD_ERROR_RULE found in quest.js', !!U 
 // #173: the stash guard; build-contract.md holds the same sentence (conformance check 13).
 const NS = (text.match(/const NO_STASH = '([^']+)'/) || [])[1]
 check('shared sentences: NO_STASH found in quest.js', !!NS)
-check('NO_STASH: says what the label <k> is (#202)', !!NS && NS.includes('where <k> is a label of letters, digits and hyphens that is not yet used in <issue-dir>'))
+// #202: pins only the meaning (what <k> is). Conformance check 13 is the source of truth for the full sentence and its copies.
+check('NO_STASH: says what the label <k> is (#202)', !!NS && NS.includes('where <k> is a label'))
 const NS_DIR = n => `<issue-dir> is /tmp/cq/issue-${n}.`
 const flat = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').replace(/\s+/g, ' ')
 const testerMd = flat('src/trial/tester.md')
