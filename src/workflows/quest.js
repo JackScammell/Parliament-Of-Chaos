@@ -523,8 +523,19 @@ function sameHead(a, b) { return sameSha(a, b) || sameSha(b, a) }
 // fields. writeDiff() and readHead() both use them. descends is left out on an unclear answer.
 // SHA40: a full SHA, 40 lowercase hex characters (FULL_SHA below the quest main marker is the same).
 const SHA40 = /^[0-9a-f]{40}$/
+// One test for a full SHA: HEAD_READ, headCheck and pushedHeadNote all use it, so the skip and the warning agree.
+function isFullSha(x) { return SHA40.test(String(x || '')) }
+// #196: the run warning when a stored pushed head is not a full SHA (headCheck() and HEAD_READ
+// then skip the ancestry check), or '' for a full SHA. The text shows the value only when the whole
+// value is hex (lower-cased, first 9 characters); else "none" (empty) or "invalid". Agent text never reaches it.
+function pushedHeadNote(n, head) {
+  if (isFullSha(head)) return ''
+  const h = String(head || '').toLowerCase()
+  const shown = !h ? 'none' : /^[0-9a-f]+$/.test(h) ? h.slice(0, 9) : 'invalid'
+  return `#${n}: pushed head ${shown} is not a full SHA; ancestry check skipped`
+}
 function HEAD_READ(q) {
-  const pushed = SHA40.test(String(q.pushedHead || '')) ? ` Run git -C ${q.wt} merge-base --is-ancestor ${q.pushedHead} HEAD: return descends true on exit 0 and false on exit 1; on any other exit leave descends out.` : ''
+  const pushed = isFullSha(q.pushedHead) ? ` Run git -C ${q.wt} merge-base --is-ancestor ${q.pushedHead} HEAD: return descends true on exit 0 and false on exit 1; on any other exit leave descends out.` : ''
   return `Read the worktree head: run git -C ${q.wt} rev-parse HEAD (return it as head, the full 40-character SHA) and git -C ${q.wt} symbolic-ref --short -q HEAD (return it as branch, "" when it prints nothing).${pushed} The quest branch is \`${q.branchName}\`. Change nothing.`
 }
 // plain objects: STR/BOOL are declared below the quest main marker (TDZ)
@@ -532,12 +543,13 @@ const HEAD_FIELDS = { head: { type: 'string' }, branch: { type: 'string' }, desc
 // The only place that judges a head. pinned: sync and after, where the head is never adopted.
 // expected: the quest's head; measured: the head the trial measured (unset for the loop read);
 // read: the git read ({ head, branch, descends }); branch: the quest branch; pushed: the last pushed head
-// (used only when it is a full SHA, as in HEAD_READ: a short pushed head is treated as unset).
+// (used only when it is a full SHA, as in HEAD_READ: a short pushed head is treated as unset;
+// storePushedHead() warns when it stores one, #196).
 // Results: same, pinned, moved (positive evidence only), unclear, adopt, rerun (the head moved after the trial).
 function headCheck({ pinned, expected, measured, read, branch, pushed }) {
   if (measured && expected && sameHead(measured, expected)) return 'same'
   if (pinned) return 'pinned'
-  if (!SHA40.test(String(pushed || ''))) pushed = ''
+  if (!isFullSha(pushed)) pushed = ''
   const r = read || {}
   const rb = typeof r.branch === 'string' ? r.branch : ''
   if ((rb && rb !== branch) || (pushed && r.descends === false)) return 'moved'
@@ -1499,6 +1511,13 @@ const S = {
 const resolved = resolveCharter(A.charter_raw)
 const C = resolved.charter
 const warnings = resolved.warnings.slice()
+// #196: the only writer of q.pushedHead (a source check in quest_harness.mjs enforces it).
+// A value that is not a full SHA gives one warning; the same warning is not repeated.
+function storePushedHead(q, head) {
+  q.pushedHead = head
+  const w = pushedHeadNote(q.n, head)
+  if (w && !warnings.includes(w)) warnings.push(w)
+}
 // #183: the expected USD of one call in each price group, from Step 7a (review-contract.md "Cost estimate" step 6).
 // Not valid (a missing key, a negative value, a string, all zeros): the run counts agents only.
 const CALL_GROUPS = ['builder', 'review', 'mechanics', 'wait', 'read']
@@ -2725,7 +2744,7 @@ async function runTrial(q, ctx) {
     const c = headCheck({ expected: q.head, measured: first.head, read, branch: q.branchName, pushed: q.pushedHead })
     if (c === 'moved') throw movedStop(q.head, read.head)
     if (c === 'adopt') {
-      warnings.push(`#${q.n} trial ${first.run}: the expected head was stale; git and the trial agree on ${String(first.head).slice(0, 7)}`)
+      warnings.push(`#${q.n} trial ${first.run}: the expected head was stale; git and the trial agree on ${read.head.slice(0, 7)}`)
       q.head = read.head
       delete first.headDiff
       delete first.expected
@@ -2960,7 +2979,7 @@ async function shipStage(q) {
   q.pr = r.pr
   q.url = r.url || ''
   q.head = r.head
-  q.pushedHead = r.head
+  storePushedHead(q, r.head)
   if (block) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
 }
 
@@ -3022,7 +3041,7 @@ async function shipDraft(q, stop) {
   q.pr = r.pr
   q.url = r.url || ''
   q.head = pushed
-  q.pushedHead = pushed
+  storePushedHead(q, pushed)
   q.roundLimit = true
   if (block) {
     q.trialBlockHead = q.trial.head
@@ -3256,7 +3275,7 @@ Return head (the new head, the full 40-character SHA), pushed, on_remote, push_r
     if (p.push_rejected || (toFix.length && p.on_remote === false)) throw new Stop('push-failed')
     if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
     q.head = p.head || q.head
-    q.pushedHead = q.head
+    storePushedHead(q, q.head)
     notePost(q, p.posted_at, q.head)
   }
 }
@@ -3281,7 +3300,7 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   if (p.push_rejected || p.on_remote === false) throw new Stop('push-failed')
   if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
   q.head = p.head || q.head
-  q.pushedHead = q.head
+  storePushedHead(q, q.head)
   notePost(q, p.posted_at, q.head)
 }
 
@@ -3438,7 +3457,7 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   if (typeof p.head !== 'string' || !FULL_SHA.test(p.head) || !sameSha(p.head, mergeHead)) throw new Stop('push-failed', { note: 'the pushed head is not the merge commit: check the branch and the worktree: needs a person' })
   if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
   q.head = mergeHead
-  q.pushedHead = mergeHead
+  storePushedHead(q, mergeHead)
   notePost(q, p.posted_at, mergeHead)
   q.syncs++
   const add = n => { if (!q.syncNotes.includes(n)) q.syncNotes.push(n) }
@@ -3699,7 +3718,7 @@ const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start =
   else {
     if (wt.mid_merge === true) throw new Stop('sync-failed', { note: MID_NOTE })
     if (wt.ahead > 0) await pushUnpushed(q)
-    else q.pushedHead = q.head
+    else storePushedHead(q, q.head)
     await syncStage(q)
   }
   await botAndAfter(q)
