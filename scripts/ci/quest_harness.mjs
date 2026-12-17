@@ -3615,6 +3615,20 @@ cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async (
   g.done()
   check('trial: a reviewer error in a parallel round waits for the trial, then the quest ends with error and no fixer runs', boom.has(/trial 2: runner$/) && Number.isFinite(boom.endSeq(/trial 2: runner$/)) && boom.q(1).result === 'error' && !boom.has(/build fix r2$/), [boom.q(1).result, boom.calls.map(c => c.label)])
 }])
+cases_.push(['#212: docs reserve figures match roundMix', async () => {
+  const mx = P.roundMix(Math.max(CONTRACTS.review.council.plan.length, CONTRACTS.review.council.build.length), CONTRACTS.review.panel.max_in_loop)
+  const bm = Object.assign({}, mx, { builder: mx.builder + 2, mechanics: mx.mechanics + 1 })
+  const ru = P.mixUsd(mx, PR183), bu = P.mixUsd(bm, PR183)
+  const flat = docsRaw.replace(/\s+/g, ' ')
+  check('#212 docs: docs/quest.md names the default round size', flat.includes(`one round is ${P.mixCalls(mx)} calls`), P.mixCalls(mx))
+  check('#212 docs: the cost example matches mixUsd', [`one round costs about $${ru.toFixed(2)}`, `about $${bu.toFixed(2)}`, `at most $${(15 - bu).toFixed(2)}`, `after about $${(15 - ru).toFixed(2)}`].every(t => flat.includes(t)) && bu > 10, [ru, bu])
+  // The figures 40 and 6 must match Math.max(40, 6 * running) in limitWhy (src/workflows/quest.js).
+  const toolText = 'The Workflow tool cap keeps back at least 40 calls, or 6 for each running quest when that is more'
+  const questText = 'limits (`budget.max_agents_per_quest`, `budget.max_usd_per_quest`) keep back one round'
+  check('#212 docs: the tool cap reserve is pinned', flat.includes(toolText), toolText)
+  check('#212 docs: the quest limits keep back one round', flat.includes(questText), questText)
+  check('#212 docs: the run limits keep back one round for each running quest', flat.includes('keep back the same amount for each quest that runs at the time of the check, and at least one'))
+}])
 cases_.push(['#160: roundMix and questStats rows', async () => {
   const m = P.roundMix(3, 5)
   check('roundMix: one round counts council + panel + 3 review calls', m.review === 3 + 5 + 3 && m.mechanics === 1 && m.builder === 1, m)
