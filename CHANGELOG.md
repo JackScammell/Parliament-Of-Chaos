@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Build contract: the label in the comparison folder name (#202).** The no-stash rule now says that `<k>` in `<issue-dir>/cmp-<k>` is a label of letters, digits and hyphens. The quest prompt and the build contract use the same words.
+
 ## [1.42.0] - 2026-12-17
 
 ### Added
