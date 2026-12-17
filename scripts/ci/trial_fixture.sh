@@ -10,6 +10,7 @@
 # example.test and 127.0.0.1.
 # Test processes carry the run token, so two copies can run at once (#174).
 # Each copy reserves its app port, so two copies never share a port (#185).
+# The reservation folder is TRIAL_PORT_DIR, default ${TMPDIR:-/tmp}/chaos-trial-ports-<uid>.
 # ============================================================================
 set -uo pipefail
 # Tests only (#185): names a function that gives pick_port its candidate ports. Cleared, so a value in the environment never reaches a real run.
@@ -117,16 +118,27 @@ left() { [ -n "$(matches "$1")" ]; }
 # GONE_SECONDS (default 20, read at call time), so a slow machine gets the same time, not the same count
 # of tries (#163). Shared budget: after the first gone that reaches its deadline, later calls in this copy
 # wait at most 5 s (GONE_SPENT=1), so a leak at every site costs about 20 + 8 x 5 s.
+# The first time-out prints "gone: budget spent at <name> ..." (#193). A later time-out names that first wait,
+# because a later fail on the short wait may only follow from it. Read the first one first.
 # Rule: a gone target sleeps at least GONE_SECONDS + 10 s, so a process that trial.sh really leaves behind
 # is still alive at the deadline. The only exceptions are the two controls of "gone: waits by the clock",
 # which wait for a process to end on purpose.
 GONE_SPENT=""
+GONE_FIRST="" # the name of the first wait that timed out; set only together with GONE_SPENT
 gone() {
   local limit="${GONE_SECONDS:-20}" end
   [ -n "$GONE_SPENT" ] && [ "$limit" -gt 5 ] && limit=5
   end=$(( $(date +%s) + limit ))
   while left "$1"; do
-    [ "$(date +%s)" -ge "$end" ] && { GONE_SPENT=1; return 1; }
+    if [ "$(date +%s)" -ge "$end" ]; then
+      if [ -z "$GONE_SPENT" ]; then
+        echo "gone: budget spent at $1 after $limit s; later waits get at most 5 s"
+        GONE_SPENT=1; GONE_FIRST="$1"
+      else
+        echo "gone: $1 still runs after $limit s; it may follow from the budget spent at $GONE_FIRST"
+      fi
+      return 1
+    fi
     sleep 0.25
   done
   return 0
@@ -420,14 +432,16 @@ ln -s "$$" "$PD/41008"; PORT_DIR="$PD" PORT_OK=0 release_ports
 if [ -L "$PD/41008" ]; then ok; else bad "port: an unsafe folder: release removes nothing"; fi
 rm -f "$PD/41008"
 # Negative control for own_app: an app that serves another copy's token on a port of this copy.
-QHELD=1; Q="$(pick_port)" || { bad "port: negative control: no port reserved (exit $?)"; QHELD=0; Q="$(free_port)"; }
+QHELD=1; Q="$(pick_port)" || { bad "port: negative control: no port reserved (exit $?)" "later port cases may fail because of this"; QHELD=0; Q="$(free_port)"; }
 mkdir -p "$WORK/other"; printf '%s' "$OTHER_TOK" > "$WORK/other/copy.$TOK"
 (cd "$WORK/other" && exec python3 -m http.server --bind 127.0.0.1 "$Q") >/dev/null 2>&1 & QPID=$!; PIDS="$PIDS $QPID"
-END=$(( $(date +%s) + 15 )); GOT=""
+# The wait stops early when the server has ended (#204): it will never answer, so more waiting cannot help.
+END=$(( $(date +%s) + 15 )); GOT=""; QDIED=0
 while [ "$(date +%s)" -lt "$END" ]; do
-  GOT="$(app_token "$Q" 1)"; [ "$GOT" = "$OTHER_TOK" ] && break; sleep 0.1
+  GOT="$(app_token "$Q" 1)"; [ "$GOT" = "$OTHER_TOK" ] && break; alive "$QPID" || { QDIED=1; break; }; sleep 0.1
 done
-if [ "$GOT" != "$OTHER_TOK" ]; then bad "port: negative control: the other app did not answer"
+if [ "$GOT" != "$OTHER_TOK" ] && [ "$QDIED" = 1 ]; then bad "port: negative control: the other app's server ended before it answered" "port $Q"
+elif [ "$GOT" != "$OTHER_TOK" ]; then bad "port: negative control: the other app did not answer in 15 s"
 else own_app "$Q"; RC=$?; [ "$RC" -eq 1 ] && ok || bad "port: another copy's app is not this copy's app" "own_app exit $RC, want 1"; fi
 # Remove only a link this copy made: a fallback Q from free_port may be held by another copy.
 kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; [ "$QHELD" = 1 ] && rm -f "$PORT_DIR/$Q"
@@ -438,7 +452,7 @@ mkdir -m 755 "$WORK/wide"
 if port_dir_ok "$WORK/wide" && [ "$(ls -ld "$WORK/wide" | cut -c1-10)" = "drwx------" ]; then ok; else bad "port: a 755 reservation folder ends at mode 700" "$(ls -ld "$WORK/wide" | cut -c1-10)"; fi
 
 # ---------- app and checks ----------
-P="$(pick_port)" || { bad "port: no port reserved (exit $?)" "${PORT_DIR##*/}"; P="$(free_port)"; }
+P="$(pick_port)" || { bad "port: no port reserved (exit $?)" "${PORT_DIR##*/}; later app and port cases may fail because of this"; P="$(free_port)"; }
 new_case
 printf '%s' "$TOK" > "$C/wt/copy.$TOK"
 arg "start=python3 -m http.server --bind 127.0.0.1 $P"; arg "ready=http://127.0.0.1:$P/"; arg "url=http://127.0.0.1:$P/"
@@ -619,8 +633,13 @@ if [ "$RC" -eq 0 ] && [ $(( T1 - T0 )) -ge 10 ]; then ok; else bad "gone: waits 
 wait "$GPID" 2>/dev/null
 S="$(tname 45)"; $S & GPID=$!; PIDS="$PIDS $GPID"
 for _ in $(seq 1 20); do left "$S" && break; sleep 0.25; done
-T0=$(date +%s); ( GONE_SPENT=; GONE_SECONDS=3 gone "$S" ); RC=$?; T1=$(date +%s)
+T0=$(date +%s); GMSG="$( GONE_SPENT=; GONE_SECONDS=3 gone "$S" )"; RC=$?; T1=$(date +%s)
 if [ "$RC" -eq 1 ] && [ $(( T1 - T0 )) -ge 3 ] && [ $(( T1 - T0 )) -lt 15 ]; then ok; else bad "gone: returns 1 at its deadline" "rc $RC after $(( T1 - T0 )) s"; fi
+# The messages of #193: the first time-out names its wait, and a later one names that first wait.
+if [ "$GMSG" = "gone: budget spent at $S after 3 s; later waits get at most 5 s" ]; then ok; else bad "gone: the first time-out names its wait" "$GMSG"; fi
+# Two time-outs in one subshell: the second names the first, so the handover is tested, not set by hand.
+GMSG="$( GONE_SPENT=; GONE_FIRST=; GONE_SECONDS=1; gone "$S" >/dev/null; gone "$S" )"; RC=$?
+if [ "$RC" -eq 1 ] && [ "$GMSG" = "gone: $S still runs after 1 s; it may follow from the budget spent at $S" ]; then ok; else bad "gone: a later time-out names the first wait" "rc $RC: $GMSG"; fi
 reap "$S"; wait "$GPID" 2>/dev/null
 # The seconds come from the third column of checks.tsv, exactly.
 new_case; arg check=true; arg check=true
