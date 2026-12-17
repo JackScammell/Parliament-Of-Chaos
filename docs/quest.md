@@ -818,11 +818,11 @@ Each limit counts one run of the command. A local `--charter` file can change th
   `review.extra_angles`, one round is 13 calls. Each extra angle adds one call. The quest
   limits (`budget.max_agents_per_quest`, `budget.max_usd_per_quest`) keep back one round.
   The run limits (`budget.max_agents`, `budget.max_usd`) keep back the same amount for each
-  quest that runs at the time of the check, and at least one. At the check before the
-  worktree, both keep back the build start in place of one round: the round, the
-  implementer, its second try and the worktree call. So no quest starts an implementer that
-  its first round must stop. So a run-limit check can pass early in a run and stop a quest
-  later, when more quests run at the same time. The Workflow tool cap keeps back at least
+  quest that runs at the time of the check, and at least one. A run-limit check can
+  therefore pass early in a run and stop a quest later, when more quests run at the same
+  time. At the check before the worktree, both keep back the build start in place of one
+  round: the round, the implementer, its second try and the worktree call. So no quest
+  starts an implementer that its first round must stop. The Workflow tool cap keeps back at least
   40 calls, or 6 for each running quest when that is more. The limits are soft: a round can
   pass a limit by its reviewer retries, and the last stash read after a stop is one more
   call.

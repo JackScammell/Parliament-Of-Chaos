@@ -1657,9 +1657,9 @@ function fallbackNotes(q) {
 // #183: every run limit, in order: the Workflow tool cap, the quest limits, the run limits. The
 // Workflow tool cap keeps back max(40, 6 x running) calls. The quest limits keep back the calls
 // (and USD) of one round (mix). The run limits keep back one round for each running quest, at
-// least one. Returns null or
-// { reason, detail }. A limit stops a quest only at a check point (limitCheck), never inside an
-// agent call; #165 can add its own branch here and reuse the check points and the result line.
+// least one. Returns null or { reason, detail }. A limit stops a quest only at a check point
+// (limitCheck), never inside an agent call; #165 can add its own branch here and reuse the check
+// points and the result line.
 function limitWhy(q, mix = ROUND_MIX) {
   if (AGENT_LIMIT - calls < Math.max(40, 6 * running)) return { reason: 'budget', detail: { limit: 'tool', used: calls, usd: runUse.usd, max: AGENT_LIMIT } }
   const rs = { calls: mixCalls(mix), usd: mixUsd(mix, callUsd) }
