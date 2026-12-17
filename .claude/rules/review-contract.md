@@ -161,8 +161,8 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    `/chaos:quest` adds `, <m> mechanics agent calls on Sonnet, <w> Haiku calls and <d> bot read
    calls on Opus` before the full stop. <m> counts every expected Sonnet call.
    <d> is one for each expected bot round (worst case: `bot.max_rounds`). <w> is one bot wait for
-   each expected bot round. In the worst case each bot wait is ceil(`bot.wait_minutes` / 10)
-   Haiku calls (the wait slices, #222), and the worst case adds one bot rerun call and one more
+   each expected bot round. In the worst case each bot wait is ceil(`bot.wait_minutes` / 10) + 2
+   Haiku calls (the wait slices, #222; 8 at the default 60), and the worst case adds one bot rerun call and one more
    bot wait to <w> in each quest run: a re-run happens at most once in a run. The expected <m> counts one
    `sync: merge` for each quest when the charter allows a merge (none when it does not, #222),
    and one more for a resumed pull request. The worst case counts

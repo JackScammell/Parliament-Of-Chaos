@@ -356,25 +356,35 @@ In the bot loop, after each bot review, in this order:
 
    The script, not the wait agent, decides when the wait ends (#222). One wait
    is a row of slices: each slice is one Haiku call (`bot wait <k>`, then
-   `bot wait <k>: slice <s>`) that polls the pull request state and the
-   reviews about every 30 seconds for a fixed time, 10 minutes. A slice ends
-   early only when the target review appears or the pull request is no longer
-   open. Else it reports the number of matching bot runs and how many still
-   run, and the script decides:
+   `bot wait <k>: slice <s>`) that polls the reviews about every 30 seconds
+   for the length the script gives it (10 minutes, or less as below). It reads
+   the pull request state at the start of the slice and then about every 2
+   minutes; a failed state read is no reason to return. A slice returns early
+   when the target review appears, when the pull request is merged or closed,
+   or when every matching bot run has completed (not in the grace slice). It
+   reports the number of matching bot runs and how many still run. The script
+   charges each slice its real minutes (from the start and end times that each
+   agent reports), at most the length it gave, and decides:
 
    - the review is there: the bot read follows;
    - the pull request is merged or closed: the quest stops (`pr-merged` or
      `pr-closed`);
    - no matching run after 10 minutes: the re-run rule below;
-   - every matching run has ended with no review: one more slice of 5
-     minutes, and if the runs are still all done with no review, the wait
-     ends;
+   - every matching run has completed with no review, for the first time in
+     this wait: one grace slice of 5 minutes, which does not return early for
+     completed runs. When every matching run has completed again after the
+     grace slice, the wait ends;
    - `bot.wait_minutes` is used up: the wait ends (the last slice is cut to
      the minutes left);
-   - a slice gives no result or no run counts: the wait ends;
+   - the wait has run ceil(`bot.wait_minutes` / 10) + 2 slices (8 at the
+     default 60): the wait ends;
+   - a slice gives no result: the wait ends;
+   - a slice gives no run counts, or counts that do not add up: the script
+     decides nothing from it and runs one more slice;
    - else: one more slice.
 
-   A later slice counts the runs from the start of the first slice. With a rerun comment,
+   Without a rerun comment, a later slice counts issue_comment runs from the
+   start of the first slice, not from its own start. With a rerun comment,
    only issue_comment runs created at or after the comment minus 60 seconds
    count. Without one, a pull_request run for the PR head counts (after the
    first bot round of this run, only a run created after the newest bot
@@ -475,9 +485,9 @@ These hand-overs keep the stop reason of the bot loop (for example
 
 A person can merge or close the pull request while the quest runs (#222). The quest reads the
 state (`gh pr view <pr> --json state`) as the first step of each sync with the base branch,
-of each push (a bot round push, a push of unpushed commits and a sync push) and in each poll of
-each bot wait slice. A merged or closed pull request stops the quest at once, with no sync, no
-push, no rerun comment and no more bot wait:
+of each push (a bot round push, a push of unpushed commits and a sync push) and of the
+hand-over, and in each bot wait slice. A merged or closed pull request stops the quest at once,
+with no sync, no push, no rerun comment, no hand-over and no more bot wait:
 
 - **Merged:** the result is `already-merged` (stop reason `pr-merged`), and the line says
   `#<n> → already merged: PR #<pr> (merged while the quest ran; the quest stopped)`. This is not
@@ -485,10 +495,17 @@ push, no rerun comment and no more bot wait:
 - **Closed:** the quest stops with `pr-closed`. Reopen the pull request and run `/chaos:quest`
   again to go on, or leave it closed.
 
-Fix commits of a bot round, or a local sync merge commit, that were not pushed stay in the
-worktree. Any other answer from the state read (`OPEN`, or no answer) goes on as before. The
-merge check and the merge step do not read the state: a pull request that is merged between the
-last state read and the merge step is handed over (`not mergeable: needs a person`).
+Fix commits of a bot round that were not pushed stay in the worktree. After a merge the line
+then ends with `unpushed local commits after <sha>: the merged PR does not hold them: needs a
+person`. A local sync merge commit stays in the worktree too; after a close the line says so.
+
+A failed state read is read once more and then the step goes on as before, so a gh error never
+stops the quest by itself. When a push step stops on any other state text, the quest treats the
+push as not done and stops with `push-failed`; a sync step stops with `sync-failed`. The merge
+check and the merge step do not read the state. A pull request that a person merges after the
+last state read reaches the merge step, and the result depends on what that step reports. Most
+often it is a hand-over with `not mergeable: needs a person`. The cleanup checks on GitHub that
+a pull request is merged before it removes anything.
 
 Other stop reasons that the script reports (the `stop_reason` of the quest):
 
@@ -501,7 +518,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `critical-unfixed` | A fixer or the bot triage could not fix a critical finding. |
 | `fix-not-working` | A fixed bot finding returned a third time. |
 | `bot-cap` | The bot round limit was reached with open findings. |
-| `bot-timeout` | No bot review within `bot.wait_minutes`, or the bot runs ended with no review (see the bot wait above). |
+| `bot-timeout` | The bot wait ended with no review: `bot.wait_minutes` was used up, the slice cap was reached, every bot run ended with no review, a slice gave no result, or no bot run started and no re-run was allowed (see the bot wait above). The line names the reason: `no bot review on PR #<pr> (the wait ended: <reason>)`. |
 | `pr-merged` | A person merged the pull request while the quest ran. The result is `already-merged`, not a failure. See [A pull request that a person merges or closes](#a-pull-request-that-a-person-merges-or-closes). |
 | `pr-closed` | A person closed the pull request while the quest ran. Reopen it and run `/chaos:quest` again, or leave it closed. |
 | `merge-conflict` | The base branch conflicts with the branch in a lock file or in a version file with no target version, the resolve agent could not resolve it, a path could not be read, or the resolved merge failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
