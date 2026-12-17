@@ -1044,10 +1044,20 @@ function rerunRefusal({ reviews, botRound, maxRounds, head, rerunFor, reruns }) 
   if (Math.max(reviews, botRound) >= maxRounds) return 'round cap'
   return head && rerunFor === head ? 'same head' : ''
 }
-// Every step that posts the re-run comment records the post time and the head that got it.
+// Records a re-run post. rerunFor takes the head even when the post has no time (rerunRefusal's
+// same-head rule). lastPost and lastPostHead change together, and only when the post has a time (#195 draftRerunDue).
 function notePost(q, postedAt, head) {
-  q.lastPost = postedAt || q.lastPost
+  if (postedAt) { q.lastPost = postedAt; q.lastPostHead = head || null }
   q.rerunFor = head || q.rerunFor
+}
+// #195: true = post the re-run comment before the first wait. A round-limit draft gets it unless
+// this run already posted one, with a post time, for the current head (pushUnpushed or a sync push).
+// A post for an older head, a post with no time or no head, or an unknown head does not count.
+// The commit ids are compared in lower case, because an upper-case read-back id is valid (#194).
+function draftRerunDue({ roundLimit, isDraft, reruns, lastPost, lastPostHead, head }) {
+  if (!roundLimit || !isDraft || reruns !== 0) return false
+  if (!lastPost || !lastPostHead || !head) return true
+  return !sameHead(String(lastPostHead).toLowerCase(), String(head).toLowerCase())
 }
 // #235: the script, not the wait agent, checks that the review the wait found is new. A count that is
 // not above the round count, a commit that is not the quest head, or a submitted_at that is not after
@@ -1569,16 +1579,14 @@ let running = 0
 function newUse() { return { calls: 0, usd: callUsd ? 0 : null } }
 const runUse = newUse()
 async function call(prompt, opts, tally) { calls++; if (tally) tally.calls++; noteUse(opts, tally); return agent(prompt, opts) }
-// #183: count one call for its quest, its stage and the run. The owner is opts.quest (timed() sets it;
-// the direct call sites pass it with qo()). Only when it is missing does the label prefix of L() name the quest.
+// #183: count one call for its quest, its stage and the run. The owner is opts.quest only (timed() sets it;
+// the direct call sites pass it with qo()). A call with no opts.quest counts only for the run (#213).
 function noteUse(opts, tally) {
   const o = opts || {}
   const usd = callUsd ? callUsd[callGroup(o, tally)] : 0
   runUse.calls++
   if (callUsd) runUse.usd += usd
-  const m = typeof o.quest === 'number' ? null : String(o.label || '').match(/^#(\d+) /)
-  const n = typeof o.quest === 'number' ? o.quest : (m ? Number(m[1]) : null)
-  const q = n === null ? null : quests.find(x => x.n === n)
+  const q = typeof o.quest === 'number' ? quests.find(x => x.n === o.quest) : null
   if (!q) return
   const key = q.stage || 'start'
   const st = q.use.stages[key] || (q.use.stages[key] = newUse())
@@ -1718,7 +1726,6 @@ function fence(x) {
   const text = (typeof x === 'string' ? x : JSON.stringify(x, null, 1)).replace(/```/g, '` ` `')
   return `${UNTRUSTED}\n\`\`\`\n${text}\n\`\`\``
 }
-// The label prefix #<n> is also the fallback owner of a call for the count (noteUse, #183) when opts.quest is missing.
 function L(q, s) { return `#${q.n} ${s}` }
 // #183: the opts of a direct call() of quest q: the owner for the count (noteUse) and the label.
 function qo(q, label, rest) { return Object.assign({ quest: q.n, label: L(q, label) }, rest) }
@@ -3074,8 +3081,9 @@ async function botStage(q) {
   if (!C.bot.enabled) return 'no-bot'
   setStage(q, 'bot')
   // #164: the review bot does not start on a draft PR. A round-limit draft gets the re-run comment
-  // before the first wait, unless this run already posted one (pushUnpushed or a sync push).
-  if (q.roundLimit && q.isDraft && q.reruns === 0 && !q.lastPost) {
+  // before the first wait, unless this run already posted one for the current head (pushUnpushed or a
+  // sync push). #195: a post for an older head does not count.
+  if (draftRerunDue(q)) {
     limitCheck(q)
     const x = await postRerun(q, `bot rerun ${q.waits}`)
     if (x && x.posted === true) { q.reruns++; notePost(q, x.posted_at, q.head) }
@@ -3636,7 +3644,10 @@ const quests = A.issues.map(i => ({
   prState: i.pr_state || null, planCommentIds: i.plan_comment_ids || [], answers: Array.isArray(i.answers) ? i.answers : [],
   dir: `${A.work_dir}/issue-${i.n}`, limits: [], nextKl: 1, fixed: [], files: null, realFiles: null, prFiles: [],
   botRound: 0, botVerdict: '', waits: 0, open: [], dropped: [], planUrls: [], detail: {}, building: false,
-  wt: null, head: null, pushedHead: null, lastPost: null, rerunFor: null, reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, overlapsMerged: false, trial: null, fallbacks: [], crashes: [], unpushedFixes: false, marks: [], loops: [], roundVerdicts: [], botRounds: [], seen: [],
+  wt: null, head: null, pushedHead: null,
+  // rerunFor = head of the last re-run post, timed or not (the same-head rule); lastPostHead = head of the post whose time is in lastPost (the #195 draft guard).
+  lastPost: null, lastPostHead: null, rerunFor: null,
+  reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, overlapsMerged: false, trial: null, fallbacks: [], crashes: [], unpushedFixes: false, marks: [], loops: [], roundVerdicts: [], botRounds: [], seen: [],
   scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, reviewerRuns: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null, trialFiles: null, trialTimes: [], filesTimes: [], roundTimes: [],
   builder: null, syncs: 0, syncNotes: [], syncResolved: [],
   use: Object.assign(newUse(), { stages: {} }), stageReported: '',
