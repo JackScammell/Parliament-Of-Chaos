@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, waitNext, waitSliceCap, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -202,6 +202,13 @@ check('lowOnly: all Low is true; empty list is true; Medium and missing severity
 check('loopDecision: a missing lowFrom throws', (() => { try { P.loopDecision({ round: 3, cap: 6, results: [], limits: [], pos: [0, 0, 0] }); return false } catch (e) { return /lowFrom required/.test(e.message) } })())
 const forged = LD([{ angle: 'a', floor: false, result: { verdict: 'CLOSED', findings: [] } }], [], 3)
 check('loopDecision: a CLOSED verdict with no carried mark is not done', !forged.pass, forged)
+
+// #221: floor_approved and low_fix. Null-safe, so on code without them these fail as checks and do not throw.
+const fa = LD([R('fl', 'APPROVE', [], true), R('trial', 'APPROVE', [], true), R('a', 'APPROVE-WITH-NOTES', [LOW(1)])], [], 1, 6, 2)
+check('loopDecision: floor_approved lists an approving floor angle (and an approving trial angle) and keeps both in rerun_angles', (fa.floor_approved || []).includes('fl') && (fa.floor_approved || []).includes('trial') && !(fa.floor_approved || []).includes('a') && fa.rerun_angles.includes('fl') && fa.rerun_angles.includes('trial'), fa)
+check('loopDecision: low_fix is true only for another-round with only Low findings, no REJECT and no silent reviewer', fa.low_fix === true && fa.reason === 'another-round' && LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)])], [], 2, 6, 2).low_fix === false && LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1, 'medium')])], [], 1, 6, 2).low_fix === false && LD([R('a', 'APPROVE')], [], 1, 6, 2).low_fix === false)
+check('loopDecision: a REJECT with only Lows has low_fix false', LD([R('a', 'REJECT', [LOW(1)])], [], 1, 6, 2).low_fix === false)
+check('loopDecision: a silent reviewer (vacuous) next to Lows has low_fix false', LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)]), R('b', null)], [], 1, 6, 2).low_fix === false)
 
 // #157: the bot-fix scope filter and the council gate.
 const FS = (sev, file, extra = {}) => Object.assign({ id: `f-${sev}-${file || 'none'}`, severity: sev, what: `Problem in ${file}`, where: file === undefined ? { section: 's' } : { file, line: 1 } }, extra)
@@ -707,9 +714,10 @@ const DEFAULT = [
   // #164: round_limit false = no round-limit note in the PR body (with a PR, a missing round_limit fails closed).
   [/rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false }],
   // The wait step returns a hint only (#134); the read step returns the verdict, findings and files.
-  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
+  // #235: the wait returns the head the prompt asks for (the script treats a review on another head as older).
+  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: (p.match(/its commit_id is ([0-9a-f]{40})/) || [])[1] || H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
   // #222: a later slice of wait <k> finds the review too.
-  [/bot wait (\d+): slice \d+$/, (p, k, m) => ({ found: true, head: H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
+  [/bot wait (\d+): slice \d+$/, (p, k, m) => ({ found: true, head: (p.match(/its commit_id is ([0-9a-f]{40})/) || [])[1] || H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
   [/bot rerun \d+$/, { posted: true, posted_at: '2026-01-01T00:10:00Z' }],
   [/bot read (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H1 })],
   [/triage$/, { items: [] }],
@@ -1236,8 +1244,9 @@ const cases_ = [
     const fr = await run(ONE, C1, [[/bot read \d+$/, bot('APPROVE', [])]])
     check('fresh quest: no newest-on-head log line when posted_at is unset', !fr.log.some(l => l.includes('newest-on-head rule only')), fr.log)
     // q.head comes from the read, never from the wait hint.
-    const hd = await run(ONE, MERGE, [[/bot wait 1$/, { found: true, head: H2, review_id: '101', reviews: 1 }], [/bot read 1$/, bot('APPROVE', [])]])
-    check('head from the read, not the wait: merged, pinned to the read head', hd.q(1).result === 'merged' && hd.find(/after: merge$/).prompt.includes(`--match-head-commit ${H1}`), hd.q(1))
+    // #235: a short wait head, so the commit rule (full SHAs only) skips it and the hint reaches read 1.
+    const hd = await run(ONE, MERGE, [[/bot wait 1$/, { found: true, head: H2.slice(0, 7), review_id: '101', reviews: 1 }], [/bot read 1$/, bot('APPROVE', [])]])
+    check('head from the read, not the wait: merged, pinned to the read head', hd.q(1).result === 'merged' && !hd.has(/bot wait 2$/) && hd.find(/after: merge$/).prompt.includes(`--match-head-commit ${H1}`), hd.q(1))
     // A re-run with no posted_at: the second wait falls back to the wait-start rule.
     const np = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true }]])
     check('rerun without posted_at: the second wait uses the wait-start rule', np.find(/bot wait 2$/).prompt.includes('created at or after the time you started this wait minus 60 seconds'), np.calls.map(c => c.label))
@@ -1293,6 +1302,82 @@ const cases_ = [
     const r = await run(ONE, MERGE, [[/bot wait \d+$/, null]])
     check('timeout: result', r.q(1).result === 'bot-timeout', r.q(1))
     check('timeout: no triage, fix or merge', !r.has(/triage|bot fix|after: merge$/))
+  }],
+  // #235: the wait or the read lands on an older review: the quest waits again, a bounded number of times in a bot round.
+  ['bot wait: an older review -> wait again, bounded', async () => {
+    const PO = '2026-01-01T00:10:00Z', OLD_AT = '2026-01-01T00:05:00Z', NEW_AT = '2026-01-01T00:11:00Z'
+    const OR = o => P.oldReview(Object.assign({ reviews: 2, botRound: 1, submittedAt: NEW_AT, lastPost: PO, head: H3, waitHead: H3 }, o))
+    check('oldReview: a new review -> no reason', OR({}) === '')
+    check('oldReview: count at the round -> older', OR({ reviews: 1 }) === 'the review count 1 is not above round 1')
+    check('oldReview: count below the round -> older', OR({ reviews: 0 }) !== '')
+    check('oldReview: no count, round 0 or a bad count -> the count rule does not apply', OR({ reviews: undefined }) === '' && OR({ reviews: 0, botRound: 0 }) === '' && OR({ reviews: 1.5 }) === '' && OR({ reviews: '1' }) === '')
+    check('oldReview: a review on another commit -> older', OR({ waitHead: H1 }) === 'it is on another commit')
+    check('oldReview: no head, a short head or a bad wait head -> the commit rule does not apply', OR({ head: null, waitHead: H1 }) === '' && OR({ waitHead: H1.slice(0, 7) }) === '' && OR({ waitHead: undefined }) === '' && OR({ waitHead: 'x' }) === '')
+    check('oldReview: submitted before or at the re-run comment -> older', OR({ submittedAt: OLD_AT }) === 'it is not after the re-run comment' && OR({ submittedAt: PO }) === 'it is not after the re-run comment')
+    check('oldReview: no or bad submitted_at, or no or bad post time -> the time rule does not apply', OR({ submittedAt: undefined }) === '' && OR({ submittedAt: 'yesterday' }) === '' && OR({ submittedAt: '2026-01-01T00:05:00+00:00' }) === '' && OR({ submittedAt: OLD_AT, lastPost: null }) === '' && OR({ submittedAt: OLD_AT, lastPost: 'x' }) === '')
+    check('old waits: 2 full extra waits, 4 in all, 60 seconds for a full wait', P.OLD_REVIEW_WAITS === 2 && P.OLD_REVIEW_WAITS_MAX === 4 && P.OLD_WAIT_SECONDS === 60)
+    const steps = secs => { let st = { waits: 0, paced: 0 }; const out = []; for (const x of secs) { st = P.oldWaitStep(st, x); out.push(st.again ? st.waits : 'stop') } return JSON.stringify(out) }
+    check('oldWaitStep: full waits (or no clock) -> 2 extra waits, then stop', steps([null, null, null]) === '[1,2,"stop"]' && steps([5, 60, 600]) === '[1,2,"stop"]', [steps([null, null, null]), steps([5, 60, 600])])
+    check('oldWaitStep: quick waits do not use the cap of 2, but 4 extra waits is the most', steps([2, 2, 2, 2, 2]) === '[1,2,3,4,"stop"]' && steps([2, 2, 59, 120, 120]) === '[1,2,3,4,"stop"]' && steps([2, 2, 120, 120]) === '[1,2,3,"stop"]', [steps([2, 2, 2, 2, 2]), steps([2, 2, 59, 120, 120]), steps([2, 2, 120, 120])])
+    // Round 1 gives a note that becomes a Known limit: no push, but the re-run comment is posted (the #219 run).
+    const R1 = [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('limit')],
+      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }]]
+    const W1 = { found: true, head: H1, review_id: '101', reviews: 1, submitted_at: OLD_AT }
+    const W2 = { found: true, head: H1, review_id: '202', reviews: 2, submitted_at: NEW_AT }
+    const QK = { started_at: '2026-01-01T00:20:00Z', at: '2026-01-01T00:20:02Z' }
+    const ids = r => r.calls.filter(c => /bot read \d+$/.test(c.label)).map(c => (c.prompt.match(/Another agent found review (\d+)/) || [])[1])
+    const o = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k < 3 ? W1 : W2)]]))
+    check('older review once: wait 3 finds the new review and read 3 reads it, no read 2', o.q(1).result === 'handed-over' && o.count(/bot wait \d+$/) === 3 && !o.has(/bot read 2$/) && o.has(/bot read 3$/) && JSON.stringify(ids(o)) === '["101","202"]', o.calls.map(c => c.label))
+    check('older review once: the next wait ignores the older review and pauses first, the log says why', o.find(/bot wait 3$/).prompt.includes('Review 101 is an older review, not the target review: ignore it.') && o.find(/bot wait 3$/).prompt.includes('This is an extra wait after an older review: run sleep 60 before the first poll.') && !/older review|sleep 60/.test(o.find(/bot wait 2$/).prompt) && o.log.some(l => l.includes('bot wait: review 101 is an older review (the review count 1 is not above round 1); waiting again (extra wait 1, at most 4)')), o.log)
+    check('wait prompt: asks for submitted_at in UTC form and reviews', o.find(/bot wait 1$/).prompt.includes('review_id, submitted_at (UTC, as GitHub returns it, for example 2026-01-01T00:00:00Z) and reviews'))
+    // The time rule alone: the wait gives no count, and a submitted_at before the re-run comment.
+    const t = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k === 1 ? W1 : (k === 2 ? { found: true, head: H1, review_id: '101', submitted_at: OLD_AT } : W2))]]))
+    check('older review by time: wait 3 and read 3 of the new review', t.q(1).result === 'handed-over' && JSON.stringify(ids(t)) === '["101","202"]' && t.log.some(l => l.includes('(it is not after the re-run comment); waiting again (extra wait 1, at most 4)')), t.log)
+    // The cap: the older review on every full-length wait ends in bot-failed after 2 extra waits, with no read of it.
+    const c = await run(ONE, {}, R1.concat([[/bot wait \d+$/, W1]]))
+    check('older review every time: bot-failed after waits 2 to 4, one read only', c.q(1).result === 'bot-failed' && c.count(/bot wait \d+$/) === 4 && c.count(/bot read \d+$/) === 1 && c.log.some(l => l.includes('bot wait: review 101 is an older review (the review count 1 is not above round 1); no extra wait left after 2')), c.calls.map(cl => cl.label))
+    // CR-2: quick waits (2 s by their own clock) do not use up the cap at once: the new review after 3 quick waits is still read.
+    const qn = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k === 1 ? W1 : (k < 5 ? { ...W1, ...QK } : W2))]]))
+    check('quick older reviews: waits 2 to 4 return at once, wait 5 finds the new review and read 5 reads it', qn.q(1).result === 'handed-over' && qn.count(/bot wait \d+$/) === 5 && JSON.stringify(ids(qn)) === '["101","202"]' && qn.log.some(l => l.includes('waiting again (extra wait 3, at most 4; that wait ran 2 s)')), qn.log)
+    const qc = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k === 1 ? W1 : { ...W1, ...QK })]]))
+    check('quick older reviews every time: bot-failed after 4 extra waits', qc.q(1).result === 'bot-failed' && qc.count(/bot wait \d+$/) === 6 && qc.count(/bot read \d+$/) === 1 && qc.log.some(l => l.includes('no extra wait left after 4; that wait ran 2 s')), qc.calls.map(cl => cl.label))
+    // #222 with #235: an extra wait runs in slices. Its pause is only in slice 1, and its clock runs from the start of
+    // slice 1 to the end of the slice that found the review: a quick last slice after a 10-minute slice is a full wait.
+    const SL1 = { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 1, started_at: '2026-01-01T00:20:00Z', at: '2026-01-01T00:30:00Z' }
+    const SL2 = { ...W1, started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:02Z' }
+    const sl = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k === 1 ? W1 : SL1)], [/bot wait \d+: slice 2$/, SL2]]))
+    check('sliced extra waits: a quick last slice after a long one counts as a full wait -> bot-failed after 2 extra waits', sl.q(1).result === 'bot-failed' && sl.count(/bot wait \d+$/) === 4 && sl.log.some(l => l.includes('no extra wait left after 2')) && !sl.log.some(l => /that wait ran/.test(l)), [sl.calls.map(cl => cl.label), sl.log])
+    // Wait 2 is the wait after the round 1 push; wait 3 is the first extra wait.
+    check('sliced extra waits: the pause is in slice 1 of an extra wait only', !sl.find(/bot wait 2$/).prompt.includes('sleep 60') && sl.find(/bot wait 3$/).prompt.includes('run sleep 60 before the first poll') && !sl.find(/bot wait 3: slice 2$/).prompt.includes('sleep 60') && sl.find(/bot wait 3: slice 2$/).prompt.includes('Review 101 is an older review, not the target review: ignore it.'), sl.calls.map(cl => cl.label))
+    // CR-1: after a push to a new head, the wait hands back the review of the old head with no count and no time.
+    const hp = await run(ONE, {}, botRules([[/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: PO }],
+      [/bot wait \d+$/, (p, k) => (k === 1 ? { found: true, head: H1, review_id: '101', reviews: 1 } : (k === 2 ? { found: true, head: H1, review_id: '101' } : { found: true, head: H3, review_id: '303', reviews: 2 }))]]))
+    check('older review on the old head: wait again, then read the review of the new head', hp.q(1).result === 'handed-over' && JSON.stringify(ids(hp)) === '["101","303"]' && hp.log.some(l => l.includes('review 101 is an older review (it is on another commit); waiting again')), hp.log)
+    // The read refuses an older review (commit, newest or time check): wait again; the other checks stop at once.
+    const RF = f => ({ found: false, failed: f, files: [] })
+    for (const f of ['time', 'commit']) {
+      const rt = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k === 2 ? RF(f) : bot(j => (j === 1 ? 'REJECT' : 'APPROVE'), j => (j === 1 ? [BF('Problem one', 'medium')] : []))(p, k === 1 ? 1 : 2))], [/triage$/, triageAll('limit')],
+        [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k === 1 ? W1 : (k === 2 ? W2 : { ...W2, review_id: '303', reviews: 2 }))]])
+      check(`read refuses by ${f}: wait 3 ignores review 202, read 3 reads review 303`, rt.q(1).result === 'handed-over' && JSON.stringify(ids(rt)) === '["101","202","303"]' && rt.find(/bot wait 3$/).prompt.includes('Review 202 is an older review') && rt.log.some(l => l.includes(`bot read: review 202 failed the ${f} check; waiting again (extra wait 1, at most 4)`)), rt.log)
+      if (f === 'time') {
+        check('read prompt: asks which check failed', rt.find(/bot read 2$/).prompt.includes('return found false and failed (author, commit, newest or time: the check that failed)') && rt.find(/bot read 2$/).prompt.includes(`It must equal ${H1}; if not, return found false and failed head and do nothing more.`))
+        check('schemas: the wait takes submitted_at, the read takes failed with commit, newest and time', 'submitted_at' in rt.find(/bot wait 1$/).opts.schema.properties && ['commit', 'newest', 'time'].every(v => rt.find(/bot read 2$/).opts.schema.properties.failed.enum.includes(v)), rt.find(/bot read 2$/).opts.schema.properties.failed)
+      }
+    }
+    for (const f of ['head', 'author', undefined, 'other']) {
+      const x = await run(ONE, {}, [[/bot read \d+$/, RF(f)]])
+      check(`read refuses with failed ${f}: bot-failed, no second wait`, x.q(1).result === 'bot-failed' && !x.has(/bot wait 2$/) && x.log.some(l => l.includes(`review 101 failed the ${f === 'head' || f === 'author' ? f : 'head, author, commit, newest or time'} check`)), x.log)
+    }
+    const rn = await run(ONE, {}, [[/bot read \d+$/, RF('newest')]])
+    check('read refuses by newest every time: bot-failed after waits 2 and 3', rn.q(1).result === 'bot-failed' && rn.count(/bot wait \d+$/) === 3 && rn.count(/bot read \d+$/) === 3 && rn.find(/bot wait 3$/).prompt.includes('Reviews 101 and 202 are older reviews, not the target review: ignore them.'), rn.calls.map(cl => cl.label))
+    // TT-2: the wait side and the read side share one budget in a bot round.
+    const sh = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k === 2 ? RF('newest') : bot('REJECT', [BF('Problem one', 'medium')])(p, k))], [/triage$/, triageAll('limit')],
+      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k === 3 ? W2 : W1)]])
+    check('shared budget: an older review by the wait, then a read refusal, then the older review again -> bot-failed after wait 4', sh.q(1).result === 'bot-failed' && sh.count(/bot wait \d+$/) === 4 && sh.count(/bot read \d+$/) === 2 && sh.log.some(l => l.includes('no extra wait left after 2')), sh.calls.map(cl => cl.label))
+    // The extra waits start again in each bot round: two in round 1 and two in round 2 still reach the approval.
+    const rs = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k < 3 ? RF('newest') : bot(j => (j === 1 ? 'REJECT' : 'APPROVE'), j => (j === 1 ? [BF('Problem one', 'medium')] : []))(p, k - 2))], [/triage$/, triageAll('limit')],
+      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k < 4 ? { ...W1, review_id: `${k}01`, submitted_at: undefined } : (k < 6 ? W1 : { ...W2, review_id: '601' }))]])
+    check('extra waits reset after a read: 2 in round 1, 2 in round 2, then handed-over', rs.q(1).result === 'handed-over' && rs.count(/bot wait \d+$/) === 6 && JSON.stringify(ids(rs)) === '["101","201","301","601"]' && !/older review|sleep 60/.test(rs.find(/bot wait 4$/).prompt), rs.calls.map(cl => cl.label))
   }],
   ['first wait already at round 4 -> bot-cap without a fix', async () => {
     const r = await run(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF()], 4)]])
@@ -2080,7 +2165,7 @@ const cases_ = [
     const lateB = (cc, extra = []) => run(ONE, {}, [[/build r\d+: grumpy-code-reviewer$/, lowB], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]].concat(extra), cc ? { contracts: CC(cc) } : {})
     const b2 = await lateB(null)
     const b3 = await lateB(c => { c.review.loop.rerun_from_round = 3 }, [[/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
-    check('#182 B: the build count is 14 (rerun from 2) and 12 (rerun from 3)', sum(b2, 'build') === 14 && sum(b3, 'build') === 12, [sum(b2, 'build'), sum(b3, 'build')])
+    check('#182 B: the build count is 9 (rerun from 2) and 10 (rerun from 3)', sum(b2, 'build') === 9 && sum(b3, 'build') === 10, [sum(b2, 'build'), sum(b3, 'build')])
     check('#182 B: the build count equals the reviewer calls', sum(b2, 'build') === reviewerCalls(b2, 'build') && sum(b3, 'build') === reviewerCalls(b3, 'build'), [reviewerCalls(b2, 'build'), reviewerCalls(b3, 'build')])
     check('#182 B: reviewer_runs equals the sum of the loop counts', [b2, b3].every(r => r.q(1).log.reviewer_runs === sum(r, 'plan') + sum(r, 'build') + sum(r, 'bot_fix')), [b2.q(1).log.reviewer_runs])
     // The fallback path: a missing agent is re-run as general-purpose, and the re-run is not counted.
@@ -2130,13 +2215,13 @@ const cases_ = [
     check('9: the round-2 record shows correctness CLOSED, never APPROVE', v2 && v2.verdicts.correctness === 'CLOSED', v2)
     const post9 = s9.find(/plan: post$/).prompt
     check('9: the plan post header counts the closed reviewers', post9.includes('1 reviewers closed on Low findings') && !post9.includes('undefined'), post9.slice(-700))
-    // 10: the #124 shape. A floor reviewer gives a new Low every round; the stop comes at round 3.
+    // 10: the #124 shape. A floor reviewer gives a new Low every round; the stop comes at round 2 (#221).
     const s10 = await run(ONE, {}, [[/plan r\d+: grumpy-code-reviewer$/, lowNew]])
-    check('10: the fixer runs in rounds 1 and 2, not in round 3', s10.has(/plan fix r1$/) && s10.has(/plan fix r2$/) && !s10.has(/plan fix r3$/) && !s10.has(/plan r4: /))
+    check('10: the fixer runs in round 1 only, not in round 2', s10.has(/plan fix r1$/) && !s10.has(/plan fix r2$/) && !s10.has(/plan r3: /))
     const l10 = s10.q(1).log
-    check('10: the loop passes low-only at round 3', JSON.stringify(l10.loops.plan.map(l => [l.rounds, l.reason])) === '[[3,"low-only"]]', l10.loops)
-    check('10: the Low is a Known limit with the real round in the reason', s10.q(1).known_limits.length === 1 && s10.find(/plan: post$/).prompt.includes('Low, after round 3'), s10.q(1).known_limits)
-    check('10: the plan post holds the limit and the low-only header', s10.find(/plan: post$/).prompt.includes('Low wording gap') && s10.find(/plan: post$/).prompt.includes('stopped at round 3 with only Low findings open'))
+    check('10: the loop passes low-only at round 2', JSON.stringify(l10.loops.plan.map(l => [l.rounds, l.reason])) === '[[2,"low-only"]]', l10.loops)
+    check('10: the Low is a Known limit with the real round in the reason', s10.q(1).known_limits.length === 1 && s10.find(/plan: post$/).prompt.includes('Low, after round 2'), s10.q(1).known_limits)
+    check('10: the plan post holds the limit and the low-only header', s10.find(/plan: post$/).prompt.includes('Low wording gap') && s10.find(/plan: post$/).prompt.includes('stopped at round 2 with only Low findings open'))
     check('10: low_limits and known_limits are both 1', l10.low_limits === 1 && l10.known_limits === 1, l10)
     check('10: the hidden kl comment marks the automatic Low', /<!-- kl id=KL-\d+ [^>]*auto=1 -->/.test(s10.find(/plan: post$/).prompt), s10.find(/plan: post$/).prompt.slice(-600))
     // 10d: a limit that the fixer writes is not an automatic Low limit.
@@ -2161,12 +2246,111 @@ const cases_ = [
     // 11b: late-check cost. The round-1 fixer reports a new file outside the round-1 diff.
     const late = (cc, extra = []) => run(ONE, {}, [[/build r\d+: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]].concat(extra), cc ? { contracts: CC(cc) } : {})
     const l2 = await late(null)
-    check('11b (rerun from 2): a late check runs: two panel picks, scoped council in round 4, low-only in round 4', l2.count(/build: panel$/) === 2 && l2.has(/build r4: correctness$/) && l2.find(/build r4: correctness$/).prompt.includes('Scope: only these files') && l2.q(1).log.loops.build.some(l => l.reason === 'low-only' && l.rounds === 4), l2.q(1).log.loops)
-    check('11b: the late low-only Known limit holds the real round 4', l2.calls.some(c => (c.prompt || '').includes('Low, after round 4')) && l2.q(1).log.low_limits >= 1, l2.q(1).known_limits)
+    check('11b (rerun from 2): the main loop stops low-only at round 2; the Low-only late check is floor-only: one panel pick, no council angle, low-only in round 3', l2.count(/build: panel$/) === 1 && l2.has(/build r3: grumpy-code-reviewer$/) && l2.has(/build r3: grumpy-security-nag$/) && !l2.has(/build r3: correctness$/) && !l2.has(/build r4: /) && l2.q(1).log.loops.build.some(l => l.reason === 'low-only' && l.rounds === 3), l2.q(1).log.loops)
+    check('11b: the late low-only Known limit holds the real round 3', l2.calls.some(c => (c.prompt || '').includes('Low, after round 3')) && l2.q(1).log.low_limits >= 1, l2.q(1).known_limits)
     const l3 = await late(c => { c.review.loop.rerun_from_round = 3 }, [[/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
-    check('11b (rerun from 3): round 2 is a full round, so no late check', l3.count(/build: panel$/) === 1 && !l3.has(/build r4: /), l3.calls.map(c => c.label))
+    check('11b (rerun from 3): round 2 is a full round, so no late check', l3.count(/build: panel$/) === 1 && !l3.has(/build r3: /) && !l3.has(/build r4: /), l3.calls.map(c => c.label))
     const rc2 = l2.calls.filter(c => /build(?: r\d+: (?!diff)|: panel$)/.test(c.label)).length, rc3 = l3.calls.filter(c => /build(?: r\d+: (?!diff)|: panel$)/.test(c.label)).length
-    check('11b: the late check adds review calls and panel picks: 16 with re-runs from round 2, 13 from round 3', rc2 === 16 && rc3 === 13, [rc2, rc3])
+    check('11b: the late check adds review calls and panel picks: 10 with re-runs from round 2, 11 from round 3', rc2 === 10 && rc3 === 11, [rc2, rc3])
+  }],
+  ['loop (#221): Low-only stop at round 2, floor skip after a Low-only fix, floor-only late check', async () => {
+    const lowNew = (p, k) => ({ verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: `Low wording gap ${'abcdefgh'[k]}`, where: { file: 'src/a.js', line: k * 20 } }] })
+    const medNew = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Medium gap ${'abcdefgh'[k]}`, where: { file: 'src/a.js', line: k * 20 } }] })
+    const SEC = 'grumpy-security-nag', CODE = 'grumpy-code-reviewer'
+    const fixA = [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]
+    const CK = { checks: { commands: ['npm test'] } }
+    const v = (r, round) => (r.q(1).log.verdicts.find(x => x.stage === 'build' && x.round === round) || { verdicts: {} }).verdicts
+    // 221a: a build loop with Lows in every round stops low-only at round 2.
+    const a = await run(ONE, {}, [[/build r\d+: grumpy-code-reviewer$/, lowNew]])
+    check('221a: the build loop stops low-only at round 2 and no round 3 runs', a.q(1).log.loops.build.some(l => l.reason === 'low-only' && l.rounds === 2) && !a.has(/build r3: grumpy-code-reviewer$/), a.q(1).log.loops)
+    // 221b: a non-floor angle raises the only Low; the approving floor skips round 2.
+    const b = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA])
+    check('221b: the trial ran in rounds 1 and 2', b.has(/trial 1: runner$/) && b.has(/trial 2: runner$/), b.calls.map(c => c.label))
+    check('221b: the approving floor reviewers skip round 2 and show CLOSED', v(b, 2)[SEC] === 'CLOSED' && v(b, 2)[CODE] === 'CLOSED' && !b.has(/build r2: grumpy-security-nag$/) && !b.has(/build r2: grumpy-code-reviewer$/), v(b, 2))
+    // 221c: only floor A has a Low; floor B is skipped; the loop ends closed-approve, never all-approve.
+    const c = await run(ONE, CK, [[/build r1: grumpy-code-reviewer$/, lowNew], [/build r2: grumpy-code-reviewer$/, { verdict: 'APPROVE', findings: [] }], fixA])
+    check('221c: floor A runs in round 2, floor B is skipped (CLOSED)', c.has(/build r2: grumpy-code-reviewer$/) && !c.has(/build r2: grumpy-security-nag$/) && v(c, 2)[SEC] === 'CLOSED', v(c, 2))
+    check('221c: round 2 ends closed-approve, never all-approve', c.log.some(l => /build r2:.*-> closed-approve/.test(l)) && !c.log.some(l => /build r2:.*-> all-approve/.test(l)), c.log.filter(l => /build r2:/.test(l)))
+    // 221d: a Medium in round 1 makes the approving floor run in round 2.
+    const d = await run(ONE, CK, [[/build r1: correctness$/, medNew], fixA])
+    check('221d: after a Medium fix the approving floor runs in round 2', d.has(/build r2: grumpy-security-nag$/) && v(d, 2)[SEC] !== 'CLOSED', v(d, 2))
+    // 221e: protected path, empty list, git list with a protected file: the floor runs.
+    const e1 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: ['.github/charter.yml'] }]])
+    check('221e: a Low-only fix that touches the charter keeps the floor', e1.has(/build r2: grumpy-security-nag$/), v(e1, 2))
+    const e2 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: [] }]])
+    check('221e: an empty fix list keeps the floor', e2.has(/build r2: grumpy-security-nag$/), v(e2, 2))
+    const e3 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', '.github/charter.yml'] }]])
+    check('221e: a protected file in the git list keeps the floor', e3.has(/build r2: grumpy-security-nag$/), v(e3, 2))
+    const e4 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: ['/tmp/cq/issue-1/reviews/x.json'] }]])
+    check('221e: a path outside the worktree keeps the floor', e4.has(/build r2: grumpy-security-nag$/), v(e4, 2))
+    const e5 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', '../outside.js'] }]])
+    check('221e: a path outside the worktree in the git list keeps the floor', e5.has(/build r2: grumpy-security-nag$/), v(e5, 2))
+    const e6 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: ['/tmp/wt/.github/charter.yml'] }], [/build r2: diff$/, { files: [], fix_files: [] }]])
+    check('221e: an absolute path to a protected file keeps the floor (the git lists are empty: only the fixer list can keep it)', e6.has(/build r2: grumpy-security-nag$/) && v(e6, 2)[SEC] !== 'CLOSED', v(e6, 2))
+    const e7 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', 'src/b.js'], fix_files: ['src/a.js', 'src/b.js'] }]])
+    check('221e: a file of the fix commits that the fixer did not report keeps the floor', e7.has(/build r2: grumpy-security-nag$/) && v(e7, 2)[SEC] !== 'CLOSED', v(e7, 2))
+    // 221e8: the realistic build shape: the branch holds more files than the fix; the fix commits hold only the reported file.
+    const e8 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', 'src/b.js'], fix_files: ['src/a.js'] }]])
+    check('221e8: a branch with files the fix did not touch still skips the approving floor', !e8.has(/build r2: grumpy-security-nag$/) && v(e8, 2)[SEC] === 'CLOSED', v(e8, 2))
+    // 221f: trial off: the floor runs as before.
+    const f = await run(ONE, { trial: { mode: 'off' }, checks: { commands: ['npm test'] } }, [[/build r1: correctness$/, lowNew], fixA])
+    check('221f: with the trial off the approving floor runs in round 2', f.has(/build r2: grumpy-security-nag$/), v(f, 2))
+    // 221g: the plan loop keeps the floor re-check.
+    const g = await run(ONE, {}, [[/plan r1: correctness$/, lowNew], [/plan fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]])
+    check('221g: the plan loop re-runs the approving floor after a Low-only fix', g.has(/plan r2: grumpy-security-nag$/), g.calls.map(x => x.label))
+    // 221i: a Medium fix: the late check still runs the council and a new panel.
+    const i = await run(ONE, {}, [[/build r1: grumpy-code-reviewer$/, medNew], [/build r2: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]])
+    check('221i/k: a Medium fix then Lows: the loop stops low-only at round 2 and the late check is full (two panel picks, council angle)', i.count(/build: panel$/) === 2 && i.has(/build r3: correctness$/), i.calls.map(x => x.label))
+    // 221j: floor A skipped in round 2 after a Low-only round 1; floor B raises a Medium in round 2; the skipped floor returns in round 3.
+    const j = await run(ONE, CK, [[/build r1: grumpy-code-reviewer$/, lowNew], [/build r2: grumpy-code-reviewer$/, medNew], [/build r3: grumpy-code-reviewer$/, { verdict: 'APPROVE', findings: [] }], fixA])
+    check('221j: the skipped floor runs again after a fix above Low', !j.has(/build r2: grumpy-security-nag$/) && j.has(/build r3: grumpy-security-nag$/) && v(j, 3)[SEC] !== 'CLOSED', [v(j, 2), v(j, 3)])
+    // 221l: the bot-fix loop skips the approving floor too.
+    const l = await run(ONE, CK, botRules([[/bot-fix r\d+: grumpy-code-reviewer$/, lowNew], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
+    check('221l: bot-fix round 2 runs; the approving security floor is skipped (CLOSED)', l.has(/bot-fix r2: grumpy-code-reviewer$/) && !l.has(/bot-fix r2: grumpy-security-nag$/), l.calls.map(x => x.label).filter(x => /bot-fix/.test(x)))
+    // 221r: the bot-fix loop, a Low-only fix that reports a new file: the late check is floor-only and each floor angle runs once.
+    const r = await run(ONE, CK, botRules([[/bot-fix r\d+: grumpy-code-reviewer$/, lowNew], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]]))
+    const lbl = r.calls.map(x => x.label)
+    const ANG = /bot-fix r1: (?!grumpy-(?:security-nag|code-reviewer)$|diff$)/
+    const councilAngles = lbl.filter(x => ANG.test(x)).map(x => x.replace(/^.*bot-fix r1: /, ''))
+    check('221r: the bot-fix council runs angles in round 1 (the positive control for the late-check ban)', councilAngles.length > 0, lbl.filter(x => /bot-fix/.test(x)))
+    check('221r: bot-fix Low-only fix with a new file: the late check (round 3) runs none of the round-1 council angles and no new panel pick', councilAngles.every(a => !r.has(new RegExp('bot-fix r[23]: ' + a + '$'))) && r.count(/bot-fix: panel$/) === 1, lbl.filter(x => /bot-fix/.test(x)))
+    check('221r: each floor angle runs exactly once in the late-check round', r.count(/bot-fix r3: grumpy-security-nag$/) === 1 && r.count(/bot-fix r3: grumpy-code-reviewer$/) === 1, lbl.filter(x => /bot-fix r3: /.test(x)))
+    check('221r: the bot-fix late check ends low-only at round 3, with no round 4', !r.has(/bot-fix r4: /) && r.q(1).log.loops.bot_fix.some(l => l.reason === 'low-only' && l.rounds === 3) && r.calls.some(c => (c.prompt || '').includes('Low, after round 3')), r.q(1).log.loops)
+    // 221s: a Medium fix first in the bot-fix loop: the late check is full (two panel picks, a council angle in round 3).
+    const s2 = await run(ONE, CK, botRules([[/bot-fix r1: grumpy-code-reviewer$/, medNew], [/bot-fix r2: grumpy-code-reviewer$/, lowNew], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]]))
+    check('221s: a Medium fix then Lows in bot-fix: the late check is full (two panel picks, a round-3 council angle)', s2.count(/bot-fix: panel$/) === 2 && councilAngles.some(a => s2.has(new RegExp('bot-fix r3: ' + a + '$'))), s2.calls.map(x => x.label).filter(x => /bot-fix/.test(x)))
+    // 221m: a failing trial on the fixed head: the floor runs in round 2 (in the same round, after the trial).
+    const m = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/trial 2: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'boom' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]])
+    check('221m: a failing trial on the fixed head keeps the floor in round 2', m.has(/build r2: grumpy-security-nag$/) && v(m, 2)[SEC] !== 'CLOSED', v(m, 2))
+    const bSum = (r, k) => r.q(1).log.loops[k].reduce((a, l) => a + l.reviewers, 0)
+    const bCalls = (r, stage) => r.calls.filter(c => new RegExp(` ${stage} r\\d+: (?!diff$)[a-z0-9-]+$`).test(c.label)).length
+    check('221m: the fallback floor runs are counted: build count equals reviewer calls and reviewer_runs equals the loop sum', bSum(m, 'build') === bCalls(m, 'build') && m.q(1).log.reviewer_runs === bSum(m, 'plan') + bSum(m, 'build') + (m.q(1).log.loops.bot_fix ? bSum(m, 'bot_fix') : 0), [bSum(m, 'build'), bCalls(m, 'build'), m.q(1).log.reviewer_runs])
+    // 221m: the trial must be on the fixed head, and it must exist and pass.
+    const headR = k => [/trial \d+: runner$/, (p, n) => passReport(p, n >= 2 ? { head: k } : {})]
+    const headG = [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]
+    const m2 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, headR(H9), headG])
+    check('221m: a trial on another head than the git head keeps the floor in round 2', m2.has(/build r2: grumpy-security-nag$/) && v(m2, 2)[SEC] !== 'CLOSED' && m2.res.warnings.some(w => /blocked: the trial head is not the git head/.test(w)), [v(m2, 2), m2.res.warnings])
+    const m3 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, headR(H1), headG])
+    check('221m: a trial on the head before the fix keeps the floor in round 2', m3.has(/build r2: grumpy-security-nag$/) && v(m3, 2)[SEC] !== 'CLOSED', v(m3, 2))
+    const m4 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/trial 2: runner( \(retry\))?$/, null]])
+    check('221m: a trial with no result keeps the floor in round 2', m4.has(/build r2: grumpy-security-nag$/) && v(m4, 2)[SEC] !== 'CLOSED', [m4.q(1).result, m4.q(1).line, m4.calls.map(x => x.label).filter(x => /trial|r2/.test(x))])
+    // 221p: the skip lasts one round. With the Low stop at round 4, the skipped floor runs again in round 3.
+    const pp = await run(ONE, CK, [[/build r\d+: grumpy-code-reviewer$/, lowNew], fixA], { contracts: CC(c => { c.review.loop.low_stop_from_round = 4 }) })
+    check('221p: the skipped floor runs again in the next round', !pp.has(/build r2: grumpy-security-nag$/) && pp.has(/build r2: grumpy-code-reviewer$/) && pp.has(/build r3: grumpy-security-nag$/), pp.calls.map(x => x.label).filter(x => /build r\d/.test(x)))
+    // 221q: a Low-only fix that touches a protected file and a new file: the late check is full.
+    const q2 = await run(ONE, CK, [[/build r1: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['.github/charter.yml', 'src/new.js'] }]])
+    check('221q: a protected file in a Low-only fix gives the full late check (two panel picks, council angle)', q2.count(/build: panel$/) === 2 && q2.has(/build r3: correctness$/), q2.calls.map(x => x.label))
+    // 221h: charter floor angle in the floor-only late check.
+    const h = await run(ONE, { review: { extra_angles: [{ key: 'sec2', role: 'sec2', angle: 'Sec.', stage: 'build', floor: true }] } }, [[/build r1: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]])
+    check('221h: the floor-only late check runs the charter floor angle and no non-floor council angle', h.has(/build r3: sec2$/) && !h.has(/build r3: correctness$/), h.calls.map(x => x.label).filter(x => /r3/.test(x)))
+  }],
+  ['#221 measure: Low-only late-check cost', async () => {
+    const lowNew = (p, k) => ({ verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: `Low wording gap ${'abcdefgh'[k]}`, where: { file: 'src/a.js', line: k * 20 } }] })
+    const r = await run(ONE, { checks: { commands: ['npm test'] } }, [[/build r\d+: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/build r2: diff$/, { files: ['src/a.js', 'src/new.js'], fix_files: ['src/new.js'] }]])
+    const labels = r.calls.map(c => c.label).filter(x => /build r\d+: (?!diff)/.test(x))
+    const lg = r.q(1).log
+    console.log('MEASURE 221n ' + JSON.stringify({ calls: labels.length, rounds: (lg.loops.build || []).map(x => x.rounds), reviewers: (lg.loops.build || []).map(x => x.reviewers), reviewerRuns: lg.reviewer_runs, late: labels.filter(x => /build r3: /.test(x)) }))
+    check('221n: the Low-only late check runs only the floor in round 3', labels.length === 8 && JSON.stringify((lg.loops.build || []).map(x => x.rounds)) === '[3]' && labels.filter(x => /build r3: /.test(x)).length === 2, labels)
   }],
   ['loop: council and parliament review together in round 1, one fixer', async () => {
     const rej = f => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: f, where: { file: 'src/a.js', line: 3 } }] })
