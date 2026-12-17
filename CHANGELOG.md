@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.42.0] - 2026-12-17
+
 ### Added
 
 - **Review measure and probes (#219).** `scripts/measure/review_wakes.py` and its fixture `scripts/ci/review_wakes_fixture.sh` count requests, wake-ups and tokens per review run. The conformance check `fork-foreground-dispatch` and the probe file `scripts/ci/fixtures/fork_dispatch_probes.txt` guard the new wording. The agent check now forbids `background: true` on any agent.
@@ -1684,6 +1686,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.42.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.41.0...v1.42.0
 [1.41.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.40.0...v1.41.0
 [1.40.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.39.0...v1.40.0
 [1.39.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.38.0...v1.39.0
