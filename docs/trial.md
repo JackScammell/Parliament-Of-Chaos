@@ -194,7 +194,6 @@ is not local, with the key name.
 | The scroll has no steps and no reason | Fail (`trial:scroll`) |
 | A check fails, then passes on its one more run | Pass, shown as `flaky` (not a finding; no automatic merge) |
 | A check fails on both runs, or times out | Fail (`trial:check:<i>`) |
-| A check runs again without `--again` | Refused (`check-<i>-ran`) |
 | The `prepare` or `seed` command fails or times out | Fail (`trial:prepare`) |
 | A step fails (after one retry) | Fail (`trial:<id>`) |
 | A step is blocked (`no-browser`, `not-isolated`, `external-redirect`, `sign-in`, `refused`, `tool-error`) | Fail (`trial:<id>`) |
@@ -236,15 +235,28 @@ bash trial.sh check <trial-dir> <i> --again   # one more run, only right after i
 - The `trial.args` key `again` limits which checks may run again: one
   `again=<i>` line for each allowed check, or `again=none`. With no `again`
   line, every check may. A check that no `again` line names is refused
-  (`check-<i>-not-allowed`, exit 2, no new row). Another value stops with `bad-again` (`down` does not
-  check the value, so a bad line never keeps an app up).
-  `/chaos:trial` writes no `again` lines. `/chaos:quest` allows only the checks
+  (`check-<i>-not-allowed`, exit 2, no new row).
+- Any other `again` value stops with `bad-again`. `down` does not check the
+  value, so a bad line never keeps an app up.
+- `/chaos:trial` writes no `again` lines. `/chaos:quest` allows only the checks
   that passed (or were flaky) in its last trial, so a real failure in a fix loop
   costs no extra time. When that trial has no check rows (the first trial, a
   skipped trial, a resume) or was blocked by a head difference, every check
   may: a fail on another head says nothing about the new head.
 - `prepare`, `seed`, `up`, `ready`, the guard and the scroll steps get no second
   run here.
+
+Each refusal of a `check` or `check --again` call exits 2 and writes no row. A
+refusal is not a trial result. A guard refusal is different: it exits 3 (see
+above). Other exit-2 results, such as `bad-again`, are errors, not refusals.
+The refusal codes, as in the `trial.sh` header:
+
+- `check-<i>-ran`
+- `check-<i>-again-used`
+- `check-<i>-no-again`
+- `check-<i>-not-allowed`
+- `check-<i>-again-cap`
+- `usage`
 
 **Time bound.** Each second run is one `trial.sh` call, limited by
 `trial.check_seconds`. The worst case adds 2 x `check_seconds` to one trial run.
