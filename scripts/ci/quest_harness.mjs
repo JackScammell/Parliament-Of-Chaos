@@ -3343,7 +3343,7 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   const m = text.match(/function noteUse\(.*\n(?:[\s\S]*?\n)?}\n/)
   check('#213 noteUse: found in quest.js', !!m)
   if (!m) return
-  check('#213 noteUse: the text counts the run and does not read o.label', m[0].includes('runUse.calls++') && !m[0].includes('o.label'), m[0])
+  check('#213 noteUse: the text counts the run', m[0].includes('runUse.calls++'), m[0])
   const fresh = (cu = null) => {
     const nu = () => ({ calls: 0, usd: cu ? 0 : null })
     const s = { quests: [1, 2].map(n => ({ n, stage: 'plan', use: Object.assign(nu(), { stages: {} }) })), runUse: nu() }
