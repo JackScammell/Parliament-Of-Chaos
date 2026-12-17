@@ -133,9 +133,16 @@ repository, so no charter key changes it. In short:
   result runs again, plus the floor. A reviewer that does not run again is recorded as `CLOSED`,
   never as an approval. When the floor approves and every other reviewer approved or closed, the
   loop passes as `closed-approve`.
-- From round 3, the loop stops when every open finding is Low (`low-only`). The quest writes each
+- From round 2, the loop stops when every open finding is Low (`low-only`). The quest writes each
   Low to Known limits with the reason "Low, after round N". A `REJECT` never triggers this stop.
-  With a cap below 3, the stop starts at the cap.
+  With a cap below 2, the stop starts at the cap.
+- After a fix round for Low findings only, a floor reviewer that approved skips the next round
+  (build and bot-fix loops only). Its result is `CLOSED`, never an approval, so the loop ends
+  `closed-approve`. The skip needs a trial that passed on the fixed head, no protected file in
+  the git file list, a fix list that the fixer reported, and no file in the fix commits that the fixer
+  did not report (the diff step lists the fix commits apart from the branch list). A skipped reviewer runs again in the next round. It ends after any fix above Low. The
+  plan loop never skips. When every fix since the last full round was for Lows only, the check on
+  new files uses only the floor reviewers.
 - When the loop passes, a file that a fix changed after the last round in which
   every council angle ran, and that was not in the diff of that round, gets a
   check, on those files only. The check runs once even when the loop is at its

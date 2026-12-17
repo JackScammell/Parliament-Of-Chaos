@@ -29,7 +29,7 @@ In `/chaos:quest`, the build council does not run the checks that the trial runs
 ## Panel
 
 The **floor** is in `fan-out-policy.md` (the liveness floor): the security and correctness
-reviewers, plus the privacy reviewer when personal data is present. The floor is never dropped.
+reviewers, plus the privacy reviewer when personal data is present. The floor is never dropped. Exception: the scoped `/chaos:quest` floor skip in the loop rule below.
 
 Relevance signals add reviewers whose domain the change touches:
 
@@ -80,9 +80,9 @@ request. Do not apply the PR round table to a loop round.
   limits entry from an **earlier** loop round. A `REJECT` with no findings, or no result, never
   passes. At the round cap the loop stops and asks the person (`/chaos:quest` opens a draft
   pull request at the build cap unless a push is refused; see `docs/quest.md`).
-- From loop round 3 (`low_stop_from_round`), the loop also stops when every open finding is Low
+- From loop round 2 (`low_stop_from_round`), the loop also stops when every open finding is Low
   (`low-only`). The quest writes each of those Lows to Known limits with the reason
-  "Low, after round N". With a cap below 3, the stop starts at the cap. A `REJECT` never
+  "Low, after round N". With a cap below 2, the stop starts at the cap. A `REJECT` never
   triggers it, even when all its findings are Low.
 - From loop round 2, a reviewer re-checks only the fixes and its own earlier findings. From loop
   round 2 (`rerun_from_round`), only a reviewer with an open Medium or higher finding, a `REJECT`,
@@ -90,6 +90,13 @@ request. Do not apply the PR round table to a loop round.
   as `CLOSED`, never as an approval. From loop round 3, a
   reviewer asks for a change only when the text as written does the wrong thing, and it gives
   the exact replacement text.
+- `/chaos:quest` build and bot-fix loops only: after a fix round for Low findings only, an
+  approving floor reviewer may skip the next round, and only that one round, when the trial passed
+  on the fixed head. Its result is `CLOSED`, never an approval, so the loop ends `closed-approve`.
+  The skip ends after any fix above Low. It does not apply in the plan loop, when the trial is
+  off, blocked, failed or has no result, when the fixer reported no files or a path outside the
+  worktree, or when a protected file is in the fixer's list or in the git file list. It also ends
+  when the fix commits hold a file that the fixer did not report.
 - In loop round 1 the council angles and the panel review at the same time. One fixer gets one
   combined list of findings.
 - When the loop passes, a file that a fix changed after the last round in which every council
@@ -98,6 +105,8 @@ request. Do not apply the PR round table to a loop round.
   stops the quest. The council angles and the panel chosen for those files read only those
   files. The floor reads the whole diff, because the file list comes from the fixer's own
   report. An extra build angle with `floor: true` reads the whole diff, like the floor.
+  `/chaos:quest` only: when every fix since the last full round was for Lows only, this check
+  uses only the floor reviewers, with no council angle and no new panel.
   A plan has no such check.
 - **Bot-fix scope:** a bot-fix reviewer reads the fix commits only. The quest keeps a finding when it is in
   a file that the fix changed, has no file, or is High or Critical. Each other Medium or Low finding goes to
@@ -129,7 +138,7 @@ stop that here.
 First, a note that is not fixed becomes a Known limit, and a repeat of an earlier Known limit no
 longer keeps the loop open. Only a new finding at the same or a higher severity can. Second, the
 round cap stops the loop and gives the decision to a person. So the loop ends at all-approve, at
-known-limits-only, at low-only (from round 3, only Low findings are open), or at the cap.
+known-limits-only, at low-only (from round 2, only Low findings are open), or at the cap.
 A limit made in this loop round does not count yet, so each
 new limit gets one more loop round to confirm it.
 
@@ -244,7 +253,7 @@ names) plus `panel.personal_data` differs from it.
     "bot_max_rounds": 4,
     "max_rounds_wide_panel": 3,
     "rerun_from_round": 2,
-    "low_stop_from_round": 3,
+    "low_stop_from_round": 2,
     "round_notes": {
       "2": "Re-check only the fixes and your own earlier findings; read the Review log in <issue-dir>/plans/plan.md and the Known limits list.",
       "3": "Convergence bar: ask for a change only if following it as written would do the wrong thing, and give the exact replacement text."
