@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest: the agent count uses only the issue number of a call (#213).** The count no longer reads the issue number from the start of the call label. A call with no issue number counts only for the run. Every quest call names its issue, so the counts do not change.
+
 ### Fixed
 
 - **Build contract: the label in the comparison folder name (#202).** The no-stash rule now says that `<k>` in `<issue-dir>/cmp-<k>` is a label of letters, digits and hyphens. The quest prompt and the build contract use the same words.
