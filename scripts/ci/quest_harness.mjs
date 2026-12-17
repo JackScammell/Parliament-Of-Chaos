@@ -3360,32 +3360,52 @@ cases_.push(['#160: roundMix and questStats rows', async () => {
 const P225 = new Function(`${above}\nreturn { docsOnly }`)()
 cases_.push(['#225: a docs-only change after a passed trial skips the trial', async () => {
   const D = P225.docsOnly
-  check('#225 docsOnly: CHANGELOG.md, README*.md and docs/ only', D(['CHANGELOG.md', 'README.md', 'docs/quest.md', './docs/x.md']), D)
-  check('#225 docsOnly: an empty or missing list, code, tests, harness, fixtures and a protected or escaping path are not docs only',
-    !D([]) && !D(null) && !D(['src/a.js', 'docs/x.md']) && !D(['tests/a.test.js']) && !D(['scripts/ci/quest_harness.mjs']) && !D(['scripts/ci/x_fixture.sh']) && !D(['scripts/ci/fixtures/a.json']) && !D(['docs/CODEOWNERS']) && !D(['../docs/x.md']) && !D(['docs/../src/a.js']) && !D(['commands/quest.md']))
+  check('#225 docsOnly: CHANGELOG.md, README*.md and text or image files under docs/', D(['CHANGELOG.md', 'README.md', 'docs/quest.md', './docs/x.md', 'docs/a/b.rst', 'docs/img/a.PNG', 'docs/notes.txt']), D)
+  for (const f of ['src/a.js', 'tests/a.test.js', 'scripts/ci/quest_harness.mjs', 'scripts/ci/x_fixture.sh', 'scripts/ci/fixtures/a.json', 'docs/CODEOWNERS', '../docs/x.md', 'docs/../src/a.js', 'commands/quest.md',
+    'docs/conf.py', 'docs/conftest.py', 'docs/test_x.py', 'docs/package.json', 'docs/app.js', 'docs/Makefile', 'docs/page.mdx', 'docs/a.svg', 'docs/examples/charter/a.yml', 'docs/examples/a.md', 'docs/schemas/x.md', 'docs/tests/a.md', 'docs/fixtures/a.md']) {
+    check(`#225 docsOnly: ${f} is not docs for the carry`, !D([f]) && !D(['docs/x.md', f]))
+  }
+  check('#225 docsOnly: an empty or missing list is not docs only', !D([]) && !D(null))
   const CH = Object.assign(CHK(['npm test']), MERGE)
   const diff = since => p => Object.assign({ files: ['docs/x.md'], head: H2, branch: BR(p), descends: true, stash: [] }, since ? { since_pass: since, pass_ancestor: true } : {})
   // Round 2 of the bot reads the pushed docs-only head H2.
   const tail = [[/bot (wait|read) 2$/, (p, k, m) => (m[1] === 'wait' ? { found: true, head: H2, review_id: '202', reviews: 2 } : { found: true, round: 2, verdict: 'APPROVE', findings: [], files: ['src/a.js', 'docs/x.md'], head: H2 })], [/bot r1: push$/, { head: H2, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }], [/sync: merge$/, { state: 'current', head: H2 }], [/after: merge check$/, MCK({ head: H2, changed: 2, files: ['src/a.js', 'docs/x.md'] })]]
   const r = await run(ONE, CH, tail.concat(botRules([[/bot-fix r1: diff$/, diff(['docs/x.md'])]])))
   const SKIP = '#1 bot-fix r1: trial skipped on 2222222: the change since the pass on 1111111 touches docs only (docs/x.md)'
-  check('#225 docs: no trial runs after the passed build trial', !r.has(/trial [2-9]: /) && r.count(/trial 1: runner$/) === 1, r.calls.map(c => c.label))
+  check('#225 docs: no trial and no trial-files step runs after the passed build trial', !r.has(/trial [2-9]: /) && r.count(/trial 1: runner$/) === 1 && r.count(/trial 1: files$/) === 1, r.calls.map(c => c.label))
   check('#225 docs: the bot-fix diff step reads the files since the passed head and its ancestry; the build diff step does not',
     r.find(/bot-fix r1: diff$/).prompt.includes(`diff --name-only --no-renames ${H1} HEAD`) && r.find(/bot-fix r1: diff$/).prompt.includes(`merge-base --is-ancestor ${H1} HEAD (return pass_ancestor`) && !/since_pass/.test(r.find(/build r1: diff$/).prompt), r.find(/bot-fix r1: diff$/).prompt)
-  check('#225 docs: the log and the run warnings say the trial was skipped and why', r.log.includes(SKIP) && r.res.warnings.includes('#1 trial: skipped on 2222222; the pass on 1111111 carries to it, the change since touches docs only (docs/x.md)'), [r.log.filter(l => /trial/.test(l)), r.res.warnings])
-  check('#225 docs: the PR trial block names the new head and the head the trial ran on', /\*\*Trial\*\* on `2222222`, mode `checks`: checks 1\/1 pass; carried from 1111111: no trial ran, the change since touches docs only\./.test(r.find(/bot r1: push$/).prompt), r.find(/bot r1: push$/).prompt)
+  check('#225 docs: the diff schema takes since_pass and pass_ancestor', ['since_pass', 'pass_ancestor'].every(k => k in r.find(/bot-fix r1: diff$/).opts.schema.properties))
+  check('#225 docs: the log and the run warnings say the trial was skipped and why, once each', r.log.filter(l => l === SKIP).length === 1 && r.res.warnings.filter(w => w === '#1 trial: skipped on 2222222; the pass on 1111111 carries to it, the change since touches docs only (docs/x.md)').length === 1, [r.log.filter(l => /trial/.test(l)), r.res.warnings])
+  const BLOCK = '**Trial** on `1111111`, carried to `2222222` (no trial ran on it: the change since touches docs only), mode `checks`: checks 1/1 pass.'
+  check('#225 docs: the PR trial block names the head the trial ran on and the head it carries to', r.find(/bot r1: push$/).prompt.includes(BLOCK), r.find(/bot r1: push$/).prompt)
   check('#225 docs: the merge gate reads the carried pass on the PR head and merges', r.q(1).result === 'merged' && r.has(/after: merge$/), r.q(1).line)
+  // A second bot-fix round on the same carried head logs and warns nothing again.
+  const twice = await run(ONE, CH, tail.concat(botRules([[/bot-fix r\d+: diff$/, diff(['docs/x.md'])], [/bot-fix r1: grumpy-code-reviewer$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Doc gap', where: { file: 'docs/x.md', line: 3 } }] }], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }]])))
+  check('#225 docs: a later round on the carried head runs no trial and repeats no skip line', twice.has(/bot-fix r2: /) && !twice.has(/trial [2-9]: /) && twice.log.filter(l => /trial skipped/.test(l)).length === 1 && twice.res.warnings.filter(w => /trial: skipped/.test(w)).length === 1, [twice.log.filter(l => /trial/.test(l)), twice.calls.map(c => c.label)])
+  // The merge gate: a carried pass has the PR head as its head (trialIn gives status and head), so it counts.
+  const mc = P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['docs/x.md'], limits: [], trial: { status: 'pass', head: H2, flaky: 0, lineOk: true }, head: H2 })
+  check('#225 mergeDecision: a pass carried to the PR head merges; the old pass head alone does not', mc.merge && !P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['docs/x.md'], limits: [], trial: { status: 'pass', head: H1 }, head: H2 }).merge, mc)
+  check('#225 trialMarkdown: a plain pass keeps its header', /^\*\*Trial\*\* on `1111111`, mode `checks`: s\.$/m.test(P.trialMarkdown({ skipped: false, status: 'pass', head: H1, evidence: [{ summary: 's', checks: [], steps: [], scroll: [], shots: [] }] }, Object.assign(CHK([]), { trial: { mode: 'checks' } }))))
+  // The charter switch.
+  const off = await run(ONE, Object.assign({ trial: { docs_carry: false } }, CH), tail.concat(botRules([[/bot-fix r1: diff$/, diff(['docs/x.md'])]])))
+  check('#225 charter: trial.docs_carry false runs the trial', off.has(/trial 2: runner$/) && !off.log.some(l => /trial skipped/.test(l)), off.calls.map(c => c.label))
+  check('#225 charter: trial.docs_carry defaults to true, is strict and a known key', P.DEFAULTS.trial.docs_carry === true && P.CHARTER_KEYS.includes('trial.docs_carry') && P.resolveCharter({ trial: { docs_carry: 'no' } }).charter.trial.docs_carry === false && P.resolveCharter({ trial: { docs_carry: 'no' } }).warnings.length === 1 && P.resolveCharter({ trial: { docs_carry: false } }).warnings.length === 0)
   // A code file since the pass runs the trial.
   const code = await run(ONE, CH, tail.concat(botRules([[/bot-fix r1: diff$/, diff(['docs/x.md', 'src/a.js'])]])))
   check('#225 code: a code file since the passed head runs the trial in the bot-fix round, with no skip line', code.idx(/trial 2: runner$/) > code.idx(/bot-fix r1: diff$/) && code.idx(/trial 2: runner$/) < code.idx(/bot r1: push$/) && !code.log.some(l => /trial skipped/.test(l)) && !code.res.warnings.some(w => /trial: skipped/.test(w)) && code.q(1).result === 'merged', code.calls.map(c => c.label))
-  // Fail safe: no ancestry, no file list, an empty file list or a protected path runs the trial.
+  // Fail safe: every missing or disagreeing answer runs the trial.
   for (const [name, d] of [
     ['the pass head is not an ancestor', p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: false })],
-    ['no since_pass list', diff(null)],
+    ['no git answer at all', diff(null)],
+    ['a list with no pass_ancestor answer', p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: undefined })],
+    ['a pass_ancestor answer with no since_pass list', p => Object.assign(diff(['docs/x.md'])(p), { since_pass: undefined })],
     ['an empty since_pass list', diff([])],
     ['a protected docs path', diff(['docs/CODEOWNERS'])],
     ['a test file', diff(['tests/a.test.js'])],
+    ['a path outside the worktree that relFiles drops', diff(['docs/x.md', '/tmp/cq/issue-1/notes.md'])],
     ['no head from git', p => Object.assign(diff(['docs/x.md'])(p), { head: undefined })],
+    ['a bot-fix range with code although since_pass is docs only', p => Object.assign(diff(['docs/x.md'])(p), { files: ['docs/x.md', 'src/a.js'] })],
   ]) {
     const f = await run(ONE, CH, tail.concat(botRules([[/bot-fix r1: diff$/, d]])))
     check(`#225 fail safe: ${name} runs the trial`, f.has(/trial 2: runner$/) && !f.log.some(l => /trial skipped/.test(l)), f.calls.map(c => c.label))
@@ -3406,6 +3426,35 @@ cases_.push(['#225: a docs-only change after a passed trial skips the trial', as
   const bld = await run(ONE, CHK(['npm test']), R1.concat(R2))
   const c2 = bld.find(/build r2: correctness$/)
   check('#225 build: a docs-only build fix after a pass runs no trial; the correctness reviewer is told to run the checks once', !bld.has(/trial 2: /) && !!c2 && /Run the local checks once/.test(c2.prompt) && bld.log.includes('#1 build r2: trial skipped on 2222222: the change since the pass on 1111111 touches docs only (docs/x.md)'), bld.calls.map(c => c.label))
+  // Build stage: the fixer reports a code file although since_pass is docs only: the trial runs.
+  const lied = await run(ONE, CHK(['npm test']), [[/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }], [/build r2: diff$/, diff(['docs/x.md'])]].concat(R2))
+  check('#225 build: a fixer list with code runs the trial', lied.has(/trial 2: runner$/) && !lied.log.some(l => /trial skipped/.test(l)), lied.calls.map(c => c.label))
+  // A newer failed trial drops the older pass: pass on H1, a trial on H2 runs (no ancestry) and fails, then a docs-only H3 runs the trial.
+  const H3d = p => Object.assign(diff(['docs/x.md'])(p), { head: H3 })
+  const newer = await run(ONE, CHK(['npm test']), [
+    [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }], [/build fix r2$/, { head: H3, outcomes: [], files_touched: ['docs/x.md'] }],
+    [/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: false })], [/build r3: diff$/, H3d], [/trial 2: runner$/, failReport160]].concat(R2))
+  check('#225 newer fail: a failed trial after the pass drops it, so the next docs-only head runs the trial and asks no since_pass', newer.has(/trial 3: runner$/) && !/since_pass/.test(newer.find(/build r3: diff$/).prompt) && !newer.log.some(l => /trial skipped/.test(l)), newer.calls.map(c => c.label))
+  // A round on the pass head itself (the fix made no commit) carries nothing and runs no trial.
+  const same = await run(ONE, CHK(['npm test']), [[/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { head: H1 })], [/build fix r1$/, { head: H1, outcomes: [], files_touched: ['docs/x.md'] }]].concat(R2))
+  check('#225 same head: a round on the pass head carries nothing and runs no new trial', !same.log.some(l => /trial skipped/.test(l)) && !same.has(/trial 2: /), same.calls.map(c => c.label))
+  // A sync pass has no trial-files step, so it is never carried: a docs-only bot fix after the sync runs the trial, and no files step runs on a carried copy.
+  const sync = await run(ONE, CH, [
+    [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: [H1, H5, H2][Number(m[1]) - 1] || H2, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
+    [/bot read (\d+)$/, (p, k, m) => {
+      const n = Number(m[1])
+      if (n === 2) return { found: true, round: 2, verdict: 'REJECT', findings: [BF('Doc typo', 'medium')], files: ['src/a.js'], head: H5 }
+      return { found: true, round: n, verdict: 'APPROVE', findings: [], files: ['src/a.js', 'docs/x.md'], head: n === 1 ? H1 : H2 }
+    }],
+    [/triage$/, triageAll('fix')],
+    [/sync: merge$/, (p, k) => (k === 1 ? SYM : { state: 'current', head: H2 })],
+    [/bot fix r\d+$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }],
+    [/bot-fix r\d+: diff$/, p => Object.assign({ files: ['docs/x.md'], head: H2, branch: BR(p), descends: true, stash: [] }, /since_pass/.test(p) ? { since_pass: ['docs/x.md'], pass_ancestor: true } : {})],
+    [/bot r\d+: push$/, { head: H2, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
+    [/after: merge check$/, MCK({ head: H2, changed: 2, files: ['src/a.js', 'docs/x.md'] })],
+  ])
+  check('#225 sync pass: a docs-only bot fix after the sync runs the trial, no files step on a carried copy, no skip line, and the quest merges',
+    sync.has(/trial 2: runner$/) && sync.has(/trial 3: runner$/) && !sync.has(/trial 2: files$/) && !sync.log.some(l => /trial skipped/.test(l)) && sync.q(1).result === 'merged', [sync.q(1).result, sync.calls.map(c => c.label)])
 }])
 
 for (const [name, fn] of cases_) {

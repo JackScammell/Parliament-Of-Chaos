@@ -45,7 +45,7 @@ const DEFAULTS = {
   trial: {
     mode: 'checks', surface: 'web', prepare: '', seed: '', start: '', stop: '', ready: '', ready_seconds: 120, check_seconds: 540,
     max_minutes: 30, url: '', env_files: [], pass_env: [], allow_hosts: [], outside_hosts: [], deny_hosts: [], user_paths: [],
-    browser: 'auto', screenshots: 'release', tester_notes: [], max_steps: 25,
+    browser: 'auto', screenshots: 'release', tester_notes: [], max_steps: 25, docs_carry: true,
   },
   // Agent and estimated USD limits for one quest and one run (#183). Not the Workflow API budget global.
   budget: { max_agents: 500, max_agents_per_quest: 250, max_usd: null, max_usd_per_quest: null },
@@ -74,13 +74,14 @@ const CHARTER_KEYS = [
   'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
   'trial.check_seconds', 'trial.max_minutes', 'trial.url', 'trial.env_files', 'trial.pass_env', 'trial.allow_hosts',
   'trial.outside_hosts', 'trial.deny_hosts', 'trial.user_paths', 'trial.browser', 'trial.screenshots', 'trial.tester_notes', 'trial.max_steps',
+  'trial.docs_carry',
   'budget.max_agents', 'budget.max_agents_per_quest', 'budget.max_usd', 'budget.max_usd_per_quest',
 ]
 const RESERVED_KEYS = ['lexicon', 'dungeon_master', 'scry'] // #124, #125: no warning. #122: scry is read by commands/scry.md
 const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the loop rule is fixed
 const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
   'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps', 'budget.max_agents', 'budget.max_agents_per_quest']
-const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge', 'ward.enabled']
+const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge', 'ward.enabled', 'trial.docs_carry']
 // bot.* values go into agent shell commands: no leading dash (option injection), no "..", no quotes or spaces.
 const BOT_SHELL = {
   'bot.author': [/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(\[bot\])?$/, 'a GitHub login'],
@@ -259,23 +260,27 @@ function fixScope(result, files) {
 // True when a fix changes code, so the council runs. Docs and tests do not count as code.
 // A protected path always counts, and so does an empty list (fail safe). Not every *.md is docs:
 // commands/, agents/ and .claude/rules/ files are behaviour in this repository.
-const DOCS = [/^CHANGELOG\.md$/, /^README[^/]*\.md$/, /^docs\//]
-const NON_CODE = DOCS.concat([
+const NON_CODE = [
+  /^CHANGELOG\.md$/, /^README[^/]*\.md$/, /^docs\//,
   /(^|\/)(tests?|__tests__|spec)\//, /\.(test|spec)\.[cm]?[jt]sx?$/, /(^|\/)test_[^/]+\.py$/, /_test\.(py|go)$/,
   /^scripts\/ci\/fixtures\//, /^scripts\/ci\/[^/]*_harness\.mjs$/, /^scripts\/ci\/[^/]*_fixture\.sh$/,
-])
+]
 function codeChange(files) {
   const list = Array.isArray(files) ? files : []
   if (!list.length) return true
   const norm = f => normPath(String(f).replace(/^\.\//, ''))
   return list.some(f => isProtected(f) || !NON_CODE.some(re => re.test(norm(f))))
 }
-// #225: true when every file is docs (DOCS above) and none is protected; an empty list is false (fail safe).
-// Narrower than codeChange: tests and the CI harness files are what the charter checks run, so they never skip the trial.
+// #225: the docs a trial may skip: CHANGELOG.md, README*.md, and text or image files under docs/. Much narrower than
+// NON_CODE (the council gate): tests, harness files, fixtures, examples and schemas are what the charter checks run or
+// read, and a docs/ file can be code (docs/conf.py, docs/app.js, MDX). DOCS_NOT wins over DOCS_TEXT.
+const DOCS_TEXT = [/^CHANGELOG\.md$/, /^README[^/]*\.md$/, /^docs\/.+\.(md|markdown|rst|txt|adoc|png|jpe?g|gif|webp)$/i]
+const DOCS_NOT = [/^docs\/(examples|schemas)\//, /(^|\/)(tests?|__tests__|spec|fixtures?)\//]
+// True when every file is such a docs file and none is protected; an empty list is false (fail safe).
 function docsOnly(files) {
   const list = Array.isArray(files) ? files : []
-  const norm = f => normPath(String(f).replace(/^\.\//, ''))
-  return list.length > 0 && list.every(f => !isProtected(f) && DOCS.some(re => re.test(norm(f))))
+  const ok = n => !isProtected(n) && DOCS_TEXT.some(re => re.test(n)) && !DOCS_NOT.some(re => re.test(n))
+  return list.length > 0 && list.every(f => ok(normPath(String(f).replace(/^\.\//, ''))))
 }
 
 function checkValue(key, v, def, warn) {
@@ -634,7 +639,9 @@ function trialMarkdown(trial, C) {
   } else if (trial.skipped) {
     out.push(`**Trial:** skipped (${trial.skip_reason}).`)
   } else {
-    out.push(`**Trial** on \`${String(trial.head || '').slice(0, 7)}\`, mode \`${C.trial.mode}\`: ${cell(ev.summary || trial.status)}.`)
+    const cf = trial.carriedFrom
+    const on = cf ? `\`${String(cf.head || '').slice(0, 7)}\`, carried to \`${String(trial.head || '').slice(0, 7)}\` (no trial ran on it: the change since touches docs only)` : `\`${String(trial.head || '').slice(0, 7)}\``
+    out.push(`**Trial** on ${on}, mode \`${C.trial.mode}\`: ${cell(ev.summary || trial.status)}.`)
     if ((ev.checks || []).length) {
       out.push('', '| Check | Result | Seconds |', '|---|---|---|')
       for (const c of ev.checks) out.push(`| ${c.i}. \`${cell(C.checks.commands[c.i - 1] || c.command)}\` | ${cell(c.status)} | ${Number.isFinite(c.seconds) ? c.seconds : '-'} |`)
@@ -710,6 +717,7 @@ function mergeDecision({ charter, reason, verdict, botRound, files, limits, tria
   if (charter.trial && charter.trial.mode !== 'off') {
     const t = trial || {}
     const skippedOk = t.status === 'skipped' && ['no-checks', 'no-user-paths'].includes(t.skip_reason)
+    // #225: a pass carried to a docs-only head (docsCarry) has the PR head as its head: it counts here, by design.
     const passOnHead = t.status === 'pass' && typeof t.head === 'string' && typeof head === 'string' && t.head.length >= 7 && sameHead(t.head, head)
     if (!skippedOk && !passOnHead) return { merge: false, why: 'trial not passed on the PR head: needs a person' }
     if (t.flaky > 0) return { merge: false, why: 'flaky trial check: needs a person' }
@@ -2048,6 +2056,7 @@ async function runLoop(q, ctx, angles, opts) {
     if (d.to_fix.length) {
       ctx.fixStart = null
       const t = await fixRound(q, ctx, d.to_fix, round)
+      ctx.lastTouched = t // #225: docsCarry() cross-checks the next round with it
       touched.push(...t)
       lateTouched.push(...t)
       // #160: one row for each round that ran a fix: the seconds from the end of the diff step to the start of the fix step.
@@ -2335,7 +2344,7 @@ function trialCovers(q, beside) {
   if (!t) return true
   if (trialSameHead(q) && trialNoResult(t)) return false
   // #225: a pass carried to a docs-only head ran no check on it, so the correctness reviewer runs them once.
-  if (trialSameHead(q) && t.carried) return false
+  if (trialSameHead(q) && t.carriedFrom) return false
   if (t.headBlocked && sameSha(String(q.head || ''), String(t.expected || ''))) return false
   return true
 }
@@ -2564,34 +2573,39 @@ async function runTrial(q, ctx) {
   t.scrollVersion = q.scrollVersion
   if (!t.head) t.head = q.head
   q.trial = t
-  // #225: the last real pass on a full SHA; docsCarry() may carry it to a later docs-only head.
-  if (t.status === 'pass' && !t.skipped && !t.headBlocked && SHA40.test(String(t.head || ''))) q.trialPass = t
+  // #225: the last real result on a full SHA: a pass that docsCarry() may carry to a later docs-only head (once its
+  // trial-files step approves it: filesOk), or null after any other result, so an older pass never hides a newer fail.
+  if (!t.skipped && !t.headBlocked) q.trialPass = t.status === 'pass' && SHA40.test(String(t.head || '')) ? t : null
   // #163: count only the kept result; a trial that the head re-run dropped is not counted.
   q.flakyChecks = (q.flakyChecks || 0) + (t.flaky || []).length
   for (const i of t.flaky || []) warnings.push(`#${q.n} trial ${t.run}: check ${i} failed once, then passed (flaky)`)
   return t
 }
 // #225: the change since the last passed trial touches docs only: that pass carries to this head and no trial runs.
-// Only in a loop round, after the diff step: sync and after never carry. It needs the git answer of this round's
-// diff step (the head, ancestry and a non-empty docs-only tree diff from the pass head), the same scroll, and no
-// real result on this head. In mode full, a docs file in user_paths runs the trial. The merge gate then reads a pass on this head:
-// the evidence names the head the trial ran on.
+// Only in a loop round, after the diff step: sync and after never carry, and their passes have no trial-files step,
+// so they are never carried either. It needs charter trial.docs_carry, a pass that its trial-files step approved,
+// the git answer of this round's diff step (the head, ancestry and a non-empty docs-only tree diff from the pass
+// head), the round's own files (the bot-fix range or the last fixer's list) docs only too, the same scroll, and no
+// real result on this head. In mode full, a docs file in user_paths runs the trial. The carried copy keeps the
+// evidence of the run (its head is the head the trial ran on); only q.trial.head moves, so the merge gate reads a
+// pass on this head, and the PR block names both heads.
 function docsCarry(q, ctx) {
   const s = ctx.sincePass
   const p = q.trialPass
-  if (!trialActive() || !s || !p || !sameSha(String(p.head || ''), s.head) || !s.ancestor || !Array.isArray(s.files)) return
-  // The head is the one git read in the same diff step, never a fixer's hint.
+  if (!trialActive() || C.trial.docs_carry !== true || !s || !p || !p.filesOk || !sameSha(String(p.head || ''), s.head) || !s.ancestor || !Array.isArray(s.files)) return
+  // The head is the one git read in the same diff step, never a fixer's hint. A head with a result (a real one, or
+  // one carried in an earlier round) is left alone, so a later round on it logs nothing again.
   const read = String((ctx.headRead || {}).head || '')
-  if (!SHA40.test(read) || !sameSha(read, String(q.head || '')) || sameSha(read, s.head) || (q.trial && trialSameHead(q) && !q.trial.carried)) return
+  if (!SHA40.test(read) || !sameSha(read, String(q.head || '')) || sameSha(read, s.head) || (q.trial && trialSameHead(q))) return
   if (q.scrollVersion !== (p.scrollVersion || 0)) return
+  const allDocs = list => { const r = relFiles(q, list); return r.length === list.length && docsOnly(r) }
+  if (!allDocs(s.files)) return
+  if (ctx.since && !allDocs(ctx.files || [])) return
+  if (Array.isArray(ctx.lastTouched) && ctx.lastTouched.length && !allDocs(ctx.lastTouched)) return
   const rel = relFiles(q, s.files)
-  if (rel.length !== s.files.length || !docsOnly(rel)) return
   if (C.trial.mode === 'full' && matchesUserPaths(C.trial.user_paths, rel)) return
   const from = String(p.head).slice(0, 7)
-  const ev = Object.assign({}, (p.evidence || [])[0] || {})
-  ev.head = q.head
-  ev.summary = `${ev.summary || 'pass'}; carried from ${from}: no trial ran, the change since touches docs only`
-  q.trial = Object.assign({}, p, { head: q.head, evidence: [ev], fixSeq: q.fixSeq, scrollVersion: q.scrollVersion, carried: { from: p.head, files: rel } })
+  q.trial = Object.assign({}, p, { head: q.head, fixSeq: q.fixSeq, scrollVersion: q.scrollVersion, carriedFrom: { head: p.head, files: rel } })
   const shown = rel.slice(0, 5).map(f => (isSafeRelPath(f) ? f : '<bad path>')).join(', ') + (rel.length > 5 ? ` +${rel.length - 5} more` : '')
   log(`#${q.n} ${ctx.stage} r${ctx.round}: trial skipped on ${String(q.head).slice(0, 7)}: the change since the pass on ${from} touches docs only (${shown})`)
   warnings.push(`#${q.n} trial: skipped on ${String(q.head).slice(0, 7)}; the pass on ${from} carries to it, the change since touches docs only (${shown})`)
@@ -2629,7 +2643,8 @@ function trialHasRun(q) {
 }
 function trialFilesDue(q) {
   const t = q.trial
-  if (!trialHasRun(q)) return false
+  // #225: a carried pass keeps the files result of its own run; its evidence is not of this head.
+  if (!trialHasRun(q) || t.carriedFrom) return false
   return !(q.trialFiles && q.trialFiles.run === t.run && q.trialFiles.result)
 }
 async function trialFiles(q, rt) {
@@ -2650,8 +2665,11 @@ Verdict: APPROVE, NO-FINDINGS, APPROVE-WITH-NOTES or REJECT. Give each finding a
     run: k,
     result: r ? { verdict: r.verdict, findings: normFindings(r.findings, `trial-files-t${k}`, 'trial-files').map(f => normWhere(q, Object.assign(f, { half: 'council' }), false)) } : null,
   }
-  // #225: a pass that its files step did not approve is never carried to a later head.
-  if (q.trialPass && q.trialPass.run === k && !(r && ['APPROVE', 'NO-FINDINGS', 'APPROVE-WITH-NOTES'].includes(r.verdict))) q.trialPass = null
+  // #225: only a pass that its files step approved may be carried to a later head; any other result drops it.
+  if (q.trialPass && q.trialPass.run === k) {
+    if (r && ['APPROVE', 'NO-FINDINGS', 'APPROVE-WITH-NOTES'].includes(r.verdict)) q.trialPass.filesOk = true
+    else q.trialPass = null
+  }
 }
 // The trial and its files step as one promise that never rejects: a Stop (or an error) comes back as { e }.
 // An agent crash in the files step is not a stop: the result is null, so the silence rule of loopDecision counts it.
