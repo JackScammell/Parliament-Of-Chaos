@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest: the final stash read is marked as due when a code-changing agent starts (#199).** Before, the quest marked it when it wrote the prompt of that agent. The new helper `runCodeAgent` starts the implementer, the fixers and the sync resolve agent. The harness now checks each code fixer, an implementer that throws, and that every builder call starts through the helper.
+
 ## [1.42.0] - 2026-12-17
 
 ### Added
