@@ -682,11 +682,24 @@ function openCountsText(counts, silent) {
 function openTotal(counts) { return (counts.high || 0) + (counts.medium || 0) + (counts.low || 0) }
 // The one "stale trial" rule of the round limit (#164): a trial that ran (not skipped) is stale unless
 // its head has 7 or more characters and matches head. The banner gives head = the head at the round
-// limit; the result line gives the head that the draft step pushed.
+// limit; the result line gives the head that the draft step pushed, or '' when the push head was not
+// read back (#194), so a trial that ran is then stale.
 function trialStale(trial, head) {
   if (!trial || trial.skipped) return false
   const t = String(trial.head || '')
   return !(t.length >= 7 && sameHead(t, String(head || '')))
+}
+// #194: the read-back head of the draft push. A SHA of 7 to 40 hex characters (any case, trimmed)
+// gives the lower-case SHA; any other value gives ''.
+function readBackHead(v) { const h = String(v || '').trim().toLowerCase(); return /^[0-9a-f]{7,40}$/.test(h) ? h : '' }
+// #194: the two ways to say that the trial is not for the PR head. Warn is the end of the run warning,
+// line is the end of the result line (before the full stop).
+const UNREAD_HEAD_WARN = '; the trial is not confirmed for the PR head'
+const UNREAD_HEAD_LINE = '; the PR head was not read back, so the trial evidence is not confirmed for it'
+const STALE_HEAD_LINE = '; the trial evidence is not for the PR head'
+function draftTrialSuffix(dr) {
+  if (!dr || !dr.trial_stale) return ''
+  return dr.head_read === false ? UNREAD_HEAD_LINE : STALE_HEAD_LINE
 }
 function roundLimitTrialLine(trial, head, mode) {
   if (!trial || mode === 'off') return 'no trial result'
@@ -1375,7 +1388,7 @@ const POSTING_RULE = 'Posting rule: before you write anything to GitHub (comment
 const NO_LIVE = 'Do not run SQL against a shared or live server. SQL that must run on a live system goes into the PR for a person to run.'
 const NO_PUSH = 'Do not push. Do not call gh except where this prompt says so.'
 // build-contract.md (Work rules and Fixer rules) holds this sentence word for word; check 13 compares them (#173).
-const NO_STASH = 'Never run git stash in any form (push, pop, apply, drop, clear): all worktrees of the repository share one stash list with the checkout of the person. To compare with and without a change, make a throwaway detached worktree at a new folder that does not exist yet (git worktree add --detach <issue-dir>/cmp-<k> <commit>), run the check there, then remove only that folder, and only if your add command made it (git worktree remove --force <issue-dir>/cmp-<k>).'
+const NO_STASH = 'Never run git stash in any form (push, pop, apply, drop, clear): all worktrees of the repository share one stash list with the checkout of the person. To compare with and without a change, make a throwaway detached worktree at a new folder that does not exist yet (git worktree add --detach <issue-dir>/cmp-<k> <commit>, where <k> is a label of letters, digits and hyphens), run the check there, then remove only that folder, and only if your add command made it (git worktree remove --force <issue-dir>/cmp-<k>).'
 const WAIT_STALL_MS = 15 * 60 * 1000
 
 const A = args || {}
@@ -1657,10 +1670,12 @@ function fallbackNotes(q) {
   for (const f of q.fallbacks) counts[f.agent] = (counts[f.agent] || 0) + 1
   return Object.keys(counts).map(a => `Reviewer ${a} fell back to general-purpose ${counts[a]}x`)
 }
-// #183: every run limit, in order: the Workflow tool cap, the quest limits, the run limits. Each
-// keeps back the calls (and USD) of one round (mix) for each running quest. Returns null or
-// { reason, detail }. A limit stops a quest only at a check point (limitCheck), never inside an
-// agent call; #165 can add its own branch here and reuse the check points and the result line.
+// #183: every run limit, in order: the Workflow tool cap, the quest limits, the run limits. The
+// Workflow tool cap keeps back max(40, 6 x running) calls. The quest limits keep back the calls
+// (and USD) of one round (mix). The run limits keep back one round for each running quest, at
+// least one. Returns null or { reason, detail }. A limit stops a quest only at a check point
+// (limitCheck), never inside an agent call; #165 can add its own branch here and reuse the check
+// points and the result line.
 function limitWhy(q, mix = ROUND_MIX) {
   if (AGENT_LIMIT - calls < Math.max(40, 6 * running)) return { reason: 'budget', detail: { limit: 'tool', used: calls, usd: runUse.usd, max: AGENT_LIMIT } }
   const rs = { calls: mixCalls(mix), usd: mixUsd(mix, callUsd) }
@@ -2957,6 +2972,8 @@ function pushRefused(open, silent) {
 // buildStage re-throws the original Stop, with detail.draft or a note. No bot wait, hand-over or merge follows.
 // The banner names the head at the round limit (the push has not run yet). The result line names a
 // stale trial only when the trial head is not the head that the draft step pushed (trialStale).
+// When the read-back is not a SHA (#194), the quest adds a run warning, keeps the head at the round
+// limit, and the trial is not confirmed for the PR head.
 async function shipDraft(q, stop) {
   const dt = stop.detail || {}
   stop.detail = dt
@@ -2987,8 +3004,11 @@ async function shipDraft(q, stop) {
     dt.note = `draft PR not opened; the work is only on the local branch ${q.branchName}${cause ? ` (${scrubText(q, cause)})` : ''}`
     return
   }
-  // The head in the PR after the push: the read-back SHA when it has 7 or more hex characters, else the head at the round limit.
-  const pushed = /^[0-9a-f]{7,40}$/.test(String(r.head || '')) ? r.head : q.head
+  // The head in the PR after the push: the read-back SHA (7 to 40 hex characters), else the head at the
+  // round limit with a warning (#194): the quest never confirmed which commit is in the PR.
+  const rh = readBackHead(r.head)
+  const readBack = rh !== ''
+  const pushed = readBack ? rh : q.head
   q.pr = r.pr
   q.url = r.url || ''
   q.head = pushed
@@ -2998,8 +3018,10 @@ async function shipDraft(q, stop) {
     q.trialBlockHead = q.trial.head
     try { await picturesStep(q) } catch (e) { warnings.push(`#${q.n} trial pictures: ${redact((e && e.message) || String(e)).slice(0, 120)}`) }
   }
-  const stale = trialActive() && trialStale(q.trial, pushed)
-  dt.draft = { pr: r.pr, url: q.url, open: counts, silent, limits: ids, is_draft: r.is_draft, trial: q.trial ? q.trial.status : 'none', trial_stale: stale }
+  // rh is '' when the head was not read back, so a trial that ran is stale
+  const stale = trialActive() && trialStale(q.trial, rh)
+  if (!readBack) warnings.push(`#${q.n}: the draft PR head could not be read back; the quest uses the head at the round limit${stale ? UNREAD_HEAD_WARN : ''}`)
+  dt.draft = { pr: r.pr, url: q.url, open: counts, silent, limits: ids, is_draft: r.is_draft, trial: q.trial ? q.trial.status : 'none', trial_stale: stale, head_read: readBack, head: pushed }
   if (r.is_draft === false) dt.note = 'the PR is not a draft: needs a person'
 }
 
@@ -3575,7 +3597,7 @@ function resultLineCore(q) {
     const dr = q.detail.draft
     const x = openTotal(dr.open)
     const k = (dr.limits || []).length
-    return `${head} stopped: build-not-converged; draft PR #${dr.pr} opened at the round limit with ${x} open finding${x === 1 ? '' : 's'} (${k} known limit${k === 1 ? '' : 's'} under Risks). Needs a person: delete the round-limit note to accept, or delete the limits to fix and run /chaos:quest ${q.n} again${dr.trial_stale ? '; the trial evidence is not for the PR head' : ''}.`
+    return `${head} stopped: build-not-converged; draft PR #${dr.pr} opened at the round limit with ${x} open finding${x === 1 ? '' : 's'} (${k} known limit${k === 1 ? '' : 's'} under Risks). Needs a person: delete the round-limit note to accept, or delete the limits to fix and run /chaos:quest ${q.n} again${draftTrialSuffix(dr)}.`
   }
   if (r === 'budget' && q.detail && LIMIT_TEXT[q.detail.limit]) {
     const [which, key] = LIMIT_TEXT[q.detail.limit]

@@ -359,7 +359,7 @@ both `budget.max_usd` keys are null, `off (no prices)` when a key is set and `ca
 and else `$<x> a quest, $<y> a run` (`none` for a key that is null). On the next line, print
 the launch warnings that the run also prints (`docs/quest.md` "Agent and cost limits"): a cost
 limit with no prices, or a cost limit below one round of calls or below the build start
-(for `budget.max_usd`: one round, or the build start, for each issue that runs at the same time).
+(for `budget.max_usd`: one round, or the build start, for each issue of the run, or for one issue with `--sequential`).
 
 ### Step 7b — Quest summary
 

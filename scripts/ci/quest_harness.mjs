@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -517,6 +517,8 @@ check('shared sentences: UNTRUSTED and GUARD_ERROR_RULE found in quest.js', !!U 
 // #173: the stash guard; build-contract.md holds the same sentence (conformance check 13).
 const NS = (text.match(/const NO_STASH = '([^']+)'/) || [])[1]
 check('shared sentences: NO_STASH found in quest.js', !!NS)
+// #202: pins only the meaning (what <k> is). Conformance check 13 is the source of truth for the full sentence and its copies.
+check('NO_STASH: says what the label <k> is (#202)', !!NS && NS.includes('where <k> is a label'))
 const NS_DIR = n => `<issue-dir> is /tmp/cq/issue-${n}.`
 const flat = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').replace(/\s+/g, ' ')
 const testerMd = flat('src/trial/tester.md')
@@ -2925,7 +2927,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
   }])
   cases_.push(['#164 build cap: a stale trial head is named in the line', async () => {
     const r = await run(ONE, { checks: { commands: ['npm test'] } }, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H3, is_draft: true }]], C2)
-    check('#164 stale: the line ends with the stale-trial words', r.q(1).detail.draft.trial_stale === true && /; the trial evidence is not for the PR head\.$/.test(r.q(1).line), r.q(1).line)
+    check('#164 stale: the line ends with the stale-trial words', r.q(1).detail.draft.trial_stale === true && r.q(1).detail.draft.head_read === true && !r.res.warnings.some(w => /could not be read back/.test(w)) && /; the trial evidence is not for the PR head\.$/.test(r.q(1).line), r.q(1).line)
     const ok_ = await run(ONE, { checks: { commands: ['npm test'] } }, [capRej], C2)
     check('#164 stale: a trial on the pushed head is not stale', ok_.q(1).detail.draft.trial === 'pass' && ok_.q(1).detail.draft.trial_stale === false && !/not for the PR head/.test(ok_.q(1).line), ok_.q(1).detail.draft)
   }])
@@ -2988,13 +2990,48 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     check('#164 L-1: ROUND_LIMIT_END is the end marker', P.ROUND_LIMIT_END === '<!-- /chaos:quest round-limit -->' && b.endsWith('\n' + P.ROUND_LIMIT_END))
   }])
   cases_.push(['#164 review fixes: the stale trial uses the pushed head', async () => {
-    // M-1/F3: a read-back head that is not a SHA falls back to the head at the round limit, as the banner does.
+    // M-1/F3: a 7-character read-back of the trial head is the pushed head; the trial is not stale.
     const CK = { checks: { commands: ['npm test'] } }
-    const r = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: 'not-a-sha', is_draft: true }]], C2)
-    const dp = r.find(/ship: draft$/).prompt
-    check('#164 M-1: a non-SHA read-back head -> not stale, the same as the banner', r.q(1).detail.draft.trial_stale === false && !/not for the PR head/.test(r.q(1).line) && !/this result is stale/.test(dp), [r.q(1).detail.draft, dp.match(/> Trial:[^\n]*/)])
     const sh = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2.slice(0, 7), is_draft: true }]], C2)
-    check('#164 M-1: a 7-character read-back of the trial head -> not stale', sh.q(1).detail.draft.trial_stale === false, sh.q(1).detail.draft)
+    check('#164 M-1: a 7-character read-back of the trial head -> not stale', sh.q(1).detail.draft.trial_stale === false && sh.q(1).detail.draft.head_read === true && !sh.res.warnings.some(w => /could not be read back/.test(w)), sh.q(1).detail.draft)
+    const ws = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: ' ' + H2.slice(0, 7) + '\n', is_draft: true }]], C2)
+    const wd = ws.q(1).detail.draft
+    const wu = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2.slice(0, 7).toUpperCase(), is_draft: true }]], C2)
+    const wud = wu.q(1).detail.draft
+    check('#194: an upper-case read-back of the trial head is read, not stale, and stored in lower case', wud.head_read === true && wud.trial_stale === false && wud.head === H2.slice(0, 7) && !wu.res.warnings.some(w => /could not be read back/.test(w)), wud)
+    check('#194: a read-back with spaces is trimmed', wd.head_read === true && wd.trial_stale === false && wd.head === H2.slice(0, 7) && !ws.res.warnings.some(w => /could not be read back/.test(w)), wd)
+  }])
+  cases_.push(['#194 round-limit draft: an unread PR head', async () => {
+    const CK = { checks: { commands: ['npm test'] } }
+    const mock = h => [capRej, [/ship: draft$/, Object.assign({ pr: 100, url: 'https://example.invalid/pr/100', is_draft: true }, h === undefined ? {} : { head: h })]]
+    const WARN = /^#1: the draft PR head could not be read back; the quest uses the head at the round limit; the trial is not confirmed for the PR head$/
+    for (const [name, v] of [['non-SHA', '/tmp/wt/x GITHUB_TOKEN=abc123'], ['missing', undefined], ['empty', '']]) {
+      const r = await run(ONE, CK, mock(v), C2)
+      const d = r.q(1).detail.draft
+      const ws = r.res.warnings.filter(w => /could not be read back/.test(w))
+      check(`#194 (${name}): stale, not read, head is the round-limit head`, d.trial_stale === true && d.head_read === false && d.head === H2, d)
+      check(`#194 (${name}): exactly one warning with the exact words`, ws.length === 1 && WARN.test(ws[0]), ws)
+      check(`#194 (${name}): the line ends with the unconfirmed words`, /; the PR head was not read back, so the trial evidence is not confirmed for it\.$/.test(r.q(1).line), r.q(1).line)
+      check(`#194 (${name}): no secret or path in warnings, line or detail`, ![r.res.warnings.join('\n'), r.q(1).line, JSON.stringify(r.q(1).detail)].some(t => /abc123|\/tmp\/wt/.test(t)))
+      if (name === 'non-SHA') check('#194 (non-SHA): the banner is unchanged', !/this result is stale/.test(r.find(/ship: draft$/).prompt))
+    }
+    const failRun = await run(ONE, CK, mock('not-a-sha').concat([[/trial \d+: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'boom' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]]), C2)
+    const fd = failRun.q(1).detail.draft
+    const fw = failRun.res.warnings.filter(w => /could not be read back/.test(w))
+    check('#194 failing trial: stale, not read, one warning and the unconfirmed line', fd.trial === 'fail' && fd.trial_stale === true && fd.head_read === false && fw.length === 1 && fw[0].endsWith(P.UNREAD_HEAD_WARN) && failRun.q(1).line.endsWith(P.UNREAD_HEAD_LINE + '.'), { fd, fw, line: failRun.q(1).line })
+    const nt = await run(ONE, {}, mock('not-a-sha'), C2)
+    const nw = nt.res.warnings.filter(w => /could not be read back/.test(w))
+    check('#194 no trial: one warning without a trial clause, line unchanged', nw.length === 1 && /^#1: the draft PR head could not be read back; the quest uses the head at the round limit$/.test(nw[0]) && nt.q(1).detail.draft.trial_stale === false && nt.q(1).detail.draft.head_read === false && !/not confirmed|not for the PR head/.test(nt.q(1).line), [nw, nt.q(1).line])
+    const sk = await run(ONE, { trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) }, mock('not-a-sha'), C2)
+    const sw = sk.res.warnings.filter(w => /could not be read back/.test(w))
+    check('#194 skipped trial: one warning without a trial clause, line unchanged', sw.length === 1 && /^#1: the draft PR head could not be read back; the quest uses the head at the round limit$/.test(sw[0]) && sk.q(1).detail.draft.trial_stale === false && sk.q(1).detail.draft.head_read === false && !/not confirmed|not for the PR head/.test(sk.q(1).line), [sw, sk.q(1).line])
+  }])
+  cases_.push(['#194 trialStale and readBackHead', async () => {
+    const T = (skipped, status) => ({ skipped, status, head: H1 })
+    check('#194 trialStale: empty head -> stale for a trial that ran', P.trialStale(T(false, 'pass'), '') === true && P.trialStale(T(false, 'fail'), '') === true && P.trialStale(T(true, 'skipped'), '') === false && P.trialStale(null, '') === false)
+    check('#194 draftTrialSuffix: three outputs, and a missing head_read keeps the old words', P.draftTrialSuffix({ trial_stale: false, head_read: false }) === '' && P.draftTrialSuffix({ trial_stale: true }) === P.STALE_HEAD_LINE && P.draftTrialSuffix({ trial_stale: true, head_read: true }) === P.STALE_HEAD_LINE && P.draftTrialSuffix({ trial_stale: true, head_read: false }) === P.UNREAD_HEAD_LINE && P.STALE_HEAD_LINE === '; the trial evidence is not for the PR head')
+    check('#194 readBackHead: valid ids are trimmed and lower-cased', P.readBackHead('ABCDEF1') === 'abcdef1' && P.readBackHead(' abc1234\n') === 'abc1234' && P.readBackHead(H1) === H1)
+    check('#194 readBackHead: bad values give an empty string', ['not-a-sha', '/tmp/wt/x GITHUB_TOKEN=abc123', '', undefined, 'abcdef', 'a'.repeat(41)].every(v => P.readBackHead(v) === ''))
   }])
   cases_.push(['#164 review fixes: a throw before the draft call keeps the Stop and rolls back', async () => {
     // F4: a throw while the Known limits, the trial block and the banner are built. The quest copies
@@ -3033,6 +3070,8 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
   cases_.push(['#164 docs: the draft PR at the build round limit', async () => {
     check('#164 docs: docs/quest.md names the draft pull request on the build-not-converged row', /build-not-converged[^\n]*draft pull request/.test(docsRaw))
     check('#164 docs: docs/quest.md holds the round-limit marker', docsRaw.includes(P.ROUND_LIMIT_MARK))
+    check('#194 docs: docs/quest.md names the unread PR head', docsRaw.replace(/\s+/g, ' ').includes(P.UNREAD_HEAD_LINE.slice(2)))
+    check('#194 docs: docs/quest.md quotes the run warning', docsRaw.replace(/\s+/g, ' ').includes('the draft PR head could not be read back; the quest uses the head at the round limit') && docsRaw.replace(/\s+/g, ' ').includes(P.UNREAD_HEAD_WARN))
     check('#164 docs: commands/quest.md has the draft result line', questRaw.includes('opened at the round limit'))
   }])
 }
@@ -3609,6 +3648,20 @@ cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async (
   const boom = await run(ONE, CHK(['npm test']), R2.concat([[/build r2: diff$/, () => { armed = true; return { files: ['src/a.js'], head: H2, descends: true, stash: [] } }], [/build fix r1$/, { head: H2, outcomes: [], files_touched: [] }], [/trial 2: runner$/, async p => { await g.wait(); return passReport(p) }]]), { parallelFn: async thunks => { if (armed) throw new Error('boom'); return Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null))) } })
   g.done()
   check('trial: a reviewer error in a parallel round waits for the trial, then the quest ends with error and no fixer runs', boom.has(/trial 2: runner$/) && Number.isFinite(boom.endSeq(/trial 2: runner$/)) && boom.q(1).result === 'error' && !boom.has(/build fix r2$/), [boom.q(1).result, boom.calls.map(c => c.label)])
+}])
+cases_.push(['#212: docs reserve figures match roundMix', async () => {
+  const mx = P.roundMix(Math.max(CONTRACTS.review.council.plan.length, CONTRACTS.review.council.build.length), CONTRACTS.review.panel.max_in_loop)
+  const bm = Object.assign({}, mx, { builder: mx.builder + 2, mechanics: mx.mechanics + 1 })
+  const ru = P.mixUsd(mx, PR183), bu = P.mixUsd(bm, PR183)
+  const flat = docsRaw.replace(/\s+/g, ' ')
+  check('#212 docs: docs/quest.md names the default round size', flat.includes(`one round is ${P.mixCalls(mx)} calls`), P.mixCalls(mx))
+  check('#212 docs: the cost example matches mixUsd', [`one round costs about $${ru.toFixed(2)}`, `about $${bu.toFixed(2)}`, `at most $${(15 - bu).toFixed(2)}`, `after about $${(15 - ru).toFixed(2)}`].every(t => flat.includes(t)) && bu > 10, [ru, bu])
+  // The figures 40 and 6 must match Math.max(40, 6 * running) in limitWhy (src/workflows/quest.js).
+  const toolText = 'The Workflow tool cap keeps back at least 40 calls, or 6 for each running quest when that is more'
+  const questText = 'limits (`budget.max_agents_per_quest`, `budget.max_usd_per_quest`) keep back one round'
+  check('#212 docs: the tool cap reserve is pinned', flat.includes(toolText), toolText)
+  check('#212 docs: the quest limits keep back one round', flat.includes(questText), questText)
+  check('#212 docs: the run limits keep back one round for each running quest', flat.includes('keep back the same amount for each quest that runs at the time of the check, and at least one'))
 }])
 cases_.push(['#160: roundMix and questStats rows', async () => {
   const m = P.roundMix(3, 5)
