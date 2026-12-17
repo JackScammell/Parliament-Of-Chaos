@@ -691,6 +691,7 @@ function trialStale(trial, head) {
 }
 // #194: the read-back head of the draft push. A SHA of 7 to 40 hex characters (any case, trimmed)
 // gives the lower-case SHA; any other value gives ''.
+function readBackHead(v) { const h = String(v || '').trim().toLowerCase(); return /^[0-9a-f]{7,40}$/.test(h) ? h : '' }
 // #194: the two ways to say that the trial is not for the PR head. Warn is the end of the run warning,
 // line is the end of the result line (before the full stop).
 const UNREAD_HEAD_WARN = '; the trial is not confirmed for the PR head'
@@ -700,7 +701,6 @@ function draftTrialSuffix(dr) {
   if (!dr || !dr.trial_stale) return ''
   return dr.head_read === false ? UNREAD_HEAD_LINE : STALE_HEAD_LINE
 }
-function readBackHead(v) { const h = String(v || '').trim().toLowerCase(); return /^[0-9a-f]{7,40}$/.test(h) ? h : '' }
 function roundLimitTrialLine(trial, head, mode) {
   if (!trial || mode === 'off') return 'no trial result'
   if (trial.skipped) return `skipped (${cell(trial.skip_reason)})`
