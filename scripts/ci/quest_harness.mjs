@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, waitNext, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -640,7 +640,8 @@ const HW = 'a'.repeat(40)
 const BOTD = RC({}).charter.bot
 const BW = (botRound, lastPost, head = HW) => P.botWaitRules({ repo: 'o/r', pr: 100, head, botRound, lastPost, bot: BOTD })
 const POLL = `gh api repos/o/r/pulls/100/reviews --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | [.id, .commit_id, .submitted_at] | @tsv'`
-const COMMON = ['only when every matching run has status completed', 'Ignore runs whose conclusion is skipped', 'at least one matching run that is not skipped', 'default branch', 'issue_comment', '--limit 100', 'Never filter the run list by commit (-c)', 'at least 5 minutes after you started this wait', '5 minutes after the last matching run finished', POLL]
+// #222: one call is one slice; the agent reports the PR state and the run counts, the script ends the wait.
+const COMMON = ['Ignore runs whose conclusion is skipped', 'the matching runs are the runs above that are not skipped', 'default branch', 'issue_comment', '--limit 100', 'Never filter the run list by commit (-c)', 'the script decides when the wait ends', 'gh pr view 100 --json state --jq .state', 'When the PR state is not OPEN, return found false and pr_state', 'runs (the number of matching runs) and running (how many of them do not have status completed)', 'End the slice early for no other reason', 'Do not post anything', POLL]
 const LP = '2026-01-01T00:00:00Z'
 const hasAll = (t, a) => a.every(x => t.includes(x))
 const hasNone = (t, a) => a.every(x => !t.includes(x))
@@ -663,7 +664,7 @@ check('botWaitRules 8: month 13 does not throw and takes the wait-start fallback
 const w5d = BW(2, '2026-01-01T00:00:00+00:00'), w5e = BW(2, '2026-01-01 00:00:00')
 check('botWaitRules 5b: an offset or space-separated time takes the wait-start fallback', [w5d, w5e].every(w => hasAll(w, ['created at or after the time you started this wait minus 60 seconds']) && hasNone(w, ['2026-01-01'])), [w5d, w5e])
 const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: LP, bot: { ...BOTD, wait_minutes: 17, max_rounds: 3, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
-check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for up to 17 minutes', 'no_run true', 'Do not post anything']) && hasNone(wa, ['github-actions[bot]', '/council', 'for up to 60 minutes', 'below 4']), wa)
+check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for 10 minutes', 'Do not post anything']) && hasNone(wa, ['github-actions[bot]', '/council', 'for 60 minutes', 'for up to', 'no_run', 'below 4']), wa)
 
 const wb = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: null, bot: { ...BOTD, author: 'my-app[bot]' } })
 check('botWaitRules 9b: custom author in the pull_request clause', wb.includes('submitted_at of the newest review by my-app[bot] on this PR') && !wb.includes('github-actions[bot]'), wb)
@@ -707,6 +708,8 @@ const DEFAULT = [
   [/rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false }],
   // The wait step returns a hint only (#134); the read step returns the verdict, findings and files.
   [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
+  // #222: a later slice of wait <k> finds the review too.
+  [/bot wait (\d+): slice \d+$/, (p, k, m) => ({ found: true, head: H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
   [/bot rerun \d+$/, { posted: true, posted_at: '2026-01-01T00:10:00Z' }],
   [/bot read (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H1 })],
   [/triage$/, { items: [] }],
@@ -798,6 +801,9 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
 const ONE = [{ n: 1 }]
 const MERGE = { merge: { allowed: true } }
 const MERGE_KL = { merge: { allowed: true, when: ['plain_approve', 'known_limits'] } }
+// #222: a merge is allowed, so the after-stage sync runs, but a plain approve still hands over.
+const SYNC_ON = { merge: { allowed: true, when: ['known_limits'] } }
+const runS = (issues, charter = {}, rules, extra) => run(issues, Object.assign({}, SYNC_ON, charter), rules, extra)
 const fixAll = action => (p, k) => ({ head: H2, files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'not-a-problem', reason: 'r' })) })
 const triageAll = action => p => ({ items: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'known-limit', reason: 'r' })) })
 const bot = (verdict, findings, round) => (p, k) => ({ found: true, round: round || k, verdict: typeof verdict === 'function' ? verdict(k) : verdict, findings: typeof findings === 'function' ? findings(k) : findings, files: ['src/a.js'], head: H1 })
@@ -1098,7 +1104,7 @@ const cases_ = [
     check('council wait: wait 2 has no run-for-head, no -c head and no pull_request run', !/run for head/.test(w2) && !w2.includes(`-c ${H3}`) && !w2.includes('pull_request run with headSha'), w2)
     check('council wait: wait 2 names the default branch and issue_comment', w2.includes('issue_comment') && w2.includes('default branch'))
     check('council wait: wait 2 holds the head, the round floor and the time filter', w2.includes(`commit_id is ${H3}`) && w2.includes('the number of reviews by github-actions[bot] on this PR is above 1') && w2.includes('created at or after 2026-01-01T00:00:00Z minus 60 seconds'))
-    check('council wait: wait 2 holds the early-exit and skipped rules', w2.includes('only when every matching run has status completed') && w2.includes('Ignore runs whose conclusion is skipped') && w2.includes('at least one matching run that is not skipped'))
+    check('council wait: wait 2 holds the slice and skipped rules', w2.includes('the script decides when the wait ends') && w2.includes('Ignore runs whose conclusion is skipped') && w2.includes('the matching runs are the runs above that are not skipped'))
     check('council wait: the push prompt asks for posted_at in UTC ISO form', r.find(/bot r1: push$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
     check('council wait: a valid posted_at writes no log line', !r.log.some(l => l.includes('is not UTC ISO')))
     const rb = await run(ONE, {}, ALL_FIX.concat([[/bot r1: push$/, { head: H3, pushed: true, posted_at: 'x; rm -rf /' }]]))
@@ -1173,7 +1179,7 @@ const cases_ = [
     check('resumed bot quest: worktree time counts under bot', JSON.stringify((tw.q(1).timings || { stages: [] }).stages.map(s => [s.stage, s.minutes])) === '[["bot",4]]', tw.q(1).timings)
   }],
   ['bot rerun: the script decides on one re-run comment; the read checks the review (#134)', async () => {
-    const SENT = '/rerun-sentinel-134', NR = { found: false, no_run: true, reviews: 0 }, PO = '2026-01-01T00:10:00Z'
+    const SENT = '/rerun-sentinel-134', NR = { found: false, runs: 0, running: 0, reviews: 0 }, PO = '2026-01-01T00:10:00Z'
     const C1 = { bot: { rerun_comment: SENT } }
     const RA = o => P.rerunRefusal(Object.assign({ reviews: 0, botRound: 0, maxRounds: 4, head: H1, rerunFor: null, reruns: 0 }, o))
     check('rerunRefusal: one allowed row', RA({}) === '')
@@ -1212,10 +1218,10 @@ const cases_ = [
     const rh = plain.find(/bot read 1$/).prompt
     check('read prompt: with a known head, the fetched head must equal it', rh.includes(`It must equal ${H1}`), rh)
     // Wiring at the call site: the cap, a missing count, a bad review id.
-    const cap = await run(ONE, { bot: { rerun_comment: SENT, max_rounds: 2 } }, [[/bot wait 1$/, { found: false, no_run: true, reviews: 2 }]])
+    const cap = await run(ONE, { bot: { rerun_comment: SENT, max_rounds: 2 } }, [[/bot wait 1$/, { found: false, runs: 0, running: 0, reviews: 2 }]])
     check('no rerun at the cap: the log names the reason', cap.log.some(l => l.includes('no re-run is allowed: round cap')), cap.log)
     check('no rerun when the review count is at the cap', cap.count(/bot rerun/) === 0 && cap.q(1).result === 'bot-timeout', cap.calls.map(c => c.label))
-    const nr = await run(ONE, C1, [[/bot wait 1$/, { found: false, no_run: true }]])
+    const nr = await run(ONE, C1, [[/bot wait 1$/, { found: false, runs: 0, running: 0 }]])
     check('no rerun without a review count: the log names the reason', nr.log.some(l => l.includes('no re-run is allowed: no review count')), nr.log)
     check('no rerun when the wait gives no review count', nr.count(/bot rerun/) === 0 && nr.q(1).result === 'bot-timeout', nr.calls.map(c => c.label))
     const ru = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true, posted_at: PO }], [/bot wait 2$/, { ...NR, reviews: 1 }]])
@@ -1549,7 +1555,7 @@ const cases_ = [
     check('worktree moved: the bot-fix diff read checks the pushed head', !!bmDiff && bmDiff.prompt.includes(`merge-base --is-ancestor ${H1} HEAD`) && !t2.find(/build r1: diff$/).prompt.includes('merge-base --is-ancestor'), bmDiff && bmDiff.prompt)
     // 8. Guard: sync never adopts another head.
     const CK = { checks: { commands: ['npm test'] } }
-    const sy = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { head: H9 })]])
+    const sy = await runS(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { head: H9 })]])
     check('sync never adopts another head: no head read, no push, undo, sync-checks-failed with a detail', !sy.has(/trial: head$/) && !sy.has(/sync: push$/) && sy.has(/sync: undo$/) && sy.q(1).result === 'sync-checks-failed' && (sy.q(1).detail.checks || []).length > 0 && /trial: blocked \(head difference\)/.test(sy.q(1).line), sy.q(1))
     // 9. Guard: after never adopts another head.
     const moved = [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'] })], [/trial 2: runner$/, p => passReport(p, { head: H9 })]]
@@ -1808,23 +1814,25 @@ const cases_ = [
     }
   }],
   // ---------- #140: sync with the base branch ----------
+  // #222: the after-stage sync runs only when merge.allowed is true. runS adds MERGE_KL, whose merge.when
+  // has no plain_approve, so a plain approve still hands over as these cases expect.
   ['sync: current, only behind, and safe conflicts', async () => {
     const CK = { checks: { commands: ['npm test'] } }
-    const cur = await run(ONE)
+    const cur = await runS(ONE)
     check('sync current: one sync: merge before the hand-over, nothing else', cur.count(/sync: merge$/) === 1 && cur.idx(/sync: merge$/) < cur.idx(/hand over$/) && !cur.has(/sync: (resolve|checks|push|undo)$/) && !cur.has(/bot wait 2$/) && cur.q(1).result === 'handed-over', cur.q(1))
-    const behind = await run(ONE, CK, [onceSync(Object.assign({}, SYM, { from_base: [SYPJ] }))])
+    const behind = await runS(ONE, CK, [onceSync(Object.assign({}, SYM, { from_base: [SYPJ] }))])
     const at = re => behind.idx(re)
     check('sync behind: merge < runner on the merge head < push < bot wait 2', at(/sync: merge$/) < at(/trial 2: runner$/) && at(/trial 2: runner$/) < at(/sync: push$/) && at(/sync: push$/) < at(/bot wait 2$/), behind.calls.map(c => c.label))
     check('sync behind: wait 2 looks for the pushed head, line notes the sync and the protected file', new RegExp(`commit_id is ${H5}`).test(behind.find(/bot wait 2$/).prompt) && behind.q(1).result === 'handed-over' && behind.q(1).line.includes('merged main into the branch (syncs: 1)') && behind.q(1).line.includes(`protected files updated from main: ${SYPJ}`) && !/Quest resolved a conflict/.test(behind.find(/sync: push$/).prompt), behind.q(1).line)
     check('sync behind: the push prompt pins the head, never forces, and posts the rerun comment', behind.find(/sync: push$/).prompt.includes(`The expected head is ${H5}.`) && /never --force/.test(behind.find(/sync: push$/).prompt) && behind.find(/sync: push$/).prompt.includes('"/council"'))
-    const nb = await run(ONE, { bot: { enabled: false } }, [onceSync(SYM)])
+    const nb = await runS(ONE, { bot: { enabled: false } }, [onceSync(SYM)])
     check('sync with no bot: push < hand over, a second sync: merge, the rerun comment is posted', nb.has(/sync: push$/) && nb.idx(/sync: push$/) < nb.idx(/hand over$/) && nb.count(/sync: merge$/) === 2 && nb.q(1).result === 'handed-over' && nb.q(1).line.includes('merged main into the branch (syncs: 1)') && nb.find(/sync: push$/).prompt.includes('"/council"'), nb.q(1))
     check('sync push prompt: posted_at asks for a UTC ISO time', /posted_at \(the created_at of the rerun comment as GitHub returns it, UTC/.test(behind.find(/sync: push$/).prompt))
     const FCs = Object.assign({ checks: { commands: ['npm test'] }, trial: FULL_T }, MERGE)
-    const fp = await run(ONE, FCs, [onceSync(SYM)])
+    const fp = await runS(ONE, FCs, [onceSync(SYM)])
     const pics = fp.calls.map((c, i) => [c.label, i]).filter(x => /trial: pictures$/.test(x[0])).map(x => x[1])
     check('full mode sync: trial pictures runs after sync: push when the push prompt has a trial block', /chaos:trial evidence/.test(fp.find(/sync: push$/).prompt) && pics.length === 2 && pics[1] > fp.idx(/sync: push$/), fp.calls.map(c => c.label))
-    const safe = await run(ONE, CK, [onceSync(SYC), [/sync: resolve$/, SYR]])
+    const safe = await runS(ONE, CK, [onceSync(SYC), [/sync: resolve$/, SYR]])
     const sm = safe.find(/sync: merge$/).prompt, sr = safe.find(/sync: resolve$/).prompt
     check('safe conflicts: both prompts hold the version-value rule', [sm, sr].every(t => t.includes('metadata.version') && t.includes('dependency pin')))
     check('safe conflicts: the resolve prompt holds the target, the changelog rule and the pinned merge', sr.includes('1.34.3') && sr.includes(`merge --no-ff --no-commit ${H9}`) && sr.includes(`git diff ${H9} -- <file>`) && !sr.includes(`${H9} HEAD -- CHANGELOG.md`) && !/reset --hard/.test(sm + sr), sr)
@@ -1832,45 +1840,45 @@ const cases_ = [
     check('safe conflicts: the resolve prompt holds NO_STASH and the issue folder, the merge check prompt does not (#173)', !!NS && sr.includes(`${NS} ${NS_DIR(1)}`) && !sm.includes(NS), sr)
     check('safe conflicts: exactly one stash: final, after sync: resolve (#173)', safe.count(/stash: final$/) === 1 && safe.idx(/stash: final$/) > safe.idx(/sync: resolve$/), safe.calls.map(c => c.label))
     check('safe conflicts: resolve < runner < push < bot wait 2; protected comment; line notes it', safe.idx(/sync: resolve$/) < safe.idx(/trial 2: runner$/) && safe.idx(/trial 2: runner$/) < safe.idx(/sync: push$/) && safe.idx(/sync: push$/) < safe.idx(/bot wait 2$/) && /Quest resolved a conflict in protected files \.claude-plugin\/plugin\.json/.test(safe.find(/sync: push$/).prompt) && safe.q(1).line.includes('resolved a conflict in protected files .claude-plugin/plugin.json: check them'), safe.q(1).line)
-    const clean = await run(ONE, CK, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [Object.assign({}, SYROW, { fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }), { path: 'CHANGELOG.md', fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }] })), [/sync: resolve$/, Object.assign({}, SYR, { version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.3",', '+  "version": "1.34.4",'] }] })]])
+    const clean = await runS(ONE, CK, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [Object.assign({}, SYROW, { fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }), { path: 'CHANGELOG.md', fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }] })), [/sync: resolve$/, Object.assign({}, SYR, { version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.3",', '+  "version": "1.34.4",'] }] })]])
     check('safe conflicts: a clean version merge plus a changelog conflict still resolves, with 1.34.4', clean.has(/sync: resolve$/) && clean.find(/sync: resolve$/).prompt.includes('1.34.4') && clean.has(/sync: push$/), clean.q(1))
-    const noV = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])
+    const noV = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])
     check('safe conflicts: with no version row the resolve prompt holds no null', noV.has(/sync: push$/) && !/null/.test(noV.find(/sync: resolve$/).prompt), noV.q(1))
   }],
   ['sync: unsafe conflicts and bad agent results stop the quest', async () => {
     // The owner ruling (#140, 11 Dec): a code conflict goes to the resolve agent; the checks and the bot round judge it.
     const codeC = Object.assign({}, SYC, { files: ['src/a.js'], versions: [], pr_files: ['src/a.js'], base_files: ['src/a.js'] })
     const codeR = Object.assign({}, SYR, { resolved: ['src/a.js'], version_diff: [], changed_vs_ours: ['src/a.js'], changed_vs_base: ['src/a.js'] })
-    const code = await run(ONE, {}, [onceSync(codeC), [/sync: resolve$/, codeR]])
+    const code = await runS(ONE, {}, [onceSync(codeC), [/sync: resolve$/, codeR]])
     check('code conflict: the resolve agent gets the file as a code rule, then push and a bot round', code.has(/sync: resolve$/) && code.find(/sync: resolve$/).prompt.includes('{"path":"src/a.js","rule":"code"}') && code.has(/sync: push$/) && code.has(/bot wait 2$/) && code.q(1).line.includes('resolved conflicts in src/a.js'), code.q(1).line)
-    const mix = await run(ONE, {}, [onceSync(Object.assign({}, codeC, { files: ['CHANGELOG.md', 'src/a.js'], versions: [{ path: 'CHANGELOG.md', fork: '1.34.1', ours: '1.34.2', theirs: '1.34.2' }], base_files: ['src/a.js', 'CHANGELOG.md'] })), [/sync: resolve$/, Object.assign({}, codeR, { resolved: ['CHANGELOG.md', 'src/a.js'], changed_vs_ours: ['CHANGELOG.md', 'src/a.js'], changed_vs_base: ['CHANGELOG.md', 'src/a.js'] })]])
+    const mix = await runS(ONE, {}, [onceSync(Object.assign({}, codeC, { files: ['CHANGELOG.md', 'src/a.js'], versions: [{ path: 'CHANGELOG.md', fork: '1.34.1', ours: '1.34.2', theirs: '1.34.2' }], base_files: ['src/a.js', 'CHANGELOG.md'] })), [/sync: resolve$/, Object.assign({}, codeR, { resolved: ['CHANGELOG.md', 'src/a.js'], changed_vs_ours: ['CHANGELOG.md', 'src/a.js'], changed_vs_base: ['CHANGELOG.md', 'src/a.js'] })]])
     check('code conflict: a mix with a changelog resolves both files', mix.has(/sync: push$/) && mix.q(1).line.includes('CHANGELOG.md, src/a.js'), mix.q(1).line)
-    const codeFail = await run(ONE, {}, [onceSync(codeC), [/sync: resolve$/, Object.assign({}, codeR, { state: 'conflict', files: [], clean: true })]])
+    const codeFail = await runS(ONE, {}, [onceSync(codeC), [/sync: resolve$/, Object.assign({}, codeR, { state: 'conflict', files: [], clean: true })]])
     check('code conflict: the agent cannot resolve it -> merge-conflict names the planned file, no push', codeFail.q(1).result === 'merge-conflict' && codeFail.q(1).line.includes('src/a.js') && !codeFail.has(/sync: push$/), codeFail.q(1).line)
-    const codeOut = await run(ONE, {}, [onceSync(codeC), [/sync: resolve$/, Object.assign({}, codeR, { changed_vs_ours: ['src/a.js', 'src/z.js'] })]])
+    const codeOut = await runS(ONE, {}, [onceSync(codeC), [/sync: resolve$/, Object.assign({}, codeR, { changed_vs_ours: ['src/a.js', 'src/z.js'] })]])
     check('code conflict: a file outside the plan -> undo, merge-conflict', codeOut.q(1).result === 'merge-conflict' && codeOut.has(/sync: undo$/) && !codeOut.has(/sync: push$/), codeOut.q(1).line)
-    const codeChk = await run(ONE, { checks: { commands: ['npm test'] } }, [onceSync(codeC), [/sync: resolve$/, codeR], [/trial 2: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'x' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]])
+    const codeChk = await runS(ONE, { checks: { commands: ['npm test'] } }, [onceSync(codeC), [/sync: resolve$/, codeR], [/trial 2: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'x' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]])
     check('code conflict: failing checks on the resolved merge -> undo, sync-checks-failed, no push, names the resolved file', codeChk.q(1).result === 'sync-checks-failed' && codeChk.has(/sync: undo$/) && !codeChk.has(/sync: push$/) && codeChk.q(1).line.includes('in resolved src/a.js'), codeChk.q(1).line)
     const gateC = Object.assign({}, codeC, { files: ['.github/workflows/gate.yml'], pr_files: ['.github/workflows/gate.yml'], base_files: ['.github/workflows/gate.yml'] })
     const gateR = Object.assign({}, codeR, { resolved: ['.github/workflows/gate.yml'], changed_vs_ours: ['.github/workflows/gate.yml'], changed_vs_base: ['.github/workflows/gate.yml'] })
-    const gate = await run(ONE, { merge: { allowed: true } }, [onceSync(gateC), [/sync: resolve$/, gateR]])
+    const gate = await runS(ONE, { merge: { allowed: true } }, [onceSync(gateC), [/sync: resolve$/, gateR]])
     check('code conflict in a protected file: push comment warns, hand-over says touches protected files, no merge', gate.find(/sync: push$/).prompt.includes('Quest resolved a conflict in protected files .github/workflows/gate.yml') && gate.count(/after: merge$/) === 0 && /touches protected files/.test(gate.q(1).line), gate.q(1).line)
-    const noFiles = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['src/a.js'], versions: [] })), [/sync: resolve$/, Object.assign({}, codeR, { state: 'conflict', files: [], clean: true })]])
+    const noFiles = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['src/a.js'], versions: [] })), [/sync: resolve$/, Object.assign({}, codeR, { state: 'conflict', files: [], clean: true })]])
     check('merge-conflict with no reported files still names the planned files', /src\/a\.js/.test(noFiles.q(1).line), noFiles.q(1).line)
     // No conflicted file, only a both-bumped version row: the stop line falls back to the work paths.
-    const onlyRow = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: [], versions: [{ path: SYPJ, fork: '1.34.1', ours: '1.34.2', theirs: '1.34.3', only_version: true }], base_files: [SYPJ] })), [/sync: resolve$/, { state: 'conflict', files: [], clean: true }]])
+    const onlyRow = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: [], versions: [{ path: SYPJ, fork: '1.34.1', ours: '1.34.2', theirs: '1.34.3', only_version: true }], base_files: [SYPJ] })), [/sync: resolve$/, { state: 'conflict', files: [], clean: true }]])
     check('merge-conflict with no files at all falls back to the version row path', onlyRow.q(1).result === 'merge-conflict' && onlyRow.q(1).line.includes(SYPJ), onlyRow.q(1).line)
-    const lock = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['package-lock.json', 'src/a.js'], versions: [], base_files: ['package-lock.json', 'src/a.js'] }))])
+    const lock = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['package-lock.json', 'src/a.js'], versions: [], base_files: ['package-lock.json', 'src/a.js'] }))])
     check('lock file conflict: merge-conflict names it, no resolve call, no push', lock.q(1).result === 'merge-conflict' && lock.q(1).line.includes('package-lock.json') && !lock.has(/sync: resolve$/) && !lock.has(/sync: push$/), lock.q(1).line)
-    const code2 = await run(ONE, {}, [onceSync(Object.assign({}, codeC, { files: ['package.json'], versions: [{ path: 'package.json', fork: '1.0.0', ours: '1.0.1', theirs: '1.0.1', only_version: false }], base_files: ['package.json'] })), [/sync: resolve$/, Object.assign({}, codeR, { resolved: ['package.json'], changed_vs_ours: ['package.json'], changed_vs_base: ['package.json'] })]])
+    const code2 = await runS(ONE, {}, [onceSync(Object.assign({}, codeC, { files: ['package.json'], versions: [{ path: 'package.json', fork: '1.0.0', ours: '1.0.1', theirs: '1.0.1', only_version: false }], base_files: ['package.json'] })), [/sync: resolve$/, Object.assign({}, codeR, { resolved: ['package.json'], changed_vs_ours: ['package.json'], changed_vs_base: ['package.json'] })]])
     const cprompt = code2.find(/sync: resolve$/).prompt
     check('code conflict in a version file: the prompt fixes the value to the target', cprompt.includes('each version value must read 1.0.2') && code2.has(/sync: push$/), cprompt)
-    const logC = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [{ path: 'CHANGELOG.md', fork: '1.1.0', ours: '1.2.0', theirs: '1.2.0' }] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])
+    const logC = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [{ path: 'CHANGELOG.md', fork: '1.1.0', ours: '1.2.0', theirs: '1.2.0' }] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])
     const lp = logC.find(/sync: resolve$/).prompt
     check('both-bumped changelog with no target: the changelog rules and the removed-lines check still apply', lp.includes('changelog files (["CHANGELOG.md"])') && lp.includes('code files ([])'), lp)
-    const lowEf = code.find(/sync: resolve$/), safeEf = (await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])).find(/sync: resolve$/)
+    const lowEf = code.find(/sync: resolve$/), safeEf = (await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])).find(/sync: resolve$/)
     check('resolve effort: a code conflict drops low effort, a changelog-only resolve keeps it', lowEf.opts.effort !== 'low' && safeEf.opts.effort === 'low', JSON.stringify([lowEf.opts, safeEf.opts]))
-    const odd = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['../x\nboom'], versions: [] }))])
+    const odd = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['../x\nboom'], versions: [] }))])
     check('bad path: the line says the files could not be read and holds no boom', odd.q(1).line.includes('files that could not be read') && !odd.q(1).line.includes('boom'), odd.q(1).line)
     const R = o => [onceSync(SYC), [/sync: resolve$/, Object.assign({}, SYR, o)]]
     const cases = [
@@ -1898,7 +1906,7 @@ const cases_ = [
       ['merged with a both-bumped version row', [onceSync(Object.assign({}, SYM, { versions: [{ path: SYPJ, fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3', only_version: true }] }))], 'sync-failed', true, null],
     ]
     for (const [name, rules, reason, undo, text] of cases) {
-      const r = await run(ONE, {}, rules)
+      const r = await runS(ONE, {}, rules)
       if (/no files and no rows|base_sha not a full SHA/.test(name)) check(`${name}: no resolve call`, !r.has(/sync: resolve$/))
       check(`bad result (${name}): ${reason}, undo ${undo}, no push, no wait 2`, r.q(1).result === reason && r.has(/sync: undo$/) === undo && !r.has(/sync: push$/) && !r.has(/bot wait 2$/) && (!text || r.q(1).line.includes(text)), r.q(1).line)
     }
@@ -1906,74 +1914,74 @@ const cases_ = [
   ['sync: failed checks, failed push, timeouts and the cap', async () => {
     const CK = { checks: { commands: ['npm test'] } }
     const failRun = p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'x' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })
-    const t1 = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, failRun]])
+    const t1 = await runS(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, failRun]])
     check('checks fail (trial on): undo, sync-checks-failed, the line names the check, no push', t1.q(1).result === 'sync-checks-failed' && t1.has(/sync: undo$/) && !t1.has(/sync: push$/) && t1.q(1).line.includes('npm test'), t1.q(1).line)
-    const t2 = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner( \(retry\))?$/, null]])
+    const t2 = await runS(ONE, CK, [onceSync(SYM), [/trial 2: runner( \(retry\))?$/, null]])
     check('checks fail (runner null): the line holds trial blocked', t2.q(1).result === 'sync-checks-failed' && t2.q(1).line.includes('trial blocked'), t2.q(1).line)
     const OFF = { trial: { mode: 'off' }, checks: { commands: ['gate'] } }
-    const o1 = await run(ONE, OFF, [onceSync(SYC), [/sync: resolve$/, SYR], [/sync: checks$/, { failed: ['gate'] }]])
+    const o1 = await runS(ONE, OFF, [onceSync(SYC), [/sync: resolve$/, SYR], [/sync: checks$/, { failed: ['gate'] }]])
     check('checks fail (trial off): sync: checks after resolve, undo, the line names gate', o1.q(1).result === 'sync-checks-failed' && o1.idx(/sync: resolve$/) < o1.idx(/sync: checks$/) && o1.has(/sync: undo$/) && o1.q(1).line.includes('gate') && o1.find(/sync: checks$/).prompt.includes('"gate"'), o1.q(1).line)
-    const o2 = await run(ONE, OFF, [onceSync(SYM), [/sync: checks( \(retry\))?$/, null]])
+    const o2 = await runS(ONE, OFF, [onceSync(SYM), [/sync: checks( \(retry\))?$/, null]])
     check('checks fail (sync: checks null): stop with no check result', o2.q(1).result === 'sync-checks-failed' && o2.q(1).line.includes('no check result') && o2.has(/sync: undo$/), o2.q(1).line)
-    const sk = await run(ONE, { trial: Object.assign({}, FULL_T, { user_paths: ['src'] }) }, [onceSync(Object.assign({}, SYM, { pr_files: ['docs/x.md'], changed_vs_base: ['docs/x.md'] })), [/trial: read scroll$/, { steps: [], no_steps_reason: 'none' }]])
+    const sk = await runS(ONE, { trial: Object.assign({}, FULL_T, { user_paths: ['src'] }) }, [onceSync(Object.assign({}, SYM, { pr_files: ['docs/x.md'], changed_vs_base: ['docs/x.md'] })), [/trial: read scroll$/, { steps: [], no_steps_reason: 'none' }]])
     check('full mode, no commands, no user path: the trial skips and the push goes on', !sk.has(/sync: undo$/) && sk.has(/sync: push$/), sk.q(1))
-    const ge = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })]])
+    const ge = await runS(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })]])
     check('trial guard error: undo, trial-guard-error, no push', ge.q(1).result === 'trial-guard-error' && ge.has(/sync: undo$/) && !ge.has(/sync: push$/), ge.q(1))
-    const geU = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })], [/sync: undo$/, { head: H9, clean: true }]])
+    const geU = await runS(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })], [/sync: undo$/, { head: H9, clean: true }]])
     check('trial guard error and a failed undo: sync-failed with the unpushed note wins', geU.q(1).result === 'sync-failed' && geU.q(1).line.includes('unpushed merge commit') && !geU.has(/sync: push$/), geU.q(1).line)
     for (const [name, push, undo] of [['rejected', { push_rejected: true }, true], ['not on the remote', { push_rejected: false, on_remote: false }, true], ['another head', { head: H9, pushed: true, on_remote: true }, false]]) {
-      const r = await run(ONE, {}, [onceSync(SYM), [/sync: push$/, Object.assign({ head: H5 }, push)]])
+      const r = await runS(ONE, {}, [onceSync(SYM), [/sync: push$/, Object.assign({ head: H5 }, push)]])
       check(`push ${name}: push-failed, undo ${undo}, no wait 2, no hand-over`, r.q(1).result === 'push-failed' && r.has(/sync: undo$/) === undo && !r.has(/bot wait 2$/) && !r.has(/hand over$/), r.q(1))
     }
-    const pn = await run(ONE, {}, [onceSync(SYM), [/sync: push( \(retry\))?$/, null]])
+    const pn = await runS(ONE, {}, [onceSync(SYM), [/sync: push( \(retry\))?$/, null]])
     check('push null: push-failed with the unpushed-merge note, no wait 2', pn.q(1).result === 'push-failed' && pn.q(1).line.includes('unpushed merge commit') && !pn.has(/bot wait 2$/), pn.q(1).line)
     // #154: the note stands alone, with no second needs-a-person text for local commits.
     check('#154 unpushed: a sync push with no result gives the note once and no unpushed-commits text', (pn.q(1).line.match(/unpushed merge commit/g) || []).length === 1 && !/unpushed local commits/.test(pn.q(1).line) && pn.q(1).log.unpushed_fixes === false, pn.q(1).line)
-    const ph = await run(ONE, {}, [onceSync(SYM), [/sync: push$/, { head: H9, pushed: true, on_remote: true }]])
+    const ph = await runS(ONE, {}, [onceSync(SYM), [/sync: push$/, { head: H9, pushed: true, on_remote: true }]])
     check('push another head: the line tells the person to check the branch', ph.q(1).line.includes('not the merge commit'), ph.q(1).line)
     // #134: the wait reports only the review id; the read on the merge head gives the verdict.
     const to = [/bot wait (\d+)$/, (p, k) => (k === 1 ? { found: false } : { found: true, head: H5, review_id: '202', reviews: 2 })]
     const toRead = [/bot read (\d+)$/, { found: true, round: 2, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 }]
-    const t3 = await run(ONE, {}, [to, toRead, onceSync(SYM)])
+    const t3 = await runS(ONE, {}, [to, toRead, onceSync(SYM)])
     check('bot timeout then sync merged: a second wait and a hand-over', t3.q(1).result === 'handed-over' && t3.has(/bot wait 2$/) && t3.has(/sync: push$/), t3.q(1))
-    const t4 = await run(ONE, {}, [[/bot wait \d+$/, { found: false }]])
+    const t4 = await runS(ONE, {}, [[/bot wait \d+$/, { found: false }]])
     check('bot timeout then sync current: bot-timeout as before', t4.q(1).result === 'bot-timeout' && !t4.has(/sync: push$/), t4.q(1))
-    const t5 = await run(ONE, {}, [[/bot wait \d+$/, { found: false }], onceSync(SYM)])
+    const t5 = await runS(ONE, {}, [[/bot wait \d+$/, { found: false }], onceSync(SYM)])
     check('both waits time out after a sync: bot-timeout, one push, the line notes the sync', t5.q(1).result === 'bot-timeout' && t5.count(/sync: push$/) === 1 && t5.q(1).line.includes('merged main into the branch (syncs: 1)'), t5.q(1).line)
     const always = [/sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]
-    const cap = await run(ONE, {}, [always])
+    const cap = await runS(ONE, {}, [always])
     check('sync cap: 3 pushes, then sync-cap; the line notes the syncs', cap.q(1).result === 'sync-cap' && cap.count(/sync: push$/) === 3 && cap.q(1).line.includes('merged main into the branch (syncs: 3)') && cap.q(1).line.includes('Run /chaos:quest again'), cap.q(1).line)
-    const capM = await run(ONE, {}, [always, [/sync: undo$/, { head: H1, clean: true }]])
+    const capM = await runS(ONE, {}, [always, [/sync: undo$/, { head: H1, clean: true }]])
     check('sync cap: a merge made by an agent that ignored the check-only prompt is undone', capM.q(1).result === 'sync-cap' && capM.has(/sync: undo$/), capM.q(1).line)
     // After the third sync the base branch stops moving: the check-only sync finds it current and the quest hands over.
     const stops = [/sync: merge$/, (p, k) => (k <= 3 ? Object.assign({}, SYM, { head: String(k + 4).repeat(40) }) : SYCUR)]
-    const capOk = await run(ONE, {}, [stops])
+    const capOk = await runS(ONE, {}, [stops])
     check('sync cap reached, base stops moving: a hand-over, not sync-cap', capOk.q(1).result === 'handed-over' && capOk.count(/sync: push$/) === 3 && capOk.count(/sync: merge$/) === 4, capOk.q(1))
     check('sync cap: the check-only prompt does not merge', !/git merge --no-ff/.test(capOk.calls.filter(c => /sync: merge$/.test(c.label)).pop().prompt) && /do not merge anything/.test(capOk.calls.filter(c => /sync: merge$/.test(c.label)).pop().prompt))
     const RP = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
-    const capR = await run(RP, {}, [always])
+    const capR = await runS(RP, {}, [always])
     check('sync cap on a resumed PR: 3 pushes in all, then sync-cap', capR.q(1).result === 'sync-cap' && capR.count(/sync: push$/) === 3, capR.q(1))
-    const bc = await run(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF()], 4)]])
+    const bc = await runS(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF()], 4)]])
     check('bot cap: no sync: merge call', bc.q(1).stop_reason === 'bot-cap' && !bc.has(/sync: merge$/), bc.q(1))
   }],
   ['sync: a resumed PR syncs at once, with the changed-file list from the sync', async () => {
     const RP = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
-    const r = await run(RP, {}, [onceSync(SYM)])
+    const r = await runS(RP, {}, [onceSync(SYM)])
     check('resumed: sync: merge runs after the worktree and before bot wait 1', r.idx(/worktree$/) < r.idx(/sync: merge$/) && r.idx(/sync: merge$/) < r.idx(/bot wait 1$/) && r.has(/sync: push$/), r.calls.map(c => c.label))
-    const mid = await run(RP, {}, [[/worktree$/, { path: '/tmp/wt', head: H1, ahead: 2, behind: 0, diverged: false, mid_merge: true }]])
+    const mid = await runS(RP, {}, [[/worktree$/, { path: '/tmp/wt', head: H1, ahead: 2, behind: 0, diverged: false, mid_merge: true }]])
     check('resumed: a worktree mid-merge -> sync-failed, no push of unpushed commits', mid.q(1).result === 'sync-failed' && mid.q(1).line.includes('mid-merge') && !mid.has(/bot: push unpushed$/) && !mid.has(/sync: merge$/), mid.q(1).line)
     const FT = { trial: Object.assign({}, FULL_T, { user_paths: ['src'] }) }
     const scroll = [/trial: read scroll$/, { surface: 'web', preconditions: [], steps: [{ id: 'S1', from: 'issue: Done looks like 1', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }]
-    const ft = await run(RP, FT, [scroll, onceSync(Object.assign({}, SYM, { pr_files: ['src/a.js'] }))])
+    const ft = await runS(RP, FT, [scroll, onceSync(Object.assign({}, SYM, { pr_files: ['src/a.js'] }))])
     check('resumed full mode: a tester runs after sync: merge and before sync: push', ft.idx(/sync: merge$/) < ft.idx(/trial \d+: tester$/) && ft.idx(/trial \d+: tester$/) < ft.idx(/sync: push$/), ft.calls.map(c => c.label))
-    const fc = await run(RP, FT, [scroll, onceSync(Object.assign({}, SYM, { pr_files: [] }))])
+    const fc = await runS(RP, FT, [scroll, onceSync(Object.assign({}, SYM, { pr_files: [] }))])
     check('resumed full mode control: with no user path in pr_files, no tester call', !fc.has(/trial \d+: tester$/), fc.calls.map(c => c.label))
   }],
   ['models: the mechanics steps run on sonnet; the panel, the tester and the judgement steps do not', async () => {
     const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over', 'sync: merge', 'sync: checks', 'sync: push', 'sync: undo', 'stash: final']
     const re = a => new RegExp(`^(#\\d+ )?(${a.join('|')})( \\(retry\\))?$`)
     const LOW = /(: panel|after: merge check|sync: resolve)( \(retry\))?$/
-    const WAIT = re(['bot wait \\d+', 'bot rerun \\d+']), READ = re(['bot read \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
+    const WAIT = re(['bot wait \\d+', 'bot wait \\d+: slice \\d+', 'bot rerun \\d+']), READ = re(['bot read \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
     const wt = [[/worktree( \(retry\))?$/, (p, k) => (k === 1 ? null : { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false })]]
     const shapes = [[false, await run([{ n: 1, branch: 'issue-1-x' }], { trial: FULL_T }, wt)],
       [true, await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))],
@@ -1982,9 +1990,11 @@ const cases_ = [
       // the string 'true' is not a merge (resolveCharter coerces it to false); kept as one more model shape
       [false, await run(ONE, { merge: { allowed: 'true' } })],
       // #134: no bot run starts on the first wait, so the rerun step runs too
-      [true, await run(ONE, MERGE, [[/bot wait 1$/, { found: false, no_run: true, reviews: 0 }]])],
-      [false, await run(ONE, { trial: { mode: 'off' }, checks: { commands: ['gate'] } }, [onceSync(SYC), [/sync: resolve$/, SYR], [/sync: checks$/, { failed: ['gate'] }]])],
-      [false, await run(ONE, {}, [onceSync(SYM)])]]
+      [true, await run(ONE, MERGE, [[/bot wait 1$/, { found: false, runs: 0, running: 0, reviews: 0 }]])],
+      [false, await runS(ONE, { trial: { mode: 'off' }, checks: { commands: ['gate'] } }, [onceSync(SYC), [/sync: resolve$/, SYR], [/sync: checks$/, { failed: ['gate'] }]])],
+      [true, await run(ONE, MERGE_KL, [onceSync(SYM)])],
+      // #222: a second wait slice (Haiku), after a first slice with a running bot run
+      [false, await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }]])]]
     const key = l => l.replace(/^#\d+ /, '').replace(/ \(retry\)$/, '').replace(/^[a-z-]+: panel$/, 'panel').replace(/\d+/g, 'k')
     const seen = new Set()
     for (const [merge, r] of shapes) for (const c of r.calls) {
@@ -1992,7 +2002,7 @@ const cases_ = [
       // #134: bot wait and bot rerun run on haiku at effort low; bot read runs on opus with the session effort
       if (WAIT.test(c.label) || READ.test(c.label)) {
         const w = WAIT.test(c.label)
-        seen.add(c.label.replace(/^#\d+ /, '').replace(/\d+/, 'k').replace(/ \(retry\)$/, ''))
+        seen.add(c.label.replace(/^#\d+ /, '').replace(/\d+/g, 'k').replace(/ \(retry\)$/, ''))
         check(`models: ${c.label} on ${w ? 'haiku at effort low' : 'opus'}`, w ? c.opts.model === 'haiku' && c.opts.effort === 'low' : c.opts.model === 'opus' && !('effort' in c.opts), c.opts)
         continue
       }
@@ -2010,7 +2020,7 @@ const cases_ = [
     // #134: the bot wait is on haiku whether or not the charter allows a merge (the string 'true' is not a merge)
     const strWaits = shapes[4][1].calls.filter(c => /bot wait \d+$/.test(c.label))
     check('models: string true still puts bot wait on haiku', strWaits.length > 0 && strWaits.every(c => c.opts.model === 'haiku'), strWaits.map(c => c.opts))
-    for (const k of [...SONNET, 'bot wait k', 'bot rerun k', 'bot read k', 'retry', 'panel', 'after: merge check', 'trial k: tester', 'sync: resolve'])
+    for (const k of [...SONNET, 'bot wait k', 'bot wait k: slice k', 'bot rerun k', 'bot read k', 'retry', 'panel', 'after: merge check', 'trial k: tester', 'sync: resolve'])
       check(`models: a call was seen for ${k}`, seen.has(k), [...seen])
   }],
   ['builder: unknown, missing or unsafe kind -> default builder and one warning', async () => {
@@ -2774,7 +2784,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     const up = await run(RESUME, {}, [RB({ round_limit: false, is_draft: false }), [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 1, behind: 0, diverged: false }]])
     check('#164 SEC-4: a push of unpushed commits with no note keeps the note words once', up.has(/bot: push unpushed$/) && up.find(/bot: push unpushed$/).prompt.split(KEEP_TEXT).length === 2)
     const SM = { state: 'merged', head: H5, old_head: H1, base_sha: H9, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md'], from_base: [], changed_vs_base: ['src/a.js'] }
-    const sy = await run(ONE, {}, [onceSync(SM)])
+    const sy = await run(ONE, MERGE_KL, [onceSync(SM)])
     const sp = sy.has(/sync: push$/) ? sy.find(/sync: push$/).prompt : ''
     check('#164 L-2/SEC-4: the sync push has the note words once, with a space before the next sentence', sp.split(KEEP_TEXT).length === 2 && sp.includes(`${KEEP_TEXT} Then post a PR comment`), sp)
   }])
@@ -2822,7 +2832,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     for (const [name, x] of [['null', null], ['posted false', { posted: false }]]) {
       const r = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true }), [/bot rerun 0$/, x]])
       check(`#164 T-2 (${name}): bot wait 1 runs, with no post time, and the log names the draft`, r.has(/bot wait 1$/) && !r.find(/bot wait 1$/).prompt.includes('2026-01-01T00:10:00Z') && r.log.some(l => /bot rerun: .* on the round-limit draft/.test(l)), [r.calls.map(c => c.label), r.log.filter(l => /rerun/.test(l))])
-      const nr = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true }), [/bot rerun 0$/, x], [/bot wait 1$/, { found: false, no_run: true, reviews: 0 }]])
+      const nr = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true }), [/bot rerun 0$/, x], [/bot wait 1$/, { found: false, runs: 0, running: 0, reviews: 0 }]])
       check(`#164 T-2 (${name}): a no-run at bot wait 1 posts a second re-run (the count stayed 0)`, nr.has(/bot rerun 0$/) && nr.has(/bot rerun 1$/) && nr.idx(/bot rerun 1$/) > nr.idx(/bot wait 1$/), nr.calls.map(c => c.label))
     }
   }])
@@ -3353,6 +3363,104 @@ cases_.push(['#160: roundMix and questStats rows', async () => {
   check('questStats: round_seconds rows are an allow-list', st.round_seconds.length === 1 && JSON.stringify(Object.keys(st.round_seconds[0])) === JSON.stringify(['stage', 'bot_round', 'round', 'seconds', 'trials', 'trial_seconds', 'files_seconds', 'serial']) && st.round_seconds[0].stage === 'oops' && st.round_seconds[0].trial_seconds === null && st.round_seconds[0].files_seconds === null && st.round_seconds[0].serial === false && !JSON.stringify(st).includes('/Users/'), st.round_seconds)
   const many = P.questStats(Object.assign(fakeQ(), { trialTimes: Array.from({ length: 50 }, (_, i) => i) }))
   check('questStats: the time lists keep the last 40', many.trial_seconds.length === 40 && many.trial_seconds[0] === 10, many.trial_seconds.length)
+}])
+
+// ---------- #222: a PR that a person merges or closes, and the script-decided bot wait ----------
+cases_.push(['#222: waitNext decides when a bot wait ends', async () => {
+  const W = (w, t = { used: 0, slice: 10, done: false }, max = 60) => P.waitNext(w, t, max)
+  const O = o => Object.assign({ found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }, o)
+  check('waitNext: no result -> timeout', W(null).end === 'timeout')
+  check('waitNext: MERGED -> merged, also with found true', W(O({ pr_state: 'MERGED' })).end === 'merged' && W(O({ pr_state: 'MERGED', found: true })).end === 'merged')
+  check('waitNext: closed (any case, spaces) -> closed', W(O({ pr_state: ' closed ' })).end === 'closed')
+  check('waitNext: found -> found', W(O({ found: true })).end === 'found')
+  check('waitNext: an unknown state goes on like OPEN', W(O({ pr_state: 'DRAFT' })).next === 10)
+  for (const [n, o] of [['no runs', { runs: undefined }], ['no running', { running: undefined }], ['running above runs', { runs: 1, running: 2 }], ['negative runs', { runs: -1 }], ['fractional', { running: 0.5 }]]) {
+    const d = W(O(o))
+    check(`waitNext: ${n} -> timeout with a reason`, d.end === 'timeout' && /no run counts/.test(d.why), d)
+  }
+  check('waitNext: no matching run after 10 minutes -> no-run', W(O({ runs: 0, running: 0 })).end === 'no-run')
+  const run1 = W(O({}))
+  check('waitNext: a running run -> another 10-minute slice', run1.next === 10 && run1.t.used === 10 && run1.t.done === false, run1)
+  const done1 = W(O({ running: 0 }))
+  check('waitNext: every run completed -> one 5-minute slice', done1.next === 5 && done1.t.done === true && done1.t.used === 10, done1)
+  check('waitNext: still completed after the 5-minute slice -> no-review', W(O({ running: 0 }), done1.t).end === 'no-review')
+  const again = W(O({ runs: 2, running: 1 }), done1.t)
+  check('waitNext: a new run after a completed one -> a 10-minute slice, done reset', again.next === 10 && again.t.done === false && again.t.used === 15, again)
+  const cap = W(O({}), { used: 50, slice: 10, done: false })
+  check('waitNext: bot.wait_minutes reached -> timeout', cap.end === 'timeout' && /wait_minutes \(60\)/.test(cap.why), cap)
+  check('waitNext: the last slice is cut to the minutes left', W(O({}), { used: 0, slice: 10, done: false }, 15).next === 5)
+  check('waitNext: wait_minutes 5 and no run -> timeout, not no-run', W(O({ runs: 0, running: 0 }), { used: 0, slice: 5, done: false }, 5).end === 'timeout')
+}])
+cases_.push(['#222: a merged or closed PR stops the quest cleanly', async () => {
+  const MS = { state: 'current', pr_state: 'MERGED' }
+  // Before a sync (merge allowed): no sync push, no wait, no merge, no hand-over.
+  const s1 = await run(ONE, MERGE, [[/sync: merge$/, MS]])
+  const q1 = s1.q(1)
+  check('merged before a sync: already-merged, stop reason pr-merged, nothing after it', q1.result === 'already-merged' && q1.stop_reason === 'pr-merged' && !s1.has(/sync: (resolve|checks|push|undo)$/) && !s1.has(/bot wait 2$/) && !s1.has(/after: merge/) && !s1.has(/hand over$/), [q1, s1.calls.map(c => c.label)])
+  check('merged before a sync: the line and the log', q1.line === '#1 → already merged: PR #100 (merged while the quest ran; the quest stopped)' && q1.log.outcome === 'already-merged' && q1.log.stop_reason === 'pr-merged' && q1.log.unpushed_fixes === false && s1.log.some(l => l === '#1 sync: merge: PR #100 is merged; the quest stops'), [q1.line, q1.log, s1.log])
+  const sp = s1.find(/sync: merge$/).prompt
+  check('sync prompt: the PR state is read before step 1', sp.indexOf('gh pr view 100 --json state --jq .state') > 0 && sp.indexOf('gh pr view 100 --json state --jq .state') < sp.indexOf('1. Run git'), sp)
+  // An agent that merged anyway and then saw the merged PR: still a clean stop, no push.
+  const s1b = await run(ONE, MERGE, [[/sync: merge$/, Object.assign({}, SYM, { pr_state: 'MERGED' })]])
+  check('merged before a sync, merge made anyway: already-merged, no checks and no push', s1b.q(1).result === 'already-merged' && !s1b.has(/sync: (checks|push)$/) && !s1b.has(/trial 2: runner$/), s1b.calls.map(c => c.label))
+  // Before the sync push: the merge commit stays local and is not an unpushed fix.
+  const s2 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pr_state: 'MERGED' }]])
+  check('merged before the sync push: already-merged, no wait 2, no hand-over, no unpushed fixes', s2.q(1).result === 'already-merged' && !s2.has(/bot wait 2$/) && !s2.has(/hand over$/) && !s2.has(/sync: undo$/) && s2.q(1).log.unpushed_fixes === false, s2.q(1))
+  check('sync push prompt: the PR state is read before the push', /gh pr view 100 --json state --jq \.state[^\n]*push nothing, post nothing and stop\.\nPush with/.test(s2.find(/sync: push$/).prompt), s2.find(/sync: push$/).prompt)
+  const s3 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pr_state: 'CLOSED' }]])
+  check('closed before the sync push: pr-closed, the next step and the unpushed-merge note', s3.q(1).result === 'pr-closed' && s3.q(1).log.outcome === 'stopped' && s3.q(1).line.includes('stopped: pr-closed (PR #100). A person closed the PR while the quest ran.') && s3.q(1).line.includes('unpushed merge commit') && !s3.has(/bot wait 2$/) && !s3.has(/hand over$/), s3.q(1).line)
+  // During a bot wait: no read, no sync, no hand-over.
+  const w1 = await run(ONE, MERGE, [[/bot wait 1$/, { found: false, pr_state: 'MERGED' }]])
+  check('merged during a bot wait: already-merged, no read, no sync, no hand-over', w1.q(1).result === 'already-merged' && w1.q(1).stop_reason === 'pr-merged' && !w1.has(/bot read/) && !w1.has(/sync: merge$/) && !w1.has(/hand over$/) && !w1.has(/after: merge/), w1.calls.map(c => c.label))
+  const wp = w1.find(/bot wait 1$/).prompt
+  check('wait prompt: each poll reads the PR state, and gh pr view is an allowed command', wp.includes('Each poll first reads the PR state with gh pr view 100 --json state --jq .state') && wp.includes('run only gh pr view, gh run list'), wp)
+  const w2 = await run(ONE, MERGE, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0, started_at: '2026-01-01T00:30:00Z' }], [/bot wait 1: slice 2$/, { found: false, pr_state: 'MERGED' }]])
+  check('merged in a later slice of a bot wait: already-merged, no third slice, no read', w2.q(1).result === 'already-merged' && w2.has(/bot wait 1: slice 2$/) && !w2.has(/slice 3$/) && !w2.has(/bot read/), w2.calls.map(c => c.label))
+  const w3 = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'CLOSED' }]])
+  check('closed during a bot wait: pr-closed, no read, no sync', w3.q(1).result === 'pr-closed' && !w3.has(/bot read/) && !w3.has(/sync: merge$/) && /Reopen it and run \/chaos:quest again/.test(w3.q(1).line), w3.q(1).line)
+  // Before the push of a bot round: the fixes stay local; the PR is merged.
+  const b1 = await run(ONE, {}, botRules([[/bot r1: push$/, { head: H2, pr_state: 'MERGED' }]]))
+  check('merged before a bot round push: already-merged, no second wait', b1.q(1).result === 'already-merged' && b1.has(/bot r1: push$/) && !b1.has(/bot wait 2$/), b1.calls.map(c => c.label))
+  check('bot push prompt: the PR state is read before step 1', /gh pr view 100 --json state --jq \.state[^\n]*\n1\. Push/.test(b1.find(/bot r1: push$/).prompt))
+  // A resumed quest with unpushed commits: the push step finds the PR merged.
+  const u1 = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pr_state: 'MERGED' }]])
+  check('merged before a push of unpushed commits: already-merged, no sync and no wait', u1.q(1).result === 'already-merged' && !u1.has(/sync: merge$/) && !u1.has(/bot wait/), u1.calls.map(c => c.label))
+  // An OPEN state and no state at all go on as before.
+  const ok1 = await run(ONE, MERGE, [[/sync: merge$/, { state: 'current', pr_state: 'OPEN' }]])
+  check('an OPEN PR state: the quest merges as before', ok1.q(1).result === 'merged', ok1.q(1))
+}])
+cases_.push(['#222: merge.allowed false does not sync after the bot', async () => {
+  const off = await run(ONE)
+  check('merge off, approve: no sync, a hand-over', off.count(/sync: merge$/) === 0 && off.q(1).result === 'handed-over' && off.q(1).stop_reason === 'approved', off.calls.map(c => c.label))
+  const offKL = await run(ONE, {}, [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])
+  check('merge off, known-limits: no sync, a hand-over', offKL.count(/sync: merge$/) === 0 && offKL.q(1).result === 'handed-over' && offKL.q(1).stop_reason === 'known-limits', offKL.calls.map(c => c.label))
+  const offNB = await run(ONE, { bot: { enabled: false } })
+  check('merge off, no bot: no sync, a hand-over', offNB.count(/sync: merge$/) === 0 && offNB.q(1).result === 'handed-over', offNB.calls.map(c => c.label))
+  const offStr = await run(ONE, { merge: { allowed: 'true' } })
+  check('merge.allowed "true" (a string, not a merge): no sync', offStr.count(/sync: merge$/) === 0, offStr.calls.map(c => c.label))
+  const on = await run(ONE, MERGE)
+  check('merge on, approve: one sync before the merge', on.count(/sync: merge$/) === 1 && on.idx(/sync: merge$/) < on.idx(/after: merge$/) && on.q(1).result === 'merged', on.calls.map(c => c.label))
+  // The bot-timeout sync is not an after-stage sync: it still runs with merge off.
+  const to = await run(ONE, {}, [[/bot wait \d+$/, { found: false }]])
+  check('merge off, bot timeout: the sync that restarts the bot still runs', to.count(/sync: merge$/) === 1 && to.q(1).result === 'bot-timeout', to.calls.map(c => c.label))
+}])
+cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () => {
+  const SLOW = { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0, started_at: '2026-01-01T00:30:00Z' }
+  const r = await run(ONE, {}, [[/bot wait 1$/, SLOW]])
+  const s1 = r.find(/bot wait 1$/).prompt, s2 = r.find(/bot wait 1: slice 2$/).prompt
+  check('slices: a running bot run -> a second slice of wait 1, then the read', r.count(/bot wait 1(: slice \d+)?$/) === 2 && r.idx(/bot wait 1: slice 2$/) < r.idx(/bot read 1$/) && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
+  check('slices: slice 2 counts the runs since the started_at of slice 1', s2.includes('created at or after 2026-01-01T00:30:00Z minus 60 seconds') && s1.includes('created at or after the time you started this wait minus 60 seconds'), s2)
+  check('slices: both slices are 10 minutes on haiku', s1.includes('for 10 minutes') && s2.includes('for 10 minutes') && r.find(/bot wait 1: slice 2$/).opts.model === 'haiku', s2)
+  const DONE = { found: false, pr_state: 'OPEN', runs: 1, running: 0, reviews: 0 }
+  const d = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, DONE]])
+  check('slices: every run completed -> one 5-minute slice, then the wait ends (no-review)', d.has(/bot wait 1: slice 2$/) && d.find(/bot wait 1: slice 2$/).prompt.includes('for 5 minutes') && !d.has(/bot wait 1: slice 3$/) && !d.has(/bot read/) && d.log.some(l => l === '#1 bot wait 1: ended after 2 slices: no-review'), [d.calls.map(c => c.label), d.log])
+  check('slices: a no-review end is a bot timeout', d.q(1).result === 'bot-timeout', d.q(1))
+  const cap = await run(ONE, { bot: { wait_minutes: 25 } }, [[/bot wait 1(: slice \d+)?$/, SLOW]])
+  check('slices: bot.wait_minutes 25 -> slices of 10, 10 and 5 minutes, then bot-timeout', cap.count(/bot wait 1(: slice \d+)?$/) === 3 && cap.find(/bot wait 1: slice 3$/).prompt.includes('for 5 minutes') && cap.q(1).result === 'bot-timeout' && cap.log.some(l => /bot wait 1: ended after 3 slices: timeout \(bot.wait_minutes \(25\) reached\)/.test(l)), [cap.calls.map(c => c.label), cap.log])
+  const nr = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0 }]])
+  check('slices: no matching run in the first slice -> the script posts the one re-run comment', nr.has(/bot rerun 1$/) && !nr.has(/bot wait 1: slice 2$/) && nr.has(/bot wait 2$/), nr.calls.map(c => c.label))
+  const six = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, SLOW]])
+  check('slices: the default bot.wait_minutes (60) gives at most 6 slices', six.count(/bot wait 1(: slice \d+)?$/) === 6 && six.q(1).result === 'bot-timeout', six.calls.map(c => c.label))
 }])
 
 for (const [name, fn] of cases_) {
