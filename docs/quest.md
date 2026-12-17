@@ -280,6 +280,28 @@ screenshots.
   finding, but it stops the automatic merge. A check that failed in the last
   trial of the quest gets no second run. `docs/trial.md`, "A failed check runs
   once more", has the rules.
+- **A docs-only change (#225).** After a trial passed on a head, the diff step of each
+  later loop round also lists, from git, the files changed since that head
+  (`git diff --name-only <pass head> HEAD`, a tree diff, so a merge from the base branch
+  counts) and checks that the pass head is an ancestor of `HEAD`. When every one of
+  those files is docs (`CHANGELOG.md`, `README*.md` or a file under `docs/`, and no
+  protected path), no trial runs: the pass carries to the new head. Tests, the CI
+  harness and fixture files do not count as docs here, although the council gate
+  counts them as not code: the charter checks run them. The trial still runs when no
+  trial has passed yet, when the pass head is not an ancestor, when git returns no
+  head or no list, when the list is empty, when a new scroll came, when a trial
+  already ran on this head, or, in mode `full`, when a changed docs file is in
+  `trial.user_paths` (an empty `user_paths` counts every file). The round log line
+  and the run warnings say "trial skipped" with both heads and the files. The pull
+  request trial block names the new head and ends with "carried from `<pass head>`: no
+  trial ran, the change since touches docs only". With a carried pass, no trial ran
+  the checks on this head, so the correctness reviewer runs the local checks once;
+  in a bot-fix round the council gate leaves the council out for such a change, so no
+  check runs there before the merge step, which waits for the required GitHub checks.
+  A pass whose trial-files step did not approve is never carried. Sync and the after
+  stage never carry a pass: a merge from the base branch always runs the trial. The
+  merge rule still asks for a pass on the PR head; a carried pass is that pass, with
+  the head it ran on named in the block.
 - **Evidence.** The trial-files step gets the check results and the step results;
   the reviewers of the loop do not (the trial runs beside them). The pull request body gets a `## Trial` block between
   `<!-- chaos:trial evidence -->` and `<!-- /chaos:trial evidence -->`; with
