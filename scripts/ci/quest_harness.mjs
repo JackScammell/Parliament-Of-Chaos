@@ -3199,7 +3199,21 @@ cases_.push(['#173: a stop right after a fix makes one final read', async () => 
   check('#173 final: critical-unfixed stops the quest', r.q(1).result === 'critical-unfixed', r.q(1))
   check('#173 final: exactly one final read, after the fixer, on the mechanics model', fin.length === 1 && r.idx(/stash: final$/) > r.idx(/build fix r1$/) && fin[0].prompt.includes(STASH_CMD) && fin[0].opts.model === 'sonnet' && fin[0].opts.effort === 'low', r.calls.map(c => c.label))
   check('#173 final: one restore warning for the entry from before the run', r.res.warnings.filter(w => w.includes(`git stash store -m restored ${SP}`)).length === 1, r.res.warnings)
+}])
+cases_.push(['#200: a failed or empty final stash read gives one warning', async () => {
+  let br = ''
+  const pLine = `${SP}\tOn main: x`
+  const rules = [
+    [/#1 worktree$/, Object.assign({ stash: [pLine] }, WT_OK)],
+    [/ r\d+: diff$/, p => { br = br || BR(p); return { files: ['src/a.js'], stash: [pLine] } }],
+    [/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'critical', what: 'Data loss', where: { file: 'src/a.js', line: 3 } }] }],
+    [/build fix r1$/, fixAll('limit')],
+    [/stash: final$/, { stash: [] }],
+  ]
+  const r = await run(ONE, {}, rules)
   check('#200 final: a good final read gives no miss warning', misses(r.res.warnings).length === 0, r.res.warnings)
+  const clean = await run(ONE)
+  check('#200 final: a run with no late fix makes no final read and gives no miss warning', !clean.has(/stash: final$/) && misses(clean.res.warnings).length === 0, clean.res.warnings)
   const boom = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw new Error(`fatal: /tmp/wt/q1 on ${br}: final read failed`) }]]))
   check('#173 final: a failed final read gives one warning', boom.has(/stash: final$/) && boom.q(1).result === r.q(1).result && boom.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(boom.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [boom.q(1), boom.res.warnings])
   check('#200 final: the warning holds no branch, path or error text', !!br && noLeak(boom.res.warnings, [br, '/tmp/', 'final read failed', 'fatal:']), boom.res.warnings)
@@ -3207,12 +3221,16 @@ cases_.push(['#173: a stop right after a fix makes one final read', async () => 
     const nl = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, rule]]))
     check(`#200 final: a read with no list (${name}) gives one warning`, nl.has(/stash: final$/) && nl.q(1).result === r.q(1).result && JSON.stringify(misses(nl.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [nl.q(1), nl.res.warnings])
   }
+  // argsBlock rejects a non key=value line with a Stop; used only to get a real Stop instance (P does not expose Stop).
   const aStop = (() => { try { P.argsBlock('workdir=/x\nhello') } catch (e) { return e } })()
   check('#200 final: the thrown value is a real Stop', !!aStop && aStop.constructor.name === 'Stop', aStop)
   const st = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw aStop }]]))
   check('#200 final: a Stop in the final read gives one warning', st.has(/stash: final$/) && st.q(1).result === r.q(1).result && st.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(st.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [st.q(1), st.res.warnings])
-  const two = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 stash: final$/, () => { throw new Error('x') }], [/#2 stash: final$/, { stash: [] }]].concat(rules.slice(0, 4), [[/stash: final$/, { stash: [] }]]))
+  const two = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 stash: final$/, () => { throw new Error('fatal: /tmp/wt/q1 leak-marker') }], [/#2 stash: final$/, { stash: [] }]].concat(rules.slice(0, 4), [[/stash: final$/, { stash: [] }]]))
   check('#200 final: two quests, only the quest with the failed read warns', two.has(/#1 stash: final$/) && two.has(/#2 stash: final$/) && JSON.stringify(misses(two.res.warnings)) === JSON.stringify([FINAL_MISS(1)]) && !misses(two.res.warnings).some(w => w.startsWith('#2:')), [two.calls.map(c => c.label), two.res.warnings])
+  check('#200 final: the two-quest warning holds no path or error text', noLeak(two.res.warnings, ['/tmp/', 'leak-marker', 'fatal:']), two.res.warnings)
+  const mirror = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 stash: final$/, { stash: [] }], [/#2 stash: final$/, () => { throw new Error('x') }]].concat(rules.slice(0, 4), [[/stash: final$/, { stash: [] }]]))
+  check('#200 final: the warning names the quest whose read failed (#2)', JSON.stringify(misses(mirror.res.warnings)) === JSON.stringify([FINAL_MISS(2)]) && !misses(mirror.res.warnings).some(w => w.startsWith('#1:')), mirror.res.warnings)
 }])
 cases_.push(['#200: a resumed quest warns once when the final stash read fails', async () => {
   const r = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'b7' }], {}, [

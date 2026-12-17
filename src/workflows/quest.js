@@ -2857,6 +2857,7 @@ Return head, branch and descends.`,
   qo(q, 'trial: head', { phase: q.pr ? 'Bot' : 'Build', schema: { type: 'object', properties: HEAD_FIELDS }, agentType: 'general-purpose', ...MECHANICS_OPTS }))
 }
 // #173: one stash read when a code-changing agent ran after the last stash read of this quest (guard()).
+// Returns true only when the read gave a stash array (#200); guard() warns on false. A throw counts as a miss on purpose.
 async function stashFinal(q) {
   const t0 = STASH.tick
   const r = await call(`${brief(q)}
