@@ -259,16 +259,23 @@ function fixScope(result, files) {
 // True when a fix changes code, so the council runs. Docs and tests do not count as code.
 // A protected path always counts, and so does an empty list (fail safe). Not every *.md is docs:
 // commands/, agents/ and .claude/rules/ files are behaviour in this repository.
-const NON_CODE = [
-  /^CHANGELOG\.md$/, /^README[^/]*\.md$/, /^docs\//,
+const DOCS = [/^CHANGELOG\.md$/, /^README[^/]*\.md$/, /^docs\//]
+const NON_CODE = DOCS.concat([
   /(^|\/)(tests?|__tests__|spec)\//, /\.(test|spec)\.[cm]?[jt]sx?$/, /(^|\/)test_[^/]+\.py$/, /_test\.(py|go)$/,
   /^scripts\/ci\/fixtures\//, /^scripts\/ci\/[^/]*_harness\.mjs$/, /^scripts\/ci\/[^/]*_fixture\.sh$/,
-]
+])
 function codeChange(files) {
   const list = Array.isArray(files) ? files : []
   if (!list.length) return true
   const norm = f => normPath(String(f).replace(/^\.\//, ''))
   return list.some(f => isProtected(f) || !NON_CODE.some(re => re.test(norm(f))))
+}
+// #225: true when every file is docs (DOCS above) and none is protected; an empty list is false (fail safe).
+// Narrower than codeChange: tests and the CI harness files are what the charter checks run, so they never skip the trial.
+function docsOnly(files) {
+  const list = Array.isArray(files) ? files : []
+  const norm = f => normPath(String(f).replace(/^\.\//, ''))
+  return list.length > 0 && list.every(f => !isProtected(f) && DOCS.some(re => re.test(norm(f))))
 }
 
 function checkValue(key, v, def, warn) {
@@ -1329,7 +1336,7 @@ const S = {
   worktree: { type: 'object', properties: { path: STR, head: STR, ahead: INT, behind: INT, diverged: BOOL, mid_merge: BOOL, stash: STRS }, required: ['path'] },
   implement: { type: 'object', properties: { ok: BOOL, head_sha: STR, tests: STR, refused: BOOL, guard: { type: 'array', items: GUARD_ROW } }, required: ['ok'] },
   // #162: the diff step also reads the head from git (HEAD_READ).
-  diff: { type: 'object', properties: Object.assign({ files: STRS, diff_file: STR, stash: STRS }, HEAD_FIELDS), required: ['files'] },
+  diff: { type: 'object', properties: Object.assign({ files: STRS, diff_file: STR, stash: STRS, since_pass: STRS, pass_ancestor: BOOL }, HEAD_FIELDS), required: ['files'] },
   // #173: the final stash read after the last fix of a quest (stashFinal).
   stash: { type: 'object', properties: { stash: STRS }, required: ['stash'] },
   panel: { type: 'object', properties: { agents: STRS, personal_data: BOOL }, required: ['agents'] },
@@ -1848,19 +1855,23 @@ function finishReview(q, ctx, r, a, round) {
 
 async function writeDiff(q, ctx, round) {
   const range = ctx.since ? `${ctx.since}..HEAD` : `origin/${q.base}...HEAD`
+  // #225: the files changed since the last head where the trial passed (a tree diff, so a merge from the base counts too).
+  const pass = trialActive() && q.trialPass && SHA40.test(String(q.trialPass.head || '')) ? q.trialPass.head : ''
+  const passStep = pass ? ` Also run git -C ${q.wt} merge-base --is-ancestor ${pass} HEAD (return pass_ancestor true on exit 0, false on any other exit) and git -C ${q.wt} diff --name-only --no-renames ${pass} HEAD (return the paths it prints as since_pass).` : ''
   const t0 = STASH.tick
   // #160: the trial runs beside the reviewers, so this step (not a reviewer) writes trial.args when it is missing.
   const argsStep = trialActive()
     ? `Change nothing else, except: when ${trialDir(q)}/trial.args is missing, write the trial-args lines below to it. ${ARGS_RULE}\n${argsBlock(trialArgsText(C, q.wt, 0))}\n`
     : 'Change nothing else.\n'
   const d = await timed(q, `${brief(q)}
-Write the review target files for ${ctx.stage} round ${round}. Run: git -C ${q.wt} diff ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and git -C ${q.wt} diff --name-only --no-renames ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files. ${argsStep}${HEAD_READ(q)} ${STASH_READ}
+Write the review target files for ${ctx.stage} round ${round}. Run: git -C ${q.wt} diff ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and git -C ${q.wt} diff --name-only --no-renames ${range} > ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files.${passStep} ${argsStep}${HEAD_READ(q)} ${STASH_READ}
 Return the changed file paths, head, branch, descends and stash.`,
   { label: L(q, `${ctx.stage} r${round}: diff`), phase: ctx.phase, schema: S.diff, agentType: 'general-purpose', ...MECHANICS_OPTS })
   if (!d) throw new Stop(`${ctx.name}-failed`)
   readStash(q, d.stash, t0)
   ctx.headRead = { head: d.head, branch: d.branch, descends: d.descends }
   ctx.diffAt = d.at // #160: the end of the diff step starts the round time
+  ctx.sincePass = pass ? { head: pass, files: Array.isArray(d.since_pass) ? d.since_pass : null, ancestor: d.pass_ancestor === true } : null
   return d.files || []
 }
 // The stop when git clearly shows another branch, or a HEAD that does not follow the last pushed
@@ -1953,7 +1964,7 @@ async function runLoop(q, ctx, angles, opts) {
     ctx.seq++
     ctx.pos = [STAGE_RANK[ctx.stage], ctx.botRound || 0, ctx.seq]
     if (o.scope) ctx.checkScope = o.scope(touched)
-    if (ctx.diff) { ctx.files = await writeDiff(q, ctx, round); syncHead(q, ctx) }
+    if (ctx.diff) { ctx.files = await writeDiff(q, ctx, round); syncHead(q, ctx); docsCarry(q, ctx) }
     if (o.pickPanel && round === (o.from || 1)) {
       panel = await choosePanel(q, ctx)
       all = angles.concat(panel)
@@ -2323,6 +2334,8 @@ function trialCovers(q, beside) {
   const t = q.trial
   if (!t) return true
   if (trialSameHead(q) && trialNoResult(t)) return false
+  // #225: a pass carried to a docs-only head ran no check on it, so the correctness reviewer runs them once.
+  if (trialSameHead(q) && t.carried) return false
   if (t.headBlocked && sameSha(String(q.head || ''), String(t.expected || ''))) return false
   return true
 }
@@ -2551,10 +2564,37 @@ async function runTrial(q, ctx) {
   t.scrollVersion = q.scrollVersion
   if (!t.head) t.head = q.head
   q.trial = t
+  // #225: the last real pass on a full SHA; docsCarry() may carry it to a later docs-only head.
+  if (t.status === 'pass' && !t.skipped && !t.headBlocked && SHA40.test(String(t.head || ''))) q.trialPass = t
   // #163: count only the kept result; a trial that the head re-run dropped is not counted.
   q.flakyChecks = (q.flakyChecks || 0) + (t.flaky || []).length
   for (const i of t.flaky || []) warnings.push(`#${q.n} trial ${t.run}: check ${i} failed once, then passed (flaky)`)
   return t
+}
+// #225: the change since the last passed trial touches docs only: that pass carries to this head and no trial runs.
+// Only in a loop round, after the diff step: sync and after never carry. It needs the git answer of this round's
+// diff step (the head, ancestry and a non-empty docs-only tree diff from the pass head), the same scroll, and no
+// real result on this head. In mode full, a docs file in user_paths runs the trial. The merge gate then reads a pass on this head:
+// the evidence names the head the trial ran on.
+function docsCarry(q, ctx) {
+  const s = ctx.sincePass
+  const p = q.trialPass
+  if (!trialActive() || !s || !p || !sameSha(String(p.head || ''), s.head) || !s.ancestor || !Array.isArray(s.files)) return
+  // The head is the one git read in the same diff step, never a fixer's hint.
+  const read = String((ctx.headRead || {}).head || '')
+  if (!SHA40.test(read) || !sameSha(read, String(q.head || '')) || sameSha(read, s.head) || (q.trial && trialSameHead(q) && !q.trial.carried)) return
+  if (q.scrollVersion !== (p.scrollVersion || 0)) return
+  const rel = relFiles(q, s.files)
+  if (rel.length !== s.files.length || !docsOnly(rel)) return
+  if (C.trial.mode === 'full' && matchesUserPaths(C.trial.user_paths, rel)) return
+  const from = String(p.head).slice(0, 7)
+  const ev = Object.assign({}, (p.evidence || [])[0] || {})
+  ev.head = q.head
+  ev.summary = `${ev.summary || 'pass'}; carried from ${from}: no trial ran, the change since touches docs only`
+  q.trial = Object.assign({}, p, { head: q.head, evidence: [ev], fixSeq: q.fixSeq, scrollVersion: q.scrollVersion, carried: { from: p.head, files: rel } })
+  const shown = rel.slice(0, 5).map(f => (isSafeRelPath(f) ? f : '<bad path>')).join(', ') + (rel.length > 5 ? ` +${rel.length - 5} more` : '')
+  log(`#${q.n} ${ctx.stage} r${ctx.round}: trial skipped on ${String(q.head).slice(0, 7)}: the change since the pass on ${from} touches docs only (${shown})`)
+  warnings.push(`#${q.n} trial: skipped on ${String(q.head).slice(0, 7)}; the pass on ${from} carries to it, the change since touches docs only (${shown})`)
 }
 // A trial blocked by a head difference keeps its measured head and every finding. With findings
 // it is a REJECT for the fixer; with none it is "blocked" and not a review result.
@@ -2610,6 +2650,8 @@ Verdict: APPROVE, NO-FINDINGS, APPROVE-WITH-NOTES or REJECT. Give each finding a
     run: k,
     result: r ? { verdict: r.verdict, findings: normFindings(r.findings, `trial-files-t${k}`, 'trial-files').map(f => normWhere(q, Object.assign(f, { half: 'council' }), false)) } : null,
   }
+  // #225: a pass that its files step did not approve is never carried to a later head.
+  if (q.trialPass && q.trialPass.run === k && !(r && ['APPROVE', 'NO-FINDINGS', 'APPROVE-WITH-NOTES'].includes(r.verdict))) q.trialPass = null
 }
 // The trial and its files step as one promise that never rejects: a Stop (or an error) comes back as { e }.
 // An agent crash in the files step is not a stop: the result is null, so the silence rule of loopDecision counts it.

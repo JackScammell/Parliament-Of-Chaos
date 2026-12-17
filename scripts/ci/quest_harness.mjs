@@ -3355,6 +3355,59 @@ cases_.push(['#160: roundMix and questStats rows', async () => {
   check('questStats: the time lists keep the last 40', many.trial_seconds.length === 40 && many.trial_seconds[0] === 10, many.trial_seconds.length)
 }])
 
+// #225: a change since the last passed trial that touches docs only skips the trial; the pass carries to the new head.
+// docsOnly comes from its own Function, so the P export list above stays unchanged.
+const P225 = new Function(`${above}\nreturn { docsOnly }`)()
+cases_.push(['#225: a docs-only change after a passed trial skips the trial', async () => {
+  const D = P225.docsOnly
+  check('#225 docsOnly: CHANGELOG.md, README*.md and docs/ only', D(['CHANGELOG.md', 'README.md', 'docs/quest.md', './docs/x.md']), D)
+  check('#225 docsOnly: an empty or missing list, code, tests, harness, fixtures and a protected or escaping path are not docs only',
+    !D([]) && !D(null) && !D(['src/a.js', 'docs/x.md']) && !D(['tests/a.test.js']) && !D(['scripts/ci/quest_harness.mjs']) && !D(['scripts/ci/x_fixture.sh']) && !D(['scripts/ci/fixtures/a.json']) && !D(['docs/CODEOWNERS']) && !D(['../docs/x.md']) && !D(['docs/../src/a.js']) && !D(['commands/quest.md']))
+  const CH = Object.assign(CHK(['npm test']), MERGE)
+  const diff = since => p => Object.assign({ files: ['docs/x.md'], head: H2, branch: BR(p), descends: true, stash: [] }, since ? { since_pass: since, pass_ancestor: true } : {})
+  // Round 2 of the bot reads the pushed docs-only head H2.
+  const tail = [[/bot (wait|read) 2$/, (p, k, m) => (m[1] === 'wait' ? { found: true, head: H2, review_id: '202', reviews: 2 } : { found: true, round: 2, verdict: 'APPROVE', findings: [], files: ['src/a.js', 'docs/x.md'], head: H2 })], [/bot r1: push$/, { head: H2, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }], [/sync: merge$/, { state: 'current', head: H2 }], [/after: merge check$/, MCK({ head: H2, changed: 2, files: ['src/a.js', 'docs/x.md'] })]]
+  const r = await run(ONE, CH, tail.concat(botRules([[/bot-fix r1: diff$/, diff(['docs/x.md'])]])))
+  const SKIP = '#1 bot-fix r1: trial skipped on 2222222: the change since the pass on 1111111 touches docs only (docs/x.md)'
+  check('#225 docs: no trial runs after the passed build trial', !r.has(/trial [2-9]: /) && r.count(/trial 1: runner$/) === 1, r.calls.map(c => c.label))
+  check('#225 docs: the bot-fix diff step reads the files since the passed head and its ancestry; the build diff step does not',
+    r.find(/bot-fix r1: diff$/).prompt.includes(`diff --name-only --no-renames ${H1} HEAD`) && r.find(/bot-fix r1: diff$/).prompt.includes(`merge-base --is-ancestor ${H1} HEAD (return pass_ancestor`) && !/since_pass/.test(r.find(/build r1: diff$/).prompt), r.find(/bot-fix r1: diff$/).prompt)
+  check('#225 docs: the log and the run warnings say the trial was skipped and why', r.log.includes(SKIP) && r.res.warnings.includes('#1 trial: skipped on 2222222; the pass on 1111111 carries to it, the change since touches docs only (docs/x.md)'), [r.log.filter(l => /trial/.test(l)), r.res.warnings])
+  check('#225 docs: the PR trial block names the new head and the head the trial ran on', /\*\*Trial\*\* on `2222222`, mode `checks`: checks 1\/1 pass; carried from 1111111: no trial ran, the change since touches docs only\./.test(r.find(/bot r1: push$/).prompt), r.find(/bot r1: push$/).prompt)
+  check('#225 docs: the merge gate reads the carried pass on the PR head and merges', r.q(1).result === 'merged' && r.has(/after: merge$/), r.q(1).line)
+  // A code file since the pass runs the trial.
+  const code = await run(ONE, CH, tail.concat(botRules([[/bot-fix r1: diff$/, diff(['docs/x.md', 'src/a.js'])]])))
+  check('#225 code: a code file since the passed head runs the trial in the bot-fix round, with no skip line', code.idx(/trial 2: runner$/) > code.idx(/bot-fix r1: diff$/) && code.idx(/trial 2: runner$/) < code.idx(/bot r1: push$/) && !code.log.some(l => /trial skipped/.test(l)) && !code.res.warnings.some(w => /trial: skipped/.test(w)) && code.q(1).result === 'merged', code.calls.map(c => c.label))
+  // Fail safe: no ancestry, no file list, an empty file list or a protected path runs the trial.
+  for (const [name, d] of [
+    ['the pass head is not an ancestor', p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: false })],
+    ['no since_pass list', diff(null)],
+    ['an empty since_pass list', diff([])],
+    ['a protected docs path', diff(['docs/CODEOWNERS'])],
+    ['a test file', diff(['tests/a.test.js'])],
+    ['no head from git', p => Object.assign(diff(['docs/x.md'])(p), { head: undefined })],
+  ]) {
+    const f = await run(ONE, CH, tail.concat(botRules([[/bot-fix r1: diff$/, d]])))
+    check(`#225 fail safe: ${name} runs the trial`, f.has(/trial 2: runner$/) && !f.log.some(l => /trial skipped/.test(l)), f.calls.map(c => c.label))
+  }
+  // Mode full: a docs file in user_paths is user-facing, so the trial runs; one outside user_paths carries the pass.
+  for (const [up, runs] of [[['docs'], true], [['src/app'], false]]) {
+    const f = await run(ONE, Object.assign({ checks: { commands: ['npm test'] }, trial: Object.assign({}, FULL_T, { user_paths: up }) }, MERGE), tail.concat(botRules([[/bot-fix r1: diff$/, diff(['docs/x.md'])]])))
+    check(`#225 full mode, user_paths ${JSON.stringify(up)}: ${runs ? 'the trial runs' : 'the pass carries'}`, f.has(/trial 2: (runner|tester)$/) === runs && f.log.some(l => /trial skipped/.test(l)) === !runs, f.calls.map(c => c.label))
+  }
+  // No earlier pass: the build trial fails, the fix touches docs only, and the trial still runs.
+  const R1 = [[/build fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }], [/build r2: diff$/, diff(['docs/x.md'])]]
+  const nopass = await run(ONE, CHK(['npm test']), R1.concat([[/trial 1: runner$/, failReport160]]))
+  check('#225 no pass: a docs-only fix after a failed trial still runs the trial, and the diff step asks no since_pass', nopass.has(/trial 2: runner$/) && !/since_pass/.test(nopass.find(/build r2: diff$/).prompt) && !nopass.log.some(l => /trial skipped/.test(l)), nopass.calls.map(c => c.label))
+  // A pass that its files step rejected is never carried.
+  const filesRej = await run(ONE, CHK(['npm test']), R1.concat([[/trial 1: files$/, { verdict: 'REJECT', findings: [{ severity: 'high', what: 'report differs', where: { section: 'trial:report' } }] }]]))
+  check('#225 files REJECT: the pass is not carried; the next round runs the trial', filesRej.has(/trial 2: runner$/) && !/since_pass/.test(filesRej.find(/build r2: diff$/).prompt), filesRej.calls.map(c => c.label))
+  // Build stage: a docs-only fix after a pass carries it; the correctness reviewer runs the checks once.
+  const bld = await run(ONE, CHK(['npm test']), R1.concat(R2))
+  const c2 = bld.find(/build r2: correctness$/)
+  check('#225 build: a docs-only build fix after a pass runs no trial; the correctness reviewer is told to run the checks once', !bld.has(/trial 2: /) && !!c2 && /Run the local checks once/.test(c2.prompt) && bld.log.includes('#1 build r2: trial skipped on 2222222: the change since the pass on 1111111 touches docs only (docs/x.md)'), bld.calls.map(c => c.label))
+}])
+
 for (const [name, fn] of cases_) {
   try { await fn() } catch (e) { failures++; cases++; console.log(`FAIL ${name}: threw ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`) }
 }
