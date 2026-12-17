@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Build contract: the label in the comparison folder name (#202).** The no-stash rule now says that `<k>` in `<issue-dir>/cmp-<k>` is a label of letters, digits and hyphens. The quest prompt and the build contract use the same words.
 - **/chaos:quest: a round-limit draft no longer calls an unconfirmed trial current (#194).** When the quest cannot read back the commit that the draft push put in the pull request, it now adds a run warning. When a trial ran, the result line ends with "the PR head was not read back, so the trial evidence is not confirmed for it". An upper-case commit id from the read-back now counts as valid. The round-limit note in the pull request body does not change.
 
 ## [1.42.0] - 2026-12-17
