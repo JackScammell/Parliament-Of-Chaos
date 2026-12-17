@@ -3547,6 +3547,7 @@ cases_.push(['#212: docs reserve figures match roundMix', async () => {
   const flat = docsRaw.replace(/\s+/g, ' ')
   check('#212 docs: docs/quest.md names the default round size', flat.includes(`one round is ${P.mixCalls(mx)} calls`), P.mixCalls(mx))
   check('#212 docs: the cost example matches mixUsd', [`one round costs about $${ru.toFixed(2)}`, `about $${bu.toFixed(2)}`, `at most $${(15 - bu).toFixed(2)}`, `after about $${(15 - ru).toFixed(2)}`].every(t => flat.includes(t)) && bu > 10, [ru, bu])
+  check('#212 docs: the tool cap and the quest limits are pinned', flat.includes('The Workflow tool cap keeps back at least 40 calls, or 6 for each running quest when that is more') && flat.includes('limits (`budget.max_agents_per_quest`, `budget.max_usd_per_quest`) keep back one round'))
   check('#212 docs: the run limits keep back one round for each running quest', flat.includes('keep back the same amount for each quest that runs at the time of the check, and at least one'))
 }])
 cases_.push(['#160: roundMix and questStats rows', async () => {
