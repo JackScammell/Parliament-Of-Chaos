@@ -3237,6 +3237,8 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   // Self-test of builderCallProblems on synthetic text, so check 5 is shown able to fail.
   const syn = (...ls) => builderCallProblems(ls.join('\n'))
   check('#199 self-test: timed( before builderOpts( is a problem', syn('x = timed(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 1)
+  check('#199 self-test: no token before builderOpts( is a problem', syn('x = builderOpts(a)', 'y = runCodeAgent(q, p, builderOpts(b))').some(m => /no call token/.test(m)))
+  check('#199 self-test: one call site is too few', syn('x = runCodeAgent(q, p, builderOpts(a))').some(m => /expected at least two/.test(m)))
   check('#199 self-test: runCodeAgent( and runFixer( are clean', syn('x = runCodeAgent(q, p, builderOpts(a))', 'y = runFixer(q, p, builderOpts(b))').length === 0)
   check('#199 self-test: a function builderOpts( definition is skipped', syn('function builderOpts(a) {}', 'x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
   const bad = builderCallProblems(text)
