@@ -691,6 +691,15 @@ function trialStale(trial, head) {
 }
 // #194: the read-back head of the draft push. A SHA of 7 to 40 hex characters (any case, trimmed)
 // gives the lower-case SHA; any other value gives ''.
+// #194: the two ways to say that the trial is not for the PR head. Warn is the end of the run warning,
+// line is the end of the result line (before the full stop).
+const UNREAD_HEAD_WARN = '; the trial is not confirmed for the PR head'
+const UNREAD_HEAD_LINE = '; the PR head was not read back, so the trial evidence is not confirmed for it'
+const STALE_HEAD_LINE = '; the trial evidence is not for the PR head'
+function draftTrialSuffix(dr) {
+  if (!dr || !dr.trial_stale) return ''
+  return dr.head_read === false ? UNREAD_HEAD_LINE : STALE_HEAD_LINE
+}
 function readBackHead(v) { const h = String(v || '').trim().toLowerCase(); return /^[0-9a-f]{7,40}$/.test(h) ? h : '' }
 function roundLimitTrialLine(trial, head, mode) {
   if (!trial || mode === 'off') return 'no trial result'
@@ -3005,7 +3014,7 @@ async function shipDraft(q, stop) {
   }
   // rh is '' when the head was not read back, so a trial that ran is stale
   const stale = trialActive() && trialStale(q.trial, rh)
-  if (!readBack) warnings.push(`#${q.n}: the draft PR head could not be read back; the quest uses the head at the round limit${stale ? '; the trial is not confirmed for the PR head' : ''}`)
+  if (!readBack) warnings.push(`#${q.n}: the draft PR head could not be read back; the quest uses the head at the round limit${stale ? UNREAD_HEAD_WARN : ''}`)
   dt.draft = { pr: r.pr, url: q.url, open: counts, silent, limits: ids, is_draft: r.is_draft, trial: q.trial ? q.trial.status : 'none', trial_stale: stale, head_read: readBack, head: pushed }
   if (r.is_draft === false) dt.note = 'the PR is not a draft: needs a person'
 }
@@ -3582,7 +3591,7 @@ function resultLineCore(q) {
     const dr = q.detail.draft
     const x = openTotal(dr.open)
     const k = (dr.limits || []).length
-    return `${head} stopped: build-not-converged; draft PR #${dr.pr} opened at the round limit with ${x} open finding${x === 1 ? '' : 's'} (${k} known limit${k === 1 ? '' : 's'} under Risks). Needs a person: delete the round-limit note to accept, or delete the limits to fix and run /chaos:quest ${q.n} again${dr.trial_stale ? (dr.head_read === false ? '; the PR head was not read back, so the trial evidence is not confirmed for it' : '; the trial evidence is not for the PR head') : ''}.`
+    return `${head} stopped: build-not-converged; draft PR #${dr.pr} opened at the round limit with ${x} open finding${x === 1 ? '' : 's'} (${k} known limit${k === 1 ? '' : 's'} under Risks). Needs a person: delete the round-limit note to accept, or delete the limits to fix and run /chaos:quest ${q.n} again${draftTrialSuffix(dr)}.`
   }
   if (r === 'budget' && q.detail && LIMIT_TEXT[q.detail.limit]) {
     const [which, key] = LIMIT_TEXT[q.detail.limit]

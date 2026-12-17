@@ -665,8 +665,10 @@ The draft pull request has:
   the note says that the result is stale. The result line compares the trial
   head with the head that the push put in the pull request. When they differ,
   it ends with "the trial evidence is not for the PR head". When the quest
-  cannot read back the commit that the push put in the pull request, it adds a
-  run warning and uses the head at the round limit. When a trial ran, the result
+  cannot read back the commit that the push put in the pull request, it adds the
+  run warning "the draft PR head could not be read back; the quest uses the head
+  at the round limit" (with "; the trial is not confirmed for the PR head" when a
+  trial ran) and uses the head at the round limit. When a trial ran, the result
   line then ends with "the PR head was not read back, so the trial evidence is
   not confirmed for it". When no trial ran or the trial was skipped, the quest
   still warns, but the result line does not change. The note in the pull request
