@@ -3337,6 +3337,40 @@ cases_.push(['#183 budget usage: every call names its quest', async () => {
   const bad = runs.flatMap(x => x.calls).filter(c => c.label !== 'trial: sweep' && !(typeof c.opts.quest === 'number' && c.label.startsWith(`#${c.opts.quest} `)))
   check('every call: each call except trial: sweep has a number opts.quest that its label names', !bad.length, bad.map(c => c.label))
 }])
+cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
+  // noteUse is below the quest main marker, so P cannot return it. The case takes its text with the same pattern as normFile (#154).
+  // The stubs must supply every free name: quests, runUse, callUsd, callGroup, newUse.
+  const m = text.match(/function noteUse\(.*\n(?:[\s\S]*?\n)?}\n/)
+  check('#213 noteUse: found in quest.js', !!m)
+  if (!m) return
+  check('#213 noteUse: the text counts the run and does not read o.label', m[0].includes('runUse.calls++') && !m[0].includes('o.label'), m[0])
+  const fresh = (cu = null) => {
+    const nu = () => ({ calls: 0, usd: cu ? 0 : null })
+    const s = { quests: [1, 2].map(n => ({ n, stage: 'plan', use: Object.assign(nu(), { stages: {} }) })), runUse: nu() }
+    s.noteUse = new Function('quests', 'runUse', 'callUsd', 'callGroup', 'newUse', `${m[0]}\nreturn noteUse`)(s.quests, s.runUse, cu, P.callGroup, nu)
+    return s
+  }
+  const use = (s, n) => s.quests.find(q => q.n === n).use
+  // #213: a label alone must not pick the quest.
+  const a = fresh()
+  try { a.noteUse({ label: '#1 plan: draft' }) } catch (e) { check(`#213 noteUse: the stubs are missing a dependency: ${e.message}`, false); return }
+  check('#213 noteUse: a label alone counts only for the run', use(a, 1).calls === 0 && use(a, 2).calls === 0 && a.runUse.calls === 1, [use(a, 1), a.runUse])
+  // Regression check of the existing behaviour.
+  const b = fresh()
+  b.noteUse({ quest: 2, label: '#1 plan: draft' })
+  check('#213 noteUse: opts.quest owns the call and its stage', use(b, 2).calls === 1 && use(b, 2).stages.plan.calls === 1 && use(b, 1).calls === 0 && b.runUse.calls === 1, [use(b, 1), use(b, 2)])
+  const c = fresh()
+  c.noteUse({ quest: '1', label: '#1 plan: draft' })
+  check('#213 noteUse: a quest that is not a number counts only for the run', use(c, 1).calls === 0 && c.runUse.calls === 1, [use(c, 1), c.runUse])
+  const d = fresh()
+  let threw = false
+  try { d.noteUse({ quest: 9, label: '#1 plan: draft' }) } catch { threw = true }
+  check('#213 noteUse: a number that matches no quest counts only for the run', !threw && use(d, 1).calls === 0 && d.runUse.calls === 1, [use(d, 1), d.runUse])
+  const e = fresh({ review: 0.5 })
+  e.noteUse({ label: '#1 plan: draft' })
+  e.noteUse({ quest: 2, label: '#1 plan: draft' })
+  check('#213 noteUse: the cost follows opts.quest only', use(e, 1).usd === 0 && use(e, 2).usd === 0.5 && e.runUse.usd === 1, [use(e, 1), use(e, 2), e.runUse])
+}])
 cases_.push(['#183 budget cost: the quest cost limit stops mid-run', async () => {
   const base = await run(ONE, {}, [], { call_usd: CU183 })
   const u = base.q(1).agents.stages.plan.usd
