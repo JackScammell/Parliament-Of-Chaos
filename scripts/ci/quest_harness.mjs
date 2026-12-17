@@ -3211,6 +3211,78 @@ cases_.push(['#173: a failed implementer makes one final read', async () => {
   const r = await run(ONE, {}, [[/build: implement$/, { ok: false, tests: 'x' }]])
   check('#173 implement failed: build-failed and exactly one stash: final', r.q(1).result === 'build-failed' && r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build: implement$/), r.calls.map(c => c.label))
 }])
+// #199: the final stash read is marked as due where a code-changing agent starts, not where its prompt is built.
+const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
+// The last timed( / runCodeAgent( / runFixer( token in joined between from and to, or null.
+const lastCallToken = (joined, from, to) => {
+  const toks = [...joined.slice(from, to).matchAll(/\b(timed|runCodeAgent|runFixer)\(/g)]
+  return toks.length ? toks[toks.length - 1][1] : null
+}
+// Returns the problems of source check 5 for one quest.js text: every builderOpts( call must start through runCodeAgent or runFixer.
+const builderCallProblems = src => {
+  const code = codeLines(src)
+  const joined = code.map(([, l]) => l).join('\n')
+  const lineAt = off => code[joined.slice(0, off).split('\n').length - 1][0]
+  const sites = [...joined.matchAll(/builderOpts\(/g)].map(m => m.index)
+  const out = []
+  const calls = sites.filter(o => joined.slice(Math.max(0, o - 9), o) !== 'function ')
+  if (calls.length < 2) out.push(`#199: expected at least two builderOpts( call sites, found ${calls.length}`)
+  for (const o of calls) {
+    const prev = sites.filter(s => s < o).pop()
+    const from = prev === undefined ? 0 : prev
+    const last = lastCallToken(joined, from, o)
+    if (!last) out.push(`#199: no call token found before builderOpts( at line ${lineAt(o)}`)
+    else if (last === 'timed') out.push(`#199: a builder (code-changing) agent must start through runCodeAgent, not timed. Line ${lineAt(o)}.`)
+  }
+  return out
+}
+cases_.push(['#199: every code fixer marks the final read as due when it starts', async () => {
+  const retryRe = re => new RegExp(re.source.replace(/\$$/, '(?: \\(retry\\))?$')) // timed retries a null answer as '<label> (retry)'
+  const lastIdx = (calls, re) => calls.map(c => c.label).findLastIndex(l => re.test(l))
+  const CODE = [/build: implement$/, ...BUILDER_FIXERS]
+  const STOP = { 'build fix r1$': 'build-failed', 'bot-fix fix r1$': 'botfix-failed', 'bot fix r1$': 'botfix-failed' }
+  const DIFF = / r\d+: diff$/
+  for (const re of BUILDER_FIXERS) {
+    const r = await run(ONE, {}, [[retryRe(re), () => null]].concat(ALL_FIX))
+    check(`#199: label ${re} never ran under ALL_FIX`, r.has(re), r.calls.map(c => c.label))
+    check(`#199 ${re}: the quest stops with ${STOP[re.source]}`, r.q(1).result === STOP[re.source], r.q(1).result)
+    const pre = r.calls.slice(0, r.idx(re))
+    check(`#199 ${re}: a diff step cleared the flag of every earlier code-changing step`, CODE.every(c => lastIdx(pre, DIFF) > lastIdx(pre, c)), pre.map(c => c.label))
+    check(`#199 ${re}: exactly one final read, after this step`, r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > lastIdx(r.calls, retryRe(re)), r.calls.map(c => c.label))
+  }
+  // A throw is not retried: the final read must still be due when the implementer throws (regression guard; the placement itself is pinned by the source case below).
+  const t = await run(ONE, {}, [[/build: implement$/, () => { throw new Error('agent died') }]].concat(ALL_FIX))
+  check('#199 throw: the implementer ran', t.has(/build: implement$/), t.calls.map(c => c.label))
+  check('#199 throw: the quest stops with build-failed', t.q(1).result === 'build-failed', t.q(1).result)
+  check('#199 throw: exactly one final read, after the implementer', t.count(/stash: final$/) === 1 && t.idx(/stash: final$/) > t.idx(/build: implement$/), t.calls.map(c => c.label))
+  // Negative control: every code step is followed by a diff step, so no final read is due.
+  const c = await run(ONE, {}, ALL_FIX)
+  check('#199 control: a code-changing step never ran under ALL_FIX, so the control is vacuous', CODE.every(x => c.has(x) && lastIdx(c.calls, DIFF) > lastIdx(c.calls, x)), c.calls.map(x => x.label))
+  check('#199 control: no final read when a diff step follows every code step', c.count(/stash: final$/) === 0, c.calls.map(x => x.label))
+}])
+cases_.push(['#199: the flag is set in one place, and every builder call goes through it', async () => {
+  const code = codeLines(text)
+  check('#199 source: codeAgentGuard is gone', !text.includes('codeAgentGuard'))
+  const sites = code.filter(([, l]) => /(?<!function )\bstashDueSet\(/.test(l))
+  check(`#199 source: stashDueSet is called from exactly one place. Lines: ${sites.map(s => s[0]).join(', ')}`, sites.length === 1, sites.map(s => s[0]))
+  const site = sites.length === 1 ? sites[0][1] : ''
+  check('#199 source: the one stashDueSet call is inside function runCodeAgent(', /^\s*function runCodeAgent\(/.test(site), site)
+  check('#199 source: runCodeAgent sets the flag (stashDueSet) before it starts the agent (timed)', site.includes('stashDueSet(STASH, q)') && site.indexOf('stashDueSet(') < site.indexOf('timed('), site)
+  // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label.
+  const joined = code.map(([, l]) => l).join('\n')
+  const at = joined.indexOf("L(q, 'sync: resolve')")
+  check('#199 source: the sync: resolve label was found', at >= 0)
+  check('#199 source: sync: resolve starts through runCodeAgent, not timed', at >= 0 && lastCallToken(joined, 0, at) === 'runCodeAgent', at >= 0 && lastCallToken(joined, 0, at))
+  // Self-test of builderCallProblems on synthetic text, so check 5 is shown able to fail.
+  const syn = (...ls) => builderCallProblems(ls.join('\n'))
+  check('#199 self-test: timed( before builderOpts( is a problem', syn('x = timed(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 1)
+  check('#199 self-test: no token before builderOpts( is a problem', syn('x = builderOpts(a)', 'y = runCodeAgent(q, p, builderOpts(b))').some(m => /no call token/.test(m)))
+  check('#199 self-test: one call site is too few', syn('x = runCodeAgent(q, p, builderOpts(a))').some(m => /expected at least two/.test(m)))
+  check('#199 self-test: runCodeAgent( and runFixer( are clean', syn('x = runCodeAgent(q, p, builderOpts(a))', 'y = runFixer(q, p, builderOpts(b))').length === 0)
+  check('#199 self-test: a function builderOpts( definition is skipped', syn('function builderOpts(a) {}', 'x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
+  const bad = builderCallProblems(text)
+  check(`#199 source: ${bad.join(' | ')}`, bad.length === 0, bad)
+}])
 cases_.push(['#173: a plan fix round makes no final read', async () => {
   const r = await run(ONE, {}, [[/plan r\d+: correctness$/, rejOnce], [/plan fix r1$/, (p, k) => Object.assign(fixAll('fixed')(p, k), { files: ['src/a.js'], open_questions: 1 })]])
   check('#173 plan fix: needs answers after a plan fix round, and no stash: final', r.q(1).result === 'needs-answers' && r.has(/plan fix r1$/) && !r.has(/stash: final$/), r.calls.map(c => c.label))
