@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, oldReview, OLD_REVIEW_WAITS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -1287,6 +1287,50 @@ const cases_ = [
     const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: false }]])
     check('timeout: result', r.q(1).result === 'bot-timeout', r.q(1))
     check('timeout: no triage, fix or merge', !r.has(/triage|bot fix|after: merge$/))
+  }],
+  // #235: the wait or the read lands on an older review: the quest waits again, at most twice in a bot round.
+  ['bot wait: an older review -> wait again, bounded', async () => {
+    const PO = '2026-01-01T00:10:00Z', OLD_AT = '2026-01-01T00:05:00Z', NEW_AT = '2026-01-01T00:11:00Z'
+    const OR = o => P.oldReview(Object.assign({ reviews: 2, botRound: 1, submittedAt: NEW_AT, lastPost: PO }, o))
+    check('oldReview: a new review -> no reason', OR({}) === '')
+    check('oldReview: count at the round -> older', OR({ reviews: 1 }) === 'the review count 1 is not above round 1')
+    check('oldReview: count below the round -> older', OR({ reviews: 0 }) !== '')
+    check('oldReview: no count, round 0 or a bad count -> the count rule does not apply', OR({ reviews: undefined }) === '' && OR({ reviews: 0, botRound: 0 }) === '' && OR({ reviews: 1.5 }) === '' && OR({ reviews: '1' }) === '')
+    check('oldReview: submitted before or at the re-run comment -> older', OR({ submittedAt: OLD_AT }) === 'it is not after the re-run comment' && OR({ submittedAt: PO }) === 'it is not after the re-run comment')
+    check('oldReview: no or bad submitted_at, or no or bad post time -> the time rule does not apply', OR({ submittedAt: undefined }) === '' && OR({ submittedAt: 'yesterday' }) === '' && OR({ submittedAt: '2026-01-01T00:05:00+00:00' }) === '' && OR({ submittedAt: OLD_AT, lastPost: null }) === '' && OR({ submittedAt: OLD_AT, lastPost: 'x' }) === '')
+    check('oldReview: the cap is 2', P.OLD_REVIEW_WAITS === 2)
+    // Round 1 gives a note that becomes a Known limit: no push, but the re-run comment is posted (the #219 run).
+    const R1 = [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('limit')],
+      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }]]
+    const W1 = { found: true, head: H1, review_id: '101', reviews: 1, submitted_at: OLD_AT }
+    const W2 = { found: true, head: H1, review_id: '202', reviews: 2, submitted_at: NEW_AT }
+    const ids = r => r.calls.filter(c => /bot read \d+$/.test(c.label)).map(c => (c.prompt.match(/Another agent found review (\d+)/) || [])[1])
+    const o = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k < 3 ? W1 : W2)]]))
+    check('older review once: wait 3 finds the new review and read 3 reads it, no read 2', o.q(1).result === 'handed-over' && o.count(/bot wait \d+$/) === 3 && !o.has(/bot read 2$/) && o.has(/bot read 3$/) && JSON.stringify(ids(o)) === '["101","202"]', o.calls.map(c => c.label))
+    check('older review once: the next wait is told to ignore the older review, the log says why', o.find(/bot wait 3$/).prompt.includes('Review 101 is an older review, not the target review: ignore it.') && !o.find(/bot wait 2$/).prompt.includes('older review') && o.log.some(l => l.includes('bot wait: review 101 is an older review (the review count 1 is not above round 1); waiting again (1 of 2)')), o.log)
+    check('wait prompt: asks for submitted_at and reviews', o.find(/bot wait 1$/).prompt.includes('review_id, submitted_at (as GitHub returns it) and reviews'))
+    // The time rule alone: the wait gives no count, and a submitted_at before the re-run comment.
+    const t = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k === 1 ? W1 : (k === 2 ? { found: true, head: H1, review_id: '101', submitted_at: OLD_AT } : W2))]]))
+    check('older review by time: wait 3 and read 3 of the new review', t.q(1).result === 'handed-over' && JSON.stringify(ids(t)) === '["101","202"]' && t.log.some(l => l.includes('(it is not after the re-run comment); waiting again (1 of 2)')), t.log)
+    // The cap: the older review on every wait ends in bot-failed after 2 more waits, with no read of it.
+    const c = await run(ONE, {}, R1.concat([[/bot wait \d+$/, W1]]))
+    check('older review every time: bot-failed after waits 2 to 4, one read only', c.q(1).result === 'bot-failed' && c.count(/bot wait \d+$/) === 4 && c.count(/bot read \d+$/) === 1 && c.log.some(l => l.includes('bot wait: review 101 is an older review (the review count 1 is not above round 1) after 2 more waits')), c.calls.map(cl => cl.label))
+    // The read refuses an older review (newest or time check): wait again; the other checks stop at once.
+    const RF = f => ({ found: false, failed: f, files: [] })
+    const rt = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k === 2 ? RF('time') : bot(j => (j === 1 ? 'REJECT' : 'APPROVE'), j => (j === 1 ? [BF('Problem one', 'medium')] : []))(p, k === 1 ? 1 : 2))], [/triage$/, triageAll('limit')],
+      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k === 1 ? W1 : (k === 2 ? W2 : { ...W2, review_id: '303', reviews: 2 }))]])
+    check('read refuses by time: wait 3 ignores review 202, read 3 reads review 303', rt.q(1).result === 'handed-over' && JSON.stringify(ids(rt)) === '["101","202","303"]' && rt.find(/bot wait 3$/).prompt.includes('Review 202 is an older review') && rt.log.some(l => l.includes('bot read: review 202 failed the time check; waiting again (1 of 2)')), rt.log)
+    check('read prompt: asks which check failed', rt.find(/bot read 2$/).prompt.includes('return found false and failed (author, commit, newest or time: the check that failed)') && rt.find(/bot read 2$/).prompt.includes(`It must equal ${H1}; if not, return found false and failed head and do nothing more.`))
+    for (const f of ['head', 'author', 'commit', undefined, 'other']) {
+      const x = await run(ONE, {}, [[/bot read \d+$/, RF(f)]])
+      check(`read refuses with failed ${f}: bot-failed, no second wait`, x.q(1).result === 'bot-failed' && !x.has(/bot wait 2$/) && x.log.some(l => l.includes(`review 101 failed the ${f === 'head' || f === 'author' || f === 'commit' ? f : 'author, head, newest or time'} check`)), x.log)
+    }
+    const rn = await run(ONE, {}, [[/bot read \d+$/, RF('newest')]])
+    check('read refuses by newest every time: bot-failed after waits 2 and 3', rn.q(1).result === 'bot-failed' && rn.count(/bot wait \d+$/) === 3 && rn.count(/bot read \d+$/) === 3 && rn.find(/bot wait 3$/).prompt.includes('Reviews 101 and 202 are older reviews, not the target review: ignore them.'), rn.calls.map(cl => cl.label))
+    // The count of extra waits starts again in each bot round: two in round 1 and two in round 2 still reach the approval.
+    const rs = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k < 3 ? RF('newest') : bot(j => (j === 1 ? 'REJECT' : 'APPROVE'), j => (j === 1 ? [BF('Problem one', 'medium')] : []))(p, k - 2))], [/triage$/, triageAll('limit')],
+      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k < 4 ? { ...W1, review_id: `${k}01`, submitted_at: undefined } : (k < 6 ? W1 : { ...W2, review_id: '601' }))]])
+    check('extra waits reset after a read: 2 in round 1, 2 in round 2, then handed-over', rs.q(1).result === 'handed-over' && rs.count(/bot wait \d+$/) === 6 && JSON.stringify(ids(rs)) === '["101","201","301","601"]' && !rs.find(/bot wait 4$/).prompt.includes('older review'), rs.calls.map(cl => cl.label))
   }],
   ['first wait already at round 4 -> bot-cap without a fix', async () => {
     const r = await run(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF()], 4)]])
