@@ -3205,6 +3205,9 @@ const STASH_CMD = "git -C /tmp/repo stash list --format='%H%x09%<(80,trunc)%gs'"
 const SP = '7'.repeat(40), SQ = '8'.repeat(40), SM = '6'.repeat(40)
 const WT_OK = { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }
 const noLeak = (ws, words) => ws.every(w => words.every(x => !w.includes(x)))
+// #200: the literal text on purpose (not P.STASH_FINAL_MISS), so a wording change must change the test.
+const FINAL_MISS = n => `#${n}: the stash list was not checked after the last code change (the last read failed or gave no list)`
+const misses = ws => ws.filter(w => /stash list was not checked/.test(w))
 cases_.push(['#173: the worktree and diff prompts ask for the stash list', async () => {
   const r = await run(ONE)
   for (const re of [/#1 worktree$/, /build r1: diff$/]) {
@@ -3266,8 +3269,46 @@ cases_.push(['#173: a stop right after a fix makes one final read', async () => 
   check('#173 final: critical-unfixed stops the quest', r.q(1).result === 'critical-unfixed', r.q(1))
   check('#173 final: exactly one final read, after the fixer, on the mechanics model', fin.length === 1 && r.idx(/stash: final$/) > r.idx(/build fix r1$/) && fin[0].prompt.includes(STASH_CMD) && fin[0].opts.model === 'sonnet' && fin[0].opts.effort === 'low', r.calls.map(c => c.label))
   check('#173 final: one restore warning for the entry from before the run', r.res.warnings.filter(w => w.includes(`git stash store -m restored ${SP}`)).length === 1, r.res.warnings)
-  const boom = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw new Error('final read failed') }]]))
-  check('#173 final: a failed final read is ignored', boom.has(/stash: final$/) && boom.q(1).result === r.q(1).result, boom.q(1))
+}])
+cases_.push(['#200: a failed or empty final stash read gives one warning', async () => {
+  let br = ''
+  const pLine = `${SP}\tOn main: x`
+  const rules = [
+    [/#1 worktree$/, Object.assign({ stash: [pLine] }, WT_OK)],
+    [/ r\d+: diff$/, p => { br = br || BR(p); return { files: ['src/a.js'], stash: [pLine] } }],
+    [/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'critical', what: 'Data loss', where: { file: 'src/a.js', line: 3 } }] }],
+    [/build fix r1$/, fixAll('limit')],
+    [/stash: final$/, { stash: [] }],
+  ]
+  const r = await run(ONE, {}, rules)
+  check('#200 final: a good final read gives no miss warning', misses(r.res.warnings).length === 0, r.res.warnings)
+  const clean = await run(ONE)
+  check('#200 final: a run with no late fix makes no final read and gives no miss warning', !clean.has(/stash: final$/) && misses(clean.res.warnings).length === 0, clean.res.warnings)
+  const boom = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw new Error(`fatal: /tmp/wt/q1 on ${br}: final read failed`) }]]))
+  check('#200 final: a failed final read gives one warning', boom.has(/stash: final$/) && boom.q(1).result === r.q(1).result && boom.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(boom.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [boom.q(1), boom.res.warnings])
+  check('#200 final: the warning holds no branch, path or error text', !!br && noLeak(boom.res.warnings, [br, '/tmp/', 'final read failed', 'fatal:']), boom.res.warnings)
+  for (const [name, rule] of [['empty object', () => ({})], ['null', () => null], ['stash not an array', () => ({ stash: 'x' })]]) {
+    const nl = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, rule]]))
+    check(`#200 final: a read with no list (${name}) gives one warning`, nl.has(/stash: final$/) && nl.q(1).result === r.q(1).result && JSON.stringify(misses(nl.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [nl.q(1), nl.res.warnings])
+  }
+  // argsBlock rejects a non key=value line with a Stop; used only to get a real Stop instance (P does not expose Stop).
+  const aStop = (() => { try { P.argsBlock('workdir=/x\nhello') } catch (e) { return e } })()
+  check('#200 final: the thrown value is a real Stop', !!aStop && aStop.constructor.name === 'Stop', aStop)
+  const st = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw aStop }]]))
+  check('#200 final: a Stop in the final read gives one warning', st.has(/stash: final$/) && st.q(1).result === r.q(1).result && st.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(st.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [st.q(1), st.res.warnings])
+  const two = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 stash: final$/, () => { throw new Error('fatal: /tmp/wt/q1 leak-marker') }], [/#2 stash: final$/, { stash: [] }]].concat(rules.slice(0, 4), [[/stash: final$/, { stash: [] }]]))
+  check('#200 final: two quests, only the quest with the failed read warns', two.has(/#1 stash: final$/) && two.has(/#2 stash: final$/) && JSON.stringify(misses(two.res.warnings)) === JSON.stringify([FINAL_MISS(1)]) && !misses(two.res.warnings).some(w => w.startsWith('#2:')), [two.calls.map(c => c.label), two.res.warnings])
+  check('#200 final: the two-quest warning holds no path or error text', noLeak(two.res.warnings, ['/tmp/', 'leak-marker', 'fatal:']), two.res.warnings)
+  const mirror = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 stash: final$/, { stash: [] }], [/#2 stash: final$/, () => { throw new Error('x') }]].concat(rules.slice(0, 4), [[/stash: final$/, { stash: [] }]]))
+  check('#200 final: the warning names the quest whose read failed (#2)', JSON.stringify(misses(mirror.res.warnings)) === JSON.stringify([FINAL_MISS(2)]) && !misses(mirror.res.warnings).some(w => w.startsWith('#1:')), mirror.res.warnings)
+}])
+cases_.push(['#200: a resumed quest warns once when the final stash read fails', async () => {
+  const r = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'b7' }], {}, [
+    [/(?:bot-fix|bot) r\d+: diff$/, { files: ['src/a.js'] }],
+    [/stash: final$/, () => { throw new Error('final read failed') }],
+  ].concat(ALL_FIX))
+  const lastFix = Math.max(...r.calls.map((c, i) => /fix/.test(c.label) ? i : -1))
+  check('#200 resumed: one final read, after the last fixer, and one warning', r.has(/#1 stash: final$/) && r.idx(/#1 stash: final$/) > lastFix && JSON.stringify(misses(r.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [r.calls.map(c => c.label), r.res.warnings])
 }])
 cases_.push(['#173: the build and bot-fix reviewers get the stash guard; the plan reviewers do not', async () => {
   const r = await run(ONE, {}, ALL_FIX)
@@ -3479,6 +3520,40 @@ cases_.push(['#183 budget usage: every call names its quest', async () => {
   check('every call: the runs hold a stash: final and a trial: sweep call', runs[1].has(/#1 stash: final$/) && runs[2].has(/^trial: sweep$/), runs.map(x => x.calls.map(c => c.label)))
   const bad = runs.flatMap(x => x.calls).filter(c => c.label !== 'trial: sweep' && !(typeof c.opts.quest === 'number' && c.label.startsWith(`#${c.opts.quest} `)))
   check('every call: each call except trial: sweep has a number opts.quest that its label names', !bad.length, bad.map(c => c.label))
+}])
+cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
+  // noteUse is below the quest main marker, so P cannot return it. The case takes its text with the same pattern as normFile (#154).
+  // The stubs must supply every free name: quests, runUse, callUsd, callGroup, newUse.
+  const m = text.match(/function noteUse\(.*\n(?:[\s\S]*?\n)?}\n/)
+  check('#213 noteUse: found in quest.js', !!m)
+  if (!m) return
+  check('#213 noteUse: the text counts the run and does not read o.label', m[0].includes('runUse.calls++') && !m[0].includes('o.label'), m[0])
+  const fresh = (cu = null) => {
+    const nu = () => ({ calls: 0, usd: cu ? 0 : null })
+    const s = { quests: [1, 2].map(n => ({ n, stage: 'plan', use: Object.assign(nu(), { stages: {} }) })), runUse: nu() }
+    s.noteUse = new Function('quests', 'runUse', 'callUsd', 'callGroup', 'newUse', `${m[0]}\nreturn noteUse`)(s.quests, s.runUse, cu, P.callGroup, nu)
+    return s
+  }
+  const use = (s, n) => s.quests.find(q => q.n === n).use
+  // #213: a label alone must not pick the quest.
+  const a = fresh()
+  try { a.noteUse({ label: '#1 plan: draft' }) } catch (e) { check(`#213 noteUse: the stubs are missing a dependency: ${e.message}`, false); return }
+  check('#213 noteUse: a label alone counts only for the run', use(a, 1).calls === 0 && use(a, 2).calls === 0 && a.runUse.calls === 1, [use(a, 1), a.runUse])
+  // Regression check of the existing behaviour.
+  const b = fresh()
+  b.noteUse({ quest: 2, label: '#1 plan: draft' })
+  check('#213 noteUse: opts.quest owns the call and its stage', use(b, 2).calls === 1 && use(b, 2).stages.plan.calls === 1 && use(b, 1).calls === 0 && b.runUse.calls === 1, [use(b, 1), use(b, 2)])
+  const c = fresh()
+  c.noteUse({ quest: '1', label: '#1 plan: draft' })
+  check('#213 noteUse: a quest that is not a number counts only for the run', use(c, 1).calls === 0 && c.runUse.calls === 1, [use(c, 1), c.runUse])
+  const d = fresh()
+  let threw = false
+  try { d.noteUse({ quest: 9, label: '#1 plan: draft' }) } catch { threw = true }
+  check('#213 noteUse: a number that matches no quest counts only for the run', !threw && use(d, 1).calls === 0 && d.runUse.calls === 1, [use(d, 1), d.runUse])
+  const e = fresh({ review: 0.5 })
+  e.noteUse({ label: '#1 plan: draft' })
+  e.noteUse({ quest: 2, label: '#1 plan: draft' })
+  check('#213 noteUse: the cost follows opts.quest only', use(e, 1).usd === 0 && use(e, 2).usd === 0.5 && e.runUse.usd === 1, [use(e, 1), use(e, 2), e.runUse])
 }])
 cases_.push(['#183 budget cost: the quest cost limit stops mid-run', async () => {
   const base = await run(ONE, {}, [], { call_usd: CU183 })
