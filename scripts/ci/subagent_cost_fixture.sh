@@ -485,6 +485,16 @@ sys.exit(0 if list(m) == ["unknown"] and m["unknown"]["runs"] == 1 else 1)
 PY2
 then pass first-call-no-model; else fail first-call-no-model "a run with no model is not counted under unknown"; fi
 
+# first-call-meta-model: a run with no model in its log takes the model from its meta file
+python3 -I -c 'import json,sys; json.dump({"agentType": "general-purpose", "description": "#1 worktree", "inWorkflowRun": True, "model": "meta-model-x"}, open(sys.argv[1], "w"))' "$NOMOD/agent-n.meta.json"
+python3 -I "$TOOL" --root "$WORK/nomodel/projects" --agent-prefix "" --workflow-only --first-call --json >"$WORK/metamodel.json" 2>/dev/null
+if python3 -I - "$WORK/metamodel.json" <<'PY3'
+import json, sys
+m = json.load(open(sys.argv[1]))["first_call"]["by_model"]
+sys.exit(0 if list(m) == ["meta-model-x"] and m["meta-model-x"]["runs"] == 1 else 1)
+PY3
+then pass first-call-meta-model; else fail first-call-meta-model "the model in the meta file is not used"; fi
+
 echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
 [ "$FAILURES" -eq 0 ]
 
