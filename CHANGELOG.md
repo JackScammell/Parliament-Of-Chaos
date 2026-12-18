@@ -9,11 +9,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **/chaos:quest: auto-mode flags show in the quest log, the quest line and a PR comment (#298).** The script cannot see the flag while it runs, so command step 9 reads the flag lines from the run output when the run returns. The quest log has a new `flagged_results` field (fixed step labels only, at most 20), `render` takes `--flagged`, the quest line shows `; flagged by auto mode: <k> (<labels>)`, and step 9 posts a PR comment that asks a person to check each flagged step. A quest can merge before step 9 reads the flag. The docs name this limit.
+- **/chaos:quest: the inquisition (#124).** Before a quest writes a plan, it asks the
+  person the open points of the issue, one question at a time, each with a default.
+  The person answers, takes the default, or says `later` to park that issue only. After
+  a `yes`, the quest posts the answers as one Decisions comment, and the planner copies
+  them into the plan so the reviewers see them. An issue that already has a Decisions
+  comment, or has no open point, gets no questions. A session that is not interactive
+  asks nothing. A new `LEXICON.md` holds the terms
+  of this repository. The quest agents read it. New terms go in through a pull request
+  that a person merges: a quest never merges a change to `LEXICON.md`.
+- **/chaos:dungeon-master: choose and order the next batch of ready issues (#125).** The
+  command lists the open issues that are assigned to you and carry the ready label, shows
+  which are related and which share files, puts them in a safe order and asks for your yes.
+  After yes it starts `/chaos:quest` with batch 1. New charter key
+  `dungeon_master.ready_label` (default `ready`); `dungeon_master` is no longer a reserved
+  key. `/chaos:setup-charter` asks for the label. Issues that share files run in order in
+  one quest run; real stacked pull requests are not built.
+- **/chaos:quest: a PR built on default answers lists them and waits for a person (#172).** With `plan.open_questions: build_on_defaults` the PR body gets an "Open questions" section with each question and its default. A plan that the quest did not write gets one issue comment. The quest reads the PR marker on every charter, so such a PR never merges automatically; with `build_on_defaults`, a marker that cannot be read also stops the merge. The result line holds `built on defaults: <count>`. This repository's charter now uses `build_on_defaults`, so a live session here no longer asks the open questions before the build starts.
 - **/chaos:quest: `--sync-only` brings open quest PRs up to date with the base branch (#297).** It does not plan, build, wait for the bot or merge. It uses the sync rules for changelog and version conflicts. A conflict in code stops with `sync-needs-review` before any agent resolves it. The end of every run lists each PR of the run that is in conflict with the base branch, with the `--sync-only` command.
 
 ### Changed
 
+- **system-architect has no web or MCP tools (#125).** The agent definition now allows only
+  `Read`, `Grep` and `Glob`, and also disallows `WebFetch` and `WebSearch`, because `/chaos:dungeon-master` gives it issue text to read.
+  Every command that uses this agent loses web and MCP access through it, and its text now says
+  that it has no web access and must mark unchecked advice as "not verified". This differs from
+  the approved plan, which accepted `WebFetch` as a risk. Known limit: a small dedicated
+  read-only agent for the file guess would avoid this.
 - **/chaos:quest: a sync that a sibling merge of the same run caused does not count toward the limit of 3 (#297).** With `merge.allowed: true`, a quest has up to 2 such uncounted syncs (`SIBLING_SYNC_MAX`). Each one still starts a bot round, which counts toward `bot.max_rounds` and `merge.max_bot_rounds`. The quest result has the new fields `syncs` and `sibling_syncs`.
+
+### Fixed
+
+- **/chaos:quest: a stopped run posts a full and correct quest log (#296).** Before, a run that a person stopped posted an empty log with the wrong values (`PR none`, `Unpushed local commits no`, `none` for fallbacks and times) and the outcome `error`. The quest now reads the PR from GitHub, the unpushed commits from the worktree and the last stage and the rounds from the files of the run (new `quest_log.py recover`). A person stop has the outcome `stopped` and the reason `stopped-by-person`. A value the log cannot read shows as `unknown`. The moot ignores person stops and `unknown` values.
 
 ## [1.45.0] - 2026-12-18
 
