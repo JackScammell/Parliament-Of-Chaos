@@ -1000,6 +1000,10 @@ same for the whole run. Display only (#183).
    - `#128 → stopped: budget: the quest agent limit (250 agents) was reached after 241 agents, about $38.10 (PR #137). Run /chaos:quest again for this issue. To allow more, raise budget.max_agents_per_quest in the charter.`
    - `#127 → stopped: build-not-converged; draft PR #136 opened at the round limit with 2 open findings (2 known limits under Risks). Needs a person: delete the round-limit note to accept, or delete the limits to fix and run /chaos:quest 127 again.`
    - `#130 → needs answers: 3 open points posted on the issue. Answer on the issue, then run /chaos:quest again.` (parked in step 7c; no quest log)
+   A quest also hands over when the PR body no longer holds the configured closing line
+   (`pr.closing_line`) as a whole line just before a merge, also for a resumed PR that
+   uses other words such as "Fixes #<n>" (#295). Example line:
+   - `#130 → PR #139 ready; the PR body lost its closing line: needs a person`
 
    After the `line` of the carrier quest (step 7c item 8), print one more line:
    - when its result has a PR: `  carries LEXICON.md terms for #<m>, #<k>; a person merges PR #<p> (LEXICON.md is protected).`
