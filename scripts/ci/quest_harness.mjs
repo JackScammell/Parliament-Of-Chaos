@@ -762,6 +762,7 @@ const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.re
 const DEFAULT = [
   [/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code' }],
   [/capture$/, { files: ['src/a.js'], kind: 'code', parts_found: 1, parts_expected: 1, open_questions_unanswered: 0, limits: [] }],
+  [/plan: decisions$/, { ok: true }],
   [/plan: post$/, { urls: ['https://example.invalid/c/1'], rev: 1 }],
   [/plan: draft$/, { urls: ['https://example.invalid/c/9'], rev: 1 }],
   [/: panel$/, { agents: [], personal_data: false }],
@@ -3591,6 +3592,57 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
 cases_.push(['#173: a plan fix round makes no final read', async () => {
   const r = await run(ONE, {}, [[/plan r\d+: correctness$/, rejOnce], [/plan fix r1$/, (p, k) => Object.assign(fixAll('fixed')(p, k), { files: ['src/a.js'], open_questions: 1 })]])
   check('#173 plan fix: needs answers after a plan fix round, and no stash: final', r.q(1).result === 'needs-answers' && r.has(/plan fix r1$/) && !r.has(/stash: final$/), r.calls.map(c => c.label))
+}])
+// #226: the plan stage asks its open questions early.
+const Q226 = [{ id: 'Q1', question: 'When does the quest ask?', default: 'right after the planner' }, { id: 'Q2', question: 'Post a comment?', default: 'yes' }]
+const PL226 = [/plan: planner$/, { files: ['src/a.js'], open_questions: 2, questions: Q226, kind: 'code' }]
+const ANS226 = Q226.map(x => ({ id: x.id, question: x.question, answer: x.default }))
+const READY226 = { files: ['src/a.js'], kind: 'docs', questions: Q226 }
+cases_.push(['#226: ask_early stops right after the planner', async () => {
+  const r = await run(ONE, {}, [PL226], { ask_early: true })
+  const d = r.q(1).detail
+  check('#226 early: needs-answers, no reviewer, no post', r.q(1).result === 'needs-answers' && !r.has(/plan r\d+:/) && !r.has(/plan: post/) && !r.has(/implement/), r.calls.map(c => c.label))
+  check('#226 early: detail has 2 full questions and early true', d.early === true && d.posted === false && d.questions.length === 2 && d.questions[0].question === Q226[0].question && d.questions[1].default === 'yes' && d.files[0] === 'src/a.js' && d.kind === 'code', d)
+  check('#226 early: the loops are empty and the line has no question text', r.q(1).log.loops.plan.length === 0 && /2 open questions before review \(no plan posted\)/.test(r.q(1).line) && !r.q(1).line.includes('When does'), r.q(1).line)
+  const n = await run(ONE, {}, [PL226])
+  check('#226 no ask_early: the late stop after plan: post', n.q(1).result === 'needs-answers' && n.has(/plan: post/) && n.q(1).detail.early === false && n.q(1).detail.posted === true && n.q(1).detail.questions.length === 2, n.q(1).detail)
+  const e = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 1, questions: [{ id: 'Q1', question: 'Which?', default: '' }], kind: 'code' }]], { ask_early: true })
+  check('#226 empty default: kept as-is', e.q(1).detail.questions[0].default === '', e.q(1).detail)
+}])
+cases_.push(['#226: plan_ready with answers goes on without a planner', async () => {
+  const r = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [])
+  check('#226 ready: no planner, decisions runs, no needs-answers, build starts', !r.has(/planner$/) && r.has(/plan: decisions$/) && r.q(1).result !== 'needs-answers' && r.has(/build: implement$/), r.calls.map(c => c.label))
+  const rev = r.calls.filter(c => /plan r1: /.test(c.label) && !/diff|panel/.test(c.label))
+  check('#226 ready: every plan reviewer prompt has the answers fence', rev.length > 0 && rev.every(c => c.prompt.includes('The owner has decided these questions') && c.prompt.includes('right after the planner')), rev.map(c => c.label))
+  check('#226 ready: plan: post names Decisions; builder from plan_ready.kind', /Decisions/.test(r.find(/plan: post$/).prompt) && r.q(1).builder.kind === 'docs', r.q(1).builder)
+  const f = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan r1: correctness$/, { verdict: 'REJECT', findings: [{ id: 'F1', severity: 'medium', what: 'x', where: { section: 'In short' } }] }], [/plan fix r1$/, (p, k) => ({ head: H2, files: ['src/a.js'], files_touched: [], open_questions: 2, questions: Q226, outcomes: [{ finding_id: 'F1', action: 'fixed' }] })]])
+  check('#226 re-listed: the fixer prompt has the fence, and answered ids do not stop the quest', f.has(/plan fix r1$/) && f.find(/plan fix r1$/).prompt.includes('The owner has decided these questions') && f.q(1).result !== 'needs-answers' && ANS226.every(a => a.id), f.q(1).result)
+  const n = await run([{ n: 1, plan_ready: READY226, answers: [ANS226[0], { question: Q226[1].question, answer: 'yes' }] }], {}, [])
+  check('#226 answer without id: needs-answers after the post, with that question', n.q(1).result === 'needs-answers' && n.has(/plan: post$/) && n.q(1).detail.questions.length === 1 && n.q(1).detail.questions[0].id === 'Q2' && n.q(1).detail.early === false, n.q(1).detail)
+  const bad = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan: decisions$/, { ok: false }]])
+  check('#226 decisions failed: plan-failed, no plan reviewer', bad.q(1).result === 'plan-failed' && !bad.has(/plan r1:/), bad.q(1).result)
+}])
+cases_.push(['#226: plan_ready without answers takes the stop path', async () => {
+  const r = await run([{ n: 1, plan_ready: READY226, answers: [] }], {}, [])
+  check('#226 stop path: no planner, no decisions, plan: post, then needs-answers (late)', !r.has(/planner$/) && !r.has(/plan: decisions$/) && r.has(/plan: post$/) && r.q(1).result === 'needs-answers' && r.q(1).detail.early === false && r.q(1).detail.questions.length === 2 && !r.has(/plan fix/), r.q(1).detail)
+}])
+cases_.push(['#226: a question that a fixer adds late stops after the post', async () => {
+  const r = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, questions: [], kind: 'code' }], [/plan r1: correctness$/, { verdict: 'REJECT', findings: [{ id: 'F1', severity: 'medium', what: 'x', where: { section: 'In short' } }] }], [/plan fix r1$/, () => ({ head: H2, files: ['src/a.js'], files_touched: [], open_questions: 1, questions: [{ id: 'Q9', question: 'New?', default: 'no' }], outcomes: [{ finding_id: 'F1', action: 'fixed' }] })]])
+  check('#226 late: needs-answers after plan: post, early false', r.q(1).result === 'needs-answers' && r.has(/plan: post$/) && r.q(1).detail.early === false && r.q(1).detail.questions[0].id === 'Q9', r.q(1).detail)
+}])
+cases_.push(['#226: capture copies the questions and names the answers marker', async () => {
+  const c = await run([{ n: 1, plan_comment_ids: [5] }], {}, [[/capture$/, { files: ['a'], parts_found: 1, parts_expected: 1, open_questions_unanswered: 1, questions: [Q226[0]] }]])
+  check('#226 capture: questions and early false', c.q(1).result === 'needs-answers' && c.q(1).detail.early === false && c.q(1).detail.questions.length === 1, c.q(1).detail)
+  const p = c.find(/capture$/).prompt
+  check('#226 capture prompt: the marker and the Decisions section', p.includes('<!-- chaos:quest answers -->') && p.includes('## Decisions'))
+}])
+cases_.push(['#226: build_on_defaults does not stop, with and without ask_early', async () => {
+  for (const extra of [{}, { ask_early: true }]) {
+    const r = await run(ONE, { plan: { open_questions: 'build_on_defaults' } }, [PL226], extra)
+    const k = JSON.stringify(extra)
+    check(`#226 build_on_defaults ${k}: no stop, reviewers run, build starts`, r.q(1).result !== 'needs-answers' && r.has(/plan r1: correctness$/) && r.has(/build: implement$/), r.q(1).result)
+    check(`#226 build_on_defaults ${k}: post names the option`, r.find(/plan: post$/).prompt.includes('build_on_defaults'))
+  }
 }])
 cases_.push(['#173: a read that started before an entry was seen does not report it removed', async () => {
   const X = '4'.repeat(40)
