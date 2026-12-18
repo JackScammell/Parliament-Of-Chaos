@@ -40,7 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **/chaos:quest: a stopped run posts a full and correct quest log (#296).** Before, a run that a person stopped posted an empty log with the wrong values (`PR none`, `Unpushed local commits no`, `none` for fallbacks and times) and the outcome `error`. The quest now reads the PR from GitHub, the unpushed commits from the worktree and the last stage and the rounds from the files of the run (new `quest_log.py recover`). A person stop has the outcome `stopped` and the reason `stopped-by-person`. A value the log cannot read shows as `unknown`. The moot ignores person stops and `unknown` values.
+- **/chaos:quest test: the stash flag source check fails on a call split after a member dot, a spread or `instanceof` (#299).** Before, a line that ended in `obj.`, `x?.`, `...` or `instanceof` let the next-line `stashDueSet(` call pass as its own statement. New self-tests pin each case. Only the test harness changes; the quest code is the same.
 - **/chaos:quest: each agent keeps to its own step (#295).** Every quest prompt now says "do only the steps in this prompt" and forbids a new branch, pull request or body edit unless the step asks for it. The small read steps (stash read, head read, trial stop, pictures) get a short brief with no issue or plan. Every agent writes its temporary files only inside the folder of its own quest. Before a merge the quest reads the PR body again and hands the PR to a person when the closing line ("Closes #n") is no longer a whole line of it. This also applies to a resumed PR that never held the configured `pr.closing_line`, for example one that says "Fixes #n". A `pr.closing_line` that is empty, or has a single quote, backslash, control character or a space at either end, now gives a warning and the default is used.
+
 
 ## [1.45.0] - 2026-12-18
 
