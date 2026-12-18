@@ -50,12 +50,12 @@ not from the working tree.
 | An existing charter | `git show origin/<default>:.github/charter.yml`. If found, use **change mode** (step 2). | all |
 | A review bot | Each `.github/workflows/*.yml` with a `pull_request` trigger and an `issue_comment` trigger that checks for a comment that starts with `/` (for example `startsWith(github.event.comment.body, '/council')`). One file → `bot.enabled: true` and `bot.workflow` = its file name. No file → `bot.enabled: false`. More than one → ask which (before question 1). | `bot.enabled`, `bot.workflow` |
 | The rerun comment | The `/` words in that trigger. One word → that word. More than one → question 1. | `bot.rerun_comment` |
-| The bot account and its verdict line | `gh pr list --state merged --limit 5 --json number`, then `gh api repos/<owner>/<repo>/pulls/<p>/reviews` for each. Take the reviews by a login that ends in `[bot]`. The most common login is `bot.author`. Test the default `verdict_regex` (`\*\*Verdict:\*\*\s*([A-Z-]+)`) on their bodies. If it reads no verdict and the bodies put a mark (for example an emoji) between `**Verdict:**` and the token, use `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` and test it again. Test `round_regex` (`Review bot`) the same way. Nothing found → the defaults. | `bot.author`, `bot.verdict_regex`, `bot.round_regex` |
-| A pull request writer skill and an issue writer skill | The session's own skill list. A skill whose description says that it opens a pull request (or raises an issue) is a candidate. Name no skill in advance. | `pr.skill`, `issue.skill` |
+| The bot account and its verdict line | `gh pr list --state merged --limit 5 --json number`, then `gh api repos/<owner>/<repo>/pulls/<p>/reviews` for each. Take the reviews by a login that ends in `[bot]`. The most common login is `bot.author`. Test the default `verdict_regex` (`\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)`, which allows a mark such as an emoji before the token) on their bodies. Test `round_regex` (`Review bot`) the same way. Nothing found → the defaults. | `bot.author`, `bot.verdict_regex`, `bot.round_regex` |
+| A pull request writer skill and an issue writer skill | The session's own skill list. A skill whose name or description mentions a pull request (or says that it raises an issue) is a candidate. List every such skill with its full name (`plugin:skill`), and offer both the command form and the skill form. The person can also type any skill name. Name no skill in advance. | `pr.skill`, `issue.skill` |
 | Check commands | `package.json` scripts `test`, `lint`, `typecheck` → `npm test` / `npm run <name>` (`pnpm` or `yarn` when its lock file is there); any `*.csproj` or `*.sln` → `dotnet test`; `pyproject.toml`, `pytest.ini` or `setup.cfg` with pytest settings → `python -m pytest`; a `Makefile` with a `test:` target → `make test`. | `checks.commands` |
 | Merge methods the repository allows | `gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed` | `merge.method` (recommended answer) |
 | Branch protection | `gh api repos/<owner>/<repo>/branches/<default>/protection`. A 403 or 404 means "not known". Required reviews > 0 → the recommended answer to question 3 stays No, and says why. | (recommendation only) |
-| Branch names in use | `gh pr list --state merged --limit 20 --json headRefName`. If most of the names match one of `issue-{n}-{slug}`, `fix/{n}-{slug}` or `feature/issue-{n}-{slug}`, use that pattern; else the default. | `branch.pattern` |
+| Branch names in use | `gh pr list --state merged --limit 20 --json headRefName`. Detect `<prefix>/issue-{n}-{slug}` and `<prefix>/{n}-{slug}` for any literal prefix, and `issue-{n}-{slug}`. Recommend the pattern of the largest group when it has at least 5 of the last 20 names, with a comment such as `# found: 9 of the last 20 (fix/…); 3 more use feature/…`. Else use the default. `branch.pattern` has only `{n}` and `{slug}`; there is no `{type}` placeholder. | `branch.pattern` |
 | The person | `gh api user --jq .login` | `pr.assignee` (shown at step 3; the person can change it there) |
 | A CODEOWNERS file | `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` on the default branch | (step 4) |
 | Trial start and stop (`/chaos:trial`) | `package.json` scripts `dev` or `start` → `npm run dev` / `npm start`; a compose file → `docker compose up -d` / `docker compose down`; one `*.csproj` with a web SDK → `dotnet run --project <path>`; `manage.py` → `python manage.py runserver 127.0.0.1:8000`. A detached start (compose) needs the stop command. | `trial.start`, `trial.stop` |
@@ -104,6 +104,12 @@ recommendation.
 10. "How much should a trial do: off, checks only, or checks plus a test in
     the running app?" Recommended: full when a start command and an address
     were found, else checks. → `trial.mode`
+    When the guard dry run gave a `deny` or `data-store` row, do not
+    recommend `checks`. For a `deny` row, offer only "Change `<files>`: point
+    them at a local server." Do not offer `off`. For a `data-store` row (and
+    no `deny` row), offer "change `<files>`" (recommended) or `off`. With
+    `off`, say "With `off`, the checks run against `<host>` with no guard.
+    Continue? (yes / no)" and write `off` only after yes.
 11. Full: "Which command starts the app?" → `trial.start` (and `trial.stop`)
 12. Full: "Which local address shows that the app is ready?" → `trial.ready`,
     `trial.url`
@@ -117,11 +123,17 @@ recommendation.
     On a public repository, add: "The charter is public. A deny entry matches
     any text that holds it, so give the shortest unique part of the name (for
     example `sql-shared`)." → `trial.deny_hosts`
+    **The public-host question** (used here, in question 16, in add-host mode
+    and in Step 3 rule 5): on a public repository, before a typed host name
+    goes into the charter, ask: "This host name will be public in the charter.
+    Continue? (yes / no)".
 16. Not off, one question for each `unknown` row of the guard dry run: "The
     trial refuses `<host>` (from `<source>`). Is it an outside service that
-    holds no data? (yes / deny / no)" Recommended: no. yes →
-    `trial.outside_hosts`; deny → `trial.deny_hosts`. Never offer a
-    `data-store` row; say "point `<source>` at a local database" instead.
+    holds no data? (yes / deny / no)" Ask once for each distinct host, not
+    once for each row. List up to 3 sources, then "and `<k>` more".
+    Recommended: no. yes → `trial.outside_hosts`; deny → `trial.deny_hosts`.
+    On a public repository, ask the public-host question first. Never offer a `data-store` row; say
+    "point `<source>` at a local database" instead.
 17. Full: "Which paths hold user-facing code? A change outside them gets
     checks only." → `trial.user_paths`
 18. Full: "Does the tester need a note, for example how to sign in with a test
@@ -140,10 +152,10 @@ below, under the reserved keys `lexicon` and `dungeon_master`
 **Add-host mode** (`--add-host <host>[=outside|=deny]`, repeatable). Use
 change mode without the question "Which rule do you want to change?".
 `<host>=outside` or `<host>=deny` records that answer and skips question 16;
-a bare `<host>` asks question 16 for it. Run the guard dry run first: a host
+a bare `<host>` asks question 16 for it, once for each host. Run the guard dry run first: a host
 that it reports as `data-store` is never added, in either form; say "point
-`<source>` at a local database". On a public repository, ask first: "This host
-name will be public in the charter. Continue? (yes / no)". Then write, show and
+`<source>` at a local database". On a public repository, ask the public-host
+question first (see question 15). Then write, show and
 open (or update) the charter pull request as in steps 3 and 5. Never merge it.
 The host counts only after a person merges that pull request.
 
@@ -166,8 +178,13 @@ commands appear on a re-run). Every other value stays as it is.
 4. `merge.allowed` is written only as the boolean `true` or `false`.
 5. Before you show the file, remove from it any secret, token, password,
    private host name, local user path (`/Users/<name>`, `C:\Users\<name>`) or
-   e-mail address.
-6. Show the whole file. Ask: "Open a pull request with this charter?"
+   e-mail address. Keep the `trial.deny_hosts` and `trial.outside_hosts` values
+   that the person typed in question 15 or 16 (or gave with `--add-host`). On a
+   public repository, keep a typed host name only after the person answers yes
+   to the public-host question (see question 15).
+6. Write `trial.mode: "off"` in quotes: a bare `off` is the YAML boolean
+   `false`, and quest then uses `checks` with a warning.
+7. Show the whole file. Ask: "Open a pull request with this charter?"
    With `--dry-run`, show the file and stop here.
 
 The template (the shipped defaults of `/chaos:quest`; the reference is in
@@ -184,7 +201,7 @@ plan:
   open_questions: stop               # stop | build_on_defaults
 loops:
   max_rounds: 6                      # plan and build review loops
-  max_fix_rounds: 5                  # bot-fix review loop
+  max_fix_rounds: 2                  # bot-fix review loop
 review:
   max_mutations: 5                   # ceiling, never more than 15
   extra_angles: []                   # [{ key, role, angle, stage: plan|build, floor: false }]
@@ -206,7 +223,7 @@ bot:
   workflow: review-bot.yml
   author: "github-actions[bot]"
   round_regex: "Review bot"
-  verdict_regex: "\\*\\*Verdict:\\*\\*\\s*([A-Z-]+)"
+  verdict_regex: "\\*\\*Verdict:\\*\\*[^A-Za-z\\n]*([A-Z][A-Z-]+)"
   approve_token: APPROVE
   notes_tokens: [APPROVE-WITH-NOTES] # only these (or approve) may merge with known limits
   fix_policy: ""                     # empty = the default triage policy
@@ -225,10 +242,16 @@ writing:
   rules: []                          # free-text rules given to every agent that writes text
 batch:
   max_issues: 3
+  append_only: []                    # exact paths that quests only add to, such as a changelog; CHANGELOG.md is always included
+budget:
+  max_agents: 500                    # agents in one run; at most 1000
+  max_agents_per_quest: 250          # agents for one issue; at most 1000
+  max_usd: null                      # estimated USD for one run; null = no cost limit
+  max_usd_per_quest: null            # estimated USD for one issue
 cleanup:
   after_merge: true                  # remove a finished quest's worktree, branch and folder
 trial:                               # /chaos:trial; reference: docs/trial.md
-  mode: checks                       # off | checks | full
+  mode: checks                       # "off" (in quotes) | checks | full
   surface: web                       # web | api | cli
   prepare: ""                        # for example npm ci
   seed: ""                           # made-up data only
@@ -249,6 +272,7 @@ trial:                               # /chaos:trial; reference: docs/trial.md
   screenshots: release               # release | local
   tester_notes: []
   max_steps: 25
+  docs_carry: true                   # false = run the trial on every new head (#225); set false when a check that is not required reads docs (links, conformance)
 # Reserved for later commands: lexicon, dungeon_master (/chaos:dungeon-master)
 ```
 

@@ -1,6 +1,6 @@
 # Usage Guide
 
-This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 70 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
+This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 74 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
 
 ## Commands Overview
 
@@ -22,6 +22,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/debate-replay <session>` | Deterministic replay of a past debate | Regression-testing the deliberation engine |
 | `/debate-analytics` | Analytics dashboard | Tracking deliberation patterns |
 | `/onboard-codebase` | Parallel codebase analysis | Onboarding to undocumented codebases |
+| `/scry` | *(experimental)* Sweep a folder for problems and write a report, grouped into patterns, to `docs/findings/`. Fixes nothing ([details](scry.md)) | Finding repeated problems before raising `ward` issues |
 
 ### Developer workflow, quality, and release
 
@@ -65,6 +66,8 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/parliament-metrics` | Metrics dashboard | Cost, latency, SLO, trend panels |
 | `/cost-report` | Cost estimate or retrospective | Soft-cap budget management |
 | `/moot` | Weekly report from the quest logs of closed issues ([details](quest.md#moot)) | Finding slow or stuck quest stages |
+| `/legend-lore` | Summary of what past sessions learned on a subject ([details](#session-lore)) | Recalling earlier decisions and failed attempts |
+| `/reckoning` | Report of corrections since the last run, with a proposed change for each group ([details](#session-lore)) | Turning repeated corrections into rules |
 | `/session-snapshot` | Checkpoint/resume primitive | Creating snapshots for `/debate-replay` |
 | `/docs-audit` | Doc drift detector | Finding stale references, fabricated claims |
 | `/settings-audit` | Permissions/secrets/flags audit | Reviewing `.claude/settings.json` hygiene |
@@ -85,9 +88,10 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/infra-review` | IaC/Docker/K8s audit | Best-practice review of infra configs |
 | `/retro` | Retrospective from git history | Finding hotspots, churn, revert patterns |
 | `/agent-usage-stats` | Per-agent usage dashboard | Identifying workhorses and retirement candidates |
+| `/log-notes` | *(experimental)* One checklist issue for the review notes of a PR | A request to log the review notes as issues |
 | `/parliament-doctor` | Manifest reconciliation | Detecting orphans, ghosts, hidden skills, driverless agents |
 | `/list-agents` | Show all 33 agents by category | Discovering available agents |
-| `/list-commands` | Show all 70 commands by category | Discovering available commands |
+| `/list-commands` | Show all 74 commands by category | Discovering available commands |
 | `/explain-agent <agent>` | Detailed agent explanation | Understanding agent capabilities |
 | `/version` | Plugin version and metadata | Checking installed version |
 | `/readme` | Display full README | Quick reference in session |
@@ -900,7 +904,7 @@ Manage background monitoring agents for continuous code oversight.
 **Default monitors**: grumpy-code-reviewer, grumpy-security-nag, grumpy-testing-tyrant.
 **Full set**: All 12 grumpy reviewers.
 
-All monitoring agents are read-only and use `maxTurns: 5`. The 3 default monitors are logic reviewers and use `effort: medium`; the checklist reviewers use `effort: low`.
+All monitoring agents are read-only and use `maxTurns: 8`. The 3 default monitors are logic reviewers and use `effort: medium`; the checklist reviewers use `effort: low`.
 
 ---
 
@@ -1118,6 +1122,36 @@ After completing work on an issue or feature, detect and update project document
 Delegates writing to doc-bard and validation to grumpy-documentation-pedant. Preview-only by default — no files modified without `--apply` and explicit confirmation.
 
 ---
+
+## Session lore
+
+`/chaos:legend-lore <subject> [--since YYYY-MM-DD] [--limit N]` summarises past Claude Code sessions of this repository on one subject. It answers in the chat and writes no file. It gives decisions, what failed, what worked and open threads, in its own words. For each session it lists `claude --resume <session id>`, so you can open the original.
+
+Privacy:
+
+- A script (`src/lore/lore.py`) reads the session records in `~/.claude/projects` on this computer. It reads only sessions that started in this repository or one of its worktrees. A session started in a parent folder is not read, so "no session matches" does not mean "no past work". It reads no tool output and no sub-agent records.
+- The script removes secrets, web addresses (URLs), e-mail addresses and home-folder paths (other absolute paths stay), cuts each turn to 600 characters and passes at most 20 KB to the model. It limits file size and line length, and it skips links and special files.
+- The model sees this bounded text in the current session. The command writes no file. The excerpts and the reply become part of the current session record, as any tool output does, and stay as long as that record.
+- A killed shell call can leave a `chaos-lore.*` folder in the temp folder. It can hold the redacted excerpts (`lore.json`) and the list of worktree paths (`worktrees.txt`, which includes your home-folder path). Only you can read it.
+- The script cannot detect a name or a host name that the text holds. The same is true for the branch name of a session, which the reply lists under "Sessions read": the script redacts secret-shaped values in it, but a name or an identifier in a branch name stays. The command tells the model to name no person. Read the reply before you copy any of it.
+- The script reads at most 400 MB of session files in one search, the newest files first. It skips the older files and prints a warning (`over_budget` in the skipped counts), so a session can be missing for that reason. Narrow the search with `--since`.
+- The default window is 30 days, Claude Code deletes records after 30 days by default (setting `cleanupPeriodDays`). A longer setting keeps older records, and `--since` can read them.
+
+### Reckoning
+
+`/chaos:reckoning [--since YYYY-MM-DD] [--until YYYY-MM-DD]` finds the places where you corrected the agent since the last run: an interrupt, a refused tool call, or a turn with a cue word such as "no", "stop" or "instead" (English only). It groups them and writes one report, `docs/findings/<date>-reckoning.md`, in the shared findings format. Each group that has 2 or more corrections in 2 or more sessions gets one proposal: a skill change, memory text or a `ward` issue. Reckoning only proposes. You choose what to act on. It never edits a skill, never writes memory, never raises an issue and never commits.
+
+Privacy:
+
+- The report holds pattern titles, counts and proposals only. It never quotes what anyone wrote.
+- Before the report is kept, `lore.py check-report` blocks a run of 8 or more words that also occur in the excerpts, anything that `redact()` changes (paths, e-mail addresses, secrets, `NAME=value`), session ids, phone numbers, NI numbers and full dates. Month ranges (`YYYY-MM to YYYY-MM`) are allowed. If the check fails, no report is written to `docs/findings` and the marker does not move.
+- The script cannot detect a name or a host name written in the model's own words. The command tells the model to name no person. **Read the report before you commit it.** Erasing a committed report needs a history rewrite.
+- The model sees up to 200 redacted person turns, each cut to 300 characters. These turns stay in the current session record. No text leaves your computer except through the model session itself.
+- The draft report is written to a private temp folder. It is copied to `docs/findings/` only after both checks pass, and the temp folder is then removed.
+- The marker is one small file on this computer: `${CLAUDE_PLUGIN_DATA}/reckoning/<owner>/<repo>.json` (mode 600), with a `.lock` file beside it. When `CLAUDE_PLUGIN_DATA` is not set, it is `${CLAUDE_PROJECT_DIR}/.project-files/.telemetry/reckoning/<owner>/<repo>.json`. It holds only a time. Delete it to make the next run read the last 30 days. A second computer has its own marker.
+- A run reads at most 200 corrections. When more exist, the script keeps the oldest 200 and ends the window at the first one it dropped. The marker moves only to that time, so the next default run reads the rest. If more than 200 corrections share the oldest second, the run keeps all of that second.
+- Two limits of the report check: it blocks NI numbers, phone numbers and full dates only in the common shapes (for example `AB 12 34 56 C`, `07700.900.123`, `14/11/2026`, `14/11/90`). Other shapes pass, so read the report yourself.
+- A run with `--since` or `--until` never moves the marker.
 
 ## Tips for Best Results
 

@@ -29,7 +29,7 @@ from quest_log import TRUSTED, has_marker, parse  # noqa: E402
 SLOW_STAGE_MINUTES = 30
 MANY_LIMITS = 3
 WINDOW_LIMIT = 200
-PASS_REASONS = ("all-approve", "known-limits-only")
+PASS_REASONS = ("all-approve", "known-limits-only", "low-only", "closed-approve")
 NORMAL_STOPS = ("approved", "known-limits", "no-bot")
 SKIPPED_STATES = ("NOT_PLANNED", "DUPLICATE")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -113,8 +113,11 @@ def summarise(issues_path, comments_dir, since, until):
     for q in qs:
         if q["stop_reason"] is not None:
             stops[q["stop_reason"]] = stops.get(q["stop_reason"], 0) + 1
-    limits = [q["known_limits"] for q in qs]
+    # The automatic Low limits (auto_low) do not count toward many-limits.
+    limits = [q["known_limits"] - min(q["low_limits"], q["known_limits"]) for q in qs]
     limit_median = statistics.median(limits) if limits else 0
+    # #217: None (an old log with no count) and 0 (a quest that started no reviewers) are both left out.
+    runs = [q["reviewer_runs"] for q in qs if q["reviewer_runs"] is not None and q["reviewer_runs"] > 0]
     problems = []
     for stage, s in stages.items():
         if statistics.median(per_stage[stage]) >= SLOW_STAGE_MINUTES * 60:
@@ -144,7 +147,9 @@ def summarise(issues_path, comments_dir, since, until):
         "bot_cap": sum(1 for q in qs if q["stop_reason"] == "bot-cap"),
         "fallbacks": fallbacks,
         "stop_reasons": stops,
-        "known_limits": {"total": sum(limits), "median": limit_median},
+        "known_limits": {"total": sum(q["known_limits"] for q in qs), "median": limit_median},
+        "reviewer_runs": {"quests": len(runs), "total": sum(runs), "median": statistics.median(runs) if runs else None,
+                          "mean": _round(statistics.mean(runs)) if runs else None},
         "unreadable": unreadable,
         "problems": problems,
     }

@@ -126,7 +126,7 @@ fresh; edit_rule build-contract.md '"code": "backend-goblin"' '"Code": "backend-
 expect "10 a builder kind that is not a name" 1 "$BUILD_ERR: builders keys must match"
 fresh; edit_rule build-contract.md '"known-limit", "not-a-problem", ' '"known-limit", '
 expect "11 limit_kinds without not-a-problem" 1 "$BUILD_ERR: limit_kinds must be a list of text that holds cannot-fix, known-limit, not-a-problem"
-fresh; edit_rule build-contract.md '"out-of-scope"]' '"out-of-scope", {}]'
+fresh; edit_rule build-contract.md '"follow-up"]' '"follow-up", {}]'
 expect "12 limit_kinds with an entry that is not text" 1 "$BUILD_ERR: limit_kinds must be a list of text"
 fresh; edit_rule review-contract.md '"max_rounds": 6' '"max_rounds": 0'
 expect "13 a loop cap of 0 (the shared shape check)" 1 "$REVIEW_ERR: loop.max_rounds must be a positive whole number"
@@ -157,4 +157,7 @@ fi
 
 node "$HARNESS" "${EXTRA[@]}" || FAIL=1
 bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1
+bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1
+bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1
+bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1
 exit "$FAIL"

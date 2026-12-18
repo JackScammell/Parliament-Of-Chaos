@@ -103,16 +103,91 @@ check("parse: an undated unreadable log does not hide a dated valid log", nb[0] 
 # quest.md names what the post step runs (text presence)
 qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
-               "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
+               "quest_log.py\" extract", "--expect-stop", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
     check("quest.md names %s" % needle, needle in qm)
 # the flags quest.md names must be the flags the parser accepts
 m = re.search(r'quest_log\.py" render(.*?)> <dir>/quest-log\.md', qm, re.S)
 doc_flags = re.findall(r"--[a-z-]+", m.group(1)) if m else []
-check("quest.md: the render step names five flags", sorted(doc_flags) == ["--cc-version", "--log", "--quest-version", "--started", "--stopped"], doc_flags)
-dr = cli(*[x for f in doc_flags for x in (f, lf if f == "--log" else "2026-01-01T00:00:00Z")])
+check("quest.md: the render step names six flags", sorted(doc_flags) == ["--cc-version", "--expect-stop", "--log", "--quest-version", "--started", "--stopped"], doc_flags)
+dr = cli(*[x for f in doc_flags for x in (f, lf if f == "--log" else ("approved" if f == "--expect-stop" else "2026-01-01T00:00:00Z"))])
 check("quest.md: the render step flags are accepted by quest_log.py", dr.returncode == 0 and bool(m), dr.stderr)
 sr = cli("--stop", "workflow-error")
 check("quest.md: --stop workflow-error is accepted by quest_log.py", "--stop workflow-error" in qm and sr.returncode == 0, sr.stderr)
+
+# extract (#154) and render --expect-stop
+xcli = lambda *a: subprocess.run([sys.executable, os.path.join(root, "src", "workflows", "quest_log.py"), "extract"] + list(a), capture_output=True, text=True)
+wrapped = os.path.join(work, "wrapped.json"); bare = os.path.join(work, "bare.json"); nolog = os.path.join(work, "nolog.json"); badj = os.path.join(work, "bad.json")
+json.dump({"result": {"quests": [{"n": 1, "log": {"outcome": "stopped", "n": 1}}, {"n": 2, "log": ok}]}}, open(wrapped, "w"))
+json.dump({"version": 2, "quests": [{"n": 2, "log": ok}]}, open(bare, "w"))
+json.dump({"quests": [{"n": 3}]}, open(nolog, "w")); open(badj, "w").write("{not json")
+xo = os.path.join(work, "x-out.json")
+r = xcli("--output", wrapped, "--n", "2", "--out", xo)
+check("extract: the wrapped form", r.returncode == 0 and json.load(open(xo)) == ok and oct(os.stat(xo).st_mode & 0o777) == "0o600", r.stderr)
+os.remove(xo)
+r = xcli("--output", bare, "--n", "2", "--out", xo)
+check("extract: the bare form", r.returncode == 0 and json.load(open(xo)) == ok, r.stderr)
+os.remove(xo)
+for name, f, n in (("missing n", wrapped, "9"), ("missing log", nolog, "3"), ("bad json", badj, "1"), ("no file", os.path.join(work, "none.json"), "1")):
+    r = xcli("--output", f, "--n", n, "--out", xo)
+    check("extract: %s exits 2, one line, no file" % name, r.returncode == 2 and len(r.stderr.strip().splitlines()) == 1 and not os.path.exists(xo), r.stderr)
+stopped_log = os.path.join(work, "needs.json"); json.dump({"outcome": "stopped", "stop_reason": "needs-answers"}, open(stopped_log, "w"))
+check("render --expect-stop: a different stop exits 2", cli("--log", stopped_log, "--expect-stop", "bot-cap").returncode == 2)
+check("render --expect-stop: the same stop renders", cli("--log", stopped_log, "--expect-stop", "needs-answers").returncode == 0)
+err_log = os.path.join(work, "err.json"); json.dump({"outcome": "error", "stop_reason": None}, open(err_log, "w"))
+check("render --expect-stop: no stop_reason falls back to the outcome", cli("--log", err_log, "--expect-stop", "error").returncode == 0)
+err2 = os.path.join(work, "err2.json"); json.dump({"outcome": "error", "stop_reason": "error-bot"}, open(err2, "w"))
+check("render --expect-stop: an error log with error-<stage> accepts the result error", cli("--log", err2, "--expect-stop", "error").returncode == 0)
+check("render --expect-stop: a different outcome exits 2", cli("--log", err_log, "--expect-stop", "approved").returncode == 2)
+# extract write failure and replace
+r = xcli("--output", wrapped, "--n", "2", "--out", os.path.join(work, "nodir", "x.json"))
+check("extract: a missing --out folder exits 2, one line, no temp file", r.returncode == 2 and len(r.stderr.strip().splitlines()) == 1 and not [f for f in os.listdir(work) if ".tmp" in f], r.stderr)
+open(xo, "w").write('{"stale": true}'); os.chmod(xo, 0o644)
+r = xcli("--output", wrapped, "--n", "2", "--out", xo)
+check("extract: an existing --out is replaced, mode 0600", r.returncode == 0 and json.load(open(xo)) == ok and oct(os.stat(xo).st_mode & 0o777) == "0o600", r.stderr)
+os.remove(xo)
+check("log_token NONE", ql.log_token("NONE") == "NONE")
+nb = block(render(dict(ok, unpushed_fixes="yes", crashes={"grumpy-a": 2, "evil-agent": 1, "grumpy-b": "x"})))
+check("render: unpushed_fixes only a strict boolean, crashes cleaned", nb["unpushed_fixes"] is False and nb["crashes"] == {"grumpy-a": 2}, nb)
+check("render: the table shows both rows", "| Unpushed local commits | yes |" in render(ok) and "| Crashes | grumpy-code-reviewer x1 |" in render(ok))
+# #163: flaky_checks is an int; a bad value gives 0; the table has the row.
+fk = block(render(dict(ok, flaky_checks=2)))
+check("render: flaky_checks is an int, a bad value gives 0, and the row Flaky checks shows",
+      fk["flaky_checks"] == 2 and block(render(dict(ok, flaky_checks="x")))["flaky_checks"] == 0
+      and block(render(dict(ok, flaky_checks=-1)))["flaky_checks"] == 0 and "| Flaky checks | 2 |" in render(dict(ok, flaky_checks=2)), fk)
+
+# #160: trial_seconds and files_seconds are int lists; round_seconds holds cleaned rows with the eight keys.
+ts = block(render(dict(ok, trial_seconds=[120, -1, "x", 1.5, True, 30], files_seconds=[10, None, 20])))
+check("render: trial_seconds and files_seconds are int lists, a bad value is dropped, and the rows Trial times and Files times show",
+      ts["trial_seconds"] == [120, 30] and ts["files_seconds"] == [10, 20] and block(render(dict(ok, trial_seconds="x")))["trial_seconds"] == []
+      and "| Trial times | 120s, 30s |" in render(dict(ok, trial_seconds=[120, 30])) and "| Files times | 10s, 20s |" in render(dict(ok, files_seconds=[10, 20]))
+      and "| Trial times | none |" in render(ok), ts)
+row = {"stage": "build", "bot_round": 0, "round": 2, "seconds": 90, "trials": 1, "trial_seconds": 60, "files_seconds": 5, "serial": True}
+rs = block(render(dict(ok, round_seconds=[row, "x", None, dict(row, seconds=-1), dict(row, stage="oops: /Users/x", serial="yes", trial_seconds=-1, path="/Users/x")])))
+check("render: round_seconds rows are cleaned dicts with the eight keys, a non-dict row or a row with a bad seconds is dropped, a hostile stage is cleaned, serial is a strict boolean, and the row Round times shows",
+      len(rs["round_seconds"]) == 2 and rs["round_seconds"][0] == row and list(rs["round_seconds"][1].keys()) == list(row.keys())
+      and rs["round_seconds"][1]["stage"] == "oops" and rs["round_seconds"][1]["serial"] is False and rs["round_seconds"][1]["trial_seconds"] is None
+      and "/Users/" not in json.dumps(rs["round_seconds"]) and "| Round times | build r2: 90s (trial 60s, files 5s, serial)" in render(dict(ok, round_seconds=[row])), rs)
+
+# An older log has none of the three keys: each gives [] and the rows say none.
+old = {k: v for k, v in ok.items() if k not in ("trial_seconds", "files_seconds", "round_seconds")}
+ob = block(render(old))
+check("render: a log with no trial_seconds, files_seconds or round_seconds gives [] for each and the rows say none",
+      ob["trial_seconds"] == [] and ob["files_seconds"] == [] and ob["round_seconds"] == []
+      and "| Trial times | none |" in render(old) and "| Round times | none |" in render(old), ob)
+
+# #182: reviewer_runs and the loop reviewers are ints; a missing or bad value gives None.
+rr = lambda v: block(render(dict(ok, reviewer_runs=v)))["reviewer_runs"]
+no_key = {k: v for k, v in ok.items() if k != "reviewer_runs"}
+check("render: reviewer_runs keeps 7, a bad value gives None, and the row shows",
+      rr(7) == 7 and rr("x") is None and rr(-1) is None and rr(True) is None and "| Reviewer runs | 7 |" in render(dict(ok, reviewer_runs=7)))
+check("render: a log without reviewer_runs gives None and the row says unknown",
+      block(render(no_key))["reviewer_runs"] is None and "| Reviewer runs | unknown |" in render(no_key))
+lv = block(render(dict(ok, loops=dict(ok["loops"], build=[{"reviewers": True}, {"reviewers": -1}, {"reviewers": "3"}, {}, {"reviewers": 4}]))))
+check("render: a bad loop reviewers gives None", [e["reviewers"] for e in lv["loops"]["build"]] == [None, None, None, None, 4], lv["loops"]["build"])
+
+fx = block(render(ok))
+check("render: the fixture reviewer_runs 10 and the loop reviewers 5, 3, 2 are read back",
+      fx["reviewer_runs"] == 10 and [e["reviewers"] for st in ("plan", "build", "bot_fix") for e in fx["loops"][st]] == [5, 3, 2], fx["loops"])
 
 # summarise
 # filter-comments (the Step 3 filter of commands/moot.md)
@@ -129,9 +204,9 @@ check("filter-comments: an untrusted marker comment is not kept", fo is not None
 check("filter-comments: the output summarises as one log", ql.parse([c for pg in fo for c in pg])[1] == 1 if fo else False, fo)
 check("filter-comments: bad input exits 2", subprocess.run([sys.executable, os.path.join(root, "src", "moot", "moot.py"), "filter-comments"], input="{x", capture_output=True, text=True).returncode == 2)
 
-def L(n, outcome="merged", stop="approved", loops=None, fallbacks=None, limits=0, stages=None):
-    return dict(n=n, pr=n, outcome=outcome, stop_reason=stop, bot_rounds=1, known_limits=limits, fallbacks=fallbacks or {},
-                stage_seconds=stages or {}, loops=loops or {"plan": [], "build": [], "bot_fix": []}, verdicts=[], bot_verdicts=[])
+def L(n, outcome="merged", stop="approved", loops=None, fallbacks=None, limits=0, stages=None, low=0, runs=None):
+    return dict(n=n, pr=n, outcome=outcome, stop_reason=stop, bot_rounds=1, known_limits=limits, low_limits=low, fallbacks=fallbacks or {},
+                stage_seconds=stages or {}, loops=loops or {"plan": [], "build": [], "bot_fix": []}, verdicts=[], bot_verdicts=[], **({} if runs is None else {"reviewer_runs": runs}))
 LP = lambda stage, rounds, reason: {"plan": [], "build": [], "bot_fix": [], stage: [{"bot_round": 0, "rounds": rounds, "reason": reason}]}
 def summarise(name, logs, extra_issues=(), pages=False, total=None):
     d = os.path.join(work, name); os.makedirs(d)
@@ -150,6 +225,18 @@ def summarise(name, logs, extra_issues=(), pages=False, total=None):
 s, codes = summarise("a", {1: L(1), 2: L(2, fallbacks={"grumpy-a": 1}), 3: L(3, "stopped", "workflow-error"), 4: L(4, "error", "workflow-error"),
                           5: L(5, loops=LP("plan", 1, "all-approve")), 6: L(6, loops=LP("build", 2, "all-approve")), 7: L(7, loops=LP("build", 1, "needs-answers")),
                           8: L(8, "handed-over", "bot-cap", loops=LP("bot_fix", 6, "not-converged")), 9: None, 10: L(10, "handed-over", "no-bot")}, extra_issues=(11,), pages=True)
+check("summarise: reviewer_runs has no value for logs without the key", s["reviewer_runs"] == {"quests": 0, "total": 0, "median": None, "mean": None}, s["reviewer_runs"])
+sr, _ = summarise("rr", {1: L(1, runs=10), 2: L(2, runs=5), 3: L(3, runs=2), 4: L(4)})
+check("summarise: reviewer_runs counts only logs with a value", sr["reviewer_runs"] == {"quests": 3, "total": 17, "median": 5, "mean": 5.7}, sr["reviewer_runs"])
+sz, _ = summarise("rr0", {1: L(1, runs=0), 2: L(2, runs=1), 3: L(3)})
+check("summarise: a log with reviewer_runs 0 is left out, like a log without the key",
+      sz["reviewer_runs"] == {"quests": 1, "total": 1, "median": 1, "mean": 1.0} and sz["quests"] == 3, sz)
+sz2, _ = summarise("rrz", {1: L(1, runs=10), 2: L(2, runs=5), 3: L(3, runs=2), 4: L(4, runs=0), 5: L(5, runs=0)})
+check("summarise: reviewer_runs 0 logs do not change the median or the mean", sz2["reviewer_runs"] == sr["reviewer_runs"], sz2["reviewer_runs"])
+sz0, _ = summarise("rrz0", {1: L(1, runs=0)})
+check("summarise: only reviewer_runs 0 logs give no value", sz0["reviewer_runs"] == {"quests": 0, "total": 0, "median": None, "mean": None}, sz0["reviewer_runs"])
+sv, _ = summarise("rrev", {1: L(1, runs=7), 2: L(2, runs=8)})
+check("summarise: an even count gives the float median", sv["reviewer_runs"]["median"] == 7.5, sv["reviewer_runs"])
 check("summarise: quests and by_hand", s["quests"] == 9 and s["by_hand"] == [9, 11], s)
 md = os.path.join(work, "a"); os.remove(os.path.join(md, "comments-11.json"))
 ms = json.loads(subprocess.run([sys.executable, os.path.join(root, "src", "moot", "moot.py"), "summarise", "--issues", os.path.join(md, "issues.json"), "--comments-dir", md, "--since", "2026-01-01", "--until", "2026-01-08"], capture_output=True, text=True, cwd=work).stdout)
@@ -174,6 +261,17 @@ for minutes, fires in ((30, True), (29, False)):
 for limits, fires in ((3, True), (2, False)):
     s, codes = summarise("kl%d" % limits, {1: L(1, limits=limits)})
     check("many-limits at %d" % limits, ("many-limits" in codes) == fires, codes)
+s, codes = summarise("kllow", {1: L(1, limits=4, low=4)})
+check("many-limits: automatic Low limits do not count", "many-limits" not in codes and s["known_limits"]["total"] == 4, (codes, s["known_limits"]))
+s, codes = summarise("klover", {1: L(1, limits=0, low=20), 2: L(2, limits=0, low=20), 3: L(3, limits=6), 4: L(4, limits=6)})
+check("many-limits: low_limits above known_limits is clamped", "many-limits" in codes, codes)
+raw = L(1, limits=3); del raw["low_limits"]
+s, codes = summarise("klold", {1: raw})
+check("many-limits: a log without low_limits still summarises and counts all limits", "many-limits" in codes and s["known_limits"]["total"] == 3, codes)
+s, codes = summarise("klmix", {1: L(1, limits=4, low=1)})
+check("many-limits: other limits still count", "many-limits" in codes, codes)
+s, codes = summarise("pass2", {1: L(1, loops=LP("plan", 1, "low-only")), 2: L(2, loops=LP("plan", 1, "closed-approve"))})
+check("summarise: low-only and closed-approve count as passes", s["loops"]["plan"]["first_round"] == 2, s["loops"])
 s, codes = summarise("fb1", {1: L(1, fallbacks={"grumpy-a": 3})})
 check("repeat-fallback: 3 in one quest does not fire", "repeat-fallback" not in codes, codes)
 s, codes = summarise("fb2", {1: L(1, fallbacks={"grumpy-a": 1}), 2: L(2, fallbacks={"grumpy-a": 1})})

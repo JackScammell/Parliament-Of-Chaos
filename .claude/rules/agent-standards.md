@@ -40,7 +40,7 @@ Effort levels control reasoning depth and token cost. Assign based on agent role
 | Planning agents | 20 | Interactive Q&A and scoping require extended dialogue |
 | task-executor | 20 | Task-mechanics utility under senior-council; task loading + progress tracking spans many small turns |
 | Specialists | 15 | Focused domain analysis and implementation |
-| Grumpy reviewers | 5 | Concise critique: summary, issues, recommendations, verdict |
+| Grumpy reviewers | 8 | Concise critique: summary, issues, recommendations, verdict |
 
 ## Memory Scopes
 
@@ -161,14 +161,12 @@ Reasons:
 
 ## Background Execution
 
-| Field | Agents | Purpose |
-|-------|--------|---------|
-| `background: true` | Grumpy reviewers | Can run as background review tasks |
+No agent sets `background: true`. A background run is chosen per call with `run_in_background: true`, never in the frontmatter.
 
 > **Parliament's invariants (documented explicitly because upstream defaults keep flipping)**:
 > Parliament pins the behaviour it depends on rather than tracking upstream defaults:
 >
-> 1. **Interactive commands stay foreground.** All twelve `context: fork` commands set `background: false` explicitly (since v1.22.0) — a forked orchestrator that silently backgrounded would break the round-by-round review UX (`governance.md`: "Present genuine trade-offs to user"). This holds regardless of what the harness's background default is.
+> 1. **Interactive commands stay foreground.** All twelve `context: fork` commands set `background: false` explicitly (since v1.22.0) — a forked orchestrator that silently backgrounded would break the round-by-round review UX (`governance.md`: "Present genuine trade-offs to user"). This holds regardless of what the harness's background default is. A forked orchestrator also dispatches its members in the foreground (`run_in_background: false`), so the fork never ends before its members report.
 > 2. **One spawn level.** Only `senior-council` and `deliberation-conductor` orchestrate; every non-orchestrator agent carries `Task`, `Agent`, and `SendMessage` in `disallowedTools` (structural enforcement, since v1.24.0) in addition to the `governance.md` prohibition. This matters because **nested spawning is no longer disabled by default upstream** (as of v2.1.219 the harness default is nesting-on, depth 3) — the harness default is not a guard any more; Parliament's own denial is.
 > 3. **No shipped caps.** Consistent with the no-policy stance, Parliament ships none of the `CLAUDE_CODE_MAX_*` env vars. Users who want defence-in-depth on top of Parliament's structural denial can set `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` themselves (same guide-don't-prescribe precedent as `worktree.baseRef`).
 >
@@ -188,20 +186,22 @@ The full council fan-out policy — dispatch loop, the security-critical livenes
 per-member terminal-state detection table, batching, and graceful degradation — lives in its single source,
 `.claude/rules/fan-out-policy.md`. Two facts about it belong in the frontmatter standards:
 
-> **Dispatch is detached; completion notifications are the primitive**: subagent dispatch is
-> background-by-default (upstream v2.1.198+) — a `Task(...)` call returns immediately and the
-> harness re-invokes the orchestrator with a notification as each member finishes. The fan-out
-> loop is therefore **reconcile-on-notification** (`.claude/rules/fan-out-policy.md`): a member
-> with a live task is *Working*, silence is not a signal, and the orchestrator must never
-> substitute its own review for a live fan-out. Claude Code still offers **no** per-subagent
+> **Fork dispatch is foreground; one result per fan-out**: upstream (v2.1.198+) runs a subagent
+> call in the background by default, but an orchestrator in a fork has no later turn,
+> so it sends every member `Task` call with `run_in_background: false` and waits for all of
+> them (`.claude/rules/fan-out-policy.md`, foreground fan-out). No agent sets `background: true`;
+> a background run is chosen per call, as `/chaos:parliament-monitor` does. The orchestrator
+> must never substitute its own review for a live fan-out. Claude Code still offers **no** per-subagent
 > wall-clock timeout and **no** auto-retry primitive — no frontmatter field, no settings knob,
 > no harness default will time out or retry a hung member for you. Hang-recovery is the
 > out-of-band `Monitor` watchdog (B4) in `fan-out-policy.md`, which tails `activity.jsonl`
-> alongside the session and opens a per-member circuit breaker. Do not assume a hung member
+> alongside the session and opens a per-member circuit breaker. The watchdog cannot run inside
+> a blocked fork, which has no `Monitor` tool: there, hang protection is each reviewer's
+> `maxTurns: 8` plus the person's interrupt. Do not assume a hung member
 > will be reaped automatically; nothing reaps it.
 
 > **Prompt-standard — state assumptions, do not ask (B5); end with an explicit verdict (B6)**:
-> Council members dispatched into a detached fan-out must **state their assumptions and
+> Council members dispatched into a council fan-out must **state their assumptions and
 > proceed**; they must **never** ask clarifying questions. In a fan-out context a member blocked
 > waiting on input is indistinguishable from a hung member and cannot be recovered by the
 > orchestrator. Every member must also **end its run with an explicit verdict** — one of the four
@@ -355,9 +355,8 @@ model: inherit
 color: [color]
 permissionMode: default
 memory: user
-background: true
 effort: medium  # logic reviewer; checklist reviewers use low
-maxTurns: 5
+maxTurns: 8
 disallowedTools:
   - Edit
   - Write
@@ -367,6 +366,8 @@ disallowedTools:
   - Agent
   - SendMessage
 ```
+
+The Fan-Out Contract of every reviewer must carry the turn plan sentence: `Turn plan: you have at most <maxTurns> turns ... Stop reading by turn <maxTurns - 2>, then write the full review ...` (conformance check 7 (f) fails without it; copy the sentence from `agents/grumpy-code-reviewer.md`).
 
 ### Planning Agent
 ```yaml
