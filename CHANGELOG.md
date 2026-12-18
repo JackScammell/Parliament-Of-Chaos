@@ -40,7 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **/chaos:quest: a stopped run posts a full and correct quest log (#296).** Before, a run that a person stopped posted an empty log with the wrong values (`PR none`, `Unpushed local commits no`, `none` for fallbacks and times) and the outcome `error`. The quest now reads the PR from GitHub, the unpushed commits from the worktree and the last stage and the rounds from the files of the run (new `quest_log.py recover`). A person stop has the outcome `stopped` and the reason `stopped-by-person`. A value the log cannot read shows as `unknown`. The moot ignores person stops and `unknown` values.
+- **/chaos:quest test: the stash flag source check fails on a call split after a member dot, a spread or `instanceof` (#299).** Before, a line that ended in `obj.`, `x?.`, `...` or `instanceof` let the next-line `stashDueSet(` call pass as its own statement. New self-tests pin each case. Only the test harness changes; the quest code is the same.
 - **/chaos:quest: a relaunch no longer applies answers to a changed plan (#301).** When a quest stops with plan questions, the command records the plan fingerprint (`git hash-object`). After the person answers, it checks the fingerprint and the lock before it posts the answers or relaunches. On a mismatch it stops with `plan-changed`, posts nothing more and removes only its own lock. The decisions agent checks the fingerprint again (`plan_ready.plan_sha`). A relaunch with no fingerprint works as before. New conformance checks and harness cases keep this in place.
+
 
 ## [1.45.0] - 2026-12-18
 
