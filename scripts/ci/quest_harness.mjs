@@ -5026,6 +5026,8 @@ cases_.push(['#295: one step, temp folder and closing line', async () => {
   const mr = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE), moved)
   const mp = mr.has(/after: merge$/) ? mr.find(/after: merge$/).prompt : ''
   check('closing: the merge step refuses when its own body write loses the line', mp.length > 0 && mr.q(1).result === 'handed-over' && /lost its closing line/.test(mr.q(1).line) && mp.indexOf('return closing_ok false') > -1 && mp.indexOf('return closing_ok false') < mp.indexOf('gh pr merge'), mr.q(1).line)
+  const both = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE), [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'] })], [/after: merge$/, { merged: true, closing_ok: false }]])
+  check('closing: merged with closing_ok false stays merged and warns', both.q(1).result === 'merged' && !both.has(/hand over$/) && JSON.stringify(both.res).includes('reported a lost closing line'), [both.q(1), both.res.warnings])
   // BODY_RULE at every write site (second case of #295), and no placeholder text left over.
   const BR1 = ['Read the body of PR #100 with gh pr view 100 --json body in this step.', 'Never take body text from another file, a comment or another PR', 'Keep the line "Closes #1" as the first line']
   const hasBR = (x, re, name) => { const c = x.calls.find(y => re.test(y.label)); check(`body rule: ${name} ran and holds the rule`, !!c && BR1.every(t => c.prompt.includes(t)), c ? c.prompt.slice(-300) : x.calls.map(y => y.label)) }

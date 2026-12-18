@@ -3780,7 +3780,7 @@ Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
     if (!m) throw new Stop('merge-failed')
     if (m.closing_ok === false && !m.merged) return closingLost()
     if (m.merged) {
-      // #295: the merge already happened, so a person cannot undo it. Keep the outcome and warn.
+      // #295: the PR is already merged, so a hand-over cannot stop it. Keep the outcome and warn.
       if (m.closing_ok === false) warnings.push(`#${q.n}: PR #${q.pr} merged although the agent reported a lost closing line: check that issue #${q.n} closed`)
       q.outcome = 'merged'; return
     }
