@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **/chaos:quest: a short read-back head of a round-limit draft is resolved to the full SHA (#254).** The quest asks git in the worktree for the full id (`git rev-parse --verify`) and stores it, so the #196 warning does not show. The quest keeps the #196 warning when git cannot find the commit, when the agent call fails, or when the reply is not a full SHA that starts with the short id. The two failure cases add the run warning `#<n>: pushed head <short> could not be resolved (...)`. The step costs one small agent call, only for a short read-back. The other places that store a pushed head before a bot wait are not changed.
 - **/chaos:moot: a quest that started no reviewers no longer counts as 0 reviewer runs (#217).** The `reviewer_runs` stats now leave out a log with a count of 0, like a log with no count. This also applies to logs that are already posted. Moot reports from before this fix included those zeros, so their `reviewer_runs` median and mean can be lower than a new report for the same window.
 
+### Changed
+
+- **/chaos:quest: a reviewer that approves with notes is done after one round (#180).** Before, that reviewer ran again when a note was Medium. Now the fixer sorts each note into fixed now or follow-up (the new limit kind `follow-up`), and the reviewer is `CLOSED`; the floor still re-checks the fixes of the round. A High note under that verdict still re-runs the reviewer. The quest posts one PR comment that lists the follow-ups with a box to tick for each; a later quest run on the open PR raises one issue for each ticked box. A finding (a note or a REJECT finding) from the security or personal-data reviewer that the fixer does not fix blocks the auto-merge, whatever its kind. The quest log field `reviewer_runs` shows the saving: fewer reviewer starts, with the same number of rounds.
+
 ## [1.43.0] - 2026-12-18
 
 ### Added

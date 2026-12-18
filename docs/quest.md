@@ -116,9 +116,12 @@ in `.claude/rules/review-contract.md` (The loop rule). It is the same for every
 repository, so no charter key changes it. In short:
 
 - `APPROVE` or `NO-FINDINGS`: that reviewer is done.
-- `APPROVE-WITH-NOTES` or `REJECT`: the fixer fixes each finding that it can
-  fix, and writes each other finding in the Known limits list with a reason.
-  Another round runs.
+- `APPROVE-WITH-NOTES`: the fixer sorts each note. It fixes the notes that it can
+  fix now and writes each other note in the Known limits list with a reason (kind
+  `follow-up` for a note worth a later issue). That reviewer is then `CLOSED`. A
+  High or Critical note under this verdict re-runs the reviewer.
+- `REJECT`: the fixer fixes each finding that it can fix, and writes each other
+  finding in the Known limits list with a reason. Another round runs.
 - No result: one fresh re-dispatch (for a grumpy reviewer, a fallback: see
   below). Still no result counts as changes. Silence is never a pass.
 - The bot's verdicts map the same way: `bot.approve_token` is approve, a
@@ -129,10 +132,24 @@ repository, so no charter key changes it. In short:
   passes.
 - In round 1 the council angles and the panel review at the same time. One fixer
   gets one combined list of findings.
-- From round 2, only a reviewer with an open Medium or higher finding, a `REJECT`, or no usable
-  result runs again, plus the floor. A reviewer that does not run again is recorded as `CLOSED`,
-  never as an approval. When the floor approves and every other reviewer approved or closed, the
-  loop passes as `closed-approve`.
+- From round 2, only a reviewer with an open High or Critical finding, a `REJECT`, or no usable
+  result runs again, plus the floor. A reviewer that approves with notes is done after the
+  fixer sorts its notes into fixed now or follow-up; the floor re-checks the fixes of the
+  round. The security reviewer and the personal-data reviewer also run again for their own
+  Medium note. A reviewer that does not run again is recorded as `CLOSED`, never as an
+  approval. When the floor approves and every other reviewer approved or closed, the loop
+  passes as `closed-approve`.
+- A High or Critical finding under `APPROVE-WITH-NOTES` is a wrong verdict: that reviewer
+  runs again, as for a `REJECT`.
+- The quest posts the follow-ups as one PR comment with a box to tick for each. It never waits
+  for a tick. The quest renders the ticks and the "raised #" text itself.
+  - A later `/chaos:quest <n>` run on the same open PR raises one issue for each ticked box.
+  - It reads only the follow-ups comment that the quest account posted. It skips a line that
+    already shows "raised #". A hidden marker in each issue body stops a second issue.
+  - A merged PR raises none: a person raises them.
+  - Issues are raised only when a full `/chaos:quest <n>` run resumes on the open PR.
+- A finding from the security reviewer or the personal-data reviewer that the fixer does not
+  fix (a note or a `REJECT` finding) blocks the auto-merge, whatever its kind.
 - From round 2, the loop stops when every open finding is Low (`low-only`). The quest writes each
   Low to Known limits with the reason "Low, after round N". A `REJECT` never triggers this stop.
   With a cap below 2, the stop starts at the cap.
@@ -221,7 +238,7 @@ finish. A change to an agent's `maxTurns` is a separate decision.
 Each quest keeps one Known limits list. An entry has an id (`KL-<k>`), the stage
 and round, the severity, file and line (or plan section), the finding text, a
 kind (`cannot-fix`, `known-limit`, `not-a-problem`, `owner-decision`,
-`out-of-scope`) and a reason. The severity always comes from the reviewer's or
+`out-of-scope`, `follow-up`) and a reason. The severity always comes from the reviewer's or
 the bot's finding, never from the fixer.
 
 The list is stored in three places:
@@ -493,7 +510,9 @@ In the bot loop, after each bot review, in this order:
 - the bot round is at most `merge.max_bot_rounds`, when that is set;
 - the pull request does not touch `.github/charter.yml`, `.github/workflows/**`,
   a `CODEOWNERS` file or `.claude-plugin/**`;
-- no Known limits entry is `high` or `critical`;
+- no Known limits entry is `high` or `critical`, and no entry blocks the merge (a deferred
+  finding from the security or personal-data reviewer that the fixer does not fix, whatever
+  its kind);
 - the last trial passed on the pull request head (or was skipped with
   `no-checks` or `no-user-paths`), has no flaky check ("flaky trial check:
   needs a person") and has a readable `TRIAL checks` line ("trial checks line
@@ -529,6 +548,7 @@ for a reason, the result line gives that reason:
 | Result line text | Meaning |
 |---|---|
 | `high known limit <id>: needs a person` | A Known limits entry is `high` or `critical`. |
+| `blocking known limit <id> from <source>: needs a person` | A Known limits entry from the security or personal-data reviewer that the fixer did not fix. |
 | `touches protected files: needs a person` | The file list from the bot read or the merge check, or the files that the build changed, has a protected path. |
 | `bot <verdict>: needs a person` | The stop was `known-limits`, but the last bot verdict asks for changes. |
 | `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |

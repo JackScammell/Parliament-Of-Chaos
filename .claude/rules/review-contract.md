@@ -69,8 +69,12 @@ inside one run. A **PR round** (`governance.md`, PR review rounds) is one invoca
 request. Do not apply the PR round table to a loop round.
 
 - `APPROVE` or `NO-FINDINGS`: that reviewer is done.
-- `APPROVE-WITH-NOTES`: the fixer fixes each note that it can fix. It writes each other note in
-  the Known limits list with a reason. The loop continues.
+- `APPROVE-WITH-NOTES`: the fixer sorts each note. It fixes the notes that it can fix now. It
+  writes each other note in the Known limits list with a reason; a valid note that is worth a
+  later issue gets the kind `follow-up`. That reviewer is then `CLOSED` and does not run again
+  for those notes. The loop continues. A High or Critical finding under this verdict is a wrong
+  verdict: that reviewer runs again, as for a `REJECT`. A note with no fixer outcome (neither fixed
+  nor a Known limit) keeps its reviewer open.
 - `REJECT` (or a bot change-request verdict): the fixer fixes. A wrong finding, or one it cannot
   fix, goes to Known limits with a reason. The loop continues.
 - No result: one fresh re-dispatch (`fan-out-policy.md` B2). Still no result counts as changes.
@@ -86,10 +90,11 @@ request. Do not apply the PR round table to a loop round.
   "Low, after round N". With a cap below 2, the stop starts at the cap. A `REJECT` never
   triggers it, even when all its findings are Low.
 - From loop round 2, a reviewer re-checks only the fixes and its own earlier findings. From loop
-  round 2 (`rerun_from_round`), only a reviewer with an open Medium or higher finding, a `REJECT`,
-  or no usable result runs again, plus the floor. A reviewer that does not run again is recorded
-  as `CLOSED`, never as an approval. From loop round 3, a
-  reviewer asks for a change only when the text as written does the wrong thing, and it gives
+  round 2 (`rerun_from_round`), only a reviewer with an open High or Critical finding, a `REJECT`,
+  or no usable result runs again, plus the floor. The floor re-checks the fixes of the round.
+  The security reviewer and the personal-data reviewer also run again for their own Medium
+  note. A reviewer that does not run again is recorded as `CLOSED`, never as an approval.
+  From loop round 3, a reviewer asks for a change only when the text as written does the wrong thing, and it gives
   the exact replacement text.
 - `/chaos:quest` build and bot-fix loops only: after a fix round for Low findings only, an
   approving floor reviewer may skip the next round, and only that one round, when the trial passed
@@ -114,6 +119,12 @@ request. Do not apply the PR round table to a loop round.
   Known limits once, as `out-of-scope`, with the reviewer that raised it. A reviewer whose findings all go
   there counts as `APPROVE`; the quest log keeps its own verdict. An out-of-scope finding from
   `grumpy-security-nag` or the personal-data reviewer blocks the auto-merge, so a person reads it.
+- **Follow-ups:** the quest posts the `follow-up` Known limits as one PR comment between the
+  `chaos:quest follow-ups` markers, one box to tick for each. The Known limits list keeps its
+  own copy. The quest never waits for a tick. A later quest run on the same open PR raises one
+  issue for each ticked box, once. A finding (a note or a `REJECT` finding) from
+  `grumpy-security-nag` or the personal-data reviewer that the fixer does not fix blocks the
+  auto-merge, whatever kind the fixer gives it.
 - **Caps:** plan and build 6 loop rounds, bot-fix 2, bot 4. A quest charter can change them
   (`loops.*`, `bot.max_rounds`). A panel with more reviewers than `max_in_loop` has a cap of 3
   loop rounds (`max_rounds_wide_panel`): summon-council `implement`, implement-task-list and

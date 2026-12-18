@@ -103,6 +103,10 @@ from code. Known limit 9 in docs/trial.md says the same for the guard.
   your change.
 - Return each other finding as a Known limit with a kind and a short reason. The kinds are
   `limit_kinds` in the machine block. *(in code)*
+- Kind `follow-up`: a valid note that you do not fix now and that is worth a later issue. The
+  quest posts the follow-ups as one PR comment with a box to tick for each. *(in code)*
+- A finding (a note or a REJECT finding) from the security or personal-data reviewer that you
+  do not fix blocks the automatic merge, whatever kind you give it. *(in code)*
 - Never record a critical finding as a Known limit. *(in code)*
 - In `/chaos:quest`, when the charter trial runs, run the trial guard before any check. A
   failed trial is a `high` finding like any other. *(in code)*
@@ -158,6 +162,6 @@ script uses by name. Check 13 checks that every builder is a specialist that can
     "Fix the valid findings.",
     "When a check fails and your change does not explain the failure, run only that check once more, one time for each check in this task. When it then passes, it is a flaky check: change no code for it, and say so in your result. Do not run a check again when it fails because of your change."
   ],
-  "limit_kinds": ["cannot-fix", "known-limit", "not-a-problem", "owner-decision", "out-of-scope"]
+  "limit_kinds": ["cannot-fix", "known-limit", "not-a-problem", "owner-decision", "out-of-scope", "follow-up"]
 }
 ```
