@@ -75,7 +75,7 @@ The script runs these stages for each quest:
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
 | **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The builder and the fixers never use `git stash`. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. The build council does not run the checks that the trial runs. In build round 1 the trial ends before the reviewers start; from round 2 it runs beside them, and the trial-files step reads its result. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer has a written turn budget in its prompt: 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. The budget is advice, not a hard limit; `scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash` reports the turns and the check runs of each quest. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
-| **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`). |
+| **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`) only when it pushed a new commit, or with `--force` when the bot gave no readable findings, when a fix round made no commit but left findings open, or for a resumed round-limit draft (see Resume). |
 | **After** | The script decides: merge when the charter allows it and the last trial passed on the pull request head, else hand over to a person (`after.request_review`). |
 
 **Models of the mechanical steps.** The log labels below show which steps run on which model
@@ -498,10 +498,14 @@ In the bot loop, after each bot review, in this order:
 2. Bot approve → `approved`. Go to After.
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
-   here. A change-request verdict with no readable findings does not.
+   here. Every finding that triage or the fix step records as a Known limit,
+   with no new commit, also stops here: the quest posts no rerun comment,
+   because the bot skips a request for a commit it already reviewed. A
+   change-request verdict with no readable findings does not stop here (the
+   quest re-runs the bot with `--force`).
 4. Bot round ≥ `bot.max_rounds` → `bot-cap: needs a person`.
 5. A fixed finding that returns a third time → `fix-not-working: needs a person`.
-6. Else: fix, push, reply, rerun comment, next round.
+6. Else: fix, push, reply, rerun comment (plain after a new commit, `--force` when a fix made no commit but left findings open), next round. If every fix became a known limit and there is no new commit, stop with `known-limits` and post no rerun comment.
 
 **Merge** happens only when all of these hold:
 
@@ -539,7 +543,7 @@ if the head moves after the check. It never uses `--admin`. If the pull request
 is behind, the merge agent changes nothing and reports it; the sync step
 (see "Behind or in conflict with the base branch") merges the base branch, runs
 the checks, pushes and posts the rerun comment. **That counts as a bot round.** A bot note
-that becomes a known limit also needs one more bot round to confirm. So with
+that becomes a known limit with no new commit ends the bot stage in the same round, with no extra bot round. So with
 `merge.max_bot_rounds: 2`, a pull request that is behind, or that has new notes,
 after round 2 does not merge: the quest hands over.
 
@@ -748,7 +752,8 @@ The next run lists the deleted entries in `dropped`, so a bot finding that
 repeats one goes to the fixer, not to a "Known limit" reply. The council
 findings are not reviewed again: the later run follows the bot loop only, as
 for any open pull request. The review bot does not start on a draft pull
-request, so the later run posts `bot.rerun_comment` before its first wait. If
+request, so the later run posts `bot.rerun_comment` with `--force` before its first wait
+(the head may already have a bot review). If
 the review bot skips drafts on a comment too, the run ends in `bot-timeout`:
 mark the pull request ready by hand first.
 
@@ -1124,7 +1129,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `bot.approve_token` | `APPROVE` | The approve verdict. |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
-| `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. |
+| `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head; the bot must accept that suffix. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
 | `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. |

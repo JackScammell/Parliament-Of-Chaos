@@ -11,6 +11,7 @@
 // makes it). Without it the harness exits 2: a broken extraction must fail the job, not skip cases.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { callScan } from './call_scan.mjs'
 import { maskJs } from './mask_js.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../src/workflows/quest.js', import.meta.url))
@@ -50,7 +51,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -903,6 +904,11 @@ const MERGE_KL = { merge: { allowed: true, when: ['plain_approve', 'known_limits
 const SYNC_ON = { merge: { allowed: true, when: ['known_limits'] } }
 const runS = (issues, charter = {}, rules, extra) => run(issues, Object.assign({}, SYNC_ON, charter), rules, extra)
 const fixAll = action => (p, k) => ({ head: H2, files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'not-a-problem', reason: 'r' })) })
+const triageBy = pick => p => {
+  const items = [...p.matchAll(/"id": "([^"]+)",\s*"severity": "[^"]*",\s*"what": "([^"]*)"/g)].map(m => ({ finding_id: m[1], action: pick(m[2]), kind: 'known-limit', reason: 'r' }))
+  if (!items.length) throw new Error('triageBy: the triage fence did not match; update the pattern') // #223: fail loudly, not default to fix
+  return { items }
+}
 const triageAll = action => p => ({ items: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'known-limit', reason: 'r' })) })
 const bot = (verdict, findings, round) => (p, k) => ({ found: true, round: round || k, verdict: typeof verdict === 'function' ? verdict(k) : verdict, findings: typeof findings === 'function' ? findings(k) : findings, files: ['src/a.js'], head: H1 })
 const BF = (what = 'Name is unclear', sev = 'low') => ({ severity: sev, what, where: { file: 'src/a.js', line: 12 }, comment_id: 'c1' })
@@ -1241,26 +1247,90 @@ const cases_ = [
   ['budget Stop in a loop: the log has the round that met the budget', async () => {
     // The limit is the number of calls up to and including the first build round label, from a normal run.
     const base = await run(ONE, {})
-    // budgetCheck() runs before the round and stops at fewer than 40 calls left, so the limit is the calls so far + 39.
-    const limit = base.idx(/build r1: /) + 39
+    // budgetCheck() runs before the round and stops at fewer than toolReserve(1) calls left, so the limit is the calls so far + toolReserve(1) - 1.
+    const limit = base.idx(/build r1: /) + P.toolReserve(1) - 1
     check('budget Stop: the normal run reaches build round 1', limit > 1, limit)
     const r = await run(ONE, {}, [], { main: mainLow(limit) })
     const bl = r.q(1).log.loops.build
     check('budget Stop: the build loop is logged with reason budget and rounds 1', r.q(1).result === 'budget' && bl.length === 1 && bl[0].reason === 'budget' && bl[0].rounds === 1, r.q(1).log.loops)
     check('log (budget): outcome stopped, stop reason budget', r.q(1).log.outcome === 'stopped' && r.q(1).log.stop_reason === 'budget', r.q(1).log)
+    // The other side of the boundary: exactly toolReserve(1) calls of room does not stop build round 1.
+    const edge = await run(ONE, {}, [], { main: mainLow(limit + 1) })
+    check('budget Stop: toolReserve(1) calls of room does not stop build round 1', edge.q(1).log.loops.build[0]?.reason !== 'budget', edge.q(1).log.loops)
   }],
-  ['bot notes recorded as limits -> reply + rerun, round 2 known-limits; merge rules', async () => {
+  ['bot notes recorded as limits -> reply, no rerun, known-limits in round 1; merge rules', async () => {
+    const PO = '2026-01-01T00:10:00Z'
     const rules = [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]]
     const r = await run(ONE, MERGE_KL, rules)
     check('bot kl: no fix call', !r.has(/bot fix/))
-    check('bot kl: round 1 push call posts the rerun comment', /exactly "\/council"/.test(r.find(/bot r1: push/).prompt))
-    check('bot kl: round 2 replies, merges', r.has(/bot r2: reply$/) && r.q(1).result === 'merged', r.q(1))
+    check('bot kl: one push call, no rerun comment in it, no second wait', r.count(/bot r1: push$/) === 1 && !/exactly "\/council"/.test(r.find(/bot r1: push/).prompt) && !r.has(/bot wait 2$/), r.calls.map(c => c.label))
+    check('bot kl: round 1 ends known-limits and merges', r.q(1).stop_reason === 'known-limits' && r.q(1).result === 'merged', r.q(1))
     const r2 = await run(ONE, MERGE, rules)
     check('bot kl: no merge without known_limits in merge.when', !r2.has(/after: merge$/) && r2.q(1).stop_reason === 'known-limits')
-    const r3 = await run(ONE, { merge: { allowed: true, when: ['known_limits'], max_bot_rounds: 1 } }, rules)
-    check('bot kl: no merge above max_bot_rounds', !r3.has(/after: merge$/))
-    const r4 = await run(ONE, {}, [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', k => (k === 2 ? [BF(), BF('Fresh problem here')] : [BF()]))], [/triage$/, triageAll('limit')]])
-    check('bot kl: a repeat plus a new finding is triaged, not a stop', r4.has(/bot r2: triage$/) && r4.has(/bot r3: reply$/), r4.calls.map(c => c.label))
+    // Round 1 fixes, round 2 is all limits: known-limits at round 2, above max_bot_rounds 1.
+    const r3 = await run(ONE, { merge: { allowed: true, when: ['known_limits'], max_bot_rounds: 1 } }, [[/bot read \d+$/, bot('REJECT', k => (k === 1 ? [BF('Fix me')] : [BF('Other note')]))], [/triage$/, (p, k) => triageAll(k === 1 ? 'fix' : 'limit')(p)], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: PO }]])
+    check('bot kl: no merge above max_bot_rounds', r3.q(1).stop_reason === 'known-limits' && !r3.has(/after: merge$/), r3.q(1))
+    const r4 = await run(ONE, {}, [[/bot read \d+$/, bot('REJECT', k => (k === 1 ? [BF(), BF('Fix me')] : [BF(), BF('Fresh problem here')]))], [/triage$/, triageBy(w => (w === 'Fix me' ? 'fix' : 'limit'))], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: PO }]])
+    check('bot kl: a repeat plus a new finding is triaged, not a stop', r4.has(/bot r2: triage$/) && r4.has(/bot r2: push$/) && !r4.has(/bot r2: reply$/) && !r4.has(/bot wait 3$/) && r4.q(1).stop_reason === 'known-limits', r4.calls.map(c => c.label))
+  }],
+  ['#223 bot round: a fix round still posts the rerun comment', async () => {
+    const PO = '2026-01-01T00:10:00Z'
+    const r = await run(ONE, {}, botRules([[/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: PO }]]))
+    const pp = r.find(/bot r1: push$/).prompt
+    check('#223 fix: the push prompt posts the plain comment for a new head', pp.includes(`If it is not ${H1}, post a PR comment with exactly "/council".`), pp)
+  }],
+  ['#223 bot round: a fix round with no new commit does not stop', async () => {
+    const PO = '2026-01-01T00:10:00Z'
+    const r = await run(ONE, {}, botRules([[/bot r1: push$/, { head: H1, pushed: true, on_remote: true, posted_at: PO }]]))
+    const pp = r.find(/bot r1: push$/).prompt
+    check('#223 same head: the prompt names the reviewed head and forces', pp.includes(H1) && pp.includes('"/council --force"'), pp)
+    check('#223 same head: the quest waits again and does not stop known-limits', r.has(/bot wait 2$/) && r.q(1).stop_reason !== 'known-limits', r.q(1))
+  }],
+  ['#223 bot round: a fix round where every fix became a limit ends known-limits', async () => {
+    const rules = head => [[/bot read \d+$/, bot('REJECT', [BF('Problem one', 'medium')])], [/triage$/, triageAll('fix')], [/bot fix r\d+$|bot-fix r\d+: fix|bot fix/, fixAll('limit')], [/bot r1: push$/, { head, pushed: false, on_remote: true }]]
+    const r = await run(ONE, {}, rules(H1))
+    const pp = r.find(/bot r1: push$/).prompt
+    check('#223 all limits: the prompt posts nothing on the reviewed head', pp.includes('post nothing and return posted_at null'), pp)
+    check('#223 all limits: no second wait, known-limits', !r.has(/bot wait 2$/) && r.q(1).stop_reason === 'known-limits', r.q(1))
+    check('#223 all limits: the reply names the limit id', /"limit":"KL-\d+"/.test(pp), pp)
+  }],
+  ['#223 sameRev: case, short ids and missing ids', async () => {
+    const A = 'abcdef0'.padEnd(40, '1')
+    check('#223 sameRev: upper case and a 7-character prefix match; null, empty and another id do not', P.sameRev(A, A.toUpperCase()) && P.sameRev(A.slice(0, 7).toUpperCase(), A) && !P.sameRev(null, null) && !P.sameRev('', A) && !P.sameRev(A, H1))
+  }],
+  ['#223 bot round: every fix became a limit, but the head is new -> plain rerun, next round', async () => {
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')], [/bot fix r\d+$|bot-fix r\d+: fix|bot fix/, fixAll('limit')], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z' }]])
+    check('#223 all limits, new head: the quest waits again and ends approved, not known-limits', r.has(/bot wait 2$/) && r.q(1).stop_reason === 'approved', r.q(1))
+  }],
+  ['#223 bot round: all limits on the same head, but the agent posted or gave a short head -> no stop', async () => {
+    const PO = '2026-01-01T00:10:00Z'
+    const base = [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')], [/bot fix r\d+$|bot-fix r\d+: fix|bot fix/, fixAll('limit')]]
+    const a = await run(ONE, {}, [...base, [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }]])
+    check('#223 all limits: a comment that was posted is waited for', a.has(/bot wait 2$/) && a.q(1).stop_reason === 'approved', a.q(1))
+    const b = await run(ONE, {}, [...base, [/bot r1: push$/, { head: H1.slice(0, 7), pushed: false, on_remote: true }]])
+    check('#223 all limits: a short head does not end the round', b.has(/bot wait 2$/) && b.q(1).stop_reason !== 'known-limits', b.q(1))
+    const c = await run(ONE, {}, [...base, [/bot r1: push$/, { pushed: false, on_remote: true }]])
+    check('#223 all limits: no head from the agent does not end the round', c.has(/bot wait 2$/) && c.q(1).stop_reason !== 'known-limits', c.q(1))
+  }],
+  ['#223 bot round: a fixer that limits every finding but edits files is not all limited', async () => {
+    const touching = (p, k) => Object.assign(fixAll('limit')(p, k), { files_touched: ['a.js'] })
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')], [/bot fix r\d+$|bot-fix r\d+: fix|bot fix/, touching], [/bot r1: push$/, { head: H1, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z' }]])
+    const pp = r.find(/bot r1: push$/).prompt
+    check('#223 touched files: the prompt forces and the quest waits again', pp.includes('"/council --force"') && r.has(/bot wait 2$/) && r.q(1).stop_reason !== 'known-limits', r.q(1))
+  }],
+  ['#223 bot round: one fixed and one limited finding on the reviewed head -> forced rerun', async () => {
+    const PO = '2026-01-01T00:10:00Z'
+    const mixed = (p, k) => { const o = fixAll('fixed')(p, k); o.outcomes[0].action = 'limit'; return o }
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium'), BF('Problem two', 'medium')] : []))], [/triage$/, triageAll('fix')], [/bot fix r\d+$|bot-fix r\d+: fix|bot fix/, mixed], [/bot r1: push$/, { head: H1, pushed: true, on_remote: true, posted_at: PO }]])
+    const pp = r.find(/bot r1: push$/).prompt
+    check('#223 partly fixed: the prompt forces and does not say post nothing', pp.includes('"/council --force"') && !pp.includes('post nothing and return posted_at null'), pp)
+    check('#223 partly fixed: the quest waits again', r.has(/bot wait 2$/) && r.q(1).stop_reason !== 'known-limits', r.q(1))
+  }],
+  ['#223 bot round: all-limit triage posts no rerun comment', async () => {
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])
+    const pp = r.find(/bot r1: push$/).prompt
+    check('#223 triage limits: the prompt posts no re-run comment', pp.includes('Post no re-run comment') && !pp.includes('/council'), pp)
+    check('#223 triage limits: known-limits, no second wait, no rerun call', r.q(1).stop_reason === 'known-limits' && !r.has(/bot wait 2$/) && !r.has(/bot rerun \d+$/), r.q(1))
   }],
   ['bot REJECT with known limits only -> no merge, one hand-over', async () => {
     const r = await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('REJECT', [BF()])], [/triage$/, triageAll('limit')]])
@@ -1507,6 +1577,7 @@ const cases_ = [
     check('notes empty: known-limits, merged, no triage', n.q(1).stop_reason === 'known-limits' && n.q(1).result === 'merged' && !n.has(/triage/), n.q(1))
     const c = await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('REJECT', [])]])
     check('changes empty: runs to bot-cap', c.q(1).stop_reason === 'bot-cap' && c.has(/bot wait 2$/), c.q(1))
+    check('changes empty: the push prompt posts "/council --force"', c.find(/bot r1: push$/).prompt.includes('"/council --force"'), c.find(/bot r1: push$/).prompt)
   }],
   ['merge.max_bot_rounds 2, APPROVE in round 2 -> merged', async () => {
     const r = await run(ONE, { merge: { allowed: true, max_bot_rounds: 2 } }, [[/bot read \d+$/, bot('APPROVE', [], 2)]])
@@ -1561,9 +1632,9 @@ const cases_ = [
     const steps = secs => { let st = { waits: 0, paced: 0 }; const out = []; for (const x of secs) { st = P.oldWaitStep(st, x); out.push(st.again ? st.waits : 'stop') } return JSON.stringify(out) }
     check('oldWaitStep: full waits (or no clock) -> 2 extra waits, then stop', steps([null, null, null]) === '[1,2,"stop"]' && steps([5, 60, 600]) === '[1,2,"stop"]', [steps([null, null, null]), steps([5, 60, 600])])
     check('oldWaitStep: quick waits do not use the cap of 2, but 4 extra waits is the most', steps([2, 2, 2, 2, 2]) === '[1,2,3,4,"stop"]' && steps([2, 2, 59, 120, 120]) === '[1,2,3,4,"stop"]' && steps([2, 2, 120, 120]) === '[1,2,3,"stop"]', [steps([2, 2, 2, 2, 2]), steps([2, 2, 59, 120, 120]), steps([2, 2, 120, 120])])
-    // Round 1 gives a note that becomes a Known limit: no push, but the re-run comment is posted (the #219 run).
-    const R1 = [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('limit')],
-      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }]]
+    // Round 1 gives a finding that is fixed, but the push keeps the reviewed head (a fix round with no new commit): the quest posts "/council --force" (#223).
+    const R1 = [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')],
+      [/bot r1: push$/, { head: H1, pushed: true, on_remote: true, posted_at: PO }]]
     const W1 = { found: true, head: H1, review_id: '101', reviews: 1, submitted_at: OLD_AT }
     const W2 = { found: true, head: H1, review_id: '202', reviews: 2, submitted_at: NEW_AT }
     const QK = { started_at: '2026-01-01T00:20:00Z', at: '2026-01-01T00:20:02Z' }
@@ -1598,8 +1669,8 @@ const cases_ = [
     // The read refuses an older review (commit, newest or time check): wait again; the other checks stop at once.
     const RF = f => ({ found: false, failed: f, files: [] })
     for (const f of ['time', 'commit']) {
-      const rt = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k === 2 ? RF(f) : bot(j => (j === 1 ? 'REJECT' : 'APPROVE'), j => (j === 1 ? [BF('Problem one', 'medium')] : []))(p, k === 1 ? 1 : 2))], [/triage$/, triageAll('limit')],
-        [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k === 1 ? W1 : (k === 2 ? W2 : { ...W2, review_id: '303', reviews: 2 }))]])
+      const rt = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k === 2 ? RF(f) : bot(j => (j === 1 ? 'REJECT' : 'APPROVE'), j => (j === 1 ? [BF('Problem one', 'medium')] : []))(p, k === 1 ? 1 : 2))], [/triage$/, triageAll('fix')],
+        [/bot r1: push$/, { head: H1, pushed: true, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k === 1 ? W1 : (k === 2 ? W2 : { ...W2, review_id: '303', reviews: 2 }))]])
       check(`read refuses by ${f}: wait 3 ignores review 202, read 3 reads review 303`, rt.q(1).result === 'handed-over' && JSON.stringify(ids(rt)) === '["101","202","303"]' && rt.find(/bot wait 3$/).prompt.includes('Review 202 is an older review') && rt.log.some(l => l.includes(`bot read: review 202 failed the ${f} check; waiting again (extra wait 1, at most 4)`)), rt.log)
       if (f === 'time') {
         check('read prompt: asks which check failed', rt.find(/bot read 2$/).prompt.includes('return found false and failed (author, commit, newest or time: the check that failed)') && rt.find(/bot read 2$/).prompt.includes(`It must equal ${H1}; if not, return found false and failed head and do nothing more.`))
@@ -1613,12 +1684,12 @@ const cases_ = [
     const rn = await run(ONE, {}, [[/bot read \d+$/, RF('newest')]])
     check('read refuses by newest every time: bot-failed after waits 2 and 3', rn.q(1).result === 'bot-failed' && rn.count(/bot wait \d+$/) === 3 && rn.count(/bot read \d+$/) === 3 && rn.find(/bot wait 3$/).prompt.includes('Reviews 101 and 202 are older reviews, not the target review: ignore them.'), rn.calls.map(cl => cl.label))
     // TT-2: the wait side and the read side share one budget in a bot round.
-    const sh = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k === 2 ? RF('newest') : bot('REJECT', [BF('Problem one', 'medium')])(p, k))], [/triage$/, triageAll('limit')],
-      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k === 3 ? W2 : W1)]])
+    const sh = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k === 2 ? RF('newest') : bot('REJECT', [BF('Problem one', 'medium')])(p, k))], [/triage$/, triageAll('fix')],
+      [/bot r1: push$/, { head: H1, pushed: true, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k === 3 ? W2 : W1)]])
     check('shared budget: an older review by the wait, then a read refusal, then the older review again -> bot-failed after wait 4', sh.q(1).result === 'bot-failed' && sh.count(/bot wait \d+$/) === 4 && sh.count(/bot read \d+$/) === 2 && sh.log.some(l => l.includes('no extra wait left after 2')), sh.calls.map(cl => cl.label))
     // The extra waits start again in each bot round: two in round 1 and two in round 2 still reach the approval.
-    const rs = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k < 3 ? RF('newest') : bot(j => (j === 1 ? 'REJECT' : 'APPROVE'), j => (j === 1 ? [BF('Problem one', 'medium')] : []))(p, k - 2))], [/triage$/, triageAll('limit')],
-      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k < 4 ? { ...W1, review_id: `${k}01`, submitted_at: undefined } : (k < 6 ? W1 : { ...W2, review_id: '601' }))]])
+    const rs = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k < 3 ? RF('newest') : bot(j => (j === 1 ? 'REJECT' : 'APPROVE'), j => (j === 1 ? [BF('Problem one', 'medium')] : []))(p, k - 2))], [/triage$/, triageAll('fix')],
+      [/bot r1: push$/, { head: H1, pushed: true, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k < 4 ? { ...W1, review_id: `${k}01`, submitted_at: undefined } : (k < 6 ? W1 : { ...W2, review_id: '601' }))]])
     check('extra waits reset after a read: 2 in round 1, 2 in round 2, then handed-over', rs.q(1).result === 'handed-over' && rs.count(/bot wait \d+$/) === 6 && JSON.stringify(ids(rs)) === '["101","201","301","601"]' && !/older review|sleep 60/.test(rs.find(/bot wait 4$/).prompt), rs.calls.map(cl => cl.label))
   }],
   ['first wait already at round 4 -> bot-cap without a fix', async () => {
@@ -2032,7 +2103,7 @@ const cases_ = [
     check('push unpushed: the trial block comes before the re-run comment, as a sentence', pp.indexOf('Then replace the block between the chaos:trial evidence markers') >= 0 && pp.indexOf('chaos:trial evidence markers') < pp.indexOf('exactly "/council"') && !/-\. /.test(pp), pp)
     const bp = await run(ONE, CH, [[/bot read \d+$/, bot(k => (k < 2 ? 'REJECT' : 'APPROVE'), k => (k < 2 ? [BF('Problem', 'medium')] : []))]])
     const b1 = bp.find(/bot r1: push$/).prompt
-    check('bot push: step 3b replaces the trial block before step 4', /\n3b\. Replace the block between the chaos:trial evidence markers/.test(b1) && b1.indexOf('3b. Replace') < b1.indexOf('4. Post a PR comment'), b1)
+    check('bot push: step 3b replaces the trial block before step 4', /\n3b\. Replace the block between the chaos:trial evidence markers/.test(b1) && b1.indexOf('3b. Replace') < b1.indexOf('4. Run git rev-parse HEAD'), b1)
   }],
   ['contracts: args version 1 -> error, no agent call', async () => {
     const r = await run(ONE, {}, [], { version: 1 })
@@ -2323,7 +2394,8 @@ const cases_ = [
     const wt = [[/worktree( \(retry\))?$/, (p, k) => (k === 1 ? null : { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false })]]
     const shapes = [[false, await run([{ n: 1, branch: 'issue-1-x' }], { trial: FULL_T }, wt)],
       [true, await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))],
-      [true, await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])],
+      // #223: round 1 limits one finding and fixes one; round 2 repeats the limit, so the reply step runs
+      [true, await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('REJECT', k => (k === 1 ? [BF(), BF('Fix me')] : [BF()]))], [/triage$/, triageBy(w => (w === 'Fix me' ? 'fix' : 'limit'))], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z' }]])],
       [false, await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester/, null]])],
       // the string 'true' is not a merge (resolveCharter coerces it to false); kept as one more model shape
       [false, await run(ONE, { merge: { allowed: 'true' } })],
@@ -2944,7 +3016,7 @@ const cases_ = [
     check('#154 crash: a reviewer that throws twice gives NONE and the round cannot pass', tw.has(/build r2: /) && tw.q(1).log.verdicts.some(v => v.stage === 'build' && v.round === 1 && v.verdicts.correctness === 'NONE'), tw.q(1).log.verdicts)
     // The budget at the retry: budgetCheck passes at the round start, budgetLow() is true at the retry.
     const base = await run(ONE, {}, [[/build r1: correctness$/, once()]])
-    const BUDGET_MARGIN = 39 // just under the hidden threshold, max(40, 6 * running): the round-start check passes, the check at the retry fails
+    const BUDGET_MARGIN = P.toolReserve(1) - 1 // just under the hidden threshold, toolReserve(running) with running 1: the round-start check passes, the check at the retry fails
     const limit = base.idx(/build r1: correctness$/) + BUDGET_MARGIN
     const low = await run(ONE, {}, [[/build r1: correctness$/, once()]], { main: mainLow(limit) })
     check('#154 crash: a low agent budget gives no retry or fallback, but the crash is recorded, and the call ran', low.has(/build r1: correctness$/) && !low.has(/build r1: correctness \(retry\)$/) && low.q(1).crashes.length === 1 && low.q(1).crashes[0].retried === false && /Reviewer correctness crashed, not retried \(budget\)/.test(low.q(1).line) && !low.has(/build r2: /), [low.q(1).crashes, low.q(1).line])
@@ -3141,7 +3213,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
   }])
   cases_.push(['#164 resume: a round-limit draft gets the re-run comment before the first wait', async () => {
     const r = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true })])
-    check('#164 re-run: exactly one re-run comment, before bot wait 1', r.count(/bot rerun \d+$/) === 1 && r.idx(/bot rerun \d+$/) < r.idx(/bot wait 1$/) && r.find(/bot rerun \d+$/).prompt.includes('"/council"'), r.calls.map(c => c.label))
+    check('#164 re-run: exactly one re-run comment, before bot wait 1', r.count(/bot rerun \d+$/) === 1 && r.idx(/bot rerun \d+$/) < r.idx(/bot wait 1$/) && r.find(/bot rerun \d+$/).prompt.includes('"/council --force"'), r.calls.map(c => c.label))
     check('#164 re-run: the wait uses the post time of the comment', r.find(/bot wait 1$/).prompt.includes('2026-01-01T00:10:00Z'), r.find(/bot wait 1$/).prompt.slice(0, 200))
     const up = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true }), [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 1, behind: 0, diverged: false }]])
     const pu = up.has(/bot: push unpushed$/) ? up.find(/bot: push unpushed$/).prompt : ''
@@ -3150,13 +3222,17 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     const plain = await run(RESUME, {}, [RB({ round_limit: false, is_draft: true })])
     check('#164 re-run: no banner -> no re-run before the first wait', !plain.has(/bot rerun \d+$/), plain.calls.map(c => c.label))
   }])
+  cases_.push(['#223 resumed round-limit draft on a reviewed head: no stop', async () => {
+    const r = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true })])
+    check('#223 resume: the re-run comment carries --force and the wait goes on', r.find(/bot rerun 0$/).prompt.includes('"/council --force"') && r.has(/bot read 1$/) && !['bot-timeout', 'bot-failed'].includes(r.q(1).stop_reason), r.q(1))
+  }])
   cases_.push(['#195 resume: a stale post before the sync gets a new re-run comment', async () => {
     const WT = [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 1, behind: 0, diverged: false }]
     const PU = [/bot: push unpushed$/, { head: H1, pushed: true, on_remote: true, posted_at: '2026-01-01T00:05:00Z' }]
     const base = [RB({ round_limit: true, is_draft: true }), WT, PU]
     const r = await run(RESUME, {}, [...base, onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true }]])
     const w1 = r.has(/bot wait 1$/) ? r.find(/bot wait 1$/).prompt : ''
-    check('#195 stale: push unpushed, sync push, then one re-run comment, then the wait', r.idx(/bot: push unpushed$/) < r.idx(/sync: push$/) && r.idx(/sync: push$/) < r.idx(/bot rerun \d+$/) && r.idx(/bot rerun \d+$/) < r.idx(/bot wait 1$/) && r.count(/sync: push$/) === 1 && r.count(/bot rerun \d+$/) === 1 && r.find(/bot rerun \d+$/).prompt.includes('"/council"'), r.calls.map(c => c.label))
+    check('#195 stale: push unpushed, sync push, then one re-run comment, then the wait', r.idx(/bot: push unpushed$/) < r.idx(/sync: push$/) && r.idx(/sync: push$/) < r.idx(/bot rerun \d+$/) && r.idx(/bot rerun \d+$/) < r.idx(/bot wait 1$/) && r.count(/sync: push$/) === 1 && r.count(/bot rerun \d+$/) === 1 && r.find(/bot rerun \d+$/).prompt.includes('"/council --force"'), r.calls.map(c => c.label))
     check('#195 stale: the wait targets the new head and the new post time, not the old one', w1.includes(`commit_id is ${H5}`) && w1.includes('2026-01-01T00:10:00Z') && !w1.includes('2026-01-01T00:05:00Z'), w1.slice(0, 300))
     const ctl = await run(RESUME, {}, [...base, onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true, posted_at: '2026-01-01T00:07:00Z' }]])
     const cw = ctl.has(/bot wait 1$/) ? ctl.find(/bot wait 1$/).prompt : ''
@@ -3200,7 +3276,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
   }])
   cases_.push(['#164 build cap: a budget Stop opens no draft', async () => {
     const base = await run(ONE, {}, [capRej])
-    const r = await run(ONE, {}, [capRej], { main: mainLow(base.idx(/build r3: diff$/) + 39) })
+    const r = await run(ONE, {}, [capRej], { main: mainLow(base.idx(/build r3: diff$/) + P.toolReserve(1) - 1) })
     check('#164 budget: result budget, no draft', r.q(1).result === 'budget' && r.has(/build r2: correctness$/) && !r.has(/ship: draft$/) && r.q(1).pr === null, [r.q(1).result, r.calls.map(c => c.label).slice(-3)])
   }])
   cases_.push(['#164 resume review: a branch with no PR also opens a draft at the cap', async () => {
@@ -3549,6 +3625,7 @@ cases_.push(['#173: a failed implementer makes one final read', async () => {
   check('#173 implement failed: build-failed and exactly one stash: final', r.q(1).result === 'build-failed' && r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build: implement$/), r.calls.map(c => c.label))
 }])
 // #199: the final stash read is marked as due where a code-changing agent starts, not where its prompt is built.
+// codeLines feeds codeView, which only the runCodeAgent body check (#260) uses. Check 5 and the sync resolve check read the maskJs text through callScan (#261, #262).
 const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
 // lineAt maps an offset in joined to a source line number.
 const codeView = src => {
@@ -3557,14 +3634,8 @@ const codeView = src => {
   const lineAt = off => code[joined.slice(0, off).split('\n').length - 1][0]
   return { code, joined, lineAt }
 }
-// The last timed( / runCodeAgent( / runFixer( token in joined between from and to, or null.
-const CALL_TOKENS = ['timed', 'runCodeAgent', 'runFixer']
-const CALL_NAME_RE = new RegExp(`\\b(${[...CALL_TOKENS, 'builderOpts'].join('|')})\\(`)
+const CALL_NAME_RE = /\b(timed|runCodeAgent|runFixer|builderOpts)\(/
 const lineAtIn = (masked, off) => masked.slice(0, off).split('\n').length
-const lastCallToken = (joined, from, to) => {
-  const toks = [...joined.slice(from, to).matchAll(new RegExp(`\\b(${CALL_TOKENS.join('|')})\\(`, 'g'))]
-  return toks.length ? toks[toks.length - 1][1] : null
-}
 // A division read as a regex could hide a call token: returns a problem when a regex body holds a call name, else null.
 const regexCallProblem = (src, masked, spans) => {
   for (const [a, b] of spans) {
@@ -3572,38 +3643,75 @@ const regexCallProblem = (src, masked, spans) => {
   }
   return null
 }
-// Returns the problems of source check 5 for one quest.js text: every builderOpts( call must start through runCodeAgent or runFixer.
-// Strings, template text, regex literals and comments are blank before the search (#261), so a call name in prompt text counts for nothing.
-const builderCallProblems = src => {
-  const spans = []
-  let masked
-  try { masked = maskJs(src, spans) } catch (e) { return [`#261: the source could not be read as code (${e.message})`] }
-  const lineAt = off => lineAtIn(masked, off)
-  const rp = regexCallProblem(src, masked, spans)
+const UNBALANCED = end => `#199: the source scan of quest.js did not end balanced (${end}); check 5 cannot read the file`
+const READ_FAIL = end => `#261: the source could not be read as code (${end})`
+// Returns the problems of source check 5 for one quest.js text: every builderOpts( call must be an argument of runCodeAgent or runFixer.
+// callScan runs maskJs first (#261): strings, template text, regex literals and comments are blank, so a call name in prompt text counts for nothing.
+// Then it finds the exact call that receives each builderOpts( (#262), not the nearest call name.
+const builderCallProblems = (src, scan = callScan(src)) => {
+  if (scan.masked === null) return [READ_FAIL(scan.end)]
+  const rp = regexCallProblem(src, scan.masked, scan.spans)
   if (rp) return [rp]
-  const sites = [...masked.matchAll(/builderOpts\(/g)].map(m => m.index)
+  if (!scan.ok) return [UNBALANCED(scan.end)]
   const out = []
-  const calls = sites.filter(o => masked.slice(Math.max(0, o - 9), o) !== 'function ')
-  if (calls.length < 2) out.push(`#199: expected at least two builderOpts( call sites, found ${calls.length}`)
-  for (const o of calls) {
-    const prev = sites.filter(s => s < o).pop()
-    const from = prev === undefined ? 0 : prev
-    const last = lastCallToken(masked, from, o)
-    if (!last) out.push(`#199: no call token found before builderOpts( at line ${lineAt(o)}`)
-    else if (last === 'timed') out.push(`#199: a builder (code-changing) agent must start through runCodeAgent, not timed. Line ${lineAt(o)}.`)
+  if (scan.sites.length < 2) out.push(`#199: expected at least two builderOpts( call sites, found ${scan.sites.length}`)
+  for (const s of scan.sites) {
+    if (!s.receiver) out.push(`#199: builderOpts( at line ${s.line} is not a direct argument of a plain call${s.via ? ` (it is inside .${s.via}( )` : ''}`)
+    else if (s.receiver !== 'runCodeAgent' && s.receiver !== 'runFixer') out.push(`#199: a builder (code-changing) agent must start through runCodeAgent, not ${s.receiver}. Line ${s.line}.`)
   }
   return out
 }
 // Sync resolve passes a plain opts object, not builderOpts(, so it is found by its label.
-// hits: offsets of the label in code (a label in a comment, string or template text is dropped). token: the call token before the one hit, or null.
-const syncResolveToken = (src, masked, spans) => {
-  if (!Array.isArray(spans)) throw new Error('syncResolveToken: spans is required')
+// Returns { hits, problem, receiver }. hits: offsets of the label in code; a label in a comment, string or template text is dropped (#261).
+// receiver: the call that holds the label (#262), or null when there is a problem.
+const SYNC_LABEL = "L(q, 'sync: resolve')"
+const syncResolveReceiver = (src, scan = callScan(src)) => {
+  if (!scan || !Array.isArray(scan.spans)) throw new Error('syncResolveReceiver: a scan with regex spans is required')
+  if (scan.masked === null) return { hits: [], problem: READ_FAIL(scan.end), receiver: null }
   const hits = []
-  const problem = regexCallProblem(src, masked, spans)
-  const label = "L(q, 'sync: resolve')"
-  for (let at = src.indexOf(label); at >= 0; at = src.indexOf(label, at + 1)) if (masked.startsWith("L(q, '", at)) hits.push(at)
-  return { hits, problem, token: hits.length === 1 && !problem ? lastCallToken(masked, 0, hits[0]) : null }
+  for (let at = src.indexOf(SYNC_LABEL); at >= 0; at = src.indexOf(SYNC_LABEL, at + 1)) if (scan.masked.startsWith("L(q, '", at)) hits.push(at)
+  const problem = regexCallProblem(src, scan.masked, scan.spans) ||
+    (hits.length === 0 ? 'the sync: resolve label was not found' : hits.length > 1 ? 'the sync: resolve label was found more than once' : null) ||
+    (scan.ok ? null : UNBALANCED(scan.end))
+  return { hits, problem, receiver: problem ? null : scan.receiverAt(hits[0]) }
 }
+cases_.push(['#262: call_scan.mjs reads strings, comments, regex and templates', async () => {
+  // Each decoy is an unclosed timed( before builderOpts( inside a runCodeAgent( call. A scanner that does not skip the decoy gives the wrong receiver.
+  const forms = {
+    'double-quoted string': ['"timed("'], 'single-quoted string': ["'timed('"], template: ['`timed(`'], regex: ['/timed\\(/'],
+    'line comment': ['// timed('], 'block comment': ['/* timed( */'],
+    'escaped quotes': ["'it\\'s timed('", '"say \\"timed(\\""'], 'regex class': ['/[/(]timed(/'],
+    'nested template': ['`${`}`}timed(`'], 'escaped backtick': ['`a \\`timed( b`'],
+  }
+  for (const [name, decoys] of Object.entries(forms)) {
+    const src = `x = runCodeAgent(q,\n${decoys.join(',\n')},\nbuilderOpts(a))`
+    const r = callScan(src)
+    check(`#262 scan: ${name} is skipped`, r.ok && r.sites.length === 1 && r.sites[0].receiver === 'runCodeAgent', [r.ok, r.end, r.sites])
+  }
+  const d = callScan('z = (a) / 2 / (b); y = runCodeAgent(q, /\\)/.source, builderOpts(a))')
+  check('#262 scan: division is not a regex', d.ok && d.sites.length === 1 && d.sites[0].receiver === 'runCodeAgent', [d.end, d.sites])
+  const k = callScan('return /\\(/.test(s) ? runCodeAgent(q, p, builderOpts(a)) : 0')
+  check('#262 scan: a regex after a keyword is skipped', k.ok && k.sites.length === 1 && k.sites[0].receiver === 'runCodeAgent', [k.end, k.sites])
+  const neg = callScan('x = runCodeAgent(q,\ntimed(q,\nbuilderOpts(a)))')
+  check('#262 scan: negative control, a plain timed( receives the options', neg.ok && neg.sites.length === 1 && neg.sites[0].receiver === 'timed', [neg.end, neg.sites])
+  const b = "runCodeAgent(q, { label: L(q, 'x') })"
+  const s = callScan(b)
+  const at = b.indexOf('L(')
+  check('#262 scan: receiverAt at the L offset, at the ( and after the (', s.ok && s.receiverAt(at) === 'runCodeAgent' && s.receiverAt(at + 1) === 'runCodeAgent' && s.receiverAt(at + 2) === 'L', [s.receiverAt(at), s.receiverAt(at + 1), s.receiverAt(at + 2)])
+  const one1 = callScan('a(\'x\')')
+  check('#262 scan: the result holds the maskJs text and its regex spans (#261: one lexer)', one1.ok && one1.masked === "a(' ')" && Array.isArray(one1.spans), one1)
+  for (const bad of [')', 'a]', '}', '(]', '[)']) {
+    const r = callScan(bad)
+    check(`#262 scan: stray close ${JSON.stringify(bad)} ends not ok`, r.ok === false && /stray/.test(r.end), r)
+  }
+  // Known limit (see the call_scan.mjs header): maskJs reads a regex after ) as division. Here maskJs throws, so the scan is not ok and check 5 fails closed. Update this when the limit is fixed.
+  const lim = callScan('if (x) /\\(/.test(y); runCodeAgent(q, p, builderOpts(a))')
+  check('#262 scan: known limit, a regex after ) is misread and the scan ends not ok', lim.ok === false, lim)
+  for (const bad of ['`${', '/[abc', '/* ...', "'abc"]) {
+    const r = callScan(bad)
+    check(`#262 scan: unterminated ${JSON.stringify(bad)} ends not ok`, r.ok === false && r.end !== null && r.masked === null, r)
+  }
+}])
 // Do not remove this check in a merge. Two lexers in scripts/ci is the failure it stops (#261).
 // Returns the problem when scripts/ci/call_scan.mjs (#262) has its own lexer next to mask_js.mjs, else null.
 const lexerGuardProblem = callScanText => {
@@ -3705,48 +3813,78 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   check('#199 source: codeAgentGuard is gone', !text.includes('codeAgentGuard'))
   const agentBad = codeAgentProblems(text)
   check('#199 source (runCodeAgent): runCodeAgent is the one place that sets the flag, before timed', agentBad.length === 0, agentBad)
-  // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label, found in code only (#261).
-  let masked = null
-  const realSpans = []
-  try { masked = maskJs(text, realSpans) } catch (e) { check(`#261: quest.js could not be read as code (${e.message})`, false) }
-  if (masked !== null) {
-    check('#261 self-test: in the masked quest.js code stays and prompt text is blank', masked.includes('function runCodeAgent(') && !masked.includes('You are the implementer for issue'))
-    const sr = syncResolveToken(text, masked, realSpans)
-    check('#261 source: no regex literal in quest.js holds a call name', sr.problem === null, sr.problem)
-    check(`#199 source: the sync: resolve label is found exactly once in code (found ${sr.hits.length})`, sr.hits.length === 1)
-    check('#199 source: sync: resolve starts through runCodeAgent, not timed', sr.token === 'runCodeAgent', sr.token)
+  // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label, found in code only (#261), in the exact call that holds it (#262).
+  const real = callScan(text)
+  if (real.masked === null) check(`#261: quest.js could not be read as code (${real.end})`, false)
+  else {
+    check('#261 self-test: in the masked quest.js code stays and prompt text is blank', real.masked.includes('function runCodeAgent(') && !real.masked.includes('You are the implementer for issue'))
+    const rp = regexCallProblem(text, real.masked, real.spans)
+    check('#261 source: no regex literal in quest.js holds a call name', rp === null, rp)
+    check('#262 source: the scan of quest.js ended balanced', real.ok, real.end)
+    const sync = syncResolveReceiver(text, real)
+    check(`#199 source: the sync: resolve label is found exactly once in code (found ${sync.hits.length})`, sync.hits.length === 1)
+    check('#199 source: sync: resolve starts through runCodeAgent, not timed', sync.receiver === 'runCodeAgent', sync.problem || sync.receiver)
   }
   // Self-test of builderCallProblems on synthetic text, so check 5 is shown able to fail.
   const syn = (...ls) => builderCallProblems(ls.join('\n'))
   check('#199 self-test: timed( before builderOpts( is a problem', syn('x = timed(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 1)
-  check('#199 self-test: no token before builderOpts( is a problem', syn('x = builderOpts(a)', 'y = runCodeAgent(q, p, builderOpts(b))').some(m => /no call token/.test(m)))
+  check('#199 self-test: no token before builderOpts( is a problem', syn('x = builderOpts(a)', 'y = runCodeAgent(q, p, builderOpts(b))').some(m => /not a direct argument/.test(m)))
   check('#199 self-test: one call site is too few', syn('x = runCodeAgent(q, p, builderOpts(a))').some(m => /expected at least two/.test(m)))
   check('#199 self-test: runCodeAgent( and runFixer( are clean', syn('x = runCodeAgent(q, p, builderOpts(a))', 'y = runFixer(q, p, builderOpts(b))').length === 0)
   check('#199 self-test: a function builderOpts( definition is skipped', syn('function builderOpts(a) {}', 'x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
-  const one = (...ls) => syn(...ls, 'z = runCodeAgent(q, p, builderOpts(c))')
+  // #262: the call that receives the options is found by position, not by the nearest name.
+  const OK2 = 'z = runCodeAgent(q, p, builderOpts(c))'
+  const one = (name, lines, re, count = 1) => { const r = syn(...lines, OK2); check(`#262 self-test: ${name}`, r.length === count && (count === 0 || re.test(r[0])), r) }
+  one('a valid call nearby does not hide a wrong call', ['x = timed(q, `${runCodeAgent(q, p, o)}`, builderOpts(a))'], /not timed/)
+  one('a wrong call nearby does not fail a valid call', ['x = runCodeAgent(q, `${timed(q, p, o)}`, builderOpts(a))'], null, 0)
+  const ln = syn('y = runCodeAgent(q, p, builderOpts(b))', 'x = timed(q, p, builderOpts(a))', 'z = runFixer(q, p, builderOpts(c))')
+  check('#262 self-test: the line number is the line of the wrong call', ln.length === 1 && /not timed\. Line 2\./.test(ln[0]), ln)
+  one('an object argument is not a direct argument', ['runCodeAgent(q, p, o, { x: builderOpts(a) })'], /not a direct argument/)
+  one('a member call is not a plain call', ['x = obj.runCodeAgent(q, p, builderOpts(a))'], /not a direct argument of a plain call \(it is inside \.runCodeAgent\( \)/)
+  one('an optional member call is not a plain call', ['x = obj?.runCodeAgent(q, p, builderOpts(a))'], /not a direct argument/)
+  one('an optional call of the helper is found and is a problem', ['x = timed(q, p, builderOpts?.(a))'], /not timed/)
+  one('an alias of the helper is not a direct argument', ['const bo = builderOpts', 'x = timed(q, p, bo(a))'], /not a direct argument/)
+  one('a keyword before ( is not a call', ['if (builderOpts(a)) {}'], /not a direct argument/)
+  one('an arrow body is not a direct argument', ['runCodeAgent(q, p, () => { const o = builderOpts(b); return timed(q, p, o) })'], /not a direct argument/)
+  one('the real form with a conditional is clean', ['runFixer(q, p, plan ? opts : builderOpts(q, opts), { tally: x })'], null, 0)
+  one('a wrapped helper is a problem and names assign', ['runCodeAgent(q, p, Object.assign(builderOpts(a)))'], /assign/)
+  const ub = syn('x = runCodeAgent(q, p, builderOpts(a)', 'y = runFixer(q, p, builderOpts(b))')
+  check('#262 self-test: an unbalanced source gives one did-not-end-balanced problem', ub.length === 1 && /did not end balanced/.test(ub[0]) && ub[0].includes("open '('"), ub)
+  const sr = (...ls) => syncResolveReceiver(ls.join('\n'))
+  check('#262 self-test: sync resolve inside runCodeAgent', sr("runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").receiver === 'runCodeAgent')
+  check('#262 self-test: sync resolve inside timed with a runCodeAgent template nearby', sr("timed(q, `${runCodeAgent(q, p, o)}`, { label: L(q, 'sync: resolve') })").receiver === 'timed')
+  check('#262 self-test: sync resolve after a comment line uses raw offsets', sr('// a comment line', "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").receiver === 'runCodeAgent')
+  check('#262 self-test: sync resolve inside an arrow body block has no receiver', sr("runCodeAgent(q, p, () => { const o = { label: L(q, 'sync: resolve') }; return timed(q, p, o) })").receiver === null)
+  check('#262 self-test: sync resolve inside a template ${ } has no receiver', sr("runCodeAgent(q, p, `${L(q, 'sync: resolve')}`)").receiver === null)
+  check('#262 self-test: a missing sync resolve label is a problem', /not found/.test(sr('runCodeAgent(q, p, o)').problem || ''))
+  check('#262 self-test: an unbalanced source around sync resolve is a problem', /did not end balanced/.test(sr("runCodeAgent(q, { label: L(q, 'sync: resolve') }").problem || ''))
+  check('#262 self-test: a label written twice in code is found more than once', /more than once/.test(sr("runCodeAgent(q, p, { label: L(q, 'sync: resolve') })", "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").problem || ''))
+  // The real file: pin the sites. A change to the builderOpts( sites in quest.js must update this pin on purpose.
+  if (real.masked !== null) check('#262 source: the real quest.js has two builderOpts( sites, runFixer then runCodeAgent (update this pin when the sites change)', real.ok && real.sites.length === 2 && real.sites.map(s => s.receiver).join() === 'runFixer,runCodeAgent', real.sites)
+  const withOk = (...ls) => syn(...ls, 'z = runCodeAgent(q, p, builderOpts(c))')
   // #261: a call name in prompt text does not change the result, in both directions.
   check('#261 self-test: timed( in a template after runCodeAgent( is not a problem', syn('x = runCodeAgent(q, `Do not call timed(q) here`, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
-  check('#261 self-test: runCodeAgent( in a template after timed( is a problem', one('x = timed(q, `then runCodeAgent(q) runs`, builderOpts(a))').length === 1)
-  check('#261 self-test: a division does not hide timed(', one('a = b / c; x = timed(q, p, builderOpts(a)) / 2').length === 1)
+  check('#261 self-test: runCodeAgent( in a template after timed( is a problem', withOk('x = timed(q, `then runCodeAgent(q) runs`, builderOpts(a))').length === 1)
+  check('#261 self-test: a division does not hide timed(', withOk('a = b / c; x = timed(q, p, builderOpts(a)) / 2').length === 1)
   check('#261 self-test: builderOpts( in a string, a template or a comment is not a call site', ["x = runCodeAgent(q, 'builderOpts(', builderOpts(a))", 'x = runCodeAgent(q, `builderOpts(`, builderOpts(a))', 'x = runCodeAgent(q, p, builderOpts(a)) // builderOpts('].every(l => syn(l).some(m => /expected at least two/.test(m))))
   check('#261 self-test: a block comment with timed( between runCodeAgent( and builderOpts( is clean', syn('x = runCodeAgent(q, /* timed( */ builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
-  const ln = syn('x = runCodeAgent(q, p, builderOpts(a))', '// note', 'p = `a', 'b', 'c`', 'x = timed(q, p, builderOpts(a))')
-  check('#261 self-test: the problem names the real line number', ln.length === 1 && /Line 6\./.test(ln[0]), ln)
-  check('#261 self-test: a regex literal that holds a call name is a problem', one('x = {} / 2; y = timed(q, p, builderOpts(a)) / 3').some(m => /regex literal at line 1 holds a call name/.test(m)))
+  const ln6 = syn('x = runCodeAgent(q, p, builderOpts(a))', '// note', 'p = `a', 'b', 'c`', 'x = timed(q, p, builderOpts(a))')
+  check('#261 self-test: the problem names the real line number', ln6.length === 1 && /Line 6\./.test(ln6[0]), ln6)
+  check('#261 self-test: a regex literal that holds a call name is a problem', withOk('x = {} / 2; y = timed(q, p, builderOpts(a)) / 3').some(m => /regex literal at line 1 holds a call name/.test(m)))
   const sp5 = []
   maskJs('x = {} / 2; y = timed(q, p, builderOpts(a)) / 3', sp5)
   check('#261 self-test: a false regex gives one span', sp5.length === 1, sp5)
   check('#261 self-test: a regex misread after ) can add a problem but not hide a clean result', syn('if (x) /timed(/.test(s); x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length <= 1 && syn('y = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
   // The sync resolve label, on synthetic text.
-  const syTry = src => { try { const sp = []; return syncResolveToken(src, maskJs(src, sp), sp) } catch (e) { return { hits: [], problem: null, token: null, error: e.message } } }
-  const sy = syTry
+  const sy = src => syncResolveReceiver(src)
+  const syTry = sy
   const syr = sy("runCodeAgent(a); x = {} / timed(b) / 2; y(q, { label: L(q, 'sync: resolve') })")
-  check('#261 self-test: a regex span that holds a call name stops the sync resolve check', !syr.error && typeof syr.problem === 'string' && syr.hits.length === 1 && syr.token === null, syr)
-  check('#261 self-test: syncResolveToken without the regex spans throws', (() => { try { syncResolveToken('x', 'x'); return false } catch (e) { return /spans is required/.test(e.message) } })())
-  check('#261 self-test: sync resolve after runCodeAgent( with timed( in a template gives runCodeAgent', sy("runCodeAgent(q, `do not call timed(q)`, { label: L(q, 'sync: resolve') })").token === 'runCodeAgent')
-  check('#261 self-test: sync resolve after timed( with runCodeAgent( in a template gives timed', sy("timed(q, `then runCodeAgent(q)`, { label: L(q, 'sync: resolve') })").token === 'timed')
+  check('#261 self-test: a regex span that holds a call name stops the sync resolve check', typeof syr.problem === 'string' && /regex literal/.test(syr.problem) && syr.hits.length === 1 && syr.receiver === null, syr)
+  check('#261 self-test: syncResolveReceiver without the regex spans throws', (() => { try { syncResolveReceiver('x', { masked: 'x' }); return false } catch (e) { return /spans is required/.test(e.message) } })())
+  check('#261 self-test: sync resolve after runCodeAgent( with timed( in a template gives runCodeAgent', sy("runCodeAgent(q, `do not call timed(q)`, { label: L(q, 'sync: resolve') })").receiver === 'runCodeAgent')
+  check('#261 self-test: sync resolve after timed( with runCodeAgent( in a template gives timed', sy("timed(q, `then runCodeAgent(q)`, { label: L(q, 'sync: resolve') })").receiver === 'timed')
   const syc = sy(["// L(q, 'sync: resolve')", "p = `L(q, 'sync: resolve')`", "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })"].join('\n'))
-  check('#261 self-test: a sync resolve label in a comment or a template is not a hit', syc.hits.length === 1 && syc.token === 'runCodeAgent', syc)
+  check('#261 self-test: a sync resolve label in a comment or a template is not a hit', syc.hits.length === 1 && syc.receiver === 'runCodeAgent', syc)
   // Mutations of the real source: each replace must change the text, so a wording change in quest.js fails the check.
   const mut = (anchor, to) => {
     const n = text.split(anchor).length - 1
@@ -3759,11 +3897,11 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   check('#261 mutation: the fixer started through timed( gives one problem', builderCallProblems(m2.src).length === 1, { n: m2.n, problems: builderCallProblems(m2.src) })
   const m3 = mut('Resolve the merge of ', 'timed(q) Resolve the merge of ')
   const m3m = syTry(m3.src)
-  check('#261 mutation: timed( in the sync resolve prompt still gives runCodeAgent', m3m.token === 'runCodeAgent', { n: m3.n, ...m3m })
+  check('#261 mutation: timed( in the sync resolve prompt still gives runCodeAgent', m3m.receiver === 'runCodeAgent', { n: m3.n, ...m3m })
   const m4 = mut('const r = await runCodeAgent(q, `${brief(q)}\nResolve the merge of', 'const r = await timed(q, `${brief(q)}\nResolve the merge of')
   const m4m = syTry(m4.src)
-  check('#261 mutation: sync resolve started through timed( gives timed', m4m.token === 'timed', { n: m4.n, ...m4m })
-  const bad = builderCallProblems(text)
+  check('#261 mutation: sync resolve started through timed( gives timed', m4m.receiver === 'timed', { n: m4.n, ...m4m })
+  const bad = builderCallProblems(text, real)
   check('#199 source (builderOpts): every builderOpts( call starts through runCodeAgent or runFixer', bad.length === 0, bad)
   // Self-test of codeAgentProblems on synthetic text, so each rule is shown able to fail.
   const agentSyn = (...ls) => codeAgentProblems(ls.join('\n'))
@@ -4464,6 +4602,20 @@ cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async (
   g.done()
   check('trial: a reviewer error in a parallel round waits for the trial, then the quest ends with error and no fixer runs', boom.has(/trial 2: runner$/) && Number.isFinite(boom.endSeq(/trial 2: runner$/)) && boom.q(1).result === 'error' && !boom.has(/build fix r2$/), [boom.q(1).result, boom.calls.map(c => c.label)])
 }])
+cases_.push(['#257: the tool cap reserve is one helper', async () => {
+  const pos = n => Number.isInteger(n) && n > 0
+  check('#257 reserve: the two numbers are positive integers below the agent cap', pos(P.TOOL_RESERVE_MIN) && pos(P.TOOL_RESERVE_PER_QUEST) && P.TOOL_RESERVE_MIN < P.AGENT_LIMIT, [P.TOOL_RESERVE_MIN, P.TOOL_RESERVE_PER_QUEST, P.AGENT_LIMIT])
+  check('#257 reserve: no running quest gives the minimum', P.toolReserve(0) === P.TOOL_RESERVE_MIN, P.toolReserve(0))
+  const k = Math.floor(P.TOOL_RESERVE_MIN / P.TOOL_RESERVE_PER_QUEST)
+  check('#257 reserve: the minimum holds up to the crossover', P.toolReserve(k) === P.TOOL_RESERVE_MIN, [k, P.toolReserve(k)])
+  check('#257 reserve: past the crossover the reserve grows with each quest', P.toolReserve(k + 1) === P.TOOL_RESERVE_PER_QUEST * (k + 1), [k, P.toolReserve(k + 1)])
+  // Known gap: no harness run drives a batch above the crossover (k + 1 quests) through limitWhy; the regexes below pin the wiring.
+  const i0 = text.indexOf('function limitWhy('), i1 = text.indexOf('function limitCheck(')
+  check('#257 reserve: limitWhy is found before limitCheck', i0 >= 0 && i1 > i0, [i0, i1])
+  const body = text.slice(i0, i1)
+  check('#257 reserve: limitWhy calls toolReserve(running)', /AGENT_LIMIT - calls < toolReserve\(running\)/.test(body), body.slice(0, 200))
+  check('#257 reserve: limitWhy holds no inline copy of the reserve', !/\*\s*running|running\s*\*|TOOL_RESERVE_/.test(body))
+}])
 cases_.push(['#212: docs reserve figures match roundMix', async () => {
   const mx = MIX_()
   const bm = BUILD_MIX_(mx)
@@ -4471,10 +4623,11 @@ cases_.push(['#212: docs reserve figures match roundMix', async () => {
   const flat = docsRaw.replace(/\s+/g, ' ')
   check('#212 docs: docs/quest.md names the default round size', flat.includes(`one round is ${P.mixCalls(mx)} calls`), P.mixCalls(mx))
   check('#212 docs: the cost example matches mixUsd', [`one round costs about $${ru.toFixed(2)}`, `about $${bu.toFixed(2)}`, `at most $${(15 - bu).toFixed(2)}`, `after about $${(15 - ru).toFixed(2)}`].every(t => flat.includes(t)) && bu > 10, [ru, bu])
-  // The figures 40 and 6 must match Math.max(40, 6 * running) in limitWhy (src/workflows/quest.js).
-  const toolText = 'The Workflow tool cap keeps back at least 40 calls, or 6 for each running quest when that is more'
+  const mk = (min, per) => `The Workflow tool cap keeps back at least ${min} calls, or ${per} for each running quest when that is more`
+  const toolText = mk(P.TOOL_RESERVE_MIN, P.TOOL_RESERVE_PER_QUEST)
   const questText = 'limits (`budget.max_agents_per_quest`, `budget.max_usd_per_quest`) keep back one round'
-  check('#212 docs: the tool cap reserve is pinned', flat.includes(toolText), toolText)
+  check('#212 docs: the tool cap reserve matches TOOL_RESERVE_MIN and TOOL_RESERVE_PER_QUEST (#257)', flat.includes(toolText), toolText)
+  check('#212 docs: a wrong tool cap reserve is not in the guide (#257)', !flat.includes(mk(P.TOOL_RESERVE_MIN + 1, P.TOOL_RESERVE_PER_QUEST)) && !flat.includes(mk(P.TOOL_RESERVE_MIN, P.TOOL_RESERVE_PER_QUEST + 1)))
   check('#212 docs: the quest limits keep back one round', flat.includes(questText), questText)
   check('#212 docs: the run limits keep back one round for each running quest', flat.includes('keep back the same amount for each quest that runs at the time of the check, and at least one'))
 }])
