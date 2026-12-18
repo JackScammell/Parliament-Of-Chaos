@@ -40,6 +40,8 @@ const DEFAULTS = {
   cleanup: { after_merge: true },
   // session.naming: used by commands/quest.md steps 8 and 9 and by src/hooks/name_session.sh, not by this script; listed so resolveCharter validates it (#142).
   session: { naming: true },
+  // dungeon_master.ready_label: used by commands/dungeon-master.md, not by this script; listed so resolveCharter validates it (#125).
+  dungeon_master: { ready_label: 'ready' },
   // ward.enabled: used by commands/quest.md and src/ward/ward-pass.md, not by this script; listed so resolveCharter validates it (#121).
   ward: { enabled: false },
   trial: {
@@ -69,6 +71,7 @@ const CHARTER_KEYS = [
   'writing.rules',
   'batch.max_issues', 'batch.append_only',
   'cleanup.after_merge',
+  'dungeon_master.ready_label',
   'ward.enabled',
   'session.naming', // also read by awk in src/hooks/name_session.sh charter_off(); keep it a plain top-level bool (fixture case 20)
   'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
@@ -77,16 +80,17 @@ const CHARTER_KEYS = [
   'trial.docs_carry',
   'budget.max_agents', 'budget.max_agents_per_quest', 'budget.max_usd', 'budget.max_usd_per_quest',
 ]
-const RESERVED_KEYS = ['lexicon', 'dungeon_master', 'scry'] // #124, #125: no warning. #122: scry is read by commands/scry.md
+const RESERVED_KEYS = ['lexicon', 'scry'] // #124: no warning. #122: scry is read by commands/scry.md
 const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the loop rule is fixed
 const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
   'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps', 'budget.max_agents', 'budget.max_agents_per_quest']
 const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge', 'ward.enabled', 'trial.docs_carry']
-// bot.* values go into agent shell commands: no leading dash (option injection), no "..", no quotes or spaces.
+// Every value that goes into an agent shell command, not only bot.*: no leading dash (option injection) and no quotes. Each rule adds its own limits.
 const BOT_SHELL = {
   'bot.author': [/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(\[bot\])?$/, 'a GitHub login'],
   'bot.workflow': [/^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._\/-]*$/, 'a workflow file name'],
   'bot.rerun_comment': [/^\/[a-z0-9-]+$/, 'a slash command such as /council'],
+  'dungeon_master.ready_label': [/^[A-Za-z0-9](?:[A-Za-z0-9 ._:\/-]{0,48}[A-Za-z0-9._:\/-])?$/, 'a label name: letters, digits, spaces and . _ : / -, not ending in a space'],
 }
 const ENUM_KEYS = {
   'plan.open_questions': ['stop', 'build_on_defaults'], 'merge.method': ['merge', 'squash', 'rebase'],

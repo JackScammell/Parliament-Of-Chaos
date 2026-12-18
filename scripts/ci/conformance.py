@@ -110,12 +110,14 @@ Checks (see --list-checks):
                              non-floor reviewers or builders); and the build
                              contract prose agrees with its machine block (the
                              Builders table, the work and fixer rules)
- 14. fixture-chain         — (#131, #121) scripts/ci/quest_fixture.sh keeps the live
+ 14. fixture-chain         — (#131, #121, #125) scripts/ci/quest_fixture.sh keeps the live
                              call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
                              bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1 and
-                             bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1,
-                             so CI runs the moot, ward, findings and notes tests
+                             bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1 and
+                             bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1,
+                             each before the final exit "$FAIL" line, so CI runs
+                             the moot, ward, findings, notes and dungeon tests
  15. command-agents        — (#228) every commands/*.md `agent:` line is
                              `chaos:<name>` and agents/<name>.md exists, so a
                              forked command loads its named agent; a command
@@ -495,6 +497,8 @@ BOM_SCAN_GLOBS = (
     # check would have passed that regression silently.
     "scripts/ci/**/*.py",
     "scripts/ci/**/*.sh",
+    "src/dungeon/**/*.py",
+    "scripts/ci/fixtures/dungeon_*.json",
     "scripts/ci/fixtures/*.txt",
     "scripts/measure/**/*.py",
     "src/hooks/**/*.sh",
@@ -1866,35 +1870,42 @@ def _replay_charter_probes(root: Path, rep: Report) -> None:
 
 
 def _replay_fixture_chain_probes(rep: Report) -> None:
-    """Check 14's detector: the real call lines pass; a comment, a call without
-    `|| FAIL=1` and a missing call each give exactly one error, with the other
-    call line live; a missing file gives one error."""
-    moot = 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1'
-    ward = 'bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1'
-    find = 'bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1'
-    notes = 'bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1'
-    cases = (
-        ("the call lines", moot + "\n" + ward + "\n" + find + "\n" + notes + "\n", 0),
-        ("a commented moot call", "# " + moot + "\n" + ward + "\n" + find + "\n" + notes + "\n", 1),
-        ("a moot call without || FAIL=1", 'bash "$SCRIPT_DIR/moot_fixture.sh"\n' + ward + "\n" + find + "\n" + notes + "\n", 1),
-        ("a missing moot call", ward + "\n" + find + "\n" + notes + "\n", 1),
-        ("a commented ward call", moot + "\n# " + ward + "\n" + find + "\n" + notes + "\n", 1),
-        ("a ward call without || FAIL=1", moot + '\nbash "$SCRIPT_DIR/ward_fixture.sh"\n' + find + "\n" + notes + "\n", 1),
-        ("a missing ward call", moot + "\n" + find + "\n" + notes + "\n", 1),
-        ("a commented findings call", moot + "\n" + ward + "\n# " + find + "\n" + notes + "\n", 1),
-        ("a findings call without || FAIL=1", moot + "\n" + ward + '\nbash "$SCRIPT_DIR/findings_fixture.sh"\n' + notes + "\n", 1),
-        ("a missing findings call", moot + "\n" + ward + "\n" + notes + "\n", 1),
-        ("a commented notes call", moot + "\n" + ward + "\n" + find + "\n# " + notes + "\n", 1),
-        ("a notes call without || FAIL=1", moot + "\n" + ward + "\n" + find + '\nbash "$SCRIPT_DIR/notes_checklist_fixture.sh"\n', 1),
-        ("a missing notes call", moot + "\n" + ward + "\n" + find + "\n", 1),
+    """Check 14's detector: the good file passes; for each call a comment, a
+    call without `|| FAIL=1`, a call after the exit line and a missing call
+    each give exactly one error, with the other call lines live; a file with no
+    exit line and a missing file give one error."""
+    calls = {
+        "moot": 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1',
+        "ward": 'bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1',
+        "findings": 'bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1',
+        "notes": 'bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1',
+        "dungeon": 'bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1',
+    }
+    end = 'exit "$FAIL"'
+
+    def body(**changes: str | None) -> str:
+        lines = [changes.get(k, v) for k, v in calls.items()]
+        return "\n".join(x for x in lines if x is not None) + "\n" + end + "\n"
+
+    cases: list[tuple[str, str | None, int]] = [("the good file", body(), 0)]
+    for k, v in calls.items():
+        bare = v.replace(" || FAIL=1", "")
+        cases += [
+            (f"a commented {k} call", body(**{k: "# " + v}), 1),
+            (f"a {k} call without || FAIL=1", body(**{k: bare}), 1),
+            (f"a {k} call after the exit line", body(**{k: None}) + v + "\n", 1),
+            (f"no {k} call", body(**{k: None}), 1),
+        ]
+    cases += [
+        ("no exit line", "\n".join(calls.values()) + "\n", 1),
         ("no file", None, 1),
-    )
-    for name, body, want_errors in cases:
+    ]
+    for name, text, want_errors in cases:
         with tempfile.TemporaryDirectory(prefix="conformance-c14-") as tmp:
             troot = Path(tmp)
-            if body is not None:
+            if text is not None:
                 (troot / "scripts" / "ci").mkdir(parents=True)
-                (troot / "scripts" / "ci" / "quest_fixture.sh").write_text(body, encoding="utf-8")
+                (troot / "scripts" / "ci" / "quest_fixture.sh").write_text(text, encoding="utf-8")
             sub = Report()
             check_fixture_chain(troot, sub)
             if sub.count("ERROR") != want_errors:
@@ -2966,28 +2977,37 @@ def check_contracts(root: Path, rep: Report) -> None:
         rep.error(path, msg)
 
 
-MOOT_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
-WARD_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
-FINDINGS_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
-NOTES_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/notes_checklist_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
+CHAIN_CALLS = (
+    ("moot", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("ward", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("findings", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("notes_checklist", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/notes_checklist_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("dungeon", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/dungeon_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+)
+CHAIN_EXIT = re.compile(r'^[ \t]*exit[ \t]+"\$FAIL"[ \t]*$', re.MULTILINE)
 
 
 def check_fixture_chain(root: Path, rep: Report) -> None:
-    """#131, #121, #122, #229: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh, findings_fixture.sh and notes_checklist_fixture.sh, so CI runs their tests."""
+    """#131, #121, #122, #229, #125: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh,
+    findings_fixture.sh, notes_checklist_fixture.sh and dungeon_fixture.sh, each live and
+    before the final exit line, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         rep.error(rel(root, path), f"unreadable: {exc}")
         return
-    if not MOOT_CALL.search(text):
-        rep.error(rel(root, path), "quest_fixture.sh no longer runs moot_fixture.sh")
-    if not WARD_CALL.search(text):
-        rep.error(rel(root, path), "quest_fixture.sh no longer runs ward_fixture.sh")
-    if not FINDINGS_CALL.search(text):
-        rep.error(rel(root, path), "quest_fixture.sh no longer runs findings_fixture.sh")
-    if not NOTES_CALL.search(text):
-        rep.error(rel(root, path), "quest_fixture.sh no longer runs notes_checklist_fixture.sh")
+    exits = list(CHAIN_EXIT.finditer(text))
+    if not exits:
+        rep.error(rel(root, path), "quest_fixture.sh has no final exit \"$FAIL\" line")
+        return
+    final = exits[-1].start()
+    for name, pattern in CHAIN_CALLS:
+        found = pattern.search(text)
+        if not found:
+            rep.error(rel(root, path), f"quest_fixture.sh no longer runs {name}_fixture.sh")
+        elif found.start() > final:
+            rep.error(rel(root, path), f"quest_fixture.sh runs {name}_fixture.sh after the final exit line")
 
 
 LOG_NOTES_RULE = Path(".claude") / "rules" / "review-contract.md"
@@ -3803,7 +3823,7 @@ CHECKS = [
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh, findings_fixture.sh and notes_checklist_fixture.sh", check_fixture_chain),
+    ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon) before the final exit line", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
     ("quest-early-questions", "the quest command asks early questions, keeps the lock and sends answers with ids", check_quest_early_questions),

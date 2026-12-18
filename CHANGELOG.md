@@ -19,6 +19,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   asks nothing. A new `LEXICON.md` holds the terms
   of this repository. The quest agents read it. New terms go in through a pull request
   that a person merges: a quest never merges a change to `LEXICON.md`.
+- **/chaos:dungeon-master: choose and order the next batch of ready issues (#125).** The
+  command lists the open issues that are assigned to you and carry the ready label, shows
+  which are related and which share files, puts them in a safe order and asks for your yes.
+  After yes it starts `/chaos:quest` with batch 1. New charter key
+  `dungeon_master.ready_label` (default `ready`); `dungeon_master` is no longer a reserved
+  key. `/chaos:setup-charter` asks for the label. Issues that share files run in order in
+  one quest run; real stacked pull requests are not built.
+
+### Changed
+
+- **system-architect has no web or MCP tools (#125).** The agent definition now allows only
+  `Read`, `Grep` and `Glob`, and also disallows `WebFetch` and `WebSearch`, because `/chaos:dungeon-master` gives it issue text to read.
+  Every command that uses this agent loses web and MCP access through it, and its text now says
+  that it has no web access and must mark unchecked advice as "not verified". This differs from
+  the approved plan, which accepted `WebFetch` as a risk. Known limit: a small dedicated
+  read-only agent for the file guess would avoid this.
 
 ### Fixed
 
