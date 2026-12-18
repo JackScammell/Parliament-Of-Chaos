@@ -546,6 +546,11 @@ function pushedHeadNote(n, head) {
   const shown = !h ? 'none' : /^[0-9a-f]+$/.test(h) ? h.slice(0, 9) : 'invalid'
   return `#${n}: pushed head ${shown} is not a full SHA; ancestry check skipped`
 }
+// #265: the run warning when the expected head was stale and git agrees with the trial head.
+// run: the trial run number; gitHead: the head that git read (never the trial head). Shows 7 characters.
+function staleHeadNote(n, run, gitHead) {
+  return `#${n} trial ${run}: the expected head was stale; git and the trial agree on ${gitHead.slice(0, 7)}`
+}
 function HEAD_READ(q) {
   const pushed = isFullSha(q.pushedHead) ? ` Run git -C ${q.wt} merge-base --is-ancestor ${q.pushedHead} HEAD: return descends true on exit 0 and false on exit 1; on any other exit leave descends out.` : ''
   return `Read the worktree head: run git -C ${q.wt} rev-parse HEAD (return it as head, the full 40-character SHA) and git -C ${q.wt} symbolic-ref --short -q HEAD (return it as branch, "" when it prints nothing).${pushed} The quest branch is \`${q.branchName}\`. Change nothing.`
@@ -2861,7 +2866,7 @@ async function runTrial(q, ctx) {
     const c = headCheck({ expected: q.head, measured: first.head, read, branch: q.branchName, pushed: q.pushedHead })
     if (c === 'moved') throw movedStop(q.head, read.head)
     if (c === 'adopt') {
-      warnings.push(`#${q.n} trial ${first.run}: the expected head was stale; git and the trial agree on ${read.head.slice(0, 7)}`)
+      warnings.push(staleHeadNote(q.n, first.run, read.head))
       q.head = read.head
       delete first.headDiff
       delete first.expected

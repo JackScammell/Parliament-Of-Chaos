@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- /chaos:quest test: the stale-head warning test runs the code (#265). The warning text is now in the helper `staleHeadNote()`, which gets only the git head. The quest-run test checks the exact warning. The warning text does not change.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed
