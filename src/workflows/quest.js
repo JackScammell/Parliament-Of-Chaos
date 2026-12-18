@@ -913,7 +913,7 @@ function timeline(marks) {
 // ---- quest log (#131) ----
 // The log holds numbers and fixed codes only. Every rule matches the whole value (RegExp.test
 // with no m flag, so $ does not take a trailing newline) and only ASCII digits. quest_log.py
-// keeps a copy of the four rules and the loop-reason rule; scripts/ci/fixtures/quest_log_rules.json tests both copies.
+// keeps a copy of the four rules, the loop-reason rule and the step rule; scripts/ci/fixtures/quest_log_rules.json tests both copies.
 const LOG_CODE = /^[a-z][a-z0-9-]{0,40}$/
 const LOG_TOKEN = /^[A-Z][A-Z-]{0,39}$/
 const LOG_KEY = /^[a-z][a-z0-9-]{0,60}$/
@@ -944,6 +944,14 @@ function logAgent(text) {
 function logReason(text) {
   const c = logCode(text)
   return c !== null && c.endsWith('-not-converged') ? 'not-converged' : c
+}
+// #298: a step label (the text after "#<n> "): a fixed first word, then "[:] <token>" parts, then an optional
+// (retry) or (fallback). Any other label is "unknown", so a path, an email address or text with upper case or other punctuation cannot pass.
+// Lower-case words after the first word do pass. No caller yet: the script cannot see the flag (#298 path B); the test harness uses it.
+const LOG_STEP = /^(plan|worktree|capture|build|ship|sync|bot|bot-fix|trial|after|stash|follow-ups)(:? [a-z0-9-]+)*( \((retry|fallback)\))?$/
+function logStep(text) {
+  const s = String(text)
+  return s.length <= 80 && LOG_STEP.test(s) ? s : 'unknown'
 }
 function logInt(v) {
   return Number.isInteger(v) && v >= 0 ? v : null

@@ -19,7 +19,7 @@ def check(name, cond, extra=None):
 
 fx = os.path.join(root, "scripts", "ci", "fixtures")
 ok = json.load(open(os.path.join(fx, "quest_log_ok.json")))
-rules = {"code": ql.log_code, "token": ql.log_token, "key": ql.log_key, "agent": ql.log_agent, "loop-reason": ql.log_reason}
+rules = {"code": ql.log_code, "token": ql.log_token, "key": ql.log_key, "agent": ql.log_agent, "step": ql.log_step, "loop-reason": ql.log_reason}
 for c in json.load(open(os.path.join(fx, "quest_log_rules.json"))):
     got = rules[c["rule"]](c["input"])
     check("rule %s %r" % (c["rule"], c["input"]), got == c["expected"], got)
@@ -66,6 +66,17 @@ cb = block(cr.stdout) if cr.returncode == 0 else {}
 check("render CLI: --stop with no --log", cr.returncode == 0 and cb.get("outcome") == "error" and cb.get("stop_reason") == "workflow-error"
       and cb.get("run_seconds") == 5400 and cb.get("loops") == {"plan": [], "build": [], "bot_fix": []}, cr.stdout + cr.stderr)
 
+# flagged results (#298)
+fr = lambda *a: block(cli(*a).stdout)["flagged_results"]
+check("render --flagged: a bad label becomes unknown", fr("--stop", "workflow-error", "--flagged", "bot wait 3", "--flagged", "bad label; rm -rf") == ["bot wait 3", "unknown"])
+check("render --flagged: duplicates drop before log_step", fr("--stop", "workflow-error", "--flagged", "a; x", "--flagged", "b@c", "--flagged", "bot wait 3", "--flagged", "bot wait 3") == ["unknown", "unknown", "bot wait 3"])
+check("render --flagged: only the last 20 stay", fr("--stop", "workflow-error", *[x for i in range(25) for x in ("--flagged", "bot wait %d" % i)]) == ["bot wait %d" % i for i in range(5, 25)])
+check("render: no --flagged gives an empty list", fr("--stop", "workflow-error") == [])
+check("table: a stopped run with no flag read shows unknown, not none", "| Flagged results | unknown |" in cli("--stop", "stopped-by-person").stdout)
+check("table: a stopped run shows a flag that was read", "| Flagged results | 1: bot wait 3 |" in cli("--stop", "workflow-error", "--flagged", "bot wait 3").stdout)
+check("render --flagged: merges with the log value", fr("--log", lf, "--flagged", "trial: sweep") == ["trial: sweep"])
+check("table: the Flagged results row", "| Flagged results | 2: bot wait 3, unknown |" in render(dict(ok, flagged_results=["bot wait 3", "x; y"])) and "| Flagged results | none |" in render(ok))
+
 # parse
 def comment(raw, assoc="OWNER", at="2026-01-02T00:00:00Z", body=None):
     return {"author_association": assoc, "created_at": at, "body": body if body is not None else render(raw)}
@@ -103,12 +114,12 @@ check("parse: an undated unreadable log does not hide a dated valid log", nb[0] 
 # quest.md names what the post step runs (text presence)
 qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
-               "quest_log.py\" extract", "quest_log.py\" recover", "--stop stopped-by-person", "--expect-stop", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
+               "quest_log.py\" extract", "quest_log.py\" recover", "--stop stopped-by-person", "--expect-stop", "--flagged", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
     check("quest.md names %s" % needle, needle in qm)
 # the flags quest.md names must be the flags the parser accepts
 m = re.search(r'quest_log\.py" render(.*?)> <dir>/quest-log\.md', qm, re.S)
 doc_flags = re.findall(r"--[a-z-]+", m.group(1)) if m else []
-check("quest.md: the render step names six flags", sorted(doc_flags) == ["--cc-version", "--expect-stop", "--log", "--quest-version", "--started", "--stopped"], doc_flags)
+check("quest.md: the render step names seven flags", sorted(doc_flags) == ["--cc-version", "--expect-stop", "--flagged", "--log", "--quest-version", "--started", "--stopped"], doc_flags)
 dr = cli(*[x for f in doc_flags for x in (f, lf if f == "--log" else ("approved" if f == "--expect-stop" else "2026-01-01T00:00:00Z"))])
 check("quest.md: the render step flags are accepted by quest_log.py", dr.returncode == 0 and bool(m), dr.stderr)
 sr = cli("--stop", "workflow-error")

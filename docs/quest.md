@@ -933,21 +933,34 @@ codes, so it holds no transcript text and no personal data:
   the count of reviewer agents that started (`reviewer_runs`, and `reviewers` in each
   loop entry; see "Reviewer count" below),
   and the seconds each stage took.
+- the flagged results (`flagged_results`, #298): the step labels of the agents whose
+  result auto mode flagged, for example `bot wait 3` (a fixed shape of at most 80
+  characters; any other label is `unknown`; duplicates drop first; at most 20, the
+  last ones). The script cannot see the flag while it runs, so command step 9 reads
+  the flag lines from the run output when the run returns, passes each label with
+  `--flagged`, adds `; flagged by auto mode: <k> (<labels>)` to the quest line and posts
+  a comment on the PR that asks a person to check the flagged step. The reason text
+  of the flag is never copied. **Known limit:** a quest can merge before step 9
+  reads the flag, because the script has no in-run sign. Then the PR comment says
+  that the PR merged before the check, and the issue is only marked.
 - `last_stage` (the last stage the run reached, from its run log; null in a log from
   `quest.js`) and `unknown`: the names of the values a stopped run could not read.
   The table shows `unknown` for each of them, never `none` or `no`. The names are `pr`,
   `unpushed_fixes`, `last_stage`, `loops_plan`, `loops_build`, `loops_bot_fix`,
   `bot_rounds`, `fallbacks`, `crashes`, `known_limits`, `flaky_checks`, `reviewer_runs`,
-  `stage_seconds`, `trial_seconds`, `files_seconds`, `round_seconds`, `verdicts`,
+  `flagged_results`, `stage_seconds`, `trial_seconds`, `files_seconds`, `round_seconds`, `verdicts`,
   `bot_verdicts` and `low_limits`. A log without the key reads as an empty list.
 
 There is no `tokens` key: the Workflow result gives no token counts today.
 
 **How the privacy rule works.** The script records the log in an allow-list.
-`src/workflows/quest_log.py render` checks every value again with the same four
-rules and drops what does not fit: a code is `[a-z][a-z0-9-]{0,40}`, a verdict
+`src/workflows/quest_log.py render` checks every value again with the same
+rules and drops what does not fit (a flagged step label that does not fit becomes
+`unknown`; it is not dropped): a code is `[a-z][a-z0-9-]{0,40}`, a verdict
 token is `[A-Z][A-Z-]{0,39}` (else `OTHER`), a verdict key is
-`[a-z][a-z0-9-]{0,60}` and a fallback agent is `grumpy-[a-z-]+`. The error
+`[a-z][a-z0-9-]{0,60}`, a fallback agent is `grumpy-[a-z-]+`, and a step label is a fixed first word,
+then `[:] [a-z0-9-]+` parts and an optional `(retry)` or `(fallback)`, at most 80
+characters (else `unknown`). The error
 message of a failed quest is never copied. `scripts/ci/fixtures/quest_log_rules.json`
 tests both copies of the rules.
 
@@ -975,7 +988,8 @@ highest round number seen in the review files, the parliament findings file and 
 the diff file, so a build round counts once its diff file exists, and a trailing plan
 round with only parliament reviewers and no parliament findings can be missed.
 `bot_rounds` is the PR-wide count of bot reviews. In a recovered log it is the highest bot round file found, so it can be lower than the real count. The table shows recovered plan and build rounds as `at least <n> (stopped)`. When `recover` exits 2, the command
-runs `render --stop <code>` with no `--log`, which lists every value as `unknown`. A resumed run posts a new log, and the
+runs `render --stop <code>` with no `--log`, which lists every value as `unknown`. Both
+renders get `--flagged` for each flagged step (#298); with no `--flagged`, the flagged results of a stopped run show as `unknown`. A resumed run posts a new log, and the
 moot uses the newest log of each issue. There is no log for `--dry-run`, for
 skipped issues, or when the Workflow tool is missing.
 
@@ -1236,7 +1250,7 @@ that skips all permission checks.**
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
-| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)` |
+| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Ward pass (only when `ward.enabled` is `true`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue create`, `gh issue comment`, `gh issue edit` (adds the marker line to the existing body; rare), `gh repo view`, `gh api graphql`, `gh api repos/<owner>/<repo>/contents/.github/charter.yml`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label list:*)`, `Bash(gh label create ward:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(gh issue create:*)`, `Bash(gh issue comment:*)`, `Bash(gh repo view:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)` |
