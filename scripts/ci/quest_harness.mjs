@@ -3567,6 +3567,18 @@ const bodyAt = (joined, open) => {
   }
   return null
 }
+// True when the code before a call ends with a control head (if/for/while/with (...), else, do, =>), so the call on the next line is conditional.
+const controlsNext = before => {
+  const t = before.replace(/\s+$/, '')
+  if (/(?:\b(?:else|do)|=>)$/.test(t)) return true
+  if (!t.endsWith(')')) return false
+  let depth = 0
+  for (let i = t.length - 1; i >= 0; i--) {
+    if (t[i] === ')') depth++
+    else if (t[i] === '(' && --depth === 0) return /\b(?:if|for|while|with)\s*$/.test(t.slice(0, i))
+  }
+  return true // unbalanced: fail closed
+}
 const STASH_CALL = /(?<!function\s+)\bstashDueSet\s*\(/g
 // Returns the problems of the runCodeAgent source check: it is the one place that sets the flag, at the top level of its body, before timed(.
 const codeAgentProblems = src => {
@@ -3587,7 +3599,7 @@ const codeAgentProblems = src => {
   const at = inBody[0]
   const before = body.masked.slice(0, at)
   if (before.split('{').length - before.split('}').length !== 1) out.push('#199: runCodeAgent must call stashDueSet at the top level of its body')
-  if (!/(?:[{};]|\n)[ \t]*$/.test(before)) out.push('#199: runCodeAgent must call stashDueSet as its own statement')
+  if (!/(?:[{};]|\n)[ \t]*$/.test(before) || controlsNext(before)) out.push('#199: runCodeAgent must call stashDueSet as its own statement')
   const arg = /\bstashDueSet\s*\(\s*STASH\s*,\s*([A-Za-z_$][\w$]*)\s*\)/y
   arg.lastIndex = at
   const am = arg.exec(body.masked)
@@ -3661,6 +3673,9 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   flagged('a braced closure', agentSyn('function runCodeAgent(q, p, o, x) { const later = () => { stashDueSet(STASH, q) }; return timed(q, p, o, x) }'), /top level of its body/)
   flagged('a closure with no braces', agentSyn('function runCodeAgent(q, p, o, x) { const mark = () => stashDueSet(STASH, q); const r = timed(q, p, o, x); mark(); return r }'), /own statement/)
   flagged('a condition before the call', agentSyn('function runCodeAgent(q, p, o, x) { if (x) stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
+  flagged('a condition on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  if (x)\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
+  flagged('an else on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  if (x) { o = 1 } else\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
+  flagged('an arrow on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  const mark = () =>\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
   flagged('a short-circuit call', agentSyn('function runCodeAgent(q, p, o, x) { x && stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
   // The call count is not comment-aware inside the body: it fails closed, on purpose.
   flagged('a block comment in the body that names the call is counted on purpose', agentSyn('function runCodeAgent(q, p, o, x) { /* stashDueSet(STASH, q) */ stashDueSet(STASH, q); return timed(q, p, o, x) }'), /called from 2 places/)
