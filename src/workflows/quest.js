@@ -724,7 +724,7 @@ function trialStale(trial, head) {
   const t = String(trial.head || '')
   return !(t.length >= 7 && sameHead(t, String(head || '')))
 }
-// #194: the read-back head of the draft push. A SHA of 7 to 40 hex characters (any case, trimmed)
+// #194, #270: a pushed head that an agent read back (draft, ship, bot round, unpushed push, resume). A SHA of 7 to 40 hex characters (any case, trimmed)
 // gives the lower-case SHA; any other value gives ''.
 function readBackHead(v) { const h = String(v || '').trim().toLowerCase(); return /^[0-9a-f]{7,40}$/.test(h) ? h : '' }
 // #254: a short head that may go into a git command: 7 to 39 lower-case hex characters.
@@ -1559,7 +1559,7 @@ const warnings = resolved.warnings.slice()
 // Mechanics calls such as this one use call() and are not timed, like readHead().
 // #270: callers are shipDraft() and storeReadBackHead() (ship, bot-round push, push of unpushed commits, resume).
 // The sync push needs no call: its FULL_SHA check throws first. step and phase name the run-log label.
-async function resolvedHeadOrWarn(q, head, step = 'ship', phase = 'Ship') {
+async function resolvedHeadOrWarn(q, head, step, phase) {
   if (isFullSha(head)) return head
   if (!SHORT_SHA.test(String(head || ''))) return head
   let r = null
@@ -1586,13 +1586,13 @@ function storePushedHead(q, head) {
   const w = pushedHeadNote(q.n, head)
   if (w && !warnings.includes(w)) warnings.push(w)
 }
-// #270: every read-back pushed head is stored through this one step: a short id is resolved first, then stored.
+// #270: the ship, bot-round, unpushed-push and resume heads are stored through this one step: a short id is resolved first, then stored.
+// shipDraft() resolves its own head (its fallback is the round-limit head).
 // A value that is not 7 to 40 hex characters goes in unchanged, so the #196 warning stays as it was.
 async function storeReadBackHead(q, raw, step, phase) {
   const head = await resolvedHeadOrWarn(q, readBackHead(raw) || raw, step, phase)
   q.head = head
   storePushedHead(q, head)
-  return head
 }
 // #183: the expected USD of one call in each price group, from Step 7a (review-contract.md "Cost estimate" step 6).
 // Not valid (a missing key, a negative value, a string, all zeros): the run counts agents only.
@@ -3243,7 +3243,7 @@ async function shipDraft(q, stop) {
   const rh = readBackHead(r.head)
   const readBack = rh !== ''
   // #254: a short read-back is resolved to the full SHA with git; when that fails, pushed stays short.
-  const pushed = readBack ? await resolvedHeadOrWarn(q, rh) : q.head
+  const pushed = readBack ? await resolvedHeadOrWarn(q, rh, 'ship', 'Ship') : q.head
   q.pr = r.pr
   q.url = r.url || ''
   q.head = pushed
