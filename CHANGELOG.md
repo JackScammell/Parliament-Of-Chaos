@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest: a relaunch no longer applies answers to a changed plan (#301).** When a quest stops with plan questions, the command records the plan fingerprint (`git hash-object`). After the person answers, it checks the fingerprint and the lock before it posts the answers or relaunches. On a mismatch it stops with `plan-changed`, posts nothing more and removes only its own lock. The decisions agent checks the fingerprint again (`plan_ready.plan_sha`). A relaunch with no fingerprint works as before. New conformance checks and harness cases keep this in place.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed

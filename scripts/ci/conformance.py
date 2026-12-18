@@ -141,7 +141,12 @@ Checks (see --list-checks):
                              <!-- chaos:quest answers --> marker and "no
                              default"; the relaunch item sets a new started_at;
                              "keep the lock" comes before "Relaunch:"; Step 9
-                             and the args block show { id, question, answer }
+                             and the args block show { id, question, answer };
+                             (#301) Step 9 checks the plan (git hash-object,
+                             plan-changed, touch <dir>/lock, conditional lock
+                             removal) before the answers comment and the
+                             relaunch, and the relaunch item and the args
+                             block carry plan_sha
  18. gate-trial-split        — (#224) in .github/workflows/gate.yml the
                              trial-fixture job runs the two-copy trial test
                              behind steps.need.outputs.decision == 'run'; the
@@ -3684,6 +3689,21 @@ def quest_early_errors(text: str) -> list[str]:
     relaunch = step9.find("Relaunch:")
     if keep < 0 or relaunch < 0 or keep > relaunch:
         errs.append("Step 9 must say 'keep the lock' before the relaunch item")
+    flat9 = re.sub(r"\s+", " ", step9)
+    # #301: the plan check. The relaunch item must carry plan_sha; a Step 9-wide needle cannot see that.
+    for needle in ("git hash-object", "plan-changed", "touch <dir>/lock",
+                   "only when `cat <dir>/lock` equals the run-1 stamp",
+                   "do sub-items 3 and 4, then sub-item 6"):
+        if needle not in flat9:
+            errs.append(f"Step 9 must name `{needle}` (plan check, #301)")
+    if rl is None or "plan_sha" not in rl.group(0):
+        errs.append("the Step 9 relaunch item must send `plan_sha` in plan_ready (#301)")
+    if "plan_sha" not in text.split("### Step 9", 1)[0]:
+        errs.append("the args block must show `plan_sha` (#301)")
+    check_at = step9.find("Check the plan")
+    answers_at = step9.find("<!-- chaos:quest answers -->")
+    if check_at < 0 or relaunch < 0 or answers_at < 0 or check_at > answers_at or check_at > relaunch:
+        errs.append("Step 9 must check the plan before the answers comment and the relaunch")
     shape = "{ id, question, answer }"
     if shape not in step9:
         errs.append(f"Step 9 must show the answers shape `{shape}`")
@@ -3709,7 +3729,19 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
     swapped = tail.replace("keep the lock", "KEEPX", 1).replace("Relaunch:", "Relaunch: keep the lock", 1)
     no_stamp = re.sub(r"(Relaunch:.*?)started_at", r"\1start_time", tail, count=1, flags=re.S)
     no_shape = head.replace("{ id, question, answer }", "{ id, answer }")
+    no_sha = re.sub(r"(Relaunch:.*?)plan_sha", r"\1plan_hash", tail, count=1, flags=re.S)
+    chk_after_rl = tail.replace("Check the plan", "CHKX", 1).replace("Relaunch:", "Relaunch: Check the plan", 1)
+    chk_after_ans = tail.replace("Check the plan", "CHKX", 1).replace("<!-- chaos:quest answers -->", "<!-- chaos:quest answers --> Check the plan", 1)
+    no_touch = tail.replace("touch <dir>/lock", "refresh the lock")
+    plain_rm = re.sub(r"only when\s+`cat <dir>/lock`\s+equals\s+the\s+run-1\s+stamp", "always", tail, count=1)
+    no_ptr = tail.replace("do sub-items 3 and 4, then sub-item 6", "do sub-item 6", 1)
     cases = {
+        "relaunch without plan_sha": head + no_sha,
+        "check after Relaunch": head + chk_after_rl,
+        "check after the answers comment": head + chk_after_ans,
+        "no lock refresh": head + no_touch,
+        "plain lock removal for plan-changed": head + plain_rm,
+        "no-default path skips the check": head + no_ptr,
         "keep-the-lock after Relaunch": head + swapped.replace("KEEPX", "retain"),
         "relaunch without started_at": head + no_stamp,
         "args block without the answers shape": no_shape + tail,
