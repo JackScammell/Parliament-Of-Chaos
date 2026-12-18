@@ -1,0 +1,2 @@
+{"type": "user", "timestamp": "2026-01-02T10:15:00.000Z", "message": {"role": "user", "content": "FIXTURE-PRIVATE-MARKER"}}
+{"type": "assistant", "requestId": "d2r1", "timestamp": "2026-01-02T10:15:01.000Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "td2r1", "name": "SubagentHandback", "input": {"verdict": "APPROVE"}}], "usage": {"input_tokens": 100, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}}

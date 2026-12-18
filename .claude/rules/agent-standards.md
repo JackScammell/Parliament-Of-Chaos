@@ -40,7 +40,7 @@ Effort levels control reasoning depth and token cost. Assign based on agent role
 | Planning agents | 20 | Interactive Q&A and scoping require extended dialogue |
 | task-executor | 20 | Task-mechanics utility under senior-council; task loading + progress tracking spans many small turns |
 | Specialists | 15 | Focused domain analysis and implementation |
-| Grumpy reviewers | 5 | Concise critique: summary, issues, recommendations, verdict |
+| Grumpy reviewers | 8 | Concise critique: summary, issues, recommendations, verdict |
 
 ## Memory Scopes
 
@@ -197,7 +197,7 @@ per-member terminal-state detection table, batching, and graceful degradation â€
 > out-of-band `Monitor` watchdog (B4) in `fan-out-policy.md`, which tails `activity.jsonl`
 > alongside the session and opens a per-member circuit breaker. The watchdog cannot run inside
 > a blocked fork, which has no `Monitor` tool: there, hang protection is each reviewer's
-> `maxTurns: 5` plus the person's interrupt. Do not assume a hung member
+> `maxTurns: 8` plus the person's interrupt. Do not assume a hung member
 > will be reaped automatically; nothing reaps it.
 
 > **Prompt-standard â€” state assumptions, do not ask (B5); end with an explicit verdict (B6)**:
@@ -356,7 +356,7 @@ color: [color]
 permissionMode: default
 memory: user
 effort: medium  # logic reviewer; checklist reviewers use low
-maxTurns: 5
+maxTurns: 8
 disallowedTools:
   - Edit
   - Write
@@ -366,6 +366,8 @@ disallowedTools:
   - Agent
   - SendMessage
 ```
+
+The Fan-Out Contract of every reviewer must carry the turn plan sentence: `Turn plan: you have at most <maxTurns> turns ... Stop reading by turn <maxTurns - 2>, then write the full review ...` (conformance check 7 (f) fails without it; copy the sentence from `agents/grumpy-code-reviewer.md`).
 
 ### Planning Agent
 ```yaml

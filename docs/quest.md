@@ -182,8 +182,8 @@ repository, so no charter key changes it. In short:
 
 ## Reviewer fallback
 
-The grumpy reviewers are plugin agents (`chaos:<name>`) with at most 5 turns. A
-reviewer can use all 5 turns on reads and stop before it returns a result. When
+The grumpy reviewers are plugin agents (`chaos:<name>`) with a `maxTurns` limit (8). A
+reviewer can use all its turns on reads and stop before it returns a result. When
 a grumpy reviewer returns no result, the quest runs the same review **once**
 more as a `general-purpose` agent. That agent first reads the reviewer's role
 file, `agents/<name>.md` in the plugin, then reviews in that role. It uses
@@ -230,8 +230,10 @@ person") says so once, with no second note.
 A reviewer that falls back often has a turn budget that is too small for the
 review. In this repository's own build of `/chaos:quest`,
 `chaos:grumpy-security-nag` returned no result in 5 of 5 review rounds and
-`chaos:grumpy-standards-enforcer` in 1 of 5. The fallback lets those reviews
-finish. A change to an agent's `maxTurns` is a separate decision.
+`chaos:grumpy-standards-enforcer` in 1 of 5, both at the 5-turn limit. The fallback lets those reviews
+finish. Issue #227 raised the limit from 5 to 8 turns and gave each reviewer a
+written turn plan (stop reading by turn 6, then write the report). The fallback
+stays for the reviewers that still return no result.
 
 ## Known limits
 

@@ -31,6 +31,7 @@ python3 -I scripts/measure/subagent_cost.py            # text summary
 python3 -I scripts/measure/subagent_cost.py --json     # the same figures as JSON
 python3 -I scripts/measure/subagent_cost.py --agent-prefix chaos: --weights out=4
 python3 -I scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash   # quest council reviewers (#220)
+python3 -I scripts/measure/subagent_cost.py --resumes --max-turns 8 --session <id> --json   # reviewer slots: resumes, re-dispatches, fallbacks (#227)
 ```
 
 The script only reads files. It prints counts and ratios, never transcript text, file content

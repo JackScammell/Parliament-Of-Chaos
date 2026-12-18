@@ -1,0 +1,2 @@
+{"type": "user", "message": {"role": "user", "content": "FIXTURE-PRIVATE-MARKER"}}
+{"type": "assistant", "requestId": "f2r1", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "tf2r1", "name": "SubagentHandback", "input": {"verdict": "APPROVE"}}], "usage": {"input_tokens": 100, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}}

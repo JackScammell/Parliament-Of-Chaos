@@ -903,7 +903,7 @@ Manage background monitoring agents for continuous code oversight.
 **Default monitors**: grumpy-code-reviewer, grumpy-security-nag, grumpy-testing-tyrant.
 **Full set**: All 12 grumpy reviewers.
 
-All monitoring agents are read-only and use `maxTurns: 5`. The 3 default monitors are logic reviewers and use `effort: medium`; the checklist reviewers use `effort: low`.
+All monitoring agents are read-only and use `maxTurns: 8`. The 3 default monitors are logic reviewers and use `effort: medium`; the checklist reviewers use `effort: low`.
 
 ---
 

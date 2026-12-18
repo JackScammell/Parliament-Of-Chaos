@@ -43,7 +43,8 @@ Checks (see --list-checks):
                              NO-FINDINGS) in its own verdict instruction, and
                              instructs no binary approve/reject; and (v1.28.0)
                              its Fan-Out Contract carries the mirrored
-                             blocking-eligibility caps summary
+                             blocking-eligibility caps summary; and (#227) a
+                             turn plan that matches the reviewer maxTurns
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
                              10, 11, 12, 13 and 15 are replayed against the committed
                              probe corpus in
@@ -390,7 +391,7 @@ MAXTURNS_BY_ROLE = {
     "planning": 20,
     "task-executor": 20,
     "specialist": 15,
-    "reviewer": 5,
+    "reviewer": 8,
 }
 MEMORY_BY_ROLE = {  # reviewers accumulate cross-project review taste
     "orchestrator": "project",
@@ -693,6 +694,9 @@ FM_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:")
 # presence check, not a wording check: when a cap changes, the 12 summaries are
 # updated by hand in the same commit (output-standards.md says so).
 CAPS_MIRROR_MARKER = "blocking-eligibility caps"
+# #227: each reviewer's Fan-Out Contract carries a written turn plan whose
+# numbers follow the reviewer maxTurns: "at most N turns" and a stop turn of N - 2.
+TURN_PLAN_MARKER = "Turn plan: you have at most"
 
 
 def caps_mirror_in_contract(text: str) -> bool:
@@ -705,6 +709,26 @@ def caps_mirror_in_contract(text: str) -> bool:
     """
     heading = FANOUT_HEADING_RE.search(text)
     return bool(heading) and CAPS_MIRROR_MARKER in text[heading.start():]
+
+
+def turn_plan_in_contract(text: str, n: int) -> bool:
+    """Check 7 assertion (f): the turn plan sits inside the Fan-Out Contract.
+
+    True only when, after the heading, the marker is followed by n and the text
+    has "Stop reading by turn {n - 2}", so the plan cannot drift from maxTurns.
+    """
+    heading = FANOUT_HEADING_RE.search(text)
+    if not heading:
+        return False
+    region = text[heading.start():]
+    at = region.find(TURN_PLAN_MARKER)
+    if at < 0:
+        return False
+    plan = region[at:]
+    return (
+        re.match(re.escape(TURN_PLAN_MARKER) + rf" {n}\b", plan) is not None
+        and re.search(rf"Stop reading by turn {n - 2}\b", plan) is not None
+    )
 
 # Checks 4 and 9: the primary plugin's marketplace entry, found BY NAME. Mods
 # are appended to the same plugins[] array; nothing depends on chaos's position
@@ -723,6 +747,7 @@ VERDICT_PROBES = FIXTURES_DIR / "verdict_probes.txt"
 # revertible with the gate staying green. See the header of the file itself.
 VERDICT_REGION_PROBES = FIXTURES_DIR / "verdict_region_probes.txt"
 CAPS_MIRROR_PROBES = FIXTURES_DIR / "caps_mirror_probes.txt"
+TURN_PLAN_PROBES = FIXTURES_DIR / "turn_plan_probes.txt"
 BOM_PROBES = FIXTURES_DIR / "bom_probes.txt"
 # Checks 9 and 10 (v1.29.0): every error branch shown able to fail.
 MARKETPLACE_PROBES = FIXTURES_DIR / "marketplace_probes.json"
@@ -1476,6 +1501,17 @@ def check_reviewer_verdicts(root: Path, rep: Report) -> None:
                 "wording nits become merge blocks",
             )
 
+        # (f) The Fan-Out Contract carries the turn plan, with numbers that
+        # follow the reviewer maxTurns (#227).
+        if not turn_plan_in_contract(text, MAXTURNS_BY_ROLE["reviewer"]):
+            rep.error(
+                p,
+                f"Fan-Out Contract is missing the turn plan ({TURN_PLAN_MARKER!r} "
+                f"{MAXTURNS_BY_ROLE['reviewer']}, with 'Stop reading by turn "
+                f"{MAXTURNS_BY_ROLE['reviewer'] - 2}'). A reviewer without a turn "
+                "plan reads until the limit and returns no report",
+            )
+
         # (b)-(d) Negative — binary pairs, uncompensated gating, and the casing
         # backstops, over EVERY line including frontmatter. Only individually
         # allowlisted frontmatter matches are excused.
@@ -1959,6 +1995,33 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
                 )
         if seen_caps == 0:
             rep.error(c, "caps-mirror probe corpus contains no probes")
+
+    # --- turn-plan probes (check 7 assertion f) -------------------------
+    tp = root / TURN_PLAN_PROBES
+    t = str(TURN_PLAN_PROBES)
+    if not tp.is_file():
+        rep.error(t, "turn-plan probe corpus is missing — check 7 assertion (f) is unproven")
+    else:
+        seen_tp = 0
+        for lineno, expectation, probe in _read_probe_rows(tp):
+            if expectation not in ("PRESENT", "MISSING"):
+                rep.error(t, f"line {lineno}: expectation must be PRESENT or MISSING, found {expectation!r}")
+                continue
+            seen_tp += 1
+            found = turn_plan_in_contract(
+                probe.replace("\\n", "\n").replace("{N}", str(MAXTURNS_BY_ROLE["reviewer"]))
+                .replace("{M}", str(MAXTURNS_BY_ROLE["reviewer"] - 2)),
+                MAXTURNS_BY_ROLE["reviewer"],
+            )
+            if found != (expectation == "PRESENT"):
+                rep.error(
+                    t,
+                    f"line {lineno}: assertion (f) reported "
+                    f"{'PRESENT' if found else 'MISSING'} but the fixture expects "
+                    f"{expectation} — file {probe!r}",
+                )
+        if seen_tp == 0:
+            rep.error(t, "turn-plan probe corpus contains no probes")
 
     # --- BOM probes -----------------------------------------------------
     bp = root / BOM_PROBES
@@ -3386,6 +3449,32 @@ def check_command_agents(root: Path, rep: Report) -> None:
                           "add the Lead agent tools note")
 
 
+def quest_early_errors(text: str) -> list[str]:
+    """#226: pure check of the quest command text. Returns the error messages."""
+    errs: list[str] = []
+    m = re.search(r"^### Step 9\b.*?(?=^### Step 10\b|\Z)", text, re.S | re.M)
+    if m is None:
+        return ["no Step 9 section found"]
+    step9 = m.group(0)
+    for needle in ("AskUserQuestion", "ask_early", "plan_ready", "<!-- chaos:quest answers -->", "no default"):
+        if needle not in step9:
+            errs.append(f"Step 9 must name `{needle}` (early questions, #226)")
+    # Load-bearing phrases: "Relaunch:", "keep the lock", "no default", "started_at".
+    rl = re.search(r"Relaunch:.*?(?=\n\s*\d+\.\s|\Z)", step9, re.S)
+    if rl is None or "started_at" not in rl.group(0):
+        errs.append("the Step 9 relaunch item must set a new `started_at`")
+    keep = step9.find("keep the lock")
+    relaunch = step9.find("Relaunch:")
+    if keep < 0 or relaunch < 0 or keep > relaunch:
+        errs.append("Step 9 must say 'keep the lock' before the relaunch item")
+    shape = "{ id, question, answer }"
+    if shape not in step9:
+        errs.append(f"Step 9 must show the answers shape `{shape}`")
+    if shape not in text.split("### Step 9", 1)[0]:
+        errs.append(f"the args block must show the answers shape `{shape}`")
+    return errs
+
+
 def check_quest_early_questions(root: Path, rep: Report) -> None:
     """#226: the quest command asks early questions, keeps the lock, sends answers with ids."""
     cp = "commands/quest.md"
@@ -3393,27 +3482,25 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
     if not path.is_file():
         return
     text = path.read_text(encoding="utf-8")
-    m = re.search(r"^### Step 9\b.*?(?=^### Step 10\b|\Z)", text, re.S | re.M)
-    if m is None:
-        rep.error(cp, "no Step 9 section found")
+    for e in quest_early_errors(text):
+        rep.error(cp, e)
+    # Self-test: each defect below must make the detector report exactly one error.
+    if quest_early_errors(text):
         return
-    step9 = m.group(0)
-    for needle in ("AskUserQuestion", "ask_early", "plan_ready", "<!-- chaos:quest answers -->", "no default"):
-        if needle not in step9:
-            rep.error(cp, f"Step 9 must name `{needle}` (early questions, #226)")
-    # Load-bearing phrases: "Relaunch:", "keep the lock", "no default", "started_at".
-    rl = re.search(r"Relaunch:.*?(?=\n\s*\d+\.\s|\Z)", step9, re.S)
-    if rl is None or "started_at" not in rl.group(0):
-        rep.error(cp, "the Step 9 relaunch item must set a new `started_at`")
-    keep = step9.find("keep the lock")
-    relaunch = step9.find("Relaunch:")
-    if keep < 0 or relaunch < 0 or keep > relaunch:
-        rep.error(cp, "Step 9 must say 'keep the lock' before the relaunch item")
-    shape = "{ id, question, answer }"
-    if shape not in step9:
-        rep.error(cp, f"Step 9 must show the answers shape `{shape}`")
-    if shape not in text.split("### Step 9", 1)[0]:
-        rep.error(cp, f"the args block must show the answers shape `{shape}`")
+    step9_at = text.index("### Step 9")
+    head, tail = text[:step9_at], text[step9_at:]
+    swapped = tail.replace("keep the lock", "KEEPX", 1).replace("Relaunch:", "Relaunch: keep the lock", 1)
+    no_stamp = re.sub(r"(Relaunch:.*?)started_at", r"\1start_time", tail, count=1, flags=re.S)
+    no_shape = head.replace("{ id, question, answer }", "{ id, answer }")
+    cases = {
+        "keep-the-lock after Relaunch": head + swapped.replace("KEEPX", "retain"),
+        "relaunch without started_at": head + no_stamp,
+        "args block without the answers shape": no_shape + tail,
+    }
+    for name, bad in cases.items():
+        n = len(quest_early_errors(bad))
+        if n != 1:
+            rep.error(cp, f"quest-early-questions self-test: '{name}' gave {n} error(s), expected 1")
 
 
 # --------------------------------------------------------------------------
