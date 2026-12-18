@@ -675,6 +675,7 @@ same for the whole run. Display only (#183).
    - `#120 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again; took plan 6m. Reviewer grumpy-security-nag fell back to general-purpose 1x.`
    - `#125 → PR #134 ready; overlaps #118 (merged): run /chaos:quest #125 again; took plan 6m, build 31m`
    - `#126 → PR #135 ready; overlaps #127: run /chaos:quest #126 again after #127 merges`
+   - `#140 → PR #150 ready; built on defaults: 2`
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#129 → needs answers: 2 open questions before review (no plan posted).` (interactive session; step 9 item 0 asks)
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.` (no stage reported times, so no `took` part)
