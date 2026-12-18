@@ -3630,21 +3630,20 @@ const SW = r => r.res.warnings.filter(w => /stash entry/.test(w)).length
 const CTRL = () => ({ files: ['src/a.js'], stash: [] })
 // finalReadCase(name, diffRule, extra): a correctness REJECT in build round 1 forces the fixer
 // and then the round-2 diff read. diffRule answers that diff read in the case run.
-// One shared control run (CTRL, no extra) runs once for all cases (#264). It is read-only: a case must not change it.
+// One shared control run (CTRL, no extra) runs once for all cases (#264). It is frozen (calls and warnings), so a case cannot change it.
 // extra applies to the case run only, so the control run never shares a seam with it.
 // If the control run fails, every later #201 case fails with the same error. Look at the first failure only.
 const finalRules = d => [[/build r1: correctness$/, rejOnce], [/build r2: diff$/, d]]
 let ctrlRun = null
 let ctrlRuns = 0
-const ctrlSeen = new Set()
 const controlRun = () => {
-  if (!ctrlRun) { ctrlRuns++; ctrlRun = run(ONE, {}, finalRules(CTRL)) }
+  if (!ctrlRun) { ctrlRuns++; ctrlRun = run(ONE, {}, finalRules(CTRL)).then(x => { Object.freeze(x.calls); Object.freeze(x.res.warnings); return x }) }
   return ctrlRun
 }
 const finalReadCase = async (name, diffRule, extra = {}) => {
   const r = await run(ONE, {}, finalRules(diffRule), extra)
   const base = await controlRun()
-  ctrlSeen.add(base)
+  check(`${name}: the control quest ran once for all cases (#264)`, ctrlRuns === 1, ctrlRuns)
   check(`${name}: both runs ran the fixer and the second diff read`, [r, base].every(x => x.has(/build fix r1$/) && x.has(/build r2: diff$/)), [r, base].map(x => x.calls.map(c => c.label)))
   check(`${name}: exactly one final stash read, after the fixer and after the second diff read ends`, r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build fix r1$/) && r.startSeq(/stash: final$/) > r.endSeq(/build r2: diff$/), r.calls.map(c => c.label))
   check(`${name}: the control makes no final stash read`, !base.has(/stash: final$/), base.calls.map(c => c.label))
@@ -3663,10 +3662,6 @@ cases_.push(['#201: a diff read that started before a code agent ends after it; 
 cases_.push(['#201: a diff reply with no stash list after a fix; one final read follows', async () => {
   for (const [label, reply] of [['no stash field', { files: ['src/a.js'] }], ['stash is not a list', { files: ['src/a.js'], stash: 'x' }], ['stash is null', { files: ['src/a.js'], stash: null }], ['stash is an object', { files: ['src/a.js'], stash: {} }]])
     await finalReadCase(`#201 no list (${label})`, () => reply)
-}])
-// Keep this case after every finalReadCase caller.
-cases_.push(['#264: the final stash read tests share one control run (keep after every finalReadCase caller)', async () => {
-  check('#264 control: the control quest ran once for all cases', ctrlRuns === 1 && ctrlSeen.size === 1, [ctrlRuns, ctrlSeen.size])
 }])
 cases_.push(['#201: a diff read that starts after the flag with a list clears it; no final read', async () => {
   let seam
