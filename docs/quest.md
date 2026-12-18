@@ -19,6 +19,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Known limits](#known-limits)
 - [The trial](#the-trial)
 - [Behind or in conflict with the base branch](#behind-or-in-conflict-with-the-base-branch)
+- [Sync only with `--sync-only`](#sync-only-with---sync-only)
 - [Stop rules](#stop-rules)
 - [Accept a draft plan](#accept-a-draft-plan)
 - [A draft pull request at the build round limit](#a-draft-pull-request-at-the-build-round-limit)
@@ -410,6 +411,29 @@ At most `SYNC_MAX` (3) syncs run in one run. After the third, a check-only sync 
 current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
 resolved conflict in a protected file blocks a merge.
 
+A sync that another pull request of the same run caused does not count toward `SYNC_MAX`. The
+script counts the merges of the run. When a quest syncs after a sibling of the run merged, the
+sync is uncounted, with a limit of 2 such syncs for each quest. A pull request that a person or
+another run merged still counts toward the limit of 3. This needs `merge.allowed: true`, because
+with merges off no quest merges and the after stage does not sync. The result line notes both
+parts: `merged main into the branch (syncs: 4, after sibling merges: 1)`.
+
+### Sync only with `--sync-only`
+
+`/chaos:quest <n> <m> --sync-only` brings each open quest pull request of these issues up to date
+with the base branch. It does not plan, build, wait for the bot or merge, and it posts no quest
+log. It uses the same rules as the normal sync for changelog and version conflicts, then pushes
+the merge and posts the bot re-run comment. It does not wait for that round.
+
+- A conflict in code stops with `sync-needs-review` before any agent resolves it, and nothing is
+  pushed. A normal quest run then waits for the bot on the new code.
+- Local commits that were never pushed stop with `unpushed-local`. A normal quest run reviews
+  them first.
+- An issue with no open pull request by you is skipped with `no-open-pr`.
+- A pull request that is current gives `#<n> → PR #<p> is up to date with <base>`.
+- At the end of every run, the summary lists each pull request of the run that is in conflict
+  with the base branch, with the `--sync-only` command to fix them.
+
 ## Stop rules
 
 In the bot loop, after each bot review, in this order:
@@ -550,7 +574,9 @@ is behind, the merge agent changes nothing and reports it; the sync step
 the checks, pushes and posts the rerun comment. **That counts as a bot round.** A bot note
 that becomes a known limit with no new commit ends the bot stage in the same round, with no extra bot round. So with
 `merge.max_bot_rounds: 2`, a pull request that is behind, or that has new notes,
-after round 2 does not merge: the quest hands over.
+after round 2 does not merge: the quest hands over. A sync after a sibling merge starts a bot
+round too. That round counts toward `merge.max_bot_rounds`, so a low value can turn a merge into a
+hand-over.
 
 Every other case hands over: the quest requests `after.request_review` and marks
 a draft ready when `after.mark_ready` is true. When the script blocks a merge
@@ -630,7 +656,10 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `pr-closed` | A person closed the pull request while the quest ran. Reopen it and run `/chaos:quest` again, or leave it closed. |
 | `merge-conflict` | The base branch conflicts with the branch in a lock file or in a version file with no target version, the resolve agent could not resolve it, a path could not be read, or the resolved merge failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
 | `sync-checks-failed` | The checks failed on the merge commit of the base branch. The merge was undone and nothing was pushed. |
-| `sync-cap` | The quest ran `SYNC_MAX` (3) syncs in one run and the base branch moved again. Run `/chaos:quest` again. |
+| `sync-cap` | The quest ran `SYNC_MAX` (3) counted syncs in one run and the base branch moved again. Run `/chaos:quest` again, or `/chaos:quest <n> --sync-only` to clear a conflict at a lower cost. |
+| `sync-needs-review` | `--sync-only` found a code conflict. A code conflict needs a bot round: run `/chaos:quest` again without `--sync-only`. Nothing was pushed. |
+| `unpushed-local` | `--sync-only` found local commits that were never pushed. Run `/chaos:quest` again without `--sync-only` to review and push the local commits. |
+| `no-open-pr` | `--sync-only` needs an open PR. |
 | `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Nothing is lost. Follow [Recover from `sync-failed`](#recover-from-sync-failed). |
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
@@ -644,7 +673,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 
 The command itself skips an issue before the script starts, with `closed`,
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `plan-draft-waiting`,
-`folder-not-private` or `already-running`. Each result line ends with the next step for a person. The
+`folder-not-private`, `already-running` or `no-open-pr` (with `--sync-only`). Each result line ends with the next step for a person. The
 quest summary at the start of the run lists these skips too.
 
 ### Recover from `sync-failed`
@@ -814,13 +843,15 @@ collaborator) and run the command again. The capture stage reads the answers.
   A quest with no planned file list gets no `overlaps` hint under `--parallel`; the
   `batch_warnings` check after the build still applies.
 - Speed: with merges on, each later quest can need one sync and one more bot round
-  for each sibling that merges first (up to 3 syncs). A batch of 3 does not finish 3
-  times faster.
+  for each sibling that merges first. Up to 2 such syncs for each quest do not count
+  toward the limit of 3 syncs. A batch of 3 does not finish 3 times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
   `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
-  stack branches. After you merge one pull request of a batch, run `/chaos:quest`
-  again: the sync step brings the other pull requests up to date.
+  stack branches. After you merge one pull request of a batch, run
+  `/chaos:quest <n> <m> --sync-only`: it brings the other pull requests up to date with
+  no bot wait. The summary of each run lists the pull requests that are in conflict with
+  the base branch, with that command.
   Under `--parallel`, when every quest that shares a path has merged, the line says
   `overlaps #<m> (merged): run /chaos:quest #<n> again`, because the quest was built
   without that change.

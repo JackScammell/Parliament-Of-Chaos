@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **/chaos:quest: `--sync-only` brings open quest PRs up to date with the base branch (#297).** It plans, builds, waits for the bot and merges nothing. It uses the sync rules for changelog and version conflicts. A conflict in code stops with `sync-needs-review` before any agent resolves it. The end of every run lists each PR of the run that is in conflict with the base branch, with the `--sync-only` command.
+
+### Changed
+
+- **/chaos:quest: a sync that a sibling merge of the same run caused does not count toward the limit of 3 (#297).** With `merge.allowed: true`, a quest has up to 2 such uncounted syncs (`SIBLING_SYNC_MAX`). Each one still starts a bot round, which counts toward `bot.max_rounds` and `merge.max_bot_rounds`. The quest result has the new fields `syncs` and `sibling_syncs`.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed
