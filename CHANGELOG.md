@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   key. `/chaos:setup-charter` asks for the label. Issues that share files run in order in
   one quest run; real stacked pull requests are not built.
 - **/chaos:quest: a PR built on default answers lists them and waits for a person (#172).** With `plan.open_questions: build_on_defaults` the PR body gets an "Open questions" section with each question and its default. A plan that the quest did not write gets one issue comment. The quest reads the PR marker on every charter, so such a PR never merges automatically; with `build_on_defaults`, a marker that cannot be read also stops the merge. The result line holds `built on defaults: <count>`. This repository's charter now uses `build_on_defaults`, so a live session here no longer asks the open questions before the build starts.
+- **/chaos:quest: `--sync-only` brings open quest PRs up to date with the base branch (#297).** It does not plan, build, wait for the bot or merge. It uses the sync rules for changelog and version conflicts. A conflict in code stops with `sync-needs-review` before any agent resolves it. The end of every run lists each PR of the run that is in conflict with the base branch, with the `--sync-only` command.
 
 ### Changed
 
@@ -36,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that it has no web access and must mark unchecked advice as "not verified". This differs from
   the approved plan, which accepted `WebFetch` as a risk. Known limit: a small dedicated
   read-only agent for the file guess would avoid this.
+- **/chaos:quest: a sync that a sibling merge of the same run caused does not count toward the limit of 3 (#297).** With `merge.allowed: true`, a quest has up to 2 such uncounted syncs (`SIBLING_SYNC_MAX`). Each one still starts a bot round, which counts toward `bot.max_rounds` and `merge.max_bot_rounds`. The quest result has the new fields `syncs` and `sibling_syncs`.
 
 ### Fixed
 
