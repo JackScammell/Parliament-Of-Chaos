@@ -21,7 +21,7 @@ Display all Parliament of Chaos slash commands grouped by category.
 - **Agent Invocation**: ask-council, summon-council, summon-specialist, summon-grumpy-reviewer, parliament-review
 - **Deliberation**: debate-topic, debate-analytics
 - **Developer Workflow**: pre-commit-check, commit-and-push, format-code, lint-fix, run-tests, security-scan, clean-imports, update-dependencies, dead-code-sweep, update-docs, analyse-queries, git-workflow, scaffold, quest, setup-charter, trial
-- **Operations**: parliament-optimize, parliament-webhook, parliament-loop, parliament-monitor, changelog-review, incident, infra-review, retro
+- **Operations**: parliament-optimize, parliament-webhook, parliament-loop, parliament-monitor, changelog-review, incident, infra-review, retro, log-notes
 - **Codebase Analysis**: onboard-codebase, scry
 - **Discovery**: list-agents, explain-agent, list-commands, version, readme, changelog
 - **Plugins**: plugin-install, plugin-list
@@ -45,7 +45,7 @@ Display all Parliament of Chaos slash commands grouped by category.
 ## Developer Workflow (16)
 | Command | Description |
 
-## Operations (8)
+## Operations (9)
 | Command | Description |
 
 ## Codebase Analysis (2)

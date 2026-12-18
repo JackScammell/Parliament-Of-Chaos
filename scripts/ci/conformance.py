@@ -112,8 +112,9 @@ Checks (see --list-checks):
  14. fixture-chain         — (#131, #121) scripts/ci/quest_fixture.sh keeps the live
                              call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
                              bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
-                             bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1,
-                             so CI runs the moot, ward and findings tests
+                             bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1 and
+                             bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1,
+                             so CI runs the moot, ward, findings and notes tests
  15. command-agents        — (#228) every commands/*.md `agent:` line is
                              `chaos:<name>` and agents/<name>.md exists, so a
                              forked command loads its named agent; a command
@@ -1812,17 +1813,21 @@ def _replay_fixture_chain_probes(rep: Report) -> None:
     moot = 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1'
     ward = 'bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1'
     find = 'bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1'
+    notes = 'bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1'
     cases = (
-        ("the call lines", moot + "\n" + ward + "\n" + find + "\n", 0),
-        ("a commented moot call", "# " + moot + "\n" + ward + "\n" + find + "\n", 1),
-        ("a moot call without || FAIL=1", 'bash "$SCRIPT_DIR/moot_fixture.sh"\n' + ward + "\n" + find + "\n", 1),
-        ("a missing moot call", ward + "\n" + find + "\n", 1),
-        ("a commented ward call", moot + "\n# " + ward + "\n" + find + "\n", 1),
-        ("a ward call without || FAIL=1", moot + '\nbash "$SCRIPT_DIR/ward_fixture.sh"\n' + find + "\n", 1),
-        ("a missing ward call", moot + "\n" + find + "\n", 1),
-        ("a commented findings call", moot + "\n" + ward + "\n# " + find + "\n", 1),
-        ("a findings call without || FAIL=1", moot + "\n" + ward + '\nbash "$SCRIPT_DIR/findings_fixture.sh"\n', 1),
-        ("a missing findings call", moot + "\n" + ward + "\n", 1),
+        ("the call lines", moot + "\n" + ward + "\n" + find + "\n" + notes + "\n", 0),
+        ("a commented moot call", "# " + moot + "\n" + ward + "\n" + find + "\n" + notes + "\n", 1),
+        ("a moot call without || FAIL=1", 'bash "$SCRIPT_DIR/moot_fixture.sh"\n' + ward + "\n" + find + "\n" + notes + "\n", 1),
+        ("a missing moot call", ward + "\n" + find + "\n" + notes + "\n", 1),
+        ("a commented ward call", moot + "\n# " + ward + "\n" + find + "\n" + notes + "\n", 1),
+        ("a ward call without || FAIL=1", moot + '\nbash "$SCRIPT_DIR/ward_fixture.sh"\n' + find + "\n" + notes + "\n", 1),
+        ("a missing ward call", moot + "\n" + find + "\n" + notes + "\n", 1),
+        ("a commented findings call", moot + "\n" + ward + "\n# " + find + "\n" + notes + "\n", 1),
+        ("a findings call without || FAIL=1", moot + "\n" + ward + '\nbash "$SCRIPT_DIR/findings_fixture.sh"\n' + notes + "\n", 1),
+        ("a missing findings call", moot + "\n" + ward + "\n" + notes + "\n", 1),
+        ("a commented notes call", moot + "\n" + ward + "\n" + find + "\n# " + notes + "\n", 1),
+        ("a notes call without || FAIL=1", moot + "\n" + ward + "\n" + find + '\nbash "$SCRIPT_DIR/notes_checklist_fixture.sh"\n', 1),
+        ("a missing notes call", moot + "\n" + ward + "\n" + find + "\n", 1),
         ("no file", None, 1),
     )
     for name, body, want_errors in cases:
@@ -1857,6 +1862,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_contract_probes(root, rep)
     _replay_command_agent_probes(root, rep)
     _replay_fixture_chain_probes(rep)
+    _replay_log_notes_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -2875,10 +2881,11 @@ def check_contracts(root: Path, rep: Report) -> None:
 MOOT_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
 WARD_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
 FINDINGS_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
+NOTES_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/notes_checklist_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
 
 
 def check_fixture_chain(root: Path, rep: Report) -> None:
-    """#131, #121, #122: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh and findings_fixture.sh, so CI runs their tests."""
+    """#131, #121, #122, #229: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh, findings_fixture.sh and notes_checklist_fixture.sh, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
         text = path.read_text(encoding="utf-8")
@@ -2891,6 +2898,56 @@ def check_fixture_chain(root: Path, rep: Report) -> None:
         rep.error(rel(root, path), "quest_fixture.sh no longer runs ward_fixture.sh")
     if not FINDINGS_CALL.search(text):
         rep.error(rel(root, path), "quest_fixture.sh no longer runs findings_fixture.sh")
+    if not NOTES_CALL.search(text):
+        rep.error(rel(root, path), "quest_fixture.sh no longer runs notes_checklist_fixture.sh")
+
+
+LOG_NOTES_RULE = Path(".claude") / "rules" / "review-contract.md"
+LOG_NOTES_COMMAND = Path("commands") / "log-notes.md"
+LOG_NOTES_PHRASE = "log the review notes as issues"
+
+
+def log_notes_route_errors(rule_text: str, command_text: str) -> list:
+    """#229: the rule file routes a request to log review notes to /chaos:log-notes, and the
+    command description holds the phrase that the router matches."""
+    errs = []
+    if "/chaos:log-notes" not in rule_text:
+        errs.append((str(LOG_NOTES_RULE), "no line names /chaos:log-notes: a request to log review notes would raise one issue for each note"))
+    try:
+        desc = str(frontmatter_from_text(command_text).get("description", ""))
+    except (ValueError, yaml.YAMLError) as exc:
+        return errs + [(str(LOG_NOTES_COMMAND), f"frontmatter unreadable: {exc}")]
+    if LOG_NOTES_PHRASE not in desc:
+        errs.append((str(LOG_NOTES_COMMAND), f"description does not hold {LOG_NOTES_PHRASE!r}"))
+    return errs
+
+
+def check_log_notes_route(root: Path, rep: Report) -> None:
+    """#229: the router line and the command description exist."""
+    try:
+        rule_text = (root / LOG_NOTES_RULE).read_text(encoding="utf-8")
+        command_text = (root / LOG_NOTES_COMMAND).read_text(encoding="utf-8")
+    except OSError as exc:
+        rep.error(str(LOG_NOTES_COMMAND), f"unreadable: {exc}")
+        return
+    for where, msg in log_notes_route_errors(rule_text, command_text):
+        rep.error(where, msg)
+
+
+def _replay_log_notes_probes(rep: Report) -> None:
+    """Check 16's detector: both present gives no error; the rule line missing and the
+    description phrase missing give one error each."""
+    rule = "A request runs /chaos:log-notes <pr>.\n"
+    cmd = '---\ndescription: Log notes - use for "log the review notes as issues"\n---\nbody\n'
+    cases = (
+        ("both present", rule, cmd, 0),
+        ("the rule line missing", "Nothing here.\n", cmd, 1),
+        ("the description phrase missing", rule, "---\ndescription: Log notes\n---\nbody\n", 1),
+    )
+    for name, r_text, c_text, want in cases:
+        got = len(log_notes_route_errors(r_text, c_text))
+        if got != want:
+            rep.error("check 16 probe", f"log-notes-route drift on {name}: expected {want} error(s), got {got}")
 
 
 def _replay_contract_probes(root: Path, rep: Report) -> None:
@@ -3397,15 +3454,16 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13 and 15 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15 and 16 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh and findings_fixture.sh", check_fixture_chain),
+    ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh, findings_fixture.sh and notes_checklist_fixture.sh", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
+    ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
