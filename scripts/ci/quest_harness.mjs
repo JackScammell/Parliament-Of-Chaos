@@ -4985,13 +4985,18 @@ cases_.push(['#295: one step, temp folder and closing line', async () => {
   check('one step: every prompt holds the one-step rule', r.calls.length > 0 && r.calls.every(c => c.prompt.includes(ONE_STEP_T)), r.calls.filter(c => !c.prompt.includes(ONE_STEP_T)).map(c => c.label))
   check('one step: the sweep and the scribe ran in this test', r.has(/trial: sweep$/) && r.has(/build: scribe$/), r.calls.map(c => c.label))
   const bad = ['/brief.md', 'issue.json', 'gh pr create', 'worktree add -b']
-  for (const re of [/stash: final$/, /trial: head$/, /trial: down$/, /trial: pictures$/]) {
-    const c = r.calls.find(x => re.test(x.label))
-    if (c) check(`one step: ${re} has no brief and no PR command`, !bad.some(b => c.prompt.includes(b)), c.prompt.slice(0, 200))
+  const TMP1 = 'Write every temporary file inside /tmp/cq/issue-1'
+  const mech = (name, x, re) => {
+    const c = x.calls.find(y => re.test(y.label))
+    check(`one step: ${name} ran, has no brief and no PR command, holds the temp rule`, !!c && !bad.some(b => c.prompt.includes(b)) && c.prompt.includes(ONE_STEP_T) && c.prompt.includes(TMP1), c ? c.prompt.slice(0, 200) : x.calls.map(y => y.label))
   }
-  const sf = await run(ONE, {}, [[/build: implement$/, { ok: true }]])
-  const sfc = sf.calls.find(x => /stash: final$/.test(x.label))
-  if (sfc) check('one step: stash final has no brief and no PR command', !bad.some(b => sfc.prompt.includes(b)), sfc.prompt.slice(0, 200))
+  mech('trial: pictures', r, /trial: pictures$/)
+  const sf = await run(ONE, {}, [[/build: implement$/, { ok: false, tests: 'x' }]])
+  mech('stash: final', sf, /stash: final$/)
+  const th = await run(ONE, { checks: { commands: ['npm test'] } }, [[/trial \d+: runner$/, p => passReport(p, { head: H2 })], [/trial: head$/, p => ({ head: H2, branch: BR(p) })]])
+  mech('trial: head', th, /trial: head$/)
+  const td = await run(ONE, FULLR, [[/trial 1: tester/, null]])
+  mech('trial: down', td, /trial: down$/)
   check('one step: only the worktree and ship steps name a new branch or PR', r.calls.filter(c => /gh pr create|worktree add -b/.test(c.prompt)).every(c => /worktree$| ship$| ship: draft$/.test(c.label)), r.calls.filter(c => /gh pr create|worktree add -b/.test(c.prompt)).map(c => c.label))
   const bi = r.find(/build: implement$/).prompt
   check('one step: a build prompt holds both rules', bi.includes(ONE_STEP_T) && bi.includes('Never run git stash in any form'))
@@ -5013,13 +5018,31 @@ cases_.push(['#295: one step, temp folder and closing line', async () => {
   check('closing: the jq program is in the prompt', !!mj, jq.slice(-400))
   if (mj) {
     const { execFileSync } = await import('node:child_process')
-    const runJq = body => execFileSync('jq', ['-r', mj[1].replace(/^\.?/, '')], { input: JSON.stringify({ body }) }).toString().trim()
+    const runJq = body => execFileSync('jq', ['-r', mj[1]], { input: JSON.stringify({ body }) }).toString().trim()
     check('closing: the jq program runs and matches whole lines only', runJq('x\nCloses #26\ny') === 'true' && runJq('Closes #265') === 'false' && runJq('a\r\n  Closes #26  \r\nb') === 'true', [runJq('x\nCloses #26\ny'), runJq('Closes #265'), runJq('a\r\n  Closes #26  \r\nb')])
   }
   const moved = [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'] })], [/after: merge$/, { merged: false, closing_ok: false }]]
   const mr = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE), moved)
   const mp = mr.has(/after: merge$/) ? mr.find(/after: merge$/).prompt : ''
   check('closing: the merge step refuses when its own body write loses the line', mp.length > 0 && mr.q(1).result === 'handed-over' && /lost its closing line/.test(mr.q(1).line) && mp.indexOf('return closing_ok false') > -1 && mp.indexOf('return closing_ok false') < mp.indexOf('gh pr merge'), mr.q(1).line)
+  // BODY_RULE at every write site (second case of #295), and no placeholder text left over.
+  const BR1 = ['Read the body of PR #100 with gh pr view 100 --json body in this step.', 'Never take body text from another file, a comment or another PR', 'Keep the line "Closes #1" as the first line']
+  const hasBR = (x, re, name) => { const c = x.calls.find(y => re.test(y.label)); check(`body rule: ${name} ran and holds the rule`, !!c && BR1.every(t => c.prompt.includes(t)), c ? c.prompt.slice(-300) : x.calls.map(y => y.label)) }
+  const bp1 = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x' }], { bot: { rerun_comment: '/council' } }, [[/bot read \d+$/, (p, k) => (k === 1 ? bot('REJECT', [BF('Fix me')])(p, k) : bot('APPROVE', [])(p, k))]])
+  hasBR(bp1, /bot r1: push$/, 'bot push')
+  const pu = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x' }], { bot: { rerun_comment: '/council' } }, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }]])
+  hasBR(pu, /bot: push unpushed$/, 'push unpushed')
+  const mv = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x' }], Object.assign({ checks: { commands: ['npm test'] }, trial: FULL_T }, MERGE), moved)
+  hasBR(mv, /after: merge$/, 'merge with a trial block')
+  const all = [r, bp1, pu, mv, sf, th, td]
+  const nulls = all.flatMap(x => x.calls).filter(c => /PR #(null|undefined)|gh pr (view|edit) (null|undefined)/.test(c.prompt)).map(c => c.label)
+  check('body rule: no prompt names PR null or undefined', nulls.length === 0 && r.calls.some(c => / ship$/.test(c.label) && c.prompt.includes('Read the body of PR #<pr> with gh pr view <pr> --json body')), nulls)
+  // closing line: the merge-step hand-over warns, and the charter value is checked.
+  check('closing: the merge-step hand-over adds a warning', JSON.stringify(mr.res).includes('lost its closing line before the merge'), mr.res.warnings)
+  for (const bad1 of ["Closes '#{n}", '', ' Closes #{n}', 'Closes #{n} ', 'a\\b', 'a\nb']) {
+    const cl = await run(ONE, { pr: { closing_line: bad1 } })
+    check(`closing: a bad closing_line ${JSON.stringify(bad1)} falls back to the default`, JSON.stringify(cl.res.warnings).includes('pr.closing_line') && cl.find(/ ship$/).prompt.includes('"Closes #1"'), cl.res.warnings)
+  }
 }])
 
 for (const [name, fn] of cases_) {

@@ -339,6 +339,11 @@ function checkValue(key, v, def, warn) {
     warn(key === 'trial.mode' ? (trialModeBoolHint(v, def) || msg) : msg)
     return def
   }
+  if (key === 'pr.closing_line') {
+    if (typeof v === 'string' && /^(?! )[^'\\\x00-\x1f\x7f]+(?<! )$/.test(v)) return v
+    warn(`charter: pr.closing_line must be one non-empty line with no single quote, backslash or control character and no space at either end; using ${JSON.stringify(def)}`)
+    return def
+  }
   if (key === 'merge.when') {
     if (!Array.isArray(v)) { warn('charter: merge.when must be a list; using the default'); return def.slice() }
     const bad = v.filter(x => !MERGE_WHEN.includes(x))
@@ -1451,7 +1456,7 @@ const TEMP_RULE = (q) => `Write every temporary file inside ${q.dir}. Never writ
 const closingJq = (closing) =>
   `[.body | splits("[[:cntrl:]]+") | gsub("^[[:space:]]+|[[:space:]]+$"; "")] | any(. == ${JSON.stringify(closing)})`
 const closingOf = (q) => C.pr.closing_line.replace(/\{n\}/g, String(q.n))
-const BODY_RULE = (q) => `Read the body of PR #${q.pr} with gh pr view ${q.pr} --json body in this step. Change only the named block. Never take body text from another file, a comment or another PR. Keep the line "${closingOf(q)}" as the first line.`
+const BODY_RULE = (q) => { const pr = q.pr || '<pr>'; return `Read the body of PR #${pr} with gh pr view ${pr} --json body in this step. Change only what this step names. Never take body text from another file, a comment or another PR. Keep the line "${closingOf(q)}" as the first line.` }
 // build-contract.md (Work rules and Fixer rules) holds this sentence word for word; check 13 compares them (#173).
 const NO_STASH = 'Never run git stash in any form (push, pop, apply, drop, clear): all worktrees of the repository share one stash list with the checkout of the person. To compare with and without a change, make a throwaway detached worktree at a new folder that does not exist yet (git worktree add --detach <issue-dir>/cmp-<k> <commit>, where <k> is a label of letters, digits and hyphens), run the check there, then remove only that folder, and only if your add command made it (git worktree remove --force <issue-dir>/cmp-<k>).'
 const WAIT_STALL_MS = 15 * 60 * 1000
@@ -3154,7 +3159,7 @@ function shipBlock(q) { return trialActive() && q.trial ? trialMarkdown(q.trial,
 function shipPrompt(q, o) {
   const d = !!o.draft
   const block = shipBlock(q)
-  const closing = C.pr.closing_line.replace(/\{n\}/g, String(q.n))
+  const closing = closingOf(q)
   const how = C.pr.skill
     ? `Open the PR with the Skill tool: skill "${C.pr.skill}". Give it these answers: ${JSON.stringify(C.pr.skill_answers)}; the plan ${q.dir}/plans/plan.md; the build notes ${q.dir}/build-notes.md; and the Known limits block below with the words "put this block under Risks without changes".${d ? ' Tell the skill to open the PR as a draft (gh pr create --draft).' : ''}`
     : `Open the PR with gh pr create --base ${q.base} --head ${q.branchName} --body-file <file>. Use the repository PR template if one exists. Put the Known limits block below under a "## Risks" heading.`
@@ -3705,6 +3710,11 @@ async function syncThenBot(q) {
 }
 
 async function afterStage(q, reason) {
+  // #295: one hand-over for a lost closing line, with a run warning.
+  const closingLost = () => {
+    warnings.push(`#${q.n}: PR #${q.pr} lost its closing line before the merge: needs a person`)
+    return handOver(q, 'the PR body lost its closing line: needs a person')
+  }
   for (;;) {
     setStage(q, 'after')
     // #140: sync with the base branch before the merge decision. #222: only when the charter allows a
@@ -3756,10 +3766,7 @@ Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (the full 40-characte
     d = decide(q.roundLimit === true)
     if (!d.merge) return handOver(q, d.why)
     // #295: the PR body must still hold the closing line as a whole line. A missing value fails closed.
-    if (fresh.closing !== true) {
-      warnings.push(`#${q.n}: PR #${q.pr} lost its closing line before the merge: needs a person`)
-      return handOver(q, 'the PR body lost its closing line: needs a person')
-    }
+    if (fresh.closing !== true) return closingLost()
     const putBlock = retried && q.trialBlockHead !== q.trial.head
     const delPics = C.trial.mode === 'full' && C.trial.screenshots === 'release'
     const step4 = `${putBlock ? `first replace the block between the chaos:trial evidence markers in the PR body (gh pr edit ${q.pr} --body-file) with the trial block below (${BODY_RULE(q)}), then read the body back; if the line "${closingOf(q)}" is missing, do not merge and return closing_ok false, else ` : ''}run gh pr merge ${q.pr} --${C.merge.method} --match-head-commit ${q.head}`
@@ -3771,7 +3778,7 @@ Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
 4. Else ${step4}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.${delPics ? `\n5. After a merge, run bash ${PICTURES_SH} delete ${q.pr} once; a failure is not a stop.` : ''}${putBlock ? `\n${POSTING_RULE}\nTrial block:\n${trialMarkdown(q.trial, C)}` : ''}`,
     { label: L(q, 'after: merge'), phase: 'After', schema: S.merge, agentType: 'general-purpose' })
     if (!m) throw new Stop('merge-failed')
-    if (m.closing_ok === false && !m.merged) return handOver(q, 'the PR body lost its closing line: needs a person')
+    if (m.closing_ok === false && !m.merged) return closingLost()
     if (m.merged) { q.outcome = 'merged'; return }
     if (m.checks_failed && m.checks_failed.length) { await handOver(q, `checks failed: ${m.checks_failed.join(', ')}`); throw new Stop('checks-failed', { checks: m.checks_failed }) }
     if (m.behind) {

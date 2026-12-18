@@ -412,11 +412,6 @@ the existing step numbers stable.
    | Accepted draft plan, no branch | Capture, then Build | `draft plan rev <k> accepted, no branch` |
    | Nothing | Plan | `no plan, branch or PR yet` |
 
-   Just before a merge the quest reads the PR body again. A PR whose body lacks the
-   configured closing line (`pr.closing_line`) as a whole line, also a resumed PR
-   that uses other words such as "Fixes #<n>", is handed over:
-   `the PR body lost its closing line: needs a person`.
-
 6. **Skipped line.** One last line, `Skipped: #<n> (<reason>), ...`, for every
    issue that steps 3–5 skipped or stopped. The reason is the token after
    `skipped:` or `stopped:` in that issue's result line (today `closed`,
@@ -688,6 +683,10 @@ same for the whole run. Display only (#183).
    - `#124 → stopped: checks fail after a merge of main (npm test) (PR #133). Needs a person.`
    - `#128 → stopped: budget: the quest agent limit (250 agents) was reached after 241 agents, about $38.10 (PR #137). Run /chaos:quest again for this issue. To allow more, raise budget.max_agents_per_quest in the charter.`
    - `#127 → stopped: build-not-converged; draft PR #136 opened at the round limit with 2 open findings (2 known limits under Risks). Needs a person: delete the round-limit note to accept, or delete the limits to fix and run /chaos:quest 127 again.`
+   A quest also hands over when the PR body no longer holds the configured closing line
+   (`pr.closing_line`) as a whole line just before a merge, also for a resumed PR that
+   uses other words such as "Fixes #<n>" (#295). Example line:
+   - `#130 → PR #139 ready; the PR body lost its closing line: needs a person`
 7. **Clean up merged quests.** Run this after the locks are removed (item 1).
    The script keeps a folder with a lock younger than the lock age limit, so this
    run's own lock would keep it. Skip it with `--no-cleanup`, `--dry-run` or a

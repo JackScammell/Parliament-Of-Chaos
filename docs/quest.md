@@ -528,7 +528,8 @@ In the bot loop, after each bot review, in this order:
   `no-checks` or `no-user-paths`), has no flaky check ("flaky trial check:
   needs a person") and has a readable `TRIAL checks` line ("trial checks line
   unreadable: needs a person"; a charter with no check commands needs no line).
-  A trial with no record of a readable line counts as unreadable.
+  A trial with no record of a readable line counts as unreadable;
+- the pull request body holds `pr.closing_line` as a whole line (#295). The merge check reads the body again just before a merge, and a check that gives no answer counts as a lost line. This also applies to a resumed pull request that uses other words, for example "Fixes #<n>".
 
 `merge.when: [known_limits]` alone never merges a plain approve: list
 `plain_approve` as well.
@@ -570,6 +571,7 @@ for a reason, the result line gives that reason:
 | `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
 | `stopped at the build round limit: needs a person` | The pull request body holds the round-limit note `<!-- chaos:quest round-limit -->` (#164). The merge check reads the body again just before a merge; a check that gives no answer counts as a note that is there. |
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
+| `the PR body lost its closing line: needs a person` | The pull request body does not hold `pr.closing_line` as a whole line just before the merge (#295). This also applies to a resumed pull request that uses other words, for example "Fixes #<n>". Put the line back in the body and run `/chaos:quest <n>` again, or merge by hand. |
 | `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above (or it said the pull request was behind and the sync step found it current). |
 | `resolved a conflict in protected files <files>: check them` | The sync step resolved a conflict in a protected file. The merge is blocked, and a PR comment names the files. |
 
@@ -1121,7 +1123,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `commit.trailer` | `""` | A trailer for each commit. |
 | `pr.skill` | `""` | A skill that opens pull requests. Empty = plain `gh`. |
 | `pr.skill_answers` | `""` | Free text passed to that skill. |
-| `pr.closing_line` | `Closes #{n}` | First line of the pull request body. |
+| `pr.closing_line` | `Closes #{n}` | First line of the pull request body. A quest merges only when the body still holds it as a whole line. It must be one non-empty line with no single quote, backslash or control character and no space at either end; otherwise the default is used. |
 | `pr.draft` | `false` | Open as a draft. The review bot may run only on ready pull requests. A build that stops at the round limit always opens a draft. |
 | `pr.assignee` | `""` | Login to assign. |
 | `pr.labels` | `[]` | Labels to add. |
