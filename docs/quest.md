@@ -932,14 +932,14 @@ no readable newest log show as "done by hand". Each unreadable log adds 1 to
 `unreadable-log`, newest or not. A comments file that is missing or is not a JSON
 list adds 1 to `unreadable-log` and does not count as "done by hand".
 
-The stats key `reviewer_runs` gives `quests`, `total`, `median` and `mean` of the reviewer count for the newest log of each issue. A log with no count (an old log) is left out. A log with a count of 0 is kept.
+The stats key `reviewer_runs` gives `quests`, `total`, `median` and `mean` of the reviewer count for the newest log of each issue. A log with no count (an old log) is left out. A log with a count of 0 (a quest that started no reviewers, for example one that stopped before its first review) is also left out (#217). `quests` counts only the logs that are kept.
 
 Reviewer count: `reviewer_runs` counts the reviewer agents that started in this run only.
 It does not count a retry, a fallback agent, a fixer or a panel picker.
 The `crashes` and `fallbacks` keys record the retries and the fallbacks.
 The moot reads only the newest log of each issue.
 An earlier run of the same issue, for example the plan run, is not in the figure.
-The quest writes 0 when its own count is not a whole number of 0 or more.
+The quest writes 0 when its own count is not a whole number of 0 or more. The moot leaves out a count of 0 (#217).
 The moot reads the value stored in the log.
 It reads a missing key as no count; only a log from before #182 has no key.
 It also reads a bad value, for example `-1`, `"3"` or `true` in an edited log, as no count.

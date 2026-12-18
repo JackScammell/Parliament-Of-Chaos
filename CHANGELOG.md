@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:moot: a quest that started no reviewers no longer counts as 0 reviewer runs (#217).** The `reviewer_runs` stats now leave out a log with a count of 0, like a log with no count. This also applies to logs that are already posted. Moot reports from before this fix included those zeros, so their `reviewer_runs` median and mean can be lower than a new report for the same window.
+
 ## [1.43.0] - 2026-12-18
 
 ### Added
