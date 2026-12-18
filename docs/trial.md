@@ -399,7 +399,8 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
 - Only `down` frees the lock, and only when the owner is its own trial folder. `finish()` never frees it, and the first stop of
   the app inside `up` keeps it.
 - A lock is stale when its recorded process group is gone (the start time no longer matches), or when no app was recorded and
-  it is older than `max_minutes`. A start command that exits 0 with `trial.stop` set (a detached start, for example
+  it is older than `max_minutes`. A lock whose recorded process group still runs (same start time) is never stale, however old it is:
+  `max_minutes` does not free it. The watchdog stops the app, or `down` does, and then the lock is stale. A start command that exits 0 with `trial.stop` set (a detached start, for example
   `docker compose up -d`) leaves a `detached` marker in `app` as soon as the start command runs (not when it exits): only the age rule (`max_minutes`) applies to it. A new `up`
   takes away the old `app` record at once, so the age rule covers the guard and the seed.
 - A new `up` or `wait-lock` removes a stale lock. The removal takes a second folder, `chaos-trial.lock.reap`, and tests
