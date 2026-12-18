@@ -139,9 +139,8 @@ repository, so no charter key changes it. In short:
   Medium note. A reviewer that does not run again is recorded as `CLOSED`, never as an
   approval. When the floor approves and every other reviewer approved or closed, the loop
   passes as `closed-approve`.
-- A High or Critical note under `APPROVE-WITH-NOTES` counts as a wrong verdict: the reviewer
-  runs again, and the fixer treats the note as a `REJECT` finding. A High note that the fixer
-  records as a Known limit blocks the auto-merge.
+- A High or Critical finding under `APPROVE-WITH-NOTES` is a wrong verdict: that reviewer
+  runs again, as for a `REJECT`.
 - The quest posts the follow-ups as one PR comment with a box to tick for each. It never waits
   for a tick. The quest renders the ticks and the "raised #" text itself.
   - A later `/chaos:quest <n>` run on the same open PR raises one issue for each ticked box.
