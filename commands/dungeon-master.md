@@ -108,8 +108,8 @@ Write to `<dungeon dir>/plan.json` the object `{"candidates": [{"n", "title", "b
 
 The order rules:
 
-- An issue goes after the issues that it depends on (`depends on #n`, `blocked by #n`). The quest orders only issues that share files, so two issues with no shared file run at the same time.
-- Issues that name the same file are one group. A group stays in one batch and runs in order. A group larger than `batch.max_issues` is cut into batches in order, and each cut says "after #n". This grouping is advice only: the quest groups again from its real plan files, and its grouping wins.
+- An issue goes after the issues that it depends on (`depends on #n`, `blocked by #n`). The quest orders or stacks only issues that share files, so two issues with no shared file run at the same time.
+- Issues that name the same file are one group. A group stays in one batch, in the given order; the quest stacks or orders its issues (`docs/quest.md`, "Stacked branches"). A group larger than `batch.max_issues` is cut into batches in order, and each cut says "after #n". This grouping is advice only: the quest groups again from its real plan files, and its grouping wins.
 - A dependency loop, or a wait for an open issue, holds the issue.
 - A mention (`#n`, `after #n`) only shows a relation. It never moves an issue.
 

@@ -18,6 +18,8 @@ for `trial.args`.
    and no other text. Then:
    `trial.sh guard <trial-dir> --new-run`; `trial.sh prepare`; `trial.sh check
    <i>` for each check (and one `trial.sh check <i> --again` by rule 3);
+   `trial.sh wait-lock <trial-dir>` in its own Bash call, just before `up` (it waits for the lock of
+   the full trial of this repository; when it ends `lock-wait-timeout`, run it again, at most 4 calls);
    `trial.sh up`; the scroll; at the end, always,
    `trial.sh status` (its last line is `status_line`; the line before it is
    `checks_line`) and `trial.sh down`.

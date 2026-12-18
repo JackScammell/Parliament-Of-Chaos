@@ -384,8 +384,8 @@ screenshots.
   command prints the advice (see `docs/trial.md`, "The announced refusal").
 - **Cost.** Mode `checks`: one small runner agent for each code change. Mode
   `full`: one scribe, one tester for each code change and one pictures agent
-  for each body write, and one trial-files step (session model) for each new trial. Trials that start the app
-  run one at a time in a run; the trials of two quests that do not start the app (mode `checks`, or a
+  for each body write, and one trial-files step (session model) for each new trial. Full trials that start the app
+  run one at a time in a repository (a lock, see `docs/trial.md`, "The lock"); the trials of two quests that do not start the app (mode `checks`, or a
   change outside `trial.user_paths`) can run at the same time. The runner and the pictures agent
   run on Sonnet at effort low. The scribe and the tester run on the session model.
 
@@ -433,7 +433,10 @@ A sync that another pull request of the same run caused does not count toward `S
 script counts the merges of the run. When a quest syncs after a sibling of the run merged, the
 sync is uncounted, with a limit of 2 such syncs for each quest. A pull request that a person or
 another run merged still counts toward the limit of 3. This needs `merge.allowed: true`, because
-with merges off no quest merges and the after stage does not sync. The result line of a stopped quest
+with merges off no quest merges and the after stage does not sync. **Known limit (#171):** the script
+counts the merges of its own workflow only. In a batch, each issue runs in its own workflow, so a
+sibling merge is not seen and each sync counts toward the limit of 3. The allowance works only when one
+workflow holds the batch (`--sequential`, or the single-workflow fallback). The result line of a stopped quest
 notes both parts: `merged main into the branch (syncs: 4, after sibling merges: 1)`. The result of
 every quest has the fields `syncs` and `sibling_syncs`.
 
@@ -450,6 +453,10 @@ A failed check stops with `sync-checks-failed` and pushes nothing. It does not w
 - Local commits that were never pushed stop with `unpushed-local`. A normal quest run reviews
   them first.
 - An issue with no open pull request by you is skipped with `no-open-pr`.
+- A stacked pull request whose parent pull request is open takes the new commits of the parent branch, not of
+  the base branch (see [Stacked branches](#stacked-branches-171)). When the parent merged, it takes the base branch.
+  All issues run in one workflow with no fixed order, so when the parent and the child are in one run, the child can
+  miss the sync of the parent: run the command again for the child.
 - A pull request that is current gives `#<n> → PR #<p> is up to date with <base>`.
 - At the end of every run, the summary lists each pull request of the run that is in conflict
   with the base branch, with the `--sync-only` command to fix them. The command leaves out a pull
@@ -748,7 +755,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `bot-failed` also means that the bot read could not confirm the review: the wait gave no numeric review id, or the review was not by the bot, or the PR head changed. For an older review (on another commit, not the newest bot review on the head, or not after the last re-run comment), the quest first waits again, at most 2 full waits (4 in all) in a bot round. Run `/chaos:quest` again. `plan-failed` also means that the decisions step refused, or returned no result, after a relaunch with a plan fingerprint: the plan may have changed (#301). The decisions step has no second try then. Delete the `chaos:quest answers` comment on the issue before you run the quest again. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
 | `ship-failed` | The pull request was not opened. Run the command again to continue from the pushed branch. |
 | `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. For `plan-not-converged`, the plan is posted as a draft plan; accept it with a reply `/accept-plan` or `--accept-plan`. For `build-not-converged`, the quest pushes the branch and opens a draft pull request, unless a push is refused (see [A draft pull request at the build round limit](#a-draft-pull-request-at-the-build-round-limit)). |
-| `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. An early stop (`detail.early`, interactive session only; `detail.questions` lists each open question as { id, question, default }) happens before the plan is posted; the command asks the person, and the relaunch counts agent calls from zero (`budget.max_agents_per_quest` counts for each Workflow run). Before the relaunch, the command checks the plan fingerprint and the lock, and stops with `plan-changed` on a mismatch (#301). |
+| `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. An early stop (`detail.early`, interactive session only; `detail.questions` lists each open question as { id, question, default }) happens before the plan is posted; the command asks the person, and the relaunch goes on with the agent count of the first run (`budget.max_agents_per_quest` counts the whole issue). Before the relaunch, the command checks the plan fingerprint and the lock, and stops with `plan-changed` on a mismatch (#301). |
 | `critical-unfixed` | A fixer or the bot triage could not fix a critical finding. |
 | `fix-not-working` | A fixed bot finding returned a third time. |
 | `bot-cap` | The bot round limit was reached with open findings. |
@@ -929,43 +936,48 @@ collaborator) and run the command again. The capture stage reads the answers.
 
 ## Many issues in one run
 
-- Quests run in parallel. After every plan is ready, quests that share a planned
-  file run one after the other, in the order given. Files that are append-only
-  do not count (see below). `--sequential` runs every quest in order.
+- Quests run in parallel, one workflow for each issue. After every plan is ready, a quest that shares a
+  planned file with exactly one earlier quest is stacked on it, and a quest that shares files with two or
+  more unrelated earlier quests waits for them to end (see "Stacked branches"). Files that are append-only
+  do not count (see below). `--sequential` runs every quest in order in one workflow.
 - Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
   append-only by default, because the sync step joins two changelog edits safely.
   A repository can name more exact paths in the charter key `batch.append_only`.
   `README.md` is not on the default list: its lines are edited, not only added.
   List only files that quests add to, never files that quests edit. Two edits to the
   same line conflict, and the sync step then sends the conflict to the resolve agent like any code conflict.
-- When quests still run in order, the run logs the files that caused the order
-  before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
-  The result also lists them in `order_reasons`, each with a `line` that holds this text.
+- With `--sequential` (and the single-workflow fallback), quests run in order. The run logs the files that
+  caused the order before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
+  The result also lists them in `order_reasons`, each with a `line` that holds this text. The order log,
+  `order_reasons` and `batch_warnings` belong to that single batch workflow only.
 - `--parallel` builds every quest at the same time, even when plans share files.
-  Merge the pull requests one at a time. A quest that shares a path with an earlier
-  quest and did not merge gets the `overlaps` hint. With merges on, `--parallel` can
+  Merge the pull requests one at a time. With merges on, `--parallel` can
   auto-merge code conflict resolutions that no person read. Use it with merges off,
   or check the synced pull requests. `--sequential` wins when both arrive.
-  A quest with no planned file list gets no `overlaps` hint under `--parallel`; the
-  `batch_warnings` check after the build still applies.
+  Under `--parallel` each quest is its own workflow, so a quest gets no `overlaps` hint and no
+  `batch_warnings` check: the person compares the files of the pull requests before merging.
 - Speed: with merges on, each later quest can need one sync and one more bot round
-  for each sibling that merges first. Up to 2 such syncs for each quest do not count
-  toward the limit of 3 syncs. A batch of 3 does not finish 3 times faster.
+  for each sibling that merges first. With `--sequential` or the single-workflow fallback, up to 2 such syncs
+  for each quest do not count toward the limit of 3 syncs; with one workflow for each issue, all count. A batch of 3 does not finish 3 times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
-  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
-  stack branches. After you merge one pull request of a batch, run
-  `/chaos:quest <n> <m> --sync-only`: it brings the other pull requests up to date with
-  no bot wait. The summary of each run lists the pull requests that are in conflict with
+  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. This holds for a quest
+  that waited for two or more unrelated earlier quests, and for a quest with no file list. In the default mode, a quest that shares a path with exactly one earlier
+  quest is stacked (see "Stacked branches" below), and a quest that shares paths with two or
+  more unrelated earlier quests waits for them to end, as before. After you merge one
+  pull request of a batch, run `/chaos:quest <n> <m> --sync-only`: it brings the other pull requests
+  up to date with no bot wait. The summary of each run lists the pull requests that are in conflict with
   the base branch, with that command.
   `/chaos:dungeon-master` proposes such batches (see [Dungeon master](#dungeon-master)).
-  Under `--parallel`, when every quest that shares a path has merged, the line says
+  In the single-workflow fallback with `--parallel`, when every quest that shares a path has merged, the line says
   `overlaps #<m> (merged): run /chaos:quest #<n> again`, because the quest was built
   without that change.
-- The runtime runs about 6 agents at a time in one workflow; extra calls wait.
-  One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
-  Raise it only when your Claude Code version runs more agents at a time.
-- At most 3 quests wait for the bot at once while others build.
+- Each issue runs in its own workflow, and one quest uses up to about 5 agents at a time.
+  `batch.max_issues` (default 3) caps the issues in one run, so it also caps the workflows
+  that run at the same time. The runtime runs about 6 agents at a time in one workflow; extra
+  calls wait. A batch of k issues can run about 5k agents at once.
+- At most 3 quests wait for the bot at once while others build. The gate counts the quests of one
+  workflow only; across workflows, all quests can wait for the bot at once.
 - Every worktree of a repository shares one stash list with your own checkout, so quest
   agents must not use `git stash`. The quest reads the list from the repository root in the
   worktree and diff steps, and once more when a quest ends right after a fix or a merge-conflict
@@ -980,6 +992,35 @@ collaborator) and run the command again. The capture stage reads the answers.
   `git stash list` does not show it.
 - The agents of one issue and of the whole run have limits: see
   [Agent and cost limits](#agent-and-cost-limits).
+
+### Stacked branches (#171)
+
+The command runs each issue of a batch as its own workflow (`src/workflows/quest_batch.mjs` holds the
+schedule). All plans run at the same time. No build starts until every plan of the batch is ready, so
+a fast plan can wait for the slowest plan. After that:
+
+- An issue that shares no non-append-only path with an earlier issue builds at once from the base branch.
+- An issue that shares a path with exactly one earlier issue (after dropping a parent that is an ancestor of
+  another parent) is **stacked**. It waits only until the parent build is green (the parent shipped, no round
+  limit, and its trial passed on the shipped head or was skipped for `no-checks` or `no-user-paths`), then builds from the parent branch.
+  The child builder prompt says that its plan was written before the parent was built, and names the shared files.
+- An issue that shares paths with two or more unrelated earlier issues is not stacked. It waits for them to end.
+- A plan with no file list: every issue runs one after another from the base branch, as before.
+- When the parent build is not green, the child does not start. Its line says to run quest again after the parent is fixed.
+- The stacked pull request has the parent branch as its target, and its body says
+  `Stacked on #<parent PR>. Retarget this PR to <base> after #<parent PR> merges`.
+  After a squash or rebase merge it adds "then merge <base> into this branch".
+  Quest never merges a stacked pull request into the parent branch, and never auto-merges it while the
+  parent pull request is open (the merge guard reads the live target and the parent state). A later run finds
+  the stack again from the pull request target, or from the `Stacked on #<p>` line after a person retargeted it, or, before the pull request exists, from `stack.json` in the issue folder.
+- Before each push, quest merges new commits of the parent branch into the stacked branch. When the parent
+  merged first, the stacked quest takes its updates from the base branch. A conflict in a protected file blocks
+  the auto-merge and is named in the pull request.
+- Limits: `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue (the command
+  carries the use of the earlier workflows). `budget.max_agents` and `budget.max_usd` are shared out: each new
+  workflow gets an equal part of what is left and not held by running workflows, so the total never goes above the limit.
+- Full app trials take a lock (see `docs/trial.md`, "The lock"), so two quests never use the one trial address at the same time.
+
 
 ## Agent and cost limits
 
@@ -1073,18 +1114,18 @@ work.
   - "not looked at" (beyond `--max`).
 - **Order.** An issue goes after the issues that it depends on (`depends on #n`,
   `blocked by #n`). Issues that name the same file form a group; a group stays in
-  one batch and runs in order. Append-only files (`CHANGELOG.md` and the paths in
+  one batch, in the given order. Append-only files (`CHANGELOG.md` and the paths in
   `batch.append_only`) do not count, as in the quest; `dungeon.py` applies this
-  from the `append_only` list of its input. The quest orders only issues that
+  from the `append_only` list of its input. The quest orders or stacks only issues that
   share files. When two issues in one batch have no shared file and one needs the
   other, the proposal says so and the quest builds them at the same time: run the
   first issue alone if the second needs its code. A group larger than `batch.max_issues` is cut into
   consecutive batches in order, and each cut says "after #n". A mention only
   shows a relation. This grouping is advice only: the quest groups again from
   its real plan files, and its grouping wins.
-- **No stacked pull requests.** Issues that share files run in order in one
-  quest run, and each pull request starts from the base branch. Real stacked
-  pull requests are not supported.
+- **Stacked pull requests.** The command itself stacks nothing. The quest decides from the
+  real plan files: an issue that shares a file with one earlier issue is stacked on it
+  (see [Stacked branches](#stacked-branches-171)).
 - **Files.** The planned files come from a trusted quest plan comment. For an
   issue without a plan, one agent (`chaos:system-architect`) guesses the files
   from the issue text and the file list. Its definition allows only `Read`, `Grep` and `Glob`, and disallows the shell, the
@@ -1101,7 +1142,10 @@ codes, so it holds no transcript text and no personal data:
 - the quest version, the Claude Code version, the start and stop times and the
   run time in seconds;
 - the issue number, the PR number and the outcome (`merged`, `already-merged`,
-  `handed-over`, `stopped` or `error`);
+  `handed-over`, `planned`, `shipped`, `stopped` or `error`). `shipped` is the final outcome of a parent that
+  stopped at the build round limit; `planned` is the final outcome of a child that did not start. A merged
+  log of one issue (`quest_log.py merge`) takes the outcome, the known limits and `last_stage` of the last log, and
+  joins the flagged results and the `unknown` names of all its logs;
 - the stop reason as a code, for example `approved`, `bot-cap` or
   `plan-not-converged`;
 - the rounds and the end reason of each review loop (`plan`, `build`, `bot_fix`),
@@ -1123,7 +1167,7 @@ codes, so it holds no transcript text and no personal data:
   characters; any other label is `unknown`; duplicates drop first; at most 20, the
   last ones). The script cannot see the flag while it runs, so command step 9 reads
   the flag lines from the run output when the run returns, passes each label with
-  `--flagged`, adds `; flagged by auto mode: <k> (<labels>)` to the quest line and posts
+  `--flagged` (in a batch, from the output of every workflow of the issue, #171), adds `; flagged by auto mode: <k> (<labels>)` to the quest line and posts
   a comment on the PR that asks a person to check the flagged step. The reason text
   of the flag is never copied. **Known limit:** a quest can merge before step 9
   reads the flag, because the script has no in-run sign. Then the PR comment says
@@ -1163,7 +1207,8 @@ absolute path, so the public pull request body holds no local path.
 When the Workflow call fails or a person stops it, the command reads the PR from
 GitHub and the unpushed commits from the issue worktree, then runs
 `quest_log.py recover`. `recover` reads only file names and the run log in the issue
-folder, and counts only files modified at or after `--started`. When no review file of
+folder, and counts only files modified at or after `--started`. In a batch, all workflows of one issue
+share the run stamp, so it covers the plan, build and bot workflows together (#171). When no review file of
 the run exists, the rounds show as `unknown`, unless the run log was read and does not
 list the stage; then they show as `none`. It gives the last stage, the plan and build rounds (reason `stopped`) and the
 bot rounds, and lists every other value in `unknown`. A stop by a person has
@@ -1363,7 +1408,7 @@ is reserved for a later command. The `trial` keys are in
 | `after.request_review` | `[]` | Logins to request when the quest hands over. |
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
-| `batch.max_issues` | `3` | Most issues in one run. |
+| `batch.max_issues` | `3` | Most issues in one run. Each issue has its own workflow, so it also caps the workflows that run at the same time (#171). |
 | `dungeon_master.ready_label` | `ready` | The label that `/chaos:dungeon-master` looks for. A label name: letters, digits, spaces and `. _ : / -`, 1 to 50 characters, the first is a letter or a digit and the last is not a space. A bad value gives a warning and the default. |
 | `batch.append_only` | `[]` | Exact repo-relative paths that quests only add to. They add to the built-in `CHANGELOG.md` rule and do not make quests wait for each other. |
 | `budget.max_agents` | `500` | Most agent calls in one run; at most 1,000. See [Agent and cost limits](#agent-and-cost-limits). |
@@ -1436,7 +1481,7 @@ that skips all permission checks.**
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
-| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
+| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py merge …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:dungeon-master` | `gh repo view`, `gh api user`, `gh api -X GET repos/<owner>/<repo>/issues`, `gh issue view`, `gh pr list`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-tree`, `python3 <plugin>/src/dungeon/dungeon.py …` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(python3 /<absolute plugin root>/src/dungeon/dungeon.py:*)` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |

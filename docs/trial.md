@@ -26,6 +26,7 @@ it inside its build loop; `/chaos:trial` runs it on its own.
 - [Screenshots](#screenshots)
 - [Browsers](#browsers)
 - [Permissions and the sandbox](#permissions-and-the-sandbox)
+- [The lock](#the-lock)
 - [A left-over app](#a-left-over-app)
 - [Known limits](#known-limits)
 
@@ -267,7 +268,7 @@ The refusal codes, as in the `trial.sh` header:
 
 **Time bound.** Each second run is one `trial.sh` call, limited by
 `trial.check_seconds`. The worst case adds 2 x `check_seconds` to one trial run.
-Trials that start the app run one at a time, so a second run can also delay the trials of other
+Full trials (trials that start the app) run one at a time in a repository, through the lock (see "The lock"), so a second run can also delay the trials of other
 quests in the batch that start the app. Checks-mode trials of different quests can run at the same time. The checks run before `up`, so the app watchdog
 (`trial.max_minutes`) does not count this time.
 
@@ -380,6 +381,31 @@ tester never uses Claude in Chrome, the browser pane or computer use.
   allow a relative `trial.sh`: a worktree could hold a file with that name.
 - With the Claude Code sandbox on macOS, the app must bind a local port: set
   `sandbox.network.allowLocalBinding: true`.
+
+## The lock
+
+Two quests of one repository can run at the same time (`/chaos:quest`, #171). A full trial uses one fixed
+web address, so the app path of `trial.mode: full` takes a lock. The lock is the folder
+`<git common folder>/chaos-trial.lock`, so every worktree and the main checkout name the same path. It holds
+`owner` (the absolute trial folder of the quest) and, once the app runs, `app` (its process group and start time).
+
+- `prepare`, `check`, `run`, `scan` and `status` take no lock. Mode `checks` takes none, and a runner that only runs
+  checks in a full-mode repository takes none.
+- `trial.sh wait-lock <trial-dir>` takes the lock, and polls for at most 540 seconds. It ends `pass lock-taken`
+  or `fail lock-wait-timeout`. `mkdir` makes it exact: of several waiters, one wins. The tester prompt runs it just before `up`,
+  at most 4 times. One call waits up to 540 seconds, so the wait can take about 36 minutes. This time is before `up`, so the
+  watchdog and `trial.max_minutes` do not count it. After the fourth timeout the result is `fail lock-wait-timeout`.
+- `up` takes the lock first. A lock that its own trial folder owns counts as taken. Another owner gives
+  `error lock-busy`. A work folder that is not a git folder gives `error lock-path`.
+- Only `down` frees the lock, and only when the owner is its own trial folder. `finish()` never frees it, and the first stop of
+  the app inside `up` keeps it.
+- A lock is stale when its recorded process group is gone (the start time no longer matches), or when no app was recorded and
+  it is older than `max_minutes`. A lock whose recorded process group still runs (same start time) is never stale, however old it is:
+  `max_minutes` does not free it. The watchdog runs `down`, which stops the app and frees the lock. If the app ends without `down` (for example, a crash), the lock is stale. A start command that exits 0 with `trial.stop` set (a detached start, for example
+  `docker compose up -d`) leaves a `detached` marker in `app` as soon as the start command runs (not when it exits): only the age rule (`max_minutes`) applies to it. A new `up`
+  takes away the old `app` record at once, so the age rule covers the guard and the seed.
+- A new `up` or `wait-lock` removes a stale lock. The removal takes a second folder, `chaos-trial.lock.reap`, and tests
+  the lock and its owner again inside it, so two waiters never both take a stale lock.
 
 ## A left-over app
 

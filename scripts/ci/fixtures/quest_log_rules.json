@@ -206,6 +206,11 @@
  },
  {
   "rule": "step",
+  "input": "stack: resolve",
+  "expected": "stack: resolve"
+ },
+ {
+  "rule": "step",
   "input": "after: hand over",
   "expected": "after: hand over"
  },

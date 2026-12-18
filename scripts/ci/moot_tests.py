@@ -66,6 +66,35 @@ cb = block(cr.stdout) if cr.returncode == 0 else {}
 check("render CLI: --stop with no --log", cr.returncode == 0 and cb.get("outcome") == "error" and cb.get("stop_reason") == "workflow-error"
       and cb.get("run_seconds") == 5400 and cb.get("loops") == {"plan": [], "build": [], "bot_fix": []}, cr.stdout + cr.stderr)
 
+# merge (#171): the logs of one issue that ran in more than one workflow
+mcli = lambda *a: subprocess.run([sys.executable, os.path.join(root, "src", "workflows", "quest_log.py"), "merge"] + list(a), capture_output=True, text=True)
+def mlog(name, o):
+    f = os.path.join(work, name); json.dump(o, open(f, "w")); return f
+lp = dict(ok, outcome="planned", stop_reason=None, pr=None, bot_rounds=0, known_limits=1, fallbacks={"grumpy-a": 1}, crashes={}, stage_seconds={"plan": 60}, loops={"plan": [{"bot_round": 0, "rounds": 1, "reason": "all-approve", "reviewers": 5}], "build": [], "bot_fix": []}, verdicts=[], bot_verdicts=[])
+ls = dict(ok, outcome="shipped", stop_reason=None, bot_rounds=0, known_limits=2, fallbacks={"grumpy-a": 2}, crashes={}, stage_seconds={"build": 120, "plan": 5}, loops={"plan": [], "build": [{"bot_round": 0, "rounds": 2, "reason": "all-approve", "reviewers": 5}], "bot_fix": []}, verdicts=[], bot_verdicts=[])
+lm = dict(ok, outcome="merged", stop_reason="approved", bot_rounds=1, known_limits=0, fallbacks={}, crashes={}, stage_seconds={"bot": 30}, loops={"plan": [], "build": [], "bot_fix": []}, verdicts=[], bot_verdicts=[{"round": 1, "verdict": "APPROVE"}])
+mo = os.path.join(work, "merged-log.json")
+mr = mcli("--logs", mlog("m1.json", lp), mlog("m2.json", ls), mlog("m3.json", lm), "--out", mo)
+mj = json.load(open(mo)) if mr.returncode == 0 else {}
+check("merge: planned + shipped + merged logs of one issue -> outcome merged, stop_reason of the last log, no error stop", mr.returncode == 0 and mj.get("outcome") == "merged" and mj.get("stop_reason") == "approved" and not str(mj.get("stop_reason")).startswith("error"), mr.stderr)
+check("merge: known_limits come from the last log, the other counts are summed and the lists joined", mj.get("known_limits") == 0 and mj.get("bot_rounds") == 1 and mj.get("fallbacks") == {"grumpy-a": 3} and mj.get("stage_seconds") == {"plan": 65, "build": 120, "bot": 30} and len(mj["loops"]["plan"]) == 1 and len(mj["loops"]["build"]) == 1 and len(mj["bot_verdicts"]) == 1, mj)
+check("merge: the pull request comes from the last log", mj.get("pr") == ok.get("pr"))
+mu = os.path.join(work, "merged-unpushed.json")
+mcli("--logs", mlog("m4.json", dict(lp, unpushed_fixes=True)), mlog("m5.json", lm), "--out", mu)
+check("merge: unpushed_fixes is true when any log has it", json.load(open(mu)).get("unpushed_fixes") is True)
+mx = mcli("--logs", mlog("m6.json", dict(lp, n=1)), mlog("m7.json", dict(lm, n=2)), "--out", os.path.join(work, "never.json"))
+check("merge: logs of two issues exit 2 and write no file", mx.returncode == 2 and not os.path.exists(os.path.join(work, "never.json")), mx.stderr)
+check("render: planned and shipped outcomes are kept, not error", block(render(lp))["outcome"] == "planned" and block(render(ls))["outcome"] == "shipped")
+# merge with the keys of #296 and #298
+mk = lambda name, *logs: (mcli("--logs", *[mlog("%s%d.json" % (name, i), l) for i, l in enumerate(logs)], "--out", os.path.join(work, name + ".json")), json.load(open(os.path.join(work, name + ".json"))))[1]
+mf = mk("mflag", dict(lp, flagged_results=["plan: planner", "unknown"]), dict(ls, flagged_results=["stack: resolve", "plan: planner"]), lm)
+check("merge: the flagged steps of every workflow are joined, duplicates drop", mf["flagged_results"] == ["plan: planner", "unknown", "stack: resolve"], mf["flagged_results"])
+mn = mk("munk", dict(lp, unknown=["fallbacks", "pr", "last_stage", "known_limits", "flagged_results"], last_stage="plan"), dict(ls, flagged_results=["ship"]), lm)
+check("merge: unknown joins the added values only; pr, last_stage and known_limits follow the last log; a read flag is known", mn["unknown"] == ["fallbacks"] and mn["last_stage"] is None, [mn["unknown"], mn["last_stage"]])
+ml = mk("mlast", dict(lp, unpushed_fixes=False), dict(ls, unpushed_fixes=False, outcome="stopped", stop_reason="stopped-by-person", last_stage="build", unknown=["pr", "unpushed_fixes"]))
+check("merge: the last log gives last_stage and its unknown values", ml["last_stage"] == "build" and ml["unknown"] == ["pr", "unpushed_fixes"], [ml["last_stage"], ml["unknown"]])
+my = mcli("--logs", os.path.join(work, "missing.json"), "--out", os.path.join(work, "never.json"))
+check("merge: a missing log file exits 2", my.returncode == 2)
 # flagged results (#298)
 fr = lambda *a: block(cli(*a).stdout)["flagged_results"]
 check("render --flagged: a bad label becomes unknown", fr("--stop", "workflow-error", "--flagged", "bot wait 3", "--flagged", "bad label; rm -rf") == ["bot wait 3", "unknown"])
@@ -113,6 +142,8 @@ check("parse: an undated unreadable log does not hide a dated valid log", nb[0] 
 
 # quest.md names what the post step runs (text presence)
 qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
+for needle in ("quest_log.py\" merge", "quest_batch.mjs\" next", "stop_after", "stack_on", "Stacked on #", "baseRefName", "--head <baseRefName>", "retarget", "stack.json"):
+    check("quest.md names %s (#171)" % needle, needle.replace("\\", "") in qm or needle in qm)
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
                "quest_log.py\" extract", "quest_log.py\" recover", "--stop stopped-by-person", "--expect-stop", "--flagged", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
     check("quest.md names %s" % needle, needle in qm)
