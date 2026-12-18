@@ -3547,6 +3547,13 @@ cases_.push(['#173: a failed implementer makes one final read', async () => {
 }])
 // #199: the final stash read is marked as due where a code-changing agent starts, not where its prompt is built.
 const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
+// lineAt maps an offset in joined to a source line number.
+const codeView = src => {
+  const code = codeLines(src)
+  const joined = code.map(([, l]) => l).join('\n')
+  const lineAt = off => code[joined.slice(0, off).split('\n').length - 1][0]
+  return { code, joined, lineAt }
+}
 // The last timed( / runCodeAgent( / runFixer( token in joined between from and to, or null.
 const CALL_TOKENS = ['timed', 'runCodeAgent', 'runFixer']
 const CALL_NAME_RE = new RegExp(`\\b(${[...CALL_TOKENS, 'builderOpts'].join('|')})\\(`)
@@ -3601,6 +3608,72 @@ const lexerGuardProblem = callScanText => {
   if (/from\s+['"]\.\/mask_js\.mjs['"]/.test(callScanText)) return null
   return '#261 guard: scripts/ci/call_scan.mjs has its own lexer next to scripts/ci/mask_js.mjs; keep one (make callScan run over maskJs, or drop maskJs)'
 }
+// Not a JS parser: it skips // and /* */ comments and '...', "..." and `...` literals (with backslash escapes), and counts the other { and }. Regex literals are not skipped: a } in one gives a wrong body end (fails closed).
+const BODY_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|[{}]/g
+// From the { at offset open, walk to its matching }. Returns { end, masked } (masked: the body with comments and literals blanked, same offsets) or null.
+const bodyAt = (joined, open) => {
+  const blank = t => t.replace(/[^\n]/g, ' ')
+  // A string keeps its quotes, so the code before a call does not end in an operator when it ends in a string.
+  const mask = t => /^['"`]/.test(t) ? t[0] + blank(t.slice(1, -1)) + t[t.length - 1] : blank(t)
+  let depth = 0
+  let masked = ''
+  let pos = open
+  const tok = new RegExp(BODY_TOKEN.source, 'g') // a local copy: BODY_TOKEN keeps no shared lastIndex
+  tok.lastIndex = open
+  for (let m; (m = tok.exec(joined)); ) {
+    masked += joined.slice(pos, m.index)
+    pos = m.index + m[0].length
+    if (m[0] === '{' || m[0] === '}') {
+      masked += m[0]
+      depth += m[0] === '{' ? 1 : -1
+      if (depth === 0) return { end: pos, masked }
+    } else masked += mask(m[0])
+  }
+  return null
+}
+// True when the code before a call ends with a control head (if/for/while/with (...), else, do, =>), a trailing operator or a bare return, so the call on the next line is conditional.
+const controlsNext = before => {
+  const t = before.replace(/\s+$/, '')
+  if (/(?:\b(?:else|do)|=>)$/.test(t)) return true
+  // A trailing operator, comma, open bracket or bare return/throw/etc. means the call continues an expression or is unreachable. x++ and x-- end a statement.
+  if (!/(?:\+\+|--)$/.test(t) && /(?:[&|?:,=+\-*/%<>!^~([]|\b(?:return|throw|yield|await|void|typeof|new|delete|in|of|case))$/.test(t)) return true
+  if (!t.endsWith(')')) return false
+  let depth = 0
+  for (let i = t.length - 1; i >= 0; i--) {
+    if (t[i] === ')') depth++
+    else if (t[i] === '(' && --depth === 0) return /\b(?:if|for|while|with)\s*$/.test(t.slice(0, i))
+  }
+  return true // unbalanced: fail closed
+}
+const STASH_CALL = /(?<!function\s+)\bstashDueSet\s*\(/g
+// Returns the problems of the runCodeAgent source check: it is the one place that sets the flag, at the top level of its body, before timed(.
+const codeAgentProblems = src => {
+  const { joined, lineAt } = codeView(src)
+  const head = /\bfunction\s+runCodeAgent\s*\(([^)]*)\)\s*\{/.exec(joined)
+  if (!head) return ['#199: function runCodeAgent( not found']
+  const param = head[1].split(',')[0].trim()
+  if (!param) return ['#199: function runCodeAgent( has no parameters']
+  const open = head.index + head[0].length - 1
+  const body = bodyAt(joined, open)
+  if (!body) return [`#199: function runCodeAgent( at line ${lineAt(head.index)} has no closing brace`]
+  const out = []
+  const all = [...joined.matchAll(STASH_CALL)].map(m => m.index)
+  if (all.length !== 1) out.push(`#199: stashDueSet is called from ${all.length} places (lines ${all.map(lineAt).join(', ')})`)
+  for (const o of all) if (o < open || o >= body.end) out.push(`#199: the stashDueSet call at line ${lineAt(o)} is outside function runCodeAgent`)
+  const inBody = [...body.masked.matchAll(STASH_CALL)].map(m => m.index)
+  if (!inBody.length) { out.push('#199: runCodeAgent does not call stashDueSet'); return out }
+  const at = inBody[0]
+  const before = body.masked.slice(0, at)
+  if (before.split('{').length - before.split('}').length !== 1) out.push('#199: runCodeAgent must call stashDueSet at the top level of its body')
+  if (!/(?:[{};]|\n)[ \t]*$/.test(before) || controlsNext(before)) out.push('#199: runCodeAgent must call stashDueSet as its own statement')
+  const arg = /\bstashDueSet\s*\(\s*STASH\s*,\s*([A-Za-z_$][\w$]*)\s*\)/y
+  arg.lastIndex = at
+  const am = arg.exec(body.masked)
+  if (!am || am[1] !== param) out.push(`#199: runCodeAgent must call stashDueSet(STASH, ${param}) (its first parameter)`)
+  const t = /\btimed\s*\(/.exec(body.masked)
+  if (!t || at > t.index) out.push('#199: runCodeAgent must set the flag before it starts the agent (timed)')
+  return out
+}
 cases_.push(['#199: every code fixer marks the final read as due when it starts', async () => {
   const retryRe = re => new RegExp(re.source.replace(/\$$/, '(?: \\(retry\\))?$')) // timed retries a null answer as '<label> (retry)'
   const lastIdx = (calls, re) => calls.map(c => c.label).findLastIndex(l => re.test(l))
@@ -3626,13 +3699,9 @@ cases_.push(['#199: every code fixer marks the final read as due when it starts'
   check('#199 control: no final read when a diff step follows every code step', c.count(/stash: final$/) === 0, c.calls.map(x => x.label))
 }])
 cases_.push(['#199: the flag is set in one place, and every builder call goes through it', async () => {
-  const code = codeLines(text)
   check('#199 source: codeAgentGuard is gone', !text.includes('codeAgentGuard'))
-  const sites = code.filter(([, l]) => /(?<!function )\bstashDueSet\(/.test(l))
-  check(`#199 source: stashDueSet is called from exactly one place. Lines: ${sites.map(s => s[0]).join(', ')}`, sites.length === 1, sites.map(s => s[0]))
-  const site = sites.length === 1 ? sites[0][1] : ''
-  check('#199 source: the one stashDueSet call is inside function runCodeAgent(', /^\s*function runCodeAgent\(/.test(site), site)
-  check('#199 source: runCodeAgent sets the flag (stashDueSet) before it starts the agent (timed)', site.includes('stashDueSet(STASH, q)') && site.indexOf('stashDueSet(') < site.indexOf('timed('), site)
+  const agentBad = codeAgentProblems(text)
+  check('#199 source (runCodeAgent): runCodeAgent is the one place that sets the flag, before timed', agentBad.length === 0, agentBad)
   // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label, found in code only (#261).
   let masked = null
   const realSpans = []
@@ -3692,7 +3761,57 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   const m4m = syTry(m4.src)
   check('#261 mutation: sync resolve started through timed( gives timed', m4m.token === 'timed', { n: m4.n, ...m4m })
   const bad = builderCallProblems(text)
-  check(`#199 source: ${bad.join(' | ')}`, bad.length === 0, bad)
+  check('#199 source (builderOpts): every builderOpts( call starts through runCodeAgent or runFixer', bad.length === 0, bad)
+  // Self-test of codeAgentProblems on synthetic text, so each rule is shown able to fail.
+  const agentSyn = (...ls) => codeAgentProblems(ls.join('\n'))
+  const H = 'function runCodeAgent(q, p, o, x) {'
+  const has = (ps, re) => ps.some(m => re.test(m))
+  const clean = (name, ps) => check(`#199 self-test (runCodeAgent): ${name} is clean`, ps.length === 0, ps)
+  const flagged = (name, ps, re, not) => check(`#199 self-test (runCodeAgent): ${name}`, has(ps, re) && !(not && has(ps, not)), ps)
+  clean('the one-line helper', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }'))
+  clean('the helper over 4 lines', agentSyn(H, '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('renamed parameters', agentSyn('function runCodeAgent(quest, p, o, x) { stashDueSet(STASH, quest); return timed(quest, p, o, x) }'))
+  clean('spaces before the parentheses', agentSyn(H, '  stashDueSet (STASH, q)', '  return timed (q, p, o, x)', '}'))
+  clean('a nested block in the body', agentSyn(H, '  stashDueSet(STASH, q)', '  if (x) { y() }', '  return timed(q, p, o, x)', '}'))
+  clean('a brace in a string', agentSyn(H, "  const s = '}'", '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('a trailing comment with a brace', agentSyn(H, "  stashDueSet(STASH, q) // don't { reorder", '  return timed(q, p, o, x)', '}'))
+  clean('a plain call on the line before', agentSyn(H, '  log(q)', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('an if block that closes on the line before', agentSyn(H, '  if (x) { y() }', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('a postfix increment on the line before', agentSyn(H, '  n++', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('a stashDueSet definition before the helper', agentSyn('function stashDueSet(state, q) { q.stashDue = true }', 'function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }'))
+  clean('a full-line comment that names the call', agentSyn('// stashDueSet(STASH, q)', 'function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }'))
+  flagged('the flag set after the agent starts', agentSyn('function runCodeAgent(q, p, o, x) { const r = timed(q, p, o, x); stashDueSet(STASH, q); return r }'), /before it starts the agent/, /not found|outside/)
+  flagged('no timed( in the body', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return run(q, p) }'), /before it starts the agent/, /not found|outside/)
+  flagged('the flag set outside the helper', agentSyn('function runCodeAgent(q, p, o, x) { return timed(q, p, o, x) }', 'function other(q) { stashDueSet(STASH, q) }'), /outside function runCodeAgent/)
+  flagged('a second call in another function', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }', 'function other(q) { stashDueSet(STASH, q) }'), /called from 2 places/)
+  flagged('the flag set on another object', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, other); return timed(q, p, o, x) }'), /must call stashDueSet\(STASH, q\)/, /not found|outside/)
+  flagged('a braced closure', agentSyn('function runCodeAgent(q, p, o, x) { const later = () => { stashDueSet(STASH, q) }; return timed(q, p, o, x) }'), /top level of its body/)
+  flagged('a closure with no braces', agentSyn('function runCodeAgent(q, p, o, x) { const mark = () => stashDueSet(STASH, q); const r = timed(q, p, o, x); mark(); return r }'), /own statement/)
+  flagged('a condition before the call', agentSyn('function runCodeAgent(q, p, o, x) { if (x) stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
+  flagged('a condition on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  if (x)\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
+  flagged('an else on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  if (x) { o = 1 } else\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
+  flagged('an arrow on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  const mark = () =>\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
+  flagged('a nested condition on the line before', agentSyn(H, '  if (f(x))', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a for loop on the line before', agentSyn(H, '  for (const y of x)', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a while on the line before', agentSyn(H, '  while (x)', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a with on the line before', agentSyn(H, '  with (x)', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a do on the line before', agentSyn(H, '  do', '    stashDueSet(STASH, q)', '  while (x)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a short-circuit on the line before', agentSyn(H, '  x &&', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('an or on the line before', agentSyn(H, '  x ||', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a ternary on the line before', agentSyn(H, '  const r = x ?', '    stashDueSet(STASH, q) : 0', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a comma on the line before', agentSyn(H, '  a(b,', '    stashDueSet(STASH, q))', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a bare return on the line before', agentSyn(H, '  return', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  check('#199 self-test: controlsNext fails closed on an unbalanced paren', controlsNext('  x = 1)') === true)
+  flagged('a short-circuit call', agentSyn('function runCodeAgent(q, p, o, x) { x && stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
+  // The call count is not comment-aware inside the body: it fails closed, on purpose.
+  flagged('a block comment in the body that names the call is counted on purpose', agentSyn('function runCodeAgent(q, p, o, x) { /* stashDueSet(STASH, q) */ stashDueSet(STASH, q); return timed(q, p, o, x) }'), /called from 2 places/)
+  // Regex literals are not skipped (see BODY_TOKEN): the } in the literal ends the body early. Any problem is enough.
+  check('#199 self-test (runCodeAgent): a regex literal with a brace is flagged, as a known limit', agentSyn('function runCodeAgent(q, p, o, x) { const re = /\\}/; stashDueSet(STASH, q); return timed(q, p, o, x) }').length > 0)
+  flagged('no runCodeAgent', agentSyn('function other(q) { return 1 }'), /not found/)
+  flagged('no parameters', agentSyn('function runCodeAgent() { stashDueSet(STASH, q); return timed(q) }'), /has no parameters/)
+  flagged('an unclosed body', agentSyn(H, '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)'), /no closing brace/)
+  flagged('a comment brace does not move the body end', agentSyn(H, '  stashDueSet(STASH, q) // }', '  return timed(q, p, o, x)', '}', 'function other(q) { stashDueSet(STASH, q) }'), /outside function runCodeAgent/)
+  flagged('a trailing comment outside the helper is counted as a call on purpose (the count is not comment-aware)', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }', 'x() // stashDueSet(STASH, q)'), /called from 2 places/)
 }])
 cases_.push(['#261: maskJs blanks text and keeps code', async () => {
   const sp = k => ' '.repeat(k)
