@@ -721,7 +721,7 @@ def turn_plan_in_contract(text: str, n: int) -> bool:
     plan = region[at:]
     return (
         re.match(re.escape(TURN_PLAN_MARKER) + rf" {n}\b", plan) is not None
-        and f"Stop reading by turn {n - 2}" in plan
+        and re.search(rf"Stop reading by turn {n - 2}\b", plan) is not None
     )
 
 # Checks 4 and 9: the primary plugin's marketplace entry, found BY NAME. Mods
@@ -2002,7 +2002,11 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
                 rep.error(t, f"line {lineno}: expectation must be PRESENT or MISSING, found {expectation!r}")
                 continue
             seen_tp += 1
-            found = turn_plan_in_contract(probe.replace("\\n", "\n"), 8)
+            found = turn_plan_in_contract(
+                probe.replace("\\n", "\n").replace("{N}", str(MAXTURNS_BY_ROLE["reviewer"]))
+                .replace("{M}", str(MAXTURNS_BY_ROLE["reviewer"] - 2)),
+                MAXTURNS_BY_ROLE["reviewer"],
+            )
             if found != (expectation == "PRESENT"):
                 rep.error(
                     t,

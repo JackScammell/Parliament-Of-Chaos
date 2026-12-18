@@ -94,6 +94,7 @@ Each monitor reviews the current changes once, then ends. Use `/parliament-loop`
 ## Notes
 
 - Background agents use `maxTurns: 8`. Logic reviewers use `effort: medium` and checklist reviewers use `effort: low` (see the Model Selection table in `.claude/rules/agent-standards.md`)
+- The 8-turn limit raises the worst-case cost of one loop tick by about 60%; with `/parliament-loop`, use the default 3 monitors, not the full set
 - All monitoring agents are read-only (`disallowedTools: [Edit, Write, NotebookEdit, Bash]`)
 - Monitors leverage the `TeammateIdle` and `TaskCompleted` hooks for event tracking
 - Use `StopFailure` hook to detect and recover from API failures during monitoring

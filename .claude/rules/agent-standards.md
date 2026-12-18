@@ -367,6 +367,8 @@ disallowedTools:
   - SendMessage
 ```
 
+The Fan-Out Contract of every reviewer must carry the turn plan sentence: `Turn plan: you have at most <maxTurns> turns ... Stop reading by turn <maxTurns - 2>, then write the full review ...` (conformance check 7 (f) fails without it; copy the sentence from `agents/grumpy-code-reviewer.md`).
+
 ### Planning Agent
 ```yaml
 name: agent-name

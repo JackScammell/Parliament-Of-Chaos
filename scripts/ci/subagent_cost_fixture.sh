@@ -29,6 +29,7 @@
 #   turns-and-bash, count-bash-default, count-bash-regex   turns and charter-check Bash calls
 #   no-leak-quest, bad-regex             the new options print no text; a bad RE exits 2
 #   resumes, max-turns, resumes-needs-args, session, no-leak-resumes   reviewer slots (#227)
+#   two-sessions, no-parent-key, mid-run-verdict, no-such-session   re-dispatch key and report edge cases (#227)
 # ============================================================================
 set -uo pipefail
 
@@ -284,7 +285,7 @@ python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 5 --session "$SA" --jso
 if python3 -I - "$WORK/res8.json" <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))
-want = {"runs": 5, "runs_at_limit": 1, "runs_at_limit_unreported": 1, "runs_resumed": 2, "resume_requests": 2,
+want = {"runs": 5, "runs_at_limit": 1, "runs_at_limit_unreported": 1, "runs_resumed": 3, "resume_requests": 2,
         "reported_first_segment": 3, "runs_redispatched": 1, "runs_fallback": 1, "slots": 3,
         "billed_weight_per_slot": 766.67, "max_turns": 8}
 bad = {k: (r["resumes"].get(k), v) for k, v in want.items() if r["resumes"].get(k) != v}
@@ -305,16 +306,51 @@ python3 -I "$TOOL" --root "$RROOT" --resumes --session "$SA" >/dev/null 2>&1; rc
 python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 >/dev/null 2>&1; rc2=$?
 if [ "$rc1" -ne 0 ] && [ "$rc2" -ne 0 ]; then pass resumes-needs-args; else fail resumes-needs-args "exit codes $rc1 and $rc2"; fi
 
-# session: --session keeps only the named session (A has 5 runs, B has 1; the default prefix keeps A: 4 runs)
+# session: --session keeps only the named session (A has 5 runs, B has 1, C has 4; the default prefix keeps A: 4 runs and C: 4)
 python3 -I "$TOOL" --root "$RROOT" --json >"$WORK/all.json" 2>/dev/null
 python3 -I "$TOOL" --root "$RROOT" --session sess-B --json >"$WORK/onlyb.json" 2>/dev/null
-if [ "$(json_get "$WORK/all.json" runs)" = "5" ] && [ "$(json_get "$WORK/onlyb.json" runs)" = "1" ]; then pass session; else fail session "--session did not keep only the named session"; fi
+if [ "$(json_get "$WORK/all.json" runs)" = "9" ] && [ "$(json_get "$WORK/onlyb.json" runs)" = "1" ]; then pass session; else fail session "--session did not keep only the named session"; fi
 
 # no-leak-resumes: the marker is in the parent transcript prompt, the run prompts and the folder names
 python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session "$SA" >"$WORK/resout.txt" 2>"$WORK/reserr.txt"
 if grep -q "$MARKER" "$WORK/res8.json" "$WORK/res8.err" "$WORK/resout.txt" "$WORK/reserr.txt" "$WORK/all.json"; then
   fail no-leak-resumes "the output holds transcript text or a name"
 elif grep -q "Reviewer slots" "$WORK/resout.txt"; then pass no-leak-resumes; else fail no-leak-resumes "the text mode has no slots line"; fi
+
+# two-sessions: the re-dispatch key holds the session. b1 (session B) has the same type and parent as a1 (session A, no
+# report) and starts later, but it is not a re-dispatch of a1. 6 runs - 1 (a4) - 1 (a5) = 4 slots.
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session "$SA" --session sess-B --json >"$WORK/two.json" 2>/dev/null
+if python3 -I - "$WORK/two.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (6, 1, 4) else 1)
+PY
+then pass two-sessions; else fail two-sessions "a run of session B was counted as a re-dispatch of session A"; fi
+
+# no-parent-key and mid-run-verdict: session C has no parentAgentId. c1 and c2 ("(retry)") are one slot, c3 is round 2 and
+# stays its own slot, and c4 only says "I lean to APPROVE" in a mid-run text, so it is unreported.
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 2 --session sess-C --json >"$WORK/c.json" 2>/dev/null
+if python3 -I - "$WORK/c.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (4, 1, 3) else 1)
+PY
+then pass no-parent-key; else fail no-parent-key "the key of a run with no parent is wrong"; fi
+if python3 -I - "$WORK/c.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs_at_limit"], r["runs_at_limit_unreported"], r["reported_first_segment"]) == (3, 3, 1) else 1)
+PY
+then pass mid-run-verdict; else fail mid-run-verdict "a mid-run verdict word counted as a report"; fi
+
+# no-such-session: a session ID with no folder gives zero slots and no crash
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session no-such-session --json >"$WORK/none.json" 2>/dev/null; rcn=$?
+if [ "$rcn" -eq 0 ] && python3 -I - "$WORK/none.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if r["runs"] == 0 and r["slots"] == 0 and r["billed_weight_per_slot"] is None else 1)
+PY
+then pass no-such-session; else fail no-such-session "exit $rcn or wrong figures"; fi
 
 echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
 [ "$FAILURES" -eq 0 ]

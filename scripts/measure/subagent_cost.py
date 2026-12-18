@@ -57,7 +57,9 @@ Reviewer slots (#227) are measured with three more options:
                       user message in the run), re-dispatched runs, and fallback runs (a
                       general-purpose run whose description ends in ` (fallback)`). A slot is
                       one reviewer place in one review round: runs - re-dispatches - fallbacks.
-                      The script reads only the tool_use blocks of the parent transcript.
+                      With --resumes, the fallback runs are also in the top-level figures.
+                      The script parses each parent-transcript line that names SendMessage,
+                      but keeps only the tool_use input.to values.
 
 PRIVACY: the script prints counts and ratios only. It never prints transcript
 text, file content, prompts, agent ids or paths. With --per-quest it prints the workflow
@@ -190,7 +192,8 @@ def read_run(path: str, stats: dict, bash_re=None):
     tool_errors = 0
     prompts = 0  # string user records that are not system reminders: the first is the task, a later one is a resume
     first_segment = None  # requests before the first follow-up user record
-    reported = False  # a hand-back call or a verdict token before the first resume
+    handback_seen = False  # a hand-back call before the first resume
+    last_text_verdict = False  # the last assistant text before the first resume holds a verdict token
     try:
         handle = open(path, encoding="utf-8", errors="replace")
     except OSError:
@@ -231,12 +234,14 @@ def read_run(path: str, stats: dict, bash_re=None):
                     isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SubagentHandback"
                     for c in content
                 )
-                if first_segment is None and (handback or any(
-                    isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str)
-                    and VERDICT_TOKEN_RE.search(c["text"])
-                    for c in content
-                )):
-                    reported = True
+                if first_segment is None:
+                    if handback:
+                        handback_seen = True
+                    texts = [c["text"] for c in content
+                             if isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str)]
+                    # Only the last assistant record of the segment can be the report: a mid-run note
+                    # such as "I lean to APPROVE" is overwritten by the next record.
+                    last_text_verdict = any(VERDICT_TOKEN_RE.search(t) for t in texts)
                 if rid in requests:
                     stats["duplicate_records"] += 1
                     req = requests[rid]
@@ -285,7 +290,7 @@ def read_run(path: str, stats: dict, bash_re=None):
         "check_runs": check_runs,
         "first_segment": len(reqs) if first_segment is None else first_segment,
         "resumed_in_run": first_segment is not None,
-        "reported_first_segment": reported,
+        "reported_first_segment": handback_seen or last_text_verdict,
     }
 
 
@@ -340,7 +345,11 @@ def session_of(meta_path: str):
 
 
 def sent_message_targets(session_dir: str) -> set:
-    """The agent ids that the parent transcript sent a SendMessage to. Reads tool_use blocks only."""
+    """The agent ids that the parent transcript sent a SendMessage to.
+
+    PRIVACY: the lines can hold prompt and user text. Keep only the tool_use input.to strings.
+    Never print `line` or `rec`; on an error print counts only.
+    """
     targets = set()
     path = session_dir + ".jsonl"
     if not os.path.isfile(path):
@@ -426,8 +435,9 @@ def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = Fa
             run["resumed"] = run["resumed_in_run"] or agent_id in sent_cache[session_dir] or ("agent-" + agent_id) in sent_cache[session_dir]
             parent = meta.get("parentAgentId")
             desc = description[:-len(RETRY_SUFFIX)] if run["retry"] else description
-            run["fork"] = (agent_type, parent if isinstance(parent, str) else None,
-                           None if isinstance(parent, str) else desc)
+            # The description is always in the key: quest labels carry the round (`#N build r1: ...`),
+            # so two rounds under one parent stay two slots.
+            run["fork"] = (agent_type, parent if isinstance(parent, str) else None, desc)
             run["session"] = session_dir
         if meta.get("requestShape") == "background":
             shapes["background"] += 1
@@ -691,7 +701,7 @@ def main(argv=None) -> int:
     ap.add_argument("--max-turns", type=int, default=None, metavar="N",
                     help="the turn limit the sessions ran under (required with --resumes)")
     ap.add_argument("--resumes", action="store_true",
-                    help="count runs at the turn limit, resumes, re-dispatches and fallbacks (needs --session and --max-turns)")
+                    help="count runs at the turn limit, resumes, re-dispatches and fallbacks; the fallback runs are also in the top-level figures (needs --session and --max-turns)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
     if args.resumes and (args.max_turns is None or args.max_turns < 1):

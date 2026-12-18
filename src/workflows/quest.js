@@ -1990,6 +1990,7 @@ function councilAngles(stage) {
 
 // #220: written turn budgets for council reviewers. Prompt text only: nothing enforces them.
 // #227: the plugin reviewers have maxTurns 8; the quest harness checks this value against the agent file.
+// Keep equal to maxTurns in the plugin reviewer agent files (the harness and conformance check 7 catch a drift).
 const PLUGIN_REVIEWER_TURNS = 8
 const COUNCIL_TURNS = { plan: 8, build: 10, cap: 40 }
 function councilTurns(ctx, a, mut) {

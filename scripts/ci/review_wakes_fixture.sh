@@ -183,6 +183,13 @@ else
   fail "--session" "the run exited non-zero: $(head -c 300 "$WORK/sess.err")"
 fi
 
+# --session no-leak: a session ID that holds the marker never appears in the text or JSON output or in stderr
+for mode in text json; do
+  flag=""; [ "$mode" = json ] && flag="--json"
+  python3 -I "$TOOL" --root "$ROOT" --all-projects --session "sess-A-$MARKER" $flag >"$WORK/sessleak.out" 2>"$WORK/sessleak.err"
+  if grep -q "$MARKER" "$WORK/sessleak.out" "$WORK/sessleak.err"; then fail "--session no-leak ($mode)" "the session ID is in the output"; else pass "--session no-leak ($mode)"; fi
+done
+
 # --project limits the walk; an unknown project exits 2
 if ! python3 -I "$TOOL" --root "$ROOT" --project proj --json >"$WORK/proj.json" 2>"$WORK/proj.err"; then
   fail "--project" "the run exited non-zero: $(head -c 300 "$WORK/proj.err")"
