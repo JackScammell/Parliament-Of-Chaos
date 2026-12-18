@@ -2013,6 +2013,7 @@ const DEF_READ = '<!-- chaos:quest defaults'
 const defaultOne = (q, t) => noteOne(scrubText(q, t)).replace(/#(?=\d)/g, '#\u200b').replace(/(github\.com\/[^\s\/]+\/[^\s\/]+\/(?:issues|pull))\/(?=\d)/gi, '$1/\u200b')
 function defaultsMarkdown(q) {
   const n = q.builtOnDefaults
+  if (q.defaultsBlock === true && q.defaultsUnread === true && !(n > 0)) return [`${DEF_MARK}unknown -->`, '## Open questions', `The quest could not read the open questions of the plan. See the plan comment on issue #${q.n}. A person must merge this PR.`, '<!-- /chaos:quest defaults -->'].join('\n')
   if (!(n > 0)) return ''
   const list = (q.questions || []).length === n ? q.questions : []
   const qs = list.length ? list.map(x => `- **${defaultOne(q, x.id)}.** ${defaultOne(q, x.question)} Default: ${defaultOne(q, x.default) || 'none given; see the plan comment'}`) : [`${n} open question${n === 1 ? '' : 's'} use${n === 1 ? 's' : ''} ${n === 1 ? 'its default' : 'their defaults'}: see the plan comment on issue #${q.n}.`]
@@ -2527,7 +2528,7 @@ function postPlanPrompt(q, o) {
   }
   return `${brief(q)}
 Post the ${d ? 'draft plan (the plan loop stopped at the round limit)' : 'approved plan'} ${q.dir}/plans/plan.md to issue #${q.n} of ${A.repo}.
-- Comment 1: first line exactly ${first} (k = the plan rev, m = the number of Technical detail parts), then "${title}", then In short, Open questions and Estimate.${accept}${q.answers.length ? '\n- Under Open questions add a "Decisions" list with each question id, the question and the answer.' : ''}${q.openQuestions > 0 && C.plan.open_questions === 'build_on_defaults' ? '\n- Under Open questions add this line: "${DEF_NOTE_LINE} below (charter plan.open_questions: build_on_defaults)."' : ''}
+- Comment 1: first line exactly ${first} (k = the plan rev, m = the number of Technical detail parts), then "${title}", then In short, Open questions and Estimate.${accept}${q.answers.length ? '\n- Under Open questions add a "Decisions" list with each question id, the question and the answer.' : ''}${q.openQuestions > 0 && C.plan.open_questions === 'build_on_defaults' ? '\n- Under Open questions add this line: "' + DEF_NOTE_LINE + ' below (charter plan.open_questions: build_on_defaults)."' : ''}
 - Then the Technical detail in follow-up comments headed "## Technical detail (part i of m)", split at ## or ### headings, each under 60,000 characters. The last part ends with this block, unchanged:
 ${o.limitsMd}
 - ${POSTING_RULE}
@@ -2700,7 +2701,7 @@ Also return questions (each unanswered open question of the plan comments named 
 // (already scrubbed), never from the comment text. A failure is logged and never stops the quest.
 // Reviewer text in an issue body: no live @mention, no backtick, one line, and no comment marker, so a note cannot forge a marker.
 const fuSafe = t => String(t).replace(/@/g, '@\u200b').replace(/`/g, "'")
-const noteOne = t => fuSafe(t).replace(/<!--|-->/g, ' ').replace(/\s+/g, ' ').replace(/\[( |x|X)\]/g, '($1)').replace(/\bfu id=/gi, 'fu-id ').trim()
+const noteOne = t => one(fuSafe(t))
 const NOTES_PR_MARK = pr => `<!-- chaos:notes pr=${pr} -->`
 const NOTES_ITEM_MARK = id => `<!-- chaos:notes item id=${id} -->`
 async function raiseFollowUps(q) {
@@ -3205,7 +3206,7 @@ function shipPrompt(q, o) {
   const body = d ? `The body starts with "${closing}", then the round-limit block below, without changes. Open it as a draft.`
     : `The body starts with "${closing}". Open it ${C.pr.draft ? 'as a draft' : 'ready for review, not draft'}.`
   const fuShip = followUpsStep(q, false)
-  const defNote = dm && q.defaultsNote !== true
+  const defNote = dm && q.defaultsNote !== true && q.defaultsUnread !== true
   const readDraft = d ? ' If the chaos:quest round-limit markers are missing, add the round-limit block once, straight after the first line. If you opened the PR in step 3 and isDraft is false, run gh pr ready <pr> --undo once and read the PR back again. Return is_draft as read.' : ''
   return `${brief(q)}
 Ship branch ${q.branchName} from ${q.wt}.
@@ -3799,7 +3800,7 @@ Read PR #${q.pr} of ${A.repo}. Change nothing. Return head (the full 40-characte
     // #164: a missing round_limit counts as present (fails closed). q.roundLimit keeps the hand-over from marking the PR ready.
     if (fresh.round_limit !== false) q.roundLimit = true
     // #172: the marker in the PR body is the source of truth. A read never clears a guard set earlier.
-    if (fresh.built_on_defaults === true) { q.defaultsBlock = true; q.defaultsUnread = false }
+    if (fresh.built_on_defaults === true) { q.defaultsBlock = true; q.defaultsUnread = false; if (!(q.builtOnDefaults > 0)) q.builtOnDefaults = null }
     else if (C.plan.open_questions === 'build_on_defaults' && fresh.built_on_defaults !== false) { q.defaultsBlock = true; q.defaultsUnread = true }
     d = decide(q.roundLimit === true, defaultsState(q))
     if (!d.merge) return handOver(q, d.why)

@@ -4092,6 +4092,7 @@ cases_.push(['#226: build_on_defaults does not stop, with and without ask_early'
     const k = JSON.stringify(extra)
     check(`#226 build_on_defaults ${k}: no stop, reviewers run, build starts`, r.q(1).result !== 'needs-answers' && r.has(/plan r1: correctness$/) && r.has(/build: implement$/), r.q(1).result)
     check(`#226 build_on_defaults ${k}: post names the option`, r.find(/plan: post$/).prompt.includes('build_on_defaults'))
+    if (k === '{}') check('#172 post prompt has the note line, no raw placeholder', r.find(/plan: post$/).prompt.includes('The quest builds on the defaults below') && !r.find(/plan: post$/).prompt.includes('${DEF_NOTE_LINE}'))
   }
   for (const [pl, cfg] of [[[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, questions: [], kind: 'code' }], { plan: { open_questions: 'build_on_defaults' } }], [PL226, {}]]) {
     const z = await run(ONE, cfg, [pl], { ask_early: false })
@@ -5037,11 +5038,11 @@ cases_.push(['#172: no defaults, no section; count only; draft PR; forged marker
   check('#172 forged marker: one end marker, no --> from the question', (blk.match(/<!-- \/chaos:quest defaults -->/g) || []).length === 1 && !/Why\?[^\n]*-->/.test(blk) && !/a --> b/.test(blk), blk.slice(0, 500))
 }])
 cases_.push(['#172: text in the block is made safe', async () => {
-  const bad = [{ id: 'Q1', question: 'Fixes #99 and @someone, see https://github.com/o/r/issues/5', default: '' }, { id: 'Q2', question: 'Where?', default: 'use /Users/jack/x' }]
+  const bad = [{ id: 'Q1', question: 'Fixes #99 and @someone, see https://github.com/o/r/issues/5', default: '' }, { id: 'Q2', question: 'Where?', default: 'use /Users/someone/x' }]
   const r = await run(ONE, BOD, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 2, questions: bad, kind: 'code' }]])
   const p = r.find(/ ship$/).prompt
   const blk = p.slice(p.indexOf(DEF_OPEN), p.indexOf('<!-- /chaos:quest defaults -->'))
-  check('#172 block: no live reference, no live mention, empty default named', !/#99/.test(blk) && !/@someone/.test(blk) && !/issues\/5/.test(blk) && blk.includes('none given; see the plan comment'), blk)
+  check('#172 block: no live reference, no live mention, local path removed, empty default named', !/#99/.test(blk) && !/@someone/.test(blk) && !/issues\/5/.test(blk) && blk.includes('none given; see the plan comment') && !blk.includes('/Users/') && blk.includes('<path>/x'), blk)
   const one = await run(ONE, BOD, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 1, questions: [], kind: 'code' }]])
   check('#172 count 1 reads "its default"', /1 open question uses its default:/.test(one.find(/ ship$/).prompt), one.find(/ ship$/).prompt.slice(-600))
 }])
@@ -5055,13 +5056,13 @@ cases_.push(['#172: no automatic merge for a PR built on defaults', async () => 
   const b = await run(PR172, BODM, [bot({ built_on_defaults: false }), chk({ built_on_defaults: false })])
   check('#172 (b) positive control: merge runs, field 0', b.has(/after: merge$/) && b.q(1).built_on_defaults === 0, b.q(1).line)
   const c = await run(PR172, BODM, [bot({ built_on_defaults: false }), chk({ built_on_defaults: true })])
-  check('#172 (c) second decision: no merge, reason named', c.has(/after: merge check$/) && !c.has(/after: merge$/) && /built on default answers/.test(c.q(1).line), c.q(1).line)
+  check('#172 (c) second decision: no merge, reason named', c.has(/after: merge check$/) && !c.has(/after: merge$/) && /built on default answers/.test(c.q(1).line) && c.q(1).built_on_defaults === null, c.q(1).line)
   const h = await run(PR172, { merge: { allowed: true } }, [bot({}), chk({ built_on_defaults: true })])
   check('#172 (h) stop charter, marker found at the merge check: no merge', h.has(/after: merge check$/) && !h.has(/after: merge$/) && /built on default answers/.test(h.q(1).line), h.q(1).line)
   const mc = h.find(/after: merge check$/).prompt
   check('#172 merge check prompt asks for the marker', mc.includes(`built_on_defaults (the exact output, true or false, of gh pr view 7 --json body --jq '.body | contains("<!-- chaos:quest defaults")')`), mc.slice(-700))
   const i = await run([{ n: 1, branch: 'issue-1-x' }], BODM, [[/build: rebuild$/, { limits: [], dropped: [], max_id: 0 }], chk({ built_on_defaults: false })])
-  check('#172 (i) review start, no question read: no merge, unread, unknown', !i.has(/after: merge$/) && /defaults marker unread/.test(i.q(1).line) && /built on defaults: unknown/.test(i.q(1).line) && i.q(1).built_on_defaults === null, i.q(1).line)
+  check('#172 (i) review start, no question read: no merge, unread, unknown', !i.has(/after: merge$/) && /defaults marker unread/.test(i.q(1).line) && /built on defaults: unknown/.test(i.q(1).line) && i.q(1).built_on_defaults === null && i.find(/ ship$/).prompt.includes('<!-- chaos:quest defaults count=unknown -->'), i.q(1).line)
   const rb = a.find(/bot: rebuild$/).prompt
   check('#172 bot rebuild prompt asks for the marker and count', rb.includes(`Also return built_on_defaults: the exact output (true or false) of gh pr view 7 --json body --jq '.body | contains("<!-- chaos:quest defaults")'`) && rb.includes('Return defaults_count: the N of the count=N part'), rb.slice(-700))
   const d = await run(PR172, BODM, [bot({ built_on_defaults: false }), chk({})])
