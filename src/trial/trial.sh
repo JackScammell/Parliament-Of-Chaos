@@ -52,7 +52,7 @@ finish() { # status reason [extra]; prints the last line and exits
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 
-case "$CMD" in guard|prepare|check|up|run|scan|status|down) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
+case "$CMD" in guard|prepare|check|up|wait-lock|run|scan|status|down) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
 [ -n "$TDIR" ] && [ -d "$TDIR" ] || finish error no-trial-dir
 
 # The trial folder must be ours: not a symlink, owned by this user and not
@@ -562,6 +562,54 @@ do_down() {
     rm -f "$TDIR/watchdog.pid"
   fi
 }
+# ---------- the lock of the full app trial (#171) ----------
+# Two quests of one repository can run at the same time, and a full trial uses one fixed web address. The lock is a folder in
+# the git common folder of the repository, so every worktree and the main checkout name the same path. The folder holds
+# owner (the absolute trial folder of the quest that holds it) and, once the app runs, app (its process group and start
+# time). Only the app path of mode full takes it: prepare, check, run, scan and status take none, and neither does a runner
+# in mode checks. wait-lock takes the lock (mkdir is atomic: one waiter wins). up accepts a lock that its own folder owns.
+# Only down frees it, and only when the owner is this folder; finish() never frees it.
+LOCK=""
+LOCK_WAIT="${TRIAL_LOCK_WAIT_SECONDS:-540}"   # inside the 600 s Bash limit; the fixture sets a short value
+LOCK_POLL="${TRIAL_LOCK_POLL_SECONDS:-5}"
+case "$LOCK_WAIT" in ''|*[!0-9]*) LOCK_WAIT=540 ;; esac
+case "$LOCK_POLL" in ''|*[!0-9]*) LOCK_POLL=5 ;; esac
+lock_enabled() { [ "$(arg_get mode)" = full ]; }
+lock_path() { # prints the absolute lock path; 1 when the work folder is not a git folder
+  local d
+  d="$(git -C "$WORKDIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [ -n "$d" ] || return 1
+  printf '%s/chaos-trial.lock\n' "$d"
+}
+# Stale: the recorded process group is gone (its start time no longer matches), or no app was recorded and the lock is older than MAX_MINUTES.
+lock_stale() {
+  local pg st now
+  if [ -f "$LOCK/app" ]; then
+    pg="$(cut -f1 "$LOCK/app")"; st="$(cut -f2- "$LOCK/app")"
+    case "$pg" in ''|*[!0-9]*) return 0 ;; esac
+    now="$(pid_start "$pg")"
+    [ -z "$now" ] || [ "$now" != "$st" ]
+    return
+  fi
+  [ -n "$(find "$LOCK" -maxdepth 0 -mmin "+$MAX_MINUTES" 2>/dev/null)" ]
+}
+take_lock() { # 0 when this folder holds the lock, 1 when another folder does
+  local own
+  if mkdir "$LOCK" 2>/dev/null; then printf '%s\n' "$TDIR" > "$LOCK/owner"; return 0; fi
+  own="$(cat "$LOCK/owner" 2>/dev/null)"
+  [ "$own" = "$TDIR" ] && return 0
+  if lock_stale; then
+    rm -rf "$LOCK"
+    if mkdir "$LOCK" 2>/dev/null; then printf '%s\n' "$TDIR" > "$LOCK/owner"; return 0; fi
+  fi
+  return 1
+}
+free_lock() {
+  lock_enabled || return 0
+  LOCK="$(lock_path)" || return 0
+  [ "$(cat "$LOCK/owner" 2>/dev/null)" = "$TDIR" ] && rm -rf "$LOCK"
+  return 0
+}
 up_fail() { # reason
   [ -f "$RUN_DIR/app.log" ] && tail -n 20 "$RUN_DIR/app.log" > "$RUN_DIR/checks/up.log"
   row_check up fail "$(( $(date +%s) - UP_START ))"
@@ -571,8 +619,12 @@ up_fail() { # reason
 do_up() {
   local start seed limit pid rc t c k code
   UP_START=$(date +%s)
+  if lock_enabled; then
+    LOCK="$(lock_path)" || finish error lock-path
+    take_lock || finish error lock-busy
+  fi
   ensure_run_dir
-  do_down   # a left-over app from this folder
+  do_down   # a left-over app from this folder (this does not free the lock)
   run_guard "$RUN_DIR/guard.tsv" || refused
   for k in url ready; do
     if [ "$k" = url ]; then c="$URL"; else c="$READY"; fi
@@ -594,6 +646,7 @@ do_up() {
   pid=$!
   set +m
   printf '%s\t%s\n' "$pid" "$(pid_start "$pid")" > "$TDIR/app.pid"
+  [ -n "$LOCK" ] && cp "$TDIR/app.pid" "$LOCK/app" 2>/dev/null
   set -m
   (TRIAL_WATCHDOG=1 nohup bash -c 'sleep "$1"; bash "$2" down "$3"' _ "$WATCHDOG_SECONDS" "$SELF" "$TDIR") >/dev/null 2>&1 </dev/null &
   t=$!
@@ -689,6 +742,15 @@ case "$CMD" in
     row_check "$i" "$RL_STATUS" "$RL_SECONDS"
     [ "$RL_STATUS" = pass ] && finish pass "check-$i" || finish fail "check-$i-$RL_STATUS" ;;
   up) do_up ;;
+  wait-lock)
+    lock_enabled || finish pass no-lock
+    LOCK="$(lock_path)" || finish error lock-path
+    t0=$(date +%s)
+    while :; do
+      take_lock && finish pass lock-taken
+      [ $(( $(date +%s) - t0 )) -ge "$LOCK_WAIT" ] && finish fail lock-wait-timeout
+      sleep "$LOCK_POLL"
+    done ;;
   run)
     id="${3:-}"; case "$id" in ''|*[!A-Za-z0-9_-]*) finish error bad-step-id ;; esac
     # <cmd> is one shell string: more words after -- are a usage error, so the
@@ -738,5 +800,5 @@ EOF_STATUS
     echo "TRIAL checks${entries:+ $entries}"
     echo "TRIAL status $st checks=$passed/$total shots=$shots head=$head"
     [ "$st" = pass ] && exit 0 || exit 1 ;;
-  down) do_down; finish pass down ;;
+  down) do_down; free_lock; finish pass down ;;
 esac

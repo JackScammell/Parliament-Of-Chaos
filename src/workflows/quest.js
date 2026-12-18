@@ -1477,7 +1477,11 @@ function schedArgsError(a) {
   if (a.used !== undefined && !(a.used && validUse(a.used.quest) && validUse(a.used.run))) return 'used must be { quest: { calls, usd }, run: { calls, usd } }'
   if (a.budget_share !== undefined && !(a.budget_share && isMoney(a.budget_share.usd === undefined ? null : a.budget_share.usd) && isCount(a.budget_share.agents))) return 'budget_share must be { usd, agents }'
   if (a.trial_in !== undefined && a.trial_in !== null && !validTrialIn(a.trial_in)) return 'trial_in must be { status, skipped, head, skip_reason, flaky, line_ok }'
-  for (const i of a.issues) if (i && i.stack_on !== undefined && i.stack_on !== null && !validStackOn(i.stack_on)) return `issue #${i.n}: stack_on must be { n, pr, branch, head, shared }`
+  for (const i of a.issues) {
+    if (i && i.stack_on !== undefined && i.stack_on !== null && !validStackOn(i.stack_on)) return `issue #${i.n}: stack_on must be { n, pr, branch, head, shared }`
+    if (i && i.overlaps !== undefined && i.overlaps !== null && !(Number.isInteger(i.overlaps) && i.overlaps > 0)) return `issue #${i.n}: overlaps must be an issue number`
+    if (i && i.fetch_base !== undefined && typeof i.fetch_base !== 'boolean') return `issue #${i.n}: fetch_base must be true or false`
+  }
   return ''
 }
 // The merge-guard text of a stacked pull request. name is the parent: "#<n>" or "PR #<pr>".
@@ -4075,7 +4079,7 @@ const quests = A.issues.map(i => ({
   wt: null, head: null, pushedHead: null,
   // rerunFor = head of the last re-run post, timed or not (the same-head rule); lastPostHead = head of the post whose time is in lastPost (the #195 draft guard).
   lastPost: null, lastPostHead: null, rerunFor: null,
-  reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, overlapsMerged: false, trial: null, fallbacks: [], crashes: [], unpushedFixes: false, marks: [], loops: [], roundVerdicts: [], botRounds: [], seen: [],
+  reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: Number.isInteger(i.overlaps) ? i.overlaps : null, overlapsMerged: false, trial: null, fallbacks: [], crashes: [], unpushedFixes: false, marks: [], loops: [], roundVerdicts: [], botRounds: [], seen: [],
   scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, reviewerRuns: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null, trialFiles: null, trialTimes: [], filesTimes: [], roundTimes: [],
   builder: null, syncs: 0, syncNotes: [], syncResolved: [],
   use: Object.assign(newUse(), { stages: {} }), stageReported: '',
@@ -4084,6 +4088,7 @@ const quests = A.issues.map(i => ({
   stackOn: i.stack_on ? Object.assign({ shared: [] }, i.stack_on) : null, stackMerged: false, stackProt: [],
   usedBefore: A.used && A.used.quest ? { calls: A.used.quest.calls, usd: A.used.quest.usd === undefined ? null : A.used.quest.usd } : null,
   trialCarry: A.trial_in || null,
+  fetchBase: i.fetch_base === true,
 }))
 for (const q of quests) {
   q.branchName = branchName(q)
@@ -4177,7 +4182,7 @@ phase('Build')
 await parallel(groups.map(g => async () => {
   let prev = null
   for (const q of g) {
-    const fetchBase = !!(prev && !notMerged(prev))
+    const fetchBase = !!(prev && !notMerged(prev)) || q.fetchBase
     if (prev && notMerged(prev)) q.overlaps = prev.n
     await guard(q, async () => {
       // #183: room for the implementer and one round before the worktree, so no implementer starts that round 1 must stop.

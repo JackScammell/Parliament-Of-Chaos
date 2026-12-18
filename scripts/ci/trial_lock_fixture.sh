@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# ============================================================================
+# Parliament of Chaos: test for the lock of the full app trial (#171)
+#
+# Two worktrees of one repository (one is the main checkout) run src/trial/trial.sh in mode full at
+# the same time. The test covers each lock rule: no lock at prepare, the lock taken by up, kept through
+# up, freed only by the owner's down, a stale lock, wait-lock (timeout, two waiters, up after wait-lock),
+# the lock path, mode checks, and a checks-only runner in a full-mode repository.
+# Uses only a local sleep process as the "app". Needs bash and git (2.31 or later).
+# ============================================================================
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TRIAL="$ROOT/src/trial/trial.sh"
+WORK="$(mktemp -d)"
+PIDS=""
+cleanup() {
+  local d
+  for d in "$WORK"/ta "$WORK"/tb "$WORK"/tc; do [ -d "$d" ] && bash "$TRIAL" down "$d" >/dev/null 2>&1; done
+  for p in $PIDS; do kill "$p" 2>/dev/null; done
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+mkdir -p "$WORK/home"
+FAILS=0; PASSED=0
+ok() { PASSED=$((PASSED + 1)); }
+bad() { FAILS=$((FAILS + 1)); echo "FAIL $1${2:+: $2}"; }
+is() { # name want got
+  if [ "$2" = "$3" ]; then ok; else bad "$1" "want '$2', got '$3'"; fi
+}
+
+MAIN="$WORK/main"; WTB="$WORK/wtb"
+git init -q "$MAIN" && git -C "$MAIN" -c user.email=t@example.test -c user.name=t commit -q --allow-empty -m init || { echo "ERROR: git init failed"; exit 1; }
+git -C "$MAIN" worktree add -q "$WTB" -b other >/dev/null 2>&1 || { echo "ERROR: git worktree add failed"; exit 1; }
+LOCK="$MAIN/.git/chaos-trial.lock"
+
+mk() { # name workdir [mode]: a trial folder with a full-mode trial.args and one check
+  mkdir -p "$WORK/$1"
+  printf '%s\n' "workdir=$2" "mode=${3:-full}" "start=sleep 600" "ready=true" "check=true" "watchdog_seconds=600" > "$WORK/$1/trial.args"
+}
+mk ta "$MAIN"; mk tb "$WTB"; mk tc "$WTB"
+# t <folder> <extra env...> -- <subcommand>: runs trial.sh in a clean environment from a folder outside the repository.
+t() { local d="$1"; shift; (cd "$WORK" && env -i HOME="$WORK/home" PATH="/usr/bin:/bin:/usr/sbin:/usr/local/bin:$(dirname "$(command -v git)")" "$@" bash "$TRIAL" "${SUB:?}" "$WORK/$d" 2>&1); }
+run() { SUB="$1" t "$2" "${@:3}"; }
+last() { printf '%s\n' "$1" | tail -n 1; }
+owner() { cat "$LOCK/owner" 2>/dev/null; }
+
+# 1: prepare takes no lock
+o="$(run prepare ta)"; is "no lock at prepare: line" "TRIAL prepare pass no-prepare" "$(last "$o")"
+[ ! -e "$LOCK" ] && ok || bad "no lock at prepare: a lock exists"
+
+# 2: up takes the lock; another folder gets lock-busy
+o="$(run up ta)"; is "lock taken by up: A" "TRIAL up pass ready" "$(last "$o")"
+is "lock taken by up: owner is A" "$WORK/ta" "$(owner)"
+o="$(run up tb)"; is "lock taken by up: B is busy" "TRIAL up error lock-busy" "$(last "$o")"
+is "lock taken by up: B did not change the owner" "$WORK/ta" "$(owner)"
+
+# 3: the lock is kept through up (its own first stop of the app)
+o="$(run up ta)"; is "lock kept through up: second up of A" "TRIAL up pass ready" "$(last "$o")"
+is "lock kept through up: still A" "$WORK/ta" "$(owner)"
+[ -f "$LOCK/app" ] && ok || bad "lock kept through up: no app record in the lock"
+
+# 9a: the lock path is the same from the main checkout and from the worktree (B saw A's lock above)
+[ -d "$MAIN/.git/chaos-trial.lock" ] && ok || bad "lock path: not in the git common folder"
+
+# 11: a checks-only runner in a full-mode repository takes no lock and does not end lock-busy
+o="$(run prepare tb)"; is "checks-only runner: prepare" "TRIAL prepare pass no-prepare" "$(last "$o")"
+o="$(cd "$WORK" && env -i HOME="$WORK/home" PATH="/usr/bin:/bin:/usr/sbin:/usr/local/bin" bash "$TRIAL" check "$WORK/tb" 1 2>&1)"
+is "checks-only runner: A's lock stays" "$WORK/ta" "$(owner)"
+is "checks-only runner: check 1 passes" "TRIAL check pass check-1" "$(last "$o")"
+
+# 4: down of another folder does not free the lock
+o="$(run down tb)"; is "down of another folder: line" "TRIAL down pass down" "$(last "$o")"
+is "down of another folder: A's lock stays" "$WORK/ta" "$(owner)"
+
+# 6: wait-lock times out while A holds the lock
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "wait-lock timeout" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+
+# 5: a stale owner: the process group of A is gone, so B takes the lock
+pg="$(cut -f1 "$LOCK/app")"
+kill -KILL -- "-$pg" 2>/dev/null; kill -KILL "$pg" 2>/dev/null; sleep 1
+o="$(run up tb)"; is "stale owner: B's up takes the lock" "TRIAL up pass ready" "$(last "$o")"
+is "stale owner: owner is B" "$WORK/tb" "$(owner)"
+o="$(run down tb)"; [ ! -e "$LOCK" ] && ok || bad "down of the owner: the lock is still there"
+
+# 8: up after its own wait-lock
+o="$(run wait-lock tb)"; is "up after own wait-lock: wait-lock" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+is "up after own wait-lock: owner is B" "$WORK/tb" "$(owner)"
+o="$(run up tb)"; is "up after own wait-lock: up is not busy" "TRIAL up pass ready" "$(last "$o")"
+
+# 6b: A waits; after B's down, wait-lock ends pass and the owner is A
+( run wait-lock ta TRIAL_LOCK_WAIT_SECONDS=30 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/wa.out" ) & PIDS="$PIDS $!"; WA=$!
+sleep 2
+run down tb >/dev/null
+wait "$WA"; is "wait-lock after the owner's down" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$WORK/wa.out")")"
+is "wait-lock after the owner's down: owner is A" "$WORK/ta" "$(owner)"
+
+# 7: two waiters (B and C): exactly one wins; the other keeps waiting with no error and takes the lock after the winner's down
+( run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=40 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/wb.out" ) & PIDS="$PIDS $!"; WB=$!
+( run wait-lock tc TRIAL_LOCK_WAIT_SECONDS=40 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/wc.out" ) & PIDS="$PIDS $!"; WC=$!
+sleep 3
+run down ta >/dev/null
+for _ in $(seq 1 20); do
+  n=0; [ -s "$WORK/wb.out" ] && n=$((n + 1)); [ -s "$WORK/wc.out" ] && n=$((n + 1))
+  [ "$n" -ge 1 ] && break
+  sleep 1
+done
+sleep 2
+n=0; [ -s "$WORK/wb.out" ] && n=$((n + 1)); [ -s "$WORK/wc.out" ] && n=$((n + 1))
+is "two waiters: exactly one ended after the owner's down" "1" "$n"
+if [ -s "$WORK/wb.out" ]; then WIN=tb; LOSE=tc; WOUT="$WORK/wb.out"; LOUT="$WORK/wc.out"; LPID=$WC; else WIN=tc; LOSE=tb; WOUT="$WORK/wc.out"; LOUT="$WORK/wb.out"; LPID=$WB; fi
+is "two waiters: the winner took the lock" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$WOUT")")"
+is "two waiters: the owner is the winner" "$WORK/$WIN" "$(owner)"
+o="$(run up "$WIN")"; is "two waiters: the winner's up starts the app" "TRIAL up pass ready" "$(last "$o")"
+[ ! -s "$LOUT" ] && ok || bad "two waiters: the other waiter ended while the lock was held" "$(cat "$LOUT")"
+run down "$WIN" >/dev/null
+wait "$LPID"; is "two waiters: the other takes the lock after the winner's down" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$LOUT")")"
+is "two waiters: the owner is the other" "$WORK/$LOSE" "$(owner)"
+run down "$LOSE" >/dev/null
+
+# 9b: a work folder that is not a git folder ends lock-path
+mkdir -p "$WORK/plain" "$WORK/td"; printf '%s\n' "workdir=$WORK/plain" "mode=full" "start=sleep 600" "ready=true" > "$WORK/td/trial.args"
+o="$(run up td)"; is "lock path: not a git folder (up)" "TRIAL up error lock-path" "$(last "$o")"
+o="$(run wait-lock td)"; is "lock path: not a git folder (wait-lock)" "TRIAL wait-lock error lock-path" "$(last "$o")"
+
+# 10: two checks-mode copies take no lock
+mk tk1 "$MAIN" checks; mk tk2 "$WTB" checks
+o="$(run wait-lock tk1)"; is "checks mode: copy 1 takes no lock" "TRIAL wait-lock pass no-lock" "$(last "$o")"
+o="$(run wait-lock tk2)"; is "checks mode: copy 2 takes no lock" "TRIAL wait-lock pass no-lock" "$(last "$o")"
+[ ! -e "$LOCK" ] && ok || bad "checks mode: a lock exists"
+
+if [ "$FAILS" -ne 0 ]; then echo "trial lock fixture: failed=$FAILS passed=$PASSED"; exit 1; fi
+echo "trial lock fixture: passed=$PASSED"
