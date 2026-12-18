@@ -3630,7 +3630,9 @@ const SW = r => r.res.warnings.filter(w => /stash entry/.test(w)).length
 const CTRL = () => ({ files: ['src/a.js'], stash: [] })
 // finalReadCase(name, diffRule, extra): a correctness REJECT in build round 1 forces the fixer
 // and then the round-2 diff read. diffRule answers that diff read in the case run.
-// One shared control run (CTRL, no extra) runs once for all cases (#264). Only the calls and warnings arrays are frozen (shallow): a case cannot add or remove entries, but the objects inside are not frozen.
+// One shared control run (CTRL, no extra) runs once for all cases (#264).
+// Only the calls and warnings arrays are frozen (shallow): a case cannot add, remove or replace entries.
+// The call objects and the other res fields are not frozen, so a case must not change base.
 // extra applies to the case run only, so the control run never shares a seam with it.
 // If the control run fails, every later #201 case fails with the same error. Look at the first failure only.
 const finalRules = d => [[/build r1: correctness$/, rejOnce], [/build r2: diff$/, d]]
