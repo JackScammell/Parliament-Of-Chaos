@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
 - **/chaos:quest test: the code agent source check ignores prompt text (#261).** `scripts/ci/quest_harness.mjs` now blanks strings, template text, regex literals and comments before it looks for `timed(`, `runCodeAgent(`, `runFixer(` and `builderOpts(`, also for the sync resolve check. A call name inside a prompt no longer fails the check or hides a real problem. New self-tests show both cases. A harness guard fails when `scripts/ci/call_scan.mjs` has its own lexer next to `scripts/ci/mask_js.mjs`.
+
+### Changed
+
+- **/chaos:quest test: the stash warning test makes its stop with the Stop class of the run (#263).** The `#200` case no longer gives bad input to `argsBlock` to get a `Stop`. It makes the `Stop` through the `mainMark` test seam, so the stop is the class that the run catches.
 
 ## [1.44.0] - 2026-12-18
 
