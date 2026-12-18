@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
+
 ### Changed
 
+- **/chaos:quest test: the stash warning test makes its stop with the Stop class of the run (#263).** The `#200` case no longer gives bad input to `argsBlock` to get a `Stop`. It makes the `Stop` through the `mainMark` test seam, so the stop is the class that the run catches.
 - **CI: the slow two-copy trial test runs in its own Gate job and only when needed (#224).** The hook-fixture job finishes in about 40 seconds, not about 4.5 minutes. The new `trial-fixture` job holds the two-copy trial test and the two small trial tests that read the same files. On a pull request it runs them only when a file that they read changed (`src/trial/`, `scripts/ci/trial_*`, `scripts/ci/fixtures/trial_*`, `scripts/ci/pictures_fixture.sh`, `src/workflows/quest.js` or the Gate workflow; see `scripts/ci/trial_needed.sh`); otherwise it passes in seconds. A push to main and a manual run always run them. A tag run now runs only the new `release-version` job: the tag must match `plugin.json`, and the tagged commit must be on main (`scripts/ci/tag_on_main.sh`). Wait for a main Gate run that passed before you publish a tag. New conformance check `gate-trial-split`. After the merge, the owner adds `trial-fixture (two-copy /chaos:trial test)` to the required checks of the main ruleset.
 
 ## [1.44.0] - 2026-12-18
