@@ -4016,8 +4016,11 @@ cases_.push(['#261: maskJs blanks text and keeps code', async () => {
     ['the import text only in a /* */ comment', "/* import { maskJs } from './mask_js.mjs' */\nexport function callScan(src) {}"],
     ['the import text only in a string', "const s = \"import { maskJs } from './mask_js.mjs'\"\nexport function callScan(src) {}"],
     ['the import text only in a template literal', "const s = `import { maskJs } from './mask_js.mjs'`\nexport function callScan(src) {}"],
-    ['an import from another path', "import { maskJs } from './mask_js2.mjs'\nexport function callScan(src) {}"]
+    ['an import from another path', "import { maskJs } from './mask_js2.mjs'\nexport function callScan(src) {}"],
+    ['a re-export with no import', "export { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}"]
   ]) check(`#300 self-test: ${name} is a guard problem`, /has its own lexer/.test(lexerGuardProblem(src) || ''), lexerGuardProblem(src))
+  check('#300 self-test: the import after another import gives no guard problem', lexerGuardProblem("import { readFileSync } from 'node:fs'\nimport { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}") === null)
+  check('#300 self-test: a multi-line import after another import gives no guard problem', lexerGuardProblem("import { readFileSync } from 'node:fs'\nimport {\n  maskJs\n} from './mask_js.mjs'\nexport function callScan(src) {}") === null)
   check('#300 self-test: double quotes in the import give no guard problem', lexerGuardProblem('import { maskJs } from "./mask_js.mjs"\nexport function callScan(src) {}') === null)
   check('#300 self-test: an unreadable file is a guard problem that says so', /could not be read as code/.test(lexerGuardProblem("'abc") || ''), lexerGuardProblem("'abc"))
 }])
