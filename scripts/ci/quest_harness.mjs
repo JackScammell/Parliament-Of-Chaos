@@ -4434,6 +4434,7 @@ cases_.push(['#214 budget run: two quests at once keep back one round each', asy
   const base = await run(two, {}, rules)
   const W = base.idx(/#1 worktree$/), B = BUILD_R_()
   check('run limit at build: the two quests overlap, #2 builds before #1 ships', W >= 0 && base.idx(/#2 worktree$/) > W && base.idx(/#2 worktree$/) < base.idx(/#1 ship/), base.calls.map(c => c.label))
+  // Both build checks run with W calls used: #1 with one quest running, #2 with two. So #2 needs W + 2 * B for the run limit, but only one B for its quest limit.
   const pass = await run(two, { budget: { max_agents: W + 2 * B } }, rules)
   check('run limit at build: room for two build starts lets both quests start their worktree', pass.has(/#1 worktree$/) && pass.has(/#2 worktree$/), pass.calls.map(c => c.label))
   const stop = await run(two, { budget: { max_agents: W + 2 * B - 1 } }, rules)
