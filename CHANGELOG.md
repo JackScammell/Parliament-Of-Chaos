@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest test: the final stash read tests run the control quest once (#264).** The five #201 cases share one control run, and a new check proves that it ran once.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed
