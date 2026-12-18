@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest: a short pushed commit id is resolved at every push (#270).** Before, only a round-limit draft turned a short id into the full id. Now the ship step, the bot-round push, the push of unpushed commits and a resumed quest do the same through one shared step. The branch history check then runs after these pushes. The cost is one small mechanics call, only when a short id comes back. When git cannot find the commit, the warning stays.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed
