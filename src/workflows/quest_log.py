@@ -5,6 +5,7 @@ Usage:
   quest_log.py render (--log FILE | --stop CODE) --started T --stopped T
                       --quest-version V --cc-version V [--expect-stop CODE]
   quest_log.py extract --output FILE --n N --out FILE
+  quest_log.py merge --logs FILE [FILE ...] --out FILE
 
 render prints the comment that quest posts on an issue when a run stops: the
 marker line, a short table and one fenced json block. The parse() function reads
@@ -15,6 +16,10 @@ extract (#154) reads the log of quest N from the task output (the wrapped form
 quests[i].log, or a bare {version, quests}) and writes it, mode 0600, to --out. With no
 such quest, no log, or bad JSON it exits 2 with one line and writes no file. render
 --expect-stop exits 2 when the expected code matches neither the log's stop_reason nor its outcome.
+
+merge (#171) adds the logs of one issue that ran in more than one workflow (in workflow order): the
+counts are summed, the lists are joined, and outcome, stop_reason and pr come from the last log. Logs of
+two issues exit 2.
 
 The log holds numbers, ISO times, version strings and fixed codes only. Every
 value is checked again here with the rules (log_code, log_token, log_key,
@@ -33,7 +38,8 @@ from datetime import datetime
 
 MARKER = "<!-- chaos:quest-log v1 -->"
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
-OUTCOMES = ("merged", "already-merged", "handed-over", "stopped", "error")
+# #171: planned and shipped end a workflow that stops early; the next workflow of the issue goes on.
+OUTCOMES = ("merged", "already-merged", "handed-over", "stopped", "error", "planned", "shipped")
 VERDICT_MAX = 60
 CODE = re.compile(r"[a-z][a-z0-9-]{0,40}")
 TOKEN = re.compile(r"[A-Z][A-Z-]{0,39}")
@@ -318,6 +324,39 @@ def extract(output, n):
     return None, "extract: no quest {} in the output".format(n)
 
 
+def merge_logs(logs):
+    """One log from the logs of one issue, in workflow order (#171).
+
+    outcome, stop_reason and pr come from the last log; counts are added; lists are joined.
+    Returns (log, None) or (None, one-line reason).
+    """
+    cleaned = [clean_log(x) for x in logs if isinstance(x, dict)]
+    if not cleaned:
+        return None, "merge: no log"
+    ns = {c["n"] for c in cleaned}
+    if len(ns) != 1 or None in ns:
+        return None, "merge: the logs are not of one issue"
+    out = dict(cleaned[-1])
+    out["loops"] = {k: [e for c in cleaned for e in c["loops"][k]] for k in ("plan", "build", "bot_fix")}
+    out["verdicts"] = [e for c in cleaned for e in c["verdicts"]][-VERDICT_MAX:]
+    out["bot_verdicts"] = [e for c in cleaned for e in c["bot_verdicts"]]
+    out["bot_rounds"] = sum(c["bot_rounds"] for c in cleaned)
+    for key in ("fallbacks", "crashes", "stage_seconds"):
+        m = {}
+        for c in cleaned:
+            for k, v in c[key].items():
+                m[k] = m.get(k, 0) + v
+        out[key] = m
+    for key in ("known_limits", "low_limits", "flaky_checks"):
+        out[key] = sum(c[key] for c in cleaned)
+    out["reviewer_runs"] = sum(c["reviewer_runs"] or 0 for c in cleaned)
+    out["unpushed_fixes"] = any(c["unpushed_fixes"] for c in cleaned)
+    out["trial_seconds"] = [v for c in cleaned for v in c["trial_seconds"]][-40:]
+    out["files_seconds"] = [v for c in cleaned for v in c["files_seconds"]][-40:]
+    out["round_seconds"] = [v for c in cleaned for v in c["round_seconds"]][-40:]
+    return out, None
+
+
 def _write_private(path, obj):
     tmp = "{}.tmp{}".format(path, os.getpid())
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
@@ -349,6 +388,9 @@ def main(argv=None):
     x.add_argument("--output", required=True)
     x.add_argument("--n", type=int, required=True)
     x.add_argument("--out", required=True)
+    mg = sub.add_parser("merge")
+    mg.add_argument("--logs", nargs="+", required=True)
+    mg.add_argument("--out", required=True)
     for f in ("started", "stopped", "quest-version", "cc-version"):
         r.add_argument("--" + f, default=None)
     a = ap.parse_args(argv)
@@ -361,6 +403,25 @@ def main(argv=None):
             _write_private(a.out, log)
         except OSError as e:
             print("extract cannot write --out: {}".format(type(e).__name__), file=sys.stderr)
+            return 2
+        return 0
+    if a.cmd == "merge":
+        raws = []
+        for path in a.logs:
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    raws.append(json.load(fh))
+            except (OSError, ValueError) as e:
+                print("merge cannot read --logs: {}".format(type(e).__name__), file=sys.stderr)
+                return 2
+        log, why = merge_logs(raws)
+        if log is None:
+            print(why, file=sys.stderr)
+            return 2
+        try:
+            _write_private(a.out, log)
+        except OSError as e:
+            print("merge cannot write --out: {}".format(type(e).__name__), file=sys.stderr)
             return 2
         return 0
     if a.cmd == "render":
