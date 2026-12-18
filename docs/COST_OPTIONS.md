@@ -6,6 +6,7 @@ option does to the cost of a Parliament reviewer run, and the decision for the p
 **In short:** the plugin adopts none of the options. No option gives a clear saving without harm.
 Two options are user settings, so this page gives guidance for them. The other options are
 rejected, and each rejection says what data would reopen it.
+A separate section, "Quest agents: first-call context (#181)", measures the start blocks of quest agents.
 
 ## How the figures were made
 

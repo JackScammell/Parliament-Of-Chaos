@@ -472,6 +472,19 @@ python3 -I "$TOOL" --root "$WORK/ctrl/projects" --agent-prefix "" --workflow-onl
 if [ "$(grep -c "FORGED" "$WORK/ctrl.txt")" = "1" ] && ! grep -q "$(printf '\033')" "$WORK/ctrl.txt" && ! grep -q '^FORGED' "$WORK/ctrl.txt"
 then pass first-call-sanitised; else fail first-call-sanitised "the text output holds a control character or a forged line"; fi
 
+# first-call-no-model: a run that reports no model (and has no model in its meta file) counts under "unknown"
+NOMOD="$WORK/nomodel/projects/proj/sess-n/subagents/workflows/wf_n"
+mkdir -p "$NOMOD"
+sed 's/"model": *"[^"]*"/"model_removed": "x"/g' "$FROOT/proj/sess-FIXTURE-PRIVATE-MARKER/subagents/workflows/wf_x/agent-w.jsonl" >"$NOMOD/agent-n.jsonl"
+cp "$FROOT/proj/sess-FIXTURE-PRIVATE-MARKER/subagents/workflows/wf_x/agent-w.meta.json" "$NOMOD/agent-n.meta.json"
+python3 -I "$TOOL" --root "$WORK/nomodel/projects" --agent-prefix "" --workflow-only --first-call --json >"$WORK/nomodel.json" 2>/dev/null
+if python3 -I - "$WORK/nomodel.json" <<'PY2'
+import json, sys
+m = json.load(open(sys.argv[1]))["first_call"]["by_model"]
+sys.exit(0 if list(m) == ["unknown"] and m["unknown"]["runs"] == 1 else 1)
+PY2
+then pass first-call-no-model; else fail first-call-no-model "a run with no model is not counted under unknown"; fi
+
 echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
 [ "$FAILURES" -eq 0 ]
 
