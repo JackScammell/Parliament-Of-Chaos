@@ -45,7 +45,7 @@ Checks (see --list-checks):
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12, 13, 15, 16 and 17 are replayed against the
+                             10, 11, 12, 13, 15, 16 and 18 are replayed against the
                              committed probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
@@ -135,7 +135,13 @@ Checks (see --list-checks):
                              FORK_ORCHESTRATOR_RE; README.md and
                              parliament-optimize.md do not tell reviewers to
                              set background: true
- 17. log-notes-route       — (#229) review-contract.md names /chaos:log-notes
+ 17. quest-early-questions — (#226) commands/quest.md Step 9 names
+                             AskUserQuestion, ask_early, plan_ready, the
+                             <!-- chaos:quest answers --> marker and "no
+                             default"; the relaunch item sets a new started_at;
+                             "keep the lock" comes before "Relaunch:"; Step 9
+                             and the args block show { id, question, answer }
+ 18. log-notes-route       — (#229) review-contract.md names /chaos:log-notes
                              for a request to log review notes, and the
                              commands/log-notes.md description holds the
                              phrase "log the review notes as issues"
@@ -2927,7 +2933,7 @@ def log_notes_route_errors(rule_text: str, command_text: str) -> list:
 
 
 def check_log_notes_route(root: Path, rep: Report) -> None:
-    """#229 (check 17): the router line and the command description exist."""
+    """#229 (check 18): the router line and the command description exist."""
     texts = []
     for relpath in (LOG_NOTES_RULE, LOG_NOTES_COMMAND):
         try:
@@ -2942,7 +2948,7 @@ def check_log_notes_route(root: Path, rep: Report) -> None:
 
 
 def _replay_log_notes_probes(rep: Report) -> None:
-    """Check 17's detector: both present gives no error; the rule line missing and the
+    """Check 18's detector: both present gives no error; the rule line missing and the
     description phrase missing give one error each."""
     rule = "A request runs /chaos:log-notes <pr>.\n"
     cmd = '---\ndescription: Log notes - use for "log the review notes as issues"\n---\nbody\n'
@@ -2954,7 +2960,7 @@ def _replay_log_notes_probes(rep: Report) -> None:
     for name, r_text, c_text, want in cases:
         got = len(log_notes_route_errors(r_text, c_text))
         if got != want:
-            rep.error("check 17 probe", f"log-notes-route drift on {name}: expected {want} error(s), got {got}")
+            rep.error("check 18 probe", f"log-notes-route drift on {name}: expected {want} error(s), got {got}")
 
 
 def _replay_contract_probes(root: Path, rep: Report) -> None:
@@ -3444,6 +3450,36 @@ def check_command_agents(root: Path, rep: Report) -> None:
                           "add the Lead agent tools note")
 
 
+def check_quest_early_questions(root: Path, rep: Report) -> None:
+    """#226: the quest command asks early questions, keeps the lock, sends answers with ids."""
+    cp = "commands/quest.md"
+    path = root / cp
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    m = re.search(r"^### Step 9\b.*?(?=^### Step 10\b|\Z)", text, re.S | re.M)
+    if m is None:
+        rep.error(cp, "no Step 9 section found")
+        return
+    step9 = m.group(0)
+    for needle in ("AskUserQuestion", "ask_early", "plan_ready", "<!-- chaos:quest answers -->", "no default"):
+        if needle not in step9:
+            rep.error(cp, f"Step 9 must name `{needle}` (early questions, #226)")
+    # Load-bearing phrases: "Relaunch:", "keep the lock", "no default", "started_at".
+    rl = re.search(r"Relaunch:.*?(?=\n\s*\d+\.\s|\Z)", step9, re.S)
+    if rl is None or "started_at" not in rl.group(0):
+        rep.error(cp, "the Step 9 relaunch item must set a new `started_at`")
+    keep = step9.find("keep the lock")
+    relaunch = step9.find("Relaunch:")
+    if keep < 0 or relaunch < 0 or keep > relaunch:
+        rep.error(cp, "Step 9 must say 'keep the lock' before the relaunch item")
+    shape = "{ id, question, answer }"
+    if shape not in step9:
+        rep.error(cp, f"Step 9 must show the answers shape `{shape}`")
+    if shape not in text.split("### Step 9", 1)[0]:
+        rep.error(cp, f"the args block must show the answers shape `{shape}`")
+
+
 # --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
@@ -3461,7 +3497,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16 and 17 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16 and 18 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
@@ -3470,6 +3506,7 @@ CHECKS = [
     ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh, findings_fixture.sh and notes_checklist_fixture.sh", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
+    ("quest-early-questions", "the quest command asks early questions, keeps the lock and sends answers with ids", check_quest_early_questions),
     ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
