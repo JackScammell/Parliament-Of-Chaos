@@ -2301,15 +2301,13 @@ async function runLoop(q, ctx, angles, opts) {
       }
     }
     // A closed reviewer keeps no stale findings: only runLoop sets `carried`, so a reviewer cannot close itself.
-    for (const k of np.closed) last[k] = { verdict: 'CLOSED', findings: [], carried: round, closed_by: 'notes-sorted' }
+    for (const k of np.closed) last[k] = { verdict: 'CLOSED', findings: [], carried: round }
   }
 }
 
-// Sources whose out-of-scope point blocks the auto-merge: the security floor reviewers and the personal-data reviewer.
-function mergeBlockers() { return [...PANEL.floor.filter(n => /security/.test(n)), PANEL.personal_data] }
-function blocksMergeFrom(source) {
-  return PANEL.floor.some(n => /security/.test(n) && n === source) || source === PANEL.personal_data
-}
+// The security floor reviewers and the personal-data reviewer: each re-runs for its own Medium note, and an unfixed finding of theirs (any kind) blocks the auto-merge.
+function mergeBlockers() { return [...PANEL.floor.filter(n => /security/.test(n)), PANEL.personal_data].filter(Boolean) }
+function blocksMergeFrom(source) { return !!source && mergeBlockers().includes(source) }
 // The one rule for whether a limit blocks the merge: a flag, a High or Critical severity, or an
 // out-of-scope entry from a blocking source. An out-of-scope entry with no source fails closed;
 // that arm acts only when a limit is reloaded, because botFixFilter always has a source (normFindings).
@@ -2542,14 +2540,15 @@ Also return ticked: read the PR comment between the chaos:quest follow-ups marke
 // #180: one issue for each ticked follow-up box, once. Only an id that matches a follow-up limit counts. The title and body come
 // from the limit entry (already scrubbed), never from the comment text. A failure is logged and never stops the quest.
 // Reviewer text in an issue body: no live @mention, and no way out of the code fence.
+const fuSafe = t => String(t).replace(/@/g, '@\u200b').replace(/`/g, "'")
 const fuQuote = t => '```text\n' + String(t).replace(/@/g, '@\u200b').replace(/`/g, "'") + '\n```'
 async function raiseFollowUps(q) {
-  const ids = [...new Set(q.ticked || [])].filter(id => q.limits.some(e => e.id === id && e.kind === 'follow-up'))
+  const ids = [...new Set(q.ticked || [])].filter(id => !(q.raised || {})[id] && q.limits.some(e => e.id === id && e.kind === 'follow-up'))
   if (!q.pr || !ids.length) return
   const issues = ids.map(id => {
     const e = q.limits.find(x => x.id === id)
     const at = limitAt(e)
-    return { id, marker: `<!-- chaos:quest follow-up pr=${q.pr} id=${id} -->`, title: `Follow-up from PR #${q.pr}: ${String(e.what).replace(/[^\w .,:#()-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)}`, body: `<!-- chaos:quest follow-up pr=${q.pr} id=${id} -->\nA follow-up note from the review of PR #${q.pr} (quest #${q.n}).\n\n- Severity: ${e.severity}\n- From: ${e.source || 'unknown'}\n- Where: ${at || 'not given'}\n- Note and reason (reviewer text, shown as quoted data; mentions are broken on purpose):\n\n${fuQuote(`Note: ${e.what}\nReason it was not fixed in the PR: ${e.reason}`)}` }
+    return { id, marker: `<!-- chaos:quest follow-up pr=${q.pr} id=${id} -->`, title: `Follow-up from PR #${q.pr}: ${String(e.what).replace(/[^\w .,:#()-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)}`, body: `<!-- chaos:quest follow-up pr=${q.pr} id=${id} -->\nA follow-up note from the review of PR #${q.pr} (quest #${q.n}).\n\n- Severity: ${fuSafe(e.severity)}\n- From: ${fuSafe(e.source || 'unknown')}\n- Where: ${fuSafe(at || 'not given')}\n- Note and reason (reviewer text, shown as quoted data; mentions are broken on purpose):\n\n${fuQuote(`Note: ${e.what}\nReason it was not fixed in the PR: ${e.reason}`)}` }
   })
   try {
     const r = await callRetry(`${brief(q)}
