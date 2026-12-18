@@ -83,7 +83,8 @@ export function parentGreen(res) {
 //   issues: [{ n, start }]                       in run order; start is plan, capture, review or bot
 //   flows: [{ n, kind: 'plan'|'resumed'|'full'|'build'|'bot', status: 'running'|'done', result, share }]
 //        result = the quest entry that the workflow returned ({ result, files, head, round_limit, pr, branch, trial, use, ... })
-//        share = the budget_share { usd, agents } that the workflow got at its start
+//        share = the budget_share { usd, agents } that the workflow got at its start; a running workflow with no share (or a field that is
+//                not a number) counts as one equal part of the limit (max / number of issues)
 // }
 // Returns { single, start: [{ n, kind, stop_after, base, stack_on, trial_in, used, budget_share, sweep }], waits: [{ n, line }], done }.
 // With --sequential, single is true and nothing else is set: the command runs the one batch workflow.
@@ -177,16 +178,23 @@ export function nextStep(state) {
   const doneUse = flows.filter(f => f.status === 'done' && f.result && f.result.use)
   const usedUsd = doneUse.reduce((a, f) => a + money(f.result.use.usd), 0)
   const usedCalls = doneUse.reduce((a, f) => a + (f.result.use.calls || 0), 0)
-  // A running workflow without a recorded share still holds budget: it counts as one equal part of the limit, so a missed
-  // record can never let the starts go above max_usd or max_agents.
-  const equal = { usd: budget.max_usd === null || budget.max_usd === undefined ? null : budget.max_usd / Math.max(1, issues.length), agents: Math.floor((budget.max_agents === undefined ? 500 : budget.max_agents) / Math.max(1, issues.length)) }
-  const running = flows.filter(f => f.status === 'running').map(f => f.share || equal)
+  // A running workflow without a recorded share (or with a field that is not a number) still holds budget: it counts as one equal
+  // part of the limit, so a missed record no longer counts as zero. This is an estimate: the real share can be larger when some
+  // issues have stopped, so the command must record every share.
+  const maxUsd = budget.max_usd === undefined ? null : budget.max_usd
+  const maxAgents = budget.max_agents === undefined ? 500 : budget.max_agents
+  const parts = Math.max(1, issues.length)
+  const equal = { usd: maxUsd === null ? null : maxUsd / parts, agents: Math.floor(maxAgents / parts) }
+  const running = flows.filter(f => f.status === 'running').map(f => {
+    const s = f.share || {}
+    return { usd: Number.isFinite(s.usd) ? s.usd : equal.usd, agents: Number.isFinite(s.agents) ? s.agents : equal.agents }
+  })
   const heldUsd = running.reduce((a, s) => a + money(s.usd), 0)
   const heldAgents = running.reduce((a, s) => a + (s.agents || 0), 0)
   // The workflows that still need a share: these starts and the issues that wait for a start.
   const needing = Math.max(1, start.length + pendingBuilds)
-  const leftUsd = budget.max_usd === null || budget.max_usd === undefined ? null : Math.max(0, budget.max_usd - usedUsd - heldUsd)
-  const leftAgents = Math.max(0, (budget.max_agents === undefined ? 500 : budget.max_agents) - usedCalls - heldAgents)
+  const leftUsd = maxUsd === null ? null : Math.max(0, maxUsd - usedUsd - heldUsd)
+  const leftAgents = Math.max(0, maxAgents - usedCalls - heldAgents)
   const runUse = { calls: usedCalls, usd: doneUse.length ? usedUsd : null }
   start.forEach((s, k) => {
     s.budget_share = { usd: leftUsd === null ? null : leftUsd / needing, agents: Math.floor(leftAgents / needing) }

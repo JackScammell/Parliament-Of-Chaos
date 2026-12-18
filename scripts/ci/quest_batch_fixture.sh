@@ -131,12 +131,19 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const r = nextStep(st(issues3, flows, { budget: { max_usd: 30, max_agents: 500 } }))
   const held = 30 / 3
   const sum = r.start.reduce((a, s) => a + s.budget_share.usd, 0)
-  check('limits: a running workflow with no share holds an equal part of the limit', r.start.length === 2 && sum + 3 + held <= 30 + 1e-9, r.start.map(s => s.budget_share))
+  const ag = r.start.reduce((a, s) => a + s.budget_share.agents, 0)
+  check('limits: a running workflow with no share holds an equal part of the limit', r.start.length === 2 && sum + 3 + held <= 30 + 1e-9 && ag + 3 * 10 + Math.floor(500 / 3) <= 500, r.start.map(s => s.budget_share))
+  for (const [label, share] of [['an empty share', {}], ['a share with usd null', { usd: null, agents: 160 }], ['a share with usd as text', { usd: '10', agents: 160 }]]) {
+    const fl = flows.slice(0, 3).concat([{ n: 1, kind: 'build', status: 'running', share }])
+    const x = nextStep(st(issues3, fl, { budget: { max_usd: 30, max_agents: 500 } }))
+    const u = x.start.reduce((a, s) => a + s.budget_share.usd, 0)
+    check('limits: ' + label + ' holds budget', x.start.length === 2 && u + 3 + held <= 30 + 1e-9, x.start.map(s => s.budget_share))
+  }
   const due = ['a.js', 'b.js', 'c.js'].map((f, i) => ({ n: i + 1, kind: 'plan', status: 'done', result: planned(i + 1, [f]) }))
     .concat([1, 2, 3].map(k => ({ n: k, kind: 'build', status: 'done', result: k === 1 ? shipped(1) : { n: k, result: 'handed-over', use: { calls: 1, usd: 0 } } })))
   const dr = nextStep(st(issues3, due))
   check('next: done is false while the bot workflow of a shipped build is due', dr.done === false && dr.start.some(s => s.n === 1 && s.kind === 'bot'), dr)
-  const rel = due.map(f => f).concat([{ n: 2, kind: 'plan', status: 'running' }])
+  const rel = due.concat([{ n: 2, kind: 'plan', status: 'running' }])
   check('next: done is false while a plan relaunch runs', nextStep(st(issues3, rel)).done === false)
 }
 {
