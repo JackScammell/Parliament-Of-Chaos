@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest: a stopped run posts a full and correct quest log (#296).** Before, a run that a person stopped posted an empty log with the wrong values (`PR none`, `Unpushed local commits no`, `none` for fallbacks and times) and the outcome `error`. The quest now reads the PR from GitHub, the unpushed commits from the worktree and the last stage and the rounds from the files of the run (new `quest_log.py recover`). A person stop has the outcome `stopped` and the reason `stopped-by-person`. A value the log cannot read shows as `unknown`. The moot ignores person stops and `unknown` values.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed

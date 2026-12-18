@@ -933,6 +933,13 @@ codes, so it holds no transcript text and no personal data:
   the count of reviewer agents that started (`reviewer_runs`, and `reviewers` in each
   loop entry; see "Reviewer count" below),
   and the seconds each stage took.
+- `last_stage` (the last stage the run reached, from its run log; null in a log from
+  `quest.js`) and `unknown`: the names of the values a stopped run could not read.
+  The table shows `unknown` for each of them, never `none` or `no`. The names are `pr`,
+  `unpushed_fixes`, `last_stage`, `loops_plan`, `loops_build`, `loops_bot_fix`,
+  `bot_rounds`, `fallbacks`, `crashes`, `known_limits`, `flaky_checks`, `reviewer_runs`,
+  `stage_seconds`, `trial_seconds`, `files_seconds`, `round_seconds`, `verdicts`,
+  `bot_verdicts` and `low_limits`. A log without the key reads as an empty list.
 
 There is no `tokens` key: the Workflow result gives no token counts today.
 
@@ -955,9 +962,18 @@ run is never posted. A path in a Known limits entry shows as `plan.md` for the
 plan, a path relative to the worktree for code, and the file name for any other
 absolute path, so the public pull request body holds no local path.
 
-When the Workflow call fails, the command runs `render --stop workflow-error`
-with no `--log`. That log has the versions, the times, `outcome: "error"` and
-`stop_reason: "workflow-error"` only. A resumed run posts a new log, and the
+When the Workflow call fails or a person stops it, the command reads the PR from
+GitHub and the unpushed commits from the issue worktree, then runs
+`quest_log.py recover`. `recover` reads only file names and the run log in the issue
+folder. It gives the last stage, the plan and build rounds (reason `stopped`) and the
+bot rounds, and lists every other value in `unknown`. A stop by a person has
+`outcome: "stopped"` and `stop_reason: "stopped-by-person"`; a failure stays
+`outcome: "error"` with `stop_reason: "workflow-error"`. The recovered round count is the
+highest round number seen in the review files, the parliament findings file and (build)
+the diff file, so a build round counts once its diff file exists, and a trailing plan
+round with only parliament reviewers and no parliament findings can be missed.
+`bot_rounds` is the PR-wide count of bot reviews. When `recover` exits 2, the command
+runs `render --stop <code>` with no `--log`, which lists every value as `unknown`. A resumed run posts a new log, and the
 moot uses the newest log of each issue. There is no log for `--dry-run`, for
 skipped issues, or when the Workflow tool is missing.
 
@@ -994,7 +1010,7 @@ changes quest and never installs a plugin.
 | `slow-stage` | the median of a stage is `SLOW_STAGE_MINUTES` (30, a constant in `src/moot/moot.py`) or more |
 | `loop-cap` | one or more review loops stopped `not-converged` |
 | `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
-| `common-stop` | a stop reason other than `approved`, `known-limits` and `no-bot` appears in 2 or more stopped, handed-over or error quests |
+| `common-stop` | a stop reason other than `approved`, `known-limits`, `no-bot` and `stopped-by-person` appears in 2 or more stopped, handed-over or error quests |
 | `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0 |
 | `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
 | `window-truncated` | the list of closed issues has 200 entries |
