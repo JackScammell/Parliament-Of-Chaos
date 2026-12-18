@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **/chaos:quest: a PR built on default answers lists them and waits for a person (#172).** With `plan.open_questions: build_on_defaults` the PR body gets an "Open questions" section with each question and its default. A plan that the quest did not write gets one issue comment. The quest reads the PR marker on every charter, so such a PR never merges automatically; with `build_on_defaults`, a marker that cannot be read also stops the merge. The result line holds `built on defaults: <count>`. This repository's charter now uses `build_on_defaults`, so a live session here no longer asks the open questions before the build starts.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed
@@ -37,8 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **/chaos:quest test: the agent count test uses the real function (#259).** The `#213 noteUse` case in `scripts/ci/quest_harness.mjs` now gets the real `noteUse` through the `mainMark` test seam, so it keeps no hand-kept list of outside names. A new outside name in `noteUse` no longer breaks the test. Every sub-case reports a throw as one line that names the error, for example the missing name. The test seam gets three more fields: `noteUse`, `quests()` and `runUse()`.
 
 ### Added
-
-- **/chaos:quest: a PR built on default answers lists them and waits for a person (#172).** With `plan.open_questions: build_on_defaults` the PR body gets an "Open questions" section with each question and its default. A plan that the quest did not write gets one issue comment. The merge check fails closed on the PR marker, so such a PR never merges automatically, and the result line ends with `built on defaults: <count>`. This repository's charter now uses `build_on_defaults`, so a live session here no longer asks the open questions before the build starts.
 
 - **/chaos:quest: the plan stage asks its open questions early, and the person can accept the defaults (#226).** In an interactive session the quest stops right after the planner, before any review round, when the plan has open questions. The command shows each question in full with its default and asks one question: accept the defaults, or stop. On accept it posts the answers on the issue, and a second run reviews the answered plan, adds a Decisions section and builds, with no new planner. On stop, or when a question has no default, a second run reviews and posts the plan with its questions, with no new planner. Other runs behave as before. The planner and the plan fixer now return the question text with a stable id. The `build_on_defaults` charter option now has a test, and the posted plan says that the quest used the defaults.
 - `/chaos:log-notes <pr>` (#229): one checklist issue for the review notes of a pull request. It reads the newest review bot round, leaves out each note that the PR records as a Known limit (quest hidden entries, prose lines, answered threads), marks a doubtful match as a possible Known limit, and adds only new notes when it runs again. Script: `src/notes/notes_checklist.py`.

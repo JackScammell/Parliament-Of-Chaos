@@ -665,6 +665,7 @@ same for the whole run. Display only (#183).
    general-purpose 2x." A line can hold a `; took plan 6m, build 31m` part
    (the minutes of each stage that reported times).
    Print it as it is. It comes before any fallback note.
+   A line can also hold `; built on defaults: <count>` (or `unknown` when the count cannot be read). It comes before any `took` part. Print it as it is.
    A line can also hold an overlaps part. It comes before any
    `took` part. There are two forms. The `(merged)` form shows only under
    `--parallel`, when every quest that shares a path has merged (the quest

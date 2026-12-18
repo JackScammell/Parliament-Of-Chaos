@@ -13,7 +13,7 @@ branch:
 
 plan:
 #   detect: "^\\*\\*Plan for #{n}"     # first line of a plan comment posted by hand
-  open_questions: build_on_defaults  # stop | build_on_defaults
+  open_questions: build_on_defaults    # owner choice (#172): stop | build_on_defaults (default stop)
 
 # loops:                               # caps come from review-contract.md (loop)
 #   max_rounds: 6                      # plan and build review loops
