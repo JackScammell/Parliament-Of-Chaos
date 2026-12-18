@@ -290,6 +290,7 @@ screenshots.
   When the stored pushed commit is not a full SHA, the quest skips the check that
   HEAD follows it, and the run warnings say `#<n>: pushed head <sha> is not a full SHA; ancestry check skipped`.
   A full SHA is 40 lower-case hex characters. An upper-case value also gives the warning, and the warning shows it in lower case.
+  A short id from a round-limit draft is resolved first (#254).
   `<sha>` is the first 9 hex characters, `none` when no head was stored, or `invalid`
   when the value is not hex. The quest does not stop.
 - **A docs-only change (#225).** After a trial passed on a head, and its trial-files
@@ -679,6 +680,11 @@ The draft pull request has:
   still warns, but the result line does not change. The note in the pull request
   body is written before the push, so it can still read as current. The run
   warning and the result line are the authority.
+  When the read-back is a short commit id, the quest asks git in the worktree
+  for the full id and stores it. It keeps the #196 warning when git cannot find
+  that commit, when the agent call fails, or when the reply is not a full id that
+  starts with the short id. In the last two cases it also adds the run warning
+  "pushed head <short> could not be resolved".
 
 The quest always opens it as a draft, whatever `pr.draft` says. Then the quest
 stops. It does not wait for the review bot, request a review or merge. The

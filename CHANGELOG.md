@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest: a short read-back head of a round-limit draft is resolved to the full SHA (#254).** The quest asks git in the worktree for the full id (`git rev-parse --verify`) and stores it, so the #196 warning does not show. The quest keeps the #196 warning when git cannot find the commit, when the agent call fails, or when the reply is not a full SHA that starts with the short id. The two failure cases add the run warning `#<n>: pushed head <short> could not be resolved (...)`. The step costs one small agent call, only for a short read-back. The other places that store a pushed head before a bot wait are not changed.
+
 ## [1.43.0] - 2026-12-18
 
 ### Added
