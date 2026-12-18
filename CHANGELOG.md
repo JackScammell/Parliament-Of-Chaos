@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **/chaos:quest test: the stale-head warning test runs the code (#265).** The warning text is now in the helper `staleHeadNote()`, which gets only the git head. The quest-run test checks the exact warning. The warning text does not change.
 - **/chaos:quest test: the cost tests use the round count from the review rules (#272).** Every test in `scripts/ci/quest_harness.mjs` that runs a whole quest now reads the round count and the build-start count from the review rules (the contracts). The fixed 3 and 5 stay only in the pure limit example.
 
+### Added
+
+- **/chaos:quest: the plan stage asks its open questions early, and the person can accept the defaults (#226).** In an interactive session the quest stops right after the planner, before any review round, when the plan has open questions. The command shows each question in full with its default and asks one question: accept the defaults, or stop. On accept it posts the answers on the issue, and a second run reviews the answered plan, adds a Decisions section and builds, with no new planner. On stop, or when a question has no default, a second run reviews and posts the plan with its questions, with no new planner. Other runs behave as before. The planner and the plan fixer now return the question text with a stable id. The `build_on_defaults` charter option now has a test, and the posted plan says that the quest used the defaults.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed
