@@ -46,7 +46,7 @@ Checks (see --list-checks):
                              blocking-eligibility caps summary; and (#227) a
                              turn plan that matches the reviewer maxTurns
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12, 13, 15, 16, 18 and 19 are replayed against the
+                             10, 11, 12, 13, 15, 16, 18, 19 and 20 are replayed against the
                              committed probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
@@ -157,6 +157,10 @@ Checks (see --list-checks):
                              for a request to log review notes, and the
                              commands/log-notes.md description holds the
                              phrase "log the review notes as issues"
+ 20. quest-flag-step       — (#298) commands/quest.md Step 9 passes --flagged,
+                             posts with gh pr comment --body-file, never copies
+                             the reason text; the Quest log row of
+                             docs/quest.md lists Bash(gh pr comment:*)
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -1930,6 +1934,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_fixture_chain_probes(rep)
     _replay_gate_trial_split_probes(rep)
     _replay_log_notes_probes(rep)
+    _replay_quest_flag_step_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -3057,6 +3062,61 @@ def _replay_log_notes_probes(rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 20 — quest-flag-step
+# --------------------------------------------------------------------------
+QUEST_FLAG_COMMAND = Path("commands") / "quest.md"
+QUEST_FLAG_DOCS = Path("docs") / "quest.md"
+QUEST_FLAG_COMMENT = re.compile(r"gh pr comment <pr> --body-file")
+
+
+def quest_flag_step_errors(command_text: str, docs_text: str) -> list:
+    """#298: step 9 of the quest command passes --flagged, posts the PR comment with
+    --body-file and never copies the reason text; the Quest log row lists the pr comment rule."""
+    errs = []
+    if "--flagged" not in command_text:
+        errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not pass --flagged to quest_log.py render"))
+    if not QUEST_FLAG_COMMENT.search(command_text):
+        errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not post the flag comment with gh pr comment <pr> --body-file"))
+    if "Never copy the reason text" not in command_text:
+        errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not say to never copy the reason text of a flag line"))
+    row = [ln for ln in docs_text.splitlines() if ln.startswith("| Quest log |")]
+    if not row or "Bash(gh pr comment:*)" not in row[0]:
+        errs.append((str(QUEST_FLAG_DOCS), "the Quest log row of the permissions table does not list Bash(gh pr comment:*)"))
+    return errs
+
+
+def check_quest_flag_step(root: Path, rep: Report) -> None:
+    """#298 (check 20): the command text and the permissions row exist."""
+    texts = []
+    for relpath in (QUEST_FLAG_COMMAND, QUEST_FLAG_DOCS):
+        try:
+            texts.append((root / relpath).read_text(encoding="utf-8"))
+        except OSError as exc:
+            rep.error(str(relpath), f"unreadable: {exc}")
+    if len(texts) < 2:
+        return
+    for where, msg in quest_flag_step_errors(texts[0], texts[1]):
+        rep.error(where, msg)
+
+
+def _replay_quest_flag_step_probes(rep: Report) -> None:
+    """Check 20's detector: the good text gives no error; no --flagged, a --body post and a
+    Quest log row with no gh pr comment rule give one error each."""
+    cmd = "render --flagged <label>\n`gh pr comment <pr> --body-file <f>`\nNever copy the reason text.\n"
+    docs = "| Quest log | x | `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |\n"
+    cases = (
+        ("the good text", cmd, docs, 0),
+        ("no --flagged", cmd.replace("--flagged", "--other"), docs, 1),
+        ("a --body post", cmd.replace("--body-file", "--body"), docs, 1),
+        ("no pr comment rule", cmd, docs.replace(", `Bash(gh pr comment:*)`", ""), 1),
+    )
+    for name, c_text, d_text, want in cases:
+        got = len(quest_flag_step_errors(c_text, d_text))
+        if got != want:
+            rep.error("check 20 probe", f"quest-flag-step drift on {name}: expected {want} error(s), got {got}")
+
+
+# --------------------------------------------------------------------------
 # Check 18 — gate-trial-split
 # --------------------------------------------------------------------------
 TRIAL_SPLIT_GATE = Path(".github") / "workflows" / "gate.yml"
@@ -3757,7 +3817,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18 and 19 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19 and 20 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
@@ -3769,6 +3829,7 @@ CHECKS = [
     ("quest-early-questions", "the quest command asks early questions, keeps the lock and sends answers with ids", check_quest_early_questions),
     ("gate-trial-split", "the Gate runs the two-copy trial test in its own job behind a path filter, and a tag run runs only release-version", check_gate_trial_split),
     ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
+    ("quest-flag-step", "quest step 9 passes --flagged, posts with gh pr comment --body-file, never copies the reason; the Quest log row lists Bash(gh pr comment:*)", check_quest_flag_step),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 

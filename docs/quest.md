@@ -7,9 +7,13 @@ repository live in its **charter**, `.github/charter.yml`, which
 
 - To start, type one line, for example `/chaos:quest 118 119`.
 - The run needs no person until it ends. At the end it prints one line for each
-  quest, with the next step for a person.
+  quest, with the next step for a person. There are two exceptions, both in an
+  interactive session: the [inquisition](#the-inquisition) asks the open points
+  of the issue before the plan, and the quest asks about the open questions that
+  the planner still finds (#226).
 - A quest merges only when the charter allows it. A quest never merges a change
-  to the charter, the workflows, a CODEOWNERS file or the plugin manifest.
+  to the charter, the workflows, a CODEOWNERS file, the plugin manifest or
+  `LEXICON.md`.
 
 ## Contents
 
@@ -19,6 +23,8 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Known limits](#known-limits)
 - [The trial](#the-trial)
 - [Behind or in conflict with the base branch](#behind-or-in-conflict-with-the-base-branch)
+- [The inquisition](#the-inquisition)
+- [The lexicon](#the-lexicon)
 - [Stop rules](#stop-rules)
 - [Accept a draft plan](#accept-a-draft-plan)
 - [A draft pull request at the build round limit](#a-draft-pull-request-at-the-build-round-limit)
@@ -59,7 +65,7 @@ cost line, then stops. For example:
 Quest run: 2 quests, parallel where files allow
 #118 Make the bot wait shorter
      Work: Cut the wait between two bot rounds from 10 minutes to 5.
-     Start: Plan (no plan, branch or PR yet)
+     Start: Inquisition, then Plan (no plan, branch or PR yet)
 #119 Fix the trial settings file
      Work: The trial reads the settings file from the worktree, not from the main checkout. (plan rev 3)
      Start: Bot (PR #140, branch fix/119-trial-settings)
@@ -68,11 +74,18 @@ Skipped: #120 (closed), #121 (pr-by-other)
 
 With `--dry-run`, the header starts with `Quest dry run:`.
 
+After the summary and the cost line, for a quest with no plan, branch or pull
+request, the main session runs the inquisition (Step 7c of the command): it asks
+the person the open points of the issue before the workflow starts. It runs in
+the main session, because a workflow agent cannot ask a person. So the
+inquisition is not a row of the stage table below. See
+[The inquisition](#the-inquisition).
+
 The script runs these stages for each quest:
 
 | Stage | What happens |
 |---|---|
-| **Plan** | The plan stage reads `origin/<base>` from a read-only `<work dir>/plan-base-<sha12>` (first 12 characters of the SHA), not your checkout. The quest warns when your checkout is behind. The folder shows in `git worktree list` of your repository. A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). In an interactive session (not `--dry-run`, `claude -p` or a scheduled run) the quest stops right after the planner, before any review round, and `/chaos:quest` shows each question with its default and asks to accept the defaults (when any question has no default, the command does not ask and takes the stop path); on accept it posts the answers on the issue and starts a second run that reviews the answered plan (no new planner). On stop, a second run reviews and posts the plan with its questions, with no new planner, and the quest stops with needs answers. Any other run posts the plan with its questions, as before (#226). |
+| **Plan** | The plan stage reads `origin/<base>` from a read-only `<work dir>/plan-base-<sha12>` (first 12 characters of the SHA), not your checkout. The quest warns when your checkout is behind. The folder shows in `git worktree list` of your repository. A planner writes the plan (In short, Open questions, Estimate, Technical detail). It copies the decisions of the inquisition into a Decisions section. A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). In an interactive session (not `--dry-run`, `claude -p` or a scheduled run) the quest stops right after the planner, before any review round, and `/chaos:quest` shows each question with its default and asks to accept the defaults (when any question has no default, the command does not ask and takes the stop path); on accept it posts the answers on the issue and starts a second run that reviews the answered plan (no new planner). On stop, a second run reviews and posts the plan with its questions, with no new planner, and the quest stops with needs answers. Any other run posts the plan with its questions, as before (#226). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
 | **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The builder and the fixers never use `git stash`. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. The build council does not run the checks that the trial runs. In build round 1 the trial ends before the reviewers start; from round 2 it runs beside them, and the trial-files step reads its result. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer has a written turn budget in its prompt: 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. The budget is advice, not a hard limit; `scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash` reports the turns and the check runs of each quest. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
@@ -411,6 +424,79 @@ At most `SYNC_MAX` (3) syncs run in one run. After the third, a check-only sync 
 current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
 resolved conflict in a protected file blocks a merge.
 
+## The inquisition
+
+Before a quest writes a plan, `/chaos:quest` asks the person the open points of
+the issue. This step is the **inquisition**. It runs in the main session before the
+workflow starts (Step 7c of `commands/quest.md`).
+
+- **Which quests.** Only a quest with no plan, branch or pull request. A quest
+  with a Decisions comment but no plan asks nothing: it reads the answers from
+  the comment. `--dry-run` skips the step. A session that is not interactive
+  (`claude -p` or a scheduled run) skips it too, because nobody can answer: the
+  quest goes to the plan.
+- **How it asks.** One inquisitor agent for each quest reads the issue, its trusted
+  comments and the code. It returns at most 7 open points, each with a default,
+  and at most 5 new terms. The main session asks one question at a time.
+  The person answers with own text, `default`, or `later`. A follow-up question
+  is allowed, up to 10 questions for each quest.
+- **`later` and `no`.** `later` pauses only that issue. The quest posts the open
+  points on the issue after a `yes`, with the first line
+  `<!-- chaos:quest open-points -->`, and starts no workflow for it. The other
+  issues of the batch go on. To continue, answer on the issue and run
+  `/chaos:quest` again: the next run reads the replies and shows them to you
+  before it uses them. Answers given before `later` are not kept. Answering `no` to the confirmation of the decisions parks the issue
+  the same way, and nothing is posted. When every point was already decided in a
+  trusted comment, the quest posts nothing and asks whether to use those
+  answers (`Use these decisions for #<n>? (yes/no)`); `no` parks the issue.
+- **Confirm, then post.** The person sees the answers and says `yes` before each
+  post. The quest removes secrets, tokens, private host names, local user paths and e-mail
+  addresses first. The Decisions comment starts with the line
+  `<!-- chaos:quest decisions -->`. The planner copies it into the plan, so the
+  reviewers see it.
+- **Questions after the plan.** The planner can still find an open question. Then the
+  quest asks it as the Plan row of [How a quest runs](#how-a-quest-runs) says (#226).
+  The answers of the inquisition stay in the second run.
+- **Nothing to ask.** When an issue leaves no open point and no decided point, or it has a
+  Decisions comment, the quest asks nothing and goes to the plan.
+- **New terms.** A term that the issue uses and the lexicon does not define goes
+  to the person, who answers `yes`, gives their own definition, or answers `no`. The terms of a batch go to one quest's pull
+  request: the first quest that is not parked and has accepted terms of its own.
+  A person reviews and merges that pull request, because a quest never merges a
+  change to `LEXICON.md`. If that quest stops with no pull request, the result
+  says what to do. When its plan is posted, run `/chaos:quest` again: the plan
+  adds the terms. When no plan is posted, add the terms to `LEXICON.md` by hand:
+  the next run does not ask them again. The Decisions comment still lists the
+  terms of its issue.
+- **Change an answer.** To change an answer before the plan is posted, edit the
+  Decisions comment or post a newer comment with the same first line.
+
+The questions come from an agent that read untrusted issue text. The quest
+cleans the text before it shows it, and no command runs with it. It replaces a
+links with its text and a bare URL with `[link]`, removes local user paths and e-mail
+addresses (a path in the repository stays), and cuts each question and definition to 25
+words with an ellipsis.
+
+## The lexicon
+
+`LEXICON.md` at the repository root is the lexicon: one word for one thing. The
+quest agents read it through `brief.md`, where it sits in a fenced block that
+says it is data. The format:
+
+- a title and one sentence ("One word for one thing. People and agents use these
+  words.");
+- a table `| Term | Meaning | Do not say |`, sorted A–Z;
+- a Meaning cell is one line of at most 200 characters, with no code fence (the
+  quest harness checks this in this repository, and the quest cuts a longer cell
+  in `brief.md`). When it names a source file, it copies no number
+  or rule text from that file;
+- a term with no word to avoid has a dash in Do not say;
+- the quest puts at most 12,000 characters of the table in `brief.md`.
+
+The planner prompt in `src/workflows/quest.js` repeats the table header, because
+the planner reads another repository that has no copy of this page. A new term
+reaches the file through a pull request that a person merges.
+
 ## Stop rules
 
 In the bot loop, after each bot review, in this order:
@@ -521,7 +607,7 @@ In the bot loop, after each bot review, in this order:
   is approve or a notes verdict. A bot `REJECT` never leads to a merge;
 - the bot round is at most `merge.max_bot_rounds`, when that is set;
 - the pull request does not touch `.github/charter.yml`, `.github/workflows/**`,
-  a `CODEOWNERS` file or `.claude-plugin/**`;
+  a `CODEOWNERS` file, `.claude-plugin/**` or `LEXICON.md`;
 - no Known limits entry is `high` or `critical`, and no entry blocks the merge (a deferred
   finding from the security or personal-data reviewer that the fixer does not fix, whatever
   its kind);
@@ -777,7 +863,8 @@ state it finds. Keep this table in step with Step 7b item 5 in
 | Remote branch, no pull request | Build review loop, then Ship | `branch <branch>` |
 | Plan comment, no branch | Capture, then Build | `plan rev <k>, no branch` |
 | Accepted draft plan, no branch | Capture, then Build | `draft plan rev <k> accepted, no branch` |
-| Nothing | Plan | `no plan, branch or PR yet` |
+| Decisions comment, no plan | Plan | `decisions comment, no plan yet` |
+| Nothing | Inquisition, then Plan | `no plan, branch or PR yet` |
 
 A draft plan that waits for acceptance is skipped with `plan-draft-waiting`.
 An open draft pull request from the build round limit also starts at Bot.
@@ -982,14 +1069,34 @@ codes, so it holds no transcript text and no personal data:
   the count of reviewer agents that started (`reviewer_runs`, and `reviewers` in each
   loop entry; see "Reviewer count" below),
   and the seconds each stage took.
+- the flagged results (`flagged_results`, #298): the step labels of the agents whose
+  result auto mode flagged, for example `bot wait 3` (a fixed shape of at most 80
+  characters; any other label is `unknown`; duplicates drop first; at most 20, the
+  last ones). The script cannot see the flag while it runs, so command step 9 reads
+  the flag lines from the run output when the run returns, passes each label with
+  `--flagged`, adds `; flagged by auto mode: <k> (<labels>)` to the quest line and posts
+  a comment on the PR that asks a person to check the flagged step. The reason text
+  of the flag is never copied. **Known limit:** a quest can merge before step 9
+  reads the flag, because the script has no in-run sign. Then the PR comment says
+  that the PR merged before the check, and the issue is only marked.
+- `last_stage` (the last stage the run reached, from its run log; null in a log from
+  `quest.js`) and `unknown`: the names of the values a stopped run could not read.
+  The table shows `unknown` for each of them, never `none` or `no`. The names are `pr`,
+  `unpushed_fixes`, `last_stage`, `loops_plan`, `loops_build`, `loops_bot_fix`,
+  `bot_rounds`, `fallbacks`, `crashes`, `known_limits`, `flaky_checks`, `reviewer_runs`,
+  `flagged_results`, `stage_seconds`, `trial_seconds`, `files_seconds`, `round_seconds`, `verdicts`,
+  `bot_verdicts` and `low_limits`. A log without the key reads as an empty list.
 
 There is no `tokens` key: the Workflow result gives no token counts today.
 
 **How the privacy rule works.** The script records the log in an allow-list.
-`src/workflows/quest_log.py render` checks every value again with the same four
-rules and drops what does not fit: a code is `[a-z][a-z0-9-]{0,40}`, a verdict
+`src/workflows/quest_log.py render` checks every value again with the same
+rules and drops what does not fit (a flagged step label that does not fit becomes
+`unknown`; it is not dropped): a code is `[a-z][a-z0-9-]{0,40}`, a verdict
 token is `[A-Z][A-Z-]{0,39}` (else `OTHER`), a verdict key is
-`[a-z][a-z0-9-]{0,60}` and a fallback agent is `grumpy-[a-z-]+`. The error
+`[a-z][a-z0-9-]{0,60}`, a fallback agent is `grumpy-[a-z-]+`, and a step label is a fixed first word,
+then `[:] [a-z0-9-]+` parts and an optional `(retry)` or `(fallback)`, at most 80
+characters (else `unknown`). The error
 message of a failed quest is never copied. `scripts/ci/fixtures/quest_log_rules.json`
 tests both copies of the rules.
 
@@ -998,15 +1105,27 @@ tests both copies of the rules.
 --out <dir>/quest-log.json` takes the `log` of quest `<n>` from the task output
 (the wrapped form `result.quests[i].log`, or a bare `{version, quests}`). With no
 such quest, no `log` or bad JSON, `extract` exits 2 and writes no file, and the
-command posts the `workflow-error` log. `render --expect-stop <code>` exits 2 when
+command builds the log from the files on disk (see the next paragraph). `render --expect-stop <code>` exits 2 when
 the log's `stop_reason` (or `outcome`) is not the result, so a log from another
 run is never posted. A path in a Known limits entry shows as `plan.md` for the
 plan, a path relative to the worktree for code, and the file name for any other
 absolute path, so the public pull request body holds no local path.
 
-When the Workflow call fails, the command runs `render --stop workflow-error`
-with no `--log`. That log has the versions, the times, `outcome: "error"` and
-`stop_reason: "workflow-error"` only. A resumed run posts a new log, and the
+When the Workflow call fails or a person stops it, the command reads the PR from
+GitHub and the unpushed commits from the issue worktree, then runs
+`quest_log.py recover`. `recover` reads only file names and the run log in the issue
+folder, and counts only files modified at or after `--started`. When no review file of
+the run exists, the rounds show as `unknown`, unless the run log was read and does not
+list the stage; then they show as `none`. It gives the last stage, the plan and build rounds (reason `stopped`) and the
+bot rounds, and lists every other value in `unknown`. A stop by a person has
+`outcome: "stopped"` and `stop_reason: "stopped-by-person"`; a failure stays
+`outcome: "error"` with `stop_reason: "workflow-error"`. The recovered round count is the
+highest round number seen in the review files, the parliament findings file and (build)
+the diff file, so a build round counts once its diff file exists, and a trailing plan
+round with only parliament reviewers and no parliament findings can be missed.
+`bot_rounds` is the PR-wide count of bot reviews. In a recovered log it is the highest bot round file found, so it can be lower than the real count. The table shows recovered plan and build rounds as `at least <n> (stopped)`. When `recover` exits 2, the command
+runs `render --stop <code>` with no `--log`, which lists every value as `unknown`. Both
+renders get `--flagged` for each flagged step (#298); with no `--flagged`, the flagged results of a stopped run show as `unknown`. A resumed run posts a new log, and the
 moot uses the newest log of each issue. There is no log for `--dry-run`, for
 skipped issues, or when the Workflow tool is missing.
 
@@ -1018,6 +1137,8 @@ logs from `OWNER`, `MEMBER` and `COLLABORATOR` comments count. Closed issues wit
 no readable newest log show as "done by hand". Each unreadable log adds 1 to
 `unreadable-log`, newest or not. A comments file that is missing or is not a JSON
 list adds 1 to `unreadable-log` and does not count as "done by hand".
+A recovered loop (reason `stopped`) is left out of the loop figures, because its round
+count is partial.
 
 The stats key `reviewer_runs` gives `reviewer_runs.quests`, `total`, `median` and `mean` of the reviewer count for the newest log of each issue. A log with no count (an old log) is left out. A log with a count of 0 (a quest that started no reviewers, for example one that stopped before its first review) is also left out (#217). `reviewer_runs.quests` counts only the logs that are kept. The top-level stats key `quests` is a different count. It counts the newest readable log of each issue. It includes a log with a count of 0 and a log with no count.
 
@@ -1043,8 +1164,8 @@ changes quest and never installs a plugin.
 | `slow-stage` | the median of a stage is `SLOW_STAGE_MINUTES` (30, a constant in `src/moot/moot.py`) or more |
 | `loop-cap` | one or more review loops stopped `not-converged` |
 | `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
-| `common-stop` | a stop reason other than `approved`, `known-limits` and `no-bot` appears in 2 or more stopped, handed-over or error quests |
-| `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0 |
+| `common-stop` | a stop reason other than `approved`, `known-limits`, `no-bot` and `stopped-by-person` appears in 2 or more stopped, handed-over or error quests |
+| `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0. A log with `known_limits` in `unknown` is left out |
 | `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
 | `window-truncated` | the list of closed issues has 200 entries |
 
@@ -1266,7 +1387,7 @@ that skips all permission checks.**
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
-| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(gh issue comment:*)` |
+| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:dungeon-master` | `gh repo view`, `gh api user`, `gh api -X GET repos/<owner>/<repo>/issues`, `gh issue view`, `gh pr list`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-tree`, `python3 <plugin>/src/dungeon/dungeon.py …` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(python3 /<absolute plugin root>/src/dungeon/dungeon.py:*)` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
