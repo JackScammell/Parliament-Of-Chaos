@@ -57,6 +57,8 @@ Reviewer slots (#227) are measured with three more options:
                       user message in the run), re-dispatched runs, and fallback runs (a
                       general-purpose run whose description ends in ` (fallback)`). A slot is
                       one reviewer place in one review round: runs - re-dispatches - fallbacks.
+                      A run with neither a parentAgentId nor a description cannot be matched,
+                      so it is always its own slot. A StructuredOutput call counts as a report.
                       With --resumes, the fallback runs are also in the top-level figures.
                       The script parses each parent-transcript line that names SendMessage,
                       but keeps only the tool_use input.to values.
@@ -234,8 +236,13 @@ def read_run(path: str, stats: dict, bash_re=None):
                     isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SubagentHandback"
                     for c in content
                 )
+                # A quest reviewer reports through a StructuredOutput call, so that counts as a report too.
+                structured = any(
+                    isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "StructuredOutput"
+                    for c in content
+                )
                 if first_segment is None:
-                    if handback:
+                    if handback or structured:
                         handback_seen = True
                     texts = [c["text"] for c in content
                              if isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str)]
@@ -437,7 +444,11 @@ def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = Fa
             desc = description[:-len(RETRY_SUFFIX)] if run["retry"] else description
             # The description is always in the key: quest labels carry the round (`#N build r1: ...`),
             # so two rounds under one parent stay two slots.
-            run["fork"] = (agent_type, parent if isinstance(parent, str) else None, desc)
+            parent = parent if isinstance(parent, str) else None
+            desc = desc if isinstance(desc, str) else None
+            # A run with neither a parent nor a description cannot be matched to another run:
+            # it gets its own key and always counts as its own slot.
+            run["fork"] = (agent_type, parent, desc) if (parent or desc) else (agent_type, None, None, meta_path)
             run["session"] = session_dir
         if meta.get("requestShape") == "background":
             shapes["background"] += 1

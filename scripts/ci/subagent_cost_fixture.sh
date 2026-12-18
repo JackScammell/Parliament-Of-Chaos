@@ -30,6 +30,7 @@
 #   no-leak-quest, bad-regex             the new options print no text; a bad RE exits 2
 #   resumes, max-turns, resumes-needs-args, session, no-leak-resumes   reviewer slots (#227)
 #   two-sessions, no-parent-key, mid-run-verdict, no-such-session   re-dispatch key and report edge cases (#227)
+#   parent-and-round, structured-output, no-key-run   parent plus round key, StructuredOutput report, run with no key (#227)
 # ============================================================================
 set -uo pipefail
 
@@ -306,10 +307,10 @@ python3 -I "$TOOL" --root "$RROOT" --resumes --session "$SA" >/dev/null 2>&1; rc
 python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 >/dev/null 2>&1; rc2=$?
 if [ "$rc1" -ne 0 ] && [ "$rc2" -ne 0 ]; then pass resumes-needs-args; else fail resumes-needs-args "exit codes $rc1 and $rc2"; fi
 
-# session: --session keeps only the named session (A has 5 runs, B has 1, C has 4; the default prefix keeps A: 4 runs and C: 4)
+# session: --session keeps only the named session (A has 5 runs, B has 1, C has 4, D has 2, E has 3; the default prefix keeps A: 4 runs, C: 4, D: 2 and E: 3)
 python3 -I "$TOOL" --root "$RROOT" --json >"$WORK/all.json" 2>/dev/null
 python3 -I "$TOOL" --root "$RROOT" --session sess-B --json >"$WORK/onlyb.json" 2>/dev/null
-if [ "$(json_get "$WORK/all.json" runs)" = "9" ] && [ "$(json_get "$WORK/onlyb.json" runs)" = "1" ]; then pass session; else fail session "--session did not keep only the named session"; fi
+if [ "$(json_get "$WORK/all.json" runs)" = "14" ] && [ "$(json_get "$WORK/onlyb.json" runs)" = "1" ]; then pass session; else fail session "--session did not keep only the named session"; fi
 
 # no-leak-resumes: the marker is in the parent transcript prompt, the run prompts and the folder names
 python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session "$SA" >"$WORK/resout.txt" 2>"$WORK/reserr.txt"
@@ -342,6 +343,32 @@ r = json.load(open(sys.argv[1]))["resumes"]
 sys.exit(0 if (r["runs_at_limit"], r["runs_at_limit_unreported"], r["reported_first_segment"]) == (3, 3, 1) else 1)
 PY
 then pass mid-run-verdict; else fail mid-run-verdict "a mid-run verdict word counted as a report"; fi
+
+# parent-and-round: session D has two rounds under one parent (pD). d1 (round 1) has no report, d2 (round 2) reports.
+# The description is in the key, so d2 is its own slot and not a re-dispatch of d1.
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 2 --session sess-D --json >"$WORK/d.json" 2>/dev/null
+if python3 -I - "$WORK/d.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (2, 0, 2) else 1)
+PY
+then pass parent-and-round; else fail parent-and-round "two rounds under one parent were not two slots"; fi
+
+# structured-output and no-key-run: session E. e1 reports through a StructuredOutput call at the limit, so it is reported.
+# e2 and e3 have neither a parent nor a description: e2 has no report, e3 reports, and e3 is not a re-dispatch of e2.
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 2 --session sess-E --json >"$WORK/e.json" 2>/dev/null
+if python3 -I - "$WORK/e.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs_at_limit"], r["runs_at_limit_unreported"], r["reported_first_segment"]) == (1, 0, 2) else 1)
+PY
+then pass structured-output; else fail structured-output "a StructuredOutput report was not counted"; fi
+if python3 -I - "$WORK/e.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (3, 0, 3) else 1)
+PY
+then pass no-key-run; else fail no-key-run "a run with no parent and no description was matched as a re-dispatch"; fi
 
 # no-such-session: a session ID with no folder gives zero slots and no crash
 python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session no-such-session --json >"$WORK/none.json" 2>/dev/null; rcn=$?
