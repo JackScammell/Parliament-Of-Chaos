@@ -1,22 +1,117 @@
 # Charter for /chaos:quest in this repository. /chaos:quest reads it from the
 # default branch only. Changes to this file are never merged by a quest: a
 # person reviews and merges them. Reference: docs/quest.md.
+#
+# Every option is listed below. A live line is a value that this repository
+# sets. A line that starts with "# " shows an option that is not set, with
+# its default value. To change an option, remove the "# " and edit the value.
+# The defaults come from src/workflows/quest.js (DEFAULTS) and docs/quest.md.
 version: 1
+
 branch:
-  pattern: "fix/{n}-{slug}"            # found: 12 of the last 20 merged PR branches
-pr:
-  assignee: "JackScammell"             # found: gh api user
-bot:
-  verdict_regex: "\\*\\*Verdict:\\*\\*[^A-Za-z\\n]*([A-Z][A-Z-]+)"  # found: the bot puts a colour mark before the verdict token
-  rerun_comment: "/council"            # answer to question 1 (the trigger accepts /review and /council)
-merge:
-  allowed: true                        # answer to question 3
-  method: merge                        # answer to question 6 (merge, squash and rebase are allowed)
+  pattern: "fix/{n}-{slug}"            # found: 12 of the last 20 merged PR branches (default "issue-{n}-{slug}")
+
+# plan:
+#   detect: "^\\*\\*Plan for #{n}"     # first line of a plan comment posted by hand
+#   open_questions: stop               # stop | build_on_defaults
+
+# loops:                               # caps come from review-contract.md (loop)
+#   max_rounds: 6                      # plan and build review loops
+#   max_fix_rounds: 2                  # bot-fix review loop
+
+# review:
+#   max_mutations: 5                   # mutations in build round 1; never more than 15
+#   extra_angles: []                   # extra council angles: { key, role, angle, stage: plan|build, floor }
+
 checks:
-  commands:                            # the gate's own checks (#120); conformance needs PyYAML
+  commands:                            # the gate's own checks (#120); conformance needs PyYAML (default [])
     - "python3 scripts/ci/conformance.py --strict"
     - "bash scripts/ci/quest_fixture.sh"
     - "bash scripts/ci/trial_fixture.sh"
     - "bash scripts/ci/pictures_fixture.sh"
+
+# commit:
+#   trailer: ""                        # a trailer for each commit
+
+pr:
+  assignee: "JackScammell"             # found: gh api user (default "")
+# skill: ""                            # a skill that opens pull requests; empty = plain gh
+# skill_answers: ""                    # free text passed to that skill
+# closing_line: "Closes #{n}"          # first line of the pull request body
+# draft: false                         # open as a draft
+# labels: []                           # labels to add
+
+# issue:
+#   skill: ""                          # a skill that raises issues (used by the ward pass)
+
+bot:
+  verdict_regex: "\\*\\*Verdict:\\*\\*[^A-Za-z\\n]*([A-Z][A-Z-]+)"  # found: the bot puts a colour mark before the verdict token
+  rerun_comment: "/council"            # answer to question 1 (the trigger accepts /review and /council)
+# enabled: true                        # false skips the Bot stage
+# workflow: "review-bot.yml"           # the bot's workflow file
+# author: "github-actions[bot]"        # the login that posts the bot reviews
+# round_regex: "Review bot"            # a bot review body matches this
+# approve_token: "APPROVE"             # the approve verdict
+# notes_tokens: ["APPROVE-WITH-NOTES"] # notes verdicts
+# fix_policy: ""                       # empty = fix every real finding above Low, and cheap safe Lows
+# wait_minutes: 60                     # longest wait for one bot review
+# max_rounds: 4                        # bot round limit
+
+merge:
+  allowed: true                        # answer to question 3 (default false)
+  method: merge                        # answer to question 6 (merge, squash and rebase are allowed)
+# when: [plain_approve]                # plain_approve and/or known_limits
+# max_bot_rounds: null                 # no merge after this bot round; null = no limit
+
+# after:
+#   request_review: []                 # logins to request at hand-over
+#   mark_ready: true                   # mark a draft ready at hand-over
+
+# writing:
+#   rules: []                          # rules for every text the quest writes
+
+batch:
+  max_issues: 9                        # owner choice: up to 9 issues in one run (default 3)
+# append_only: []                      # repo-relative paths that quests only add to (CHANGELOG.md is built in)
+
+# budget:
+#   max_agents: 500                    # agent calls in one run; at most 1,000
+#   max_agents_per_quest: 250          # agent calls for one issue; at most 1,000
+#   max_usd: null                      # estimated USD for one run; null = no limit
+#   max_usd_per_quest: null            # estimated USD for one issue; null = no limit
+
+# cleanup:
+#   after_merge: true                  # remove worktree, local branch and issue folder after merge or close
+
+# session:
+#   naming: true                       # false stops the session names (tab title)
+
+# ward:
+#   enabled: false                     # true turns the ward pass on
+
+# scry:
+#   confluence_space: ""               # read by /chaos:scry only; empty = no Confluence copy
+
 trial:
-  mode: checks                         # this plugin has no app to start: checks only
+  mode: checks                         # this plugin has no app to start: checks only (off | checks | full; default checks)
+# surface: web                         # web | api | cli
+# prepare: ""
+# seed: ""
+# start: ""
+# stop: ""
+# ready: ""
+# ready_seconds: 120
+# check_seconds: 540
+# max_minutes: 30
+# url: ""
+# env_files: []
+# pass_env: []
+# allow_hosts: []
+# outside_hosts: []
+# deny_hosts: []
+# user_paths: []
+# browser: auto                        # auto | playwright-mcp | playwright-cli | none
+# screenshots: release                 # release | local
+# tester_notes: []
+# max_steps: 25
+# docs_carry: true                     # see docs/trial.md for every trial option
