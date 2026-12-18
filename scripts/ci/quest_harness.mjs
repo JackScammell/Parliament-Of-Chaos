@@ -5093,6 +5093,71 @@ cases_.push(['#297: --sync-only', async () => {
   check('sync-only: a batch with one open PR syncs it and the run ends', mixed.q(1).result === 'no-open-pr' && mixed.q(2).line === '#2 → PR #8 synced with main; bot re-run posted', mixed.res.quests.map(q => q.line))
 }])
 
+cases_.push(['#297: review gaps', async () => {
+  const g = gate160(), h = gate160()
+  const a = await run([{ n: 1 }, { n: 2 }], MERGE, [PL297,
+    [/#1 bot wait 1$/, async p => { await g.wait(); return wait297(p, 1) }],
+    [/#1 after: merge$/, () => { setTimeout(h.release, 20); return { merged: true } }],
+    [/#2 sync: push$/, (p, k) => { if (k === 3) g.release(); return pushOf297(p) }],
+    [/#2 bot wait 4$/, async p => { await h.wait(); return wait297(p, 4) }],
+    [/#2 sync: merge$/, moved297(4)]])
+  g.done(); h.done()
+  check('sibling at the cap: 3 counted syncs, then a sibling merge, then one uncounted sync and a merge', a.endSeq(/#1 after: merge$/) < a.startSeq(/#2 bot wait 5$/) && a.count(/#2 sync: push$/) === 4 && a.q(2).result === 'merged' && a.q(2).syncs === 3 && a.q(2).sibling_syncs === 1, [a.q(2).result, a.q(2).syncs, a.q(2).sibling_syncs])
+  const g2 = gate160(), h2 = gate160()
+  const b = await run([{ n: 1 }, { n: 2 }], MERGE, [PL297,
+    [/#1 bot wait 1$/, async p => { await g2.wait(); return wait297(p, 1) }],
+    [/#1 after: merge$/, () => { setTimeout(h2.release, 20); return { merged: true } }],
+    [/#2 sync: push$/, async (p, k) => { if (k === 1) { g2.release(); await h2.wait() } return pushOf297(p) }],
+    [/#2 sync: merge$/, moved297(2)]])
+  g2.done(); h2.done()
+  check('sibling merge during a sync: the next sync is the uncounted one', b.q(2).syncs === 1 && b.q(2).sibling_syncs === 1, [b.q(2).result, b.q(2).syncs, b.q(2).sibling_syncs])
+  const g3 = gate160()
+  const c = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }, { n: 2 }], MERGE, [
+    [/#2 plan: planner$/, async () => { await g3.wait(); return { files: ['f2.js'], open_questions: 0 } }],
+    [/#1 after: merge$/, () => { setTimeout(g3.release, 20); return { merged: true } }],
+    [/#2 sync: merge$/, moved297(1)]])
+  g3.done()
+  check('sibling merge before an unfetched worktree: the first sync is uncounted', c.endSeq(/#1 after: merge$/) < c.startSeq(/#2 worktree$/) && c.q(2).syncs === 0 && c.q(2).sibling_syncs === 1, [c.q(2).result, c.q(2).syncs, c.q(2).sibling_syncs])
+  const g4 = gate160()
+  const d = await run([{ n: 1 }, { n: 2 }], MERGE, [PL297,
+    [/#2 bot wait 1$/, async p => { await g4.wait(); return wait297(p, 1) }],
+    [/#1 after: merge$/, () => { setTimeout(g4.release, 20); return { merged: true } }],
+    [/#2 sync: merge$/, (p, k) => (k === 2 ? SYM : SYCUR)],
+    [/#2 after: merge$/, (p, k) => (k === 1 ? { merged: false, behind: true } : { merged: true })]])
+  g4.done()
+  check('current result uses up the sibling merge: the next sync counts', d.q(2).syncs === 1 && d.q(2).sibling_syncs === 0, [d.q(2).result, d.q(2).syncs, d.q(2).sibling_syncs])
+  const e = await run(RP297, {}, [[/worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false, stash: [], mid_merge: true }]], SO)
+  check('sync-only: a worktree left mid-merge stops with sync-failed and starts no sync', e.q(1).result === 'sync-failed' && !e.has(/sync: merge$/), [e.q(1).line])
+}])
+
+cases_.push(['#297: review round 1 fixes', async () => {
+  // The merge count is read inside the serial queue: a sibling merge during the queue wait is seen.
+  const gq = gate160(), g1 = gate160(), g2 = gate160(), hold = gate160()
+  const rq = await run([{ n: 1 }, { n: 2 }, { n: 3 }], MERGE, [PL297,
+    [/#1 after: merge$/, async () => { await g1.wait(); setTimeout(hold.release, 20); return { merged: true } }],
+    [/#2 sync: push$/, (p, k) => { if (k === 3) gq.release(); return pushOf297(p) }],
+    [/#2 bot wait 4$/, async p => { await g2.wait(); return wait297(p, 4) }],
+    [/#2 sync: merge$/, moved297(4)],
+    [/#3 bot wait 1$/, async p => { await gq.wait(); return wait297(p, 1) }],
+    [/#3 sync: merge$/, async (p, k) => { if (k === 1) { setTimeout(g2.release, 30); setTimeout(g1.release, 120); await hold.wait() } return SYCUR }]])
+  gq.done(); g1.done(); g2.done(); hold.done();
+  check('sibling merge while the sync waits in the serial queue: no sync-cap, the sync is uncounted', rq.q(2).result === 'merged' && rq.q(2).syncs === 3 && rq.q(2).sibling_syncs === 1, [rq.q(2).result, rq.q(2).syncs, rq.q(2).sibling_syncs])
+  // sync-only: the worktree reply has no ahead count: fail closed.
+  const na = await run(RP297, {}, [[/worktree$/, { path: '/tmp/wt', head: H1, behind: 0, diverged: false, stash: [] }]], SO)
+  check('sync-only: an unknown ahead count stops with sync-failed and runs no sync', na.q(1).result === 'sync-failed' && !na.has(/sync: merge$/) && !na.has(/sync: push$/), [na.q(1).result, na.q(1).line])
+  // sync_only must be a boolean.
+  const bad = await run(RP297, MERGE, [], { sync_only: 'true' })
+  check('sync-only: a string value gives an error and no agent call', /args\.sync_only must be true or false/.test(String(bad.res.error)) && bad.calls.length === 0, [bad.res.error, bad.calls.length])
+  // sync-only with checks: they run on the merge commit before the push.
+  const ck = await runS(RP297, { checks: { commands: ['gate'] }, trial: { mode: 'checks' } }, [onceSync(SYM)], SO)
+  check('sync-only with checks: the trial runs before the push, and no plan, bot wait or merge runs', ck.q(1).result === 'handed-over' && ck.q(1).line.includes('synced with main') && ck.startSeq(/trial \d+: runner$/) < ck.startSeq(/sync: push$/) && !ck.has(/plan|implement|bot wait|after: merge|bot rerun/), ck.calls.map(c => c.label))
+  const ckf = await runS(RP297, { checks: { commands: ['gate'] }, trial: { mode: 'checks' } }, [onceSync(SYM), [/trial \d+: runner$/, failReport160]], SO)
+  check('sync-only with a failed check: sync-checks-failed, one undo, no push', ckf.q(1).result === 'sync-checks-failed' && ckf.count(/sync: undo$/) === 1 && !ckf.has(/sync: push$/), [ckf.q(1).result, ckf.calls.map(c => c.label)])
+  // sync-only line keeps the resolve notes.
+  const nn = await run(RP297, {}, [[/sync: merge$/, SYC], [/sync: resolve$/, SYR]], SO)
+  check('sync-only: the line names the resolved files', /resolved/.test(nn.q(1).line) && nn.q(1).line.includes('CHANGELOG.md'), nn.q(1).line)
+}])
+
 for (const [name, fn] of cases_) {
   try { await fn() } catch (e) { failures++; cases++; console.log(`FAIL ${name}: threw ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`) }
 }

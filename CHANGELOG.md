@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **/chaos:quest: `--sync-only` brings open quest PRs up to date with the base branch (#297).** It plans, builds, waits for the bot and merges nothing. It uses the sync rules for changelog and version conflicts. A conflict in code stops with `sync-needs-review` before any agent resolves it. The end of every run lists each PR of the run that is in conflict with the base branch, with the `--sync-only` command.
+- **/chaos:quest: `--sync-only` brings open quest PRs up to date with the base branch (#297).** It does not plan, build, wait for the bot or merge. It uses the sync rules for changelog and version conflicts. A conflict in code stops with `sync-needs-review` before any agent resolves it. The end of every run lists each PR of the run that is in conflict with the base branch, with the `--sync-only` command.
 
 ### Changed
 

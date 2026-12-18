@@ -3743,11 +3743,11 @@ def quest_sync_only_errors(text: str) -> list[str]:
         errs.append("Step 9 must have the item `**List PRs in conflict.**` (#297)")
         return errs
     body = item.group(0)
-    for needle in ("mergeable", "CONFLICTING", "UNKNOWN", "already-merged", "--sync-only"):
+    for needle in ("mergeable", "CONFLICTING", "UNKNOWN", "already-merged", "--sync-only", "sync-needs-review", "`OPEN`"):
         if needle not in body:
             errs.append(f"the conflict-list item must name `{needle}` (#297)")
-    if "CONFLICTING" in body and "Print nothing when no PR is `CONFLICTING`" not in body:
-        errs.append("the conflict-list item must say 'Print nothing when no PR is `CONFLICTING`' (#297)")
+    if "CONFLICTING" in body and "UNKNOWN" in body and "Print nothing when no PR is `CONFLICTING` or `UNKNOWN`" not in body:
+        errs.append("the conflict-list item must say 'Print nothing when no PR is `CONFLICTING` or `UNKNOWN`' (#297)")
     return errs
 
 
@@ -3779,6 +3779,7 @@ def check_quest_sync_only(root: Path, rep: Report) -> None:
     }
     for needle, repl in (("mergeable", "mergexx"), ("CONFLICTING", "CLASHING"), ("UNKNOWN", "UNSURE"),
                          ("already-merged", "already merged"), ("--sync-only", "--syncing"),
+                         ("sync-needs-review", "sync-xx"), ("`OPEN`", "`OPENED`"),
                          ("Print nothing", "Print zero")):
         cases[f"conflict list without {needle}"] = swap(item, item.replace(needle, repl))
     for name, bad in cases.items():

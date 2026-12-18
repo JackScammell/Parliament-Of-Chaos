@@ -242,8 +242,9 @@ For each issue that is not skipped:
      skip the issue with `#<n> → stopped: pr-by-other (PR #<p>). Needs a person.`
    - Open PR by the current user: keep `pr`, `pr_state: 'OPEN'` and set
      `branch` to its head branch.
-   - With `--sync-only`, skip an issue that has no open PR by the current user
-     with `#<n> → skipped: no-open-pr (--sync-only needs an open PR)`.
+   - With `--sync-only`, skip an issue that has no PR by the current user
+     with `#<n> → skipped: no-open-pr (--sync-only needs an open PR)`. A merged
+     or closed PR goes to the script as usual.
 
 ### Step 5 — Make the issue folders
 
@@ -367,7 +368,7 @@ the launch warnings that the run also prints (`docs/quest.md` "Agent and cost li
 limit with no prices, or a cost limit below one round of calls or below the build start
 (for `budget.max_usd`: one round, or the build start, for each issue of the run, or for one issue with `--sequential`).
 
-With `--sync-only`, estimate one sync (the worktree, the merge and the push steps) for each issue, and no plan, build or bot calls.
+With `--sync-only`, estimate one sync for each issue (the worktree, the merge, the trial or the checks, and the push; the worst case adds one resolve call), and no plan, build or bot calls.
 
 ### Step 7b — Quest summary
 
@@ -420,6 +421,8 @@ the existing step numbers stable.
    | Accepted draft plan, no branch | Capture, then Build | `draft plan rev <k> accepted, no branch` |
    | Nothing | Plan | `no plan, branch or PR yet` |
 
+   With `--sync-only`, an open PR shows `Start: Sync only` with the reason `PR #<p>, branch <branch>`.
+
 6. **Skipped line.** One last line, `Skipped: #<n> (<reason>), ...`, for every
    issue that steps 3–5 skipped or stopped. The reason is the token after
    `skipped:` or `stopped:` in that issue's result line (today `closed`,
@@ -468,7 +471,7 @@ starts no agent:
   ask_early: false,                  // true only in an interactive session (step 8): the plan stage stops at once to ask its open questions
   sequential: false,                 // true with --sequential
   parallel: false,                   // true with --parallel
-  sync_only: false,                  // true with --sync-only
+  sync_only: false,                  // true with --sync-only (a boolean; an issue with an open PR still has start stage `bot`, the only stage the script accepts)
   call_usd: { builder, review, mechanics, wait, read }, // review-contract.md Cost estimate step 6; null when the USD is n/a
   issues: [{
     n: 118, title: '...', url: '...',
@@ -669,17 +672,6 @@ same for the whole run. Display only (#183).
 5. Print each entry of `warnings` (charter warnings), then each entry of
    `batch_warnings`, then the `line` of each entry of `order_reasons` as it is
    (for example `#2 runs after #1 (shares a.js)`; it names why quests run in order).
-5a. **List PRs in conflict.** Print this after the result lines of item 6 (#297).
-   1. For each quest with a `pr` and a `result` that is not `merged` or
-      `already-merged`, run
-      `gh pr view <pr> --json state,mergeable --jq '.state + " " + .mergeable'`.
-   2. When `mergeable` is `UNKNOWN`, wait 5 seconds and read again, at most 3 times.
-   3. Print `In conflict with <base> at the end of the run: PR #<a> (#<n>), ...`
-      for the PRs that are `CONFLICTING`, and `Mergeable state unknown: ...` for
-      the PRs that are still `UNKNOWN`. Then print
-      `Run /chaos:quest <n> <m> --sync-only to bring them up to date.`
-   4. Print nothing when no PR is `CONFLICTING`. A failed `gh` call prints one
-      warning and does not stop step 9.
 6. Print one line for each skipped issue (steps 3–5), then the `line` of each
    quest, in the order the person gave. When a reviewer fell back, its line
    ends with a note such as "Reviewer grumpy-security-nag fell back to
@@ -704,6 +696,22 @@ same for the whole run. Display only (#183).
    - `#124 → stopped: checks fail after a merge of main (npm test) (PR #133). Needs a person.`
    - `#128 → stopped: budget: the quest agent limit (250 agents) was reached after 241 agents, about $38.10 (PR #137). Run /chaos:quest again for this issue. To allow more, raise budget.max_agents_per_quest in the charter.`
    - `#127 → stopped: build-not-converged; draft PR #136 opened at the round limit with 2 open findings (2 known limits under Risks). Needs a person: delete the round-limit note to accept, or delete the limits to fix and run /chaos:quest 127 again.`
+6a. **List PRs in conflict.** (#297)
+   1. For each quest with a `pr` and a `result` that is not `merged` or
+      `already-merged`, run
+      `gh pr view <pr> --json state,mergeable --jq '.state + " " + .mergeable'`.
+      Ignore a PR whose `state` is not `OPEN`.
+   2. When `mergeable` is `UNKNOWN`, wait 5 seconds and read again, at most 3 times.
+   3. Print `In conflict with <base> at the end of the run: PR #<a> (#<n>), ...`
+      for the PRs that are `CONFLICTING`, and `Mergeable state unknown: ...` for
+      the PRs that are still `UNKNOWN`. Then print
+      `Run /chaos:quest <n> <m> --sync-only to bring them up to date.` Name only
+      the quests whose `result` is not `sync-needs-review`, `unpushed-local` or
+      `merge-conflict`: the result line of those quests gives the next step. Print
+      no command when no quest is left.
+   4. Print nothing when no PR is `CONFLICTING` or `UNKNOWN`. Print the command
+      only when a PR is `CONFLICTING`. A failed `gh` call prints one
+      warning and does not stop step 9.
 7. **Clean up merged quests.** Run this after the locks are removed (item 1).
    The script keeps a folder with a lock younger than the lock age limit, so this
    run's own lock would keep it. Skip it with `--no-cleanup`, `--dry-run` or a

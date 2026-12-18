@@ -1453,6 +1453,8 @@ if (A.version !== 2 || !Array.isArray(A.issues)) {
   return { version: 2, error: 'args must be the version-2 object from /chaos:quest (version: 2, issues: [...], contracts: {...})', quests: [] }
 }
 const rc = resolveContracts(A.contracts)
+if (A.sync_only !== undefined && typeof A.sync_only !== 'boolean') return { version: 2, error: 'args.sync_only must be true or false', quests: [] }
+const SYNC_ONLY = A.sync_only === true
 if (rc.errors.length) return { version: 2, error: `args.contracts: ${rc.errors.join('; ')}`, quests: [] }
 const BUILD = rc.contracts.build
 const REVIEW = rc.contracts.review
@@ -3565,14 +3567,16 @@ function trialNames(q) {
   return out
 }
 async function syncStage(q, opts = {}) {
-  // #297: read the merge count before the merge agent fetches. A sync after a sibling merge of this run is uncounted, up to SIBLING_SYNC_MAX.
-  const seq = mergeSeq
-  const sibling = seq > q.seenSeq && q.siblingSyncs < Math.min(SIBLING_SYNC_MAX, quests.length - 1)
-  // At the cap the step only looks: a current branch still hands over, a moved base branch stops.
-  const capped = !sibling && q.syncs >= SYNC_MAX
+  // #297: read the merge count inside the serial queue, just before the merge agent fetches. A sync after a sibling merge of this run is uncounted, up to SIBLING_SYNC_MAX.
+  let seq, sibling, capped
   limitCheck(q)
   const ph = syncPhase(q)
-  const s = await serial(() => timed(q, `${brief(q)}
+  const s = await serial(() => {
+    seq = mergeSeq
+    sibling = seq > q.seenSeq && q.siblingSyncs < Math.min(SIBLING_SYNC_MAX, quests.length - 1)
+    // At the cap the step only looks: a current branch still hands over, a moved base branch stops.
+    capped = !sibling && q.syncs >= SYNC_MAX
+    return timed(q, `${brief(q)}
 Bring the branch ${q.branchName} of PR #${q.pr} up to date with ${q.base} in ${q.wt}. Never rebase and never reset a pushed commit.
 ${prStateStep(q, 'and state "current", change nothing')}
 1. Run git -C ${q.wt} fetch origin ${q.base}. Record base_sha (git rev-parse origin/${q.base}) and old_head (git rev-parse HEAD, the full 40-character SHA). If git merge-base --is-ancestor <base_sha> HEAD succeeds, return state "current" and head, and stop.
@@ -3583,7 +3587,8 @@ ${NO_PUSH}` : `2. Else run git merge --no-ff --no-commit <base_sha>.
 5. With no conflicted file and no row where fork differs from both ours and theirs: commit the merge (git commit --no-edit) and return state "merged", head (the full 40-character SHA of the merge commit), old_head, base_sha, versions, pr_files, base_files, from_base (git diff --name-only <old_head> HEAD) and changed_vs_base (git diff --name-only <base_sha> HEAD).
 6. Else run git merge --abort and return state "conflict", old_head, base_sha, files, versions, pr_files, base_files and clean (git status --porcelain is empty and git rev-parse -q --verify MERGE_HEAD fails).
 ${NO_PUSH}`}`,
-  { label: L(q, 'sync: merge'), phase: ph, schema: S.sync, agentType: 'general-purpose', ...MECHANICS_OPTS }, { retry: false }))
+  { label: L(q, 'sync: merge'), phase: ph, schema: S.sync, agentType: 'general-purpose', ...MECHANICS_OPTS }, { retry: false })
+  })
   if (!s) throw new Stop('sync-failed')
   prGone(q, s, 'sync: merge')
   if (prStateOdd(s)) throw new Stop('sync-failed')
@@ -3835,7 +3840,11 @@ function resultLineCore(q) {
   const head = `#${q.n} →`
   if (q.outcome === 'already-merged') return `${head} already merged: PR #${q.pr}${q.stopReason === 'pr-merged' ? ' (merged while the quest ran; the quest stopped)' : ''}`
   if (q.outcome === 'merged') return `${head} PR #${q.pr} merged after ${q.botRound} bot rounds`
-  if (q.outcome === 'handed-over' && q.syncOnly) return q.syncOnly === 'current' ? `${head} PR #${q.pr} is up to date with ${q.base}` : `${head} PR #${q.pr} synced with ${q.base}; bot re-run posted`
+  if (q.outcome === 'handed-over' && q.syncOnly) {
+    if (q.syncOnly === 'current') return `${head} PR #${q.pr} is up to date with ${q.base}`
+    const notes = q.syncNotes.filter(n => !n.startsWith('merged '))
+    return `${head} PR #${q.pr} synced with ${q.base}; bot re-run posted${notes.length ? `; ${notes.join('; ')}` : ''}`
+  }
   const kl = q.limits.length ? `; ${q.limits.length} known limits under Risks` : ''
   const overlap = q.overlaps ? (q.overlapsMerged ? `; overlaps #${q.overlaps} (merged): run /chaos:quest #${q.n} again` : `; overlaps #${q.overlaps}: run /chaos:quest #${q.n} again after #${q.overlaps} merges`) : ''
   if (q.outcome === 'handed-over') {
@@ -3939,7 +3948,7 @@ async function guard(q, fn) {
 for (const q of quests) {
   if (q.start === 'merged') q.outcome = 'already-merged'
   else if (q.start === 'closed') { q.outcome = 'stopped'; q.stopReason = 'closed-pr: needs a person' }
-  else if (A.sync_only && q.start !== 'bot') { q.outcome = 'stopped'; q.stopReason = 'no-open-pr' }
+  else if (SYNC_ONLY && q.start !== 'bot') { q.outcome = 'stopped'; q.stopReason = 'no-open-pr' }
   else { q.building = q.start !== 'bot'; if (q.building) building++ }
 }
 
@@ -3949,11 +3958,12 @@ if (quests.some(q => !q.outcome)) await sweepStage()
 const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start === 'review')).map(q => guard(q, async () => {
   // #183: the limits first, so a quest at a limit starts no rebuild, worktree or push.
   limitCheck(q)
-  if (A.sync_only === true) {
+  if (SYNC_ONLY) {
     // #297: --sync-only brings the PR up to date by the fixed rules. No plan, build, bot wait or merge, and no unreviewed code.
     const w = await worktreeStage(q, false)
     q.seenSeq = mergeSeq
     if (w.mid_merge === true) throw new Stop('sync-failed', { note: MID_NOTE })
+    if (!Number.isInteger(w.ahead) || w.ahead < 0) throw new Stop('sync-failed', { note: 'the count of unpushed commits is unknown: needs a person' })
     if (w.ahead > 0) throw new Stop('unpushed-local')
     storePushedHead(q, q.head)
     q.syncOnly = await syncStage(q, { ruleOnly: true })
@@ -3975,7 +3985,7 @@ const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start =
 }))
 
 phase('Plan')
-const planning = quests.filter(q => !A.sync_only && !q.outcome && (q.start === 'plan' || q.start === 'capture'))
+const planning = quests.filter(q => !SYNC_ONLY && !q.outcome && (q.start === 'plan' || q.start === 'capture'))
 await parallel(planning.map(q => () => guard(q, () => planStage(q))))
 
 // Group the quests that share a planned path (connected components), not counting append-only

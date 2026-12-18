@@ -407,7 +407,7 @@ round.
    file, when a path cannot be read, or when the script check fails. Failing checks on a
    resolved merge stop with `sync-checks-failed` and name the resolved files. Nothing is pushed.
 
-At most `SYNC_MAX` (3) syncs run in one run. After the third, a check-only sync still runs: a
+At most `SYNC_MAX` (3) counted syncs run in one run. After the third, a check-only sync still runs: a
 current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
 resolved conflict in a protected file blocks a merge.
 
@@ -415,15 +415,17 @@ A sync that another pull request of the same run caused does not count toward `S
 script counts the merges of the run. When a quest syncs after a sibling of the run merged, the
 sync is uncounted, with a limit of 2 such syncs for each quest. A pull request that a person or
 another run merged still counts toward the limit of 3. This needs `merge.allowed: true`, because
-with merges off no quest merges and the after stage does not sync. The result line notes both
-parts: `merged main into the branch (syncs: 4, after sibling merges: 1)`.
+with merges off no quest merges and the after stage does not sync. The result line of a stopped quest
+notes both parts: `merged main into the branch (syncs: 4, after sibling merges: 1)`. The result of
+every quest has the fields `syncs` and `sibling_syncs`.
 
 ### Sync only with `--sync-only`
 
 `/chaos:quest <n> <m> --sync-only` brings each open quest pull request of these issues up to date
 with the base branch. It does not plan, build, wait for the bot or merge, and it posts no quest
-log. It uses the same rules as the normal sync for changelog and version conflicts, then pushes
-the merge and posts the bot re-run comment. It does not wait for that round.
+log. It uses the same rules as the normal sync for changelog and version conflicts, runs the
+trial or the checks on the merge commit, then pushes the merge and posts the bot re-run comment.
+A failed check stops with `sync-checks-failed` and pushes nothing. It does not wait for that round.
 
 - A conflict in code stops with `sync-needs-review` before any agent resolves it, and nothing is
   pushed. A normal quest run then waits for the bot on the new code.
@@ -432,7 +434,9 @@ the merge and posts the bot re-run comment. It does not wait for that round.
 - An issue with no open pull request by you is skipped with `no-open-pr`.
 - A pull request that is current gives `#<n> → PR #<p> is up to date with <base>`.
 - At the end of every run, the summary lists each pull request of the run that is in conflict
-  with the base branch, with the `--sync-only` command to fix them.
+  with the base branch, with the `--sync-only` command to fix them. The command leaves out a pull
+  request whose result is `sync-needs-review`, `unpushed-local` or `merge-conflict`: its result
+  line gives the next step.
 
 ## Stop rules
 
@@ -604,6 +608,7 @@ Sync notes in the result line (these are notes, not hand-over reasons):
 | Note | Meaning |
 |---|---|
 | `merged <base> into the branch (syncs: <n>)` | The sync step merged the base branch into the branch and pushed it (#140). A stop line after a sync also ends with this note. |
+| `merged <base> into the branch (syncs: <n>, after sibling merges: <k>)` | The same note, after a sync that a sibling merge of the run caused (#297). A stop or hand-over line carries it. |
 | `resolved conflicts in <files>` | The sync step resolved a changelog, version-number or code conflict in these files. |
 | `protected files updated from <base>: <files>` | The merge brought changes to protected files from the base branch. A note only: the pull request diff does not change for these files. |
 
@@ -989,7 +994,7 @@ absolute path, so the public pull request body holds no local path.
 When the Workflow call fails, the command runs `render --stop workflow-error`
 with no `--log`. That log has the versions, the times, `outcome: "error"` and
 `stop_reason: "workflow-error"` only. A resumed run posts a new log, and the
-moot uses the newest log of each issue. There is no log for `--dry-run`, for
+moot uses the newest log of each issue. There is no log for `--dry-run`, for a `--sync-only` run, for
 skipped issues, or when the Workflow tool is missing.
 
 ## Moot
