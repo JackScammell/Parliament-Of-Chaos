@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest test: the stash warning test makes its stop with the Stop class of the run (#263).** The `#200` case no longer gives bad input to `argsBlock` to get a `Stop`. It makes the `Stop` through the `mainMark` test seam, so the stop is the class that the run catches.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed
