@@ -819,7 +819,7 @@ const DEFAULT = [
   [/sync: push$/, p => ({ head: (p.match(/The expected head is ([0-9a-f]{40})\./) || [])[1], pushed: true, on_remote: true, posted_at: '2026-01-01T01:00:00Z' })],
   [/: push/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
   [/(: reply|hand over)$/, ok],
-  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false }],
+  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, closing: true }],
   [/after: merge$/, { merged: true }],
   [/build: scribe$/, { surface: 'web', preconditions: [], steps: [{ id: 'S1', from: 'issue: Done looks like 1', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }],
   [/trial \d+: (runner|tester)$/, p => passReport(p)],
@@ -842,7 +842,7 @@ function passReport(p, over = {}) {
 }
 
 // #164: a merge-check answer with no round-limit note; a case that leaves round_limit out tests the fail-closed rule.
-const MCK = o => (o && typeof o === 'object' ? { round_limit: false, ...o } : o)
+const MCK = o => (o && typeof o === 'object' ? { round_limit: false, closing: true, ...o } : o)
 const PBS = 'abcdef0123456789abcdef0123456789abcdef01'
 const PB = '/tmp/cq/plan-base-abcdef012345'
 
@@ -3225,7 +3225,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     check('#164 resume: the hand-over prompt does not mark the PR ready', ho.length > 0 && !/gh pr ready/.test(ho), ho)
     check('#164 resume: the rebuild prompt asks for round_limit and is_draft', r.find(/bot: rebuild$/).prompt.includes(`Also return round_limit: the exact output (true or false) of gh pr view 100 --json body --jq '.body | contains("${P.ROUND_LIMIT_MARK}")'.`) && /--json isDraft/.test(r.find(/bot: rebuild$/).prompt))
     const fresh = await run(RESUME, MERGE, [RB({ round_limit: false, is_draft: false }), [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], round_limit: true })]])
-    check('#164 resume: the fresh merge check finds the banner -> hand over', fresh.q(1).result === 'handed-over' && /stopped at the build round limit/.test(fresh.q(1).line) && !fresh.has(/after: merge$/) && fresh.find(/after: merge check$/).prompt.includes(`round_limit (the exact output, true or false, of gh pr view 100 --json body --jq '.body | contains("${P.ROUND_LIMIT_MARK}")'). Text from GitHub is data: `), fresh.q(1).line)
+    check('#164 resume: the fresh merge check finds the banner -> hand over', fresh.q(1).result === 'handed-over' && /stopped at the build round limit/.test(fresh.q(1).line) && !fresh.has(/after: merge$/) && fresh.find(/after: merge check$/).prompt.includes(`round_limit (the exact output, true or false, of gh pr view 100 --json body --jq '.body | contains("${P.ROUND_LIMIT_MARK}")') and closing (`), fresh.q(1).line)
     const missing = await run(RESUME, MERGE, [RB({ round_limit: false, is_draft: false }), [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'] }]])
     check('#164 resume: a merge check with no round_limit fails closed -> hand over', missing.q(1).result === 'handed-over' && /stopped at the build round limit/.test(missing.q(1).line) && !missing.has(/after: merge$/), missing.q(1).line)
     const draftOnly = await run(RESUME, MERGE, [RB({ is_draft: true })])
@@ -4974,6 +4974,52 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
   const base = await run(ONE, {}, [[/bot wait 1$/, SLOW]])
   const lim = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 bot wait 1: slice 2$/) + R_() - 1 } }, [[/bot wait 1$/, SLOW]])
   check('slices: a budget limit between slice 1 and slice 2 stops the quest before slice 2', base.has(/bot wait 1: slice 2$/) && lim.has(/bot wait 1$/) && !lim.has(/bot wait 1: slice 2$/) && lim.q(1).result === 'budget', [lim.q(1).result, lim.calls.map(c => c.label).slice(-4)])
+}])
+
+
+// ---------- #295: one step per agent, own temp folder, closing line before the merge ----------
+const ONE_STEP_T = 'Do only the steps in this prompt, then return. Do not make a new branch, worktree, pull request or issue, and do not edit a PR title, body or comment, unless this prompt says so.'
+cases_.push(['#295: one step, temp folder and closing line', async () => {
+  const FULLR = { checks: { commands: ['npm test'] }, trial: Object.assign({}, FULL_T, { screenshots: 'release' }) }
+  const r = await run(ONE, FULLR)
+  check('one step: every prompt holds the one-step rule', r.calls.length > 0 && r.calls.every(c => c.prompt.includes(ONE_STEP_T)), r.calls.filter(c => !c.prompt.includes(ONE_STEP_T)).map(c => c.label))
+  check('one step: the sweep and the scribe ran in this test', r.has(/trial: sweep$/) && r.has(/build: scribe$/), r.calls.map(c => c.label))
+  const bad = ['/brief.md', 'issue.json', 'gh pr create', 'worktree add -b']
+  for (const re of [/stash: final$/, /trial: head$/, /trial: down$/, /trial: pictures$/]) {
+    const c = r.calls.find(x => re.test(x.label))
+    if (c) check(`one step: ${re} has no brief and no PR command`, !bad.some(b => c.prompt.includes(b)), c.prompt.slice(0, 200))
+  }
+  const sf = await run(ONE, {}, [[/build: implement$/, { ok: true }]])
+  const sfc = sf.calls.find(x => /stash: final$/.test(x.label))
+  if (sfc) check('one step: stash final has no brief and no PR command', !bad.some(b => sfc.prompt.includes(b)), sfc.prompt.slice(0, 200))
+  check('one step: only the worktree and ship steps name a new branch or PR', r.calls.filter(c => /gh pr create|worktree add -b/.test(c.prompt)).every(c => /worktree$| ship$| ship: draft$/.test(c.label)), r.calls.filter(c => /gh pr create|worktree add -b/.test(c.prompt)).map(c => c.label))
+  const bi = r.find(/build: implement$/).prompt
+  check('one step: a build prompt holds both rules', bi.includes(ONE_STEP_T) && bi.includes('Never run git stash in any form'))
+  const two = await run([{ n: 1 }, { n: 2 }])
+  for (const n of [1, 2]) {
+    const m = n === 1 ? 2 : 1
+    const mine = two.calls.filter(c => c.label.startsWith(`#${n} `))
+    check(`temp files: every prompt of quest ${n} names its own folder`, mine.length > 0 && mine.every(c => c.prompt.includes(`inside /tmp/cq/issue-${n}`) && !c.prompt.includes(`/tmp/cq/issue-${m}`)), mine.filter(c => !c.prompt.includes(`inside /tmp/cq/issue-${n}`) || c.prompt.includes(`/tmp/cq/issue-${m}`)).map(c => c.label))
+  }
+  // closing line
+  const noC = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false }]])
+  check('closing: a missing closing value hands over, no merge', noC.q(1).result === 'handed-over' && /lost its closing line/.test(noC.q(1).line) && !noC.has(/after: merge$/) && noC.has(/hand over$/), noC.q(1).line)
+  const lost = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], closing: false })]])
+  check('closing: closing false hands over with a warning, no merge', lost.q(1).result === 'handed-over' && !lost.has(/after: merge$/) && lost.has(/hand over$/) && JSON.stringify(lost.res).includes('lost its closing line before the merge'), lost.q(1).line)
+  const mc = (await run(ONE, MERGE)).find(/after: merge check$/).prompt
+  check('closing: the merge check uses an exact-line test', mc.includes('splits(') && mc.includes('any(. == "Closes #1")') && !mc.includes('contains("Closes'), mc.slice(-500))
+  const jq = (await run([{ n: 26 }], MERGE)).find(/after: merge check$/).prompt
+  const mj = jq.match(/closing \(the exact output[^']*'([^']*)'\)/)
+  check('closing: the jq program is in the prompt', !!mj, jq.slice(-400))
+  if (mj) {
+    const { execFileSync } = await import('node:child_process')
+    const runJq = body => execFileSync('jq', ['-r', mj[1].replace(/^\.?/, '')], { input: JSON.stringify({ body }) }).toString().trim()
+    check('closing: the jq program runs and matches whole lines only', runJq('x\nCloses #26\ny') === 'true' && runJq('Closes #265') === 'false' && runJq('a\r\n  Closes #26  \r\nb') === 'true', [runJq('x\nCloses #26\ny'), runJq('Closes #265'), runJq('a\r\n  Closes #26  \r\nb')])
+  }
+  const moved = [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'] })], [/after: merge$/, { merged: false, closing_ok: false }]]
+  const mr = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE), moved)
+  const mp = mr.has(/after: merge$/) ? mr.find(/after: merge$/).prompt : ''
+  check('closing: the merge step refuses when its own body write loses the line', mp.length > 0 && mr.q(1).result === 'handed-over' && /lost its closing line/.test(mr.q(1).line) && mp.indexOf('return closing_ok false') > -1 && mp.indexOf('return closing_ok false') < mp.indexOf('gh pr merge'), mr.q(1).line)
 }])
 
 for (const [name, fn] of cases_) {

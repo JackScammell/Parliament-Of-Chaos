@@ -412,6 +412,11 @@ the existing step numbers stable.
    | Accepted draft plan, no branch | Capture, then Build | `draft plan rev <k> accepted, no branch` |
    | Nothing | Plan | `no plan, branch or PR yet` |
 
+   Just before a merge the quest reads the PR body again. A PR whose body lacks the
+   configured closing line (`pr.closing_line`) as a whole line, also a resumed PR
+   that uses other words such as "Fixes #<n>", is handed over:
+   `the PR body lost its closing line: needs a person`.
+
 6. **Skipped line.** One last line, `Skipped: #<n> (<reason>), ...`, for every
    issue that steps 3–5 skipped or stopped. The reason is the token after
    `skipped:` or `stopped:` in that issue's result line (today `closed`,

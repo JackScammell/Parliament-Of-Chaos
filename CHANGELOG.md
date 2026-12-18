@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest: each agent keeps to its own step (#295).** Every quest prompt now says "do only the steps in this prompt" and forbids a new branch, pull request or body edit unless the step asks for it. The small read steps (stash read, head read, trial stop, pictures) get a short brief with no issue or plan. Every agent writes its temporary files only inside the folder of its own quest. Before a merge the quest reads the PR body again and hands the PR to a person when the closing line ("Closes #n") is no longer a whole line of it.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed
