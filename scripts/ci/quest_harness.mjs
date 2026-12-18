@@ -695,6 +695,9 @@ const main = new AsyncFunction(...WF_PARAMS, body)
 check('mainLow: AGENT_LIMIT found in the workflow', body.includes('const AGENT_LIMIT = 1000'))
 const mainLow = LIMIT => new AsyncFunction(...WF_PARAMS, body.replace('const AGENT_LIMIT = 1000', `const AGENT_LIMIT = ${LIMIT}`))
 // #201: the same script with a test seam after the STASH line.
+// mainMark(onSeam) returns a workflow main. It calls onSeam once, just after STASH is made, with
+// { tick(): the current STASH.tick, setStashDue(n): raises the flag for quest n and returns q.stashDueAt;
+// it throws when there is no quest n }.
 const STASH_ANCHOR = 'const STASH = { tick: 0, read: false, known: new Map() }'
 check('mainMark: the stash state line is in the workflow once', body.split(STASH_ANCHOR).length === 2)
 check('mainMark: stashDueSet is in the workflow', /function stashDueSet\(state, q\)/.test(body))
@@ -3413,12 +3416,16 @@ cases_.push(['#173: a read that started before an entry was seen does not report
 }])
 
 // ---------- #201: whole-run tests of the final stash read ----------
-// One run with the case diff rule and one control run, with the shared final-read checks.
+// SW: count of stash entry warnings in a run.
 const SW = r => r.res.warnings.filter(w => /stash entry/.test(w)).length
-const finalReadCase = async (name, diffRule, ctrlRule, extra = {}) => {
-  const rules = d => [[/build r1: correctness$/, rejOnce], [/build r2: diff$/, d]]
-  const r = await run(ONE, {}, rules(diffRule), extra)
-  const base = await run(ONE, {}, rules(ctrlRule), extra)
+const CTRL = () => ({ files: ['src/a.js'], stash: [] })
+// finalReadCase(name, diffRule, ctrlRule, extra, fixRule): a correctness REJECT in build round 1 forces the fixer
+// and then the round-2 diff read. diffRule (case run) and ctrlRule (control run) answer that diff read.
+// extra and fixRule apply to the case run only, so the control run never shares a seam with it.
+const finalReadCase = async (name, diffRule, ctrlRule, extra = {}, fixRule) => {
+  const rules = (d, fix) => [[/build r1: correctness$/, rejOnce], [/build r2: diff$/, d]].concat(fix ? [[/build fix r1$/, fix]] : [])
+  const r = await run(ONE, {}, rules(diffRule, fixRule), extra)
+  const base = await run(ONE, {}, rules(ctrlRule))
   check(`${name}: both runs ran the fixer and the second diff read`, [r, base].every(x => x.has(/build fix r1$/) && x.has(/build r2: diff$/)), [r, base].map(x => x.calls.map(c => c.label)))
   check(`${name}: exactly one final stash read, after the fixer and after the second diff read ends`, r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build fix r1$/) && r.startSeq(/stash: final$/) > r.endSeq(/build r2: diff$/), r.calls.map(c => c.label))
   check(`${name}: the control makes no final stash read`, !base.has(/stash: final$/), base.calls.map(c => c.label))
@@ -3429,15 +3436,23 @@ const finalReadCase = async (name, diffRule, ctrlRule, extra = {}) => {
 cases_.push(['#201: a diff read that started before a code agent ends after it; one final read follows', async () => {
   let seam, before, due, raised = 0
   const name = '#201 late read'
-  const { base } = await finalReadCase(name, () => {
+  await finalReadCase(name, () => {
     before = seam.tick(); due = seam.setStashDue(1); raised++
-    return { files: ['src/a.js'], stash: [] }
-  }, () => ({ files: ['src/a.js'], stash: [] }), { main: mainMark(s => { seam = s }) })
-  check(`${name}: the flag was raised once, above the read start`, raised === 1 && due > before, [raised, due, before])
+    return CTRL()
+  }, CTRL, { main: mainMark(s => { seam = s }) })
+  check(`${name}: the flag was raised once, above the tick seen during the read`, raised === 1 && due > before, [raised, due, before])
 }])
 cases_.push(['#201: a diff reply with no stash list after a fix; one final read follows', async () => {
-  for (const [label, reply] of [['no stash field', { files: ['src/a.js'] }], ['stash is not a list', { files: ['src/a.js'], stash: 'x' }]])
-    await finalReadCase(`#201 no list (${label})`, () => reply, () => ({ files: ['src/a.js'], stash: [] }))
+  for (const [label, reply] of [['no stash field', { files: ['src/a.js'] }], ['stash is not a list', { files: ['src/a.js'], stash: 'x' }], ['stash is null', { files: ['src/a.js'], stash: null }], ['stash is an object', { files: ['src/a.js'], stash: {} }]])
+    await finalReadCase(`#201 no list (${label})`, () => reply, CTRL)
+}])
+cases_.push(['#201: a diff read that starts after the flag with a list clears it; no final read', async () => {
+  let seam
+  const name = '#201 early flag'
+  const r = await run(ONE, {}, [[/build r1: correctness$/, rejOnce], [/build fix r1$/, (p, k) => { seam.setStashDue(1); return fixAll('fixed')(p, k) }], [/build r2: diff$/, CTRL]], { main: mainMark(s => { seam = s }) })
+  check(`${name}: the fixer and the second diff read ran`, r.has(/build fix r1$/) && r.has(/build r2: diff$/), r.calls.map(c => c.label))
+  check(`${name}: no final stash read`, r.count(/stash: final$/) === 0, r.calls.map(c => c.label))
+  check(`${name}: the result is handed-over`, r.q(1).result === 'handed-over', r.q(1).result)
 }])
 
 // ---------- #183: agent and cost limits ----------
