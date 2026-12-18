@@ -98,7 +98,7 @@ def scrub_paths(s):
 
 # Port of the secret-name rules of keep-assign mode in src/workflows/quest.js.
 SECRET_WORD = re.compile(r"(?:pass(?:words?|wd)?|pwd|secrets?|token|keys?|credentials?|auth)", re.I)
-SECRET_GLUED = re.compile(r"pass(?:word|wd)|secret|credential|(?:(?:api|secret|private|access|db|auth|encryption|signing)key|(?:db|my|app|user|admin|root|sql)pass)", re.I)
+SECRET_GLUED = re.compile(r"pass(?:word|wd)|secret|credential|^(?:api|secret|private|access|db|auth|encryption|signing)key$|^(?:db|my|app|user|admin|root|sql)pass$", re.I)
 SECRET_CAPS = re.compile(r"(?![A-Z0-9]*(?:MONKEY|HOTKEY|TURKEY|DONKEY|JOCKEY|HOCKEY|WHISKEY|LOCKEY)S?\Z)[A-Z0-9]*(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|KEY)S?\Z")
 
 

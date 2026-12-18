@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The quest adds each ticked follow-up box to the same checklist issue (marker `chaos:notes pr=<n>`), not to one issue for each box. An id that an older run raised as its own issue is not added again.
+- Ward keys of findings that hold a local path change, because `limit_key` now removes the path first. A ward issue that was posted before this change may get one duplicate ward issue.
+- The checklist issue counts only when its author is the current gh user. A ticked follow-up box is added at any severity; an unticked one only when its severity is in `--severity`.
 - The bot read stores the bold title of a review row as `what`, so a Known limit key equals the key of the row.
 - `src/ward/ward.py`: `redact` has a keep-assign mode and the `/private/`, `/tmp/` and `/var/folders/` rule, and `limit_key` removes local paths first, as `quest.js` does. New shared vectors `redact_keep_assign`.
 

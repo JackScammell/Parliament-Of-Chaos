@@ -2924,12 +2924,15 @@ def log_notes_route_errors(rule_text: str, command_text: str) -> list:
 
 def check_log_notes_route(root: Path, rep: Report) -> None:
     """#229: the router line and the command description exist."""
-    try:
-        rule_text = (root / LOG_NOTES_RULE).read_text(encoding="utf-8")
-        command_text = (root / LOG_NOTES_COMMAND).read_text(encoding="utf-8")
-    except OSError as exc:
-        rep.error(str(LOG_NOTES_COMMAND), f"unreadable: {exc}")
+    texts = []
+    for rel in (LOG_NOTES_RULE, LOG_NOTES_COMMAND):
+        try:
+            texts.append((root / rel).read_text(encoding="utf-8"))
+        except OSError as exc:
+            rep.error(str(rel), f"unreadable: {exc}")
+    if len(texts) < 2:
         return
+    rule_text, command_text = texts
     for where, msg in log_notes_route_errors(rule_text, command_text):
         rep.error(where, msg)
 

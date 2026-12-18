@@ -150,8 +150,9 @@ repository, so no charter key changes it. In short:
   - It reads only the follow-ups comment that the quest account posted. It skips a line that
     already shows "raised #". A hidden marker for the PR and one for each line stop a second
     issue or a second line. An id that an older run raised as its own issue is not added again.
-  - A merged PR raises none: a person raises them.
-  - Issues are raised only when a full `/chaos:quest <n>` run resumes on the open PR.
+  - A merged PR adds nothing: a person runs `/chaos:log-notes <n>`.
+  - The checklist issue is written only when a full `/chaos:quest <n>` run resumes on the open PR.
+  - Only an issue written by the current gh user counts as the checklist issue.
 - A finding from the security reviewer or the personal-data reviewer that the fixer does not
   fix (a note or a `REJECT` finding) blocks the auto-merge, whatever its kind.
 - From round 2, the loop stops when every open finding is Low (`low-only`). The quest writes each
@@ -1212,7 +1213,7 @@ that skips all permission checks.**
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Ward pass (only when `ward.enabled` is `true`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue create`, `gh issue comment`, `gh issue edit` (adds the marker line to the existing body; rare), `gh repo view`, `gh api graphql`, `gh api repos/<owner>/<repo>/contents/.github/charter.yml`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label list:*)`, `Bash(gh label create ward:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(gh issue create:*)`, `Bash(gh issue comment:*)`, `Bash(gh repo view:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)` |
-| Checklist issue (ticked follow-ups, `/chaos:log-notes`) | `gh issue list`, `gh issue create`, `gh issue edit --body-file`, `gh api` for the follow-ups comment | `Bash(gh issue create:*)`, `Bash(gh issue edit:*)` (the edit rule also lets the agent edit any issue in the repository: prefer to answer the prompt) |
+| Checklist issue (ticked follow-ups, `/chaos:log-notes`) | `gh issue list`, `gh issue create`, `gh issue edit --body-file`, `gh api` for the follow-ups comment, `gh pr view`, `gh api user`, `gh api graphql` (the threads read), `gh label list`, `python3 <plugin>/src/notes/notes_checklist.py --in …` | `Bash(gh issue create:*)`, `Bash(python3 <absolute plugin root>/src/notes/notes_checklist.py:*)`. Answer the prompt for `gh issue edit`: an allow rule lets the agent edit any issue in the repository. |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
 - The ward pass also runs `gh api` (the charter read and the duplicate read). No `gh api`

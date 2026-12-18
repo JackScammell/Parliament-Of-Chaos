@@ -1,6 +1,6 @@
 # Usage Guide
 
-This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 73 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
+This guide explains how to use Parliament of Chaos commands effectively. Parliament ships 74 slash commands across 15 categories; the authoritative registry is [`commands/manifest.yaml`](../commands/manifest.yaml). For the full command table with one-line descriptions, see the [README](../README.md#commands).
 
 ## Commands Overview
 
@@ -88,9 +88,10 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/infra-review` | IaC/Docker/K8s audit | Best-practice review of infra configs |
 | `/retro` | Retrospective from git history | Finding hotspots, churn, revert patterns |
 | `/agent-usage-stats` | Per-agent usage dashboard | Identifying workhorses and retirement candidates |
+| `/log-notes` | *(experimental)* One checklist issue for the review notes of a PR | A request to log the review notes as issues |
 | `/parliament-doctor` | Manifest reconciliation | Detecting orphans, ghosts, hidden skills, driverless agents |
 | `/list-agents` | Show all 33 agents by category | Discovering available agents |
-| `/list-commands` | Show all 73 commands by category | Discovering available commands |
+| `/list-commands` | Show all 74 commands by category | Discovering available commands |
 | `/explain-agent <agent>` | Detailed agent explanation | Understanding agent capabilities |
 | `/version` | Plugin version and metadata | Checking installed version |
 | `/readme` | Display full README | Quick reference in session |

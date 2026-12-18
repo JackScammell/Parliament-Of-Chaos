@@ -101,6 +101,14 @@
  ],
  "redact_keep_assign": [
   {
+   "input": "accesskeys=1",
+   "expected": "accesskeys=1"
+  },
+  {
+   "input": "mydbkey_count=3",
+   "expected": "mydbkey_count=3"
+  },
+  {
    "input": "db_password=x",
    "expected": "db_password=…"
   },

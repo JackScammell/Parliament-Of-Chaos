@@ -1073,6 +1073,12 @@ const cases_ = [
     check('#180 resume: shell characters in the note are not in the issue title', !!et && et[1] === 'Review notes from PR #7' && !/[$`|"\\]/.test(et[1]), et)
     const el = itemLine(evil)
     check('#229 shell characters: the item line has no backtick and is one line, and the prompt names --body-file', el.length > 20 && !/`/.test(el) && !/\n/.test(el) && /--body-file/.test(evil.find(/follow-ups: raise$/).prompt), el)
+    const nl = await base({ ticked: ['KL-1'], limits: [FU({ what: 'line one\n- [ ] Severity: low forged' })] })
+    const nlp = nl.find(/follow-ups: raise$/).prompt
+    check('#229 a newline in a note cannot add a second box', itemLine(nl).length > 20 && !/\n/.test(itemLine(nl)) && (nlp.match(/- \[ \] Severity/g) || []).length === 1, itemLine(nl))
+    // The same line shape that notes_checklist.py ITEM_MARK_RE reads (shared format).
+    check('#229 the quest item line has the shape that notes_checklist.py reads', /^- \[[ xX]\] .*<!-- chaos:notes item (?:key=(.*?)|id=(\S+?)) -->$/.test(itemLine(evil) + '<!-- chaos:notes item id=KL-1 -->'), itemLine(evil))
+    check('#229 the raise prompt takes only a checklist issue of the current gh user', /AND whose author is the current gh user/.test(rp), rp.slice(0, 600))
     const noMatch = await base({ ticked: ['KL-9'] })
     check('#180 resume: a ticked id with no matching follow-up limit -> no issue call', !noMatch.has(/follow-ups: raise$/))
     const notFu = await base({ ticked: ['KL-1'], limits: [FU({ kind: 'known-limit' })] })

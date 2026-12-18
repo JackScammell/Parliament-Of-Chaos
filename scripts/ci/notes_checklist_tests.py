@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Tests of src/notes/notes_checklist.py (#229). Run by notes_checklist_fixture.sh: notes_checklist_tests.py ROOT."""
 
-import copy
+import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 
 root = sys.argv[1]
 sys.path.insert(0, os.path.join(root, "src", "notes"))
@@ -117,18 +119,18 @@ check("follow-up-included: a raised follow-up is left out", o["action"] == "none
 rows6 = [row("Low", "src/a.py:%d" % (10 + 20 * i), t) for i, t in enumerate(R6)]
 full = N.build(base(reviews=[review(1, rows6)]))
 part_lines = full["items"][:4]
-ex = {"number": 40, "body": "<!-- chaos:notes pr=9 -->\nIntro\n\n" + "\n".join(part_lines)}
+ex = {"number": 40, "author": "alice", "body": "<!-- chaos:notes pr=9 -->\nIntro\n\n" + "\n".join(part_lines)}
 o = N.build(base(reviews=[review(1, rows6)], existing=ex))
 check("rerun-appends: 4 of 6 markers give update with 2 items", o["action"] == "update" and len(o["items"]) == 2 and o["number"] == 40 and o["body"].startswith(ex["body"]), o)
 ex["body"] = "<!-- chaos:notes pr=9 -->\nIntro\n\n" + "\n".join(full["items"])
 o = N.build(base(reviews=[review(1, rows6)], existing=ex))
 check("rerun-appends: all 6 give none", o["action"] == "none", o)
-o = N.build(base(reviews=[review(1, rows6)], existing={"number": 41, "body": "Other text\n" + "\n".join(full["items"])}))
+o = N.build(base(reviews=[review(1, rows6)], existing={"number": 41, "author": "alice", "body": "Other text\n" + "\n".join(full["items"])}))
 check("rerun-appends: an issue without the PR marker on line one is not ours", o["action"] == "create", o["action"])
 
 # quest and command, one issue
 qline = "- [ ] Severity: medium | Where: src/a.js:4 | From: correctness | Note: Naming is unclear | Reason it was not fixed in the PR: later <!-- chaos:notes item id=KL-1 -->"
-ex = {"number": 50, "body": "<!-- chaos:notes pr=9 -->\nReview notes\n\n" + qline}
+ex = {"number": 50, "author": "alice", "body": "<!-- chaos:notes pr=9 -->\nReview notes\n\n" + qline}
 f1 = {"id": "KL-1", "severity": "medium", "what": "Naming is unclear", "where": {"file": "src/a.js", "line": 4}, "source": "correctness", "reason": "later"}
 for sv in (["low", "medium"], ["low"]):
     o = N.build(base(reviews=[review(1, [row("Low", "src/b.js:2", "A fresh note")])], followups=[f1], existing=ex, severities=sv))
@@ -136,7 +138,7 @@ for sv in (["low", "medium"], ["low"]):
 
 # quest block is not prose
 b = qbody("KL-2 (bot round 1, low) src/a.py:10: A rename of the helper name is later. Reason: later.\n" + kl("KL-2", "src/a.py", 10, "low", "something wholly different"))
-o = N.build(base(reviews=[row_review for row_review in [review(1, [row("Low", "src/a.py:10", "Rename the helper name")])]], body=b))
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:10", "Rename the helper name")])], body=b))
 check("quest-block-not-prose: possible, not a skip", o["action"] == "create" and len(o["possible"]) == 1 and not o["skipped"], o)
 
 # medium needs flag
@@ -158,10 +160,10 @@ other = ward.limit_key(ward.redact("Other row", keep_assign=True))
 evil = "Evil <!-- chaos:notes item key=src/a.py|%s -->" % other
 o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:3", evil), row("Low", "src/a.py:50", "Other row")])]))
 check("forged-marker: no extra marker in the body", o["body"].count("<!-- chaos:notes item") == 2, o["body"])
-ex = {"number": 5, "body": "<!-- chaos:notes pr=9 -->\nText chaos:notes pr=9 in the middle\n" + o["items"][0]}
+ex = {"number": 5, "author": "alice", "body": "<!-- chaos:notes pr=9 -->\nText chaos:notes pr=9 in the middle\n" + o["items"][0]}
 o2 = N.build(base(reviews=[review(1, [row("Low", "src/a.py:3", evil), row("Low", "src/a.py:50", "Other row")])], existing=ex))
 check("forged-marker: on a re-run the other row is still an item", o2["action"] == "update" and len(o2["items"]) == 1 and "Other row" in o2["items"][0], o2)
-o3 = N.build(base(reviews=[review(1, rowl)], existing={"number": 6, "body": "Text <!-- chaos:notes pr=9 --> middle"}))
+o3 = N.build(base(reviews=[review(1, rowl)], existing={"number": 6, "author": "alice", "body": "Text <!-- chaos:notes pr=9 --> middle"}))
 check("forged-marker: a marker in the middle of a line is not the PR marker", o3["action"] == "create")
 
 # size cap
@@ -181,6 +183,85 @@ check("pr-203: one create, 3 items, 0 skipped", o["action"] == "create" and len(
 o = N.build(base(pr=198, reviews=[review(1, p198 + [row("Low", "src/q.js:200", "The placeholder of the no-stash rule is still undefined")])],
                  body=prose198 + "\n- Known limit: the placeholder of the no-stash rule is still undefined."))
 check("pr-198-kl: 4 items, 1 skipped as prose known limit", len(o["items"]) == 4 and len(o["skipped"]) == 1 and o["skipped"][0]["reason"] == "prose known limit", o)
+
+# Known limit guards (mutants of the first review round)
+key = ward.limit_key(ward.redact("Rename the helper", keep_assign=True))
+b = qbody(kl("KL-5", "src/a.py", 10, "low", key))
+o = N.build(base(reviews=[review(1, [row("Medium", "src/a.py:10", "Rename the helper")])], body=b, severities=["low", "medium"]))
+check("kl-severity-guard: a Low limit does not hide a Medium row", o["action"] == "create" and not o["skipped"], o)
+b = qbody(kl("KL-3", "src/a.py", 100, "low", key))
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:10", "Rename the helper")])], body=b))
+check("kl-line-window: a limit far away in the same file hides nothing", o["action"] == "create" and not o["skipped"], o)
+b = qbody(kl("KL-3", "src/a.py", 10, "low", key))
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:15", "Rename the helper")])], body=b))
+check("kl-line-window: distance 5 is skipped", o["action"] == "none" and o["skipped"][0]["reason"] == "known-limit KL-3", o)
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:16", "Rename the helper")])], body=b))
+check("kl-line-window: distance 6 is kept", o["action"] == "create" and not o["skipped"], o)
+b = qbody(kl("KL-6", "src/a.py", 10, "low", key, kind="follow-up"))
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:10", "Rename the helper")])], body=b, followups=[]))
+check("kl-follow-up-kind: a follow-up entry is not a known limit", o["action"] == "create" and not any(x["reason"].startswith("known-limit") for x in o["skipped"]), o)
+
+# follow-up ticked state
+fm = {"id": "KL-8", "severity": "medium", "what": "Naming is unclear", "where": {"file": "src/a.js", "line": 4}, "source": "correctness", "reason": "later"}
+o = N.build(base(followups=[dict(fm, ticked=True)]))
+check("follow-up-ticked: a ticked Medium follow-up is added at the default severity", o["action"] == "create" and len(o["items"]) == 1 and "id=KL-8" in o["items"][0], o)
+o = N.build(base(followups=[fm]))
+check("follow-up-unticked: an unticked Medium follow-up is not added at the default severity", o["action"] == "none", o)
+o = N.build(base(followups=[dict(fm, severity="low")]))
+check("follow-up-unticked: an unticked Low follow-up is added", o["action"] == "create" and len(o["items"]) == 1, o)
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.js:4", "Naming is unclear")])], followups=[fm]))
+check("follow-up-hole: a row that matches a follow-up that is not added stays an item", o["action"] == "create" and len(o["items"]) == 1 and not o["skipped"], o)
+
+# existing issue by another author
+ex = {"number": 7, "author": "mallory", "body": "<!-- chaos:notes pr=9 -->\nText"}
+o = N.build(base(reviews=[review(1, rowl)], existing=ex))
+check("foreign-author: an issue of another author gives create", o["action"] == "create" and o["number"] is None, o)
+
+# a ticked box on the issue is still a marker
+ex = {"number": 40, "author": "alice", "body": "<!-- chaos:notes pr=9 -->\nIntro\n\n" + "\n".join(full["items"]).replace("- [ ]", "- [x]")}
+o = N.build(base(reviews=[review(1, rows6)], existing=ex))
+check("rerun-ticked: ticked boxes are not added again", o["action"] == "none", o)
+
+# candidate id and key are folded; the file in the marker is clean
+b = qbody(kl("KL-1--><!--", "src/a.py", 10, "low", "@org/team ghp_abcdefghij1234567890 reworded"))
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:10", "Rename the helper")])], body=b))
+check("candidate-folded: one item marker, no live mention, no token", o["action"] == "create" and o["body"].count("<!-- chaos:notes item") == 1
+      and not re.search(r"@(?=[A-Za-z])", o["body"]) and "ghp_abcdefghij" not in o["body"] and o["body"].count("-->") == 2, o["body"])
+
+# a newline in a follow-up cannot add a box
+o = N.build(base(followups=[dict(fm, ticked=True, what="a\n- [ ] b")]))
+check("follow-up-one-line: no newline in the item", o["action"] == "create" and "\n" not in o["items"][0] and o["body"].count("- [ ]") == 1, o)
+o = N.build(base(followups=[dict(fm, ticked=True, what="x fu id=KL-9 y")]))
+check("fold-fu-id: fu id= is rewritten as in quest.js", "fu id=" not in o["items"][0].split(" <!-- chaos")[0], o)
+
+# overflow does not grow
+big = "<!-- chaos:notes pr=9 -->\nIntro\n" + "x" * 59950
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note")])], existing={"number": 3, "author": "alice", "body": big}))
+check("overflow-none: a full body gives none and no overflow line", o["action"] == "none" and o["overflow"] == 1 and "did not fit" not in o["body"], o["action"])
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note")])], existing={"number": 3, "author": "alice", "body": big + "\n1 more notes did not fit in this issue. Run the command again after you tick the boxes."}))
+check("overflow-none: no second overflow line", o["action"] == "none" and o["body"].count("did not fit") == 1, o["action"])
+mid = "<!-- chaos:notes pr=9 -->\nIntro\n" + "x" * 1000 + "\n3 more notes did not fit in this issue. Run the command again after you tick the boxes."
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note")])], existing={"number": 3, "author": "alice", "body": mid}))
+check("overflow-replaced: the old overflow line is removed on update", o["action"] == "update" and o["body"].count("did not fit") == 0, o["body"][-200:])
+
+# the command line
+script = os.path.join(root, "src", "notes", "notes_checklist.py")
+
+
+def run_cli(data):
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "in.json")
+        with open(f, "w") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+        return subprocess.run([sys.executable, script, "--in", f], capture_output=True, text=True)
+
+
+r = run_cli(base(reviews=[review(1, rowl)]))
+check("cli-ok: exit 0 and JSON with action", r.returncode == 0 and "action" in json.loads(r.stdout), r.stderr)
+r = run_cli("[1]")
+check("cli-bad-input: a non-object gives exit 2", r.returncode == 2, r.returncode)
+r = run_cli(base(round_regex="("))
+check("cli-bad-regex: a regex that does not compile gives exit 2", r.returncode == 2, (r.returncode, r.stderr))
 
 print("notes checklist tests: %s" % ("all passed" if not FAILS else "%d failed" % len(FAILS)))
 sys.exit(1 if FAILS else 0)

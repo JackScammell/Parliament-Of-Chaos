@@ -23,7 +23,8 @@ Run this command in the main session. No fork.
 
 - `--severity`: `low` (default) takes the Low bot notes. `medium` takes Low and Medium. The command
   never adds a High or Critical bot note: a person must fix or decide them. A follow-up box that
-  a person ticked is always added.
+  a person ticked is added at any severity. An unticked follow-up is added only when its severity
+  is in `--severity`.
 - `--dry-run`: print the body, each skipped and each possible item with its reason and score, and
   each earlier-round row that the newest round does not repeat. Post nothing.
 
@@ -35,10 +36,11 @@ Run this command in the main session. No fork.
    3. One paginated GraphQL read of the review threads of the PR, with the path, line, first
       comment body and the author and text of each reply. When this read fails, use `threads: null`.
    4. The follow-ups comment (between the `chaos:quest follow-ups` markers, only when its author
-      is the current gh user): each line gives `id`, `severity`, `what`, `where`, the `raised #`
-      number if any, and the matching `kl` entry in the PR body gives `source` and the reason.
-   5. `gh issue list --state all --search '"chaos:notes pr=<pr>" in:body' --json number,body`.
-      `existing` is the issue whose body starts with the line `<!-- chaos:notes pr=<pr> -->`, else null.
+      is the current gh user): each line gives `id`, `severity`, `what`, `where`, `ticked` (true
+      when the line starts with `- [x]`), the `raised #` number if any, and the matching `kl` entry in the PR body gives `source` and the reason.
+   5. `gh issue list --state all --search '"chaos:notes pr=<pr>" in:body' --json number,body,author`.
+      `existing` is the issue whose body starts with the line `<!-- chaos:notes pr=<pr> -->` and whose
+      `author.login` is the current gh user, else null. Write `author` as that login string.
 2. Write one JSON file in a temporary folder with the keys `pr`, `pr_author`, `gh_user`,
    `bot_author` (charter `bot.author`, default `github-actions[bot]`), `round_regex` (charter
    `bot.round_regex`, default `Review bot`), `body`, `reviews`, `threads`, `followups`, `existing`
