@@ -740,7 +740,8 @@ const mainLow = LIMIT => new AsyncFunction(...WF_PARAMS, body.replace('const AGE
 const STASH_ANCHOR = 'const STASH = { tick: 0, read: false, known: new Map() }'
 check('mainMark: the stash state line is in the workflow once', body.split(STASH_ANCHOR).length === 2)
 check('mainMark: stashDueSet is in the workflow', /function stashDueSet\(state, q\)/.test(body))
-check('mainMark: the Stop class is declared before the STASH line', /^class Stop extends Error \{/m.test(body) && body.search(/^class Stop extends Error \{/m) < body.indexOf(STASH_ANCHOR))
+const STOP_AT = body.search(/^class Stop extends Error \{/m)
+check('mainMark: the Stop class is declared before the STASH line', STOP_AT >= 0 && STOP_AT < body.indexOf(STASH_ANCHOR))
 check('mainMark: the quests list is in the workflow', /^const quests = /m.test(body))
 const SEAM = `testSeam({
   tick: () => STASH.tick,
@@ -3486,10 +3487,11 @@ cases_.push(['#200: a failed or empty final stash read gives one warning', async
     const nl = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, rule]]))
     check(`#200 final: a read with no list (${name}) gives one warning`, nl.has(/stash: final$/) && nl.q(1).result === r.q(1).result && JSON.stringify(misses(nl.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [nl.q(1), nl.res.warnings])
   }
-  // #263: the Stop comes from the mainMark seam, so it is the run's own class (shape as quest.js 'throw new Stop(reason, { status_line })'). A guard that rethrows Stop at the final stash read fails this check.
+  // #263: get Stop from the mainMark seam, so it is the run's own class (same shape as quest.js 'throw new Stop(reason, { status_line })').
+  // If a guard rethrows Stop at the final stash read, the 'a Stop in the final read gives one warning' check below fails.
   let seam, thrown
   const st = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { thrown = new seam.Stop('test-final-read-stop', { status_line: 'final read stop' }); throw thrown }]]), { main: mainMark(s => { seam = s }) })
-  check('#200 final: the thrown value is a Stop of the run', !!seam && !!thrown && thrown instanceof seam.Stop && thrown.reason === 'test-final-read-stop', thrown)
+  check("#200 final: the seam gave the run's Stop class and the final-read rule threw it", typeof seam?.Stop === 'function' && seam.Stop.name === 'Stop' && !!thrown && thrown.constructor === seam.Stop && thrown.reason === 'test-final-read-stop' && thrown.detail.status_line === 'final read stop', thrown)
   check('#200 final: a Stop in the final read gives one warning', st.has(/stash: final$/) && st.q(1).result === r.q(1).result && st.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(st.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [st.q(1), st.res.warnings])
   const two = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 stash: final$/, () => { throw new Error('fatal: /tmp/wt/q1 leak-marker') }], [/#2 stash: final$/, { stash: [] }]].concat(rules.slice(0, 4), [[/stash: final$/, { stash: [] }]]))
   check('#200 final: two quests, only the quest with the failed read warns', two.has(/#1 stash: final$/) && two.has(/#2 stash: final$/) && JSON.stringify(misses(two.res.warnings)) === JSON.stringify([FINAL_MISS(1)]) && !misses(two.res.warnings).some(w => w.startsWith('#2:')), [two.calls.map(c => c.label), two.res.warnings])
