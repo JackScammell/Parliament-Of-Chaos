@@ -58,6 +58,9 @@ is "lock taken by up: B did not change the owner" "$WORK/ta" "$(owner)"
 o="$(run up ta)"; is "lock kept through up: second up of A" "TRIAL up pass ready" "$(last "$o")"
 is "lock kept through up: still A" "$WORK/ta" "$(owner)"
 [ -f "$LOCK/app" ] && ok || bad "lock kept through up: no app record in the lock"
+# the app record is moved into place whole: no part file stays, and no line of trial.sh writes it directly
+[ ! -e "$LOCK/app.new" ] && ok || bad "app record: the part file is left in the lock"
+grep -qE '(>|cp [^;]*) *"\$LOCK/app"' "$TRIAL" && bad "app record: trial.sh writes it in place" || ok
 
 # 9a: the lock path is the same from the main checkout and from the worktree (B saw A's lock above)
 [ -d "$MAIN/.git/chaos-trial.lock" ] && ok || bad "lock path: not in the git common folder"

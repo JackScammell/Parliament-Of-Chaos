@@ -661,7 +661,9 @@ do_up() {
   # A start that can detach (trial.stop is set) leaves the 'detached' marker at once: the age rule alone then covers
   # the lock, whether the start command exits in 1 second or in 8.
   if [ -n "$LOCK" ]; then
-    if [ -n "$(arg_get stop)" ]; then printf 'detached\n' > "$LOCK/app"; else cp "$TDIR/app.pid" "$LOCK/app" 2>/dev/null; fi
+    # Written beside and moved into place: a waiter never reads a half-written app record, which would look stale.
+    if [ -n "$(arg_get stop)" ]; then printf 'detached\n' > "$LOCK/app.new"; else cp "$TDIR/app.pid" "$LOCK/app.new" 2>/dev/null; fi
+    mv -f "$LOCK/app.new" "$LOCK/app" 2>/dev/null
   fi
   set -m
   (TRIAL_WATCHDOG=1 nohup bash -c 'sleep "$1"; bash "$2" down "$3"' _ "$WATCHDOG_SECONDS" "$SELF" "$TDIR") >/dev/null 2>&1 </dev/null &
