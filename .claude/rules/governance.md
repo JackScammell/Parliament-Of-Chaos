@@ -14,6 +14,8 @@ When reviewers or agents disagree, apply this priority hierarchy:
 
 - All implementation work must pass through grumpy review before approval
 - Out-of-scope recommendations: log to "Deferred" section, do not block approval
+- Repeated finding kinds may raise an unassigned `ward` issue that proposes a guard, when the charter
+  turns this on; see `src/ward/ward-pass.md`. Nothing else is filed automatically.
 - Present genuine trade-offs to user when reviewers disagree
 - Only `REJECT` blocks. A reviewer holding Medium or Low findings returns `APPROVE-WITH-NOTES`.
   `APPROVE-WITH-NOTES` never blocks a merge; the loop rule in `.claude/rules/review-contract.md`
@@ -22,9 +24,9 @@ When reviewers or agents disagree, apply this priority hierarchy:
 - Severity is capped by category before any verdict is chosen, and "it must land" is never grounds
   for `REJECT`. See **Blocking eligibility** in `.claude/rules/output-standards.md`
 - Every fix-and-review loop follows the loop rule in `.claude/rules/review-contract.md`. It ends
-  at all-approve, at known-limits-only, or at the round cap, where it asks a person. The floor
+  at all-approve, at known-limits-only, at low-only (from round 2), or at the round cap, where it asks a person. The floor
   re-reviews every loop round, because otherwise fixes merge without security or correctness ever
-  having read them, which "Security always wins" does not permit. On a PR target, PR rounds are
+  having read them, which "Security always wins" does not permit. Exception: the scoped `/chaos:quest` floor skip in the loop rule of `.claude/rules/review-contract.md`. On a PR target, PR rounds are
   also counted **across invocations**. See **PR review rounds** below
 
 ## PR review rounds
@@ -80,7 +82,7 @@ head. The next invocation is the next PR round.
   Examples: a new defect in a round-1 fix, a merge that brought in a conflict, or a fix that breaks
   a caller. A defect that round 1 could have seen and did not raise does not qualify, unless it is
   Critical security or data-loss.
-- The floor stays unconditional in every follow-up round, exactly as in every loop round. The floor
+- The floor stays unconditional in every follow-up round, exactly as in every loop round (the scoped skip in the loop rule is the only exception). The floor
   reviews the delta with the full diff as context, and a non-reporting floor member forces
   `INCOMPLETE`.
 - The round number never lowers the severity of a finding. It changes only whether the finding

@@ -28,11 +28,11 @@ For each agent, verify:
 | Field | Orchestrators | Specialists | Reviewers | Planning | Utility (task-executor) |
 |-------|--------------|-------------|-----------|----------|-------------------------|
 | effort | medium | medium | see below | medium | low |
-| maxTurns | 30 | 15 | 5 | 20 | 20 |
+| maxTurns | 30 | 15 | 8 | 20 | 20 |
 | memory | project | project | user | project | project |
 | disallowedTools | — | varies | required | — | required |
 | isolation | — | worktree (impl) | — | — | — |
-| background | — | — | true | — | — |
+| background | — | — | — (must not be set) | — | — |
 | model | inherit | see below | inherit | sonnet | haiku |
 
 ### Model and effort check (per agent)

@@ -1,0 +1,9 @@
+{
+  "charter_space": {
+    "kept": ["DD", "'DD'", "\"DD\""],
+    "warn": ["-x", "a b", "$(x)", "dd"],
+    "flow": "scry: {confluence_space: DD}\n",
+    "none": "merge:\n  allowed: false\n"
+  },
+  "name_subjects": ["../../x", "/abs", "a b", "ÄÖ", "", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]
+}

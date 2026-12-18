@@ -1,0 +1,18 @@
+# Turn-plan probe corpus for scripts/ci/conformance.py check 7 assertion (f).
+#
+# Replayed by check 8 (probe-corpus) on every gate run, and standalone via
+#   python3 scripts/ci/conformance.py --self-test
+# through turn_plan_in_contract(), the same function the real check uses.
+#
+# Assertion (f): every grumpy reviewer's `## Fan-Out Contract` block carries a
+# turn plan: "Turn plan: you have at most N turns" and "Stop reading by turn N-2",
+# where N is the reviewer maxTurns. {N} stands for the reviewer limit and {M} for N-2; the replay fills both in.
+#
+# Format: `PRESENT|MISSING <file text>`, with `\n` for newlines.
+
+PRESENT ---\nname: x\n---\nOwn instruction.\n\n## Fan-Out Contract\nTurn plan: you have at most {N} turns. Stop reading by turn {M}, then write the review.
+MISSING ---\nname: x\n---\nOwn instruction.\n\n## Fan-Out Contract\nReport at most 5 findings.
+MISSING ---\nname: x\n---\nTurn plan: you have at most {N} turns. Stop reading by turn {M}.\n\n## Fan-Out Contract\nReport at most 5 findings.
+MISSING ---\nname: x\n---\nOwn instruction.\n\n## Fan-Out Contract\nTurn plan: you have at most 5 turns. Stop reading by turn 3, then write the review.
+MISSING ---\nname: x\n---\nOwn instruction.\n\n## Fan-Out Contract\nTurn plan: you have at most {N} turns. Stop reading by turn 3, then write the review.
+MISSING ---\nname: x\n---\nOwn instruction.\n\n## Fan-Out Contract\nTurn plan: you have at most {N} turns. Stop reading by turn {M}0, then write the review.

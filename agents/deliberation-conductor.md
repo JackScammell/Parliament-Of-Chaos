@@ -25,6 +25,7 @@ tools:
   - Task(pipeline-engineer)
   - Task(api-keeper)
   - Task(doc-bard)
+  - Task(Explore)
   - Task(package-wizard)
   - Task(resilience-tamer)
   - Task(migration-monk)
@@ -54,6 +55,10 @@ liveness floor in `.claude/rules/fan-out-policy.md` — a debate verdict must ne
 imply security review coverage the conductor could not actually dispatch. The
 remaining seven reviewers are intentionally excluded: full-panel code review is
 `/parliament-review`'s job, not a debate's.
+
+Dispatch every member in the foreground (`run_in_background: false`), as the **foreground fan-out** loop in
+`.claude/rules/fan-out-policy.md` says. Apply rule (iii) of that file (turn reserve): with two turns left
+and a floor member without a verdict, dispatch nothing more and return `INCOMPLETE`.
 
 ## Role
 
@@ -106,6 +111,8 @@ Conduct formal multi-agent deliberations with:
    - Performance stats (tokens, latency, rounds)
 
 ## Output Format
+
+When you run as a fork, the result opens with the verdict header of rule (iii) in `.claude/rules/fan-out-policy.md`: one line per floor member, `<member>: <verdict>` or `<member>: NO VERDICT`.
 
 ```markdown
 # Deliberation: [Topic]

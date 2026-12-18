@@ -17,7 +17,8 @@ for `trial.args`.
    (the lines inside the trial-args block when there is one): no fence lines
    and no other text. Then:
    `trial.sh guard <trial-dir> --new-run`; `trial.sh prepare`; `trial.sh check
-   <i>` for each check; `trial.sh up`; the scroll; at the end, always,
+   <i>` for each check (and one `trial.sh check <i> --again` by rule 3);
+   `trial.sh up`; the scroll; at the end, always,
    `trial.sh status` (its last line is `status_line`; the line before it is
    `checks_line`) and `trial.sh down`.
    Exit 3 from any call means **refused**: run nothing more except `down`,
@@ -28,6 +29,15 @@ for `trial.args`.
 3. **A failed check does not stop the trial.** Run `up` and the scroll
    anyway, so one round shows every failure. When `up` fails, mark every
    step `blocked` with code `app-down`.
+   When a plain trial.sh check call exits 1 and its last line is TRIAL
+   check fail check-<i>-fail, run trial.sh check <trial-dir> <i> --again
+   once, right after it and before any other call, unless trial.args has
+   again lines and none of them names <i>. Never run a check a third time,
+   and never run a plain check call again. Report the check as flaky only
+   when the --again call exits 0 and its last line is TRIAL check pass
+   check-<i>-flaky; then first_error is the first line from
+   checks/<i>.log. Report any other result of the --again call as fail. On
+   exit 3, do as for the guard.
 4. **Browser** (setting `auto` = the first that works):
    1. `playwright-mcp`: a `playwright` tool whose name ends in
       `browser_navigate`. If the tools are deferred, load

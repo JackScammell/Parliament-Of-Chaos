@@ -23,6 +23,15 @@
 #   prefix        --agent-prefix chaos: also keeps the non-grumpy run
 #   bad-weights   an unknown weight key exits non-zero
 #   no-root       a --root that does not exist exits 2
+#   workflows     runs under subagents/workflows/wf_*/ are read (#220)
+#   label-regex   --label-regex keeps council labels and counts retries
+#   per-quest     one total for each workflow folder and issue number
+#   turns-and-bash, count-bash-default, count-bash-regex   turns and charter-check Bash calls
+#   no-leak-quest, bad-regex             the new options print no text; a bad RE exits 2
+#   resumes, max-turns, resumes-needs-args, session, no-leak-resumes   reviewer slots (#227)
+#   two-sessions, no-parent-key, mid-run-verdict, no-such-session   re-dispatch key and report edge cases (#227)
+#   stampless-last, session-none, resumes-label-regex   a run with no timestamp sorts last; an unknown session warns; --resumes with --label-regex exits 2 (#227)
+#   parent-and-round, structured-output, no-key-run   parent plus round key, StructuredOutput report, run with no key (#227)
 # ============================================================================
 set -uo pipefail
 
@@ -192,5 +201,203 @@ if [ "$rc" -ne 2 ]; then fail no-root "exit $rc (want 2)"
 elif grep -q "$MARKER" "$WORK/noroot.err"; then fail no-root "the error message holds the path"
 else pass no-root; fi
 
+# Quest agents (#220): the tree sess-.../subagents/workflows/wf_a and wf_b holds general-purpose runs.
+# wf_a: #1 build r1: correctness (3 turns), the same with (retry) (1), #2 plan r1: risk (3), #1 build r1: fix (1, not a
+# council angle), trial: sweep (1, no issue number). wf_b: #1 build r1: tests (3), #3 bot-fix r1: tests (1, counted),
+# #3 plan r1: grumpy-code-reviewer (1, not a council angle).
+# Bash calls that count: quest_fixture, conformance, trial_fixture, node harness, and a quest_fixture call (5). The last one
+# is in a later record of a request that shares its requestId with a thinking record, and a record repeats it: it counts once.
+# Not counted: the /mut-r1 call, grep, sed, cat and wc reads.
+GP=(--root "$ROOT" --agent-prefix general-purpose --json)
+python3 -I "$TOOL" "${GP[@]}" >"$WORK/gp-all.json" 2>/dev/null
+if [ "$(json_get "$WORK/gp-all.json" runs)" = "8" ]; then pass workflows; else fail workflows "runs=$(json_get "$WORK/gp-all.json" runs) (want 8)"; fi
+
+python3 -I "$TOOL" "${GP[@]}" --label-regex >"$WORK/gp-label.json" 2>/dev/null
+python3 -I "$TOOL" "${GP[@]}" --label-regex '^#1 build r1: correctness( \(retry\))?$' >"$WORK/gp-label2.json" 2>/dev/null
+if [ "$(json_get "$WORK/gp-label.json" runs)" = "5" ] && [ "$(json_get "$WORK/gp-label.json" retries)" = "1" ] \
+  && [ "$(json_get "$WORK/gp-label2.json" runs)" = "2" ] && [ "$(json_get "$WORK/gp-label2.json" retries)" = "1" ]
+then pass label-regex; else fail label-regex "runs=$(json_get "$WORK/gp-label.json" runs) retries=$(json_get "$WORK/gp-label.json" retries) (want 5 and 1)"; fi
+
+python3 -I "$TOOL" "${GP[@]}" --label-regex --per-quest >"$WORK/gp-pq.json" 2>/dev/null
+python3 -I "$TOOL" "${GP[@]}" --per-quest >"$WORK/gp-pq-all.json" 2>/dev/null
+if python3 -I - "$WORK/gp-pq.json" "$WORK/gp-pq-all.json" <<'PY'
+import json, sys
+def keys(p):
+    return [(q["workflow"], q["issue"], q["runs"], q["requests"]) for q in json.load(open(p))["per_quest"]]
+got = keys(sys.argv[1])
+want = [("wf_a", "#1", 2, 4), ("wf_a", "#2", 1, 3), ("wf_b", "#1", 1, 3), ("wf_b", "#3", 1, 1)]
+allq = keys(sys.argv[2])
+want_all = [("wf_a", "#1", 3, 5), ("wf_a", "#2", 1, 3), ("wf_a", "#?", 1, 1), ("wf_b", "#1", 1, 3), ("wf_b", "#3", 2, 2)]
+if got != want or allq != want_all:
+    print(got, allq)
+    sys.exit(1)
+PY
+then pass per-quest; else fail per-quest "totals differ (see above)"; fi
+
+python3 -I "$TOOL" "${GP[@]}" --label-regex --count-bash --per-quest >"$WORK/gp-bash.json" 2>/dev/null
+if python3 -I - "$WORK/gp-bash.json" <<'PY'
+import json, sys
+res = json.load(open(sys.argv[1]))
+per = {(q["workflow"], q["issue"]): q["check_runs"] for q in res["per_quest"]}
+ok = (res["turns"] == {"p50": 3, "p95": 3, "max": 3} and res["check_runs"] == 5
+      and per == {("wf_a", "#1"): 1, ("wf_a", "#2"): 1, ("wf_b", "#1"): 3, ("wf_b", "#3"): 0})
+if not ok:
+    print(res["turns"], res["check_runs"], per)
+    sys.exit(1)
+PY
+then pass turns-and-bash; else fail turns-and-bash "figures differ (see above)"; fi
+# count-bash default: 5 commands count (quest_fixture, conformance after cd, trial_fixture in ( time ... ), node harness,
+# and the quest_fixture call in the split request) and the grep, sed, cat, wc reads and the /mut-r1 call do not.
+if [ "$(json_get "$WORK/gp-bash.json" check_runs)" = "5" ]; then pass count-bash-default; else fail count-bash-default "check_runs=$(json_get "$WORK/gp-bash.json" check_runs) (want 5)"; fi
+# count-bash with an explicit RE: only the node harness call matches (the grep and wc reads name the file but do not run node).
+python3 -I "$TOOL" "${GP[@]}" --label-regex --count-bash 'node scripts/ci/quest_harness' >"$WORK/gp-bash2.json" 2>/dev/null
+if [ "$(json_get "$WORK/gp-bash2.json" check_runs)" = "1" ]; then pass count-bash-regex; else fail count-bash-regex "check_runs=$(json_get "$WORK/gp-bash2.json" check_runs) (want 1)"; fi
+
+# check_pattern is "default" only when --count-bash has no value.
+if [ "$(json_get "$WORK/gp-bash.json" check_pattern)" = "default" ] \
+  && python3 -I -c 'import json,sys; sys.exit("check_pattern" in json.load(open(sys.argv[1])))' "$WORK/gp-bash2.json"; then pass check-pattern-key
+else fail check-pattern-key "check_pattern is not default for the default pattern, or is set for an explicit RE"; fi
+
+# no-leak with the new options: the marker is in a description, a Bash command and a folder name.
+python3 -I "$TOOL" --root "$ROOT" --agent-prefix general-purpose --label-regex --per-quest --count-bash >"$WORK/gp-out.txt" 2>"$WORK/gp-err.txt" && GP_RC1=0 || GP_RC1=$?
+python3 -I "$TOOL" --root "$ROOT" --agent-prefix general-purpose --label-regex '.*' --per-quest --count-bash >>"$WORK/gp-out.txt" 2>>"$WORK/gp-err.txt" && GP_RC2=0 || GP_RC2=$?
+if grep -q "$MARKER" "$WORK/gp-bash.json" "$WORK/gp-pq.json" "$WORK/gp-pq-all.json" "$WORK/gp-out.txt" "$WORK/gp-err.txt"; then
+  fail no-leak-quest "the output holds a description, a command or a name"
+else pass no-leak-quest; fi
+# the text mode prints the new lines (a traceback would leave the output empty and the case above green).
+if [ "$GP_RC1" = 0 ] && [ "$GP_RC2" = 0 ] && grep -q 'Turns per run: p50 3' "$WORK/gp-out.txt" \
+  && grep -q 'Check runs by these agents (outside mutation worktrees): 5' "$WORK/gp-out.txt" \
+  && grep -q 'Quest wf_b #1: 1 runs, 3 turns' "$WORK/gp-out.txt" \
+  && grep -q 'Check pattern: the default matches only' "$WORK/gp-out.txt"; then pass text-mode-quest
+else fail text-mode-quest "rc=$GP_RC1/$GP_RC2; the text output lacks the turns, check runs or per-quest line"; fi
+
+# bad-regex: an invalid expression exits 2
+python3 -I "$TOOL" --root "$ROOT" --label-regex '(' >/dev/null 2>&1
+if [ "$?" = "2" ]; then pass bad-regex; else fail bad-regex "an invalid regular expression did not exit 2"; fi
+
+# Reviewer slots (#227): the tree fixtures/subagent-cost/resumes holds session A (5 runs) and session B (1 run).
+# A: a1 8 requests, no report, resumed by a SendMessage in the parent transcript; a2 5 requests ending in a hand-back;
+# a3 3 requests, no report, a later user message and 2 more requests (resumed in the run); a4 same type and fork as a3
+# (a re-dispatch), 2 requests and a hand-back; a5 a general-purpose "(fallback)" run, 3 requests and a verdict.
+# 23 requests of 100 weight each: billed weight 2300; slots 5 - 1 - 1 = 3; 2300 / 3 = 766.67.
+RROOT="$SCRIPT_DIR/fixtures/subagent-cost/resumes/projects"
+SA="sess-A-$MARKER"
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session "$SA" --json >"$WORK/res8.json" 2>"$WORK/res8.err"
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 5 --session "$SA" --json >"$WORK/res5.json" 2>"$WORK/res5.err"
+if python3 -I - "$WORK/res8.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+want = {"runs": 5, "runs_at_limit": 1, "runs_at_limit_unreported": 1, "runs_resumed": 3, "resume_requests": 2,
+        "reported_first_segment": 3, "runs_redispatched": 1, "runs_fallback": 1, "slots": 3,
+        "billed_weight_per_slot": 766.67, "max_turns": 8}
+bad = {k: (r["resumes"].get(k), v) for k, v in want.items() if r["resumes"].get(k) != v}
+sys.exit(1 if bad or r["billed_weight"] != 2300.0 else 0)
+PY
+then pass resumes; else fail resumes "the figures differ: $(head -c 300 "$WORK/res8.err")"; fi
+
+# max-turns: the limit that the caller names decides runs_at_limit (a2 has 5 requests)
+if python3 -I - "$WORK/res8.json" "$WORK/res5.json" <<'PY'
+import json, sys
+a, b = (json.load(open(p))["resumes"] for p in sys.argv[1:3])
+sys.exit(0 if (a["runs_at_limit"], b["runs_at_limit"]) == (1, 2) and b["runs_at_limit_unreported"] == 1 else 1)
+PY
+then pass max-turns; else fail max-turns "--max-turns 5 did not give a larger runs_at_limit than 8"; fi
+
+# resumes-needs-args: --resumes without --max-turns, and without --session, exits non-zero
+python3 -I "$TOOL" --root "$RROOT" --resumes --session "$SA" >/dev/null 2>&1; rc1=$?
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 >/dev/null 2>&1; rc2=$?
+if [ "$rc1" -ne 0 ] && [ "$rc2" -ne 0 ]; then pass resumes-needs-args; else fail resumes-needs-args "exit codes $rc1 and $rc2"; fi
+
+# session: --session keeps only the named session (A has 5 runs, B has 1, C has 4, D has 2, E has 3, F has 2; the default prefix keeps A: 4 runs, C: 4, D: 2, E: 3 and F: 2)
+python3 -I "$TOOL" --root "$RROOT" --json >"$WORK/all.json" 2>/dev/null
+python3 -I "$TOOL" --root "$RROOT" --session sess-B --json >"$WORK/onlyb.json" 2>/dev/null
+if [ "$(json_get "$WORK/all.json" runs)" = "16" ] && [ "$(json_get "$WORK/onlyb.json" runs)" = "1" ]; then pass session; else fail session "--session did not keep only the named session"; fi
+
+# no-leak-resumes: the marker is in the parent transcript prompt, the run prompts and the folder names
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session "$SA" >"$WORK/resout.txt" 2>"$WORK/reserr.txt"
+if grep -q "$MARKER" "$WORK/res8.json" "$WORK/res8.err" "$WORK/resout.txt" "$WORK/reserr.txt" "$WORK/all.json"; then
+  fail no-leak-resumes "the output holds transcript text or a name"
+elif grep -q "Reviewer slots" "$WORK/resout.txt"; then pass no-leak-resumes; else fail no-leak-resumes "the text mode has no slots line"; fi
+
+# two-sessions: the re-dispatch key holds the session. b1 (session B) has the same type and parent as a1 (session A, no
+# report) and starts later, but it is not a re-dispatch of a1. 6 runs - 1 (a4) - 1 (a5) = 4 slots.
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session "$SA" --session sess-B --json >"$WORK/two.json" 2>/dev/null
+if python3 -I - "$WORK/two.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (6, 1, 4) else 1)
+PY
+then pass two-sessions; else fail two-sessions "a run of session B was counted as a re-dispatch of session A"; fi
+
+# no-parent-key and mid-run-verdict: session C has no parentAgentId. c1 and c2 ("(retry)") are one slot, c3 is round 2 and
+# stays its own slot, and c4 only says "I lean to APPROVE" in a mid-run text, so it is unreported.
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 2 --session sess-C --json >"$WORK/c.json" 2>/dev/null
+if python3 -I - "$WORK/c.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (4, 1, 3) else 1)
+PY
+then pass no-parent-key; else fail no-parent-key "the key of a run with no parent is wrong"; fi
+if python3 -I - "$WORK/c.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs_at_limit"], r["runs_at_limit_unreported"], r["reported_first_segment"]) == (3, 3, 1) else 1)
+PY
+then pass mid-run-verdict; else fail mid-run-verdict "a mid-run verdict word counted as a report"; fi
+
+# parent-and-round: session D has two rounds under one parent (pD). d1 (round 1) has no report, d2 (round 2) reports.
+# The description is in the key, so d2 is its own slot and not a re-dispatch of d1.
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 2 --session sess-D --json >"$WORK/d.json" 2>/dev/null
+if python3 -I - "$WORK/d.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (2, 0, 2) else 1)
+PY
+then pass parent-and-round; else fail parent-and-round "two rounds under one parent were not two slots"; fi
+
+# structured-output and no-key-run: session E. e1 reports through a StructuredOutput call at the limit, so it is reported.
+# e2 and e3 have neither a parent nor a description: e2 has no report, e3 reports, and e3 is not a re-dispatch of e2.
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 2 --session sess-E --json >"$WORK/e.json" 2>/dev/null
+if python3 -I - "$WORK/e.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs_at_limit"], r["runs_at_limit_unreported"], r["reported_first_segment"]) == (1, 0, 2) else 1)
+PY
+then pass structured-output; else fail structured-output "a StructuredOutput report was not counted"; fi
+if python3 -I - "$WORK/e.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (3, 0, 3) else 1)
+PY
+then pass no-key-run; else fail no-key-run "a run with no parent and no description was matched as a re-dispatch"; fi
+
+# no-such-session: a session ID with no folder gives zero slots and no crash
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session no-such-session --json >"$WORK/none.json" 2>/dev/null; rcn=$?
+if [ "$rcn" -eq 0 ] && python3 -I - "$WORK/none.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if r["runs"] == 0 and r["slots"] == 0 and r["billed_weight_per_slot"] is None else 1)
+PY
+then pass no-such-session; else fail no-such-session "exit $rcn or wrong figures"; fi
+
+# stampless-last (#227): f1 has timestamps and no report; f2 has none, reports, and shares the fork of f1.
+# f2 must sort after f1, so it counts as a re-dispatch: 2 runs - 1 = 1 slot.
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session sess-F --json >"$WORK/stampless.json" 2>/dev/null
+if python3 -I - "$WORK/stampless.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (2, 1, 1) else 1)
+PY
+then pass stampless-last; else fail stampless-last "a run with no timestamp swapped the re-dispatch pair"; fi
+
+# session-none: an unknown session warns and exits 0
+python3 -I "$TOOL" --root "$RROOT" --session no-such-session >/dev/null 2>"$WORK/nosess.err"; rc1=$?
+if [ "$rc1" = "0" ] && grep -q "no run matched" "$WORK/nosess.err"; then pass session-none; else fail session-none "rc=$rc1 or no warning"; fi
+
+# resumes-label-regex: --resumes with a valid --label-regex exits 2 with the mix message
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session sess-F --label-regex 'grumpy' >/dev/null 2>"$WORK/mix.err"; rc2=$?
+if [ "$rc2" = "2" ] && grep -q "do not mix" "$WORK/mix.err"; then pass resumes-label-regex; else fail resumes-label-regex "rc=$rc2 or no mix message"; fi
+
 echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
 [ "$FAILURES" -eq 0 ]
+

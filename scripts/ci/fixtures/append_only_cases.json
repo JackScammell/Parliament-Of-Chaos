@@ -1,0 +1,60 @@
+[
+  {
+    "path": "CHANGELOG.md",
+    "append_only": [],
+    "expected": true
+  },
+  {
+    "path": "./CHANGELOG.md",
+    "append_only": [],
+    "expected": true
+  },
+  {
+    "path": "docs/CHANGELOG.md",
+    "append_only": [],
+    "expected": true
+  },
+  {
+    "path": "changelog.md",
+    "append_only": [],
+    "expected": true
+  },
+  {
+    "path": "CHANGELOG.md.bak",
+    "append_only": [],
+    "expected": false
+  },
+  {
+    "path": "README.md",
+    "append_only": [],
+    "expected": false
+  },
+  {
+    "path": "README.md",
+    "append_only": [
+      "README.md"
+    ],
+    "expected": true
+  },
+  {
+    "path": "./README.md",
+    "append_only": [
+      "README.md"
+    ],
+    "expected": true
+  },
+  {
+    "path": "docs/README.md",
+    "append_only": [
+      "README.md"
+    ],
+    "expected": false
+  },
+  {
+    "path": "src/a.js",
+    "append_only": [
+      "README.md"
+    ],
+    "expected": false
+  }
+]

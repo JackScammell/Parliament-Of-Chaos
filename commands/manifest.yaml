@@ -266,6 +266,13 @@ commands:
     skill_surface: true
     effort: medium
     category: codebase-analysis
+  - name: scry
+    status: experimental
+    owner: senior-council
+    skill_surface: true
+    effort: medium
+    category: codebase-analysis
+    notes: "Sweeps a folder and writes docs/findings/<date>-<subject>.md, grouped into patterns with a ward draft for each; fixes nothing (#122)."
 
   # --- Discovery ---
   - name: list-agents
@@ -457,6 +464,13 @@ commands:
     effort: medium
     category: operations
     notes: Aggregates activity.jsonl into per-agent invocation counts.
+  - name: log-notes
+    status: experimental
+    owner: senior-council
+    skill_surface: true
+    effort: low
+    category: operations
+    notes: Logs the review notes of one pull request as one checklist issue and leaves out Known limits (#229).
 
   # --- Observability & Cost additions (Tier 3 — v1.12.0) ---
   - name: telemetry-query
@@ -487,6 +501,20 @@ commands:
     effort: medium
     category: observability
     notes: "Weekly report from the quest logs of closed issues: slow stages, loops at their limit, repeat fallbacks, plus LSP/MCP plugins that could help; changes nothing (#131)."
+  - name: legend-lore
+    status: experimental
+    owner: senior-council
+    skill_surface: true
+    effort: medium
+    category: observability
+    notes: "Chat summary of what past sessions of this repository learned on a subject; reads local session records through src/lore/lore.py, redacted and capped; writes no file (#123)."
+  - name: reckoning
+    status: experimental
+    owner: senior-council
+    skill_surface: true
+    effort: medium
+    category: observability
+    notes: "Finds where the person corrected the agent since the last run and writes one report in docs/findings with a proposed change for each group; reads local session records through src/lore/lore.py, checked before the report is kept; proposes only (#123)."
 
   # --- Ops & Lifecycle additions (Tier 4 — v1.13.0) ---
   - name: session-snapshot

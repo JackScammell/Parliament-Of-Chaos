@@ -17,6 +17,7 @@ CLEAN charter version: 1\nmerge:\n  allowed: true\n  when: [plain_approve, known
 CLEAN charter
 CLEAN charter merge:\n  max_bot_rounds: null\nbot:\n  wait_minutes: 30\n  max_rounds: 3
 CLEAN charter cleanup:\n  after_merge: false
+CLEAN charter scry:\n  confluence_space: DD
 # The session section (#142): the hook reads session.naming with awk. Fixture case 20 compares it with PyYAML.
 CLEAN charter session:\n  naming: false
 CLEAN charter session:\n  naming: "false"
@@ -29,6 +30,7 @@ unknown-key charter dungeon_master:\n  labl: x
 # trial is a real section since #120: its unknown keys warn.
 unknown-key charter trial:\n  anything: goes
 CLEAN charter review:\n  max_mutations: 15\nloops:\n  max_rounds: 1\n  max_fix_rounds: 1\nbatch:\n  max_issues: 3
+CLEAN charter batch:\n  append_only: [README.md, docs/CHANGES.md]
 CLEAN template version: 1\nmerge:\n  allowed: false\n  when: [plain_approve]
 
 # The template turns merges on, or leaves the setting out.

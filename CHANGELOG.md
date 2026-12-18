@@ -24,8 +24,211 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Every command that uses this agent loses web and MCP access through it. Known limit: a small
   dedicated read-only agent for the file guess would avoid this; it is a follow-up.
 
+## [1.45.0] - 2026-12-18
+
 ### Fixed
 
+- **/chaos:quest test: the code agent source check reads the whole helper body (#260).** A line break or a renamed parameter in `runCodeAgent` no longer fails the check. It still fails when the flag is set after the agent starts, outside the helper, inside a nested block, or not as its own statement.
+- **/chaos:quest test: the cost test no longer fails on a harmless label use in `noteUse` (#258).** The source-text ban on `o.label` is gone. Cases a to e still prove that only `opts.quest` owns a call.
+- **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
+- **/chaos:quest test: the code-agent source check finds the call that receives the options (#262).** Before, the check took the nearest call name before each options helper, so a valid call nearby could hide a wrong call, or a wrong call nearby could fail a valid call. The check now reads the source and finds the exact call that holds the helper. The sync resolve check does the same. The scan runs over the masked text of #261, so it has no lexer of its own. New self-tests cover both cases. Only the test harness changes; the quest code is the same.
+- **/chaos:quest test: the code agent source check ignores prompt text (#261).** `scripts/ci/quest_harness.mjs` now blanks strings, template text, regex literals and comments before it looks for `timed(`, `runCodeAgent(`, `runFixer(` and `builderOpts(`, also for the sync resolve check. A call name inside a prompt no longer fails the check or hides a real problem. New self-tests show both cases. A harness guard fails when `scripts/ci/call_scan.mjs` has its own lexer next to `scripts/ci/mask_js.mjs`.
+
+### Changed
+
+- **/chaos:quest test: three harness comments sit above the lines they describe (#271).** Comments only; the code does not change.
+- **/chaos:quest: `plan_ready` file paths are checked (#227 branch).** `validPlanReady` in `src/workflows/quest.js` now needs every entry of `files` to pass `isSafeRelPath` (a relative path with no `..`). A plan that lists an unsafe path is rejected as not valid. This is not part of the turn limit; it came with the #226 plan-question work on this branch.
+- **The grumpy reviewers get 8 turns and a written turn plan (#227).** Each of the 12 reviewers had `maxTurns: 5`. Now it is 8, and each Fan-Out Contract says: stop reading by turn 6, then write the report. The quest tells its plugin reviewers the same limit. `conformance.py` fails when a reviewer has another limit or no turn plan. `subagent_cost.py` has three new options (`--session`, `--max-turns`, `--resumes`; `--resumes` does not mix with `--label-regex`, a `--session` ID that matches no run warns, and a run with no timestamp sorts last) and counts reviewer slots (runs, runs at the limit, resumes, re-dispatches, fallbacks); `review_wakes.py` has `--session`. Baseline with `--max-turns 5` on the two sessions of the issue: 89 runs, 46 at the limit (34 of them with no report), 35 resumed, 0 re-dispatched, 0 fallbacks, 89 slots, billed weight per slot 186611.52. Main session in the same sessions (26 review runs): 293 requests, 277 wake requests, 63735127 cache-read tokens. The controlled replay (limit 5 against limit 8 on one PR head) needs live review sessions and is not run yet; a later CHANGELOG entry records its two figures. Check then: `subagent_cost.py --resumes --max-turns 8 --session <id>`; go back to `maxTurns: 5` or 6 when the cost per slot (`billed_weight_per_slot` plus the weighted main-session cache reads per slot from `review_wakes.py --session <id>`) rises by more than 10%, or when `wake_requests` per slot rises.
+- **/chaos:quest test: the stash warning test makes its stop with the Stop class of the run (#263).** The `#200` case no longer gives bad input to `argsBlock` to get a `Stop`. It makes the `Stop` through the `mainMark` test seam, so the stop is the class that the run catches.
+- **/chaos:quest test: the stale-head warning test runs the code (#265).** The warning text is now in the helper `staleHeadNote()`, which gets only the git head. The quest-run test checks the exact warning. The warning text does not change.
+- **/chaos:quest test: the cost tests use the round count from the review rules (#272).** Every test in `scripts/ci/quest_harness.mjs` that runs a whole quest now reads the round count and the build-start count from the review rules (the contracts). The fixed 3 and 5 stay only in the pure limit example.
+- **/chaos:quest test: the final stash read tests run the control quest once (#264).** The five #201 cases share one control run, and a new check proves that it ran once.
+- The quest adds each ticked follow-up box to the same checklist issue (marker `chaos:notes pr=<n>`), not to one issue for each box. An id that an older run raised as its own issue is not added again.
+- Ward keys of findings that hold a local path change, because `limit_key` now removes the path first. A ward issue that was posted before this change may get one duplicate ward issue.
+- The checklist issue counts only when its author is the current gh user. A ticked follow-up box is added at any severity; an unticked one only when its severity is in `--severity`.
+- The bot read stores the bold title of a review row as `what`, so a Known limit key equals the key of the row.
+- `src/ward/ward.py`: `redact` has a keep-assign mode and the `/private/`, `/tmp/` and `/var/folders/` rule, and `limit_key` removes local paths first, as `quest.js` does. New shared vectors `redact_keep_assign`.
+- **CI: the slow two-copy trial test runs in its own Gate job and only when needed (#224).** The hook-fixture job finishes in about 40 seconds, not about 4.5 minutes. The new `trial-fixture` job holds the two-copy trial test and the two small trial tests that read the same files. On a pull request it runs them only when a file that they read changed (`src/trial/`, `scripts/ci/trial_*`, `scripts/ci/fixtures/trial_*`, `scripts/ci/pictures_fixture.sh`, `src/workflows/quest.js` or the Gate workflow; see `scripts/ci/trial_needed.sh`); otherwise it passes in seconds. A push to main and a manual run always run them. A tag run now runs only the new `release-version` job: the tag must match `plugin.json`, and the tagged commit must be on main (`scripts/ci/tag_on_main.sh`). Wait for a main Gate run that passed before you publish a tag. New conformance check `gate-trial-split`. After the merge, the owner adds `trial-fixture (two-copy /chaos:trial test)` to the required checks of the main ruleset.
+- **/chaos:quest: the quest no longer asks the review bot to review a commit it already reviewed (#223).** The rerun comment is posted only after a new commit. When every bot finding becomes a Known limit and there is no new commit, the bot round ends `known-limits` with no rerun comment. The quest posts `/council --force` when the bot gave no readable findings, when a fix round made no commit but left findings open, and for a resumed round-limit draft. Release this quest version before the review bot starts to skip same-commit requests; the bot must accept `--force`.
+- **/chaos:quest test: the tool cap reserve checks read the real numbers (#257).** The two reserve numbers are now named constants in the quest code. The docs check builds the guide sentence from them, so a change to the numbers fails the check until docs/quest.md changes. The budget cases in the harness also read them. The quest behaves the same.
+- **/chaos:quest test: the agent count test uses the real function (#259).** The `#213 noteUse` case in `scripts/ci/quest_harness.mjs` now gets the real `noteUse` through the `mainMark` test seam, so it keeps no hand-kept list of outside names. A new outside name in `noteUse` no longer breaks the test. Every sub-case reports a throw as one line that names the error, for example the missing name. The test seam gets three more fields: `noteUse`, `quests()` and `runUse()`.
+
+### Added
+
+- **/chaos:quest: the plan stage asks its open questions early, and the person can accept the defaults (#226).** In an interactive session the quest stops right after the planner, before any review round, when the plan has open questions. The command shows each question in full with its default and asks one question: accept the defaults, or stop. On accept it posts the answers on the issue, and a second run reviews the answered plan, adds a Decisions section and builds, with no new planner. On stop, or when a question has no default, a second run reviews and posts the plan with its questions, with no new planner. Other runs behave as before. The planner and the plan fixer now return the question text with a stable id. The `build_on_defaults` charter option now has a test, and the posted plan says that the quest used the defaults.
+- `/chaos:log-notes <pr>` (#229): one checklist issue for the review notes of a pull request. It reads the newest review bot round, leaves out each note that the PR records as a Known limit (quest hidden entries, prose lines, answered threads), marks a doubtful match as a possible Known limit, and adds only new notes when it runs again. Script: `src/notes/notes_checklist.py`.
+
+## [1.44.0] - 2026-12-18
+
+### Fixed
+
+- **/chaos:quest: the launch warning for the run cost limit names the real count (#256).** The `budget.max_usd` warning now says that it counts each issue of the run, with the number of issues, or one issue because the run is `--sequential`. Before, it said that it counted only the issues that run at the same time. The count does not change.
+- **/chaos:quest: a short read-back head of a round-limit draft is resolved to the full SHA (#254).** The quest asks git in the worktree for the full id (`git rev-parse --verify`) and stores it, so the #196 warning does not show. The quest keeps the #196 warning when git cannot find the commit, when the agent call fails, or when the reply is not a full SHA that starts with the short id. The two failure cases add the run warning `#<n>: pushed head <short> could not be resolved (...)`. The step costs one small agent call, only for a short read-back. The other places that store a pushed head before a bot wait are not changed.
+- **/chaos:moot: a quest that started no reviewers no longer counts as 0 reviewer runs (#217).** The `reviewer_runs` stats now leave out a log with a count of 0, like a log with no count. This also applies to logs that are already posted. Moot reports from before this fix included those zeros, so their `reviewer_runs` median and mean can be lower than a new report for the same window.
+
+### Changed
+
+- **/chaos:quest: a reviewer that approves with notes is done after one round (#180).** Before, that reviewer ran again when a note was Medium. Now the fixer sorts each note into fixed now or follow-up (the new limit kind `follow-up`), and the reviewer is `CLOSED`; the floor still re-checks the fixes of the round. A High note under that verdict still re-runs the reviewer. The quest posts one PR comment that lists the follow-ups with a box to tick for each; a later quest run on the open PR raises one issue for each ticked box. A finding (a note or a REJECT finding) from the security or personal-data reviewer that the fixer does not fix blocks the auto-merge, whatever its kind. The quest log field `reviewer_runs` shows the saving: fewer reviewer starts, with the same number of rounds.
+
+## [1.43.0] - 2026-12-18
+
+### Added
+
+- **/chaos:quest test: whole-run tests for the final stash read (#201).** `scripts/ci/quest_harness.mjs` now runs a whole quest where a diff read is still open when a code agent sets the "final read due" flag, and one where a diff reply has no stash list after a fix. In both, exactly one final stash read follows. Before, only the two small helpers had a test.
+
+### Changed
+
+- **/chaos:quest: the agent count uses only the issue number of a call (#213).** The count no longer reads the issue number from the start of the call label. A call with no issue number counts only for the run. Every quest call names its issue, so the counts do not change.
+- **/chaos:quest: the final stash read is marked as due when a code-changing agent starts (#199).** Before, the quest marked it when it wrote the prompt of that agent. The new helper `runCodeAgent` starts the implementer, the fixers and the sync resolve agent. The harness now checks each code fixer, an implementer that throws, and that every builder call starts through the helper.
+
+### Fixed
+
+- **/chaos:quest: a skipped head check now gives a warning (#196).** When the stored pushed commit is not a full SHA, the run warnings say `#<n>: pushed head <sha> is not a full SHA; ancestry check skipped`. `<sha>` is the first 9 hex characters, `none`, or `invalid`. A full SHA is 40 lower-case hex characters. The quest does not stop. The stale-head warning after a trial now names the head that the quest read from git.
+- **/chaos:trial: `down` ignores a bad settings line, and a check number has one spelling (#197).** `down` no longer stops on a `trial.args` line without a key or an unknown key, so a bad line cannot keep an app up. This also applies to the watchdog. `check <i>` and an `again=<i>` line now refuse a number with a leading zero. A check number has at most 4 digits. `check 0` now ends with `bad-check-index`, not `no-such-check`. An `again=0` or `again=01` line now ends with `bad-again`.
+- **/chaos:quest: a round-limit draft gets the bot re-run comment when the earlier post in the run was for an older commit (#195).** The quest now records the commit of each timed re-run post. A post for an older commit, or a post with no time or no commit, no longer stops the re-run comment before the first wait.
+- **/chaos:quest: a failed final stash read now warns (#200).** When the final stash read of a quest fails or gives no list, the run gives one warning. The warning holds only the issue number. Run `git stash list` in the repository root to check the list yourself.
+- **Build contract: the label in the comparison folder name (#202).** The no-stash rule now says that `<k>` in `<issue-dir>/cmp-<k>` is a label of letters, digits and hyphens. The quest prompt and the build contract use the same words.
+- **/chaos:quest: a round-limit draft no longer calls an unconfirmed trial current (#194).** When the quest cannot read back the commit that the draft push put in the pull request, it now adds a run warning. When a trial ran, the result line ends with "the PR head was not read back, so the trial evidence is not confirmed for it". An upper-case commit id from the read-back now counts as valid. The round-limit note in the pull request body does not change.
+- **/chaos:quest docs: the limit reserve (#212).** The guide now says that one round is 13 calls only with the default review contract and no extra angles, and that the run limits keep back one round for each quest that runs at the time of the check. The old figure of 12 calls left out the trial-files step (#160). The cost example uses the 13-call round, and the guide's launch-warnings bullet says that the warning counts every issue of the run.
+
+## [1.42.0] - 2026-12-17
+
+### Added
+
+- **Review measure and probes (#219).** `scripts/measure/review_wakes.py` and its fixture `scripts/ci/review_wakes_fixture.sh` count requests, wake-ups and tokens per review run. The conformance check `fork-foreground-dispatch` and the probe file `scripts/ci/fixtures/fork_dispatch_probes.txt` guard the new wording. The agent check now forbids `background: true` on any agent.
+
+### Changed
+
+- **Review loops stop at round 2 when only Low findings are open (#221).** This applies to all four loop commands. In `/chaos:quest`, an approving floor reviewer skips the round after a Low-only fix when the trial passes on the fixed head, and the late check after Low-only fixes uses only the floor.
+- **Grumpy reviewers: no `background: true` (#219).** The 12 grumpy reviewers no longer set `background: true`. `/chaos:parliament-monitor` already asks for the background on each call.
+- **/chaos:quest: the trial runs beside the reviewers (#160).** From build round 2, the trial and the reviewers start at the same time, and the round waits for the slower of the two. Build round 1 keeps the trial first, because the tests reviewer runs mutations then. A trial-files step (session model) compares the trial files with the report. Checks-mode trials of different quests can run at the same time. The quest log records trial, trial-files and round times (`trial_seconds`, `files_seconds`, `round_seconds`).
+- **/chaos:quest: a docs-only change after a passed trial runs no trial (#225).** The diff step of each loop round lists the files changed since the head where the trial last passed (with an approved trial-files step), and checks that this head is an ancestor. When they are all docs (`CHANGELOG.md`, `README*.md`, Markdown, rst, AsciiDoc or image files under `docs/` outside `docs/examples/` and `docs/schemas/`, no protected path), and the round's own files are docs too, the pass carries to the new head and no trial runs. Tests, harness files and any other file under `docs/` still run the trial. The round log, the run warnings and the pull request trial block ("**Trial** on `<pass head>`, carried to `<new head>`") say that the trial was skipped. With no earlier pass, a newer failed trial, a non-ancestor pass head, a new scroll or a docs file in `trial.user_paths` (mode `full`), the trial runs as before. Sync and the after stage never carry a pass. The new charter key `trial.docs_carry` (default `true`) turns it off.
+
+### Fixed
+
+- **/chaos:trial test: clearer failures (#193, #204, #205, #206, #209).** When the first wait for a process to end runs out, `scripts/ci/trial_fixture.sh` prints a line that starts `gone: budget spent at <name>`. A later wait that runs out names that first wait, because its fail may only follow from it. The time limits do not change. The test no longer waits the full 15 seconds when its test server has ended: it says that the server ended before it answered. A failed port reservation now says that later port cases may fail because of it. The file header names the reservation folder, `TRIAL_PORT_DIR`. The stub test in `scripts/ci/trial_parallel_stub_fixture.sh` reads its format text into a variable before it prints.
+- **/chaos:trial docs: refusals (#192, #210).** In `docs/trial.md`, each refusal rule of "A failed check runs once more" is its own bullet, and one list names every check refusal code. The results table no longer has a row for a refused check, because a refusal is not a result. The changelog entry for #186 now says that the old result line is gone.
+- **/chaos:quest: stop when a person merges or closes the pull request (#222).** The quest reads the pull request state first in each sync with the base branch, each push and the hand-over, and during each bot wait. A merged pull request ends the quest as `already-merged` (stop reason `pr-merged`), not as a bot timeout; a closed one stops with `pr-closed`. A failed state read goes on as before. Other state text stops a push or sync step; at the hand-over it changes nothing, and the line says so. With `merge.allowed: false` the quest hands over after the bot approves, with no sync and no new bot round. The script, not the wait agent, now decides when a bot wait ends: each wait is a row of Haiku calls of at most 10 minutes (`bot wait <k>: slice <s>`), charged at their real length. When every bot run has completed with no review, one 5-minute grace slice follows, once in each wait. A long wait now costs up to ceil(`bot.wait_minutes` / 10) + 2 Haiku calls (8 at the default 60) instead of one. The `bot-timeout` line now names why the wait ended.
+- **/chaos:quest: the bot wait no longer takes an older review (#235).** The bot wait now also returns the review time, and the script checks the review count, the commit and the review time that the wait returns: when the count is not above the last round, the commit is not the quest head, or the review is not after the re-run comment, the quest waits again and tells the wait to ignore that review. When the bot read refuses a review because it is on another commit, not the newest on the head or not after the re-run comment, the quest also waits again. Each extra wait pauses 60 seconds before its first poll. At most 2 full extra waits in each bot round, and at most 4 in all (a wait that returns in under 60 seconds does not count toward the 2); after that the quest stops with `bot-failed` as before. Before, the quest stopped with `bot-failed` when the wait returned the review of the round before.
+- **/chaos:trial test: a slow runner no longer fails the flaky-check case (#236).** The case "again: checks line 1:flaky with the last row seconds" expected the one more run to take 0 or 1 seconds, so a busy runner that took 2 seconds failed it. The first run now sleeps 6 seconds, and the test checks that the `TRIAL checks` line shows the seconds of the second row and that these are fewer than the seconds of the first row. The other time checks in `scripts/ci/trial_fixture.sh` already allow for a slow runner.
+- **/chaos:parliament-review and /chaos:summon-council: one result for each review run (#219).** The fork now sends its members as foreground `Task` calls (`run_in_background: false`), waits for every one and returns one result. Before, the fork ended early and each reviewer report woke the main session. A member call that returns a background handle is re-dispatched once, then gives `INCOMPLETE` (floor) or is dropped with a notice. A fork that runs out of turns without a verdict for every floor member returns `INCOMPLETE`, and the caller treats it as `INCOMPLETE`, never as an approval.
+
+## [1.41.0] - 2026-12-16
+
+### Changed
+
+- **/chaos:quest: council reviewers do not run the checks again (#220).** When the trial runs the charter checks for the head, the build council reads the trial result and runs no check. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer gets a written turn budget (8 in the plan stage, 10 in the build stage, 10 plus 4 for each mutation, at most 40, for the tests angle in build round 1). The budget is advice, not a hard limit. `scripts/measure/subagent_cost.py` now reads workflow agents (`subagents/workflows/wf_*/`) and has `--label-regex`, `--per-quest` and `--count-bash`, so it reports the turns and the check runs of each quest. The default `chaos:grumpy-` report also counts grumpy reviewers that ran in workflow folders, so its numbers can go up.
+
+### Fixed
+
+- **Forked commands load their lead agent (#228).** The twelve commands with an `agent:` line now name the agent with the plugin name (`chaos:senior-council`, `chaos:deliberation-conductor`, `chaos:project-oracle`, `chaos:scope-weaver`). A bare name did not load, so the command ran as a general-purpose agent with no turn limit and the wrong effort. The forked commands hand each file, `git` and `gh` step to a helper agent, because the lead agent has only Task calls. The helpers work on the checkout by absolute path. New conformance check 15 (`command-agents`) fails when an `agent:` line has no `chaos:` prefix or names an agent that does not exist. It also checks the lead agent tools note against the agent files.
+
+## [1.40.0] - 2026-12-15
+
+### Added
+
+- **/chaos:quest: a draft pull request at the build round limit (#164).** When the build review loop stops at the round limit, the quest pushes the branch and opens a draft pull request. The open findings are Known limits, and a note at the top blocks the automatic merge until a person deletes it. A Critical finding stops the push. A High finding from a security, personal-data or standards reviewer stops it too, and so does a silent security, personal-data or standards reviewer. The quest does not wait for the review bot.
+- **/chaos:quest and the build contract: never use git stash (#173).** Every worktree shares one stash list with your own checkout. The build contract now forbids `git stash` for builders and fixers, and gives a throwaway detached worktree inside the issue folder for a with-and-without comparison. The quest writes the rule into its build, fix and merge prompts. It reads the stash list in steps that already run, plus one short read when a quest ends right after a fix or a conflict resolve, and warns when an entry is added or removed. A removed entry from before the run comes with the command to restore it.
+- **/chaos:trial test: a test for the two-copy trial test (#186).** `scripts/ci/trial_parallel_stub_fixture.sh` runs the two-copy test against stub copies. Each failure rule, the two port rules included, fails at least once, and a good pair passes. `trial_fixture.sh` now ends with one result line from `RESULT_FMT` (`passed=`, `failed=`, `skipped=`), and the two-copy test reads only that line. The new line `trial fixture: passed=N failed=N skipped=N seconds=N` replaces the old form `N passed, N failed (Ns)`.
+- **/chaos:quest: agent and cost limits (#183).** The charter can limit the agents and the estimated cost of each issue and of the whole run (`budget.*`). The defaults are 250 agents for each issue and 500 for the run, down from 1,000. The run shows the agents and the estimated cost after each stage, and warns at launch when a cost limit cannot work.
+
+### Changed
+
+- **/chaos:quest and /chaos:moot: the quest log counts reviewer agents (#182).** Each review loop entry has `reviewers`, and the log has `reviewer_runs`: the reviewer agents that started in this run. Retries, fixer and panel picker agents are not counted. `/chaos:moot` shows the total, the median and the mean of `reviewer_runs` for the newest log of each issue; an old log with no count is left out. The rule that a reviewer that approved does not run again after round 1 was already in place (#155), so it is not changed.
+
+### Fixed
+
+- **/chaos:quest: a stale head no longer blocks the build loop (#162).** Each loop round now reads the worktree head from git with the diff, and the quest uses that head, not the head that the fixer or the implementer reports. A trial that ran on another head than the quest expected is no longer a `trial:report` finding: the quest reads the head from git once more. When git and the trial agree, the result stands; when the head moved after the trial, the trial runs once more. When the heads still differ, and always in sync and before a merge, the trial result is "blocked": check findings from that run stay, the pull request block says so, and the merge gate still needs a trial pass on the PR head. When git shows another branch, or a HEAD that does not follow the last pushed commit, the quest stops with the new reason `worktree-moved`, pushes nothing and changes nothing in the worktree.
+- **/chaos:quest and /chaos:trial: a failed check runs once more (#163).** One red check result no longer becomes a High finding at once. `trial.sh check <i> --again` runs a failed check exactly one more time, only right after its own fail, at most once for each check and at most 2 times in one trial run. The script decides what counts, not the agent. A check that fails and then passes is `flaky`: it is not a finding, so the quest can open the pull request, but a flaky check stops the automatic merge ("flaky trial check: needs a person"). A `TRIAL checks` line that the quest cannot read now also stops the automatic merge. A check that fails two times, or times out, is still a High finding. `/chaos:quest` allows only the checks that passed (or were flaky) in its last trial, so a real failure in a fix loop costs no extra time. A plain second `check <i>` in the same run is now refused (`check-<i>-ran`), so a fail can no longer turn into a pass with no mark in one trial run. A flaky check shows in the pull request trial block, the run warnings and the quest log (`flaky_checks`). The build contract tells builders and fixers to run a failed check once more before they change code for it. The trial test "a hanging ready leaves nothing" now waits by the clock (up to 20 seconds), not by a count of tries, so a slow machine no longer fails it.
+- **/chaos:trial test: two copies can run at the same time (#174).** The test processes now carry a run token in their name, so one copy no longer sees or stops the processes of another copy. The fallback clean-up stops processes by PID, and only those with this copy's exact name. `scripts/ci/trial_parallel_fixture.sh` runs two copies at once in the Gate. The Gate step now runs this script in place of `trial_fixture.sh`, and its time limit goes from 4 to 6 minutes.
+- **/chaos:trial test: two copies no longer pick the same port (#185).** Each copy of `scripts/ci/trial_fixture.sh` reserves its app port in a shared folder before it starts the test app, and the port cases check that the app that answers is the app of this copy. `scripts/ci/trial_parallel_fixture.sh` gives both copies a fresh reservation folder and checks that it is empty at the end.
+
+## [1.39.0] - 2026-12-14
+
+### Added
+
+- **`/chaos:reckoning` (#123), experimental.** Finds the places where the person corrected the agent since the last run (an interrupt, a refused tool call or a cue word), groups them and writes `docs/findings/<date>-reckoning.md` in the shared findings format. Each group with 2 or more corrections in 2 or more sessions gets one proposal: a skill change, memory text or a `ward` issue. It only proposes: it never edits a skill, writes memory, raises an issue or commits. `src/lore/lore.py` gains `corrections`, `marker` and `check-report`. The marker (the end of the last clean run) is one local file under the plugin data folder, mode 600, and it moves forward only after a clean report. `check-report` blocks copied transcript text (8 or more words), anything `redact()` changes, session ids, phone numbers, NI numbers and full dates before the report is kept. Code cannot detect a name in the model's own words: read the report before you commit it.
+- **`/chaos:legend-lore` (#123), experimental.** Summarises what past sessions of this repository learned on a subject: decisions, what failed, what worked and open threads. It answers in the chat and writes no file. A new script, `src/lore/lore.py`, is the only code in legend-lore and reckoning that opens session records. It reads only records of this repository and its worktrees, only regular files and no tool output. It removes secrets, web addresses (URLs), home-folder paths and e-mail addresses with the shared `redact()`, cuts each turn to 600 characters and passes at most 20 KB to the model. The command quotes no transcript text and names no person. The corrections report (`/chaos:reckoning`) follows in a second pull request.
+- **`/chaos:scry` (#122), experimental.** Sweeps a folder and writes `docs/findings/<date>-<subject>.md`: an "In short" section, then findings grouped into patterns with a count for each, and a `ward` draft for each pattern. Fixes nothing, never commits, opens no pull request. Optional Confluence copy (charter key `scry.confluence_space`). `/chaos:moot` now uses the shared report format in `src/findings/`. A PEM private-key block is now redacted in `redact()`. `ward` now treats a `sensitive` value that is present and not a JSON boolean as sensitive (fail closed), so `/chaos:quest` can drop more rows on a public repo. A missing or null value counts as false.
+- **/chaos:quest: accept a draft plan at the round limit (#159).** When the plan loop
+  stops at the round limit (`plan-not-converged`), the quest now posts the plan as a
+  draft plan. The first line is `<!-- chaos:quest plan-draft rev=<k> parts=<m> -->`, so
+  no run treats it as an agreed plan. The open findings are listed as Known limits
+  (kind `owner-decision`), and a reviewer with no result is a Medium entry. A person
+  accepts it with a reply `/accept-plan` posted after the newest draft plan; the next
+  run then starts at Capture. With `--accept-plan [<n>]`, the same run starts at
+  Capture. Until then a run skips the issue with `plan-draft-waiting`.
+  A plan with an open Critical finding is not posted. `/chaos:trial` also uses an
+  accepted draft plan. A Known limits entry with no file now absorbs a `repeat_of`
+  finding only when that finding also has no file.
+
+- **Ward pass: repeated review findings raise a `ward` issue (#121).** When one kind of
+  review finding repeats on 2 or more different pull requests, issues, branches or
+  commits, `/chaos:quest` and `/chaos:parliament-review` raise an unassigned `ward`
+  issue that proposes a guard, or comment on the open one. Off by default: set
+  `ward.enabled: true` in the charter. This is the one issue type that a review files
+  automatically. Conformance check 14 is renamed from `moot-chain` to `fixture-chain`,
+  because it now guards the ward fixture too.
+
+### Changed
+
+- **/chaos:quest: the bot-fix loop reviews only the fix (#157).** A bot-fix reviewer now keeps
+  only the findings in the files that the fix changed, plus every High and Critical finding. Each
+  other Medium or Low finding goes to Known limits once, as `out-of-scope`, with the reviewer that
+  raised it. An out-of-scope point from a security or personal-data reviewer also blocks the
+  auto-merge, so a person reads it (this changes the plan default for open question 4). The three council angles run only when the fix changes code, not when it changes only
+  docs or tests. The panel is the floor plus at most one more reviewer (new key
+  `panel.bot_fix_max_in_loop`, 3). The default `loops.max_fix_rounds` is now 2, not 5.
+
+- **/chaos:quest: batches build in parallel when quests share only append-only files (#156).**
+  `CHANGELOG.md` no longer makes two quests wait for each other. The new charter key
+  `batch.append_only` names more such paths. When quests still run in order, the run logs the
+  files that caused it before the build and returns them as `order_reasons`. The new option
+  `--parallel` builds every quest at once.
+- **/chaos:quest: review loops stop on Low-only findings (#155).** From loop round 3
+  (`low_stop_from_round`), a plan, build or bot-fix loop stops when every open finding
+  is Low (`low-only`). The quest writes each Low to Known limits with the reason
+  "Low, after round N". A `REJECT` never triggers the stop, and a cap below 3 moves
+  the stop to the cap. From loop round 2 (`rerun_from_round` is now 2), a reviewer
+  runs again only with an open Medium or higher finding, a `REJECT`, or no usable
+  result; the floor always runs. A reviewer that does not run again is recorded as
+  `CLOSED`, never as an approval, and a loop that ends this way passes as
+  `closed-approve`. The quest log has a new `low_limits` count, and /chaos:moot no
+  longer counts automatic Low limits toward `many-limits`.
+- **/chaos:setup-charter: fewer and better questions (#154).** It asks question 16 once for each
+  server name, keeps the server names that the person typed, finds branch names such as
+  `fix/issue-12-…`, lists every pull request skill, and does not recommend `checks` after a `deny`
+  or `data-store` row.
+
+### Fixed
+
+- **/chaos:quest: a stop with unpushed local commits says so (#154).** When a stop or an error leaves
+  local commits that no push covered, the result line ends with `unpushed local commits after <sha>;
+  run /chaos:quest #<n> again to review and push them`. Quest still never pushes on a stop. The quest
+  log has a new `unpushed_fixes` value.
+- **/chaos:quest: a reviewer that crashes is retried once and named (#154).** A reviewer agent that
+  throws is run again (a fixer, push or post agent is not). The result line, the pull request and the
+  quest log name the crash (`crashes`), and a reviewer with no result shows as `NONE` in the verdicts.
+- **/chaos:quest: Known limits show no local path (#154).** A plan finding shows as `plan.md`, a code
+  finding with a path relative to the worktree, and any other absolute path as its file name. The
+  entry is matched on the normalised path, so a reloaded limit still matches a new finding.
+- **/chaos:quest: Step 9 posts only the log of this run (#154).** New `quest_log.py extract` reads the
+  log of one quest from the run output and writes no file when it is missing. `render --expect-stop`
+  refuses a log of another run. Step 9 removes an old `quest-log.json` first.
+- **/chaos:quest: the work line names answers (#154).** When trusted comments answer the plan's open
+  questions, the work line says `(plan rev <k> + answers)` and quotes no bullet that names a default.
+- **/chaos:trial guard: example and template config copies (#154).** The guard now skips a
+  config file whose name holds `.example.`, `.sample.`, `.template.` or `-template.` (for example
+  `appsettings.example.json`) and lists it. It scans the copy when another file names it. Docs
+  and root CI/CD files do not count, and a symlink is always scanned.
+- **/chaos:quest: bare `off` in `trial.mode` (#154).** The warning now says that YAML reads a bare
+  `off` as `false` and tells the person to write `"off"` in quotes. Quest prints it before the
+  launch. The mode stays `checks`. The charter template writes `"off"` in quotes.
+- **/chaos:quest: bot verdict default (#154).** The default `bot.verdict_regex` now allows a mark,
+  such as an emoji, before the token.
+- **/chaos:quest: plan reviewers read `origin/<base>` (#158).** The plan stage reads a
+  read-only detached worktree of the base branch, not the local checkout. The quest
+  warns when the checkout is behind.
 - **/chaos:quest and /chaos:trial: real check times (#146).** `trial.sh status` now
   prints one more line, `TRIAL checks <i>:<status>:<seconds> ...`, before the
   `TRIAL status` line. The trial agent copies it, and /chaos:quest takes the check
@@ -1567,6 +1770,13 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.45.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.44.0...v1.45.0
+[1.44.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.43.0...v1.44.0
+[1.43.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.42.0...v1.43.0
+[1.42.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.41.0...v1.42.0
+[1.41.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.40.0...v1.41.0
+[1.40.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.39.0...v1.40.0
+[1.39.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.38.0...v1.39.0
 [1.38.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.37.0...v1.38.0
 [1.37.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.36.0...v1.37.0
 [1.36.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.35.0...v1.36.0

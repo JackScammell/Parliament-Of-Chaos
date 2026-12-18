@@ -61,9 +61,11 @@ next to the result when the two differ: `**Main-thread effort**: high (source: t
 session is medium)`.
 
 **Forked commands.** A command with `context: fork` and an `agent:` line runs as a separate
-agent. Examples: `/parliament-review`, `/summon-council` and `/implement-task-list` declare
-`effort: high` and run as `senior-council` (`effort: medium`); `/debate-topic` declares
-`effort: high` and runs as `deliberation-conductor` (`effort: medium`). No changelog entry and
+agent. Every `agent:` line carries the plugin name (`chaos:<name>`), because a bare name does
+not load and the fork would run as general-purpose (conformance check 15). Examples:
+`/parliament-review`, `/summon-council` and `/implement-task-list` declare `effort: high` and
+run as `chaos:senior-council` (`effort: medium`); `/debate-topic` declares `effort: high` and
+runs as `chaos:deliberation-conductor` (`effort: medium`). No changelog entry and
 no local record proves which line wins. When `--effort` is absent and the two lines differ:
 
 - Show both: `**Orchestrator effort**: high or medium (command line vs agent line; not verified)`.
@@ -275,7 +277,8 @@ A *part* is the main thread or one agent.
      USD can be wrong.
 - **The run to come** (`estimate`): the agent's `model:` line. A forked command
   (`context: fork`) runs its main thread as the command's `agent:`, so use that agent's
-  `model:` line. Both orchestrators are `inherit` today.
+  `model:` line. Both orchestrators are `inherit` today. Remove the `chaos:` prefix from the
+  `agent:` value before you look up `agents/<name>.md`.
 - **The session model** (for `inherit`): the `--session-model <name>` flag on `estimate`.
   Else the `model` attribute on the newest main-thread `api_request` record (one with no
   `agent_id`) in the current session. Else `unknown`.

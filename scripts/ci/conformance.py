@@ -43,10 +43,11 @@ Checks (see --list-checks):
                              NO-FINDINGS) in its own verdict instruction, and
                              instructs no binary approve/reject; and (v1.28.0)
                              its Fan-Out Contract carries the mirrored
-                             blocking-eligibility caps summary
+                             blocking-eligibility caps summary; and (#227) a
+                             turn plan that matches the reviewer maxTurns
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12 and 13 are replayed against the committed
-                             probe corpus in
+                             10, 11, 12, 13, 15, 16, 18 and 19 are replayed against the
+                             committed probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
                              fixtures is a regression anecdote, not a test
@@ -100,7 +101,7 @@ Checks (see --list-checks):
                              can edit, and both frontmatter readers agree on its
                              model and effort; every panel name is a grumpy
                              reviewer, the floor matches fan-out-policy.md and
-                             the verdicts match output-standards.md; the four
+                             the verdicts match output-standards.md; the five
                              commands cite the contracts they use; no command
                              keeps its own copy (no reviewer names, angles,
                              panel lists or limit kinds in quest.js, and its
@@ -109,12 +110,53 @@ Checks (see --list-checks):
                              non-floor reviewers or builders); and the build
                              contract prose agrees with its machine block (the
                              Builders table, the work and fixer rules)
- 14. moot-chain            — (#131, #125) scripts/ci/quest_fixture.sh keeps the live
-                             call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1
-                             and bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1,
+ 14. fixture-chain         — (#131, #121, #125) scripts/ci/quest_fixture.sh keeps the live
+                             call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
+                             bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
+                             bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1 and
+                             bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1 and
+                             bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1,
                              each before the final exit "$FAIL" line, so CI runs
-                             the moot and dungeon tests (the id stays moot-chain;
-                             it guards every chained fixture)
+                             the moot, ward, findings, notes and dungeon tests
+ 15. command-agents        — (#228) every commands/*.md `agent:` line is
+                             `chaos:<name>` and agents/<name>.md exists, so a
+                             forked command loads its named agent; a command
+                             with the Lead agent tools note has a lead agent
+                             that lists only Task(...) tools, including
+                             doc-bard, pipeline-engineer and Explore, and
+                             helpers with no `tools:` line; a forked command
+                             with a Task-only lead agent has the note, and all
+                             copies of the note share one text
+ 16. fork-foreground-dispatch — (#219) no detached-dispatch wording in the fork
+                             orchestrator commands, the two orchestrator
+                             agents, agent-standards.md and fan-out-policy.md
+                             (minus its out-of-band watchdog section); the loop
+                             heading and the rule markers are present; the
+                             required commands and senior-council.md name the
+                             foreground dispatch; ORCHESTRATOR_RE in
+                             scripts/measure/review_wakes.py equals
+                             FORK_ORCHESTRATOR_RE; README.md and
+                             parliament-optimize.md do not tell reviewers to
+                             set background: true
+ 17. quest-early-questions — (#226) commands/quest.md Step 9 names
+                             AskUserQuestion, ask_early, plan_ready, the
+                             <!-- chaos:quest answers --> marker and "no
+                             default"; the relaunch item sets a new started_at;
+                             "keep the lock" comes before "Relaunch:"; Step 9
+                             and the args block show { id, question, answer }
+ 18. gate-trial-split        — (#224) in .github/workflows/gate.yml the
+                             trial-fixture job runs the two-copy trial test
+                             behind steps.need.outputs.decision == 'run'; the
+                             need step writes decision= to $GITHUB_OUTPUT and
+                             writes run for every event but pull_request;
+                             hook-fixture no longer runs the two-copy trial
+                             test; every job but release-version skips a tag
+                             run; release-version runs tag_on_main.sh and
+                             holds the plugin.json check
+ 19. log-notes-route       — (#229) review-contract.md names /chaos:log-notes
+                             for a request to log review notes, and the
+                             commands/log-notes.md description holds the
+                             phrase "log the review notes as issues"
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -365,7 +407,7 @@ MAXTURNS_BY_ROLE = {
     "planning": 20,
     "task-executor": 20,
     "specialist": 15,
-    "reviewer": 5,
+    "reviewer": 8,
 }
 MEMORY_BY_ROLE = {  # reviewers accumulate cross-project review taste
     "orchestrator": "project",
@@ -477,6 +519,15 @@ BOM_SCAN_GLOBS = (
     # #131: the moot script and the quest log rule fixtures.
     "src/moot/**/*.py",
     "scripts/ci/fixtures/quest_log_*.json",
+    # #121: the ward script and its procedure file.
+    "src/ward/**/*.py",
+    "src/ward/*.md",
+    # #122: the shared findings report format and its script.
+    "src/findings/*.py",
+    "src/findings/*.md",
+    # #123: the session lore reader.
+    "src/lore/**/*.py",
+    "scripts/ci/fixtures/findings_*.json",
 )
 
 # Check 7: the B6 verdict vocabulary (output-standards.md, fan-out-policy.md B6).
@@ -661,6 +712,9 @@ FM_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:")
 # presence check, not a wording check: when a cap changes, the 12 summaries are
 # updated by hand in the same commit (output-standards.md says so).
 CAPS_MIRROR_MARKER = "blocking-eligibility caps"
+# #227: each reviewer's Fan-Out Contract carries a written turn plan whose
+# numbers follow the reviewer maxTurns: "at most N turns" and a stop turn of N - 2.
+TURN_PLAN_MARKER = "Turn plan: you have at most"
 
 
 def caps_mirror_in_contract(text: str) -> bool:
@@ -673,6 +727,26 @@ def caps_mirror_in_contract(text: str) -> bool:
     """
     heading = FANOUT_HEADING_RE.search(text)
     return bool(heading) and CAPS_MIRROR_MARKER in text[heading.start():]
+
+
+def turn_plan_in_contract(text: str, n: int) -> bool:
+    """Check 7 assertion (f): the turn plan sits inside the Fan-Out Contract.
+
+    True only when, after the heading, the marker is followed by n and the text
+    has "Stop reading by turn {n - 2}", so the plan cannot drift from maxTurns.
+    """
+    heading = FANOUT_HEADING_RE.search(text)
+    if not heading:
+        return False
+    region = text[heading.start():]
+    at = region.find(TURN_PLAN_MARKER)
+    if at < 0:
+        return False
+    plan = region[at:]
+    return (
+        re.match(re.escape(TURN_PLAN_MARKER) + rf" {n}\b", plan) is not None
+        and re.search(rf"Stop reading by turn {n - 2}\b", plan) is not None
+    )
 
 # Checks 4 and 9: the primary plugin's marketplace entry, found BY NAME. Mods
 # are appended to the same plugins[] array; nothing depends on chaos's position
@@ -691,6 +765,7 @@ VERDICT_PROBES = FIXTURES_DIR / "verdict_probes.txt"
 # revertible with the gate staying green. See the header of the file itself.
 VERDICT_REGION_PROBES = FIXTURES_DIR / "verdict_region_probes.txt"
 CAPS_MIRROR_PROBES = FIXTURES_DIR / "caps_mirror_probes.txt"
+TURN_PLAN_PROBES = FIXTURES_DIR / "turn_plan_probes.txt"
 BOM_PROBES = FIXTURES_DIR / "bom_probes.txt"
 # Checks 9 and 10 (v1.29.0): every error branch shown able to fail.
 MARKETPLACE_PROBES = FIXTURES_DIR / "marketplace_probes.json"
@@ -701,9 +776,13 @@ PIN_TABLE_PROBES = FIXTURES_DIR / "pin_table_probes.json"
 MODEL_PRICES_PROBES = FIXTURES_DIR / "model_prices_probes.json"
 # Check 12 (#118): bad and good charters.
 CHARTER_PROBES = FIXTURES_DIR / "charter_probes.txt"
+FORK_DISPATCH_PROBES = FIXTURES_DIR / "fork_dispatch_probes.txt"
 # Check 13's corpus (#127): a good base and patch cases, replayed through
 # contract_errors().
 CONTRACT_PROBES = FIXTURES_DIR / "contract_probes.json"
+# Check 15 (#228): the pure detector cases and a small fixture tree.
+COMMAND_AGENT_PROBES = FIXTURES_DIR / "command_agent_probes.json"
+COMMAND_AGENT_TREE = FIXTURES_DIR / "command_agents"
 
 
 # --------------------------------------------------------------------------
@@ -990,12 +1069,12 @@ def check_agents(root: Path, rep: Report) -> None:
                     f"{{{', '.join(sorted(NO_SPAWN_DISALLOWED))}}}; missing: {', '.join(lacking)}",
                 )
 
-        # background: true on all 12 reviewers, and only on them.
+        # No agent sets background: true. Fork fan-out is foreground; the
+        # monitor command asks for the background on each call.
         bg = fm.get("background", False)
-        if role == "reviewer" and bg is not True:
-            rep.error(p, "reviewer must set background: true")
-        if role != "reviewer" and bg:
-            rep.error(p, f"{role} must not set background: true (reviewers only)")
+        if bg:
+            why = "fork fan-out is foreground" if role == "reviewer" else "no agent sets it"
+            rep.error(p, f"{role} must not set background: true ({why})")
 
         # Check 2 — Fan-Out Contract section on fan-out-capable agents.
         #
@@ -1440,6 +1519,17 @@ def check_reviewer_verdicts(root: Path, rep: Report) -> None:
                 "wording nits become merge blocks",
             )
 
+        # (f) The Fan-Out Contract carries the turn plan, with numbers that
+        # follow the reviewer maxTurns (#227).
+        if not turn_plan_in_contract(text, MAXTURNS_BY_ROLE["reviewer"]):
+            rep.error(
+                p,
+                f"Fan-Out Contract is missing the turn plan ({TURN_PLAN_MARKER!r} "
+                f"{MAXTURNS_BY_ROLE['reviewer']}, with 'Stop reading by turn "
+                f"{MAXTURNS_BY_ROLE['reviewer'] - 2}'). A reviewer without a turn "
+                "plan reads until the limit and returns no report",
+            )
+
         # (b)-(d) Negative — binary pairs, uncompensated gating, and the casing
         # backstops, over EVERY line including frontmatter. Only individually
         # allowlisted frontmatter matches are excused.
@@ -1617,6 +1707,63 @@ def _replay_pin_table_probes(root: Path, rep: Report) -> None:
             )
 
 
+def _replay_command_agent_probes(root: Path, rep: Report) -> None:
+    """Check 15's corpus: `cases` feed command_agent_errors() against the LIVE
+    agent names; the fixture tree feeds check_command_agents() and the replay
+    asserts the exact files that give an ERROR."""
+    where = str(COMMAND_AGENT_PROBES)
+    try:
+        corpus = json.loads((root / COMMAND_AGENT_PROBES).read_text(encoding="utf-8"))
+        cases = corpus["cases"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        rep.error(where, f"probe corpus missing or malformed — check 15 is unproven: {exc}")
+        return
+    if not cases:
+        rep.error(where, "probe corpus contains no probes")
+        return
+    stems = {f.stem for f in (root / "agents").glob("*.md")}
+    for case in cases:
+        got = command_agent_errors(case.get("agent"), stems)
+        want = case.get("expect") or []
+        if not (len(got) == len(want) and all(w in g for w, g in zip(want, got))):
+            rep.error(
+                where,
+                f"case {case.get('case', '?')!r}: check 15 detector drifted — expected errors "
+                f"containing {want or ['(none)']}, got {got or ['(none)']}",
+            )
+    tree = root / COMMAND_AGENT_TREE
+    if not tree.is_dir():
+        rep.error(str(COMMAND_AGENT_TREE), "fixture tree is missing — check 15's file walk is unproven")
+        return
+    sub = Report()
+    check_command_agents(tree, sub)
+    got_files = sorted(Path(path).name for sev, path, _ in sub.rows if sev == "ERROR")
+    want_files = corpus.get("tree_expect_errors")
+    if not isinstance(want_files, list) or not want_files:
+        rep.error(where, "probe corpus has no 'tree_expect_errors' list — check 15's file walk is unproven")
+        return
+    if got_files != sorted(want_files) or sub.count("WARN") != 0 or len(sub.rows) != len(want_files):
+        rep.error(
+            str(COMMAND_AGENT_TREE),
+            f"check 15 file walk drifted: expected ERROR rows for {want_files} and nothing else, "
+            f"got {[(s, Path(p).name) for s, p, _ in sub.rows] or ['(none)']}",
+        )
+    for case in corpus.get("lead_note_cases") or []:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "agents").mkdir()
+            for name, body in case["agents"].items():
+                (Path(tmp) / "agents" / f"{name}.md").write_text(f"---\nname: {name}\n{body}---\n", encoding="utf-8")
+            got = lead_note_errors(Path(tmp), case["lead"])
+        want = case["expect"]
+        if not (len(got) == len(want) and all(w in g for w, g in zip(want, got))):
+            rep.error(where, f"lead note case {case['case']!r}: check 15 drifted — expected errors "
+                             f"containing {want or ['(none)']}, got {got or ['(none)']}")
+    if not corpus.get("lead_note_cases"):
+        rep.error(where, "probe corpus has no 'lead_note_cases' — lead_note_errors is unproven")
+    if not any(fn is check_command_agents for _, _, fn in CHECKS):
+        rep.error(where, "check_command_agents is not in CHECKS — check 15 does not run")
+
+
 def _replay_model_prices_probes(root: Path, rep: Report) -> None:
     """Check 11's corpus. `cases`: each block text and set of model values is
     fed to model_prices_errors(). `markdown_cases`: each sample markdown is fed
@@ -1718,12 +1865,16 @@ def _replay_charter_probes(root: Path, rep: Report) -> None:
         rep.error(where, "probe corpus contains no probes")
 
 
-def _replay_moot_chain_probes(rep: Report) -> None:
+def _replay_fixture_chain_probes(rep: Report) -> None:
     """Check 14's detector: the good file passes; for each call a comment, a
     call without `|| FAIL=1`, a call after the exit line and a missing call
-    give the error; so do a file with no exit line and no file."""
+    each give exactly one error, with the other call lines live; a file with no
+    exit line and a missing file give one error."""
     calls = {
         "moot": 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1',
+        "ward": 'bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1',
+        "findings": 'bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1',
+        "notes": 'bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1',
         "dungeon": 'bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1',
     }
     end = 'exit "$FAIL"'
@@ -1732,30 +1883,30 @@ def _replay_moot_chain_probes(rep: Report) -> None:
         lines = [changes.get(k, v) for k, v in calls.items()]
         return "\n".join(x for x in lines if x is not None) + "\n" + end + "\n"
 
-    cases: list[tuple[str, str | None, bool]] = [("the good file", body(), False)]
+    cases: list[tuple[str, str | None, int]] = [("the good file", body(), 0)]
     for k, v in calls.items():
         bare = v.replace(" || FAIL=1", "")
         cases += [
-            (f"a commented {k} call", body(**{k: "# " + v}), True),
-            (f"a {k} call without || FAIL=1", body(**{k: bare}), True),
-            (f"a {k} call after the exit line", body(**{k: None}) + v + "\n", True),
-            (f"no {k} call", body(**{k: None}), True),
+            (f"a commented {k} call", body(**{k: "# " + v}), 1),
+            (f"a {k} call without || FAIL=1", body(**{k: bare}), 1),
+            (f"a {k} call after the exit line", body(**{k: None}) + v + "\n", 1),
+            (f"no {k} call", body(**{k: None}), 1),
         ]
     cases += [
-        ("no exit line", "\n".join(calls.values()) + "\n", True),
-        ("no file", None, True),
+        ("no exit line", "\n".join(calls.values()) + "\n", 1),
+        ("no file", None, 1),
     ]
-    for name, text, want_error in cases:
+    for name, text, want_errors in cases:
         with tempfile.TemporaryDirectory(prefix="conformance-c14-") as tmp:
             troot = Path(tmp)
             if text is not None:
                 (troot / "scripts" / "ci").mkdir(parents=True)
                 (troot / "scripts" / "ci" / "quest_fixture.sh").write_text(text, encoding="utf-8")
             sub = Report()
-            check_moot_chain(troot, sub)
-            if (sub.count("ERROR") > 0) != want_error:
-                rep.error("check 14 probe", f"moot-chain drift on {name}: expected "
-                          f"{'an error' if want_error else 'no error'}, got {sub.count('ERROR')}")
+            check_fixture_chain(troot, sub)
+            if sub.count("ERROR") != want_errors:
+                rep.error("check 14 probe", f"fixture-chain drift on {name}: expected "
+                          f"{want_errors} error(s), got {sub.count('ERROR')}")
 
 
 def check_probe_corpus(root: Path, rep: Report) -> None:
@@ -1773,8 +1924,12 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_pin_table_probes(root, rep)
     _replay_model_prices_probes(root, rep)
     _replay_charter_probes(root, rep)
+    _replay_fork_dispatch_probes(root, rep)
     _replay_contract_probes(root, rep)
-    _replay_moot_chain_probes(rep)
+    _replay_command_agent_probes(root, rep)
+    _replay_fixture_chain_probes(rep)
+    _replay_gate_trial_split_probes(rep)
+    _replay_log_notes_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -1871,6 +2026,33 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
                 )
         if seen_caps == 0:
             rep.error(c, "caps-mirror probe corpus contains no probes")
+
+    # --- turn-plan probes (check 7 assertion f) -------------------------
+    tp = root / TURN_PLAN_PROBES
+    t = str(TURN_PLAN_PROBES)
+    if not tp.is_file():
+        rep.error(t, "turn-plan probe corpus is missing — check 7 assertion (f) is unproven")
+    else:
+        seen_tp = 0
+        for lineno, expectation, probe in _read_probe_rows(tp):
+            if expectation not in ("PRESENT", "MISSING"):
+                rep.error(t, f"line {lineno}: expectation must be PRESENT or MISSING, found {expectation!r}")
+                continue
+            seen_tp += 1
+            found = turn_plan_in_contract(
+                probe.replace("\\n", "\n").replace("{N}", str(MAXTURNS_BY_ROLE["reviewer"]))
+                .replace("{M}", str(MAXTURNS_BY_ROLE["reviewer"] - 2)),
+                MAXTURNS_BY_ROLE["reviewer"],
+            )
+            if found != (expectation == "PRESENT"):
+                rep.error(
+                    t,
+                    f"line {lineno}: assertion (f) reported "
+                    f"{'PRESENT' if found else 'MISSING'} but the fixture expects "
+                    f"{expectation} — file {probe!r}",
+                )
+        if seen_tp == 0:
+            rep.error(t, "turn-plan probe corpus contains no probes")
 
     # --- BOM probes -----------------------------------------------------
     bp = root / BOM_PROBES
@@ -2461,6 +2643,7 @@ CONTRACT_CITES = {
     "commands/summon-council.md": ("build-contract.md", "review-contract.md"),
     "commands/implement-task-list.md": ("build-contract.md", "review-contract.md"),
     "commands/parliament-review.md": ("review-contract.md",),
+    "commands/scry.md": ("review-contract.md",),
 }
 # Rule 5(d) scans these bodies; the forked commands run as senior-council.
 CONTRACT_COPY_AGENT = "senior-council"
@@ -2469,7 +2652,7 @@ RETIRED_PHRASES = (
     "one delta-focused second pass", "delta-focused second pass", "no third pass",
     "bounded to one delta-focused", "soft-cap band as a", "merge-ready — do not re-dispatch",
     "what terminates that loop", "what makes the loop terminate",
-    "high or critical floor finding becomes a known limit",
+    "high or critical floor finding becomes a known limit", "open medium or higher finding",
 )
 _GRUMPY_RE = re.compile(r"\bgrumpy-[a-z0-9]+(?:-[a-z0-9]+)*")
 # Rule 7: no code runs the forked commands, so each one must keep the wide-panel
@@ -2491,9 +2674,13 @@ FORKED_FLOW_SPLIT = {"commands/summon-council.md": "#### `implement` mode"}
 # The forked commands that build: their build flow must point the builders at the
 # work rules and the Fixer rules (the *(in code)* guards have no code there).
 FORKED_BUILD_PHRASE = "follow its work rules and fixer rules"
+# The *(in code)* guards whose quest.js constant must equal a bullet, word for word, in each
+# named list of build-contract.md, and must stay out of the machine block (#173).
+IN_CODE_SENTENCES = {"NO_STASH": ("Work rules", "Fixer rules")}
 # Every command that cites a contract, except the quest (its own code applies the
-# contracts), is a forked command and must have a FORKED_CAP_PHRASES entry.
-FORKED_EXEMPT = frozenset({"commands/quest.md"})
+# contracts) and scry (it cites only the cost estimate and has no review loop), is a
+# forked command and must have a FORKED_CAP_PHRASES entry.
+FORKED_EXEMPT = frozenset({"commands/quest.md", "commands/scry.md"})
 # The forked commands that cite the build contract: derived, so a new one is covered.
 FORKED_BUILD_COMMANDS = tuple(sorted(
     p for p, files in CONTRACT_CITES.items() if "build-contract.md" in files and p not in FORKED_EXEMPT
@@ -2528,7 +2715,7 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
                     policy: dict[str, list[str]], commands: dict[str, str | None], quest_js: str,
                     scan_files: dict[str, str], *, qc) -> list[tuple[str, str]]:
     """Pure check shared by check 13 and its probe corpus (check 8). agents:
-    agent name -> file text; commands: path -> text of the four commands;
+    agent name -> file text; commands: path -> text of the five commands;
     scan_files: path -> text of every file rule 5(c) scans. Returns
     (path, message) pairs."""
     out: list[tuple[str, str]] = []
@@ -2656,6 +2843,19 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
             bullets = _bullets(_section(build_text, heading))
             out += [(bp, f"{key} entry {rule!r} is not a bullet of the {heading!r} list")
                     for rule in build[key] if _norm(rule) not in bullets]
+        # The IN_CODE_SENTENCES guards: the quest.js constant, the prose bullets and no machine-block copy.
+        machine = {_norm(r) for key in ("work_rules", "fixer_rules") for r in build[key] if isinstance(r, str)}
+        for name, headings in IN_CODE_SENTENCES.items():
+            m = re.search(rf"^const {name} = '([^']+)'", quest_js, re.M)
+            if not m:
+                out.append((qp, f"has no const {name}: the build contract names it as an (in code) guard"))
+                continue
+            said = _norm(m.group(1)).strip()
+            for heading in headings:
+                if said not in _bullets(_section(build_text, heading)):
+                    out.append((bp, f"the {heading!r} list has no bullet with the {name} sentence of quest.js"))
+            if said in machine:
+                out.append((bp, f"the {name} guard is in the machine block; an (in code) rule stays out of it"))
     # The review contract '**Caps:**' bullet agrees with the loop caps of its machine block.
     if review:
         caps = re.search(r"^- \*\*Caps:\*\*(.*?)(?=^- |^[ \t]*$|\Z)", review_text, re.M | re.S)
@@ -2669,6 +2869,13 @@ def contract_errors(build_text: str, review_text: str, agents: dict[str, str],
                 want = phrase.format(loop[key])
                 if not _says(said, want):
                     out.append((rp, f"the review contract '**Caps:**' bullet does not say {want!r} (loop.{key})"))
+        # The Panel section states the bot-fix panel cap twice (a sentence and a table row); both must match
+        # panel.bot_fix_max_in_loop.
+        panel_said = _norm(_section(review_text, "Panel"))
+        cap = review["panel"]["bot_fix_max_in_loop"]
+        for want in (f"`panel.bot_fix_max_in_loop` is {cap}", f"`bot_fix_max_in_loop` ({cap}) at most"):
+            if not _says(panel_said, _norm(want)):
+                out.append((rp, f"the review contract Panel section does not say {want!r} (panel.bot_fix_max_in_loop)"))
     # Rule 7: the forked commands keep the wide-panel cap and the two Known limit
     # rules, and the build flows point the builders at the work rules and Fixer rules.
     # Every command loaded here that is not exempt must have a cap phrase entry.
@@ -2727,7 +2934,7 @@ _CONTRACT_SCAN_REQUIRED = frozenset({
 
 
 def check_contracts(root: Path, rep: Report) -> None:
-    """The four commands use the two contracts and keep no copy of them."""
+    """The five commands use the two contracts and keep no copy of them."""
     qc, err = load_quest_contracts(root)
     if err:
         rep.error(str(QUEST_CONTRACTS_PY), err)
@@ -2767,14 +2974,18 @@ def check_contracts(root: Path, rep: Report) -> None:
 
 CHAIN_CALLS = (
     ("moot", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("ward", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("findings", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("notes_checklist", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/notes_checklist_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
     ("dungeon", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/dungeon_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
 )
 CHAIN_EXIT = re.compile(r'^[ \t]*exit[ \t]+"\$FAIL"[ \t]*$', re.MULTILINE)
 
 
-def check_moot_chain(root: Path, rep: Report) -> None:
-    """#131, #125: quest_fixture.sh runs moot_fixture.sh and dungeon_fixture.sh,
-    each live and before the final exit line, so CI runs their tests."""
+def check_fixture_chain(root: Path, rep: Report) -> None:
+    """#131, #121, #122, #229, #125: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh,
+    findings_fixture.sh, notes_checklist_fixture.sh and dungeon_fixture.sh, each live and
+    before the final exit line, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
         text = path.read_text(encoding="utf-8")
@@ -2792,6 +3003,200 @@ def check_moot_chain(root: Path, rep: Report) -> None:
             rep.error(rel(root, path), f"quest_fixture.sh no longer runs {name}_fixture.sh")
         elif found.start() > final:
             rep.error(rel(root, path), f"quest_fixture.sh runs {name}_fixture.sh after the final exit line")
+
+
+LOG_NOTES_RULE = Path(".claude") / "rules" / "review-contract.md"
+LOG_NOTES_COMMAND = Path("commands") / "log-notes.md"
+LOG_NOTES_PHRASE = "log the review notes as issues"
+
+
+def log_notes_route_errors(rule_text: str, command_text: str) -> list:
+    """#229: the rule file routes a request to log review notes to /chaos:log-notes, and the
+    command description holds the phrase that the router matches."""
+    errs = []
+    if "/chaos:log-notes" not in rule_text:
+        errs.append((str(LOG_NOTES_RULE), "no line names /chaos:log-notes: a request to log review notes would raise one issue for each note"))
+    try:
+        desc = str(frontmatter_from_text(command_text).get("description", ""))
+    except (ValueError, yaml.YAMLError) as exc:
+        return errs + [(str(LOG_NOTES_COMMAND), f"frontmatter unreadable: {exc}")]
+    if LOG_NOTES_PHRASE not in desc:
+        errs.append((str(LOG_NOTES_COMMAND), f"description does not hold {LOG_NOTES_PHRASE!r}"))
+    return errs
+
+
+def check_log_notes_route(root: Path, rep: Report) -> None:
+    """#229 (check 19): the router line and the command description exist."""
+    texts = []
+    for relpath in (LOG_NOTES_RULE, LOG_NOTES_COMMAND):
+        try:
+            texts.append((root / relpath).read_text(encoding="utf-8"))
+        except OSError as exc:
+            rep.error(str(relpath), f"unreadable: {exc}")
+    if len(texts) < 2:
+        return
+    rule_text, command_text = texts
+    for where, msg in log_notes_route_errors(rule_text, command_text):
+        rep.error(where, msg)
+
+
+def _replay_log_notes_probes(rep: Report) -> None:
+    """Check 19's detector: both present gives no error; the rule line missing and the
+    description phrase missing give one error each."""
+    rule = "A request runs /chaos:log-notes <pr>.\n"
+    cmd = '---\ndescription: Log notes - use for "log the review notes as issues"\n---\nbody\n'
+    cases = (
+        ("both present", rule, cmd, 0),
+        ("the rule line missing", "Nothing here.\n", cmd, 1),
+        ("the description phrase missing", rule, "---\ndescription: Log notes\n---\nbody\n", 1),
+    )
+    for name, r_text, c_text, want in cases:
+        got = len(log_notes_route_errors(r_text, c_text))
+        if got != want:
+            rep.error("check 19 probe", f"log-notes-route drift on {name}: expected {want} error(s), got {got}")
+
+
+# --------------------------------------------------------------------------
+# Check 18 — gate-trial-split
+# --------------------------------------------------------------------------
+TRIAL_SPLIT_GATE = Path(".github") / "workflows" / "gate.yml"
+TRIAL_SPLIT_RUN_IF = "steps.need.outputs.decision == 'run'"
+TRIAL_SPLIT_NOT_TAG = "github.ref_type != 'tag'"
+
+
+def _gate_steps(job) -> list:
+    steps = job.get("steps") if isinstance(job, dict) else None
+    return [st for st in steps if isinstance(st, dict)] if isinstance(steps, list) else []
+
+
+def check_gate_trial_split(root: Path, rep: Report) -> None:
+    """#224: the slow two-copy trial test sits in its own job behind a path
+    filter, and a tag run runs only release-version."""
+    path = root / TRIAL_SPLIT_GATE
+    where = rel(root, path)
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        jobs = data["jobs"]
+    except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
+        rep.error(where, f"unreadable or has no jobs: {exc}")
+        return
+    if not isinstance(jobs, dict):
+        rep.error(where, "jobs is not a mapping")
+        return
+    trial = jobs.get("trial-fixture")
+    steps = _gate_steps(trial)
+    # 1. The two-copy trial test runs behind the filter.
+    if not any("trial_parallel_fixture.sh" in str(st.get("run", "")) and st.get("if") == TRIAL_SPLIT_RUN_IF for st in steps):
+        rep.error(where, f"trial-fixture no longer runs trial_parallel_fixture.sh behind `if: {TRIAL_SPLIT_RUN_IF}`")
+    # 2. The need step writes the decision and runs the tests on every event but pull_request.
+    need = [st for st in steps if st.get("id") == "need"]
+    need_run = str(need[0].get("run", "")) if need else ""
+    if not (need and "decision=" in need_run and "$GITHUB_OUTPUT" in need_run and re.search(r"else\s+DECISION=run\b", need_run)
+            and "trial_needed.sh HEAD^1 HEAD" in need_run):
+        rep.error(where, "trial-fixture has no `need` step that writes decision= to $GITHUB_OUTPUT and writes run for events other than pull_request, or does not call trial_needed.sh HEAD^1 HEAD")
+    # 3. hook-fixture no longer runs the slow test.
+    if any("trial_parallel_fixture.sh" in str(st.get("run", "")) for st in _gate_steps(jobs.get("hook-fixture"))):
+        rep.error(where, "hook-fixture runs trial_parallel_fixture.sh again — it belongs in trial-fixture")
+    # 4. Every job but release-version skips a tag run.
+    loose = sorted(name for name, job in jobs.items()
+                   if name != "release-version" and str(job.get("if", "") if isinstance(job, dict) else "").strip() != TRIAL_SPLIT_NOT_TAG)
+    if loose:
+        rep.error(where, f"jobs without `if: {TRIAL_SPLIT_NOT_TAG}` run on a tag: {', '.join(loose)}")
+    # 5. release-version holds the tag checks.
+    rel_job = jobs.get("release-version")
+    rel_runs = " ".join(str(st.get("run", "")) for st in _gate_steps(rel_job))
+    if not (isinstance(rel_job, dict) and str(rel_job.get("if", "")).strip() == "github.ref_type == 'tag'"
+            and "tag_on_main.sh" in rel_runs and "plugin.json" in rel_runs):
+        rep.error(where, "release-version is missing, does not run on tags only, or lacks tag_on_main.sh or the plugin.json check")
+
+
+def _trial_split_control() -> dict:
+    """The good job layout that check 18 accepts."""
+    guard = {"if": TRIAL_SPLIT_NOT_TAG}
+    need_run = ('if [ "$EVENT" = "pull_request" ]; then\n  DECISION="$(bash scripts/ci/trial_needed.sh HEAD^1 HEAD)"\n'
+                'else\n  DECISION=run\nfi\necho "decision=${DECISION}" >> "$GITHUB_OUTPUT"\n')
+    return {"jobs": {
+        "install-smoke": dict(guard, steps=[{"run": "true"}]),
+        "install-smoke-canary": dict(guard, steps=[{"run": "true"}]),
+        "mod-check": dict(guard, steps=[{"run": "true"}]),
+        "hook-fixture": dict(guard, steps=[{"run": "bash scripts/ci/trial_needed_fixture.sh"}]),
+        "trial-fixture": dict(guard, steps=[
+            {"id": "need", "run": need_run},
+            {"if": TRIAL_SPLIT_RUN_IF, "run": "bash scripts/ci/trial_parallel_fixture.sh"},
+        ]),
+        "release-version": {"if": "github.ref_type == 'tag'", "steps": [
+            {"run": 'bash scripts/ci/tag_on_main.sh "$GITHUB_SHA" origin/main'},
+            {"run": "jq -r .version .claude-plugin/plugin.json"},
+        ]},
+        "conformance": dict(guard, steps=[{"run": "true"}]),
+    }}
+
+
+def _replay_gate_trial_split_probes(rep: Report) -> None:
+    """Check 18's detector: the control layout gives no error; each of the five
+    rules gives exactly one error when broken; a missing file gives one."""
+    def broken(edit):
+        data = _trial_split_control()
+        edit(data["jobs"])
+        return data
+
+    def drop_if(jobs):
+        jobs["trial-fixture"]["steps"][1].pop("if")
+
+    def need_no_else(jobs):
+        jobs["trial-fixture"]["steps"][0]["run"] = jobs["trial-fixture"]["steps"][0]["run"].replace("DECISION=run", "DECISION=skip")
+
+    def slow_back(jobs):
+        jobs["hook-fixture"]["steps"].append({"run": "bash scripts/ci/trial_parallel_fixture.sh"})
+
+    def tag_loose(jobs):
+        jobs["mod-check"].pop("if")
+
+    def no_tag_on_main(jobs):
+        jobs["release-version"]["steps"].pop(0)
+
+    def need_wrong_base(jobs):
+        jobs["trial-fixture"]["steps"][0]["run"] = jobs["trial-fixture"]["steps"][0]["run"].replace("HEAD^1 HEAD", "HEAD HEAD")
+
+    def tag_or_always(jobs):
+        jobs["mod-check"]["if"] = TRIAL_SPLIT_NOT_TAG + " || always()"
+
+    def rel_no_if(jobs):
+        jobs["release-version"].pop("if")
+
+    def rel_always(jobs):
+        jobs["release-version"]["if"] = "always()"
+
+    def rel_no_plugin_json(jobs):
+        jobs["release-version"]["steps"].pop(1)
+
+    cases = (
+        ("the control layout", _trial_split_control(), 0),
+        ("a need step with the wrong base", broken(need_wrong_base), 1),
+        ("a job with `|| always()` after the tag guard", broken(tag_or_always), 1),
+        ("release-version without its if", broken(rel_no_if), 1),
+        ("release-version that runs on more than tags", broken(rel_always), 1),
+        ("release-version without the plugin.json check", broken(rel_no_plugin_json), 1),
+        ("no release-version job", broken(lambda jobs: jobs.pop("release-version")), 1),
+        ("no trial-fixture job", broken(lambda jobs: jobs.pop("trial-fixture")), 2),
+        ("the slow test without its if", broken(drop_if), 1),
+        ("a need step with no run for other events", broken(need_no_else), 1),
+        ("the slow test back in hook-fixture", broken(slow_back), 1),
+        ("a job that runs on a tag", broken(tag_loose), 1),
+        ("release-version without tag_on_main.sh", broken(no_tag_on_main), 1),
+        ("no file", None, 1),
+    )
+    for name, data, want_errors in cases:
+        with tempfile.TemporaryDirectory(prefix="conformance-c18-") as tmp:
+            troot = Path(tmp)
+            if data is not None:
+                (troot / ".github" / "workflows").mkdir(parents=True)
+                (troot / TRIAL_SPLIT_GATE).write_text(yaml.safe_dump(data), encoding="utf-8")
+            sub = Report()
+            check_gate_trial_split(troot, sub)
+            if sub.count("ERROR") != want_errors:
+                rep.error("check 18 probe", f"gate-trial-split drift on {name}: expected "
+                          f"{want_errors} error(s), got {sub.count('ERROR')}")
 
 
 def _replay_contract_probes(root: Path, rep: Report) -> None:
@@ -2853,6 +3258,489 @@ def _replay_contract_probes(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 16 — fork-foreground-dispatch
+# --------------------------------------------------------------------------
+# An orchestrator in a fork has no later turn, so it dispatches its members in
+# the foreground. These regexes find the old "detached dispatch, tally per
+# completion notification" wording. One shared predicate: the check and the
+# probe replay call scan_fork_dispatch_line. The check calls scan_fork_dispatch_text,
+# which wraps it and also joins each line with the next one, so a phrase that wraps over
+# two lines is found. A bare `background-by-default` is not listed on purpose: the
+# version table in agent-standards.md uses it correctly.
+FORK_DISPATCH_PATTERNS = (
+    r"reconcile-on-notification",
+    r"dispatch is detached",
+    r"detached dispatch",
+    r"\bruns? detached\b",
+    r"detached fan-out",
+    r"completion notifications? (as (it|they) )?arrives?",
+    r"tallied (as|via) .*completion notification",
+    r"process each completion notification",
+    r"dispatch is background-by-default",
+    r"re-invokes the orchestrator",
+    r"primary signal: harness task notifications",
+    r"harness failure notification",
+)
+FORK_DISPATCH_RES = tuple(re.compile(x, re.IGNORECASE) for x in FORK_DISPATCH_PATTERNS)
+# Same pattern as ORCHESTRATOR_RE in scripts/measure/review_wakes.py; the check compares them.
+FORK_ORCHESTRATOR_RE = re.compile(r"^(chaos:)?(senior-council|deliberation-conductor)$")
+FORK_MEASURE_SCRIPT = "scripts/measure/review_wakes.py"
+FORK_FOREGROUND_MARKERS = ("run_in_background: false", "foreground fan-out")
+FORK_REQUIRED_COMMANDS = ("commands/parliament-review.md", "commands/summon-council.md")
+FORK_MARKER_FILES = FORK_REQUIRED_COMMANDS + ("agents/senior-council.md", "agents/deliberation-conductor.md")
+FORK_MIN_COMMANDS = 9
+FORK_LOOP_HEADING = "foreground fan-out"
+FORK_B4_HEADING = "## Out-of-band watchdog"
+# The caller commands must treat a fork result without a verdict for every floor member as
+# INCOMPLETE (a truncated fork is never an approval). Only this sentence keeps that rule in them.
+FORK_CALLER_MARKERS = ("treats the run as incomplete", "never as an approval")
+# The producers and the callers must name the fixed result header (rule (iii) of the policy).
+FORK_HEADER_MARKER = "<member>: NO VERDICT"
+FORK_HEADER_FILES = FORK_REQUIRED_COMMANDS + ("agents/senior-council.md", "agents/deliberation-conductor.md")
+FORK_POLICY_MARKERS = ("run_in_background: false", "returns a background handle", "without a verdict for every floor member",
+                       FORK_HEADER_MARKER)
+
+
+def scan_fork_dispatch_line(line: str) -> list[str]:
+    """Return the pattern text of every old-model regex that matches `line`."""
+    return [rx.pattern for rx in FORK_DISPATCH_RES if rx.search(line)]
+
+
+def scan_fork_dispatch_text(text: str) -> list[tuple[int, str]]:
+    """Return (line number, pattern) for each old-model match, including phrases wrapped over two lines."""
+    lines = text.split("\n")
+    per_line = [scan_fork_dispatch_line(ln) for ln in lines]
+    hits: list[tuple[int, str]] = []
+    for n, line in enumerate(lines, 1):
+        hits.extend((n, pat) for pat in per_line[n - 1])
+        if n < len(lines):
+            nxt = re.sub(r"^(?:[>#*\-]+\s*)+", "", lines[n].strip())
+            joined = line.rstrip() + " " + nxt
+            seen = set(per_line[n - 1]) | set(per_line[n])
+            hits.extend((n, pat) for pat in scan_fork_dispatch_line(joined) if pat not in seen)
+    return hits
+
+
+def has_foreground_marker(text: str) -> bool:
+    """True when the text names the foreground dispatch (positive marker, not old wording)."""
+    low = text.lower()
+    return any(m in low for m in FORK_FOREGROUND_MARKERS)
+
+
+def _fan_out_without_b4(text: str) -> tuple[str, bool, bool]:
+    """Return (text without the B4 section, loop heading found, B4 heading found)."""
+    lines = text.split("\n")
+    out: list[str] = []
+    in_b4 = False
+    saw_b4 = False
+    saw_loop = False
+    for ln in lines:
+        if ln.startswith("## "):
+            in_b4 = ln.startswith(FORK_B4_HEADING)
+            saw_b4 = saw_b4 or in_b4
+            if FORK_LOOP_HEADING in ln.lower():
+                saw_loop = True
+        if not in_b4:
+            out.append(ln)
+    return "\n".join(out), saw_loop, saw_b4
+
+
+def check_fork_foreground(root: Path, rep: Report) -> None:
+    """Fork orchestrators dispatch in the foreground: no old detached wording."""
+    cmds: list[str] = []
+    for path in sorted((root / "commands").glob("*.md")):
+        try:
+            fm = read_frontmatter(path)
+        except (ValueError, yaml.YAMLError):
+            continue
+        if fm.get("context") == "fork" and FORK_ORCHESTRATOR_RE.match(str(fm.get("agent", ""))):
+            cmds.append(rel(root, path))
+    # #228 changes `agent:` in parliament-review and summon-council to
+    # `chaos:senior-council`, so the optional prefix is required here.
+    if len(cmds) < FORK_MIN_COMMANDS or any(c not in cmds for c in FORK_REQUIRED_COMMANDS):
+        rep.error("commands/", f"fork orchestrator scope too small ({len(cmds)} files; need >= {FORK_MIN_COMMANDS} "
+                  f"including {', '.join(FORK_REQUIRED_COMMANDS)}) — the check would scan nothing")
+    scope = cmds + ["agents/senior-council.md", "agents/deliberation-conductor.md", ".claude/rules/agent-standards.md"]
+    policy_rel = ".claude/rules/fan-out-policy.md"
+    for r in scope + [policy_rel]:
+        try:
+            text = (root / r).read_text(encoding="utf-8")
+        except OSError as exc:
+            rep.error(r, f"unreadable: {exc}")
+            continue
+        if r == policy_rel:
+            text, saw_loop, saw_b4 = _fan_out_without_b4(text)
+            if not saw_loop:
+                rep.error(r, f"loop heading containing {FORK_LOOP_HEADING!r} not found")
+            if not saw_b4:
+                rep.error(r, f"{FORK_B4_HEADING!r} heading not found")
+            for marker in FORK_POLICY_MARKERS:
+                if marker not in text:
+                    rep.error(r, f"missing required fork rule text: {marker!r}")
+        for n, pat in scan_fork_dispatch_text(text):
+            rep.error(f"{r}:{n}", f"old detached-dispatch wording (/{pat}/) — a fork dispatches in the foreground")
+    # Positive marker: the commands and the senior-council agent must name the foreground dispatch.
+    for r in FORK_MARKER_FILES:
+        try:
+            if not has_foreground_marker((root / r).read_text(encoding="utf-8")):
+                rep.error(r, f"names no foreground dispatch (none of {', '.join(map(repr, FORK_FOREGROUND_MARKERS))})")
+        except OSError as exc:
+            rep.error(r, f"unreadable: {exc}")
+    for r in FORK_REQUIRED_COMMANDS:
+        try:
+            low = (root / r).read_text(encoding="utf-8").lower()
+        except OSError:
+            continue  # reported just above
+        for marker in FORK_CALLER_MARKERS:
+            if marker not in low:
+                rep.error(r, f"missing the caller floor rule text: {marker!r} (a fork result without a "
+                             "verdict for every floor member is INCOMPLETE)")
+    for r in FORK_HEADER_FILES:
+        try:
+            if FORK_HEADER_MARKER not in (root / r).read_text(encoding="utf-8"):
+                rep.error(r, f"missing the fork result header text: {FORK_HEADER_MARKER!r} (rule (iii) of the fork policy)")
+        except OSError:
+            continue  # reported above
+    # The measure script keeps its own copy of the orchestrator pattern: the copies must agree.
+    try:
+        m = re.search(r'^ORCHESTRATOR_RE\s*=\s*re\.compile\(r"([^"]+)"', (root / FORK_MEASURE_SCRIPT).read_text(encoding="utf-8"), re.M)
+        if m is None:
+            rep.error(FORK_MEASURE_SCRIPT, "ORCHESTRATOR_RE not found — cannot compare it with FORK_ORCHESTRATOR_RE")
+        elif m.group(1) != FORK_ORCHESTRATOR_RE.pattern:
+            rep.error(FORK_MEASURE_SCRIPT, f"ORCHESTRATOR_RE differs from FORK_ORCHESTRATOR_RE in conformance.py ({m.group(1)!r})")
+    except OSError as exc:
+        rep.error(FORK_MEASURE_SCRIPT, f"unreadable: {exc}")
+    # Docs must not say that reviewers set background: true (see check 1).
+    try:
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        for n, line in enumerate(readme.split("\n"), 1):
+            if re.search(r"`background:\s*true`", line) and re.search(r"reviewer|agent", line, re.I) \
+                    and "run_in_background" not in line:
+                rep.error(f"README.md:{n}", "says reviewers have `background: true`; no agent sets it")
+    except OSError as exc:
+        rep.error("README.md", f"unreadable: {exc}")
+    try:
+        opt_lines = (root / "commands/parliament-optimize.md").read_text(encoding="utf-8").split("\n")
+        header: list[str] = []
+        found_row = False
+        for n, line in enumerate(opt_lines, 1):
+            cells = [c.strip() for c in line.split("|")]
+            if len(cells) > 2 and cells[1] == "Field":
+                header = cells
+            elif header and len(cells) > 2 and cells[1] == "background":
+                found_row = True
+                for idx, cell in enumerate(cells[2:], 2):
+                    if idx < len(header) and header[idx].lower().startswith("reviewers") and cell.lower().startswith("true"):
+                        rep.error(f"commands/parliament-optimize.md:{n}", "audit table asks reviewers to set background: true")
+        if not found_row:
+            rep.error("commands/parliament-optimize.md", "audit table has no 'background' row under a 'Field' header — the guard would scan nothing")
+    except OSError as exc:
+        rep.error("commands/parliament-optimize.md", f"unreadable: {exc}")
+
+
+def _fork_helper_self_test(where: str, rep: Report) -> None:
+    """Self-test of the two helpers of check 16 on short made-up text."""
+    if has_foreground_marker("dispatch is detached") or not has_foreground_marker("Use `run_in_background: false`."):
+        rep.error(where, "has_foreground_marker drifted — it must find the positive marker and nothing else")
+    sample = "# t\n## The foreground fan-out loop\nbody\n## Out-of-band watchdog\nreconcile-on-notification\n## Next\nafter\n"
+    cut, saw_loop, saw_b4 = _fan_out_without_b4(sample)
+    if "reconcile-on-notification" in cut or "after" not in cut or not (saw_loop and saw_b4):
+        rep.error(where, "_fan_out_without_b4 drifted — it must cut only the B4 section and report both headings")
+    if (scan_fork_dispatch_text("The fork runs\ndetached.\n") != [(1, r"\bruns? detached\b")]
+            or [n for n, _ in scan_fork_dispatch_text("> The fork runs\n> detached.\n")] != [1]
+            or [n for n, _ in scan_fork_dispatch_text("dispatch is\n- detached\n")] != [1]
+            or len(scan_fork_dispatch_text("The fork runs detached.\nnext\n")) != 1
+            or scan_fork_dispatch_text("The fork runs\nin the foreground.\n")):
+        rep.error(where, "scan_fork_dispatch_text drifted")
+    _, none_loop, none_b4 = _fan_out_without_b4("# t\nplain\n")
+    if none_loop or none_b4:
+        rep.error(where, "_fan_out_without_b4 reports a heading in text that has none")
+
+
+def _replay_fork_tree(rep: Report) -> None:
+    """Run check_fork_foreground on a made-up tree that holds one defect of each kind and
+    assert that each one is reported (the file-level guards are not proven by the line probes)."""
+    where = str(FORK_DISPATCH_PROBES)
+    files = {
+        "commands/parliament-review.md": "---\ncontext: fork\nagent: chaos:senior-council\n---\nThe fork runs detached.\n",
+        "agents/senior-council.md": "---\nname: senior-council\n---\nNo marker here.\n",
+        "agents/deliberation-conductor.md": "---\nname: deliberation-conductor\n---\nThe fork runs\ndetached.\n",
+        ".claude/rules/fan-out-policy.md": "# Policy\n## Other\nplain\n",
+        FORK_MEASURE_SCRIPT: 'ORCHESTRATOR_RE = re.compile(r"^(senior-council)$")\n',
+        "README.md": "Reviewers carry `background: true`.\nAgents pass `run_in_background: true` per call.\n",
+        "commands/parliament-optimize.md": "| Field | Default | Reviewers |\n| background | false | true |\n",
+    }
+    want = ("fork orchestrator scope too small", "old detached-dispatch wording", "names no foreground dispatch",
+            "loop heading containing", "'## Out-of-band watchdog' heading not found", "missing required fork rule text", "differs from FORK_ORCHESTRATOR_RE",
+            "missing the caller floor rule text", "says reviewers have", "audit table asks reviewers",
+            "missing the fork result header text")
+    with tempfile.TemporaryDirectory(prefix="conformance-c16-") as tmp:
+        root = Path(tmp)
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        sub = Report()
+        check_fork_foreground(root, sub)
+    got = [msg for sev, _, msg in sub.rows if sev == "ERROR"]
+    for needle in want:
+        if not any(needle in m for m in got):
+            rep.error(where, f"check 16 file walk drifted: a seeded defect gave no error containing {needle!r}")
+    if not any(loc == "agents/deliberation-conductor.md:4" and "old detached-dispatch wording" in m
+               for sev, loc, m in sub.rows if sev == "ERROR"):
+        rep.error(where, "check 16 file walk drifted: a phrase wrapped over two lines gave no error at its first line")
+    if any(loc == "README.md:2" for sev, loc, _ in sub.rows if sev == "ERROR"):
+        rep.error(where, "check 16 README guard fired on a run_in_background line")
+    # Control tree: both headings present, old wording only inside the B4 section.
+    ok_files = dict(files)
+    ok_files[".claude/rules/fan-out-policy.md"] = (
+        "# Policy\n## The foreground fan-out loop\nrun_in_background: false returns a background handle "
+        f"without a verdict for every floor member {FORK_HEADER_MARKER}\n"
+        f"{FORK_B4_HEADING}\nreconcile-on-notification\n## Next\nafter\n")
+    with tempfile.TemporaryDirectory(prefix="conformance-c16b-") as tmp:
+        root = Path(tmp)
+        for name, text in ok_files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        sub2 = Report()
+        check_fork_foreground(root, sub2)
+    bad = [m for sev, loc, m in sub2.rows if sev == "ERROR" and loc.startswith(".claude/rules/fan-out-policy.md")]
+    if bad:
+        rep.error(where, f"check 16 B4 cut drifted: control tree gave a policy error {bad[0]!r}")
+
+
+def _replay_agent_background(rep: Report) -> None:
+    """check_agents must reject background: true on a reviewer and on a specialist, and accept neither flag."""
+    where = "scripts/ci/conformance.py"
+    body = "---\nname: {n}\ndescription: x\n{extra}---\nbody\n"
+    files = {
+        "agents/grumpy-x.md": body.format(n="grumpy-x", extra="background: true\n"),
+        "agents/some-specialist.md": body.format(n="some-specialist", extra="background: true\n"),
+        "agents/grumpy-y.md": body.format(n="grumpy-y", extra=""),
+    }
+    with tempfile.TemporaryDirectory(prefix="conformance-bg-") as tmp:
+        root = Path(tmp)
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        sub = Report()
+        try:
+            check_agents(root, sub)
+        except Exception as exc:  # a crash must not hide the probe result
+            rep.error(where, f"background probe: check_agents crashed on the seeded tree: {exc!r}")
+            return
+    msgs = [(loc, m) for sev, loc, m in sub.rows if sev == "ERROR" and "background: true" in m]
+    if not any(l == "agents/grumpy-x.md" and "fork fan-out is foreground" in m for l, m in msgs):
+        rep.error(where, "background probe: a reviewer with background: true gave no error")
+    if not any(l == "agents/some-specialist.md" and "no agent sets it" in m for l, m in msgs):
+        rep.error(where, "background probe: a non-reviewer with background: true gave no error")
+    if any(l == "agents/grumpy-y.md" for l, _ in msgs):
+        rep.error(where, "background probe: an agent without the field gave a background error")
+
+
+def _replay_fork_dispatch_probes(root: Path, rep: Report) -> None:
+    where = str(FORK_DISPATCH_PROBES)
+    _fork_helper_self_test(where, rep)
+    path = root / FORK_DISPATCH_PROBES
+    if not path.is_file():
+        rep.error(where, "probe corpus is missing — check 16 is unproven")
+        return
+    seen = 0
+    for lineno, expectation, probe in _read_probe_rows(path):
+        if expectation not in ("DEFECT", "CONTROL"):
+            rep.error(where, f"line {lineno}: expectation must be DEFECT or CONTROL, found {expectation!r}")
+            continue
+        seen += 1
+        found = scan_fork_dispatch_line(probe)
+        if expectation == "DEFECT" and not found:
+            rep.error(where, f"line {lineno}: MISSED DEFECT — {probe!r} is old wording but check 16 does not fire")
+        elif expectation == "CONTROL" and found:
+            rep.error(where, f"line {lineno}: FALSE POSITIVE — {probe!r} is accepted wording but check 16 fires")
+    if seen == 0:
+        rep.error(where, "probe corpus contains no probes")
+    _replay_fork_tree(rep)
+    _replay_agent_background(rep)
+
+
+# --------------------------------------------------------------------------
+# Check 15 — command agents (#228)
+# --------------------------------------------------------------------------
+
+# check_command_agents asserts this equals the `name` key of
+# .claude-plugin/plugin.json plus ':' (when the root has a plugin.json).
+PLUGIN_PREFIX = "chaos:"
+LEAD_NOTE = "> **Lead agent tools.**"
+# The shared part of the note ends here; the text after it is per command.
+LEAD_NOTE_END = "the prompt names the only commands the helper may run."
+LEAD_HELPERS = ("doc-bard", "pipeline-engineer")
+LEAD_TASKS = ("Task(doc-bard)", "Task(pipeline-engineer)", "Task(Explore)")
+
+
+def command_agent_errors(fm_agent, agent_stems) -> list[str]:
+    """Errors for one command's `agent:` value. Pure, so the probe corpus can
+    replay it. A bare name does not load: plugin agents load as `chaos:<name>`."""
+    if not isinstance(fm_agent, str) or not fm_agent.strip():
+        return [f"agent must be a non-empty string 'chaos:<name>', got {fm_agent!r}"]
+    if fm_agent != fm_agent.strip():
+        return [f"agent {fm_agent!r} has leading or trailing spaces; use {fm_agent.strip()!r}"]
+    if not fm_agent.startswith(PLUGIN_PREFIX):
+        return [f"agent {fm_agent!r} has no plugin prefix; use '{PLUGIN_PREFIX}{fm_agent}'"]
+    name = fm_agent[len(PLUGIN_PREFIX):]
+    if not name or name not in agent_stems:
+        return [f"agent {fm_agent!r} does not resolve to agents/{name or '<name>'}.md"]
+    return []
+
+
+def _agent_fm(root: Path, name: str):
+    try:
+        return read_frontmatter(root / "agents" / f"{name}.md")
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+
+
+def _lead_tools(root: Path, agent: str):
+    """The agent's tools list when it lists only Task(...) entries, else None."""
+    lead = _agent_fm(root, agent)
+    tools = lead.get("tools") if lead else None
+    if isinstance(tools, list) and tools and all(isinstance(x, str) and x.startswith("Task(") for x in tools):
+        return tools
+    return None
+
+
+def lead_note_body(text: str, agent: str):
+    """The shared part of the Lead agent tools note, with the agent name
+    masked, or None when the note has no shared part to compare."""
+    for line in text.splitlines():
+        if line.startswith(LEAD_NOTE) and LEAD_NOTE_END in line:
+            body = line[: line.index(LEAD_NOTE_END) + len(LEAD_NOTE_END)]
+            return body.replace(f"`{PLUGIN_PREFIX}{agent}`", "`AGENT`")
+    return None
+
+
+def lead_note_errors(root: Path, agent: str) -> list[str]:
+    """A command with the Lead agent tools note must have a lead agent whose
+    tools are only Task(...) calls and that lists the helpers the note names,
+    and helpers that have no `tools:` line, as the note says."""
+    out = []
+    tools = _lead_tools(root, agent)
+    if tools is None:
+        out.append(f"the Lead agent tools note needs agents/{agent}.md to list only Task(...) tools")
+    else:
+        for need in LEAD_TASKS:
+            if need not in tools:
+                out.append(f"the Lead agent tools note names a helper, but agents/{agent}.md has no '{need}'")
+    for helper in LEAD_HELPERS:
+        fm = _agent_fm(root, helper)
+        if fm is None:
+            out.append(f"the Lead agent tools note names agents/{helper}.md, which is missing or does not parse")
+        elif "tools" in fm:
+            out.append(f"the Lead agent tools note says agents/{helper}.md has no `tools:` line, but it has one")
+    return out
+
+
+def check_command_agents(root: Path, rep: Report) -> None:
+    stems = {f.stem for f in (root / "agents").glob("*.md")}
+    plugin_json = root / ".claude-plugin" / "plugin.json"
+    if plugin_json.is_file():
+        try:
+            want = json.loads(plugin_json.read_text(encoding="utf-8"))["name"] + ":"
+        except (OSError, json.JSONDecodeError, KeyError, TypeError):
+            want = None
+        if want != PLUGIN_PREFIX:
+            rep.error(rel(root, plugin_json),
+                      f"plugin name does not give the prefix {PLUGIN_PREFIX!r} that check 15 expects; "
+                      "update PLUGIN_PREFIX or every command's agent: line")
+    ref_body = ref_path = None
+    for cmd in sorted((root / "commands").glob("*.md")):
+        cp = rel(root, cmd)
+        try:
+            fm = read_frontmatter(cmd)
+        except (ValueError, yaml.YAMLError):
+            continue  # check 3 reports a frontmatter that does not parse
+        if "agent" not in fm:
+            continue
+        errs = command_agent_errors(fm["agent"], stems)
+        for msg in errs:
+            rep.error(cp, msg)
+        if errs:
+            continue
+        agent = fm["agent"][len(PLUGIN_PREFIX):]
+        text = cmd.read_text(encoding="utf-8")
+        if LEAD_NOTE in text:
+            for msg in lead_note_errors(root, agent):
+                rep.error(cp, msg)
+            body = lead_note_body(text, agent)
+            if body is None:
+                rep.error(cp, "the Lead agent tools note has no shared part; keep the sentence "
+                              f"ending '{LEAD_NOTE_END}' on the note line")
+            else:
+                if ref_body is None:
+                    ref_body, ref_path = body, cp
+                elif body != ref_body:
+                    rep.error(cp, f"the Lead agent tools note differs from the one in {ref_path}; "
+                                  "keep the shared part of every copy the same")
+        elif fm.get("context") == "fork" and _lead_tools(root, agent) is not None:
+            rep.error(cp, f"forked command runs agents/{agent}.md, which has only Task(...) tools; "
+                          "add the Lead agent tools note")
+
+
+def quest_early_errors(text: str) -> list[str]:
+    """#226: pure check of the quest command text. Returns the error messages."""
+    errs: list[str] = []
+    m = re.search(r"^### Step 9\b.*?(?=^### Step 10\b|\Z)", text, re.S | re.M)
+    if m is None:
+        return ["no Step 9 section found"]
+    step9 = m.group(0)
+    for needle in ("AskUserQuestion", "ask_early", "plan_ready", "<!-- chaos:quest answers -->", "no default"):
+        if needle not in step9:
+            errs.append(f"Step 9 must name `{needle}` (early questions, #226)")
+    # Load-bearing phrases: "Relaunch:", "keep the lock", "no default", "started_at".
+    rl = re.search(r"Relaunch:.*?(?=\n\s*\d+\.\s|\Z)", step9, re.S)
+    if rl is None or "started_at" not in rl.group(0):
+        errs.append("the Step 9 relaunch item must set a new `started_at`")
+    keep = step9.find("keep the lock")
+    relaunch = step9.find("Relaunch:")
+    if keep < 0 or relaunch < 0 or keep > relaunch:
+        errs.append("Step 9 must say 'keep the lock' before the relaunch item")
+    shape = "{ id, question, answer }"
+    if shape not in step9:
+        errs.append(f"Step 9 must show the answers shape `{shape}`")
+    if shape not in text.split("### Step 9", 1)[0]:
+        errs.append(f"the args block must show the answers shape `{shape}`")
+    return errs
+
+
+def check_quest_early_questions(root: Path, rep: Report) -> None:
+    """#226: the quest command asks early questions, keeps the lock, sends answers with ids."""
+    cp = "commands/quest.md"
+    path = root / cp
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    for e in quest_early_errors(text):
+        rep.error(cp, e)
+    # Self-test: each defect below must make the detector report exactly one error.
+    if quest_early_errors(text):
+        return
+    step9_at = text.index("### Step 9")
+    head, tail = text[:step9_at], text[step9_at:]
+    swapped = tail.replace("keep the lock", "KEEPX", 1).replace("Relaunch:", "Relaunch: keep the lock", 1)
+    no_stamp = re.sub(r"(Relaunch:.*?)started_at", r"\1start_time", tail, count=1, flags=re.S)
+    no_shape = head.replace("{ id, question, answer }", "{ id, answer }")
+    cases = {
+        "keep-the-lock after Relaunch": head + swapped.replace("KEEPX", "retain"),
+        "relaunch without started_at": head + no_stamp,
+        "args block without the answers shape": no_shape + tail,
+    }
+    for name, bad in cases.items():
+        n = len(quest_early_errors(bad))
+        if n != 1:
+            rep.error(cp, f"quest-early-questions self-test: '{name}' gave {n} error(s), expected 1")
+
+
+# --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
 
@@ -2869,13 +3757,18 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12 and 13 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18 and 19 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
-    ("contracts", "the four commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("moot-chain", "quest_fixture.sh calls each chained fixture (moot, dungeon) before exit", check_moot_chain),
+    ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
+    ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon) before the final exit line", check_fixture_chain),
+    ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
+    ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
+    ("quest-early-questions", "the quest command asks early questions, keeps the lock and sends answers with ids", check_quest_early_questions),
+    ("gate-trial-split", "the Gate runs the two-copy trial test in its own job behind a path filter, and a tag run runs only release-version", check_gate_trial_split),
+    ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 

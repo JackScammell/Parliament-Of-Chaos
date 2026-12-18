@@ -17,7 +17,7 @@ claude plugin install chaos@chaos
 ```
 
 These commands install:
-- 71 slash commands across 15 categories (orchestration, deliberation, planning, developer workflow, hygiene, quality, release, observability, decisions, lifecycle, operations, analysis, discovery, plugins)
+- 75 slash commands across 15 categories (orchestration, deliberation, planning, developer workflow, hygiene, quality, release, observability, decisions, lifecycle, operations, analysis, discovery, plugins)
 - 33 agents — 2 orchestrators, 3 planning agents, 16 specialists, 12 grumpy reviewers
 - `commands/manifest.yaml` — declarative registry that `/parliament-doctor` reconciles against the filesystem and skill registry
 
@@ -78,6 +78,8 @@ src/
   deliberation/           # Python deliberation system (analytics, plugins, core modules)
   hooks/                  # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
   trial/                  # /trial scripts (trial.sh, pictures.sh) and the scribe and tester instructions
+  findings/               # shared report format and findings.py (/scry, /moot)
+  notes/                  # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 requirements.txt          # Python dependencies for the deliberation system
 
 agents/                   # 33 agent definitions
@@ -110,16 +112,16 @@ agents/                   # 33 agent definitions
   grumpy-privacy-paranoid.md            grumpy-security-nag.md
   grumpy-standards-enforcer.md          grumpy-testing-tyrant.md
 
-commands/                 # 71 commands + manifest
+commands/                 # 75 commands + manifest
   manifest.yaml           # Source-of-truth registry (name, status, owner, effort, category)
-  <71 command .md files across 15 categories>
+  <75 command .md files across 15 categories>
 ```
 
 The `commands/manifest.yaml` file tracks every command's status (`active`, `deprecated`, `experimental`, `orphaned`), owner agent, effort tier, and category. Run `/parliament-doctor` after any change to reconcile the manifest against the filesystem and the registered skill surface.
 
 ## Available Commands
 
-Parliament of Chaos ships 71 slash commands organised into 15 categories. The authoritative list lives in [`commands/manifest.yaml`](../commands/manifest.yaml), which tracks name, status, owner agent, effort tier, and category for every command.
+Parliament of Chaos ships 75 slash commands organised into 15 categories. The authoritative list lives in [`commands/manifest.yaml`](../commands/manifest.yaml), which tracks name, status, owner agent, effort tier, and category for every command.
 
 For the complete table grouped by category, see the [README](../README.md#commands). For a live view inside Claude Code, run:
 
@@ -140,11 +142,11 @@ For the complete table grouped by category, see the [README](../README.md#comman
 | Quality | `/coverage-audit`, `/generate-tests`, `/mutation-test`, `/test-health`, `/track-debt`, `/i18n-audit` |
 | Release | `/cut-release`, `/release-notes-draft`, `/plugin-upgrade` |
 | Decisions | `/adr-new`, `/adr-supersede`, `/decision-review` |
-| Observability | `/telemetry-query`, `/parliament-metrics`, `/cost-report`, `/moot` |
+| Observability | `/telemetry-query`, `/parliament-metrics`, `/cost-report`, `/moot`, `/legend-lore`, `/reckoning` |
 | Lifecycle | `/session-snapshot`, `/docs-audit`, `/settings-audit`, `/env-doctor`, `/fast-track`, `/ci-watch` |
 | Operations | `/parliament-optimize`, `/parliament-webhook`, `/parliament-loop`, `/parliament-monitor`, `/changelog-review`, `/incident`, `/infra-review`, `/retro`, `/agent-usage-stats` |
 | Hygiene | `/parliament-doctor` |
-| Codebase Analysis | `/onboard-codebase` |
+| Codebase Analysis | `/onboard-codebase`, `/scry` |
 | Discovery | `/list-agents`, `/list-commands`, `/explain-agent`, `/version`, `/readme`, `/changelog` |
 | Plugins | `/plugin-install`, `/plugin-list` |
 
