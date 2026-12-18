@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.43.0] - 2026-12-18
+
 ### Added
 
 - **/chaos:quest test: whole-run tests for the final stash read (#201).** `scripts/ci/quest_harness.mjs` now runs a whole quest where a diff read is still open when a code agent sets the "final read due" flag, and one where a diff reply has no stash list after a fix. In both, exactly one final stash read follows. Before, only the two small helpers had a test.
@@ -1705,6 +1707,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.43.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.42.0...v1.43.0
 [1.42.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.41.0...v1.42.0
 [1.41.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.40.0...v1.41.0
 [1.40.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.39.0...v1.40.0
