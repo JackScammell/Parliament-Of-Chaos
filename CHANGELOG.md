@@ -16,7 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **/chaos:quest test: the stash warning test makes its stop with the Stop class of the run (#263).** The `#200` case no longer gives bad input to `argsBlock` to get a `Stop`. It makes the `Stop` through the `mainMark` test seam, so the stop is the class that the run catches.
 - **/chaos:quest test: the stale-head warning test runs the code (#265).** The warning text is now in the helper `staleHeadNote()`, which gets only the git head. The quest-run test checks the exact warning. The warning text does not change.
 - **/chaos:quest test: the cost tests use the round count from the review rules (#272).** Every test in `scripts/ci/quest_harness.mjs` that runs a whole quest now reads the round count and the build-start count from the review rules (the contracts). The fixed 3 and 5 stay only in the pure limit example.
+- **/chaos:quest test: the final stash read tests run the control quest once (#264).** The five #201 cases share one control run, and a new check proves that it ran once.
 - **/chaos:quest: the quest no longer asks the review bot to review a commit it already reviewed (#223).** The rerun comment is posted only after a new commit. When every bot finding becomes a Known limit and there is no new commit, the bot round ends `known-limits` with no rerun comment. The quest posts `/council --force` when the bot gave no readable findings, when a fix round made no commit but left findings open, and for a resumed round-limit draft. Release this quest version before the review bot starts to skip same-commit requests; the bot must accept `--force`.
+
+### Added
+
+- **/chaos:quest: the plan stage asks its open questions early, and the person can accept the defaults (#226).** In an interactive session the quest stops right after the planner, before any review round, when the plan has open questions. The command shows each question in full with its default and asks one question: accept the defaults, or stop. On accept it posts the answers on the issue, and a second run reviews the answered plan, adds a Decisions section and builds, with no new planner. On stop, or when a question has no default, a second run reviews and posts the plan with its questions, with no new planner. Other runs behave as before. The planner and the plan fixer now return the question text with a stable id. The `build_on_defaults` charter option now has a test, and the posted plan says that the quest used the defaults.
 
 ## [1.44.0] - 2026-12-18
 
