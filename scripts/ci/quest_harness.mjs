@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, pushedHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -642,6 +642,22 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
     ['adopt: a short pushed head is treated as unset (no descends)', { expected: A40, measured: B40, read: rd(B40), pushed: A40.slice(0, 9) }, 'adopt'],
   ]
   for (const [name, o, want] of rows) check(`headCheck: ${name} -> ${want}`, HC(o) === want, HC(o))
+  // #196: a short pushed head with descends false is adopted on purpose: the ancestry check is skipped, and storePushedHead() warns about it.
+  check('headCheck: a short pushed head with descends false is adopted (intended skip, #196)', HC({ expected: A40, measured: B40, read: rd(B40, 'fix/1', false), pushed: A40.slice(0, 7) }) === 'adopt')
+  // #196: the exact warning text of pushedHeadNote.
+  const N = x => `#1: pushed head ${x} is not a full SHA; ancestry check skipped`
+  for (const [name, v, want] of [['full SHA', A40, ''], ['7 hex', 'abc1234', N('abc1234')], ['empty', '', N('none')], ['null', null, N('none')], ['undefined', undefined, N('none')], ['HEAD; ../x', 'HEAD; ../x', N('invalid')], ['deadbeef; rm', 'deadbeef; rm', N('invalid')], ['deadXYZbeef', 'deadXYZbeef', N('invalid')], ['40 upper-case', 'A'.repeat(40), N('aaaaaaaaa')], ['41 hex', 'a'.repeat(41), N('aaaaaaaaa')]])
+    check(`#196 pushedHeadNote: ${name}`, P.pushedHeadNote(1, v) === want, P.pushedHeadNote(1, v))
+  check('#196 isFullSha: true only for a 40-character lower-case hex value', P.isFullSha(A40) === true && P.isFullSha('A'.repeat(40)) === false && P.isFullSha('abc1234') === false && P.isFullSha(null) === false && P.isFullSha('') === false)
+  // #196: storePushedHead is the only writer of q.pushedHead (the initial `pushedHead: null` is a property, not an assignment).
+  {
+    const W = /\bpushedHead\s*=(?!=)/g
+    const code = text // raw text: stripping '//' would also cut a line at a URL in a string; no comment in quest.js contains 'pushedHead ='
+    const all = (code.match(W) || []).length
+    const at = code.indexOf('function storePushedHead(')
+    const body = at < 0 ? '' : code.slice(at, code.indexOf('\n}', at))
+    check('#196 storePushedHead is the only writer of q.pushedHead', all === 1 && (body.match(W) || []).length === 1, { all })
+  }
 }
 
 // ---------- botWaitRules ----------
@@ -894,6 +910,15 @@ const cases_ = [
     check('plan base: planner names the folder', want(r.find(/plan: planner$/).prompt))
     check('plan base: plan fixer names the folder', want(r.find(/plan fix r1$/).prompt))
     check('plan base: build reviewer does not', !r.find(/build r1: tests$/).prompt.includes(PB))
+    {
+      const sr = await run(ONE, {}, [[/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1.slice(0, 7) }]])
+      check('#196 ship: a short head gives one warning', sr.res.warnings.length === 1 && sr.res.warnings[0] === '#1: pushed head 1111111 is not a full SHA; ancestry check skipped', sr.res.warnings)
+      const bp = await run(ONE, { bot: { rerun_comment: '/rerun-196' } }, [[/bot read \d+$/, bot(k => (k <= 2 ? 'REJECT' : 'APPROVE'), k => (k <= 2 ? [BF('Problem', 'medium')] : []))], [/bot r\d+: push$/, { head: H3.slice(0, 7), pushed: true, on_remote: true }]])
+      check('#196 bot round: two pushes of the short head', bp.count(/bot r\d+: push$/) === 2, bp.calls.map(c => c.label))
+      const fb = await run(ONE, { bot: { rerun_comment: '/rerun-196' } }, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem', 'medium')] : []))], [/bot r\d+: push$/, { head: H3, pushed: true, on_remote: true }]])
+      check('#196 bot round: a full-SHA push gives no pushed-head warning', fb.count(/bot r\d+: push$/) >= 1 && fb.res.warnings.filter(w => /pushed head/.test(w)).length === 0, fb.res.warnings)
+      check('#196 bot round: one warning for the repeated short head', bp.res.warnings.filter(w => w === '#1: pushed head 3333333 is not a full SHA; ancestry check skipped').length === 1, bp.res.warnings)
+    }
     check('plan base: no warning on the normal path', r.res.warnings.length === 0, r.res.warnings)
     const none = await run(ONE, {}, [], { plan_base_sha: undefined })
     check('plan base: missing sha -> one warning and the local checkout', none.res.warnings.filter(w => /plan_base_sha/.test(w)).length === 1 && /repository files: \/tmp\/repo/.test(none.find(/plan r1: correctness$/).prompt), none.res.warnings)
@@ -1194,6 +1219,10 @@ const cases_ = [
     check('ahead: review diff is the local commits only', /diff origin\/issue-1-x\.\.HEAD/.test(r.find(/bot-fix r1: diff$/).prompt))
     check('ahead: push replaces the known-limits block', /chaos:quest known-limits/.test(r.find(/bot: push unpushed$/).prompt))
     check('ahead: the push prompt asks for posted_at in UTC ISO form', r.find(/bot: push unpushed$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
+    // #196: the push of unpushed commits stores the head it returns: a full SHA gives no warning, a short one gives exactly one.
+    check('#196 ahead: a full-SHA push gives no pushed-head warning', r.res.warnings.filter(w => /pushed head/.test(w)).length === 0, r.res.warnings)
+    const ush = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5.slice(0, 7), pushed: true, on_remote: true }]])
+    check('#196 ahead: a short head from the push of unpushed commits gives one warning', ush.res.warnings.filter(w => /pushed head/.test(w)).length === 1 && ush.res.warnings.includes('#1: pushed head 5555555 is not a full SHA; ancestry check skipped'), ush.res.warnings)
     const rej = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pushed: false, push_rejected: true, on_remote: false }]])
     check('ahead: rejected push -> push-failed, no bot wait', rej.q(1).result === 'push-failed' && !rej.has(/bot wait \d+$/), rej.q(1))
     for (const p of [{ push_rejected: true }, { push_rejected: false, on_remote: false }]) {
@@ -1246,6 +1275,7 @@ const cases_ = [
       check(`rerun ${n}: bot-timeout, one rerun call, no second wait, no read`, f.q(1).result === 'bot-timeout' && f.count(/bot rerun \d+/) === 1 && !f.has(/bot wait 2$/) && !f.has(/bot read/) && !f.has(/triage/), f.calls.map(c => c.label))
     }
     const res = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], C1, [[/worktree$/, { path: '/tmp/wt', ahead: 0, behind: 0, diverged: false }], [/bot wait \d+$/, (p, k) => Object.assign({}, NR, { head: k === 1 ? H2 : H3 })]])
+    check('#196 resume with no head: one warning, pushed head none', res.res.warnings.filter(w => /pushed head/.test(w)).length === 1 && res.res.warnings.includes('#1: pushed head none is not a full SHA; ancestry check skipped'), res.res.warnings)
     check('resume with no head, a new head on each wait: one rerun, then bot-timeout', res.count(/bot rerun \d+$/) === 1 && res.q(1).result === 'bot-timeout', res.calls.map(c => c.label))
     const rr = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true }]])
     check('rerun then a read with changes: the next read prompt keeps the rerun posted_at', rr.find(/bot read 3$/).prompt.includes(`is after ${PO}`), rr.calls.map(c => c.label))
@@ -1654,6 +1684,8 @@ const cases_ = [
     const t4pre = t4.calls.slice(0, t4.idx(/build r1: correctness$/))
     check('stale implement head: one head read, one runner before the reviewers, no finding', t4.count(/trial: head$/) === 1 && t4pre.filter(c => /trial \d+: runner$/.test(c.label)).length === 1 && !t4.has(/build fix r\d+$/) && !t4.calls.some(c => /trial:report/.test(c.prompt) && / fix /.test(c.label)), t4.calls.map(c => c.label))
     check('stale implement head: a warning names the stale head', t4.res.warnings.some(w => /#1 trial 1: the expected head was stale; git and the trial agree on 2222222/.test(w)), t4.res.warnings)
+    // #196: no quest run can tell the git head from a 9-character trial head apart, because sameSha() is a case-sensitive prefix compare: both give the same 7 characters. So this is a source-text guard only.
+    check('#196 adopt warning names the git head (text guard only)', /agree on \$\{read\.head\.slice\(0, 7\)\}/.test(text) && !/agree on \$\{String\(first\.head\)/.test(text))
     // A short measured head that git confirms: the quest keeps the full head from git, not the short one.
     const t4s = await run(ONE, CH, [[/trial \d+: runner$/, (p, k) => (k === 1 ? passReport(p, Object.assign({ head: H2.slice(0, 7) }, failCheck)) : passReport(p))], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })], [/build fix r\d+$/, p => ({ outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'fixed' })), files_touched: ['src/a.js'] })]])
     const t4s2 = t4s.find(/trial 2: runner$/)
@@ -3048,6 +3080,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     // M-1/F3: a 7-character read-back of the trial head is the pushed head; the trial is not stale.
     const CK = { checks: { commands: ['npm test'] } }
     const sh = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2.slice(0, 7), is_draft: true }]], C2)
+    check('#196 round-limit draft: one warning for the short pushed head', sh.res.warnings.length === 1 && sh.res.warnings[0] === '#1: pushed head 2222222 is not a full SHA; ancestry check skipped', sh.res.warnings)
     check('#164 M-1: a 7-character read-back of the trial head -> not stale', sh.q(1).detail.draft.trial_stale === false && sh.q(1).detail.draft.head_read === true && !sh.res.warnings.some(w => /could not be read back/.test(w)), sh.q(1).detail.draft)
     const ws = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: ' ' + H2.slice(0, 7) + '\n', is_draft: true }]], C2)
     const wd = ws.q(1).detail.draft

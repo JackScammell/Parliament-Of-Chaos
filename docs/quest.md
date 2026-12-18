@@ -287,6 +287,11 @@ screenshots.
   finding, but it stops the automatic merge. A check that failed in the last
   trial of the quest gets no second run. `docs/trial.md`, "A failed check runs
   once more", has the rules.
+  When the stored pushed commit is not a full SHA, the quest skips the check that
+  HEAD follows it, and the run warnings say `#<n>: pushed head <sha> is not a full SHA; ancestry check skipped`.
+  A full SHA is 40 lower-case hex characters. An upper-case value also gives the warning, and the warning shows it in lower case.
+  `<sha>` is the first 9 hex characters, `none` when no head was stored, or `invalid`
+  when the value is not hex. The quest does not stop.
 - **A docs-only change (#225).** After a trial passed on a head, and its trial-files
   step approved it, the diff step of each later loop round also lists, from git, the
   files changed since that head (`git diff --name-only <pass head> HEAD`, a tree diff,
@@ -597,7 +602,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Nothing is lost. Follow [Recover from `sync-failed`](#recover-from-sync-failed). |
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
-| `worktree-moved` | Git shows another branch in the worktree, or a HEAD that does not follow the last pushed commit. Nothing was pushed and the worktree was not changed. Check the worktree, then run `/chaos:quest` again. |
+| `worktree-moved` | Git shows another branch in the worktree, or a HEAD that does not follow the last pushed commit. Nothing was pushed and the worktree was not changed. A pushed commit that is not a full SHA skips this check and gives a run warning (see "In the loop"). Check the worktree, then run `/chaos:quest` again. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
 | `budget` | The quest or the run reached an agent or cost limit, or the Workflow tool cap of 1,000 agents. The line names the limit. |
 | `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |
