@@ -585,7 +585,7 @@ const docsPara = docsRaw.slice(docsRaw.indexOf('The command itself skips an issu
 const docsTokens = new Set([...docsPara.slice(0, docsPara.indexOf('Each result line')).matchAll(new RegExp('`(' + SKIP_TOKEN + ')`', 'g'))].map(m => m[1]))
 const same = (x, y) => x.size === y.size && [...x].every(t => y.has(t))
 const diff = (x, y) => [...x].filter(t => !y.has(t))
-check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 7 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 7) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
+check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 8 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 8) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
 // Step 4.1 runs in the main session, so the harness reads its text.
 const quest1 = questRaw.slice(questRaw.indexOf('### Step 4'), questRaw.indexOf('### Step 5'))
 check('quest.md step 4.1: draft plan rules name the flag, the exact marker, the reply, the skip token and --dry-run', ['--accept-plan', P.PLAN_DRAFT_MARK, '/accept-plan', 'plan-draft-waiting', 'Skip this post with `--dry-run`'].every(t => quest1.includes(t)))
@@ -4974,6 +4974,123 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
   const base = await run(ONE, {}, [[/bot wait 1$/, SLOW]])
   const lim = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 bot wait 1: slice 2$/) + R_() - 1 } }, [[/bot wait 1$/, SLOW]])
   check('slices: a budget limit between slice 1 and slice 2 stops the quest before slice 2', base.has(/bot wait 1: slice 2$/) && lim.has(/bot wait 1$/) && !lim.has(/bot wait 1: slice 2$/) && lim.q(1).result === 'budget', [lim.q(1).result, lim.calls.map(c => c.label).slice(-4)])
+}])
+
+// ---------- #297: sibling syncs and --sync-only ----------
+const PL297 = [/#(\d) plan: planner$/, (p, k, m) => ({ files: [`f${m[1]}.js`], open_questions: 0 })]
+const wait297 = (p, n) => ({ found: true, head: (p.match(/its commit_id is ([0-9a-f]{40})/) || [])[1] || H1, review_id: `${n}0${n}`, reviews: n })
+const moved297 = (upTo, off = 4) => (p, k) => (k <= upTo ? Object.assign({}, SYM, { head: String(k + off).repeat(40) }) : SYCUR)
+const pushOf297 = p => ({ head: (p.match(/The expected head is ([0-9a-f]{40})\./) || [])[1], pushed: true, on_remote: true, posted_at: '2026-01-01T01:00:00Z' })
+cases_.push(['#297: a sync after a sibling merge of the run does not count toward the cap', async () => {
+  const g = gate160()
+  const a = await run([{ n: 1 }, { n: 2 }], MERGE, [PL297,
+    [/#2 bot wait 1$/, async p => { await g.wait(); return wait297(p, 1) }],
+    [/#1 after: merge$/, () => { g.release(); return { merged: true } }],
+    [/#2 sync: merge$/, moved297(4)]])
+  g.done()
+  check('sibling sync: quest 2 syncs after quest 1 merged (order)', a.startSeq(/#2 sync: merge$/) > a.endSeq(/#1 after: merge$/), a.calls.map(c => c.label))
+  check('sibling sync: 4 pushes, merged, no sync-cap', a.count(/#2 sync: push$/) === 4 && a.q(2).result === 'merged' && a.q(1).result === 'merged', [a.q(2).result, a.count(/#2 sync: push$/)])
+  check('sibling sync: one sibling sync and three counted syncs', a.q(2).sibling_syncs === 1 && a.q(2).syncs === 3, [a.q(2).sibling_syncs, a.q(2).syncs])
+  check('sibling sync: the quest that merged has none', a.q(1).sibling_syncs === 0 && a.q(1).syncs === 0, [a.q(1).sibling_syncs, a.q(1).syncs])
+}])
+cases_.push(['#297: a quest still stops with sync-cap after 3 syncs and no sibling merge', async () => {
+  const always = [/#2 sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]
+  const r = await runS([{ n: 1 }, { n: 2 }], {}, [PL297, always])
+  check('sibling sync: no sibling merge -> sync-cap after 3 pushes, no sibling syncs', r.q(2).result === 'sync-cap' && r.count(/#2 sync: push$/) === 3 && r.q(2).sibling_syncs === 0 && r.q(2).syncs === 3, [r.q(2).result, r.q(2).syncs, r.q(2).sibling_syncs])
+  check('sibling sync: a lone quest has no sibling to wait for', (await runS(ONE, {}, [[/sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]])).q(1).result === 'sync-cap')
+}])
+cases_.push(['#297: sibling syncs stop at 2', async () => {
+  const g1 = gate160(), g2 = gate160(), g3 = gate160(), g4 = gate160(), g5 = gate160()
+  const r = await run([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }], MERGE, [PL297,
+    [/#4 bot wait 1$/, async p => { await g1.wait(); return wait297(p, 1) }],
+    [/#1 after: merge$/, () => { g1.release(); return { merged: true } }],
+    [/#2 bot wait 1$/, async p => { await g2.wait(); return wait297(p, 1) }],
+    [/#4 bot wait 2$/, async p => { await g3.wait(); return wait297(p, 2) }],
+    [/#2 after: merge$/, () => { g3.release(); return { merged: true } }],
+    [/#3 bot wait 1$/, async p => { await g4.wait(); return wait297(p, 1) }],
+    [/#4 bot wait 3$/, async p => { await g5.wait(); return wait297(p, 3) }],
+    [/#3 after: merge$/, () => { g5.release(); return { merged: true } }],
+    [/#4 sync: push$/, (p, k) => { if (k === 1) g2.release(); if (k === 2) g4.release(); return pushOf297(p) }],
+    [/#4 sync: merge$/, moved297(3)]])
+  for (const g of [g1, g2, g3, g4, g5]) g.done()
+  check('sibling max: every merge came before the sync it caused', r.startSeq(/#4 sync: merge$/) > r.endSeq(/#1 after: merge$/), r.calls.map(c => c.label))
+  const pushes = r.calls.filter(c => /#4 sync: push$/.test(c.label)).map(c => c.seq)
+  const sm = r.calls.filter(c => /#4 sync: merge$/.test(c.label)).map(c => c.seq)
+  const e2 = r.endSeq(/#2 after: merge$/), e3 = r.endSeq(/#3 after: merge$/)
+  check('sibling max: sync 2 follows the merge of #2, sync 3 follows the merge of #3', sm[1] > e2 && sm[2] > e3 && pushes.length === 3, [sm, pushes, e2, e3])
+  check('sibling max: 2 sibling syncs and the third counts toward the cap', r.q(4).result === 'merged' && r.q(4).sibling_syncs === 2 && r.q(4).syncs === 1, [r.q(4).result, r.q(4).sibling_syncs, r.q(4).syncs])
+}])
+cases_.push(['#297: a sibling sync that resolves a protected file keeps its note on a stop', async () => {
+  const g = gate160()
+  const gateC = Object.assign({}, SYC, { files: ['.github/workflows/gate.yml'], versions: [], pr_files: ['.github/workflows/gate.yml'], base_files: ['.github/workflows/gate.yml'] })
+  const gateR = Object.assign({}, SYR, { resolved: ['.github/workflows/gate.yml'], version_diff: [], changed_vs_ours: ['.github/workflows/gate.yml'], changed_vs_base: ['.github/workflows/gate.yml'] })
+  const r = await run([{ n: 1 }, { n: 2 }], Object.assign({ checks: { commands: ['gate'] }, trial: { mode: 'off' } }, MERGE), [PL297,
+    [/#2 bot wait 1$/, async p => { await g.wait(); return wait297(p, 1) }],
+    [/#1 after: merge$/, () => { g.release(); return { merged: true } }],
+    [/#2 sync: merge$/, (p, k) => (k <= 2 ? Object.assign({}, gateC, { old_head: k === 1 ? H1 : H5 }) : SYCUR)],
+    [/#2 sync: resolve$/, gateR],
+    [/#2 sync: checks$/, (p, k) => ({ failed: k === 1 ? [] : ['gate'] })]])
+  g.done()
+  check('sibling note: the second sync stops with sync-checks-failed', r.q(2).result === 'sync-checks-failed', r.q(2).line)
+  check('sibling note: syncs 0, sibling_syncs 1', r.q(2).syncs === 0 && r.q(2).sibling_syncs === 1, [r.q(2).syncs, r.q(2).sibling_syncs])
+  check('sibling note: the stop line keeps the protected-file warning and the sibling part', /resolved a conflict in protected files/.test(r.q(2).line) && r.q(2).line.includes('after sibling merges: 1'), r.q(2).line)
+}])
+cases_.push(['#297: sibling syncs and the bot round limits', async () => {
+  const g = gate160()
+  const rules = extra => [PL297,
+    [/#2 bot wait 1$/, async p => { await g.wait(); return wait297(p, 1) }],
+    [/#1 after: merge$/, () => { g.release(); return { merged: true } }],
+    [/#2 sync: merge$/, moved297(1)]].concat(extra)
+  // bot-cap: round 2 comes from the sibling sync; the findings in round 2 meet bot.max_rounds 2.
+  const cap = await run([{ n: 1 }, { n: 2 }], Object.assign({ bot: { max_rounds: 2 } }, MERGE), rules([[/#2 bot read (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: m[1] === '1' ? 'APPROVE' : 'REJECT', findings: m[1] === '1' ? [] : [BF()], files: ['src/a.js'], head: m[1] === '1' ? H1 : H5 })]]))
+  g.done()
+  check('sibling bot-cap: a round with findings after a sibling sync still meets bot-cap', cap.q(2).stop_reason === 'bot-cap' && !cap.has(/#2 bot r2: triage$/) && !cap.has(/#2 triage$/), [cap.q(2).stop_reason, cap.q(2).line])
+  const g2 = gate160()
+  const mb = await run([{ n: 1 }, { n: 2 }], { merge: { allowed: true, max_bot_rounds: 1 } }, [PL297,
+    [/#2 bot wait 1$/, async p => { await g2.wait(); return wait297(p, 1) }],
+    [/#1 after: merge$/, () => { g2.release(); return { merged: true } }],
+    [/#2 sync: merge$/, moved297(1)],
+    [/#2 bot read (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: m[1] === '1' ? H1 : H5 })]])
+  g2.done()
+  check('sibling max_bot_rounds: the sibling sync round counts, so quest 2 hands over', mb.q(2).result === 'handed-over' && /bot round 2 is above merge\.max_bot_rounds \(1\)/.test(mb.q(2).line) && mb.q(2).sibling_syncs === 1, mb.q(2).line)
+}])
+cases_.push(['#297: a sibling merge before the worktree of the quest does not count', async () => {
+  // Fetched worktree: quest 2 is cut from the base that quest 1 merged into.
+  const SEQ = { sequential: true }
+  const f = await run([{ n: 1 }, { n: 2 }], MERGE, [[/#2 sync: merge$/, (p, k) => (k === 1 ? Object.assign({}, SYM, { head: H5 }) : SYCUR)]], SEQ)
+  check('sibling fetched: quest 1 merged before the worktree of quest 2', f.endSeq(/#1 after: merge$/) < f.startSeq(/#2 worktree$/), f.calls.map(c => c.label))
+  check('sibling fetched: one counted sync, no sibling sync', f.count(/#2 sync: push$/) === 1 && f.q(2).syncs === 1 && f.q(2).sibling_syncs === 0, [f.q(2).syncs, f.q(2).sibling_syncs])
+  // Resumed PR: a merge before its worktree makes its first sync count as before.
+  const g = gate160()
+  const rs = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }, { n: 2 }], MERGE, [PL297,
+    [/#1 bot: rebuild$/, async () => { await g.wait(); return { limits: [], dropped: [], max_id: 0, round_limit: false } }],
+    [/#2 after: merge$/, () => { g.release(); return { merged: true } }],
+    [/#1 sync: merge$/, (p, k) => (k === 1 ? SYM : SYCUR)]])
+  g.done()
+  check('sibling resumed: quest 2 merged before the worktree of quest 1', rs.endSeq(/#2 after: merge$/) < rs.startSeq(/#1 worktree$/), rs.calls.map(c => c.label))
+  check('sibling resumed: the first sync counts as before', rs.q(1).syncs === 1 && rs.q(1).sibling_syncs === 0, [rs.q(1).syncs, rs.q(1).sibling_syncs])
+}])
+const SO = { sync_only: true }
+const RP297 = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
+const SO_ALLOWED = /^#1 (worktree|sync: merge|sync: push|sync: checks|sync: resolve|trial: sweep)$/
+cases_.push(['#297: --sync-only', async () => {
+  const r = await run(RP297, {}, [onceSync(SYM)], SO)
+  check('sync-only: only worktree, sync: merge and sync: push run', r.calls.length > 0 && r.calls.every(c => SO_ALLOWED.test(c.label)) && r.has(/sync: push$/) && !r.has(/plan|implement|bot wait|after: merge|after: hand over|bot rerun|bot read/), r.calls.map(c => c.label))
+  check('sync-only: the result is handed-over, the log outcome is not error, the line says synced', r.q(1).result === 'handed-over' && r.q(1).log.outcome === 'handed-over' && r.q(1).line === '#1 → PR #7 synced with main; bot re-run posted', [r.q(1).result, r.q(1).log.outcome, r.q(1).line])
+  const cur = await run(RP297, {}, [], SO)
+  check('sync-only: a current branch gives the up-to-date line and no push', cur.q(1).line === '#1 → PR #7 is up to date with main' && !cur.has(/sync: push$/) && !cur.has(/sync: resolve$/) && cur.q(1).result === 'handed-over', cur.q(1).line)
+  const un = await run(RP297, {}, [[/worktree$/, { path: '/tmp/wt', head: H1, ahead: 2, behind: 0, diverged: false, stash: [] }]], SO)
+  check('sync-only: unpushed local commits stop with unpushed-local and no push', un.q(1).result === 'unpushed-local' && !un.has(/sync: push$/) && !un.has(/sync: merge$/) && !un.has(/bot: push unpushed$/) && /without --sync-only/.test(un.q(1).line), un.q(1).line)
+  const codeC = Object.assign({}, SYC, { files: ['src/a.js'], versions: [], pr_files: ['src/a.js'], base_files: ['src/a.js'] })
+  const code = await run(RP297, {}, [[/sync: merge$/, codeC]], SO)
+  check('sync-only: a code conflict stops with sync-needs-review and names the file', code.q(1).result === 'sync-needs-review' && code.q(1).line.includes('without --sync-only') && JSON.stringify(code.q(1).detail.files) === '["src/a.js"]', code.q(1).line)
+  check('sync-only: a code conflict makes no resolve, push or undo call', !code.has(/sync: resolve$/) && !code.has(/sync: push$/) && !code.has(/sync: undo$/), code.calls.map(c => c.label))
+  const norm = await run(RP297, {}, [[/sync: merge$/, SYC], [/sync: resolve$/, SYR]], SO)
+  check('sync-only: a changelog and version conflict resolves by the rules and pushes', norm.has(/sync: resolve$/) && norm.has(/sync: push$/) && norm.q(1).line.includes('synced with main') && !norm.has(/bot wait/), norm.q(1).line)
+  const np = await run([{ n: 1 }], {}, [], SO)
+  check('sync-only: no open PR stops with no-open-pr and makes no agent call', np.q(1).result === 'no-open-pr' && np.calls.length === 0 && /needs an open PR/.test(np.q(1).line), [np.q(1).line, np.calls.length])
+  const mixed = await run([{ n: 1 }, { n: 2, pr: 8, pr_state: 'OPEN', branch: 'issue-2-x' }], {}, [onceSync(SYM)], SO)
+  check('sync-only: a batch with one open PR syncs it and the run ends', mixed.q(1).result === 'no-open-pr' && mixed.q(2).line === '#2 → PR #8 synced with main; bot re-run posted', mixed.res.quests.map(q => q.line))
 }])
 
 for (const [name, fn] of cases_) {

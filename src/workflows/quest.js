@@ -1659,6 +1659,8 @@ const RULES = C.writing.rules.length ? `Writing rules for every text you write: 
 
 // ---------- runtime helpers ----------
 let calls = 0
+// #297: how many PRs of this run have merged. A quest compares it with the count it last saw, to tell a sync caused by a sibling merge.
+let mergeSeq = 0
 let running = 0
 // #183: the run use (the count is the same as calls); usd stays null with no prices.
 function newUse() { return { calls: 0, usd: callUsd ? 0 : null } }
@@ -3540,6 +3542,8 @@ Hand PR #${q.pr} over to a person.${who.length ? ` Request review with gh pr edi
 // conflicted files go to the resolve agent (owner ruling on #140). An unreadable path, a lock file,
 // a failed resolve or a failed script check stops the quest.
 const SYNC_MAX = 3
+// #297: a sync that a sibling merge of the same run caused does not count toward SYNC_MAX, up to this many per quest.
+const SIBLING_SYNC_MAX = 2
 const MID_NOTE = 'worktree left mid-merge: needs a person'
 const UNPUSHED_NOTE = 'the worktree may hold an unpushed merge commit: needs a person'
 const VERSION_RULE = `A version value is the file's own release version only: in package.json and plugin.json the top-level "version" key; in marketplace.json metadata.version and the "version" of the plugin entry whose name is the name in .claude-plugin/plugin.json; in pyproject.toml [project].version or [tool.poetry].version; in Cargo.toml [package].version; in VERSION and version.txt the whole file. A dependency pin, another plugin entry or any other line is not a version value.`
@@ -3560,9 +3564,12 @@ function trialNames(q) {
   }
   return out
 }
-async function syncStage(q) {
+async function syncStage(q, opts = {}) {
+  // #297: read the merge count before the merge agent fetches. A sync after a sibling merge of this run is uncounted, up to SIBLING_SYNC_MAX.
+  const seq = mergeSeq
+  const sibling = seq > q.seenSeq && q.siblingSyncs < Math.min(SIBLING_SYNC_MAX, quests.length - 1)
   // At the cap the step only looks: a current branch still hands over, a moved base branch stops.
-  const capped = q.syncs >= SYNC_MAX
+  const capped = !sibling && q.syncs >= SYNC_MAX
   limitCheck(q)
   const ph = syncPhase(q)
   const s = await serial(() => timed(q, `${brief(q)}
@@ -3580,7 +3587,7 @@ ${NO_PUSH}`}`,
   if (!s) throw new Stop('sync-failed')
   prGone(q, s, 'sync: merge')
   if (prStateOdd(s)) throw new Stop('sync-failed')
-  if (s.state === 'current') return 'current'
+  if (s.state === 'current') { q.seenSeq = seq; return 'current' }
   if (capped) {
     // The prompt is check-only; undo a merge that an agent made anyway.
     if (s.state === 'merged') { if (!FULL_SHA.test(String(s.old_head || ''))) throw new Stop('sync-failed', { note: UNPUSHED_NOTE }); await undoSync(q, String(s.old_head)) }
@@ -3617,6 +3624,8 @@ ${NO_PUSH}`}`,
     const logPaths = byRule('changelog').concat(plan.unsafe.filter(isChangelog))
     const codePaths = plan.unsafe.filter(x => !isChangelog(x))
     const codeVer = codePaths.filter(isVersionFile)
+    // #297: --sync-only pushes no new code. A code conflict needs a bot round, so it stops before the resolve agent.
+    if (opts.ruleOnly && codePaths.length) throw new Stop('sync-needs-review', { files: codePaths })
     const r = await runCodeAgent(q, `${brief(q)}
 Resolve the merge of ${q.base} into ${q.branchName} in ${q.wt}. The resolved files are exactly: ${JSON.stringify(plan.safe.concat(plan.unsafe.map(path => ({ path, rule: isChangelog(path) ? 'changelog' : 'code' }))))}. Change no other file.
 1. Run git -C ${q.wt} merge --no-ff --no-commit ${s.base_sha} (the earlier attempt was aborted). The merge uses ${s.base_sha}, not origin/${q.base}, so a fetch by another quest does not change it.
@@ -3673,10 +3682,12 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   q.head = mergeHead
   storePushedHead(q, mergeHead)
   notePost(q, p.posted_at, mergeHead)
-  q.syncs++
+  q.seenSeq = seq
+  if (sibling) q.siblingSyncs++
+  else q.syncs++
   const add = n => { if (!q.syncNotes.includes(n)) q.syncNotes.push(n) }
   q.syncNotes = q.syncNotes.filter(n => !n.startsWith(`merged ${q.base} into the branch`))
-  q.syncNotes.unshift(`merged ${q.base} into the branch (syncs: ${q.syncs})`)
+  q.syncNotes.unshift(q.siblingSyncs ? `merged ${q.base} into the branch (syncs: ${q.syncs + q.siblingSyncs}, after sibling merges: ${q.siblingSyncs})` : `merged ${q.base} into the branch (syncs: ${q.syncs})`)
   const res = pathsOf(resolved)
   if (res.length) add(`resolved conflicts in ${res.join(', ')}`)
   if (prot.length) { add(`resolved a conflict in protected files ${prot.join(', ')}: check them`); for (const f of prot) if (!q.syncResolved.includes(f)) q.syncResolved.push(f) }
@@ -3754,7 +3765,7 @@ Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
 4. Else ${step4}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.${delPics ? `\n5. After a merge, run bash ${PICTURES_SH} delete ${q.pr} once; a failure is not a stop.` : ''}${putBlock ? `\n${POSTING_RULE}\nTrial block:\n${trialMarkdown(q.trial, C)}` : ''}`,
     { label: L(q, 'after: merge'), phase: 'After', schema: S.merge, agentType: 'general-purpose' })
     if (!m) throw new Stop('merge-failed')
-    if (m.merged) { q.outcome = 'merged'; return }
+    if (m.merged) { q.outcome = 'merged'; mergeSeq++; return }
     if (m.checks_failed && m.checks_failed.length) { await handOver(q, `checks failed: ${m.checks_failed.join(', ')}`); throw new Stop('checks-failed', { checks: m.checks_failed }) }
     if (m.behind) {
       // #140: the sync stage merges the base branch in, checks, pushes and starts the next bot round.
@@ -3783,6 +3794,9 @@ const NEXT = {
   'bot-timeout': 'Run /chaos:quest again to continue from the open PR.',
   budget: 'Run /chaos:quest again for this issue.',
   'sync-cap': 'Run /chaos:quest again to bring the PR up to date.',
+  'unpushed-local': 'Run /chaos:quest again without --sync-only to review and push the local commits.',
+  'no-open-pr': '--sync-only needs an open PR.',
+  'sync-needs-review': 'A code conflict needs a bot round: run /chaos:quest again without --sync-only.',
   'ship-failed': 'Run /chaos:quest again to continue from the pushed branch.',
   'worktree-moved': 'Check the worktree branch and HEAD, then run /chaos:quest again.',
   'pr-closed': 'A person closed the PR while the quest ran. Reopen it and run /chaos:quest again to continue, or leave it closed.',
@@ -3813,7 +3827,7 @@ function resultLineBase(q) {
   if (q.outcome === 'already-merged' && q.unpushedFixes) return `${line}; unpushed local commits after ${String(q.pushedHead).slice(0, 9)}: the merged PR does not hold them: needs a person`
   if (q.outcome !== 'stopped' && q.outcome !== 'error') return line
   const note = (q.detail && q.detail.note) || ''
-  const syncNotes = q.syncs > 0 ? q.syncNotes : []
+  const syncNotes = q.syncs + q.siblingSyncs > 0 ? q.syncNotes : []
   const parts = (q.outcome === 'error' ? [unpushed] : [note, unpushed, ...syncNotes]).filter(Boolean)
   return parts.length ? `${line.replace(/\.$/, '')}; ${parts.join('; ')}${line.endsWith('.') ? '.' : ''}` : line
 }
@@ -3821,6 +3835,7 @@ function resultLineCore(q) {
   const head = `#${q.n} →`
   if (q.outcome === 'already-merged') return `${head} already merged: PR #${q.pr}${q.stopReason === 'pr-merged' ? ' (merged while the quest ran; the quest stopped)' : ''}`
   if (q.outcome === 'merged') return `${head} PR #${q.pr} merged after ${q.botRound} bot rounds`
+  if (q.outcome === 'handed-over' && q.syncOnly) return q.syncOnly === 'current' ? `${head} PR #${q.pr} is up to date with ${q.base}` : `${head} PR #${q.pr} synced with ${q.base}; bot re-run posted`
   const kl = q.limits.length ? `; ${q.limits.length} known limits under Risks` : ''
   const overlap = q.overlaps ? (q.overlapsMerged ? `; overlaps #${q.overlaps} (merged): run /chaos:quest #${q.n} again` : `; overlaps #${q.overlaps}: run /chaos:quest #${q.n} again after #${q.overlaps} merges`) : ''
   if (q.outcome === 'handed-over') {
@@ -3880,7 +3895,7 @@ const quests = A.issues.map(i => ({
   lastPost: null, lastPostHead: null, rerunFor: null,
   reruns: 0, historyDone: false, outcome: null, stopReason: null, why: '', overlaps: null, overlapsMerged: false, trial: null, fallbacks: [], crashes: [], unpushedFixes: false, marks: [], loops: [], roundVerdicts: [], botRounds: [], seen: [],
   scroll: null, scrollFailed: false, scribeRan: false, scribeRetried: false, scrollLoadTried: false, scrollVersion: 0, reviewerRuns: 0, trialRuns: 0, trialStarted: false, fixSeq: 0, trialBlockHead: null, trialFiles: null, trialTimes: [], filesTimes: [], roundTimes: [],
-  builder: null, syncs: 0, syncNotes: [], syncResolved: [],
+  builder: null, syncs: 0, syncNotes: [], syncResolved: [], seenSeq: 0, siblingSyncs: 0, syncOnly: null,
   use: Object.assign(newUse(), { stages: {} }), stageReported: '',
 }))
 for (const q of quests) {
@@ -3924,6 +3939,7 @@ async function guard(q, fn) {
 for (const q of quests) {
   if (q.start === 'merged') q.outcome = 'already-merged'
   else if (q.start === 'closed') { q.outcome = 'stopped'; q.stopReason = 'closed-pr: needs a person' }
+  else if (A.sync_only && q.start !== 'bot') { q.outcome = 'stopped'; q.stopReason = 'no-open-pr' }
   else { q.building = q.start !== 'bot'; if (q.building) building++ }
 }
 
@@ -3933,9 +3949,21 @@ if (quests.some(q => !q.outcome)) await sweepStage()
 const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start === 'review')).map(q => guard(q, async () => {
   // #183: the limits first, so a quest at a limit starts no rebuild, worktree or push.
   limitCheck(q)
+  if (A.sync_only === true) {
+    // #297: --sync-only brings the PR up to date by the fixed rules. No plan, build, bot wait or merge, and no unreviewed code.
+    const w = await worktreeStage(q, false)
+    q.seenSeq = mergeSeq
+    if (w.mid_merge === true) throw new Stop('sync-failed', { note: MID_NOTE })
+    if (w.ahead > 0) throw new Stop('unpushed-local')
+    storePushedHead(q, q.head)
+    q.syncOnly = await syncStage(q, { ruleOnly: true })
+    q.outcome = 'handed-over'
+    return
+  }
   await rebuildLimits(q)
   await raiseFollowUps(q)
   const wt = await worktreeStage(q, false)
+  q.seenSeq = mergeSeq
   if (q.start === 'review') { await buildStage(q); await shipStage(q) }
   else {
     if (wt.mid_merge === true) throw new Stop('sync-failed', { note: MID_NOTE })
@@ -3947,7 +3975,7 @@ const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start =
 }))
 
 phase('Plan')
-const planning = quests.filter(q => !q.outcome && (q.start === 'plan' || q.start === 'capture'))
+const planning = quests.filter(q => !A.sync_only && !q.outcome && (q.start === 'plan' || q.start === 'capture'))
 await parallel(planning.map(q => () => guard(q, () => planStage(q))))
 
 // Group the quests that share a planned path (connected components), not counting append-only
@@ -3968,6 +3996,7 @@ await parallel(groups.map(g => async () => {
       // #183: room for the implementer and one round before the worktree, so no implementer starts that round 1 must stop.
       limitCheck(q, BUILD_MIX)
       await worktreeStage(q, fetchBase)
+      if (fetchBase) q.seenSeq = mergeSeq
       await buildStage(q)
       await shipStage(q)
       await botAndAfter(q)
@@ -4016,6 +4045,7 @@ return {
     log: questStats(q),
     fallbacks: q.fallbacks.map(f => ({ agent: f.agent, stage: f.stage, round: f.round })),
     crashes: q.crashes.map(c => ({ agent: c.agent, stage: c.stage, round: c.round, retried: c.retried !== false, as: c.as })),
+    syncs: q.syncs, sibling_syncs: q.siblingSyncs,
     builder: q.builder ? { kind: q.builder.kind, specialist: q.builder.specialist, model: q.builder.model, calls: q.builder.calls } : null,
     agents: { calls: q.use.calls, usd: q.use.usd, stages: q.use.stages },
     panel_floor: PANEL.floor.slice(),
