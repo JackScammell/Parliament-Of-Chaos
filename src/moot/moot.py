@@ -116,7 +116,8 @@ def summarise(issues_path, comments_dir, since, until):
     # The automatic Low limits (auto_low) do not count toward many-limits.
     limits = [q["known_limits"] - min(q["low_limits"], q["known_limits"]) for q in qs]
     limit_median = statistics.median(limits) if limits else 0
-    runs = [q["reviewer_runs"] for q in qs if q["reviewer_runs"] is not None]
+    # #217: None (an old log with no count) and 0 (a quest that started no reviewers) are both left out.
+    runs = [q["reviewer_runs"] for q in qs if q["reviewer_runs"] is not None and q["reviewer_runs"] > 0]
     problems = []
     for stage, s in stages.items():
         if statistics.median(per_stage[stage]) >= SLOW_STAGE_MINUTES * 60:
