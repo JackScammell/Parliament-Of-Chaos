@@ -50,7 +50,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -1238,13 +1238,16 @@ const cases_ = [
   ['budget Stop in a loop: the log has the round that met the budget', async () => {
     // The limit is the number of calls up to and including the first build round label, from a normal run.
     const base = await run(ONE, {})
-    // budgetCheck() runs before the round and stops at fewer than 40 calls left, so the limit is the calls so far + 39.
-    const limit = base.idx(/build r1: /) + 39
+    // budgetCheck() runs before the round and stops at fewer than toolReserve(1) calls left, so the limit is the calls so far + toolReserve(1) - 1.
+    const limit = base.idx(/build r1: /) + P.toolReserve(1) - 1
     check('budget Stop: the normal run reaches build round 1', limit > 1, limit)
     const r = await run(ONE, {}, [], { main: mainLow(limit) })
     const bl = r.q(1).log.loops.build
     check('budget Stop: the build loop is logged with reason budget and rounds 1', r.q(1).result === 'budget' && bl.length === 1 && bl[0].reason === 'budget' && bl[0].rounds === 1, r.q(1).log.loops)
     check('log (budget): outcome stopped, stop reason budget', r.q(1).log.outcome === 'stopped' && r.q(1).log.stop_reason === 'budget', r.q(1).log)
+    // The other side of the boundary: exactly toolReserve(1) calls of room does not stop build round 1.
+    const edge = await run(ONE, {}, [], { main: mainLow(limit + 1) })
+    check('budget Stop: toolReserve(1) calls of room does not stop build round 1', edge.q(1).log.loops.build[0]?.reason !== 'budget', edge.q(1).log.loops)
   }],
   ['bot notes recorded as limits -> reply + rerun, round 2 known-limits; merge rules', async () => {
     const rules = [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]]
@@ -2941,7 +2944,7 @@ const cases_ = [
     check('#154 crash: a reviewer that throws twice gives NONE and the round cannot pass', tw.has(/build r2: /) && tw.q(1).log.verdicts.some(v => v.stage === 'build' && v.round === 1 && v.verdicts.correctness === 'NONE'), tw.q(1).log.verdicts)
     // The budget at the retry: budgetCheck passes at the round start, budgetLow() is true at the retry.
     const base = await run(ONE, {}, [[/build r1: correctness$/, once()]])
-    const BUDGET_MARGIN = 39 // just under the hidden threshold, max(40, 6 * running): the round-start check passes, the check at the retry fails
+    const BUDGET_MARGIN = P.toolReserve(1) - 1 // just under the hidden threshold, toolReserve(running) with running 1: the round-start check passes, the check at the retry fails
     const limit = base.idx(/build r1: correctness$/) + BUDGET_MARGIN
     const low = await run(ONE, {}, [[/build r1: correctness$/, once()]], { main: mainLow(limit) })
     check('#154 crash: a low agent budget gives no retry or fallback, but the crash is recorded, and the call ran', low.has(/build r1: correctness$/) && !low.has(/build r1: correctness \(retry\)$/) && low.q(1).crashes.length === 1 && low.q(1).crashes[0].retried === false && /Reviewer correctness crashed, not retried \(budget\)/.test(low.q(1).line) && !low.has(/build r2: /), [low.q(1).crashes, low.q(1).line])
@@ -3197,7 +3200,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
   }])
   cases_.push(['#164 build cap: a budget Stop opens no draft', async () => {
     const base = await run(ONE, {}, [capRej])
-    const r = await run(ONE, {}, [capRej], { main: mainLow(base.idx(/build r3: diff$/) + 39) })
+    const r = await run(ONE, {}, [capRej], { main: mainLow(base.idx(/build r3: diff$/) + P.toolReserve(1) - 1) })
     check('#164 budget: result budget, no draft', r.q(1).result === 'budget' && r.has(/build r2: correctness$/) && !r.has(/ship: draft$/) && r.q(1).pr === null, [r.q(1).result, r.calls.map(c => c.label).slice(-3)])
   }])
   cases_.push(['#164 resume review: a branch with no PR also opens a draft at the cap', async () => {
@@ -4448,6 +4451,20 @@ cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async (
   g.done()
   check('trial: a reviewer error in a parallel round waits for the trial, then the quest ends with error and no fixer runs', boom.has(/trial 2: runner$/) && Number.isFinite(boom.endSeq(/trial 2: runner$/)) && boom.q(1).result === 'error' && !boom.has(/build fix r2$/), [boom.q(1).result, boom.calls.map(c => c.label)])
 }])
+cases_.push(['#257: the tool cap reserve is one helper', async () => {
+  const pos = n => Number.isInteger(n) && n > 0
+  check('#257 reserve: the two numbers are positive integers below the agent cap', pos(P.TOOL_RESERVE_MIN) && pos(P.TOOL_RESERVE_PER_QUEST) && P.TOOL_RESERVE_MIN < P.AGENT_LIMIT, [P.TOOL_RESERVE_MIN, P.TOOL_RESERVE_PER_QUEST, P.AGENT_LIMIT])
+  check('#257 reserve: no running quest gives the minimum', P.toolReserve(0) === P.TOOL_RESERVE_MIN, P.toolReserve(0))
+  const k = Math.floor(P.TOOL_RESERVE_MIN / P.TOOL_RESERVE_PER_QUEST)
+  check('#257 reserve: the minimum holds up to the crossover', P.toolReserve(k) === P.TOOL_RESERVE_MIN, [k, P.toolReserve(k)])
+  check('#257 reserve: past the crossover the reserve grows with each quest', P.toolReserve(k + 1) === P.TOOL_RESERVE_PER_QUEST * (k + 1), [k, P.toolReserve(k + 1)])
+  // Known gap: no harness run drives a batch above the crossover (k + 1 quests) through limitWhy; the regexes below pin the wiring.
+  const i0 = text.indexOf('function limitWhy('), i1 = text.indexOf('function limitCheck(')
+  check('#257 reserve: limitWhy is found before limitCheck', i0 >= 0 && i1 > i0, [i0, i1])
+  const body = text.slice(i0, i1)
+  check('#257 reserve: limitWhy calls toolReserve(running)', /AGENT_LIMIT - calls < toolReserve\(running\)/.test(body), body.slice(0, 200))
+  check('#257 reserve: limitWhy holds no inline copy of the reserve', !/\*\s*running|running\s*\*|TOOL_RESERVE_/.test(body))
+}])
 cases_.push(['#212: docs reserve figures match roundMix', async () => {
   const mx = MIX_()
   const bm = BUILD_MIX_(mx)
@@ -4455,10 +4472,11 @@ cases_.push(['#212: docs reserve figures match roundMix', async () => {
   const flat = docsRaw.replace(/\s+/g, ' ')
   check('#212 docs: docs/quest.md names the default round size', flat.includes(`one round is ${P.mixCalls(mx)} calls`), P.mixCalls(mx))
   check('#212 docs: the cost example matches mixUsd', [`one round costs about $${ru.toFixed(2)}`, `about $${bu.toFixed(2)}`, `at most $${(15 - bu).toFixed(2)}`, `after about $${(15 - ru).toFixed(2)}`].every(t => flat.includes(t)) && bu > 10, [ru, bu])
-  // The figures 40 and 6 must match Math.max(40, 6 * running) in limitWhy (src/workflows/quest.js).
-  const toolText = 'The Workflow tool cap keeps back at least 40 calls, or 6 for each running quest when that is more'
+  const mk = (min, per) => `The Workflow tool cap keeps back at least ${min} calls, or ${per} for each running quest when that is more`
+  const toolText = mk(P.TOOL_RESERVE_MIN, P.TOOL_RESERVE_PER_QUEST)
   const questText = 'limits (`budget.max_agents_per_quest`, `budget.max_usd_per_quest`) keep back one round'
-  check('#212 docs: the tool cap reserve is pinned', flat.includes(toolText), toolText)
+  check('#212 docs: the tool cap reserve matches TOOL_RESERVE_MIN and TOOL_RESERVE_PER_QUEST (#257)', flat.includes(toolText), toolText)
+  check('#212 docs: a wrong tool cap reserve is not in the guide (#257)', !flat.includes(mk(P.TOOL_RESERVE_MIN + 1, P.TOOL_RESERVE_PER_QUEST)) && !flat.includes(mk(P.TOOL_RESERVE_MIN, P.TOOL_RESERVE_PER_QUEST + 1)))
   check('#212 docs: the quest limits keep back one round', flat.includes(questText), questText)
   check('#212 docs: the run limits keep back one round for each running quest', flat.includes('keep back the same amount for each quest that runs at the time of the check, and at least one'))
 }])
