@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:trial: `down` ignores a bad settings line, and a check number has one spelling (#197).** `down` no longer stops on a `trial.args` line without a key or an unknown key, so a bad line cannot keep an app up. This also applies to the watchdog. `check <i>` and an `again=<i>` line now refuse a number with a leading zero. A check number has at most 4 digits. `check 0` now ends with `bad-check-index`, not `no-such-check`. An `again=0` or `again=01` line now ends with `bad-again`.
 - **/chaos:quest: a round-limit draft gets the bot re-run comment when the earlier post in the run was for an older commit (#195).** The quest now records the commit of each timed re-run post. A post for an older commit, or a post with no time or no commit, no longer stops the re-run comment before the first wait.
 - **/chaos:quest: a failed final stash read now warns (#200).** When the final stash read of a quest fails or gives no list, the run gives one warning. The warning holds only the issue number. Run `git stash list` in the repository root to check the list yourself.
 - **Build contract: the label in the comparison folder name (#202).** The no-stash rule now says that `<k>` in `<issue-dir>/cmp-<k>` is a label of letters, digits and hyphens. The quest prompt and the build contract use the same words.
