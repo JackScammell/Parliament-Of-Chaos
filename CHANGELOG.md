@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest test: the tool cap reserve checks read the real numbers (#257).** The two reserve numbers are now named constants in the quest code. The docs check builds the guide sentence from them, so a change to the numbers fails the check until docs/quest.md changes. The budget cases in the harness also read them. The quest behaves the same.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed
