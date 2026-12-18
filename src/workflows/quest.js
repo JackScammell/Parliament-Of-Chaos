@@ -781,7 +781,7 @@ function mergeDecision({ charter, reason, verdict, botRound, files, limits, tria
   if (baseRef !== undefined || (stackOn && parentState !== undefined)) {
     if (baseRef !== undefined) {
       if (typeof baseRef !== 'string' || !baseRef) return { merge: false, why: 'PR base unknown: needs a person' }
-      if (baseRef !== runBase) return { merge: false, why: stackOn ? `stacked on ${stackName(stackOn)}: retarget to ${runBase} after ${stackName(stackOn)} merges` : `PR base ${baseRef} is not ${runBase}: needs a person` }
+      if (baseRef !== runBase) return { merge: false, why: stackOn ? `stacked on ${stackName(stackOn)}: retarget to ${runBase} after ${stackName(stackOn)} merges` : `PR base ${safeRef(baseRef) ? baseRef : '<other branch>'} is not ${runBase}: needs a person` }
     }
     if (stackOn && String(parentState || '').toUpperCase() !== 'MERGED') return { merge: false, why: `stacked on PR #${stackOn.pr}, which is not merged: needs a person` }
   }
@@ -1479,6 +1479,8 @@ function schedArgsError(a) {
   if (a.trial_in !== undefined && a.trial_in !== null && !validTrialIn(a.trial_in)) return 'trial_in must be { status, skipped, head, skip_reason, flaky, line_ok }'
   for (const i of a.issues) {
     if (i && i.stack_on !== undefined && i.stack_on !== null && !validStackOn(i.stack_on)) return `issue #${i.n}: stack_on must be { n, pr, branch, head, shared }`
+    if (i && i.base !== undefined && i.base !== null && !safeRef(i.base)) return `issue #${i.n}: base must be a branch name`
+    if (i && i.base && i.stack_on && i.base !== a.base && i.base !== i.stack_on.branch) return `issue #${i.n}: base must be the run base or stack_on.branch when stack_on is set`
     if (i && i.overlaps !== undefined && i.overlaps !== null && !(Number.isInteger(i.overlaps) && i.overlaps > 0)) return `issue #${i.n}: overlaps must be an issue number`
     if (i && i.fetch_base !== undefined && typeof i.fetch_base !== 'boolean') return `issue #${i.n}: fetch_base must be true or false`
   }
@@ -3235,17 +3237,18 @@ function stackLine(q) {
   const so = q.stackOn
   return `Stacked on #${so.pr}. Retarget this PR to ${A.base} after #${so.pr} merges${C.merge.method !== 'merge' ? `, then merge ${A.base} into this branch` : ''}.`
 }
-// The line of a protected-file conflict that a stack merge resolved: the PR body (before the PR) or a PR comment (after).
-// The PR-comment step for a push after the PR exists; it clears the pending list so the comment is posted once.
+// The PR-comment step for a push after the PR exists. The pending list is cleared only after the push is accepted
+// (stackProtDone), so a rejected push keeps the warning for the next run.
 function stackNoteText(q, lead) {
   const line = q.pr ? stackProtLine(q) : ''
   if (!line) return ''
-  q.stackProt = []
   return `${lead || ''}Post a PR comment on #${q.pr}: "${line}"${lead ? '' : ' '}`
 }
+function stackProtDone(q) { q.stackProt = [] }
+// The line of a protected-file conflict that a stack merge resolved: the PR body (before the PR) or a PR comment (after).
 function stackProtLine(q) { return q.stackProt.length ? `Quest resolved a conflict in protected files ${q.stackProt.join(', ')}: check them.` : '' }
-// Reads the parent PR and its branch. A merged parent, or a parent branch that is gone, sets q.stackMerged; a stacked
-// quest then takes its updates from the run base. It never throws: with no answer the quest stays stacked.
+// Reads the parent PR and its branch. A merged parent, or a parent branch that is gone (the PR not closed), sets q.stackMerged; a stacked
+// quest then takes its updates from the run base. A parent closed without a merge stops the quest. With no answer the quest stays stacked.
 async function parentCheck(q) {
   if (!q.stackOn || q.stackMerged) return
   const so = q.stackOn
@@ -3254,11 +3257,16 @@ Read the parent PR #${so.pr} of ${A.repo}. Run gh pr view ${so.pr} --json state 
   { label: L(q, 'stack: parent'), phase: q.pr ? 'Bot' : 'Build', schema: S.stackParent, agentType: 'general-purpose', ...MECHANICS_OPTS }, { retry: false })
   if (!r) return
   const st = typeof r.pr_state === 'string' ? r.pr_state.trim().toUpperCase() : ''
-  if (st === 'MERGED' || r.branch_exists === false) {
+  if (st === 'CLOSED' && r.branch_exists === false) throw new Stop('merge-conflict', { files: [], note: `the parent PR #${so.pr} was closed without a merge: needs a person` })
+  if (st === 'MERGED' || (r.branch_exists === false && st !== 'CLOSED')) {
     q.stackMerged = true
     if (isStacked(q)) q.base = A.base
     log(`#${q.n}: the parent PR #${so.pr} is merged or its branch is gone; the quest takes updates from ${A.base}`)
   }
+}
+// The files for the trial of a stack merge: the files of this quest and the files that came in with the merge.
+function stackFiles(q, fromBase) {
+  return [...new Set((q.prFiles || []).concat(q.realFiles || [], q.files || [], pathsOf(fromBase || [])))]
 }
 // Before each push (and before the PR exists): merge the new commits of the parent branch (or, after the parent merged,
 // of the run base) into the branch. Local only; the push that follows carries the merge. Never a rebase.
@@ -3279,7 +3287,7 @@ ${NO_PUSH}`,
   const oldHead = String(s.old_head || '')
   if (s.state === 'merged') {
     if (!FULL_SHA.test(String(s.head || '')) || !FULL_SHA.test(oldHead)) throw new Stop('sync-failed', { note: UNPUSHED_NOTE })
-    await verifyMerge(q, oldHead, s.head, q.prFiles && q.prFiles.length ? q.prFiles : pathsOf(s.from_base || []), [], q.pr ? 'Bot' : 'Build')
+    await verifyMerge(q, oldHead, s.head, stackFiles(q, s.from_base), [], q.pr ? 'Bot' : 'Build')
     noteStackFrom(q, s.from_base)
     return
   }
@@ -3297,7 +3305,7 @@ ${NO_PUSH} ${stashGuard(q)}`,
   { label: L(q, 'stack: resolve'), phase: q.pr ? 'Bot' : 'Build', schema: S.sync, agentType: 'general-purpose' }, { retry: false })
   if (!r) throw new Stop('sync-failed')
   if (r.state !== 'merged' || !FULL_SHA.test(String(r.head || ''))) throw new Stop('merge-conflict', Object.assign({ files }, r.clean === true ? {} : { note: MID_NOTE }))
-  await verifyMerge(q, oldHead, r.head, q.prFiles && q.prFiles.length ? q.prFiles : pathsOf(r.from_base || []), pathsOf(r.resolved || []), q.pr ? 'Bot' : 'Build')
+  await verifyMerge(q, oldHead, r.head, stackFiles(q, r.from_base), pathsOf(r.resolved || []), q.pr ? 'Bot' : 'Build')
   noteStackFrom(q, r.from_base)
   // A resolved protected file blocks the auto-merge (q.syncResolved) and goes into the PR text once (q.stackProt).
   // The conflict list that the script read counts too: the report of the resolver may leave resolved out.
@@ -3678,6 +3686,7 @@ Return head (the new head, the full 40-character SHA), pushed, on_remote, push_r
     prGone(q, p, `bot r${q.botRound}: push`)
     if (prStateOdd(p)) throw new Stop('push-failed')
     if (p.push_rejected || (toFix.length && p.on_remote === false)) throw new Stop('push-failed')
+    stackProtDone(q)
     if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
     // #223: every finding is a Known limit and no commit was made: no push, no re-run comment, and the head stays.
     if (fs.length && !toFix.length) return 'known-limits'
@@ -3710,6 +3719,7 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   prGone(q, p, 'bot: push unpushed')
   if (prStateOdd(p)) throw new Stop('push-failed')
   if (p.push_rejected || p.on_remote === false) throw new Stop('push-failed')
+  stackProtDone(q)
   if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
   q.head = p.head || q.head
   storePushedHead(q, q.head)
@@ -3920,7 +3930,7 @@ async function afterStage(q, reason) {
     // The first decide() treats a stack link as open until stackSync saw the parent merged.
     const decide = (roundLimit, f) => mergeDecision({
       charter: C, reason, verdict: q.botVerdict, botRound: q.botRound, files: (q.prFiles || []).concat(q.realFiles || [], q.syncResolved || []), limits: q.limits, trial: trialIn(), head: q.head, roundLimit,
-      runBase: q.stackOn && q.base === q.stackOn.branch ? A.base : q.base, stackOn: q.stackOn,
+      runBase: isStacked(q) ? A.base : q.base, stackOn: q.stackOn,
       // A value that the fresh read did not give counts as unknown (null), never as "not read" (undefined).
       ...(f ? { baseRef: f.base_ref === undefined ? null : f.base_ref, parentState: f.parent_state === undefined ? null : f.parent_state } : { parentState: q.stackOn ? (q.stackMerged ? 'MERGED' : 'OPEN') : undefined }),
     })
@@ -4029,7 +4039,7 @@ function resultLineCore(q) {
   const kl = q.limits.length ? `; ${q.limits.length} known limits under Risks` : ''
   // #171: a stacked quest says which PR it is stacked on; the person retargets it after that PR merges.
   const stackedNote = q.stackOn && !q.stackMerged ? `; stacked on ${q.stackOn.n ? `#${q.stackOn.n} (PR #${q.stackOn.pr})` : `PR #${q.stackOn.pr}`}: retarget to ${A.base} after #${q.stackOn.pr} merges` : ''
-  const overlap = stackedNote || q.overlaps ? (stackedNote || (q.overlapsMerged ? `; overlaps #${q.overlaps} (merged): run /chaos:quest #${q.n} again` : `; overlaps #${q.overlaps}: run /chaos:quest #${q.n} again after #${q.overlaps} merges`)) : ''
+  const overlap = stackedNote || (q.overlaps ? (q.overlapsMerged ? `; overlaps #${q.overlaps} (merged): run /chaos:quest #${q.n} again` : `; overlaps #${q.overlaps}: run /chaos:quest #${q.n} again after #${q.overlaps} merges`) : '')
   if (q.outcome === 'handed-over') {
     const who = C.after.request_review.length ? `; review requested from ${C.after.request_review.map(x => `@${x}`).join(', ')}` : ''
     const bot = q.botVerdict ? ` (bot: ${q.botVerdict}${kl})` : (q.stopReason === 'no-bot' ? ' (no review bot)' : '')
@@ -4064,13 +4074,13 @@ function resultLineCore(q) {
   if (r === 'bot-timeout') return `${head} stopped: no bot review on PR #${q.pr} (the wait ended: ${q.waitEnd || `bot.wait_minutes (${C.bot.wait_minutes}) reached`}). ${NEXT[r]}`
   if (r === 'merge-conflict') {
     const c = checkPaths((q.detail && q.detail.files) || [])
-    return `${head} stopped: merge-conflict with ${q.base} in ${c.files ? c.files.join(', ') : 'files that could not be read'} (PR #${q.pr}). Merge ${q.base} into the branch by hand, then run /chaos:quest again.`
+    return `${head} stopped: merge-conflict with ${q.base} in ${c.files ? c.files.join(', ') : 'files that could not be read'}${q.pr ? ` (PR #${q.pr})` : ''}. Merge ${q.base} into the branch by hand, then run /chaos:quest again.`
   }
   if (r === 'sync-checks-failed') {
     const names = ((q.detail && q.detail.checks) || []).map(cell).filter(Boolean)
     const none = trialActive() && q.trial && q.trial.status ? `trial ${q.trial.status}` : 'no check result'
     const fl = checkPaths((q.detail && q.detail.files) || []).files
-    return `${head} stopped: checks fail after a merge of ${q.base} (${names.length ? names.join(', ') : none})${fl && fl.length ? ` in resolved ${fl.join(', ')}` : ''} (PR #${q.pr}). Needs a person.`
+    return `${head} stopped: checks fail after a merge of ${q.base} (${names.length ? names.join(', ') : none})${fl && fl.length ? ` in resolved ${fl.join(', ')}` : ''}${q.pr ? ` (PR #${q.pr})` : ''}. Needs a person.`
   }
   if (r === 'trial-refused') {
     const hosts = [...new Set(((q.detail && q.detail.guard) || []).map(g => g.host).filter(h => h && h !== '-'))]
@@ -4143,7 +4153,7 @@ for (const q of quests) {
   else { q.building = q.start !== 'bot'; if (q.building) building++ }
 }
 
-if (quests.some(q => !q.outcome) && A.sweep !== false) await sweepStage()
+if (quests.some(q => !q.outcome)) await sweepStage()
 
 // Resumed quests (open PR, or a branch with no PR) start at once; they make no new plan.
 const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start === 'review')).map(q => guard(q, async () => {

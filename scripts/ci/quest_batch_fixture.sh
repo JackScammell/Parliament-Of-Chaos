@@ -176,6 +176,12 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const ch2 = chain.concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1) }, { n: 1, kind: 'bot', status: 'done', result: { n: 1, result: 'handed-over', use: { calls: 1, usd: 0 } } }, { n: 2, kind: 'build', status: 'done', result: shipped(2) }])
   const b2 = nextStep(st(issues3, ch2)).start.find(s => s.n === 2 && s.kind === 'bot')
   check('next: the bot workflow of a stacked parent carries stack_on #1 and its base', b2 && b2.stack_on && b2.stack_on.n === 1 && b2.base === 'b1', b2)
+  // two children on one parent: both build at once, and the bot workflow of the parent starts only once
+  const two = pl([['a', 'b'], ['a'], ['b']]).concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1) }])
+  const t2 = nextStep(st(issues3, two))
+  const tk = t2.start.map(s => `${s.n}:${s.kind}`).sort().join()
+  const tsum = t2.start.reduce((a, s) => a + s.budget_share.usd, 0) + 3 * 1
+  check('next: [[a,b],[a],[b]] with #1 shipped -> 2:build, 3:build and one 1:bot, both children stacked on #1', tk === '1:bot,2:build,3:build' && t2.start.filter(s => s.n === 1 && s.kind === 'bot').length === 1 && t2.start.filter(s => s.kind === 'build').every(s => s.stack_on && s.stack_on.n === 1) && tsum <= 30 + 1e-9, t2.start)
   // a shared path that is not a safe path is left out of the stack list; the charter append-only list is used
   const odd = pl([['app/[id]/page.tsx', 'a.js'], ['app/[id]/page.tsx', 'a.js', 'docs/log.md']])
   const oddOk = odd.concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1) }])

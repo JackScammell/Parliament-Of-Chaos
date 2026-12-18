@@ -658,7 +658,11 @@ do_up() {
   pid=$!
   set +m
   printf '%s\t%s\n' "$pid" "$(pid_start "$pid")" > "$TDIR/app.pid"
-  [ -n "$LOCK" ] && cp "$TDIR/app.pid" "$LOCK/app" 2>/dev/null
+  # A start that can detach (trial.stop is set) leaves the 'detached' marker at once: the age rule alone then covers
+  # the lock, whether the start command exits in 1 second or in 8.
+  if [ -n "$LOCK" ]; then
+    if [ -n "$(arg_get stop)" ]; then printf 'detached\n' > "$LOCK/app"; else cp "$TDIR/app.pid" "$LOCK/app" 2>/dev/null; fi
+  fi
   set -m
   (TRIAL_WATCHDOG=1 nohup bash -c 'sleep "$1"; bash "$2" down "$3"' _ "$WATCHDOG_SECONDS" "$SELF" "$TDIR") >/dev/null 2>&1 </dev/null &
   t=$!
@@ -670,8 +674,6 @@ do_up() {
     wait "$pid" 2>/dev/null; rc=$?
     [ "$rc" -eq 0 ] || up_fail start-failed
     [ -n "$(arg_get stop)" ] || up_fail detached-without-stop
-    # Detached: the recorded process is gone but the app runs. The lock now holds the age rule only.
-    [ -n "$LOCK" ] && printf 'detached\n' > "$LOCK/app"
   fi
   t=$(date +%s)
   while :; do

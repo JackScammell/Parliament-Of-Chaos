@@ -5159,6 +5159,23 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
       check(`#171 ${name} -> error result, no agent call`, re.test(o.res.error || '') && o.calls.length === 0, o.res)
     }
   }])
+  cases_.push(['#171 stackSync: trial files, closed parent, bad base, no PR number in the line', async () => {
+    const FT = { checks: { commands: ['npm test'] }, trial: Object.assign({}, FULL_T, { user_paths: ['src'] }) }
+    const mrg = [/stack: merge$/, { state: 'merged', head: H5, old_head: H1, from_base: ['docs/z.md'] }]
+    const t = await run(STK, FT, [mrg], { stop_after: 'ship' })
+    check('#171 stackSync full mode: the files of the quest count, so the trial after the merge is the tester', t.has(/trial 2: tester$/) && !t.has(/trial 2: runner$/) && t.idx(/trial 2: tester$/) < t.idx(/ ship$/), t.calls.map(c => c.label))
+    const cl = await run(STK, {}, [[/stack: parent$/, { pr_state: 'CLOSED', branch_exists: false }]], { stop_after: 'ship' })
+    check('#171 parent closed without a merge and its branch gone: stop, no merge, no ship', cl.q(1).result === 'merge-conflict' && !cl.has(/ ship$/) && !cl.has(/stack: merge$/), cl.q(1))
+    const bf = await run(STK, CHK, [[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['src/b.js'], clean: true }], [/stack: resolve$/, { state: 'conflict', files: ['src/b.js'], clean: true }]], { stop_after: 'ship' })
+    check('#171 a stop before the PR exists: the line has no PR #null', !/null/.test(bf.q(1).line) && !/PR #/.test(bf.q(1).line), bf.q(1).line)
+    for (const [name, issue, re] of [
+      ['unsafe issue base', { n: 1, base: 'a b;rm', stack_on: SO }, /base must be a branch name/],
+      ['issue base that is neither the run base nor stack_on.branch', { n: 1, base: 'other', stack_on: SO }, /base must be the run base or stack_on.branch/],
+    ]) {
+      const o = await run(ONE, {}, [], { issues: [Object.assign({ title: 't', url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, issue)] })
+      check(`#171 ${name} -> error result, no agent call`, re.test(o.res.error || '') && o.calls.length === 0, o.res)
+    }
+  }])
   cases_.push(['#171 sharedPaths: append-only dropped, groupQuests unchanged', async () => {
     check('#171 sharedPaths: CHANGELOG and append_only paths are dropped', JSON.stringify(P.sharedPaths({ files: ['CHANGELOG.md', 'a.js', 'docs/x.md'] }, { files: ['./CHANGELOG.md', 'a.js', 'docs/x.md'] }, ['docs/x.md'])) === '["a.js"]')
     check('#171 sharedPaths: no file list shares nothing', P.sharedPaths({ files: null }, { files: ['a.js'] }, []).length === 0 && P.sharedPaths({ files: [] }, { files: [] }, []).length === 0)

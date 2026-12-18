@@ -243,7 +243,7 @@ For each issue that is not skipped:
      1. Read `baseRefName` (`gh pr view <p> --json baseRefName`).
      2. When `baseRefName` is not the run base, read the parent PR:
         `gh pr list --state all --head <baseRefName> --json number,state,headRefOid,closingIssuesReferences,isCrossRepository`.
-        `baseRefName` must match the `safeRef` rule before it goes into a command, and you put it in single quotes. Ignore each PR
+        `baseRefName` must match the `safeRef` rule before it goes into a command, and you put it in single quotes. The rule: the name matches `^[A-Za-z0-9][A-Za-z0-9._/-]*$`, has at most 200 characters, holds no `..` or `//`, and does not end in `/`, `.` or `.lock`. Apply the same rule to each entry of `batch_branches`. Ignore each PR
         where `isCrossRepository` is true. When more than one `OPEN` PR is left, skip the issue as ambiguous.
      3. When the parent PR is `OPEN`, set `issues[].base = baseRefName` and
         `stack_on = { n, pr, branch: baseRefName, head: headRefOid, shared: [] }`. `n` is the first
@@ -256,6 +256,11 @@ For each issue that is not skipped:
         and keep `base` null. A person retargeted this child: the sync merges the base branch, and only the merge
         guard uses `stack_on`.
      5. When the parent PR is `MERGED` or there is none, `base` stays null and `stack_on` stays null.
+   - No PR, but `<work_dir>/issue-<n>/stack.json` exists (step 9 item 3 writes it when a stacked build starts):
+     the child stopped before its PR existed, and its local branch holds the commits of the parent. Read
+     `{ n, pr, branch, head }` from the file and run `gh pr view <pr> --json state --jq .state`. When the state is not
+     `MERGED`, set `issues[].base = branch` and `stack_on = { n, pr, branch, head, shared: [] }`. When it is `MERGED`, leave both null.
+     Delete the file when the PR of the child is merged or closed.
 
 ### Step 5 — Make the issue folders
 
@@ -565,7 +570,8 @@ For a batch of more than one issue, without `--sequential`:
    (step 5 item 5), and pass `plan_comment_ids` of the entry as `issues[].plan_comment_ids`. The build then
    starts at the capture stage. An issue that shares a path with exactly one earlier issue stacks on it: the
    parent builds with `stop_after: 'ship'`; the child starts when the parent shipped and is green, with
-   `issues[0].base` = the parent branch and `stack_on = { n, pr, branch, head, shared }`, together with the
+   `issues[0].base` = the parent branch and `stack_on = { n, pr, branch, head, shared }` (also write `{ n, pr, branch, head }`
+   to `<dir>/stack.json` of the child, so a later run finds the link before the PR exists, step 4), together with the
    parent again as a `bot` workflow (`pr` set, `trial_in` = the `trial` of the parent result; a parent that is itself stacked keeps its own `base` and
    `stack_on` in its `bot` workflow). An issue that
    shares paths with two or more unrelated earlier issues is not stacked: it waits for them to end. A parent that
@@ -639,6 +645,8 @@ same for the whole run. Display only (#183).
       "Relaunch #<n>: defaults accepted" or "Relaunch #<n>: posting the plan for
       answers". `budget.max_agents_per_quest` counts the whole issue: pass `used.quest` = the
       `use` of the first run, so the relaunch goes on with that count (#171).
+   6a. The relaunch `budget_share` is the `share` of the first `plan` flow of the issue minus the `use` of its result
+      (agents and USD, never below 0; USD stays null when it is null). Record it as the `share` of the new `plan` flow.
    7. With two or more early quests, ask each one first, then start one Workflow call for each quest.
       Keep `stop_after: 'plan'` and set `issues` to that one issue, with its own `answers`, `plan_ready`,
       `used` and `budget_share`. Only `--sequential` relaunches all of them in one call (`issues` = those
@@ -657,11 +665,13 @@ same for the whole run. Display only (#183).
    personal data). Quests that did not run get no log: `--dry-run`, issues
    skipped in steps 3–5 (closed, untrusted author, lock held, folder not
    private), and a missing Workflow tool.
-   0. An issue that ran in more than one workflow (plan, build, bot): extract the log of each
+   0. An issue that ran in more than one workflow (plan, build, bot): run `umask 077` and
+      `rm -f <dir>/quest-log.json <dir>/quest-log-*.json`, then extract the log of each
       workflow to `<dir>/quest-log-<k>.json`, then run
       `python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_log.py" merge --logs <dir>/quest-log-1.json <dir>/quest-log-2.json --out <dir>/quest-log.json`
       (in workflow order), and go on with sub-item 2. `merge` adds the counts and takes the outcome, the stop reason and
-      the pull request of the last log; it exits 2 for logs of two issues.
+      the pull request of the last log; it exits 2 for logs of two issues. When an `extract` or `merge` exits 2, do not read
+      any old file: go to item 5 for this issue and run `render --stop workflow-error`.
    1. Run `umask 077`. Run `rm -f <dir>/quest-log.json`, where `<dir>` is the
       issue folder of the quest, so that no old log can be posted. Then run:
       ```bash
@@ -751,8 +761,8 @@ same for the whole run. Display only (#183).
    (the minutes of each stage that reported times).
    Print it as it is. It comes before any fallback note.
    A line can also hold an overlaps part. It comes before any
-   `took` part. There are two forms. The `(merged)` form shows only under
-   `--parallel`, when every quest that shares a path has merged (the quest
+   `took` part. There are two forms. The `(merged)` form shows only when a
+   `--parallel` batch runs as the single-workflow fallback and every quest that shares a path has merged (the quest
    carries `overlaps_merged`). It reads `; overlaps #<m> (merged): run
    /chaos:quest #<n> again`. When a sharer is still open, it reads `; overlaps #<m>: run
    /chaos:quest #<n> again after #<m> merges`. A stacked PR adds a stacked part, `; stacked on #<m> (PR #<p>):

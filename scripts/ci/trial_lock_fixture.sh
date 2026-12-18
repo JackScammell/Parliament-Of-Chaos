@@ -127,6 +127,24 @@ touch -t 202001010000 "$LOCK/app"
 o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is "detached start: an old marker is stale" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
 run down tb >/dev/null
 
+# 12b: a slow detached start (the start command is still running when up returns): the marker is there at once
+printf '%s\n' "workdir=$MAIN" "mode=full" "start=sleep 7" "stop=true" "ready=true" "check=true" "watchdog_seconds=600" > "$WORK/td3.args"
+mkdir -p "$WORK/tslow"; cp "$WORK/td3.args" "$WORK/tslow/trial.args"
+o="$(run up tslow)"; is "slow detached start: up passes" "TRIAL up pass ready" "$(last "$o")"
+is "slow detached start: the marker is there while the start runs" "detached" "$(cut -f1 "$LOCK/app" 2>/dev/null)"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "slow detached start: another wait-lock does not take the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+is "slow detached start: the owner is unchanged" "$WORK/tslow" "$(owner)"
+run down tslow >/dev/null
+
+# 12c: the guard folder of the removal of a stale lock: a new one blocks, an old one (over 2 minutes) is removed
+mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"; touch -t 202001010000 "$LOCK"
+mkdir "$LOCK.reap"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "guard folder: a new one blocks the removal" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+touch -t 202001010000 "$LOCK.reap"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is "guard folder: an old one is removed" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+run down tb >/dev/null
+rm -rf "$LOCK" "$LOCK.reap"
+
 # 13: the age rule: no app recorded, another owner
 mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"
 o="$(run up tb)"; is "age rule: a new lock without an app is busy" "TRIAL up error lock-busy" "$(last "$o")"

@@ -123,7 +123,7 @@ check("parse: an undated unreadable log does not hide a dated valid log", nb[0] 
 
 # quest.md names what the post step runs (text presence)
 qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
-for needle in ("quest_log.py\" merge", "quest_batch.mjs\" next", "stop_after", "stack_on", "Stacked on #", "baseRefName", "--head <baseRefName>", "retarget"):
+for needle in ("quest_log.py\" merge", "quest_batch.mjs\" next", "stop_after", "stack_on", "Stacked on #", "baseRefName", "--head <baseRefName>", "retarget", "stack.json"):
     check("quest.md names %s (#171)" % needle, needle.replace("\\", "") in qm or needle in qm)
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
                "quest_log.py\" extract", "--expect-stop", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):

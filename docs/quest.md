@@ -809,8 +809,7 @@ collaborator) and run the command again. The capture stage reads the answers.
   The result also lists them in `order_reasons`, each with a `line` that holds this text. The order log,
   `order_reasons` and `batch_warnings` belong to that single batch workflow only.
 - `--parallel` builds every quest at the same time, even when plans share files.
-  Merge the pull requests one at a time. A quest that shares a path with an earlier
-  quest and did not merge gets the `overlaps` hint. With merges on, `--parallel` can
+  Merge the pull requests one at a time. With merges on, `--parallel` can
   auto-merge code conflict resolutions that no person read. Use it with merges off,
   or check the synced pull requests. `--sequential` wins when both arrive.
   Under `--parallel` each quest is its own workflow, so a quest gets no `overlaps` hint and no
@@ -820,13 +819,13 @@ collaborator) and run the command again. The capture stage reads the answers.
   times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
-  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. This holds under
-  `--parallel`. In the default mode, a quest that shares a path with exactly one earlier
+  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. This holds for a quest
+  that waited for two or more unrelated earlier quests, and for a quest with no file list. In the default mode, a quest that shares a path with exactly one earlier
   quest is stacked (see "Stacked branches" below), and a quest that shares paths with two or
   more unrelated earlier quests waits for them to end, as before. After you merge one
   pull request of a batch, run `/chaos:quest` again: the sync step brings the other pull
   requests up to date.
-  Under `--parallel`, when every quest that shares a path has merged, the line says
+  In the single-workflow fallback with `--parallel`, when every quest that shares a path has merged, the line says
   `overlaps #<m> (merged): run /chaos:quest #<n> again`, because the quest was built
   without that change.
 - Each issue runs in its own workflow, and one quest uses up to about 5 agents at a time.
@@ -835,34 +834,6 @@ collaborator) and run the command again. The capture stage reads the answers.
   calls wait. A batch of k issues can run about 5k agents at once.
 - At most 3 quests wait for the bot at once while others build. The gate counts the quests of one
   workflow only; across workflows, all quests can wait for the bot at once.
-
-### Stacked branches (#171)
-
-The command runs each issue of a batch as its own workflow (`src/workflows/quest_batch.mjs` holds the
-schedule). All plans run at the same time. No build starts until every plan of the batch is ready, so
-a fast plan can wait for the slowest plan. After that:
-
-- An issue that shares no non-append-only path with an earlier issue builds at once from the base branch.
-- An issue that shares a path with exactly one earlier issue (after dropping a parent that is an ancestor of
-  another parent) is **stacked**. It waits only until the parent build is green (the parent shipped, no round
-  limit, and its trial passed on the shipped head or was skipped for no-checks), then builds from the parent branch.
-  The child builder prompt says that its plan was written before the parent was built, and names the shared files.
-- An issue that shares paths with two or more unrelated earlier issues is not stacked. It waits for them to end.
-- A plan with no file list: every issue runs one after another from the base branch, as before.
-- When the parent build is not green, the child does not start. Its line says to run quest again after the parent is fixed.
-- The stacked pull request has the parent branch as its target, and its body says
-  `Stacked on #<parent PR>. Retarget this PR to <base> after #<parent PR> merges`.
-  After a squash or rebase merge it adds "then merge <base> into this branch".
-  Quest never merges a stacked pull request into the parent branch, and never auto-merges it while the
-  parent pull request is open (the merge guard reads the live target and the parent state). A later run finds
-  the stack again from the pull request target, or from the `Stacked on #<p>` line after a person retargeted it.
-- Before each push, quest merges new commits of the parent branch into the stacked branch. When the parent
-  merged first, the stacked quest takes its updates from the base branch. A conflict in a protected file blocks
-  the auto-merge and is named in the pull request.
-- Limits: `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue (the command
-  carries the use of the earlier workflows). `budget.max_agents` and `budget.max_usd` are shared out: each new
-  workflow gets an equal part of what is left and not held by running workflows, so the total never goes above the limit.
-- Full app trials take a lock (below), so two quests never use the one trial address at the same time.
 - Every worktree of a repository shares one stash list with your own checkout, so quest
   agents must not use `git stash`. The quest reads the list from the repository root in the
   worktree and diff steps, and once more when a quest ends right after a fix or a merge-conflict
@@ -877,6 +848,35 @@ a fast plan can wait for the slowest plan. After that:
   `git stash list` does not show it.
 - The agents of one issue and of the whole run have limits: see
   [Agent and cost limits](#agent-and-cost-limits).
+
+### Stacked branches (#171)
+
+The command runs each issue of a batch as its own workflow (`src/workflows/quest_batch.mjs` holds the
+schedule). All plans run at the same time. No build starts until every plan of the batch is ready, so
+a fast plan can wait for the slowest plan. After that:
+
+- An issue that shares no non-append-only path with an earlier issue builds at once from the base branch.
+- An issue that shares a path with exactly one earlier issue (after dropping a parent that is an ancestor of
+  another parent) is **stacked**. It waits only until the parent build is green (the parent shipped, no round
+  limit, and its trial passed on the shipped head or was skipped for `no-checks` or `no-user-paths`), then builds from the parent branch.
+  The child builder prompt says that its plan was written before the parent was built, and names the shared files.
+- An issue that shares paths with two or more unrelated earlier issues is not stacked. It waits for them to end.
+- A plan with no file list: every issue runs one after another from the base branch, as before.
+- When the parent build is not green, the child does not start. Its line says to run quest again after the parent is fixed.
+- The stacked pull request has the parent branch as its target, and its body says
+  `Stacked on #<parent PR>. Retarget this PR to <base> after #<parent PR> merges`.
+  After a squash or rebase merge it adds "then merge <base> into this branch".
+  Quest never merges a stacked pull request into the parent branch, and never auto-merges it while the
+  parent pull request is open (the merge guard reads the live target and the parent state). A later run finds
+  the stack again from the pull request target, or from the `Stacked on #<p>` line after a person retargeted it, or, before the pull request exists, from `stack.json` in the issue folder.
+- Before each push, quest merges new commits of the parent branch into the stacked branch. When the parent
+  merged first, the stacked quest takes its updates from the base branch. A conflict in a protected file blocks
+  the auto-merge and is named in the pull request.
+- Limits: `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue (the command
+  carries the use of the earlier workflows). `budget.max_agents` and `budget.max_usd` are shared out: each new
+  workflow gets an equal part of what is left and not held by running workflows, so the total never goes above the limit.
+- Full app trials take a lock (see `docs/trial.md`, "The lock"), so two quests never use the one trial address at the same time.
+
 
 ## Agent and cost limits
 
