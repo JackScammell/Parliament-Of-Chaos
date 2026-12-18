@@ -589,23 +589,54 @@ same for the whole run. Display only (#183).
       file: go to item 5 for this issue and run `render --stop workflow-error`.
    2. Read the quest version from `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`
       and the Claude Code version with `claude --version | awk '{print $1}'`.
+   2a. **Read the auto-mode flags** (#298). Auto mode can flag the result of a
+      quest agent. Claude Code then writes one line to the run output, in the
+      form `[<label>] SECURITY WARNING: auto mode flagged ...`, where `<label>`
+      is `#<n> <step>`. The script cannot read this flag while it runs. This
+      sub-item reads the lines when the run returns, from the Workflow task
+      output file (or the Workflow tool result text when the file is not
+      readable). Take only the `[#<n> <step>]` prefix of each line. Check `<n>`
+      against `^[0-9]+$` and the step against the step rule of `quest_log.py`
+      (`log_step`: a fixed first word, then `[:] <token>` parts, at most 80
+      characters). Never copy the reason text of the line, into any file, log
+      or comment. Keep the step labels of each issue, without the `#<n> `
+      prefix. When no source can be read, print one line:
+      `auto-mode flags: source unreadable, check the run output by hand`.
+      A readable source with no flag lines prints nothing. A flag line with no
+      `#<n>` prefix (for example `trial: sweep`) is not dropped: print one
+      batch line `auto-mode flags with no issue: <k> (<labels>)`.
+      A quest can merge before this sub-item runs (the script cannot see the
+      flag), so a flagged quest with outcome `merged` is only marked here.
    3. Run:
       ```bash
       python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_log.py" render \
         --log <dir>/quest-log.json --started <started_at> \
         --stopped "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --expect-stop <the quest's stop_reason, or its result when it has none> \
-        --quest-version <quest version> --cc-version <Claude Code version> > <dir>/quest-log.md
+        --quest-version <quest version> --cc-version <Claude Code version> \
+        --flagged <step label of item 2a> > <dir>/quest-log.md
       ```
+      Give one `--flagged <step label>` option for each label of this issue
+      from item 2a, and none when the issue has no flagged step.
       `render` checks every value again and drops what does not fit its rule.
       With `--expect-stop`, `render` exits 2 when the log is not the log of this
       result. Then treat it like a failed `extract`.
    4. Run `gh issue comment <n> --body-file <dir>/quest-log.md`. A failed post
       prints one line and does not stop the command.
+   4a. **Comment on the PR of a flagged quest** (#298). For each quest with
+      flagged steps (item 2a) and a PR, write the comment body to
+      `<dir>/flag-comment.md`, then run
+      `gh pr comment <pr> --body-file <dir>/flag-comment.md`. The body names
+      each flagged step (the checked labels only) and asks a person to check
+      what each agent did. When the quest outcome is `merged`, the body says
+      that the PR merged before the check. A failed post prints one line and
+      does not stop the command.
    5. When the Workflow call fails or returns `error`, run `render` with
       `--stop workflow-error` and no `--log` for each issue that went into
-      `issues`. That log holds the versions, the times, `outcome: "error"` and
-      `stop_reason: "workflow-error"` only.
+      `issues`. Add the same `--flagged <step label>` options from item 2a, so
+      that an error log still shows the flags. That log holds the versions,
+      the times, `outcome: "error"`, `stop_reason: "workflow-error"` and the
+      flagged step labels only.
 
    A resumed run posts a new log. `/chaos:moot` reads the newest one. See
    "Quest log" in `docs/quest.md`.
@@ -665,6 +696,8 @@ same for the whole run. Display only (#183).
    general-purpose 2x." A line can hold a `; took plan 6m, build 31m` part
    (the minutes of each stage that reported times).
    Print it as it is. It comes before any fallback note.
+   When item 2a found flagged steps for the quest, add
+   `; flagged by auto mode: <labels>` to its line, before any `took` part.
    A line can also hold an overlaps part. It comes before any
    `took` part. There are two forms. The `(merged)` form shows only under
    `--parallel`, when every quest that shares a path has merged (the quest
