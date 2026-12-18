@@ -3520,8 +3520,9 @@ cases_.push(['#173: a failed implementer makes one final read', async () => {
 // #199: the final stash read is marked as due where a code-changing agent starts, not where its prompt is built.
 const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
 // The last timed( / runCodeAgent( / runFixer( token in joined between from and to, or null.
+const CALL_TOKENS = ['timed', 'runCodeAgent', 'runFixer']
 const lastCallToken = (joined, from, to) => {
-  const toks = [...joined.slice(from, to).matchAll(/\b(timed|runCodeAgent|runFixer)\(/g)]
+  const toks = [...joined.slice(from, to).matchAll(new RegExp(`\\b(${CALL_TOKENS.join('|')})\\(`, 'g'))]
   return toks.length ? toks[toks.length - 1][1] : null
 }
 // Returns the problems of source check 5 for one quest.js text: every builderOpts( call must start through runCodeAgent or runFixer.
@@ -3533,7 +3534,7 @@ const builderCallProblems = src => {
   const lineAt = off => masked.slice(0, off).split('\n').length
   // A division read as a regex could hide a call token: fail loudly when a regex body holds a call name.
   for (const [a, b] of spans) {
-    if (/\b(timed|runCodeAgent|runFixer|builderOpts)\(/.test(src.slice(a, b))) return [`#261: a regex literal at line ${lineAt(a)} holds a call name; the check cannot tell code from text`]
+    if (new RegExp(`\\b(${[...CALL_TOKENS, 'builderOpts'].join('|')})\\(`).test(src.slice(a, b))) return [`#261: a regex literal at line ${lineAt(a)} holds a call name; the check cannot tell code from text`]
   }
   const sites = [...masked.matchAll(/builderOpts\(/g)].map(m => m.index)
   const out = []
@@ -3599,7 +3600,7 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   let masked = null
   try { masked = maskJs(text) } catch (e) { check(`#261: quest.js could not be read as code (${e.message})`, false) }
   if (masked !== null) {
-    check('#261 self-test: the masked quest.js has the length and the line count of the source', masked.length === text.length && masked.split('\n').length === text.split('\n').length)
+    check('#261 self-test: in the masked quest.js code stays and prompt text is blank', masked.includes('function runCodeAgent(') && !masked.includes('You are the implementer for issue'))
     const sr = syncResolveToken(text, masked)
     check(`#199 source: the sync: resolve label is found exactly once in code (found ${sr.hits.length})`, sr.hits.length === 1)
     check('#199 source: sync: resolve starts through runCodeAgent, not timed', sr.token === 'runCodeAgent', sr.token)
@@ -3621,34 +3622,48 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   const ln = syn('x = runCodeAgent(q, p, builderOpts(a))', '// note', 'p = `a', 'b', 'c`', 'x = timed(q, p, builderOpts(a))')
   check('#261 self-test: the problem names the real line number', ln.length === 1 && /Line 6\./.test(ln[0]), ln)
   check('#261 self-test: a regex literal that holds a call name is a problem', one('x = {} / 2; y = timed(q, p, builderOpts(a)) / 3').some(m => /regex literal at line 1 holds a call name/.test(m)))
+  const sp5 = []
+  maskJs('x = {} / 2; y = timed(q, p, builderOpts(a)) / 3', sp5)
+  check('#261 self-test: a false regex gives one span', sp5.length === 1, sp5)
+  check('#261 self-test: a regex misread after ) can add a problem but not hide a clean result', syn('if (x) /timed(/.test(s); x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length <= 1 && syn('y = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
   // The sync resolve label, on synthetic text.
-  const sy = src => syncResolveToken(src, maskJs(src))
+  const syTry = src => { try { return syncResolveToken(src, maskJs(src)) } catch (e) { return { hits: [], token: null, error: e.message } } }
+  const sy = syTry
   check('#261 self-test: sync resolve after runCodeAgent( with timed( in a template gives runCodeAgent', sy("runCodeAgent(q, `do not call timed(q)`, { label: L(q, 'sync: resolve') })").token === 'runCodeAgent')
   check('#261 self-test: sync resolve after timed( with runCodeAgent( in a template gives timed', sy("timed(q, `then runCodeAgent(q)`, { label: L(q, 'sync: resolve') })").token === 'timed')
   const syc = sy(["// L(q, 'sync: resolve')", "p = `L(q, 'sync: resolve')`", "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })"].join('\n'))
   check('#261 self-test: a sync resolve label in a comment or a template is not a hit', syc.hits.length === 1 && syc.token === 'runCodeAgent', syc)
   // Mutations of the real source: each replace must change the text, so a wording change in quest.js fails the check.
-  const mut = (anchor, to) => { const n = text.split(anchor).length - 1; return { n, src: text.replace(anchor, () => to) } }
+  const mut = (anchor, to) => {
+    const n = text.split(anchor).length - 1
+    check(`#261 mutation anchor: quest.js holds ${JSON.stringify(anchor)} exactly once (found ${n}); update the anchor if the source changed`, n === 1)
+    return { n, src: text.replace(anchor, () => to) }
+  }
   const m1 = mut('You are the implementer for issue #${q.n}.', 'You are the implementer for issue #${q.n}. timed(q)')
-  check('#261 mutation: timed( in the implementer prompt gives no problem', m1.n === 1 && builderCallProblems(m1.src).length === 0, builderCallProblems(m1.src))
+  check('#261 mutation: timed( in the implementer prompt gives no problem', builderCallProblems(m1.src).length === 0, { n: m1.n, problems: builderCallProblems(m1.src) })
   const m2 = mut('const r = await runFixer(q,', 'const r = await timed(q,')
-  check('#261 mutation: the fixer started through timed( gives one problem', m2.n === 1 && builderCallProblems(m2.src).length === 1, builderCallProblems(m2.src))
+  check('#261 mutation: the fixer started through timed( gives one problem', builderCallProblems(m2.src).length === 1, { n: m2.n, problems: builderCallProblems(m2.src) })
   const m3 = mut('Resolve the merge of ', 'timed(q) Resolve the merge of ')
-  const m3m = (() => { try { return syncResolveToken(m3.src, maskJs(m3.src)) } catch (e) { return { token: e.message } } })()
-  check('#261 mutation: timed( in the sync resolve prompt still gives runCodeAgent', m3.n === 1 && m3m.token === 'runCodeAgent', m3m)
+  const m3m = syTry(m3.src)
+  check('#261 mutation: timed( in the sync resolve prompt still gives runCodeAgent', m3m.token === 'runCodeAgent', { n: m3.n, ...m3m })
   const m4 = mut('const r = await runCodeAgent(q, `${brief(q)}\nResolve the merge of', 'const r = await timed(q, `${brief(q)}\nResolve the merge of')
-  const m4m = (() => { try { return syncResolveToken(m4.src, maskJs(m4.src)) } catch (e) { return { token: e.message } } })()
-  check('#261 mutation: sync resolve started through timed( gives timed', m4.n === 1 && m4m.token === 'timed', m4m)
+  const m4m = syTry(m4.src)
+  check('#261 mutation: sync resolve started through timed( gives timed', m4m.token === 'timed', { n: m4.n, ...m4m })
   const bad = builderCallProblems(text)
   check(`#199 source: ${bad.join(' | ')}`, bad.length === 0, bad)
 }])
 cases_.push(['#261: maskJs blanks text and keeps code', async () => {
-  const sp = ' '.repeat.bind(' ')
+  const sp = k => ' '.repeat(k)
   const eq = (name, got, want) => check(`#261 self-test: ${name}`, got === want, got)
   eq('strings, template text and comments', maskJs("a('timed(')`x${f(1)}y` // runFixer("), "a('" + sp(6) + "')` ${f(1)} `" + sp(13))
   eq('an escaped quote stays inside the string', maskJs("a('it\\'s timed(')"), "a('" + sp(12) + "')")
   eq('an escaped backslash ends the string at the quote', maskJs("a('x\\\\'); timed("), "a('   '); timed(")
   for (const row of ['a = b / c; timed(', 'f(x) / 2 + timed(', 'a = f(x) / 2 + y / 3; z = runFixer(q)', 'x = a.in / 2; y = timed(', 'a = b\n/c/.test(d)']) eq(`division keeps the text: ${JSON.stringify(row)}`, maskJs(row), row)
+  eq('an escaped backtick stays inside the template', maskJs('a(`x\\`timed(\\`y`)'), 'a(`' + sp(12) + '`)')
+  eq('an object inside ${} does not end the expression', maskJs('a(`x${f({ k: 1 })}timed(`)'), 'a(` ${f({ k: 1 })}' + sp(6) + '`)')
+  eq('a block with a nested template inside ${} keeps its depth', maskJs('a(`${xs.map(x => { return `${x}` })}timed(`)'), 'a(`${xs.map(x => { return `${x}` })}' + sp(6) + '`)')
+  eq('a nested template', maskJs('a(`x${`y${z}w`}v`)'), 'a(` ${` ${z} `} `)')
+  eq('an escaped ${ in template text is blank', maskJs('a(`\\${timed(`)'), 'a(`' + sp(9) + '`)')
   eq('a regex after a keyword is blank', maskJs('return /timed(/.test(s)'), 'return /' + sp(6) + '/.test(s)')
   eq('a regex class with a slash and quotes is blank, the code after it stays', maskJs("x = /[/'`]/; timed("), 'x = /' + sp(5) + '/; timed(')
   for (const row of ["a('x", 'a(`x', 'a /* x', 'a = /x', 'a(`${f(1)', "a('x\nb')", "if (x) /'/.test(s); y = timed(q); z = 'k"]) {

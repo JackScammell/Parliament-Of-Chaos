@@ -13,7 +13,7 @@
 // Do not add a second JavaScript lexer to scripts/ci: use this one.
 
 // A / after one of these words starts a regex (after any other word, ')' or ']' it is a division).
-export const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await'])
+const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await'])
 const REGEX_AFTER_CHAR = '(,=:[!&|?{};+-*%<>~^'
 const WORD = /[A-Za-z0-9_$]/
 
