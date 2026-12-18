@@ -7,9 +7,13 @@ repository live in its **charter**, `.github/charter.yml`, which
 
 - To start, type one line, for example `/chaos:quest 118 119`.
 - The run needs no person until it ends. At the end it prints one line for each
-  quest, with the next step for a person.
+  quest, with the next step for a person. There are two exceptions, both in an
+  interactive session: the [inquisition](#the-inquisition) asks the open points
+  of the issue before the plan, and the quest asks about the open questions that
+  the planner still finds (#226).
 - A quest merges only when the charter allows it. A quest never merges a change
-  to the charter, the workflows, a CODEOWNERS file or the plugin manifest.
+  to the charter, the workflows, a CODEOWNERS file, the plugin manifest or
+  `LEXICON.md`.
 
 ## Contents
 
@@ -19,6 +23,8 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Known limits](#known-limits)
 - [The trial](#the-trial)
 - [Behind or in conflict with the base branch](#behind-or-in-conflict-with-the-base-branch)
+- [The inquisition](#the-inquisition)
+- [The lexicon](#the-lexicon)
 - [Stop rules](#stop-rules)
 - [Accept a draft plan](#accept-a-draft-plan)
 - [A draft pull request at the build round limit](#a-draft-pull-request-at-the-build-round-limit)
@@ -58,7 +64,7 @@ cost line, then stops. For example:
 Quest run: 2 quests, parallel where files allow
 #118 Make the bot wait shorter
      Work: Cut the wait between two bot rounds from 10 minutes to 5.
-     Start: Plan (no plan, branch or PR yet)
+     Start: Inquisition, then Plan (no plan, branch or PR yet)
 #119 Fix the trial settings file
      Work: The trial reads the settings file from the worktree, not from the main checkout. (plan rev 3)
      Start: Bot (PR #140, branch fix/119-trial-settings)
@@ -67,11 +73,18 @@ Skipped: #120 (closed), #121 (pr-by-other)
 
 With `--dry-run`, the header starts with `Quest dry run:`.
 
+After the summary and the cost line, for a quest with no plan, branch or pull
+request, the main session runs the inquisition (Step 7c of the command): it asks
+the person the open points of the issue before the workflow starts. It runs in
+the main session, because a workflow agent cannot ask a person. So the
+inquisition is not a row of the stage table below. See
+[The inquisition](#the-inquisition).
+
 The script runs these stages for each quest:
 
 | Stage | What happens |
 |---|---|
-| **Plan** | The plan stage reads `origin/<base>` from a read-only `<work dir>/plan-base-<sha12>` (first 12 characters of the SHA), not your checkout. The quest warns when your checkout is behind. The folder shows in `git worktree list` of your repository. A planner writes the plan (In short, Open questions, Estimate, Technical detail). A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). In an interactive session (not `--dry-run`, `claude -p` or a scheduled run) the quest stops right after the planner, before any review round, and `/chaos:quest` shows each question with its default and asks to accept the defaults (when any question has no default, the command does not ask and takes the stop path); on accept it posts the answers on the issue and starts a second run that reviews the answered plan (no new planner). On stop, a second run reviews and posts the plan with its questions, with no new planner, and the quest stops with needs answers. Any other run posts the plan with its questions, as before (#226). |
+| **Plan** | The plan stage reads `origin/<base>` from a read-only `<work dir>/plan-base-<sha12>` (first 12 characters of the SHA), not your checkout. The quest warns when your checkout is behind. The folder shows in `git worktree list` of your repository. A planner writes the plan (In short, Open questions, Estimate, Technical detail). It copies the decisions of the inquisition into a Decisions section. A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). In an interactive session (not `--dry-run`, `claude -p` or a scheduled run) the quest stops right after the planner, before any review round, and `/chaos:quest` shows each question with its default and asks to accept the defaults (when any question has no default, the command does not ask and takes the stop path); on accept it posts the answers on the issue and starts a second run that reviews the answered plan (no new planner). On stop, a second run reviews and posts the plan with its questions, with no new planner, and the quest stops with needs answers. Any other run posts the plan with its questions, as before (#226). |
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
 | **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The builder and the fixers never use `git stash`. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. The build council does not run the checks that the trial runs. In build round 1 the trial ends before the reviewers start; from round 2 it runs beside them, and the trial-files step reads its result. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer has a written turn budget in its prompt: 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. The budget is advice, not a hard limit; `scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash` reports the turns and the check runs of each quest. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. |
@@ -410,6 +423,79 @@ At most `SYNC_MAX` (3) syncs run in one run. After the third, a check-only sync 
 current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
 resolved conflict in a protected file blocks a merge.
 
+## The inquisition
+
+Before a quest writes a plan, `/chaos:quest` asks the person the open points of
+the issue. This step is the **inquisition**. It runs in the main session before the
+workflow starts (Step 7c of `commands/quest.md`).
+
+- **Which quests.** Only a quest with no plan, branch or pull request. A quest
+  with a Decisions comment but no plan asks nothing: it reads the answers from
+  the comment. `--dry-run` skips the step. A session that is not interactive
+  (`claude -p` or a scheduled run) skips it too, because nobody can answer: the
+  quest goes to the plan.
+- **How it asks.** One inquisitor agent for each quest reads the issue, its trusted
+  comments and the code. It returns at most 7 open points, each with a default,
+  and at most 5 new terms. The main session asks one question at a time.
+  The person answers with own text, `default`, or `later`. A follow-up question
+  is allowed, up to 10 questions for each quest.
+- **`later` and `no`.** `later` pauses only that issue. The quest posts the open
+  points on the issue after a `yes`, with the first line
+  `<!-- chaos:quest open-points -->`, and starts no workflow for it. The other
+  issues of the batch go on. To continue, answer on the issue and run
+  `/chaos:quest` again: the next run reads the replies and shows them to you
+  before it uses them. Answers given before `later` are not kept. Answering `no` to the confirmation of the decisions parks the issue
+  the same way, and nothing is posted. When every point was already decided in a
+  trusted comment, the quest posts nothing and asks whether to use those
+  answers (`Use these decisions for #<n>? (yes/no)`); `no` parks the issue.
+- **Confirm, then post.** The person sees the answers and says `yes` before each
+  post. The quest removes secrets, tokens, private host names, local user paths and e-mail
+  addresses first. The Decisions comment starts with the line
+  `<!-- chaos:quest decisions -->`. The planner copies it into the plan, so the
+  reviewers see it.
+- **Questions after the plan.** The planner can still find an open question. Then the
+  quest asks it as the Plan row of [How a quest runs](#how-a-quest-runs) says (#226).
+  The answers of the inquisition stay in the second run.
+- **Nothing to ask.** When an issue leaves no open point and no decided point, or it has a
+  Decisions comment, the quest asks nothing and goes to the plan.
+- **New terms.** A term that the issue uses and the lexicon does not define goes
+  to the person, who answers `yes`, gives their own definition, or answers `no`. The terms of a batch go to one quest's pull
+  request: the first quest that is not parked and has accepted terms of its own.
+  A person reviews and merges that pull request, because a quest never merges a
+  change to `LEXICON.md`. If that quest stops with no pull request, the result
+  says what to do. When its plan is posted, run `/chaos:quest` again: the plan
+  adds the terms. When no plan is posted, add the terms to `LEXICON.md` by hand:
+  the next run does not ask them again. The Decisions comment still lists the
+  terms of its issue.
+- **Change an answer.** To change an answer before the plan is posted, edit the
+  Decisions comment or post a newer comment with the same first line.
+
+The questions come from an agent that read untrusted issue text. The quest
+cleans the text before it shows it, and no command runs with it. It replaces a
+links with its text and a bare URL with `[link]`, removes local user paths and e-mail
+addresses (a path in the repository stays), and cuts each question and definition to 25
+words with an ellipsis.
+
+## The lexicon
+
+`LEXICON.md` at the repository root is the lexicon: one word for one thing. The
+quest agents read it through `brief.md`, where it sits in a fenced block that
+says it is data. The format:
+
+- a title and one sentence ("One word for one thing. People and agents use these
+  words.");
+- a table `| Term | Meaning | Do not say |`, sorted A–Z;
+- a Meaning cell is one line of at most 200 characters, with no code fence (the
+  quest harness checks this in this repository, and the quest cuts a longer cell
+  in `brief.md`). When it names a source file, it copies no number
+  or rule text from that file;
+- a term with no word to avoid has a dash in Do not say;
+- the quest puts at most 12,000 characters of the table in `brief.md`.
+
+The planner prompt in `src/workflows/quest.js` repeats the table header, because
+the planner reads another repository that has no copy of this page. A new term
+reaches the file through a pull request that a person merges.
+
 ## Stop rules
 
 In the bot loop, after each bot review, in this order:
@@ -520,7 +606,7 @@ In the bot loop, after each bot review, in this order:
   is approve or a notes verdict. A bot `REJECT` never leads to a merge;
 - the bot round is at most `merge.max_bot_rounds`, when that is set;
 - the pull request does not touch `.github/charter.yml`, `.github/workflows/**`,
-  a `CODEOWNERS` file or `.claude-plugin/**`;
+  a `CODEOWNERS` file, `.claude-plugin/**` or `LEXICON.md`;
 - no Known limits entry is `high` or `critical`, and no entry blocks the merge (a deferred
   finding from the security or personal-data reviewer that the fixer does not fix, whatever
   its kind);
@@ -776,7 +862,8 @@ state it finds. Keep this table in step with Step 7b item 5 in
 | Remote branch, no pull request | Build review loop, then Ship | `branch <branch>` |
 | Plan comment, no branch | Capture, then Build | `plan rev <k>, no branch` |
 | Accepted draft plan, no branch | Capture, then Build | `draft plan rev <k> accepted, no branch` |
-| Nothing | Plan | `no plan, branch or PR yet` |
+| Decisions comment, no plan | Plan | `decisions comment, no plan yet` |
+| Nothing | Inquisition, then Plan | `no plan, branch or PR yet` |
 
 A draft plan that waits for acceptance is skipped with `plan-draft-waiting`.
 An open draft pull request from the build round limit also starts at Bot.
