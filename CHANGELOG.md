@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest test: the code agent source check ignores prompt text (#261).** `scripts/ci/quest_harness.mjs` now blanks strings, template text, regex literals and comments before it looks for `timed(`, `runCodeAgent(`, `runFixer(` and `builderOpts(`, also for the sync resolve check. A call name inside a prompt no longer fails the check or hides a real problem. New self-tests show both cases. A harness guard fails when `scripts/ci/call_scan.mjs` has its own lexer next to `scripts/ci/mask_js.mjs`.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed
