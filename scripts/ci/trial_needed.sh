@@ -24,11 +24,12 @@ set -uo pipefail
 is_trial_path() {
   case "$1" in
     src/trial/*) return 0 ;;
+    # The filter fixture runs in hook-fixture, not in trial-fixture, so it needs no trial run.
+    scripts/ci/trial_needed_fixture.sh) return 1 ;;
     scripts/ci/trial_*.sh) return 0 ;;
     scripts/ci/fixtures/trial_*) return 0 ;;
     src/workflows/quest.js) return 0 ;;
     .github/workflows/gate.yml) return 0 ;;
-    scripts/ci/trial_needed.sh) return 0 ;;
     scripts/ci/pictures_fixture.sh) return 0 ;;
   esac
   return 1

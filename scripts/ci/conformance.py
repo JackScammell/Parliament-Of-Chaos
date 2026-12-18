@@ -2938,20 +2938,21 @@ def check_gate_trial_split(root: Path, rep: Report) -> None:
     # 2. The need step writes the decision and runs the tests on every event but pull_request.
     need = [st for st in steps if st.get("id") == "need"]
     need_run = str(need[0].get("run", "")) if need else ""
-    if not (need and "decision=" in need_run and "$GITHUB_OUTPUT" in need_run and re.search(r"else\s+DECISION=run\b", need_run)):
-        rep.error(where, "trial-fixture has no `need` step that writes decision= to $GITHUB_OUTPUT and writes run for events other than pull_request")
+    if not (need and "decision=" in need_run and "$GITHUB_OUTPUT" in need_run and re.search(r"else\s+DECISION=run\b", need_run)
+            and "trial_needed.sh HEAD^1 HEAD" in need_run):
+        rep.error(where, "trial-fixture has no `need` step that writes decision= to $GITHUB_OUTPUT and writes run for events other than pull_request, or does not call trial_needed.sh HEAD^1 HEAD")
     # 3. hook-fixture no longer runs the slow test.
     if any("trial_parallel_fixture.sh" in str(st.get("run", "")) for st in _gate_steps(jobs.get("hook-fixture"))):
         rep.error(where, "hook-fixture runs trial_parallel_fixture.sh again — it belongs in trial-fixture")
     # 4. Every job but release-version skips a tag run.
     loose = sorted(name for name, job in jobs.items()
-                   if name != "release-version" and TRIAL_SPLIT_NOT_TAG not in str(job.get("if", "") if isinstance(job, dict) else ""))
+                   if name != "release-version" and str(job.get("if", "") if isinstance(job, dict) else "").strip() != TRIAL_SPLIT_NOT_TAG)
     if loose:
         rep.error(where, f"jobs without `if: {TRIAL_SPLIT_NOT_TAG}` run on a tag: {', '.join(loose)}")
     # 5. release-version holds the tag checks.
     rel_job = jobs.get("release-version")
     rel_runs = " ".join(str(st.get("run", "")) for st in _gate_steps(rel_job))
-    if not (isinstance(rel_job, dict) and "github.ref_type == 'tag'" in str(rel_job.get("if", ""))
+    if not (isinstance(rel_job, dict) and str(rel_job.get("if", "")).strip() == "github.ref_type == 'tag'"
             and "tag_on_main.sh" in rel_runs and "plugin.json" in rel_runs):
         rep.error(where, "release-version is missing, does not run on tags only, or lacks tag_on_main.sh or the plugin.json check")
 
@@ -3001,8 +3002,30 @@ def _replay_gate_trial_split_probes(rep: Report) -> None:
     def no_tag_on_main(jobs):
         jobs["release-version"]["steps"].pop(0)
 
+    def need_wrong_base(jobs):
+        jobs["trial-fixture"]["steps"][0]["run"] = jobs["trial-fixture"]["steps"][0]["run"].replace("HEAD^1 HEAD", "HEAD HEAD")
+
+    def tag_or_always(jobs):
+        jobs["mod-check"]["if"] = TRIAL_SPLIT_NOT_TAG + " || always()"
+
+    def rel_no_if(jobs):
+        jobs["release-version"].pop("if")
+
+    def rel_always(jobs):
+        jobs["release-version"]["if"] = "always()"
+
+    def rel_no_plugin_json(jobs):
+        jobs["release-version"]["steps"].pop(1)
+
     cases = (
         ("the control layout", _trial_split_control(), 0),
+        ("a need step with the wrong base", broken(need_wrong_base), 1),
+        ("a job with `|| always()` after the tag guard", broken(tag_or_always), 1),
+        ("release-version without its if", broken(rel_no_if), 1),
+        ("release-version that runs on more than tags", broken(rel_always), 1),
+        ("release-version without the plugin.json check", broken(rel_no_plugin_json), 1),
+        ("no release-version job", broken(lambda jobs: jobs.pop("release-version")), 1),
+        ("no trial-fixture job", broken(lambda jobs: jobs.pop("trial-fixture")), 2),
         ("the slow test without its if", broken(drop_if), 1),
         ("a need step with no run for other events", broken(need_no_else), 1),
         ("the slow test back in hook-fixture", broken(slow_back), 1),

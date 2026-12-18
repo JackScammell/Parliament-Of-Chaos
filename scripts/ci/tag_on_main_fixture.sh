@@ -3,8 +3,9 @@
 # Parliament of Chaos — test for scripts/ci/tag_on_main.sh (#224)
 #
 # Builds a throwaway git repository with a local origin. A commit on main
-# passes. A commit on a side branch only fails with an ::error:: line. An
-# unknown commit fails. Needs only bash and git.
+# passes, also an older commit on main and main against a side branch. A commit
+# that is only on a side branch fails with an ::error:: line, also with an
+# explicit ref. An unknown commit fails. No argument fails. Needs only bash and git.
 # ============================================================================
 set -uo pipefail
 
@@ -21,6 +22,7 @@ git init -q --bare -b main "$W/origin" || { echo "FAIL setup: git init"; exit 1;
 git init -q -b main "$W/clone" || { echo "FAIL setup: git init clone"; exit 1; }
 G remote add origin "$W/origin"
 G commit -q --allow-empty -m one
+ONE_SHA="$(G rev-parse HEAD)"
 G commit -q --allow-empty -m two
 G push -q origin main 2>/dev/null
 MAIN_SHA="$(G rev-parse HEAD)"
@@ -44,5 +46,14 @@ if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then :; else ba
 OUT="$(run)"; rc=$?
 [ "$rc" -ne 0 ] || bad "no commit given must fail"
 
-if [ "$FAILS" -eq 0 ]; then echo "tag_on_main_fixture: 4 cases passed"; exit 0; fi
+OUT="$(run "$ONE_SHA")"; rc=$?
+[ "$rc" -eq 0 ] || bad "an older commit on main must pass (rc=$rc): $OUT"
+
+OUT="$(run "$MAIN_SHA" side)"; rc=$?
+[ "$rc" -eq 0 ] || bad "main is an ancestor of side and must pass with an explicit ref (rc=$rc): $OUT"
+
+OUT="$(run "$SIDE_SHA" origin/main)"; rc=$?
+if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then :; else bad "a side-branch commit must fail with an explicit ref (rc=$rc): $OUT"; fi
+
+if [ "$FAILS" -eq 0 ]; then echo "tag_on_main_fixture: 7 cases passed"; exit 0; fi
 echo "tag_on_main_fixture: $FAILS failed"; exit 1

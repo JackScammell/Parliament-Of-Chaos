@@ -10,7 +10,7 @@
 # one of them reads through a directory variable (ROOT, CI, SCRIPT_DIR). Every
 # path that such a script reads must match a pattern of trial_needed.sh. If a
 # trial test starts to read a file that no pattern covers, this part fails.
-# Needs only bash, git, grep and sed.
+# Needs only bash, git, grep, sed and awk.
 # ============================================================================
 set -uo pipefail
 
@@ -58,6 +58,23 @@ for f in src/trial/trial.sh scripts/ci/trial_fixture.sh scripts/ci/fixtures/tria
   echo more >> "$W/$n/$f"; GIT "$W/$n" commit -q -am change
   expect "a change to $f" run "$(decide "$n")"
 done
+
+# A change to the filter fixture itself gives skip: it runs in hook-fixture, not in trial-fixture.
+mkrepo fx
+echo more >> "$W/fx/scripts/ci/trial_needed_fixture.sh"; GIT "$W/fx" add -A; GIT "$W/fx" commit -q -m fixture
+expect "a change to trial_needed_fixture.sh" skip "$(decide fx)"
+
+# A docs change that sorts before a trial path in the same commit still gives run.
+mkrepo mix
+echo more >> "$W/mix/docs/readme.md"; echo more >> "$W/mix/src/trial/trial.sh"; GIT "$W/mix" commit -q -am mix
+expect "a docs file and a trial file in one commit" run "$(decide mix)"
+mkrepo mix2
+echo more >> "$W/mix2/docs/readme.md"; echo more >> "$W/mix2/scripts/ci/trial_fixture.sh"; echo more >> "$W/mix2/zz-last.md"; GIT "$W/mix2" add -A; GIT "$W/mix2" commit -q -m mix2
+expect "a trial file that is not the last path" run "$(decide mix2)"
+
+mkrepo del
+GIT "$W/del" rm -q src/trial/trial.sh && GIT "$W/del" commit -q -m del
+expect "a deleted trial file" run "$(decide del)"
 
 mkrepo mv
 GIT "$W/mv" mv src/trial/trial.sh docs/trial-moved.sh && GIT "$W/mv" commit -q -m move
@@ -130,6 +147,18 @@ guard() {
         done
       fi
     done < "$root/$cur"
+    # Reads through a relative path (after cd "$ROOT") or inside a node -e or python3 -c string:
+    # any src/, scripts/ or .github/ path that names an existing file must match a pattern.
+    # Names of files that do not exist (test data of the fake repositories) are skipped.
+    local lit
+    while IFS= read -r lit; do
+      [ -n "$lit" ] || continue
+      lit="${lit%.}"
+      [ -f "$root/$lit" ] || continue
+      if [ "$(bash "$root/scripts/ci/trial_needed.sh" --path "$lit")" != run ]; then
+        echo "problem: $cur mentions $lit, which no pattern of trial_needed.sh covers"; problems=$((problems + 1))
+      fi
+    done < <(grep -oE '(src|scripts|\.github)/[A-Za-z0-9_./-]+' "$root/$cur" | sort -u)
     if [ -z "$vars" ]; then
       echo "problem: $cur sets no directory variable that the guard can learn"; problems=$((problems + 1)); continue
     fi
@@ -152,9 +181,10 @@ guard() {
   [ "$problems" -eq 0 ]
 }
 
-# 1. The real repository passes with a scan set of six scripts.
+# 1. The real repository passes with a scan set of at least six scripts.
 OUT="$(guard "$REPO")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$OUT" | grep -q '^scan set: 6 scripts$'; then ok; else bad "drift guard: the real repository must pass with six scripts: $OUT"; fi
+SCAN_N="$(printf '%s' "$OUT" | sed -n 's/^scan set: \([0-9][0-9]*\) scripts$/\1/p')"
+if [ "$rc" -eq 0 ] && [ -n "$SCAN_N" ] && [ "$SCAN_N" -ge 6 ]; then ok; else bad "drift guard: the real repository must pass with at least six scripts: $OUT"; fi
 
 # A temporary copy of what the guard reads.
 mkcopy() {
@@ -179,6 +209,13 @@ bad_case stub-brace scripts/ci/trial_parallel_stub_fixture.sh 'cat "${CI}/new_he
 bad_case root-doc scripts/ci/trial_fixture.sh 'cat "$ROOT/docs/x.txt"' docs/x.txt
 # src/trial/* is covered, so the two-step read goes one folder up: src/workflows/new.txt is not.
 bad_case two-step src/trial/trial.sh 'cat "$SCRIPT_DIR/../workflows/new.txt"' src/workflows/new.txt
+
+# A read through a relative path to an existing file that no pattern covers.
+mkcopy relative
+mkdir -p "$W/relative/src/hooks" && echo x > "$W/relative/src/hooks/new.txt"
+printf '%s\n' 'cd "$ROOT" && cat src/hooks/new.txt' >> "$W/relative/scripts/ci/trial_fixture.sh"
+OUT="$(guard "$W/relative")"; rc=$?
+if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -qF src/hooks/new.txt; then ok; else bad "drift guard: a relative read of src/hooks/new.txt must fail and name it: $OUT"; fi
 
 # 6. A scanned script with no learnable directory assignment fails.
 mkcopy nodir

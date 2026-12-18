@@ -1,6 +1,8 @@
 # The Gate — Parliament of Chaos release-blocking CI (v1.26.0; extended in v1.29.0)
 #
-# Seven jobs, all dependency-light and run in parallel; target end-to-end < 3 min. Each
+# Seven jobs, all dependency-light. A PR, main or manual run runs six of them in parallel, and a
+# tag run runs only release-version; target end-to-end < 3 min, except trial-fixture when it runs
+# the two-copy trial test (about 4 min). Each
 # CLI job installs exactly one CLI from npm, which dominates its run time; mod-check then
 # adds the chaos smoke test, `plugin validate` and all mod tests, which take seconds:
 #   install-smoke        : headless plugin install on a throwaway CLAUDE_CONFIG_DIR, on the
@@ -482,6 +484,10 @@ jobs:
           else
             DECISION=run
           fi
+          case "$DECISION" in
+            run|skip) ;;
+            *) echo "::warning::unexpected decision '${DECISION}', running the tests"; DECISION=run ;;
+          esac
           echo "event=${EVENT} head=$(git rev-parse --short HEAD) base=$(git rev-parse --short HEAD^1 2>/dev/null || echo none)"
           echo "decision=${DECISION}"
           echo "decision=${DECISION}" >> "$GITHUB_OUTPUT"
@@ -538,7 +544,7 @@ jobs:
 
       - name: Tag is on main
         run: |
-          git fetch --no-tags origin main
+          # The full-depth checkout above already holds origin/main.
           bash scripts/ci/tag_on_main.sh "$GITHUB_SHA" origin/main
 
       - name: Tag/manifest version agreement
