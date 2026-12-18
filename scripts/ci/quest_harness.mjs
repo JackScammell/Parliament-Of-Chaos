@@ -654,7 +654,10 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
     check(`#254 fullShaForPrefix: ${name}`, P.fullShaForPrefix(short, out) === want, P.fullShaForPrefix(short, out))
   check('#254 SHORT_SHA: accepts a short head; rejects a full SHA, empty, upper case and shell text', P.SHORT_SHA.test('abc1234') && !P.SHORT_SHA.test(A40) && !P.SHORT_SHA.test('') && !P.SHORT_SHA.test('ABC1234') && !P.SHORT_SHA.test("abc1234'; rm -rf ~; '"))
   {
-    check('#254 resolveShortHeadOrWarn: SHORT_SHA is tested before the call', /async function resolveShortHeadOrWarn\([^)]*\) \{[\s\S]*?SHORT_SHA\.test\([\s\S]*?await call\(/.test(text))
+    const rs = text.indexOf('async function resolvedHeadOrWarn(')
+    const rbody = rs >= 0 ? text.slice(rs, text.indexOf('\n}\n', rs)) : ''
+    const g = rbody.search(/if \(!SHORT_SHA\.test\([^)]*\)+ return head\n/)
+    check('#254 resolvedHeadOrWarn: SHORT_SHA is tested, with an early return, before the call', g >= 0 && g < rbody.indexOf('await call('), rbody.slice(0, 200))
   }
   // #196: storePushedHead is the only writer of q.pushedHead (the initial `pushedHead: null` is a property, not an assignment).
   {
@@ -739,6 +742,8 @@ const ok = { ok: true }
 const BR = p => (p.match(/The quest branch is `?([^`\s]+)`?\./) || [])[1]
 // Fake heads are full 40-character SHAs: the merge check hands over on anything else.
 // #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
+// #254: the id in the resolve prompt; the DEFAULT rule and the prompt check both use it.
+const RESOLVE_ID = /'([0-9a-f]{7,39})\^\{commit\}'/
 const NO_RESOLVE = [/ship: resolve head$/, { head: '' }]
 const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.repeat(40), H9 = '9'.repeat(40)
 const DEFAULT = [
@@ -758,7 +763,7 @@ const DEFAULT = [
   // #254: the resolve of a short read-back gives the first fake head that starts with it. A case that needs the
   // #196 warning on a draft must override this rule with NO_RESOLVE.
   [/ship: resolve head$/, p => {
-    const m = p.match(/'([0-9a-f]{7,39})\^\{commit\}'/)
+    const m = p.match(RESOLVE_ID)
     if (!m) throw new Error('ship: resolve head prompt shape changed')
     return { head: [H1, H2, H3, H5, H9].find(h => h.startsWith(m[1])) || '' }
   }],
@@ -3101,14 +3106,14 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     check('#254 a short read-back resolves: no warning, the full SHA is stored, one resolve call', sh.res.warnings.length === 0 && shd.head === H2 && sh.count(/ship: resolve head$/) === 1, [sh.res.warnings, shd.head])
     check('#254 the resolve call is a quest mechanics call', !!rc && rc.opts.quest === 1 && rc.opts.model === 'sonnet' && rc.opts.effort === 'low', rc && rc.opts)
     check('#254 wiring: the stored head gives the ancestry check', P.HEAD_READ({ wt: '/tmp/wt', branchName: 'b', pushedHead: shd.head }).includes(`merge-base --is-ancestor ${H2} HEAD`))
-    check('#254 the resolve prompt: rev-parse --verify --quiet, quoted id, change nothing; the rule regex finds the id', /rev-parse --verify --quiet '2222222\^\{commit\}'/.test(rc.prompt) && /Change nothing/.test(rc.prompt) && /'([0-9a-f]{7,39})\^\{commit\}'/.exec(rc.prompt)[1] === '2222222', rc.prompt)
+    check('#254 the resolve prompt: rev-parse --verify --quiet, quoted id, change nothing; the rule regex finds the id', /rev-parse --verify --quiet '2222222\^\{commit\}'/.test(rc.prompt) && /Change nothing/.test(rc.prompt) && RESOLVE_ID.exec(rc.prompt)[1] === '2222222', rc.prompt)
     check('#164 M-1: a 7-character read-back of the trial head -> not stale', shd.trial_stale === false && shd.head_read === true && !sh.res.warnings.some(w => /could not be read back/.test(w)), shd)
     const ws = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: ' ' + H2.slice(0, 7) + '\n', is_draft: true }]], C2)
     const wd = ws.q(1).detail.draft
     const wu = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2.slice(0, 7).toUpperCase(), is_draft: true }]], C2)
     const wud = wu.q(1).detail.draft
-    check('#194: an upper-case read-back of the trial head is read, not stale, and stored in lower case', wud.head_read === true && wud.trial_stale === false && wud.head === H2 && !wu.res.warnings.some(w => /could not be read back/.test(w)), wud)
-    check('#194: a read-back with spaces is trimmed', wd.head_read === true && wd.trial_stale === false && wd.head === H2 && !ws.res.warnings.some(w => /could not be read back/.test(w)), wd)
+    check('#194: an upper-case read-back of the trial head is read, not stale, and stored in lower case', wud.head_read === true && wud.trial_stale === false && wud.head === H2 && !wu.res.warnings.some(w => /could not be read back|is not a full SHA|could not be resolved/.test(w)), wud)
+    check('#194: a read-back with spaces is trimmed', wd.head_read === true && wd.trial_stale === false && wd.head === H2 && !ws.res.warnings.some(w => /could not be read back|is not a full SHA|could not be resolved/.test(w)), wd)
     const st = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H3.slice(0, 7), is_draft: true }]], C2)
     const std = st.q(1).detail.draft
     check('#254 a short read-back of another commit resolves and the trial is stale', std.head === H3 && std.trial_stale === true && std.head_read === true && !st.res.warnings.some(w => /is not a full SHA|could not be resolved/.test(w)), [std, st.res.warnings])
@@ -3125,6 +3130,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
       const d = r.q(1).detail
       const rw = r.res.warnings.filter(w => /could not be resolved/.test(w))
       check(`#254 (${name}): one #196 warning, the short head kept, nothing else changed`, r.res.warnings.filter(w => w === W196).length === 1 && d.draft.head === H2.slice(0, 7) && d.draft.pr === 100 && d.draft.head_read === true && d.draft.trial_stale === false && !d.note && r.q(1).line === base.q(1).line, [r.res.warnings, d.draft])
+      check(`#254 (${name}): exactly one resolve call`, r.count(/ship: resolve head$/) === 1, r.count(/ship: resolve head$/))
       check(`#254 (${name}): the resolve warning`, why ? rw.length === 1 && why.test(rw[0]) : rw.length === 0, rw)
       check(`#254 (${name}): no ancestry check from the stored head`, !P.HEAD_READ({ wt: '/tmp/wt', branchName: 'b', pushedHead: d.draft.head }).includes('merge-base'))
       check(`#254 (${name}): no secret or path in warnings, line or detail`, ![r.res.warnings.join('\n'), r.q(1).line, JSON.stringify(d)].some(t => /abc123|\/tmp\/wt\/secret/.test(t)))

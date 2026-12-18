@@ -1524,26 +1524,27 @@ const S = {
 const resolved = resolveCharter(A.charter_raw)
 const C = resolved.charter
 const warnings = resolved.warnings.slice()
-// #254: resolve a short read-back head to the full SHA with one git call in the worktree. It never throws.
-// Returns '' when the value is not a short hex head, git cannot find the commit, or the reply is not usable.
-// Side effect: a failed call, or a reply that is not the full SHA of the short id, adds a run warning.
+// #254: the head to store for a read-back head. A short one is resolved to the full SHA with one git call
+// in the worktree. It never throws. It returns the full SHA on success, else the input head unchanged.
+// A failed call, or a reply that is not the full SHA of the short id, adds a run warning.
+// Mechanics calls such as this one use call() and are not timed, like readHead().
 // A caller with a short read-back calls this before storePushedHead(); only shipDraft() does so today
 // (the other callers are not covered by #254).
-async function resolveShortHeadOrWarn(q, short) {
-  if (isFullSha(short)) return short
-  if (!SHORT_SHA.test(String(short || ''))) return ''
+async function resolvedHeadOrWarn(q, head) {
+  if (isFullSha(head)) return head
+  if (!SHORT_SHA.test(String(head || ''))) return head
   let r = null
   try {
     r = await call(`${brief(q)}
-Run git -C '${q.wt}' rev-parse --verify --quiet '${short}^{commit}' once. Return head as printed (the full 40-character SHA), or "" when the command fails or prints nothing. Change nothing.`,
+Run git -C '${q.wt}' rev-parse --verify --quiet '${head}^{commit}' once. Return head as printed (the full 40-character SHA), or "" when the command fails or prints nothing. Change nothing.`,
     qo(q, 'ship: resolve head', { phase: 'Ship', schema: { type: 'object', properties: { head: STR } }, agentType: 'general-purpose', ...MECHANICS_OPTS }))
   } catch (e) {
-    warnings.push(`#${q.n}: pushed head ${short} could not be resolved (the agent call failed)`)
-    return ''
+    warnings.push(`#${q.n}: pushed head ${head} could not be resolved (the agent call failed)`)
+    return head
   }
-  const full = fullShaForPrefix(short, r && r.head)
-  if (!full && r && String(r.head || '').trim()) warnings.push(`#${q.n}: pushed head ${short} could not be resolved (the reply was not a full SHA that starts with the short id)`)
-  return full
+  const full = fullShaForPrefix(head, r && r.head)
+  if (!full && r && String(r.head || '').trim()) warnings.push(`#${q.n}: pushed head ${head} could not be resolved (the reply was not a full SHA that starts with the short id)`)
+  return full || head
 }
 // #196: the only writer of q.pushedHead (a source check in quest_harness.mjs enforces it).
 // A value that is not a full SHA gives one warning; the same warning is not repeated.
@@ -3068,13 +3069,12 @@ async function shipDraft(q, stop) {
     dt.note = `draft PR not opened; the work is only on the local branch ${q.branchName}${cause ? ` (${scrubText(q, cause)})` : ''}`
     return
   }
-  // The head in the PR after the push: the read-back SHA (7 to 40 hex characters; a short one is resolved
-  // to the full SHA, #254), else the head at the round limit with a warning (#194): the quest never confirmed which commit is in the PR.
+  // The head in the PR after the push: the read-back SHA (7 to 40 hex characters), else the head at the round limit
+  // with a warning (#194): the quest never confirmed which commit is in the PR.
   const rh = readBackHead(r.head)
   const readBack = rh !== ''
   // #254: a short read-back is resolved to the full SHA with git; when that fails, pushed stays short.
-  const full = rh ? await resolveShortHeadOrWarn(q, rh) : ''
-  const pushed = readBack ? (full || rh) : q.head
+  const pushed = readBack ? await resolvedHeadOrWarn(q, rh) : q.head
   q.pr = r.pr
   q.url = r.url || ''
   q.head = pushed
