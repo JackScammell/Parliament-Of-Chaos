@@ -134,7 +134,6 @@ Checks (see --list-checks):
                              FORK_ORCHESTRATOR_RE; README.md and
                              parliament-optimize.md do not tell reviewers to
                              set background: true
-
  17. quest-early-questions — (#226) commands/quest.md Step 9 names
                              AskUserQuestion, ask_early, plan_ready, the
                              <!-- chaos:quest answers --> marker and "no

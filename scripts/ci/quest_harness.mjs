@@ -3630,6 +3630,20 @@ cases_.push(['#226: plan_ready with answers goes on without a planner', async ()
   const bad = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan: decisions$/, { ok: false }]])
   check('#226 decisions failed: plan-failed, no plan reviewer', bad.q(1).result === 'plan-failed' && !bad.has(/plan r1:/), bad.q(1).result)
 }])
+cases_.push(['#226: round 2 review fixes', async () => {
+  const z = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 2, questions: [], kind: 'code' }]])
+  check('#226 empty list keeps the planner count: needs-answers, early false', z.q(1).result === 'needs-answers' && z.q(1).detail.early === false && z.q(1).detail.open_questions === 2, z.q(1).detail)
+  for (const [label, bad] of [['files not an array', { files: 'src/a.js', kind: 'docs' }], ['unknown kind', { files: ['src/a.js'], kind: 'nope' }], ['question items not objects', { files: ['src/a.js'], kind: 'docs', questions: ['x'] }], ['question id not a string', { files: ['src/a.js'], kind: 'docs', questions: [{ id: 1, question: 'q', default: 'd' }] }]]) {
+    const b = await run([{ n: 1, plan_ready: bad, answers: ANS226 }], {}, [])
+    check(`#226 bad plan_ready (${label}): the planner runs and one warning`, b.has(/plan: planner$/) && b.res.warnings.some(w => /plan_ready ignored/.test(w)), b.res.warnings)
+  }
+  const chg = [{ id: 'Q1', question: 'A changed question?', default: 'yes' }]
+  const c = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan r1: correctness$/, { verdict: 'REJECT', findings: [{ id: 'F1', severity: 'medium', what: 'x', where: { section: 'In short' } }] }], [/plan fix r1$/, () => ({ head: H2, files: ['src/a.js'], files_touched: [], open_questions: 1, questions: chg, outcomes: [{ finding_id: 'F1', action: 'fixed' }] })]])
+  check('#226 a reused id with new text stays open: needs-answers', c.q(1).result === 'needs-answers' && c.q(1).detail.questions.length === 1 && c.q(1).detail.questions[0].question === chg[0].question, c.q(1).detail)
+  const f = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan r1: correctness$/, { verdict: 'REJECT', findings: [{ id: 'F1', severity: 'medium', what: 'x', where: { section: 'In short' } }] }], [/plan fix r1$/, () => ({ head: H2, files: ['src/a.js'], files_touched: [], open_questions: 0, questions: Q226, outcomes: [{ finding_id: 'F1', action: 'fixed' }] })]])
+  const fp = f.find(/plan fix r1$/).prompt
+  check('#226 fixer prompt: the answers fence closes before Findings', /```\nFindings from/.test(fp) && !/```Findings/.test(fp), fp.slice(0, 600))
+}])
 cases_.push(['#226: plan_ready without answers takes the stop path', async () => {
   const r = await run([{ n: 1, plan_ready: READY226, answers: [] }], {}, [])
   check('#226 stop path: no planner, no decisions, plan: post, then needs-answers (late)', !r.has(/planner$/) && !r.has(/plan: decisions$/) && r.has(/plan: post$/) && r.q(1).result === 'needs-answers' && r.q(1).detail.early === false && r.q(1).detail.questions.length === 2 && !r.has(/plan fix/), r.q(1).detail)

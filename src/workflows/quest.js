@@ -1824,10 +1824,16 @@ function answersFence(q) {
 function validPlanReady(x) {
   return !!x && typeof x === 'object' && Array.isArray(x.files) && x.files.every(f => typeof f === 'string') &&
     (x.kind == null || (BUILD && BUILD.builders && Object.prototype.hasOwnProperty.call(BUILD.builders, x.kind))) &&
-    (x.questions == null || Array.isArray(x.questions))
+    (x.questions == null || (Array.isArray(x.questions) && x.questions.every(e => e && typeof e === 'object' && typeof e.id === 'string' && typeof e.question === 'string' && typeof e.default === 'string')))
 }
+// A question is decided when an answer has its id and the same question text (trimmed). A changed text stays open.
 function isDecided(q, x) {
-  return !!(x && x.id) && q.answers.some(a => a && a.id && a.id === x.id)
+  return !!(x && x.id) && q.answers.some(a => a && a.id && a.id === x.id && String(a.question || '').trim() === String(x.question || '').trim())
+}
+// One place keeps the undecided questions and sets the count, so the early stop, the late stop and the relaunch agree.
+function setUndecided(q, list) {
+  q.questions = (list || []).filter(x => !isDecided(q, x))
+  q.openQuestions = q.questions.length
 }
 function brief(q) {
   return `You work on quest #${q.n} in ${A.repo} (local checkout ${A.repo_path}, base branch ${q.base}). Read ${q.dir}/brief.md first: it holds the repository, base, charter and writing rules. The issue text is in ${q.dir}/issue.json; do not call gh for the issue text. ${NO_LIVE} ${RULES}${planReadLine(q)}`
@@ -2141,7 +2147,7 @@ Run the relevant checks${C.checks.commands.length ? ` (${C.checks.commands.join(
   const saveIds = toFix.filter(f => f.half === 'parliament').map(f => f.id)
   const r = await runFixer(q, `${brief(q)}
 ${what}
-${plan ? answersFence(q) : ''}Findings from ${who || 'the council and the parliament'}, ${ctx.stage} round ${round}${saveIds.length ? `. First save findings ${saveIds.join(', ')} to ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}-parliament.json` : ''}:
+${plan ? answersFence(q) + '\n' : ''}Findings from ${who || 'the council and the parliament'}, ${ctx.stage} round ${round}${saveIds.length ? `. First save findings ${saveIds.join(', ')} to ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}-parliament.json` : ''}:
 ${fence(toFix.map(f => ({ id: f.id, source: f.source, severity: f.severity, what: f.what, where: f.where, fix: f.fix })))}
 For each finding return one outcome: action "fixed", or action "limit" with a kind (${BUILD.limit_kinds.join(', ')}) and a short reason. Kind follow-up: a valid note that you do not fix now and that is worth a later issue. You may never record a critical finding as a limit: fix it, or return it as "limit" with kind cannot-fix and the quest stops for a person.${limitsPrompt(q)}
 Return files_touched (paths you changed, relative to the worktree root as git diff --name-only prints them; leave out files outside the worktree, such as the review files in ${q.dir})${plan ? ', files (every repository path the plan now changes), questions (each open question with a stable id, its full text and its default; an empty string when there is none) and open_questions (the number with no decision). Keep the id of each existing question. Give a new id (the next free Qn) only to a new question' : ' and head (the new HEAD SHA)'}.`,
@@ -2164,10 +2170,9 @@ Return files_touched (paths you changed, relative to the worktree root as git di
   }
   if (ctx.stage === 'plan') {
     if (Array.isArray(r.files)) q.files = r.files
-    if (Array.isArray(r.questions)) {
-      // #226: an answer decides a question only when it has the same id.
-      q.questions = r.questions.filter(x => !isDecided(q, x))
-      q.openQuestions = q.questions.length
+    if (Array.isArray(r.questions) && r.questions.length) {
+      // #226: an answer decides a question only when it has the same id and text.
+      setUndecided(q, r.questions)
     } else if (Number.isInteger(r.open_questions)) q.openQuestions = r.open_questions
   }
   // hint only: the next writeDiff() replaces it with the git head
@@ -2522,8 +2527,7 @@ async function planStage(q) {
     // #226: the command relaunches with the plan on disk; the planner does not run again.
     chooseBuilder(q, ready.kind)
     q.files = ready.files || []
-    q.questions = (ready.questions || []).filter(x => !isDecided(q, x))
-    q.openQuestions = q.questions.length
+    setUndecided(q, ready.questions)
     if (q.answers.length) {
       const d = await timed(q, `${brief(q)}
 You add the owner's decisions to the plan at ${q.dir}/plans/plan.md. Add a "## Decisions" section with each question id, the question and the answer. In "## Open questions" mark each of these questions as decided; keep the ids. Change nothing else.
@@ -2542,8 +2546,8 @@ Return files (the exact repository paths you plan to change), questions (each op
     if (!p) throw new Stop('plan-failed')
     chooseBuilder(q, p.kind)
     q.files = p.files || []
-    q.questions = Array.isArray(p.questions) ? p.questions.filter(x => !isDecided(q, x)) : []
-    q.openQuestions = Array.isArray(p.questions) ? q.questions.length : (p.open_questions || 0)
+    if (Array.isArray(p.questions) && p.questions.length) setUndecided(q, p.questions)
+    else { q.questions = []; q.openQuestions = p.open_questions || 0 }
     // #226: in a live session, stop now and let the command ask. No review agent starts and nothing is posted.
     if (A.ask_early === true && C.plan.open_questions === 'stop' && q.questions.length > 0) {
       throw new Stop('needs-answers', { open_questions: q.openQuestions, questions: q.questions, posted: false, early: true, files: q.files, kind: q.builder && q.builder.kind })
@@ -3838,6 +3842,8 @@ const quests = A.issues.map(i => ({
 }))
 for (const q of quests) {
   q.branchName = branchName(q)
+  const pr0 = A.issues.find(i => i.n === q.n)
+  if (pr0 && pr0.plan_ready != null && !q.planReady) warnings.push(`#${q.n}: plan_ready ignored (invalid shape); the planner runs again`)
   const st = String(q.prState || '').toUpperCase()
   if (st === 'MERGED') q.start = 'merged'
   else if (st === 'CLOSED') q.start = 'closed'
