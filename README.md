@@ -181,6 +181,7 @@ Ward issues: when one kind of review finding repeats on 2 or more different pull
 | `/infra-review` | Dockerfile, Kubernetes, docker-compose, and CI/CD config audit |
 | `/retro` | Structured retrospective from git history — hotspots, churn, revert patterns |
 | `/agent-usage-stats` | Per-agent invocation counts, grouped by agent name |
+| `/log-notes <pr> [--severity low\|medium] [--dry-run]` | *(experimental)* Log the review notes of a pull request as one checklist issue, and leave out Known limits |
 
 ### Hygiene
 

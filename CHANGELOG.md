@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `/chaos:log-notes <pr>` (#229): one checklist issue for the review notes of a pull request. It reads the newest review bot round, leaves out each note that the PR records as a Known limit (quest hidden entries, prose lines, answered threads), marks a doubtful match as a possible Known limit, and adds only new notes when it runs again. Script: `src/notes/notes_checklist.py`.
+
+### Changed
+
+- The quest adds each ticked follow-up box to the same checklist issue (marker `chaos:notes pr=<n>`), not to one issue for each box. An id that an older run raised as its own issue is not added again.
+- The bot read stores the bold title of a review row as `what`, so a Known limit key equals the key of the row.
+- `src/ward/ward.py`: `redact` has a keep-assign mode and the `/private/`, `/tmp/` and `/var/folders/` rule, and `limit_key` removes local paths first, as `quest.js` does. New shared vectors `redact_keep_assign`.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed

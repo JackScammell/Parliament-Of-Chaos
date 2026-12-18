@@ -121,8 +121,10 @@ request. Do not apply the PR round table to a loop round.
   `grumpy-security-nag` or the personal-data reviewer blocks the auto-merge, so a person reads it.
 - **Follow-ups:** the quest posts the `follow-up` Known limits as one PR comment between the
   `chaos:quest follow-ups` markers, one box to tick for each. The Known limits list keeps its
-  own copy. The quest never waits for a tick. A later quest run on the same open PR raises one
-  issue for each ticked box, once. A finding (a note or a `REJECT` finding) from
+  own copy. The quest never waits for a tick. A later quest run on the same open PR adds each
+  ticked box to the one checklist issue of that PR, once (the same issue that `/chaos:log-notes`
+  writes). A request to log review notes as issues runs `/chaos:log-notes <pr>`; never raise one
+  issue for each note. A finding (a note or a `REJECT` finding) from
   `grumpy-security-nag` or the personal-data reviewer that the fixer does not fix blocks the
   auto-merge, whatever kind the fixer gives it.
 - **Caps:** plan and build 6 loop rounds, bot-fix 2, bot 4. A quest charter can change them
