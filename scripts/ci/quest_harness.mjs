@@ -4061,7 +4061,7 @@ cases_.push(['#257: the tool cap reserve is one helper', async () => {
   check('#257 reserve: limitWhy is found before limitCheck', i0 >= 0 && i1 > i0, [i0, i1])
   const body = text.slice(i0, i1)
   check('#257 reserve: limitWhy calls toolReserve(running)', /AGENT_LIMIT - calls < toolReserve\(running\)/.test(body), body.slice(0, 200))
-  check('#257 reserve: limitWhy holds no inline copy of the reserve', !/Math\.max\(\s*\d+\s*,\s*\d+\s*\*\s*running|TOOL_RESERVE_/.test(body))
+  check('#257 reserve: limitWhy holds no inline copy of the reserve', !/\*\s*running|running\s*\*|TOOL_RESERVE_/.test(body))
 }])
 cases_.push(['#212: docs reserve figures match roundMix', async () => {
   const mx = MIX_()
