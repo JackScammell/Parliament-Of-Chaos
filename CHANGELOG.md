@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
+
 ### Changed
 
+- **/chaos:quest test: the stash warning test makes its stop with the Stop class of the run (#263).** The `#200` case no longer gives bad input to `argsBlock` to get a `Stop`. It makes the `Stop` through the `mainMark` test seam, so the stop is the class that the run catches.
 - **/chaos:quest test: the cost tests use the round count from the review rules (#272).** Every test in `scripts/ci/quest_harness.mjs` that runs a whole quest now reads the round count and the build-start count from the review rules (the contracts). The fixed 3 and 5 stay only in the pure limit example.
 
 ## [1.44.0] - 2026-12-18
