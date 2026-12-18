@@ -945,6 +945,13 @@ function logReason(text) {
   const c = logCode(text)
   return c !== null && c.endsWith('-not-converged') ? 'not-converged' : c
 }
+// #298: a step label (the text after "#<n> "): a fixed first word, then "[:] <token>" parts, then an optional
+// (retry) or (fallback). Any other label is "unknown", so a path, a login or free text cannot pass.
+const LOG_STEP = /^(plan|worktree|capture|build|ship|sync|bot|bot-fix|trial|after|stash|follow-ups)(:? [a-z0-9-]+)*( \((retry|fallback)\))?$/
+function logStep(text) {
+  const s = String(text)
+  return s.length <= 80 && LOG_STEP.test(s) ? s : 'unknown'
+}
 function logInt(v) {
   return Number.isInteger(v) && v >= 0 ? v : null
 }

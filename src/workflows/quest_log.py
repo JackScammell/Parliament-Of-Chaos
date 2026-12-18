@@ -39,6 +39,8 @@ CODE = re.compile(r"[a-z][a-z0-9-]{0,40}")
 TOKEN = re.compile(r"[A-Z][A-Z-]{0,39}")
 KEY = re.compile(r"[a-z][a-z0-9-]{0,60}")
 AGENT = re.compile(r"grumpy-[a-z-]+")
+STEP = re.compile(r"(plan|worktree|capture|build|ship|sync|bot|bot-fix|trial|after|stash|follow-ups)(:? [a-z0-9-]+)*( \((retry|fallback)\))?")
+FLAGGED_MAX = 20
 STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 BLOCK = re.compile(r"```json\r?\n(.*?)\r?\n```", re.S)
@@ -65,6 +67,25 @@ def log_key(text):
 def log_agent(text):
     s = str(text)
     return s if AGENT.fullmatch(s) else None
+
+
+def log_step(text):
+    """A step label (#298): a fixed first word, "[:] <token>" parts, an optional (retry) or (fallback). Else "unknown"."""
+    s = str(text)
+    return s if len(s) <= 80 and STEP.fullmatch(s) else "unknown"
+
+
+def _flagged(v):
+    """The flagged step labels: drop duplicates on the raw labels (an "unknown" entry stays), then log_step, then the last 20."""
+    seen, raw = set(), []
+    for x in _list(v):
+        if not isinstance(x, str):
+            x = "unknown"
+        if x != "unknown" and x in seen:
+            continue
+        seen.add(x)
+        raw.append(x)
+    return [log_step(x) for x in raw][-FLAGGED_MAX:]
 
 
 def _int(v):
@@ -157,6 +178,7 @@ def clean_log(raw):
                          for e in _list(raw.get("bot_verdicts")) if isinstance(e, dict)],
         "fallbacks": fallbacks,
         "crashes": crashes,
+        "flagged_results": _flagged(raw.get("flagged_results")),
         "unpushed_fixes": raw.get("unpushed_fixes") is True,
         "known_limits": _int(raw.get("known_limits")) or 0,
         "low_limits": _int(raw.get("low_limits")) or 0,
@@ -220,6 +242,7 @@ def table(o):
     stages = ", ".join("{} {}".format(k, _minutes(v)) for k, v in o["stage_seconds"].items()) or "none"
     falls = ", ".join("{} x{}".format(k, v) for k, v in o["fallbacks"].items()) or "none"
     crashed = ", ".join("{} x{}".format(k, v) for k, v in o["crashes"].items()) or "none"
+    flagged = "{}: {}".format(len(o["flagged_results"]), ", ".join(o["flagged_results"])) if o["flagged_results"] else "none"
     rows = [
         ("Outcome", o["outcome"]),
         ("Stop reason", o["stop_reason"] or "none"),
@@ -232,6 +255,7 @@ def table(o):
         ("Bot rounds", str(o["bot_rounds"])),
         ("Fallbacks", falls),
         ("Crashes", crashed),
+        ("Flagged results", flagged),
         ("Unpushed local commits", "yes" if o["unpushed_fixes"] else "no"),
         ("Known limits", str(o["known_limits"])),
         ("Flaky checks", str(o["flaky_checks"])),
@@ -345,6 +369,7 @@ def main(argv=None):
     r.add_argument("--log")
     r.add_argument("--stop")
     r.add_argument("--expect-stop")
+    r.add_argument("--flagged", action="append", default=[])
     x = sub.add_parser("extract")
     x.add_argument("--output", required=True)
     x.add_argument("--n", type=int, required=True)
@@ -380,6 +405,9 @@ def main(argv=None):
                 return 2
         else:
             raw = {"outcome": "error", "stop_reason": a.stop}
+        if a.flagged:
+            raw = dict(_dict(raw))
+            raw["flagged_results"] = _list(raw.get("flagged_results")) + list(a.flagged)
         sys.stdout.write(render(raw, a.started, a.stopped, a.quest_version, a.cc_version))
     return 0
 
