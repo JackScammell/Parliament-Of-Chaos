@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { callScan } from './call_scan.mjs'
+import { maskJs } from './mask_js.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../src/workflows/quest.js', import.meta.url))
 const MARKER = '// ---- quest main ----'
@@ -3546,11 +3547,33 @@ cases_.push(['#173: a failed implementer makes one final read', async () => {
   check('#173 implement failed: build-failed and exactly one stash: final', r.q(1).result === 'build-failed' && r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build: implement$/), r.calls.map(c => c.label))
 }])
 // #199: the final stash read is marked as due where a code-changing agent starts, not where its prompt is built.
-// Only the stashDueSet check below uses codeLines. Check 5 and the sync resolve check read the raw text through callScan (#262).
+// codeLines feeds codeView, which only the runCodeAgent body check (#260) uses. Check 5 and the sync resolve check read the maskJs text through callScan (#261, #262).
 const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
+// lineAt maps an offset in joined to a source line number.
+const codeView = src => {
+  const code = codeLines(src)
+  const joined = code.map(([, l]) => l).join('\n')
+  const lineAt = off => code[joined.slice(0, off).split('\n').length - 1][0]
+  return { code, joined, lineAt }
+}
+const CALL_NAME_RE = /\b(timed|runCodeAgent|runFixer|builderOpts)\(/
+const lineAtIn = (masked, off) => masked.slice(0, off).split('\n').length
+// A division read as a regex could hide a call token: returns a problem when a regex body holds a call name, else null.
+const regexCallProblem = (src, masked, spans) => {
+  for (const [a, b] of spans) {
+    if (CALL_NAME_RE.test(src.slice(a, b))) return `#261: a regex literal at line ${lineAtIn(masked, a)} holds a call name; the check cannot tell code from text`
+  }
+  return null
+}
 const UNBALANCED = end => `#199: the source scan of quest.js did not end balanced (${end}); check 5 cannot read the file`
+const READ_FAIL = end => `#261: the source could not be read as code (${end})`
 // Returns the problems of source check 5 for one quest.js text: every builderOpts( call must be an argument of runCodeAgent or runFixer.
+// callScan runs maskJs first (#261): strings, template text, regex literals and comments are blank, so a call name in prompt text counts for nothing.
+// Then it finds the exact call that receives each builderOpts( (#262), not the nearest call name.
 const builderCallProblems = (src, scan = callScan(src)) => {
+  if (scan.masked === null) return [READ_FAIL(scan.end)]
+  const rp = regexCallProblem(src, scan.masked, scan.spans)
+  if (rp) return [rp]
   if (!scan.ok) return [UNBALANCED(scan.end)]
   const out = []
   if (scan.sites.length < 2) out.push(`#199: expected at least two builderOpts( call sites, found ${scan.sites.length}`)
@@ -3560,14 +3583,19 @@ const builderCallProblems = (src, scan = callScan(src)) => {
   }
   return out
 }
-// The call that receives the sync: resolve options. Returns { problem, receiver }.
+// Sync resolve passes a plain opts object, not builderOpts(, so it is found by its label.
+// Returns { hits, problem, receiver }. hits: offsets of the label in code; a label in a comment, string or template text is dropped (#261).
+// receiver: the call that holds the label (#262), or null when there is a problem.
+const SYNC_LABEL = "L(q, 'sync: resolve')"
 const syncResolveReceiver = (src, scan = callScan(src)) => {
-  const label = "L(q, 'sync: resolve')"
-  const at = src.indexOf(label)
-  if (at < 0) return { problem: 'the sync: resolve label was not found', receiver: null }
-  if (at !== src.lastIndexOf(label)) return { problem: 'the sync: resolve label was found more than once', receiver: null }
-  if (!scan.ok) return { problem: UNBALANCED(scan.end), receiver: null }
-  return { problem: null, receiver: scan.receiverAt(at) }
+  if (!scan || !Array.isArray(scan.spans)) throw new Error('syncResolveReceiver: a scan with regex spans is required')
+  if (scan.masked === null) return { hits: [], problem: READ_FAIL(scan.end), receiver: null }
+  const hits = []
+  for (let at = src.indexOf(SYNC_LABEL); at >= 0; at = src.indexOf(SYNC_LABEL, at + 1)) if (scan.masked.startsWith("L(q, '", at)) hits.push(at)
+  const problem = regexCallProblem(src, scan.masked, scan.spans) ||
+    (hits.length === 0 ? 'the sync: resolve label was not found' : hits.length > 1 ? 'the sync: resolve label was found more than once' : null) ||
+    (scan.ok ? null : UNBALANCED(scan.end))
+  return { hits, problem, receiver: problem ? null : scan.receiverAt(hits[0]) }
 }
 cases_.push(['#262: call_scan.mjs reads strings, comments, regex and templates', async () => {
   // Each decoy is an unclosed timed( before builderOpts( inside a runCodeAgent( call. A scanner that does not skip the decoy gives the wrong receiver.
@@ -3592,18 +3620,93 @@ cases_.push(['#262: call_scan.mjs reads strings, comments, regex and templates',
   const s = callScan(b)
   const at = b.indexOf('L(')
   check('#262 scan: receiverAt at the L offset, at the ( and after the (', s.ok && s.receiverAt(at) === 'runCodeAgent' && s.receiverAt(at + 1) === 'runCodeAgent' && s.receiverAt(at + 2) === 'L', [s.receiverAt(at), s.receiverAt(at + 1), s.receiverAt(at + 2)])
+  const one1 = callScan('a(\'x\')')
+  check('#262 scan: the result holds the maskJs text and its regex spans (#261: one lexer)', one1.ok && one1.masked === "a(' ')" && Array.isArray(one1.spans), one1)
   for (const bad of [')', 'a]', '}', '(]', '[)']) {
     const r = callScan(bad)
     check(`#262 scan: stray close ${JSON.stringify(bad)} ends not ok`, r.ok === false && /stray/.test(r.end), r)
   }
-  // Known limit (see the call_scan.mjs header): a regex after ) is read as division. Here that leaves the scan not ok, so check 5 fails closed. Update this when the limit is fixed.
+  // Known limit (see the call_scan.mjs header): maskJs reads a regex after ) as division. Here maskJs throws, so the scan is not ok and check 5 fails closed. Update this when the limit is fixed.
   const lim = callScan('if (x) /\\(/.test(y); runCodeAgent(q, p, builderOpts(a))')
   check('#262 scan: known limit, a regex after ) is misread and the scan ends not ok', lim.ok === false, lim)
   for (const bad of ['`${', '/[abc', '/* ...', "'abc"]) {
     const r = callScan(bad)
-    check(`#262 scan: unterminated ${JSON.stringify(bad)} ends not ok`, r.ok === false && r.end !== null, r)
+    check(`#262 scan: unterminated ${JSON.stringify(bad)} ends not ok`, r.ok === false && r.end !== null && r.masked === null, r)
   }
 }])
+// Do not remove this check in a merge. Two lexers in scripts/ci is the failure it stops (#261).
+// Returns the problem when scripts/ci/call_scan.mjs (#262) has its own lexer next to mask_js.mjs, else null.
+const lexerGuardProblem = callScanText => {
+  if (callScanText === null) return null
+  if (/from\s+['"]\.\/mask_js\.mjs['"]/.test(callScanText)) return null
+  return '#261 guard: scripts/ci/call_scan.mjs has its own lexer next to scripts/ci/mask_js.mjs; keep one (make callScan run over maskJs, or drop maskJs)'
+}
+// Not a JS parser: it skips // and /* */ comments and '...', "..." and `...` literals (with backslash escapes), and counts the other { and }. Regex literals are not skipped: a } in one gives a wrong body end (fails closed).
+const BODY_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|[{}]/g
+// From the { at offset open, walk to its matching }. Returns { end, masked } (masked: the body with comments and literals blanked, same offsets) or null.
+const bodyAt = (joined, open) => {
+  const blank = t => t.replace(/[^\n]/g, ' ')
+  // A string keeps its quotes, so the code before a call does not end in an operator when it ends in a string.
+  const mask = t => /^['"`]/.test(t) ? t[0] + blank(t.slice(1, -1)) + t[t.length - 1] : blank(t)
+  let depth = 0
+  let masked = ''
+  let pos = open
+  const tok = new RegExp(BODY_TOKEN.source, 'g') // a local copy: BODY_TOKEN keeps no shared lastIndex
+  tok.lastIndex = open
+  for (let m; (m = tok.exec(joined)); ) {
+    masked += joined.slice(pos, m.index)
+    pos = m.index + m[0].length
+    if (m[0] === '{' || m[0] === '}') {
+      masked += m[0]
+      depth += m[0] === '{' ? 1 : -1
+      if (depth === 0) return { end: pos, masked }
+    } else masked += mask(m[0])
+  }
+  return null
+}
+// True when the code before a call ends with a control head (if/for/while/with (...), else, do, =>), a trailing operator or a bare return, so the call on the next line is conditional.
+const controlsNext = before => {
+  const t = before.replace(/\s+$/, '')
+  if (/(?:\b(?:else|do)|=>)$/.test(t)) return true
+  // A trailing operator, comma, open bracket or bare return/throw/etc. means the call continues an expression or is unreachable. x++ and x-- end a statement.
+  if (!/(?:\+\+|--)$/.test(t) && /(?:[&|?:,=+\-*/%<>!^~([]|\b(?:return|throw|yield|await|void|typeof|new|delete|in|of|case))$/.test(t)) return true
+  if (!t.endsWith(')')) return false
+  let depth = 0
+  for (let i = t.length - 1; i >= 0; i--) {
+    if (t[i] === ')') depth++
+    else if (t[i] === '(' && --depth === 0) return /\b(?:if|for|while|with)\s*$/.test(t.slice(0, i))
+  }
+  return true // unbalanced: fail closed
+}
+const STASH_CALL = /(?<!function\s+)\bstashDueSet\s*\(/g
+// Returns the problems of the runCodeAgent source check: it is the one place that sets the flag, at the top level of its body, before timed(.
+const codeAgentProblems = src => {
+  const { joined, lineAt } = codeView(src)
+  const head = /\bfunction\s+runCodeAgent\s*\(([^)]*)\)\s*\{/.exec(joined)
+  if (!head) return ['#199: function runCodeAgent( not found']
+  const param = head[1].split(',')[0].trim()
+  if (!param) return ['#199: function runCodeAgent( has no parameters']
+  const open = head.index + head[0].length - 1
+  const body = bodyAt(joined, open)
+  if (!body) return [`#199: function runCodeAgent( at line ${lineAt(head.index)} has no closing brace`]
+  const out = []
+  const all = [...joined.matchAll(STASH_CALL)].map(m => m.index)
+  if (all.length !== 1) out.push(`#199: stashDueSet is called from ${all.length} places (lines ${all.map(lineAt).join(', ')})`)
+  for (const o of all) if (o < open || o >= body.end) out.push(`#199: the stashDueSet call at line ${lineAt(o)} is outside function runCodeAgent`)
+  const inBody = [...body.masked.matchAll(STASH_CALL)].map(m => m.index)
+  if (!inBody.length) { out.push('#199: runCodeAgent does not call stashDueSet'); return out }
+  const at = inBody[0]
+  const before = body.masked.slice(0, at)
+  if (before.split('{').length - before.split('}').length !== 1) out.push('#199: runCodeAgent must call stashDueSet at the top level of its body')
+  if (!/(?:[{};]|\n)[ \t]*$/.test(before) || controlsNext(before)) out.push('#199: runCodeAgent must call stashDueSet as its own statement')
+  const arg = /\bstashDueSet\s*\(\s*STASH\s*,\s*([A-Za-z_$][\w$]*)\s*\)/y
+  arg.lastIndex = at
+  const am = arg.exec(body.masked)
+  if (!am || am[1] !== param) out.push(`#199: runCodeAgent must call stashDueSet(STASH, ${param}) (its first parameter)`)
+  const t = /\btimed\s*\(/.exec(body.masked)
+  if (!t || at > t.index) out.push('#199: runCodeAgent must set the flag before it starts the agent (timed)')
+  return out
+}
 cases_.push(['#199: every code fixer marks the final read as due when it starts', async () => {
   const retryRe = re => new RegExp(re.source.replace(/\$$/, '(?: \\(retry\\))?$')) // timed retries a null answer as '<label> (retry)'
   const lastIdx = (calls, re) => calls.map(c => c.label).findLastIndex(l => re.test(l))
@@ -3629,18 +3732,21 @@ cases_.push(['#199: every code fixer marks the final read as due when it starts'
   check('#199 control: no final read when a diff step follows every code step', c.count(/stash: final$/) === 0, c.calls.map(x => x.label))
 }])
 cases_.push(['#199: the flag is set in one place, and every builder call goes through it', async () => {
-  const code = codeLines(text)
   check('#199 source: codeAgentGuard is gone', !text.includes('codeAgentGuard'))
-  const sites = code.filter(([, l]) => /(?<!function )\bstashDueSet\(/.test(l))
-  check(`#199 source: stashDueSet is called from exactly one place. Lines: ${sites.map(s => s[0]).join(', ')}`, sites.length === 1, sites.map(s => s[0]))
-  const site = sites.length === 1 ? sites[0][1] : ''
-  check('#199 source: the one stashDueSet call is inside function runCodeAgent(', /^\s*function runCodeAgent\(/.test(site), site)
-  check('#199 source: runCodeAgent sets the flag (stashDueSet) before it starts the agent (timed)', site.includes('stashDueSet(STASH, q)') && site.indexOf('stashDueSet(') < site.indexOf('timed('), site)
-  // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label.
+  const agentBad = codeAgentProblems(text)
+  check('#199 source (runCodeAgent): runCodeAgent is the one place that sets the flag, before timed', agentBad.length === 0, agentBad)
+  // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label, found in code only (#261), in the exact call that holds it (#262).
   const real = callScan(text)
-  const sync = syncResolveReceiver(text, real)
-  check('#199 source: the sync: resolve label was found once and the scan ended balanced', !sync.problem, sync.problem)
-  check('#199 source: sync: resolve starts through runCodeAgent, not timed', sync.receiver === 'runCodeAgent', sync.receiver)
+  if (real.masked === null) check(`#261: quest.js could not be read as code (${real.end})`, false)
+  else {
+    check('#261 self-test: in the masked quest.js code stays and prompt text is blank', real.masked.includes('function runCodeAgent(') && !real.masked.includes('You are the implementer for issue'))
+    const rp = regexCallProblem(text, real.masked, real.spans)
+    check('#261 source: no regex literal in quest.js holds a call name', rp === null, rp)
+    check('#262 source: the scan of quest.js ended balanced', real.ok, real.end)
+    const sync = syncResolveReceiver(text, real)
+    check(`#199 source: the sync: resolve label is found exactly once in code (found ${sync.hits.length})`, sync.hits.length === 1)
+    check('#199 source: sync: resolve starts through runCodeAgent, not timed', sync.receiver === 'runCodeAgent', sync.problem || sync.receiver)
+  }
   // Self-test of builderCallProblems on synthetic text, so check 5 is shown able to fail.
   const syn = (...ls) => builderCallProblems(ls.join('\n'))
   check('#199 self-test: timed( before builderOpts( is a problem', syn('x = timed(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 1)
@@ -3674,11 +3780,127 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   check('#262 self-test: sync resolve inside a template ${ } has no receiver', sr("runCodeAgent(q, p, `${L(q, 'sync: resolve')}`)").receiver === null)
   check('#262 self-test: a missing sync resolve label is a problem', /not found/.test(sr('runCodeAgent(q, p, o)').problem || ''))
   check('#262 self-test: an unbalanced source around sync resolve is a problem', /did not end balanced/.test(sr("runCodeAgent(q, { label: L(q, 'sync: resolve') }").problem || ''))
-  check('#262 self-test: a comment that quotes the label is found more than once', /more than once/.test(sr("// L(q, 'sync: resolve')", "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").problem || ''))
+  check('#262 self-test: a label written twice in code is found more than once', /more than once/.test(sr("runCodeAgent(q, p, { label: L(q, 'sync: resolve') })", "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").problem || ''))
   // The real file: pin the sites. A change to the builderOpts( sites in quest.js must update this pin on purpose.
-  check('#262 source: the real quest.js has two builderOpts( sites, runFixer then runCodeAgent (update this pin when the sites change)', real.ok && real.sites.length === 2 && real.sites.map(s => s.receiver).join() === 'runFixer,runCodeAgent', real.sites)
+  if (real.masked !== null) check('#262 source: the real quest.js has two builderOpts( sites, runFixer then runCodeAgent (update this pin when the sites change)', real.ok && real.sites.length === 2 && real.sites.map(s => s.receiver).join() === 'runFixer,runCodeAgent', real.sites)
+  const withOk = (...ls) => syn(...ls, 'z = runCodeAgent(q, p, builderOpts(c))')
+  // #261: a call name in prompt text does not change the result, in both directions.
+  check('#261 self-test: timed( in a template after runCodeAgent( is not a problem', syn('x = runCodeAgent(q, `Do not call timed(q) here`, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
+  check('#261 self-test: runCodeAgent( in a template after timed( is a problem', withOk('x = timed(q, `then runCodeAgent(q) runs`, builderOpts(a))').length === 1)
+  check('#261 self-test: a division does not hide timed(', withOk('a = b / c; x = timed(q, p, builderOpts(a)) / 2').length === 1)
+  check('#261 self-test: builderOpts( in a string, a template or a comment is not a call site', ["x = runCodeAgent(q, 'builderOpts(', builderOpts(a))", 'x = runCodeAgent(q, `builderOpts(`, builderOpts(a))', 'x = runCodeAgent(q, p, builderOpts(a)) // builderOpts('].every(l => syn(l).some(m => /expected at least two/.test(m))))
+  check('#261 self-test: a block comment with timed( between runCodeAgent( and builderOpts( is clean', syn('x = runCodeAgent(q, /* timed( */ builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
+  const ln6 = syn('x = runCodeAgent(q, p, builderOpts(a))', '// note', 'p = `a', 'b', 'c`', 'x = timed(q, p, builderOpts(a))')
+  check('#261 self-test: the problem names the real line number', ln6.length === 1 && /Line 6\./.test(ln6[0]), ln6)
+  check('#261 self-test: a regex literal that holds a call name is a problem', withOk('x = {} / 2; y = timed(q, p, builderOpts(a)) / 3').some(m => /regex literal at line 1 holds a call name/.test(m)))
+  const sp5 = []
+  maskJs('x = {} / 2; y = timed(q, p, builderOpts(a)) / 3', sp5)
+  check('#261 self-test: a false regex gives one span', sp5.length === 1, sp5)
+  check('#261 self-test: a regex misread after ) can add a problem but not hide a clean result', syn('if (x) /timed(/.test(s); x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length <= 1 && syn('y = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
+  // The sync resolve label, on synthetic text.
+  const sy = src => syncResolveReceiver(src)
+  const syTry = sy
+  const syr = sy("runCodeAgent(a); x = {} / timed(b) / 2; y(q, { label: L(q, 'sync: resolve') })")
+  check('#261 self-test: a regex span that holds a call name stops the sync resolve check', typeof syr.problem === 'string' && /regex literal/.test(syr.problem) && syr.hits.length === 1 && syr.receiver === null, syr)
+  check('#261 self-test: syncResolveReceiver without the regex spans throws', (() => { try { syncResolveReceiver('x', { masked: 'x' }); return false } catch (e) { return /spans is required/.test(e.message) } })())
+  check('#261 self-test: sync resolve after runCodeAgent( with timed( in a template gives runCodeAgent', sy("runCodeAgent(q, `do not call timed(q)`, { label: L(q, 'sync: resolve') })").receiver === 'runCodeAgent')
+  check('#261 self-test: sync resolve after timed( with runCodeAgent( in a template gives timed', sy("timed(q, `then runCodeAgent(q)`, { label: L(q, 'sync: resolve') })").receiver === 'timed')
+  const syc = sy(["// L(q, 'sync: resolve')", "p = `L(q, 'sync: resolve')`", "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })"].join('\n'))
+  check('#261 self-test: a sync resolve label in a comment or a template is not a hit', syc.hits.length === 1 && syc.receiver === 'runCodeAgent', syc)
+  // Mutations of the real source: each replace must change the text, so a wording change in quest.js fails the check.
+  const mut = (anchor, to) => {
+    const n = text.split(anchor).length - 1
+    check(`#261 mutation anchor: quest.js holds ${JSON.stringify(anchor)} exactly once (found ${n}); update the anchor if the source changed`, n === 1)
+    return { n, src: text.replace(anchor, () => to) }
+  }
+  const m1 = mut('You are the implementer for issue #${q.n}.', 'You are the implementer for issue #${q.n}. timed(q)')
+  check('#261 mutation: timed( in the implementer prompt gives no problem', builderCallProblems(m1.src).length === 0, { n: m1.n, problems: builderCallProblems(m1.src) })
+  const m2 = mut('const r = await runFixer(q,', 'const r = await timed(q,')
+  check('#261 mutation: the fixer started through timed( gives one problem', builderCallProblems(m2.src).length === 1, { n: m2.n, problems: builderCallProblems(m2.src) })
+  const m3 = mut('Resolve the merge of ', 'timed(q) Resolve the merge of ')
+  const m3m = syTry(m3.src)
+  check('#261 mutation: timed( in the sync resolve prompt still gives runCodeAgent', m3m.receiver === 'runCodeAgent', { n: m3.n, ...m3m })
+  const m4 = mut('const r = await runCodeAgent(q, `${brief(q)}\nResolve the merge of', 'const r = await timed(q, `${brief(q)}\nResolve the merge of')
+  const m4m = syTry(m4.src)
+  check('#261 mutation: sync resolve started through timed( gives timed', m4m.receiver === 'timed', { n: m4.n, ...m4m })
   const bad = builderCallProblems(text, real)
-  check(`#199 source: ${bad.join(' | ')}`, bad.length === 0, bad)
+  check('#199 source (builderOpts): every builderOpts( call starts through runCodeAgent or runFixer', bad.length === 0, bad)
+  // Self-test of codeAgentProblems on synthetic text, so each rule is shown able to fail.
+  const agentSyn = (...ls) => codeAgentProblems(ls.join('\n'))
+  const H = 'function runCodeAgent(q, p, o, x) {'
+  const has = (ps, re) => ps.some(m => re.test(m))
+  const clean = (name, ps) => check(`#199 self-test (runCodeAgent): ${name} is clean`, ps.length === 0, ps)
+  const flagged = (name, ps, re, not) => check(`#199 self-test (runCodeAgent): ${name}`, has(ps, re) && !(not && has(ps, not)), ps)
+  clean('the one-line helper', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }'))
+  clean('the helper over 4 lines', agentSyn(H, '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('renamed parameters', agentSyn('function runCodeAgent(quest, p, o, x) { stashDueSet(STASH, quest); return timed(quest, p, o, x) }'))
+  clean('spaces before the parentheses', agentSyn(H, '  stashDueSet (STASH, q)', '  return timed (q, p, o, x)', '}'))
+  clean('a nested block in the body', agentSyn(H, '  stashDueSet(STASH, q)', '  if (x) { y() }', '  return timed(q, p, o, x)', '}'))
+  clean('a brace in a string', agentSyn(H, "  const s = '}'", '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('a trailing comment with a brace', agentSyn(H, "  stashDueSet(STASH, q) // don't { reorder", '  return timed(q, p, o, x)', '}'))
+  clean('a plain call on the line before', agentSyn(H, '  log(q)', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('an if block that closes on the line before', agentSyn(H, '  if (x) { y() }', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('a postfix increment on the line before', agentSyn(H, '  n++', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('a stashDueSet definition before the helper', agentSyn('function stashDueSet(state, q) { q.stashDue = true }', 'function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }'))
+  clean('a full-line comment that names the call', agentSyn('// stashDueSet(STASH, q)', 'function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }'))
+  flagged('the flag set after the agent starts', agentSyn('function runCodeAgent(q, p, o, x) { const r = timed(q, p, o, x); stashDueSet(STASH, q); return r }'), /before it starts the agent/, /not found|outside/)
+  flagged('no timed( in the body', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return run(q, p) }'), /before it starts the agent/, /not found|outside/)
+  flagged('the flag set outside the helper', agentSyn('function runCodeAgent(q, p, o, x) { return timed(q, p, o, x) }', 'function other(q) { stashDueSet(STASH, q) }'), /outside function runCodeAgent/)
+  flagged('a second call in another function', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }', 'function other(q) { stashDueSet(STASH, q) }'), /called from 2 places/)
+  flagged('the flag set on another object', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, other); return timed(q, p, o, x) }'), /must call stashDueSet\(STASH, q\)/, /not found|outside/)
+  flagged('a braced closure', agentSyn('function runCodeAgent(q, p, o, x) { const later = () => { stashDueSet(STASH, q) }; return timed(q, p, o, x) }'), /top level of its body/)
+  flagged('a closure with no braces', agentSyn('function runCodeAgent(q, p, o, x) { const mark = () => stashDueSet(STASH, q); const r = timed(q, p, o, x); mark(); return r }'), /own statement/)
+  flagged('a condition before the call', agentSyn('function runCodeAgent(q, p, o, x) { if (x) stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
+  flagged('a condition on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  if (x)\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
+  flagged('an else on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  if (x) { o = 1 } else\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
+  flagged('an arrow on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  const mark = () =>\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
+  flagged('a nested condition on the line before', agentSyn(H, '  if (f(x))', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a for loop on the line before', agentSyn(H, '  for (const y of x)', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a while on the line before', agentSyn(H, '  while (x)', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a with on the line before', agentSyn(H, '  with (x)', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a do on the line before', agentSyn(H, '  do', '    stashDueSet(STASH, q)', '  while (x)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a short-circuit on the line before', agentSyn(H, '  x &&', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('an or on the line before', agentSyn(H, '  x ||', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a ternary on the line before', agentSyn(H, '  const r = x ?', '    stashDueSet(STASH, q) : 0', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a comma on the line before', agentSyn(H, '  a(b,', '    stashDueSet(STASH, q))', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a bare return on the line before', agentSyn(H, '  return', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  check('#199 self-test: controlsNext fails closed on an unbalanced paren', controlsNext('  x = 1)') === true)
+  flagged('a short-circuit call', agentSyn('function runCodeAgent(q, p, o, x) { x && stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
+  // The call count is not comment-aware inside the body: it fails closed, on purpose.
+  flagged('a block comment in the body that names the call is counted on purpose', agentSyn('function runCodeAgent(q, p, o, x) { /* stashDueSet(STASH, q) */ stashDueSet(STASH, q); return timed(q, p, o, x) }'), /called from 2 places/)
+  // Regex literals are not skipped (see BODY_TOKEN): the } in the literal ends the body early. Any problem is enough.
+  check('#199 self-test (runCodeAgent): a regex literal with a brace is flagged, as a known limit', agentSyn('function runCodeAgent(q, p, o, x) { const re = /\\}/; stashDueSet(STASH, q); return timed(q, p, o, x) }').length > 0)
+  flagged('no runCodeAgent', agentSyn('function other(q) { return 1 }'), /not found/)
+  flagged('no parameters', agentSyn('function runCodeAgent() { stashDueSet(STASH, q); return timed(q) }'), /has no parameters/)
+  flagged('an unclosed body', agentSyn(H, '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)'), /no closing brace/)
+  flagged('a comment brace does not move the body end', agentSyn(H, '  stashDueSet(STASH, q) // }', '  return timed(q, p, o, x)', '}', 'function other(q) { stashDueSet(STASH, q) }'), /outside function runCodeAgent/)
+  flagged('a trailing comment outside the helper is counted as a call on purpose (the count is not comment-aware)', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }', 'x() // stashDueSet(STASH, q)'), /called from 2 places/)
+}])
+cases_.push(['#261: maskJs blanks text and keeps code', async () => {
+  const sp = k => ' '.repeat(k)
+  const eq = (name, got, want) => check(`#261 self-test: ${name}`, got === want, got)
+  eq('strings, template text and comments', maskJs("a('timed(')`x${f(1)}y` // runFixer("), "a('" + sp(6) + "')` ${f(1)} `" + sp(13))
+  eq('an escaped quote stays inside the string', maskJs("a('it\\'s timed(')"), "a('" + sp(12) + "')")
+  eq('an escaped backslash ends the string at the quote', maskJs("a('x\\\\'); timed("), "a('   '); timed(")
+  for (const row of ['a = b / c; timed(', 'f(x) / 2 + timed(', 'a = f(x) / 2 + y / 3; z = runFixer(q)', 'x = a.in / 2; y = timed(', 'a = b\n/c/.test(d)']) eq(`division keeps the text: ${JSON.stringify(row)}`, maskJs(row), row)
+  eq('an escaped backtick stays inside the template', maskJs('a(`x\\`timed(\\`y`)'), 'a(`' + sp(12) + '`)')
+  eq('an object inside ${} does not end the expression', maskJs('a(`x${f({ k: 1 })}timed(`)'), 'a(` ${f({ k: 1 })}' + sp(6) + '`)')
+  eq('a block with a nested template inside ${} keeps its depth', maskJs('a(`${xs.map(x => { return `${x}` })}timed(`)'), 'a(`${xs.map(x => { return `${x}` })}' + sp(6) + '`)')
+  eq('a nested template', maskJs('a(`x${`y${z}w`}v`)'), 'a(` ${` ${z} `} `)')
+  eq('an escaped ${ in template text is blank', maskJs('a(`\\${timed(`)'), 'a(`' + sp(9) + '`)')
+  eq('a regex after a keyword is blank', maskJs('return /timed(/.test(s)'), 'return /' + sp(6) + '/.test(s)')
+  eq('a regex class with a slash and quotes is blank, the code after it stays', maskJs("x = /[/'`]/; timed("), 'x = /' + sp(5) + '/; timed(')
+  for (const row of ["a('x", 'a(`x', 'a /* x', 'a = /x', 'a(`${f(1)', "a('x\nb')", "if (x) /'/.test(s); y = timed(q); z = 'k"]) {
+    const bp = builderCallProblems(row)
+    check(`#261 self-test: ${JSON.stringify(row)} fails closed`, bp.length === 1 && /could not be read as code/.test(bp[0]), bp)
+  }
+  const guardSrc = (() => { try { return readFileSync(new URL('./call_scan.mjs', import.meta.url), 'utf8') } catch (e) { if (e.code === 'ENOENT') return null; throw e } })()
+  // Do not remove this check in a merge. Two lexers in scripts/ci is the failure it stops (#261).
+  const gp = lexerGuardProblem(guardSrc)
+  check(`#261 guard: one JavaScript lexer in scripts/ci${gp ? ': ' + gp : ''}`, gp === null, gp)
+  check('#261 self-test: no call_scan.mjs gives no guard problem', lexerGuardProblem(null) === null)
+  check('#261 self-test: a call_scan.mjs that imports maskJs gives no guard problem', lexerGuardProblem("import { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}") === null)
+  check('#261 self-test: a call_scan.mjs with its own lexer is a guard problem', /has its own lexer/.test(lexerGuardProblem('export function callScan(src) {}') || ''))
 }])
 cases_.push(['#173: a plan fix round makes no final read', async () => {
   const r = await run(ONE, {}, [[/plan r\d+: correctness$/, rejOnce], [/plan fix r1$/, (p, k) => Object.assign(fixAll('fixed')(p, k), { files: ['src/a.js'], open_questions: 1 })]])
