@@ -704,6 +704,16 @@ function trialStale(trial, head) {
 // #194: the read-back head of the draft push. A SHA of 7 to 40 hex characters (any case, trimmed)
 // gives the lower-case SHA; any other value gives ''.
 function readBackHead(v) { const h = String(v || '').trim().toLowerCase(); return /^[0-9a-f]{7,40}$/.test(h) ? h : '' }
+// #254: a short head that may go into a git command: 7 to 39 lower-case hex characters.
+const SHORT_SHA = /^[0-9a-f]{7,39}$/
+// #254: the full SHA that git gave for a short head, or '' when the reply is not usable.
+// Usable = 40 lower-case hex characters that start with the short head. A general helper:
+// the length guard stops an empty or tiny short head from matching any SHA.
+function fullShaForPrefix(short, out) {
+  const s = String(short || '')
+  const full = String(out || '').trim().toLowerCase()
+  return s.length >= 7 && isFullSha(full) && full.startsWith(s) ? full : ''
+}
 // #194: the two ways to say that the trial is not for the PR head. Warn is the end of the run warning,
 // line is the end of the result line (before the full stop).
 const UNREAD_HEAD_WARN = '; the trial is not confirmed for the PR head'
@@ -1514,6 +1524,26 @@ const S = {
 const resolved = resolveCharter(A.charter_raw)
 const C = resolved.charter
 const warnings = resolved.warnings.slice()
+// #254: resolve a short read-back head to the full SHA with one git call in the worktree. It never throws.
+// Returns '' when the value is not a short hex head, git cannot find the commit, or the reply is not usable.
+// A caller with a short read-back calls this before storePushedHead(); only shipDraft() does so today
+// (the other callers are not covered by #254).
+async function resolveShortHead(q, short) {
+  if (isFullSha(short)) return short
+  if (!SHORT_SHA.test(String(short || ''))) return ''
+  let r = null
+  try {
+    r = await call(`${brief(q)}
+Run git -C ${q.wt} rev-parse --verify --quiet '${short}^{commit}' once. Return head as printed (the full 40-character SHA), or "" when the command fails or prints nothing. Change nothing.`,
+    qo(q, 'ship: resolve head', { phase: 'Ship', schema: { type: 'object', properties: { head: STR } }, agentType: 'general-purpose', ...MECHANICS_OPTS }))
+  } catch (e) {
+    warnings.push(`#${q.n}: pushed head ${short} could not be resolved (the agent call failed)`)
+    return ''
+  }
+  const full = fullShaForPrefix(short, r && r.head)
+  if (!full && r && String(r.head || '').trim()) warnings.push(`#${q.n}: pushed head ${short} could not be resolved (git gave a different or malformed value)`)
+  return full
+}
 // #196: the only writer of q.pushedHead (a source check in quest_harness.mjs enforces it).
 // A value that is not a full SHA gives one warning; the same warning is not repeated.
 function storePushedHead(q, head) {
@@ -3005,7 +3035,8 @@ function pushRefused(open, silent) {
 // The banner names the head at the round limit (the push has not run yet). The result line names a
 // stale trial only when the trial head is not the head that the draft step pushed (trialStale).
 // When the read-back is not a SHA (#194), the quest adds a run warning, keeps the head at the round
-// limit, and the trial is not confirmed for the PR head.
+// limit, and the trial is not confirmed for the PR head. A short read-back is resolved to the full SHA
+// with git first (#254).
 async function shipDraft(q, stop) {
   const dt = stop.detail || {}
   stop.detail = dt
@@ -3036,11 +3067,13 @@ async function shipDraft(q, stop) {
     dt.note = `draft PR not opened; the work is only on the local branch ${q.branchName}${cause ? ` (${scrubText(q, cause)})` : ''}`
     return
   }
-  // The head in the PR after the push: the read-back SHA (7 to 40 hex characters), else the head at the
-  // round limit with a warning (#194): the quest never confirmed which commit is in the PR.
+  // The head in the PR after the push: the read-back SHA (7 to 40 hex characters; a short one is resolved
+  // to the full SHA, #254), else the head at the round limit with a warning (#194): the quest never confirmed which commit is in the PR.
   const rh = readBackHead(r.head)
   const readBack = rh !== ''
-  const pushed = readBack ? rh : q.head
+  // #254: a short read-back is resolved to the full SHA with git; when that fails, pushed stays short.
+  const full = rh && !isFullSha(rh) ? await resolveShortHead(q, rh) : rh
+  const pushed = readBack ? (full || rh) : q.head
   q.pr = r.pr
   q.url = r.url || ''
   q.head = pushed
@@ -3050,8 +3083,9 @@ async function shipDraft(q, stop) {
     q.trialBlockHead = q.trial.head
     try { await picturesStep(q) } catch (e) { warnings.push(`#${q.n} trial pictures: ${redact((e && e.message) || String(e)).slice(0, 120)}`) }
   }
-  // rh is '' when the head was not read back, so a trial that ran is stale
-  const stale = trialActive() && trialStale(q.trial, rh)
+  // pushed is the resolved SHA, the short read-back when the resolve fails, or the head at the round limit
+  // when nothing was read back (then the stale test gets '' and a trial that ran is stale)
+  const stale = trialActive() && trialStale(q.trial, readBack ? pushed : '')
   if (!readBack) warnings.push(`#${q.n}: the draft PR head could not be read back; the quest uses the head at the round limit${stale ? UNREAD_HEAD_WARN : ''}`)
   dt.draft = { pr: r.pr, url: q.url, open: counts, silent, limits: ids, is_draft: r.is_draft, trial: q.trial ? q.trial.status : 'none', trial_stale: stale, head_read: readBack, head: pushed }
   if (r.is_draft === false) dt.note = 'the PR is not a draft: needs a person'
