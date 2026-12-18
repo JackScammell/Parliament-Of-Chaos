@@ -537,7 +537,7 @@ same for the whole run. Display only (#183).
       "no default".
    2. Ask one question with `AskUserQuestion`: "Accept the defaults and go on" or
       "Stop; I will answer on the issue". When any question has no default, do not
-      ask: print "Stop: Q<id> has no default" and do item 5 (the stop path).
+      ask: print "Stop: <id> has no default" and do sub-item 5 of item 0 (the stop path).
    3. Run item 2 (post the quest log) for this quest of run 1 now. Skip item 1 for
       it: keep the lock. If the session ends before the relaunch, the lock is stale
       under the lock age limit of step 5 and the plan on disk is not posted; the next

@@ -3616,6 +3616,7 @@ cases_.push(['#226: ask_early stops right after the planner', async () => {
   const m3 = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 3, questions: Q226, kind: 'code' }]], { ask_early: true })
   check('#226 count: list of 2 gives 2', m3.q(1).detail.open_questions === 2, m3.q(1).detail)
   check('#226 empty default: kept as-is', e.q(1).detail.questions[0].default === '', e.q(1).detail)
+  check('#226 empty default: early stop, not posted, no plan reviewer or post', e.q(1).result === 'needs-answers' && e.q(1).detail.early === true && e.q(1).detail.posted === false && !e.has(/plan r\d+:/) && !e.has(/plan: post/), e.calls.map(c => c.label))
 }])
 cases_.push(['#226: plan_ready with answers goes on without a planner', async () => {
   const r = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [])
