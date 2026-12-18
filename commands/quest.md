@@ -558,7 +558,8 @@ same for the whole run. Display only (#183).
       **plan-changed**. Print `#<n> → stopped: plan-changed (the plan on disk
       or the quest lock changed while the quest waited for answers). Run /chaos:quest <n> again.`
       Then:
-      1. Do not post the answers comment. Do not relaunch this quest.
+      1. Do not post the answers comment. Do not relaunch this quest. Skip
+         sub-items 5 to 7 for it on every path, including the no-default stop path.
       2. Lock: run `rm -f <dir>/lock` only when `cat <dir>/lock` equals the run-1
          stamp. Otherwise leave the lock: it belongs to another run.
       3. Do not post the quest log again: sub-item 3 has already posted the run-1

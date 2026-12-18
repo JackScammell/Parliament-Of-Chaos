@@ -3693,7 +3693,8 @@ def quest_early_errors(text: str) -> list[str]:
     # #301: the plan check. The relaunch item must carry plan_sha; a Step 9-wide needle cannot see that.
     for needle in ("git hash-object", "plan-changed", "touch <dir>/lock",
                    "only when `cat <dir>/lock` equals the run-1 stamp",
-                   "do sub-items 3 and 4, then sub-item 6"):
+                   "do sub-items 3 and 4, then sub-item 6",
+                   "keep the output as `plan_sha`. Do this before the person answers."):
         if needle not in flat9:
             errs.append(f"Step 9 must name `{needle}` (plan check, #301)")
     if rl is None or "plan_sha" not in rl.group(0):
@@ -3745,6 +3746,7 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
     no_cmp = tail.replace("the hash equals", "the hash exists", 1)
     no_stop = tail.replace("Do not post the answers comment.", "Post the answers comment.", 1)
     no_ptr = tail.replace("do sub-items 3 and 4, then sub-item 6", "do sub-item 6", 1)
+    no_rec = re.sub(r"Do\s+this\s+before\s+the\s+person\s+answers\.", "", tail, count=1)
     cases = {
         "relaunch without plan_sha": head + no_sha,
         "check after Relaunch": head + chk_after_rl,
@@ -3752,6 +3754,7 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
         "no lock refresh": head + no_touch,
         "plain lock removal for plan-changed": head + plain_rm,
         "no-default path skips the check": head + no_ptr,
+        "record step without the before-answer rule": head + no_rec,
         "check without the comparison": head + no_cmp,
         "check without the stop": head + no_stop,
         "args block without plan_sha": head.replace("plan_sha", "plan_hash") + tail,
