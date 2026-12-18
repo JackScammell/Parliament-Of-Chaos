@@ -12,9 +12,17 @@ INPUT.json is written by commands/log-notes.md from gh reads:
    existing: {number, body, author} | null,
    severities: ["low"]}
 
+Field shapes: where is {file, line} or a "path:line" string. raised is the
+issue number (int) of a note already raised on its own, or null. existing.author
+is the login string (not the gh --json author object, which is {login: ...}).
+A wrong author shape makes the issue look foreign, so a second one is created.
+
 A follow-up with ticked true is added at any severity. An unticked one is added
 only when its severity is in severities. An existing issue counts only when its
 author equals gh_user.
+
+With no new notes the action is none and the body is returned unchanged. An
+old "N more notes did not fit" line stays until a run adds notes.
 
 Stdout (JSON): {action: create|update|none, number, title, body, items,
 possible, skipped, earlier, overflow}. The script reads no network and writes

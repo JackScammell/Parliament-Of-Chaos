@@ -254,6 +254,10 @@ check("overflow-person-text: the phrase inside a person's line is not our overfl
 o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note"), row("Low", "src/a.py:2", "Two more note")])], existing={"number": 3, "author": "alice", "body": big + ovl + "\n- [ ] quest item <!-- chaos:notes item id=X -->"}))
 check("overflow-middle: the old line in the middle moves to the end, the item line stays", o["action"] == "update" and o["body"].count("did not fit") == 1 and "item id=X" in o["body"] and o["body"].split("\n")[-1].startswith("2 more notes did not fit"), o["body"][-200:])
 
+# intended: a re-run with no new notes changes nothing, so an old overflow line stays until a run adds notes
+o = N.build(base(reviews=[], existing={"number": 3, "author": "alice", "body": mid}))
+check("overflow-stale-kept: no new notes gives none and keeps the old overflow line", o["action"] == "none" and o["body"] == mid and o["items"] == [], o["action"])
+
 after = "<!-- chaos:notes pr=9 -->\nIntro\n3 more notes did not fit in this issue. Run the command again after you tick the boxes.\n- [x] Severity: low | Note: q <!-- chaos:notes item id=KL-1 -->"
 o = N.build(base(followups=[dict(fm, ticked=True)], existing={"number": 3, "author": "alice", "body": after}))
 check("overflow-keeps-later-lines: an item line after the overflow line is kept, not added again", o["body"].count("item id=KL-1") == 1 and o["body"].count("did not fit") == 0, o["body"])
