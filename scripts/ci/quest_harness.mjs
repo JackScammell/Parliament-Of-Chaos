@@ -3665,14 +3665,12 @@ cases_.push(['#201: a diff read that starts after the flag with a list clears it
 }])
 
 // ---------- #183: agent and cost limits ----------
-// EXAMPLE_MIX_: fixed numbers for the pure limitHit example, so the $6.50 figure stays stable. Do not use it in tests that run quest.js.
-const EXAMPLE_MIX_ = () => P.roundMix(3, 5)
-// The round mix and the build-start mix, built from the contracts like ROUND_MIX in quest.js, minus review.extra_angles (the harness charter does not set it).
+// Every test that runs quest.js uses MIX_/R_ (one review round) or BUILD_MIX_/BUILD_R_ (the build start), built from the contracts. The fixed 3 and 5 live only in the '#183 limitHit: edges' case.
+// MIX_ is built like ROUND_MIX in quest.js, minus review.extra_angles (the harness charter does not set it; a check below keeps it so).
 const MIX_ = () => P.roundMix(Math.max(CONTRACTS.review.council.plan.length, CONTRACTS.review.council.build.length), CONTRACTS.review.panel.max_in_loop)
+// BUILD_MIX_ is built like BUILD_MIX in quest.js: the round mix, plus the implementer and fixer calls (builder + 2) and the worktree call (mechanics + 1).
 const BUILD_MIX_ = m => Object.assign({}, m, { builder: m.builder + 2, mechanics: m.mechanics + 1 })
-// R_: the calls quest.js reserves for one review round (from MIX_); use it in every test that runs quest.js.
 const R_ = () => P.mixCalls(MIX_())
-// BUILD_R_: the build-start reserve; use it in every test that runs quest.js.
 const BUILD_R_ = () => P.mixCalls(BUILD_MIX_(MIX_()))
 const PR183 = { builder: 2.00, review: 0.40, mechanics: 0.10, wait: 0.01, read: 0.40 }
 const CU183 = { builder: 1, review: 0.5, mechanics: 0.1, wait: 0.01, read: 0.5 }
@@ -3700,9 +3698,11 @@ cases_.push(['#183 budget default: lower than 1000', async () => {
   const b = P.DEFAULTS.budget
   check('budget default: the run default is below 1000, the quest default below the run default', b.max_agents < 1000 && b.max_agents_per_quest < b.max_agents, b)
 }])
+check('MIX_: the harness charter sets no review.extra_angles', !((RC({}).charter.review || {}).extra_angles || []).length)
 cases_.push(['#183 limitHit: edges', async () => {
-  const R = P.mixCalls(EXAMPLE_MIX_())
-  const rs = { calls: R, usd: P.mixUsd(EXAMPLE_MIX_(), PR183) }
+  const m = P.roundMix(3, 5) // fixed numbers, so the $6.50 figure stays stable
+  const R = P.mixCalls(m)
+  const rs = { calls: R, usd: P.mixUsd(m, PR183) }
   check('limitHit: the reserve of one round is $6.50 with the example prices', Math.abs(rs.usd - 6.5) < 1e-9, rs)
   check('limitHit: R calls of room passes', P.limitHit({ calls: 250 - R, usd: null }, { agents: 250, usd: null }, rs) === '')
   check('limitHit: R - 1 calls of room stops on agents', P.limitHit({ calls: 251 - R, usd: null }, { agents: 250, usd: null }, rs) === 'agents')
@@ -3728,6 +3728,8 @@ cases_.push(['#183 budget quest: the quest limit stops at a round start', async 
   check('budget quest: budget, quest-agents, no ship', q.result === 'budget' && q.detail.limit === 'quest-agents' && !r.has(/ ship$/), q)
   check('budget quest: the line names the limit and the local branch, and no path', /the quest agent limit \(\d+ agents\) was reached after \d+ agents/.test(q.line) && /the new work is only on the local branch issue-1-issue-1/.test(q.line) && /raise budget\.max_agents_per_quest/.test(q.line) && !q.line.includes('/tmp/cq'), q.line)
   check('budget quest: the log has the build done line', r.log.some(l => l.startsWith('#1 build done: ')), r.log)
+  const ok = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 build r2: diff$/) + R_() } }, rules)
+  check('budget quest: exactly R_ calls of room runs the build round 2', ok.has(/#1 build r2: diff$/), ok.calls.map(c => c.label))
 }])
 cases_.push(['#183 budget run: a queued quest stops before its worktree', async () => {
   const two = [{ n: 1 }, { n: 2 }]
@@ -3861,6 +3863,8 @@ cases_.push(['#183 budget build: no worktree when the build reserve is not free'
   check('build check: the worktree call comes right before the implementer in the base run', base.idx(/#1 build: implement$/) === base.idx(/#1 worktree$/) + 1, base.calls.map(c => c.label))
   const r = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 worktree$/) + BUILD_R_() - 1 } })
   check('build check: no worktree and no implementer, quest-agents', !r.has(/#1 worktree$/) && !r.has(/#1 build: implement$/) && r.q(1).detail.limit === 'quest-agents', [r.q(1), r.calls.map(c => c.label)])
+  const ok = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 worktree$/) + BUILD_R_() } })
+  check('build check: exactly BUILD_R_ calls of room runs the worktree and the implementer', ok.has(/#1 worktree$/) && ok.has(/#1 build: implement$/), ok.calls.map(c => c.label))
 }])
 cases_.push(['#183 budget retry: no reviewer retry when the quest limit is low', async () => {
   const REJ = { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap in the code', where: { file: 'src/a.js', line: 3 } }] }

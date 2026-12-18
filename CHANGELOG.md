@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **/chaos:quest test: the cost tests use the round count from the review rules (#272).** Every test that runs a whole quest now reads the round count and the build-start count from the contracts. The fixed 3 and 5 stay only in `EXAMPLE_MIX_`, for the pure limit example.
+- **/chaos:quest test: the cost tests use the round count from the review rules (#272).** Every test in `scripts/ci/quest_harness.mjs` that runs a whole quest now reads the round count and the build-start count from the review rules (the contracts). The fixed 3 and 5 stay only in the pure limit example.
 
 ## [1.44.0] - 2026-12-18
 
