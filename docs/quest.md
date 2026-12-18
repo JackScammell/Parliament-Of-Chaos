@@ -708,10 +708,10 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 
 | Reason | Meaning |
 |---|---|
-| `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `bot-failed` also means that the bot read could not confirm the review: the wait gave no numeric review id, or the review was not by the bot, or the PR head changed. For an older review (on another commit, not the newest bot review on the head, or not after the last re-run comment), the quest first waits again, at most 2 full waits (4 in all) in a bot round. Run `/chaos:quest` again. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
+| `plan-failed`, `capture-failed`, `rebuild-failed`, `worktree-failed`, `build-failed`, `botfix-failed`, `bot-failed`, `merge-failed` | An agent in that step returned no result after one more try. `bot-failed` also means that the bot read could not confirm the review: the wait gave no numeric review id, or the review was not by the bot, or the PR head changed. For an older review (on another commit, not the newest bot review on the head, or not after the last re-run comment), the quest first waits again, at most 2 full waits (4 in all) in a bot round. Run `/chaos:quest` again. `plan-failed` also means that the decisions step refused, or returned no result, after a relaunch with a plan fingerprint: the plan may have changed (#301). The decisions step has no second try then. Delete the `chaos:quest answers` comment on the issue before you run the quest again. `build-failed` also means that the implementer reported a failure. `merge-failed` covers the merge check read and the merge. |
 | `ship-failed` | The pull request was not opened. Run the command again to continue from the pushed branch. |
 | `plan-not-converged`, `build-not-converged`, `botfix-not-converged` | The loop rule did not pass within the round limit. For `plan-not-converged`, the plan is posted as a draft plan; accept it with a reply `/accept-plan` or `--accept-plan`. For `build-not-converged`, the quest pushes the branch and opens a draft pull request, unless a push is refused (see [A draft pull request at the build round limit](#a-draft-pull-request-at-the-build-round-limit)). |
-| `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. An early stop (`detail.early`, interactive session only; `detail.questions` lists each open question as { id, question, default }) happens before the plan is posted; the command asks the person, and the relaunch counts agent calls from zero (`budget.max_agents_per_quest` counts for each Workflow run). |
+| `needs-answers`, `plan-incomplete` | The plan has open questions, or the posted plan is missing parts. An early stop (`detail.early`, interactive session only; `detail.questions` lists each open question as { id, question, default }) happens before the plan is posted; the command asks the person, and the relaunch counts agent calls from zero (`budget.max_agents_per_quest` counts for each Workflow run). Before the relaunch, the command checks the plan fingerprint and the lock, and stops with `plan-changed` on a mismatch (#301). |
 | `critical-unfixed` | A fixer or the bot triage could not fix a critical finding. |
 | `fix-not-working` | A fixed bot finding returned a third time. |
 | `bot-cap` | The bot round limit was reached with open findings. |
@@ -736,6 +736,10 @@ The command itself skips an issue before the script starts, with `closed`,
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `plan-draft-waiting`,
 `folder-not-private` or `already-running`. Each result line ends with the next step for a person. The
 quest summary at the start of the run lists these skips too.
+
+The command also makes one stop after run 1, not before the script starts: `plan-changed`. The plan
+on disk changed, or the lock is not the lock of run 1, while the quest waited for answers (#301). If another run holds the lock, wait until it ends; until then the command skips the issue with `already-running`. The
+quest posts no answers and does not relaunch. Run `/chaos:quest` again: the next run plans and asks again.
 
 ### Recover from `sync-failed`
 

@@ -4156,10 +4156,30 @@ cases_.push(['#226: plan_ready with answers goes on without a planner', async ()
   const bad = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan: decisions$/, { ok: false }]])
   check('#226 decisions failed: plan-failed, no plan reviewer', bad.q(1).result === 'plan-failed' && !bad.has(/plan r1:/), bad.q(1).result)
 }])
+cases_.push(['#301: plan_ready plan_sha', async () => {
+  const SHA40 = 'a'.repeat(40), SHA64 = 'b'.repeat(64)
+  for (const sha of [SHA40, SHA64]) {
+    const r = await run([{ n: 1, plan_ready: { ...READY226, plan_sha: sha }, answers: ANS226 }], {}, [])
+    const d = r.find(/plan: decisions$/)
+    check(`#301 plan_sha ${sha.length} hex: no planner, decisions prompt has the sha and git hash-object`, !r.has(/planner$/) && !!d && d.prompt.includes(sha) && d.prompt.includes('git hash-object') && d.prompt.includes(`If the output is not ${sha}, change nothing and return ok false.`) && d.prompt.indexOf('git hash-object') < d.prompt.indexOf("You add the owner's decisions"), r.calls.map(c => c.label))
+  }
+  const o = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [])
+  check('#301 no plan_sha: no planner, the decisions prompt has no git hash-object line', !o.has(/planner$/) && o.has(/plan: decisions$/) && !o.find(/plan: decisions$/).prompt.includes('git hash-object'), o.calls.map(c => c.label))
+  const TAIL = '. Delete the chaos:quest answers comment on the issue before you run the quest again'
+  const NOTE = 'the decisions step refused; the plan may have changed' + TAIL
+  const NULLNOTE = 'the decisions step returned no result; the plan may have changed' + TAIL
+  // The agent is fake: no hash is compared here. These cases check the prompt line and the result of a refusal.
+  const w = await run([{ n: 1, plan_ready: { ...READY226, plan_sha: SHA40 }, answers: ANS226 }], {}, [[/plan: decisions$/, { ok: false }]])
+  check('#301 plan_sha and ok false: plan-failed with the fixed note, no reviewer, no build', w.q(1).result === 'plan-failed' && w.q(1).detail.note === NOTE && !w.has(/plan r1:/) && !w.has(/planner$/) && !w.has(/build: implement$/), w.q(1).detail)
+  const nl = await run([{ n: 1, plan_ready: { ...READY226, plan_sha: SHA40 }, answers: ANS226 }], {}, [[/plan: decisions$/, null]])
+  check('#301 plan_sha and a null result: one decisions call (no retry), plan-failed with the null note, no reviewer', nl.calls.filter(c => /plan: decisions$/.test(c.label)).length === 1 && nl.q(1).result === 'plan-failed' && nl.q(1).detail.note === NULLNOTE && !nl.has(/plan r1:/), nl.q(1).detail)
+  const n = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan: decisions$/, { ok: false }]])
+  check('#301 no plan_sha and ok false: plan-failed with no note', n.q(1).result === 'plan-failed' && !(n.q(1).detail && n.q(1).detail.note), n.q(1).detail)
+}])
 cases_.push(['#226: round 2 review fixes', async () => {
   const z = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 2, questions: [], kind: 'code' }]])
   check('#226 empty list keeps the planner count: needs-answers, early false', z.q(1).result === 'needs-answers' && z.q(1).detail.early === false && z.q(1).detail.open_questions === 2, z.q(1).detail)
-  for (const [label, bad] of [['files not an array', { files: 'src/a.js', kind: 'docs' }], ['unknown kind', { files: ['src/a.js'], kind: 'nope' }], ['question items not objects', { files: ['src/a.js'], kind: 'docs', questions: ['x'] }], ['unsafe file path', { files: ['../x'], kind: 'docs' }], ['question id not a string', { files: ['src/a.js'], kind: 'docs', questions: [{ id: 1, question: 'q', default: 'd' }] }]]) {
+  for (const [label, bad] of [['files not an array', { files: 'src/a.js', kind: 'docs' }], ['unknown kind', { files: ['src/a.js'], kind: 'nope' }], ['question items not objects', { files: ['src/a.js'], kind: 'docs', questions: ['x'] }], ['unsafe file path', { files: ['../x'], kind: 'docs' }], ['question id not a string', { files: ['src/a.js'], kind: 'docs', questions: [{ id: 1, question: 'q', default: 'd' }] }], ['plan_sha not hex', { ...READY226, plan_sha: 'xyz' }], ['plan_sha 39 hex', { ...READY226, plan_sha: 'a'.repeat(39) }], ['plan_sha upper case', { ...READY226, plan_sha: 'A'.repeat(40) }], ['plan_sha empty', { ...READY226, plan_sha: '' }]]) {
     const b = await run([{ n: 1, plan_ready: bad, answers: ANS226 }], {}, [])
     check(`#226 bad plan_ready (${label}): the planner runs and one warning`, b.has(/plan: planner$/) && b.res.warnings.some(w => /plan_ready ignored/.test(w)), b.res.warnings)
   }
