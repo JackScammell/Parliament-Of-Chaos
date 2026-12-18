@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest test: the lexer guard reads only code (#300).** The guard in `scripts/ci/quest_harness.mjs` now looks for the `mask_js.mjs` import in the masked source, so the import text in a comment, a string or a template no longer passes it. A file it cannot read as code fails the guard. New self-tests cover each case. Three low notes from #261 are cleared too: a length and line count check of the masked quest file, a spare helper alias, and an exact result for the regex misread self-test. Only the test harness changes.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed
