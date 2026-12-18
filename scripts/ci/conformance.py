@@ -3700,6 +3700,14 @@ def quest_early_errors(text: str) -> list[str]:
         errs.append("the Step 9 relaunch item must send `plan_sha` in plan_ready (#301)")
     if "plan_sha" not in text.split("### Step 9", 1)[0]:
         errs.append("the args block must show `plan_sha` (#301)")
+    chk = re.search(r"\*\*Check the plan\*\*.*?(?=\n   \d+\.\s|\Z)", step9, re.S)
+    if chk is not None:
+        flat_chk = re.sub(r"\s+", " ", chk.group(0))
+        for needle in ("`git hash-object <dir>/plans/plan.md`. Go on only when both commands succeed",
+                       "the lock text is the run-1 `run_stamp` and the hash equals `plan_sha`",
+                       "Do not post the answers comment. Do not relaunch this quest."):
+            if needle not in flat_chk:
+                errs.append(f"the Step 9 plan check must say `{needle}` (#301)")
     check_at = step9.find("Check the plan")
     answers_at = step9.find("<!-- chaos:quest answers -->")
     if check_at < 0 or relaunch < 0 or answers_at < 0 or check_at > answers_at or check_at > relaunch:
@@ -3734,6 +3742,8 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
     chk_after_ans = tail.replace("Check the plan", "CHKX", 1).replace("<!-- chaos:quest answers -->", "<!-- chaos:quest answers --> Check the plan", 1)
     no_touch = tail.replace("touch <dir>/lock", "refresh the lock")
     plain_rm = re.sub(r"only when\s+`cat <dir>/lock`\s+equals\s+the\s+run-1\s+stamp", "always", tail, count=1)
+    no_cmp = tail.replace("the hash equals", "the hash exists", 1)
+    no_stop = tail.replace("Do not post the answers comment.", "Post the answers comment.", 1)
     no_ptr = tail.replace("do sub-items 3 and 4, then sub-item 6", "do sub-item 6", 1)
     cases = {
         "relaunch without plan_sha": head + no_sha,
@@ -3742,6 +3752,10 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
         "no lock refresh": head + no_touch,
         "plain lock removal for plan-changed": head + plain_rm,
         "no-default path skips the check": head + no_ptr,
+        "check without the comparison": head + no_cmp,
+        "check without the stop": head + no_stop,
+        "args block without plan_sha": head.replace("plan_sha", "plan_hash") + tail,
+        "no plan-changed stop": head + tail.replace("plan-changed", "plan-differs"),
         "keep-the-lock after Relaunch": head + swapped.replace("KEEPX", "retain"),
         "relaunch without started_at": head + no_stamp,
         "args block without the answers shape": no_shape + tail,
@@ -3778,7 +3792,7 @@ CHECKS = [
     ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh, findings_fixture.sh and notes_checklist_fixture.sh", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
-    ("quest-early-questions", "the quest command asks early questions, keeps the lock and sends answers with ids", check_quest_early_questions),
+    ("quest-early-questions", "the quest command asks early questions, keeps the lock, checks the plan before a relaunch and sends answers with ids", check_quest_early_questions),
     ("gate-trial-split", "the Gate runs the two-copy trial test in its own job behind a path filter, and a tag run runs only release-version", check_gate_trial_split),
     ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
 ]

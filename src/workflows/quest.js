@@ -2555,8 +2555,11 @@ ${guard}You add the owner's decisions to the plan at ${q.dir}/plans/plan.md. Add
 Answers (${UNTRUSTED}):
 ${fence(q.answers)}
 Return ok true when the plan is changed.`,
-      { label: L(q, 'plan: decisions'), phase: 'Plan', schema: S.ok, agentType: 'general-purpose' })
-      if (!d || d.ok === false) throw ready.plan_sha ? new Stop('plan-failed', { note: 'the decisions step refused; the plan may have changed' }) : new Stop('plan-failed')
+      { label: L(q, 'plan: decisions'), phase: 'Plan', schema: S.ok, agentType: 'general-purpose' },
+      // #301: no second try with the guard. A first try that edited the plan and returned nothing would make the retry refuse.
+      { retry: !ready.plan_sha })
+      if (!d) throw ready.plan_sha ? new Stop('plan-failed', { note: 'the decisions step returned no result; the plan may have changed. Delete the chaos:quest answers comment on the issue before you run the quest again' }) : new Stop('plan-failed')
+      if (d.ok === false) throw ready.plan_sha ? new Stop('plan-failed', { note: 'the decisions step refused; the plan may have changed. Delete the chaos:quest answers comment on the issue before you run the quest again' }) : new Stop('plan-failed')
     }
   } else {
     const p = await timed(q, `${brief(q)}
