@@ -62,7 +62,6 @@ UNKNOWABLE = {
 
 # The names recover reads from the run folder. Every other name stays unknown.
 RECOVERABLE = {"pr", "unpushed_fixes", "last_stage", "loops_plan", "loops_build", "bot_rounds"}
-assert RECOVERABLE <= set(UNKNOWABLE)
 
 
 def log_code(text):
@@ -237,7 +236,7 @@ def table(o):
 
     def rounds(stage):
         e = loops[stage]
-        # A recovered loop has no reviewer count: the number is the last file found, not a final count.
+        # A recovered loop has no reviewer count: the number is the highest round found in the files, not a final count.
         return ", ".join("{}{} ({})".format("at least " if x["reviewers"] is None and x["reason"] == "stopped" else "", x["rounds"], x["reason"]) for x in e) or "none"
 
     run = "unknown" if o["run_seconds"] is None else _minutes(o["run_seconds"])

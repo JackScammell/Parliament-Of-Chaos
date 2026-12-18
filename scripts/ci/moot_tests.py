@@ -137,6 +137,9 @@ hu = block(render(dict(ok, unknown=["../etc/x", "pr", 5, "crashes"])))
 check("render: unknown keeps only allow-listed names", hu["unknown"] == ["crashes", "pr"], hu["unknown"])
 okt = render(ok)
 check("render: a log with no unknown key keeps its table", "unknown" not in okt.split("```json")[0] and "Last stage" not in okt)
+check("render: a normal loop has no lower bound text", "| Rounds: plan |" in okt and "at least" not in okt.split("```json")[0])
+LP0 = lambda why, rv: {"plan": [{"bot_round": 0, "rounds": 2, "reason": why, "reviewers": rv}], "build": [], "bot_fix": []}
+check("render: only a recovered stopped loop says at least", "at least" not in render(dict(ok, loops=LP0("not-converged", None))).split("```json")[0] and "at least" not in render(dict(ok, loops=LP0("stopped", 3))).split("```json")[0] and "at least" in render(dict(ok, loops=LP0("stopped", None))).split("```json")[0])
 
 def mk(name, files, stamp="20260101T0000", stages=("plan", "build"), old=()):
     d = os.path.join(work, name); os.makedirs(os.path.join(d, "reviews")); os.makedirs(os.path.join(d, "bot"))
@@ -162,6 +165,7 @@ check("recover: stage, rounds, bot rounds, PR and unpushed", r.returncode == 0 a
       and tv("Unpushed local commits") == "yes" and raw["outcome"] == "stopped" and raw["stop_reason"] == "stopped-by-person", (r.stderr, t))
 check("recover: every value it cannot read is unknown", all(tv(k) == "unknown" for k in ("Fallbacks", "Crashes", "Trial times", "Files times", "Round times", "Known limits", "Time per stage")), t)
 check("recover writes mode 0600", oct(os.stat(os.path.join(work, "rc1", "quest-log.json")).st_mode & 0o777) == "0o600")
+check("recover: exactly the names it does not read are listed", set(ql.UNKNOWABLE) - {"pr", "unpushed_fixes", "last_stage", "loops_plan", "loops_build", "bot_rounds"} == set(raw["unknown"]), raw["unknown"])
 r, raw, t = rec("rc2", ["reviews/plan-r1-a.md", "reviews/plan-r3-a.md"])
 check("recover: a gap does not lower the round count", t["Rounds: plan"].strip(" |") == "at least 3 (stopped)", t)
 r, raw, t = rec("rc3", ["reviews/build-r2.diff"])

@@ -974,7 +974,7 @@ bot rounds, and lists every other value in `unknown`. A stop by a person has
 highest round number seen in the review files, the parliament findings file and (build)
 the diff file, so a build round counts once its diff file exists, and a trailing plan
 round with only parliament reviewers and no parliament findings can be missed.
-`bot_rounds` is the PR-wide count of bot reviews. When `recover` exits 2, the command
+`bot_rounds` is the PR-wide count of bot reviews. In a recovered log it is the highest bot round file found, so it can be lower than the real count. The table shows recovered plan and build rounds as `at least <n> (stopped)`. When `recover` exits 2, the command
 runs `render --stop <code>` with no `--log`, which lists every value as `unknown`. A resumed run posts a new log, and the
 moot uses the newest log of each issue. There is no log for `--dry-run`, for
 skipped issues, or when the Workflow tool is missing.
