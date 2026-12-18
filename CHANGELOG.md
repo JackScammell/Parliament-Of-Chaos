@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
 - **/chaos:quest test: the code-agent source check finds the call that receives the options (#262).** Before, the check took the nearest call name before each options helper, so a valid call nearby could hide a wrong call, or a wrong call nearby could fail a valid call. The check now reads the source and finds the exact call that holds the helper. The sync resolve check does the same. New self-tests cover both cases. Only the test harness changes; the quest code is the same.
+
+### Changed
+
+- **/chaos:quest test: the stash warning test makes its stop with the Stop class of the run (#263).** The `#200` case no longer gives bad input to `argsBlock` to get a `Stop`. It makes the `Stop` through the `mainMark` test seam, so the stop is the class that the run catches.
 
 ## [1.44.0] - 2026-12-18
 
