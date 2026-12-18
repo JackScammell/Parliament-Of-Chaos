@@ -1093,6 +1093,8 @@ function draftRerunDue({ roundLimit, isDraft, reruns, lastPost, lastPostHead, he
   if (!lastPost || !lastPostHead || !head) return true
   return !sameHead(String(lastPostHead).toLowerCase(), String(head).toLowerCase())
 }
+// #223: two commit ids are the same only when both are known. Agent heads are hints: short or upper case is fine.
+const sameRev = (a, b) => !!a && !!b && sameHead(String(a).toLowerCase(), String(b).toLowerCase())
 // #235: the script, not the wait agent, checks that the review the wait found is new. A count that is
 // not above the round count, a commit that is not the quest head, or a submitted_at that is not after
 // the re-run comment is an older review. A value the wait did not give (or gave in a bad form) is
@@ -2154,7 +2156,10 @@ Return files_touched (paths you changed, relative to the worktree root as git di
   }
   // hint only: the next writeDiff() replaces it with the git head
   if (r.head) q.head = r.head
-  return { touched: r.files_touched || [], unsorted }
+  // #223: the ids passed to addLimit, so the bot round can tell a round that changed nothing.
+  const limited = new Set()
+  for (const f of toFix) { const o = byId[f.id]; if (o && o.action === 'limit') limited.add(f.id) }
+  return { touched: r.files_touched || [], unsorted, limited }
 }
 
 async function choosePanel(q, ctx, files) {
@@ -3203,9 +3208,10 @@ function prGone(q, r, where, detail) {
 }
 
 // The one re-run comment step: it only posts the comment. The caller counts it and calls notePost.
-async function postRerun(q, label) {
+// #223: force adds --force, so the bot reviews a head it already reviewed.
+async function postRerun(q, label, force) {
   return timed(q, `${brief(q)}
-Post one comment on PR #${q.pr} of ${A.repo} with exactly "${C.bot.rerun_comment}". Change nothing else. ${POSTING_RULE}
+Post one comment on PR #${q.pr} of ${A.repo} with exactly "${C.bot.rerun_comment}${force ? ' --force' : ''}". Change nothing else. ${POSTING_RULE}
 Return posted (true only when the comment is on the PR) and ${POSTED_AT}.`,
   { label: L(q, label), phase: 'Bot', schema: S.rerun, agentType: 'general-purpose', ...WAIT_OPTS }, { retry: false })
 }
@@ -3225,7 +3231,7 @@ async function botStage(q) {
   // sync push). #195: a post for an older head does not count.
   if (draftRerunDue(q)) {
     limitCheck(q)
-    const x = await postRerun(q, `bot rerun ${q.waits}`)
+    const x = await postRerun(q, `bot rerun ${q.waits}`, true)
     if (x && x.posted === true) { q.reruns++; notePost(q, x.posted_at, q.head) }
     else log(`#${q.n} bot rerun: ${x ? 'the re-run comment was not posted' : 'no result from the re-run step'} on the round-limit draft`)
   }
@@ -3374,21 +3380,30 @@ ${fence(open.map(f => ({ id: f.id, severity: f.severity, what: f.what, where: f.
       await replyLimits(q, fs, repeats)
       return 'known-limits'
     }
+    const reviewed = q.head
+    let allLimited = false
     if (toFix.length) {
       const before = q.pushedHead
       const fctx = { stage: 'bot', name: 'botfix', phase: 'Bot', round: q.botRound, botRound: q.botRound, pos: ctx.pos, seq: 0 }
-      await fixRound(q, fctx, toFix, q.botRound, `bot round ${q.botRound}`)
+      const fr = await fixRound(q, fctx, toFix, q.botRound, `bot round ${q.botRound}`)
+      allLimited = toFix.every(f => fr.limited.has(f.id))
       await reviewLoop(q, 'bot-fix', { botRound: q.botRound, since: before, scope: `Scope: only the commits since ${before} that answer ${q.dir}/bot/round-${q.botRound}.md. Re-check only those fixes.` })
     }
     const tb = trialBlockStep(q, '3b. Replace')
     const fuBot = followUpsStep(q, true)
+    // #223: the bot skips a request for a head it already reviewed. Post the plain comment only for a new commit.
+    const forced = `"${C.bot.rerun_comment} --force"`
+    let rerunStep
+    if (toFix.length && reviewed) rerunStep = `4. Run git rev-parse HEAD. If it is not ${reviewed}, post a PR comment with exactly "${C.bot.rerun_comment}". If it is ${reviewed}, ${allLimited ? 'post nothing and return posted_at null' : `post a PR comment with exactly ${forced}`}.`
+    else if (toFix.length || !fs.length) rerunStep = `4. Post a PR comment with exactly ${forced}. The bot reviews the same head again.`
+    else rerunStep = '4. Post no re-run comment: every finding is now a Known limit and there is no new commit. Return posted_at null.'
     const p = await timed(q, `${brief(q)}
 Bot round ${q.botRound} on PR #${q.pr}, branch ${q.branchName} in ${q.wt}.
 ${prStateStep(q, PUSH_STOP)}
 1. ${toFix.length ? `Push with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop.` : 'There are no new commits; do not push.'}
 2. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). Only then reply on every bot thread of this round: "Fixed in <sha>: <what changed>" for fixed findings, "Known limit <id>: <reason>" for these: ${JSON.stringify(answered)}. No thanks. Resolve the answered threads (GraphQL resolveReviewThread).
 3. Replace the block between the chaos:quest known-limits markers in the PR body with the block below (gh pr edit ${q.pr} --body-file). Change the rest of the body only if the fix moved the described scope. ${KEEP_NOTE}
-${tb}4. Post a PR comment with exactly "${C.bot.rerun_comment}".${fuBot ? `\n5. ${fuBot}` : ''}
+${tb}${rerunStep}${fuBot ? `\n5. ${fuBot}` : ''}
 ${POSTING_RULE}
 Known limits block:
 ${limitsMarkdown(q, true)}${followUpsTail(q)}
@@ -3399,7 +3414,10 @@ Return head (the new head, the full 40-character SHA), pushed, on_remote, push_r
     if (prStateOdd(p)) throw new Stop('push-failed')
     if (p.push_rejected || (toFix.length && p.on_remote === false)) throw new Stop('push-failed')
     if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
+    // #223: every finding is a Known limit and no commit was made: no push, no re-run comment, and the head stays.
+    if (fs.length && !toFix.length) return 'known-limits'
     q.head = p.head || q.head
+    if (allLimited && sameRev(q.head, reviewed)) return 'known-limits'
     storePushedHead(q, q.head)
     notePost(q, p.posted_at, q.head)
   }
