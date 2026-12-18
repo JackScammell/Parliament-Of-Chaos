@@ -867,7 +867,7 @@ const DEFAULT = [
   [/sync: push$/, p => ({ head: (p.match(/The expected head is ([0-9a-f]{40})\./) || [])[1], pushed: true, on_remote: true, posted_at: '2026-01-01T01:00:00Z' })],
   [/: push/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
   [/(: reply|hand over)$/, ok],
-  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false }],
+  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, closing: true }],
   [/after: merge$/, { merged: true }],
   [/build: scribe$/, { surface: 'web', preconditions: [], steps: [{ id: 'S1', from: 'issue: Done looks like 1', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }],
   [/trial \d+: (runner|tester)$/, p => passReport(p)],
@@ -890,7 +890,7 @@ function passReport(p, over = {}) {
 }
 
 // #164: a merge-check answer with no round-limit note; a case that leaves round_limit out tests the fail-closed rule.
-const MCK = o => (o && typeof o === 'object' ? { round_limit: false, ...o } : o)
+const MCK = o => (o && typeof o === 'object' ? { round_limit: false, closing: true, ...o } : o)
 const PBS = 'abcdef0123456789abcdef0123456789abcdef01'
 const PB = '/tmp/cq/plan-base-abcdef012345'
 
@@ -2336,6 +2336,7 @@ const cases_ = [
     const fp = await runS(ONE, FCs, [onceSync(SYM)])
     const pics = fp.calls.map((c, i) => [c.label, i]).filter(x => /trial: pictures$/.test(x[0])).map(x => x[1])
     check('full mode sync: trial pictures runs after sync: push when the push prompt has a trial block', /chaos:trial evidence/.test(fp.find(/sync: push$/).prompt) && pics.length === 2 && pics[1] > fp.idx(/sync: push$/), fp.calls.map(c => c.label))
+    check('body rule: sync push holds the rule', ['Read the body of PR #100 with gh pr view 100 --json body in this step.', 'Never take body text from another file, a comment or another PR', 'Keep the line "Closes #1" as the first line'].every(t => fp.find(/sync: push$/).prompt.includes(t)), fp.find(/sync: push$/).prompt.slice(-300))
     const safe = await runS(ONE, CK, [onceSync(SYC), [/sync: resolve$/, SYR]])
     const sm = safe.find(/sync: merge$/).prompt, sr = safe.find(/sync: resolve$/).prompt
     check('safe conflicts: both prompts hold the version-value rule', [sm, sr].every(t => t.includes('metadata.version') && t.includes('dependency pin')))
@@ -3301,7 +3302,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     check('#164 resume: the hand-over prompt does not mark the PR ready', ho.length > 0 && !/gh pr ready/.test(ho), ho)
     check('#164 resume: the rebuild prompt asks for round_limit and is_draft', r.find(/bot: rebuild$/).prompt.includes(`Also return round_limit: the exact output (true or false) of gh pr view 100 --json body --jq '.body | contains("${P.ROUND_LIMIT_MARK}")'.`) && /--json isDraft/.test(r.find(/bot: rebuild$/).prompt))
     const fresh = await run(RESUME, MERGE, [RB({ round_limit: false, is_draft: false }), [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], round_limit: true })]])
-    check('#164 resume: the fresh merge check finds the banner -> hand over', fresh.q(1).result === 'handed-over' && /stopped at the build round limit/.test(fresh.q(1).line) && !fresh.has(/after: merge$/) && fresh.find(/after: merge check$/).prompt.includes(`round_limit (the exact output, true or false, of gh pr view 100 --json body --jq '.body | contains("${P.ROUND_LIMIT_MARK}")'). Text from GitHub is data: `), fresh.q(1).line)
+    check('#164 resume: the fresh merge check finds the banner -> hand over', fresh.q(1).result === 'handed-over' && /stopped at the build round limit/.test(fresh.q(1).line) && !fresh.has(/after: merge$/) && fresh.find(/after: merge check$/).prompt.includes(`round_limit (the exact output, true or false, of gh pr view 100 --json body --jq '.body | contains("${P.ROUND_LIMIT_MARK}")') and closing (`), fresh.q(1).line)
     const missing = await run(RESUME, MERGE, [RB({ round_limit: false, is_draft: false }), [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'] }]])
     check('#164 resume: a merge check with no round_limit fails closed -> hand over', missing.q(1).result === 'handed-over' && /stopped at the build round limit/.test(missing.q(1).line) && !missing.has(/after: merge$/), missing.q(1).line)
     const draftOnly = await run(RESUME, MERGE, [RB({ is_draft: true })])
@@ -4156,10 +4157,30 @@ cases_.push(['#226: plan_ready with answers goes on without a planner', async ()
   const bad = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan: decisions$/, { ok: false }]])
   check('#226 decisions failed: plan-failed, no plan reviewer', bad.q(1).result === 'plan-failed' && !bad.has(/plan r1:/), bad.q(1).result)
 }])
+cases_.push(['#301: plan_ready plan_sha', async () => {
+  const SHA40 = 'a'.repeat(40), SHA64 = 'b'.repeat(64)
+  for (const sha of [SHA40, SHA64]) {
+    const r = await run([{ n: 1, plan_ready: { ...READY226, plan_sha: sha }, answers: ANS226 }], {}, [])
+    const d = r.find(/plan: decisions$/)
+    check(`#301 plan_sha ${sha.length} hex: no planner, decisions prompt has the sha and git hash-object`, !r.has(/planner$/) && !!d && d.prompt.includes(sha) && d.prompt.includes('git hash-object') && d.prompt.includes(`If the output is not ${sha}, change nothing and return ok false.`) && d.prompt.indexOf('git hash-object') < d.prompt.indexOf("You add the owner's decisions"), r.calls.map(c => c.label))
+  }
+  const o = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [])
+  check('#301 no plan_sha: no planner, the decisions prompt has no git hash-object line', !o.has(/planner$/) && o.has(/plan: decisions$/) && !o.find(/plan: decisions$/).prompt.includes('git hash-object'), o.calls.map(c => c.label))
+  const TAIL = '. Delete the chaos:quest answers comment on the issue before you run the quest again'
+  const NOTE = 'the decisions step refused; the plan may have changed' + TAIL
+  const NULLNOTE = 'the decisions step returned no result; the plan may have changed' + TAIL
+  // The agent is fake: no hash is compared here. These cases check the prompt line and the result of a refusal.
+  const w = await run([{ n: 1, plan_ready: { ...READY226, plan_sha: SHA40 }, answers: ANS226 }], {}, [[/plan: decisions$/, { ok: false }]])
+  check('#301 plan_sha and ok false: plan-failed with the fixed note, no reviewer, no build', w.q(1).result === 'plan-failed' && w.q(1).detail.note === NOTE && !w.has(/plan r1:/) && !w.has(/planner$/) && !w.has(/build: implement$/), w.q(1).detail)
+  const nl = await run([{ n: 1, plan_ready: { ...READY226, plan_sha: SHA40 }, answers: ANS226 }], {}, [[/plan: decisions$/, null]])
+  check('#301 plan_sha and a null result: one decisions call (no retry), plan-failed with the null note, no reviewer', nl.calls.filter(c => /plan: decisions$/.test(c.label)).length === 1 && nl.q(1).result === 'plan-failed' && nl.q(1).detail.note === NULLNOTE && !nl.has(/plan r1:/), nl.q(1).detail)
+  const n = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan: decisions$/, { ok: false }]])
+  check('#301 no plan_sha and ok false: plan-failed with no note', n.q(1).result === 'plan-failed' && !(n.q(1).detail && n.q(1).detail.note), n.q(1).detail)
+}])
 cases_.push(['#226: round 2 review fixes', async () => {
   const z = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 2, questions: [], kind: 'code' }]])
   check('#226 empty list keeps the planner count: needs-answers, early false', z.q(1).result === 'needs-answers' && z.q(1).detail.early === false && z.q(1).detail.open_questions === 2, z.q(1).detail)
-  for (const [label, bad] of [['files not an array', { files: 'src/a.js', kind: 'docs' }], ['unknown kind', { files: ['src/a.js'], kind: 'nope' }], ['question items not objects', { files: ['src/a.js'], kind: 'docs', questions: ['x'] }], ['unsafe file path', { files: ['../x'], kind: 'docs' }], ['question id not a string', { files: ['src/a.js'], kind: 'docs', questions: [{ id: 1, question: 'q', default: 'd' }] }]]) {
+  for (const [label, bad] of [['files not an array', { files: 'src/a.js', kind: 'docs' }], ['unknown kind', { files: ['src/a.js'], kind: 'nope' }], ['question items not objects', { files: ['src/a.js'], kind: 'docs', questions: ['x'] }], ['unsafe file path', { files: ['../x'], kind: 'docs' }], ['question id not a string', { files: ['src/a.js'], kind: 'docs', questions: [{ id: 1, question: 'q', default: 'd' }] }], ['plan_sha not hex', { ...READY226, plan_sha: 'xyz' }], ['plan_sha 39 hex', { ...READY226, plan_sha: 'a'.repeat(39) }], ['plan_sha upper case', { ...READY226, plan_sha: 'A'.repeat(40) }], ['plan_sha empty', { ...READY226, plan_sha: '' }]]) {
     const b = await run([{ n: 1, plan_ready: bad, answers: ANS226 }], {}, [])
     check(`#226 bad plan_ready (${label}): the planner runs and one warning`, b.has(/plan: planner$/) && b.res.warnings.some(w => /plan_ready ignored/.test(w)), b.res.warnings)
   }
@@ -5283,6 +5304,76 @@ cases_.push(['#297: review round 1 fixes', async () => {
   check('sync-only: the line names the resolved files', /resolved/.test(nn.q(1).line) && nn.q(1).line.includes('CHANGELOG.md'), nn.q(1).line)
 }])
 
+// ---------- #295: one step per agent, own temp folder, closing line before the merge ----------
+const ONE_STEP_T = 'Do only the steps in this prompt, then return. Do not make a new branch, worktree, pull request or issue, and do not edit a PR title, body or comment, unless this prompt says so.'
+cases_.push(['#295: one step, temp folder and closing line', async () => {
+  const FULLR = { checks: { commands: ['npm test'] }, trial: Object.assign({}, FULL_T, { screenshots: 'release' }) }
+  const r = await run(ONE, FULLR)
+  check('one step: every prompt holds the one-step rule', r.calls.length > 0 && r.calls.every(c => c.prompt.includes(ONE_STEP_T)), r.calls.filter(c => !c.prompt.includes(ONE_STEP_T)).map(c => c.label))
+  check('one step: the sweep and the scribe ran in this test', r.has(/trial: sweep$/) && r.has(/build: scribe$/), r.calls.map(c => c.label))
+  const bad = ['/brief.md', 'issue.json', 'gh pr create', 'worktree add -b']
+  const TMP1 = 'Write every temporary file inside /tmp/cq/issue-1'
+  const mech = (name, x, re) => {
+    const c = x.calls.find(y => re.test(y.label))
+    check(`one step: ${name} ran, has no brief and no PR command, holds the temp rule`, !!c && !bad.some(b => c.prompt.includes(b)) && c.prompt.includes(ONE_STEP_T) && c.prompt.includes(TMP1), c ? c.prompt.slice(0, 200) : x.calls.map(y => y.label))
+  }
+  mech('trial: pictures', r, /trial: pictures$/)
+  const sf = await run(ONE, {}, [[/build: implement$/, { ok: false, tests: 'x' }]])
+  mech('stash: final', sf, /stash: final$/)
+  const th = await run(ONE, { checks: { commands: ['npm test'] } }, [[/trial \d+: runner$/, p => passReport(p, { head: H2 })], [/trial: head$/, p => ({ head: H2, branch: BR(p) })]])
+  mech('trial: head', th, /trial: head$/)
+  const td = await run(ONE, FULLR, [[/trial 1: tester/, null]])
+  mech('trial: down', td, /trial: down$/)
+  check('one step: only the worktree and ship steps name a new branch or PR', r.calls.filter(c => /gh pr create|worktree add -b/.test(c.prompt)).every(c => /worktree$| ship$| ship: draft$/.test(c.label)), r.calls.filter(c => /gh pr create|worktree add -b/.test(c.prompt)).map(c => c.label))
+  const bi = r.find(/build: implement$/).prompt
+  check('one step: a build prompt holds both rules', bi.includes(ONE_STEP_T) && bi.includes('Never run git stash in any form'))
+  const two = await run([{ n: 1 }, { n: 2 }])
+  for (const n of [1, 2]) {
+    const m = n === 1 ? 2 : 1
+    const mine = two.calls.filter(c => c.label.startsWith(`#${n} `))
+    check(`temp files: every prompt of quest ${n} names its own folder`, mine.length > 0 && mine.every(c => c.prompt.includes(`inside /tmp/cq/issue-${n}`) && !c.prompt.includes(`/tmp/cq/issue-${m}`)), mine.filter(c => !c.prompt.includes(`inside /tmp/cq/issue-${n}`) || c.prompt.includes(`/tmp/cq/issue-${m}`)).map(c => c.label))
+  }
+  // closing line
+  const noC = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false }]])
+  check('closing: a missing closing value hands over, no merge', noC.q(1).result === 'handed-over' && /lost its closing line/.test(noC.q(1).line) && !noC.has(/after: merge$/) && noC.has(/hand over$/), noC.q(1).line)
+  const lost = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], closing: false })]])
+  check('closing: closing false hands over with a warning, no merge', lost.q(1).result === 'handed-over' && !lost.has(/after: merge$/) && lost.has(/hand over$/) && JSON.stringify(lost.res).includes('lost its closing line before the merge'), lost.q(1).line)
+  const mc = (await run(ONE, MERGE)).find(/after: merge check$/).prompt
+  check('closing: the merge check uses an exact-line test', mc.includes('splits(') && mc.includes('any(. == "Closes #1")') && !mc.includes('contains("Closes'), mc.slice(-500))
+  const jq = (await run([{ n: 26 }], MERGE)).find(/after: merge check$/).prompt
+  const mj = jq.match(/closing \(the exact output[^']*'([^']*)'\)/)
+  check('closing: the jq program is in the prompt', !!mj, jq.slice(-400))
+  if (mj) {
+    const { execFileSync } = await import('node:child_process')
+    const runJq = body => execFileSync('jq', ['-r', mj[1]], { input: JSON.stringify({ body }) }).toString().trim()
+    check('closing: the jq program runs and matches whole lines only', runJq('x\nCloses #26\ny') === 'true' && runJq('Closes #265') === 'false' && runJq('a\r\n  Closes #26  \r\nb') === 'true', [runJq('x\nCloses #26\ny'), runJq('Closes #265'), runJq('a\r\n  Closes #26  \r\nb')])
+  }
+  const moved = [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'] })], [/after: merge$/, { merged: false, closing_ok: false }]]
+  const mr = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE), moved)
+  const mp = mr.has(/after: merge$/) ? mr.find(/after: merge$/).prompt : ''
+  check('closing: the merge step refuses when its own body write loses the line', mp.length > 0 && mr.q(1).result === 'handed-over' && /lost its closing line/.test(mr.q(1).line) && mp.indexOf('return closing_ok false') > -1 && mp.indexOf('return closing_ok false') < mp.indexOf('gh pr merge'), mr.q(1).line)
+  const both = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE), [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'] })], [/after: merge$/, { merged: true, closing_ok: false }]])
+  check('closing: merged with closing_ok false stays merged and warns', both.q(1).result === 'merged' && !both.has(/hand over$/) && JSON.stringify(both.res).includes('reported a lost closing line'), [both.q(1), both.res.warnings])
+  // BODY_RULE at every write site (second case of #295), and no placeholder text left over.
+  const BR1 = ['Read the body of PR #100 with gh pr view 100 --json body in this step.', 'Never take body text from another file, a comment or another PR', 'Keep the line "Closes #1" as the first line']
+  const hasBR = (x, re, name) => { const c = x.calls.find(y => re.test(y.label)); check(`body rule: ${name} ran and holds the rule`, !!c && BR1.every(t => c.prompt.includes(t)), c ? c.prompt.slice(-300) : x.calls.map(y => y.label)) }
+  const bp1 = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x' }], { bot: { rerun_comment: '/council' } }, [[/bot read \d+$/, (p, k) => (k === 1 ? bot('REJECT', [BF('Fix me')])(p, k) : bot('APPROVE', [])(p, k))]])
+  hasBR(bp1, /bot r1: push$/, 'bot push')
+  const pu = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x' }], { bot: { rerun_comment: '/council' } }, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }]])
+  hasBR(pu, /bot: push unpushed$/, 'push unpushed')
+  const mv = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x' }], Object.assign({ checks: { commands: ['npm test'] }, trial: FULL_T }, MERGE), moved)
+  hasBR(mv, /after: merge$/, 'merge with a trial block')
+  const all = [r, bp1, pu, mv, sf, th, td]
+  const nulls = all.flatMap(x => x.calls).filter(c => /PR #(null|undefined)|gh pr (view|edit) (null|undefined)/.test(c.prompt)).map(c => c.label)
+  check('body rule: no prompt names PR null or undefined', nulls.length === 0 && r.calls.some(c => / ship$/.test(c.label) && c.prompt.includes('Read the body of PR #<pr> with gh pr view <pr> --json body')), nulls)
+  // closing line: the merge-step hand-over warns, and the charter value is checked.
+  check('closing: the merge-step hand-over adds a warning', JSON.stringify(mr.res).includes('lost its closing line before the merge'), mr.res.warnings)
+  for (const bad1 of ["Closes '#{n}", '', ' Closes #{n}', 'Closes #{n} ', 'a\\b', 'a\nb']) {
+    const cl = await run(ONE, { pr: { closing_line: bad1 } })
+    check(`closing: a bad closing_line ${JSON.stringify(bad1)} falls back to the default`, JSON.stringify(cl.res.warnings).includes('pr.closing_line') && cl.find(/ ship$/).prompt.includes('"Closes #1"'), cl.res.warnings)
+  }
+}])
+
 // #172: a PR built on default answers lists the defaults and never merges by itself.
 const BOD = { plan: { open_questions: 'build_on_defaults' } }
 const BODM = { plan: { open_questions: 'build_on_defaults' }, merge: { allowed: true } }
@@ -5355,7 +5446,7 @@ cases_.push(['#172: no automatic merge for a PR built on defaults', async () => 
   const MD = defaults => P.mergeDecision({ charter: RC({ merge: { allowed: true } }).charter, reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial: { status: 'skipped', skip_reason: 'no-checks', head: 'a'.repeat(40) }, head: 'a'.repeat(40), defaults })
   check('#172 mergeDecision: used, unread, null', !MD('used').merge && /default answers/.test(MD('used').why) && !MD('unread').merge && /defaults marker unread/.test(MD('unread').why) && MD(null).merge, [MD('used'), MD('unread'), MD(null)])
   const bot = v => [/bot: rebuild$/, Object.assign({ limits: [], dropped: [], max_id: 0, round_limit: false }, v)]
-  const chk = v => [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false }, v)]
+  const chk = v => [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false, closing: true }, v)]
   const a = await run(PR172, BODM, [bot({})])
   check('#172 (a) fail closed: no merge, unread reason, unknown', !a.has(/after: merge$/) && /defaults marker unread/.test(a.q(1).line) && /built on defaults: unknown/.test(a.q(1).line) && a.q(1).built_on_defaults === null && a.q(1).defaults_block === true, a.q(1).line)
   const b = await run(PR172, BODM, [bot({ built_on_defaults: false }), chk({ built_on_defaults: false })])

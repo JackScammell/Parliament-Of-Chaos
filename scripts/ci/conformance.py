@@ -143,7 +143,12 @@ Checks (see --list-checks):
                              <!-- chaos:quest answers --> marker and "no
                              default"; the relaunch item sets a new started_at;
                              "keep the lock" comes before "Relaunch:"; Step 9
-                             and the args block show { id, question, answer }
+                             and the args block show { id, question, answer };
+                             (#301) Step 9 checks the plan (git hash-object,
+                             plan-changed, touch <dir>/lock, conditional lock
+                             removal) before the answers comment and the
+                             relaunch, and the relaunch item and the args
+                             block carry plan_sha
  18. gate-trial-split        — (#224) in .github/workflows/gate.yml the
                              trial-fixture job runs the two-copy trial test
                              behind steps.need.outputs.decision == 'run'; the
@@ -3770,6 +3775,30 @@ def quest_early_errors(text: str) -> list[str]:
     relaunch = step9.find("Relaunch:")
     if keep < 0 or relaunch < 0 or keep > relaunch:
         errs.append("Step 9 must say 'keep the lock' before the relaunch item")
+    flat9 = re.sub(r"\s+", " ", step9)
+    # #301: the plan check. The relaunch item must carry plan_sha; a Step 9-wide needle cannot see that.
+    for needle in ("git hash-object", "plan-changed", "touch <dir>/lock",
+                   "only when `cat <dir>/lock` equals the run-1 stamp",
+                   "do sub-items 3 and 4, then sub-item 6",
+                   "keep the output as `plan_sha`. Do this before the person answers."):
+        if needle not in flat9:
+            errs.append(f"Step 9 must name `{needle}` (plan check, #301)")
+    if rl is None or "plan_sha" not in rl.group(0):
+        errs.append("the Step 9 relaunch item must send `plan_sha` in plan_ready (#301)")
+    if "plan_sha" not in text.split("### Step 9", 1)[0]:
+        errs.append("the args block must show `plan_sha` (#301)")
+    chk = re.search(r"\*\*Check the plan\*\*.*?(?=\n   \d+\.\s|\Z)", step9, re.S)
+    if chk is not None:
+        flat_chk = re.sub(r"\s+", " ", chk.group(0))
+        for needle in ("`git hash-object <dir>/plans/plan.md`. Go on only when both commands succeed",
+                       "the lock text is the run-1 `run_stamp` and the hash equals `plan_sha`",
+                       "Do not post the answers comment. Do not relaunch this quest."):
+            if needle not in flat_chk:
+                errs.append(f"the Step 9 plan check must say `{needle}` (#301)")
+    check_at = step9.find("Check the plan")
+    answers_at = step9.find("<!-- chaos:quest answers -->")
+    if check_at < 0 or relaunch < 0 or answers_at < 0 or check_at > answers_at or check_at > relaunch:
+        errs.append("Step 9 must check the plan before the answers comment and the relaunch")
     shape = "{ id, question, answer }"
     if shape not in step9:
         errs.append(f"Step 9 must show the answers shape `{shape}`")
@@ -3795,7 +3824,27 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
     swapped = tail.replace("keep the lock", "KEEPX", 1).replace("Relaunch:", "Relaunch: keep the lock", 1)
     no_stamp = re.sub(r"(Relaunch:.*?)started_at", r"\1start_time", tail, count=1, flags=re.S)
     no_shape = head.replace("{ id, question, answer }", "{ id, answer }")
+    no_sha = re.sub(r"(Relaunch:.*?)plan_sha", r"\1plan_hash", tail, count=1, flags=re.S)
+    chk_after_rl = tail.replace("Check the plan", "CHKX", 1).replace("Relaunch:", "Relaunch: Check the plan", 1)
+    chk_after_ans = tail.replace("Check the plan", "CHKX", 1).replace("<!-- chaos:quest answers -->", "<!-- chaos:quest answers --> Check the plan", 1)
+    no_touch = tail.replace("touch <dir>/lock", "refresh the lock")
+    plain_rm = re.sub(r"only when\s+`cat <dir>/lock`\s+equals\s+the\s+run-1\s+stamp", "always", tail, count=1)
+    no_cmp = tail.replace("the hash equals", "the hash exists", 1)
+    no_stop = tail.replace("Do not post the answers comment.", "Post the answers comment.", 1)
+    no_ptr = tail.replace("do sub-items 3 and 4, then sub-item 6", "do sub-item 6", 1)
+    no_rec = re.sub(r"Do\s+this\s+before\s+the\s+person\s+answers\.", "", tail, count=1)
     cases = {
+        "relaunch without plan_sha": head + no_sha,
+        "check after Relaunch": head + chk_after_rl,
+        "check after the answers comment": head + chk_after_ans,
+        "no lock refresh": head + no_touch,
+        "plain lock removal for plan-changed": head + plain_rm,
+        "no-default path skips the check": head + no_ptr,
+        "record step without the before-answer rule": head + no_rec,
+        "check without the comparison": head + no_cmp,
+        "check without the stop": head + no_stop,
+        "args block without plan_sha": head.replace("plan_sha", "plan_hash") + tail,
+        "no plan-changed stop": head + tail.replace("plan-changed", "plan-differs"),
         "keep-the-lock after Relaunch": head + swapped.replace("KEEPX", "retain"),
         "relaunch without started_at": head + no_stamp,
         "args block without the answers shape": no_shape + tail,
@@ -3900,7 +3949,7 @@ CHECKS = [
     ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon) before the final exit line", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
-    ("quest-early-questions", "the quest command asks early questions, keeps the lock and sends answers with ids", check_quest_early_questions),
+    ("quest-early-questions", "the quest command asks early questions, keeps the lock, checks the plan before a relaunch and sends answers with ids", check_quest_early_questions),
     ("gate-trial-split", "the Gate runs the two-copy trial test in its own job behind a path filter, and a tag run runs only release-version", check_gate_trial_split),
     ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
     ("quest-flag-step", "quest step 9 passes --flagged, posts with gh pr comment --body-file, never copies the reason; the Quest log row lists Bash(gh pr comment:*)", check_quest_flag_step),
