@@ -51,7 +51,8 @@ Run this command in the main session. No fork.
 4. With `--dry-run`: print the body, then each skipped and possible item with its reason and
    score, then each earlier-round row. Post nothing. Stop.
 5. Otherwise:
-   - `create`: write `body` to a file. Run `gh issue create --title "<title>" --body-file <file>`.
+   - `create`: write `body` to one file and `title` to another. Run
+     `gh issue create --title "$(cat <title-file>)" --body-file <body-file>`.
      Add `--label tier-4-low-priority` only when `gh label list` shows that label.
    - `update`: write `body` to a file. Run `gh issue edit <number> --body-file <file>`.
    - `none`: post nothing.

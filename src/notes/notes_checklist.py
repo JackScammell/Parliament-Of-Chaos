@@ -226,8 +226,12 @@ def build(inp):
     pr = inp.get("pr")
     if pr is None:
         raise Bad("no pr")
+    if not re.fullmatch(r"[0-9]+", str(pr)):
+        raise Bad("pr is not a number")
     sevs = [s for s in (inp.get("severities") or ["low"]) if s in ALLOWED_SEVERITIES] or ["low"]
-    trusted = {x for x in (inp.get("gh_user"), inp.get("pr_author")) if x}
+    # Trust the person who runs the command. Trust the PR author only when there is no gh_user,
+    # so an outside contributor cannot quietly drop a note with a "Fixed" reply.
+    trusted = {x for x in (inp.get("gh_user") or inp.get("pr_author"),) if x}
     threads = inp.get("threads")
     reviews = bot_reviews(inp)
     valid, marks = existing_markers(inp.get("existing"), pr, inp.get("gh_user"))
@@ -341,7 +345,7 @@ def build(inp):
         out.update(action="none", body=(inp["existing"]["body"] if valid else ""), items=[])
         return out
     if valid:
-        head = re.sub(r"\n\d+ more notes did not fit in this issue\..*$", "", inp["existing"]["body"].rstrip("\n"), flags=re.S)
+        head = re.sub(r"\n\d+ more notes did not fit in this issue\.[^\n]*", "", inp["existing"]["body"].rstrip("\n"))
         action = "update"
     else:
         head = pr_marker(pr) + "\nReview notes from PR #%s. Tick a box when the note is done." % pr + "\n"

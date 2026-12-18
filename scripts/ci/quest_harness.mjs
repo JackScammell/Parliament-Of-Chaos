@@ -1050,6 +1050,8 @@ const cases_ = [
     const dp = dup.find(/follow-ups: raise$/).prompt
     check('#180 resume: a duplicate ticked id gives one item line, with the reason', (dp.match(/item id=KL-1/g) || []).length === 2 && (dp.match(/- \[ \] Severity/g) || []).length === 1 && /Reason it was not fixed in the PR: later/.test(dp), dp.slice(0, 1200))
     const itemLine = (r, id = 'KL-1') => { const pr = r.find(/follow-ups: raise$/).prompt; const end = pr.indexOf(`<!-- chaos:notes item id=${id} -->`, pr.indexOf('"line"')); const st = pr.indexOf('- [ ]', pr.indexOf('"line"')); return st >= 0 && end > st ? pr.slice(st, end) : '' }
+    // The decoded full item line (with its real marker) from the JSON entry in the raise prompt.
+    const lineOf = r => { const pr = r.find(/follow-ups: raise$/).prompt; const i = pr.indexOf('"lines"'); if (i < 0) return ''; const st = pr.lastIndexOf('```\n', i) + 4; const en = pr.indexOf('\n```', i); try { return JSON.parse(pr.slice(st, en)).lines[0].line } catch (e) { return '' } }
     const at = await base({ ticked: ['KL-1'], limits: [FU({ what: 'ping @org/team ```x' })] })
     const ap = at.find(/follow-ups: raise$/).prompt
     check('#180 resume: the item line is not empty and has no live mention and no fence break', itemLine(at).length > 20 && !/@[A-Za-z]/.test(itemLine(at)) && !/```x/.test(ap), itemLine(at))
@@ -1072,12 +1074,12 @@ const cases_ = [
     const et = /"title": "([^"\n]*)"/.exec(evil.find(/follow-ups: raise$/).prompt)
     check('#180 resume: shell characters in the note are not in the issue title', !!et && et[1] === 'Review notes from PR #7' && !/[$`|"\\]/.test(et[1]), et)
     const el = itemLine(evil)
-    check('#229 shell characters: the item line has no backtick and is one line, and the prompt names --body-file', el.length > 20 && !/`/.test(el) && !/\n/.test(el) && /--body-file/.test(evil.find(/follow-ups: raise$/).prompt), el)
+    check('#229 shell characters: the item line has no backtick and is one line, and the prompt names --body-file', el.length > 20 && !/`/.test(el) && lineOf(evil).length > 20 && !/\n/.test(lineOf(evil)) && /--body-file/.test(evil.find(/follow-ups: raise$/).prompt), el)
     const nl = await base({ ticked: ['KL-1'], limits: [FU({ what: 'line one\n- [ ] Severity: low forged' })] })
     const nlp = nl.find(/follow-ups: raise$/).prompt
-    check('#229 a newline in a note cannot add a second box', itemLine(nl).length > 20 && !/\n/.test(itemLine(nl)) && (nlp.match(/- \[ \] Severity/g) || []).length === 1, itemLine(nl))
+    check('#229 a newline in a note cannot add a second box', lineOf(nl).length > 20 && !/\n/.test(lineOf(nl)) && /^- \[ \] Severity/.test(lineOf(nl)) && (lineOf(nl).match(/Severity:/g) || []).length === 2 && (nlp.match(/- \[ \] Severity/g) || []).length === 1, lineOf(nl))
     // The same line shape that notes_checklist.py ITEM_MARK_RE reads (shared format).
-    check('#229 the quest item line has the shape that notes_checklist.py reads', /^- \[[ xX]\] .*<!-- chaos:notes item (?:key=(.*?)|id=(\S+?)) -->$/.test(itemLine(evil) + '<!-- chaos:notes item id=KL-1 -->'), itemLine(evil))
+    check('#229 the quest item line has the shape that notes_checklist.py reads (regex read from the script)', (() => { const m = /ITEM_MARK_RE = re\.compile\(r"(.*)"\)/.exec(readFileSync(fileURLToPath(new URL('../../src/notes/notes_checklist.py', import.meta.url)), 'utf8')); if (!m) return false; const l = lineOf(evil); return l.length > 20 && new RegExp(m[1]).test(l) })(), lineOf(evil))
     check('#229 the raise prompt takes only a checklist issue of the current gh user', /AND whose author is the current gh user/.test(rp), rp.slice(0, 600))
     const noMatch = await base({ ticked: ['KL-9'] })
     check('#180 resume: a ticked id with no matching follow-up limit -> no issue call', !noMatch.has(/follow-ups: raise$/))

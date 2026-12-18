@@ -244,6 +244,18 @@ mid = "<!-- chaos:notes pr=9 -->\nIntro\n" + "x" * 1000 + "\n3 more notes did no
 o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note")])], existing={"number": 3, "author": "alice", "body": mid}))
 check("overflow-replaced: the old overflow line is removed on update", o["action"] == "update" and o["body"].count("did not fit") == 0, o["body"][-200:])
 
+after = "<!-- chaos:notes pr=9 -->\nIntro\n3 more notes did not fit in this issue. Run the command again after you tick the boxes.\n- [x] Severity: low | Note: q <!-- chaos:notes item id=KL-1 -->"
+o = N.build(base(followups=[dict(fm, ticked=True)], existing={"number": 3, "author": "alice", "body": after}))
+check("overflow-keeps-later-lines: an item line after the overflow line is kept, not added again", o["body"].count("item id=KL-1") == 1 and o["body"].count("did not fit") == 0, o["body"])
+try:
+    N.build(base(pr='9 --> x'))
+    check("pr-number: a pr that is not a number is refused", False)
+except N.Bad:
+    check("pr-number: a pr that is not a number is refused", True)
+th = [{"path": "src/a.py", "line": 10, "first_body": "**Rename the helper**", "replies": [{"author": "mallory", "text": "Fixed in abc"}]}]
+o = N.build(base(pr_author="mallory", reviews=[review(1, [row("Low", "src/a.py:10", "Rename the helper")])], threads=th))
+check("thread-trust: a reply by the PR author is not trusted when gh_user is another person", o["action"] == "create" and not o["skipped"], o["skipped"])
+
 # the command line
 script = os.path.join(root, "src", "notes", "notes_checklist.py")
 
