@@ -3779,7 +3779,11 @@ Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
     { label: L(q, 'after: merge'), phase: 'After', schema: S.merge, agentType: 'general-purpose' })
     if (!m) throw new Stop('merge-failed')
     if (m.closing_ok === false && !m.merged) return closingLost()
-    if (m.merged) { q.outcome = 'merged'; return }
+    if (m.merged) {
+      // #295: the merge already happened, so a person cannot undo it. Keep the outcome and warn.
+      if (m.closing_ok === false) warnings.push(`#${q.n}: PR #${q.pr} merged although the agent reported a lost closing line: check that issue #${q.n} closed`)
+      q.outcome = 'merged'; return
+    }
     if (m.checks_failed && m.checks_failed.length) { await handOver(q, `checks failed: ${m.checks_failed.join(', ')}`); throw new Stop('checks-failed', { checks: m.checks_failed }) }
     if (m.behind) {
       // #140: the sync stage merges the base branch in, checks, pushes and starts the next bot round.
