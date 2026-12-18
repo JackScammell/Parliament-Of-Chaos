@@ -7,14 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.45.0] - 2026-12-18
+
 ### Fixed
 
+- **/chaos:quest test: the code agent source check reads the whole helper body (#260).** A line break or a renamed parameter in `runCodeAgent` no longer fails the check. It still fails when the flag is set after the agent starts, outside the helper, inside a nested block, or not as its own statement.
+- **/chaos:quest test: the cost test no longer fails on a harmless label use in `noteUse` (#258).** The source-text ban on `o.label` is gone. Cases a to e still prove that only `opts.quest` owns a call.
 - **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
 - **/chaos:quest test: the code-agent source check finds the call that receives the options (#262).** Before, the check took the nearest call name before each options helper, so a valid call nearby could hide a wrong call, or a wrong call nearby could fail a valid call. The check now reads the source and finds the exact call that holds the helper. The sync resolve check does the same. The scan runs over the masked text of #261, so it has no lexer of its own. New self-tests cover both cases. Only the test harness changes; the quest code is the same.
 - **/chaos:quest test: the code agent source check ignores prompt text (#261).** `scripts/ci/quest_harness.mjs` now blanks strings, template text, regex literals and comments before it looks for `timed(`, `runCodeAgent(`, `runFixer(` and `builderOpts(`, also for the sync resolve check. A call name inside a prompt no longer fails the check or hides a real problem. New self-tests show both cases. A harness guard fails when `scripts/ci/call_scan.mjs` has its own lexer next to `scripts/ci/mask_js.mjs`.
 
 ### Changed
 
+- **/chaos:quest test: three harness comments sit above the lines they describe (#271).** Comments only; the code does not change.
 - **/chaos:quest: `plan_ready` file paths are checked (#227 branch).** `validPlanReady` in `src/workflows/quest.js` now needs every entry of `files` to pass `isSafeRelPath` (a relative path with no `..`). A plan that lists an unsafe path is rejected as not valid. This is not part of the turn limit; it came with the #226 plan-question work on this branch.
 - **The grumpy reviewers get 8 turns and a written turn plan (#227).** Each of the 12 reviewers had `maxTurns: 5`. Now it is 8, and each Fan-Out Contract says: stop reading by turn 6, then write the report. The quest tells its plugin reviewers the same limit. `conformance.py` fails when a reviewer has another limit or no turn plan. `subagent_cost.py` has three new options (`--session`, `--max-turns`, `--resumes`; `--resumes` does not mix with `--label-regex`, a `--session` ID that matches no run warns, and a run with no timestamp sorts last) and counts reviewer slots (runs, runs at the limit, resumes, re-dispatches, fallbacks); `review_wakes.py` has `--session`. Baseline with `--max-turns 5` on the two sessions of the issue: 89 runs, 46 at the limit (34 of them with no report), 35 resumed, 0 re-dispatched, 0 fallbacks, 89 slots, billed weight per slot 186611.52. Main session in the same sessions (26 review runs): 293 requests, 277 wake requests, 63735127 cache-read tokens. The controlled replay (limit 5 against limit 8 on one PR head) needs live review sessions and is not run yet; a later CHANGELOG entry records its two figures. Check then: `subagent_cost.py --resumes --max-turns 8 --session <id>`; go back to `maxTurns: 5` or 6 when the cost per slot (`billed_weight_per_slot` plus the weighted main-session cache reads per slot from `review_wakes.py --session <id>`) rises by more than 10%, or when `wake_requests` per slot rises.
 - **/chaos:quest test: the stash warning test makes its stop with the Stop class of the run (#263).** The `#200` case no longer gives bad input to `argsBlock` to get a `Stop`. It makes the `Stop` through the `mainMark` test seam, so the stop is the class that the run catches.
@@ -1748,6 +1753,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.45.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.44.0...v1.45.0
 [1.44.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.43.0...v1.44.0
 [1.43.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.42.0...v1.43.0
 [1.42.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.41.0...v1.42.0
