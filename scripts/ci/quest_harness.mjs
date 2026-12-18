@@ -4999,6 +4999,11 @@ cases_.push(['#297: a quest still stops with sync-cap after 3 syncs and no sibli
   check('sibling sync: no sibling merge -> sync-cap after 3 pushes, no sibling syncs', r.q(2).result === 'sync-cap' && r.count(/#2 sync: push$/) === 3 && r.q(2).sibling_syncs === 0 && r.q(2).syncs === 3, [r.q(2).result, r.q(2).syncs, r.q(2).sibling_syncs])
   check('sibling sync: a lone quest has no sibling to wait for', (await runS(ONE, {}, [[/sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]])).q(1).result === 'sync-cap')
 }])
+cases_.push(['#297: with merging not allowed there are no sibling syncs', async () => {
+  const always = [/#2 sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]
+  const r = await runS([{ n: 1 }, { n: 2 }], { merge: { allowed: false } }, [PL297, always])
+  check('no-merge sibling: no quest merged, so quest 2 stops with sync-cap and no sibling syncs', !r.has(/after: merge$/) && r.q(1).result !== 'merged' && r.q(2).result === 'sync-cap' && r.q(2).sibling_syncs === 0 && r.q(2).syncs === 3, [r.q(1).result, r.q(2).result, r.q(2).syncs, r.q(2).sibling_syncs])
+}])
 cases_.push(['#297: sibling syncs stop at 2', async () => {
   const g1 = gate160(), g2 = gate160(), g3 = gate160(), g4 = gate160(), g5 = gate160()
   const r = await run([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }], MERGE, [PL297,

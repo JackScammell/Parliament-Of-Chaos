@@ -701,7 +701,9 @@ same for the whole run. Display only (#183).
       `already-merged`, run
       `gh pr view <pr> --json state,mergeable --jq '.state + " " + .mergeable'`.
       Ignore a PR whose `state` is not `OPEN`.
-   2. When `mergeable` is `UNKNOWN`, wait 5 seconds and read again, at most 3 times.
+   2. When any PR has `mergeable` `UNKNOWN`, wait 5 seconds once for all of them, then
+      read only those PRs again. Do this at most 3 times, so the whole list waits at
+      most 15 seconds, not 15 seconds for each PR.
    3. Print `In conflict with <base> at the end of the run: PR #<a> (#<n>), ...`
       for the PRs that are `CONFLICTING`, and `Mergeable state unknown: ...` for
       the PRs that are still `UNKNOWN`. Then print
