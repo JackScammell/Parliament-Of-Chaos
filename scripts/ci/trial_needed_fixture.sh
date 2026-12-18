@@ -160,7 +160,7 @@ guard() {
       fi
     done < <(grep -oE '(src|scripts|\.github)/[A-Za-z0-9_./-]+' "$root/$cur" | sort -u)
     if [ -z "$vars" ]; then
-      echo "problem: $cur sets no directory variable that the guard can learn"; problems=$((problems + 1)); continue
+      echo "problem: $cur sets no directory variable that the guard can learn (accepted shapes: NAME=\"\${BASH_SOURCE[0]}\" or NAME=\"\$(cd \"\$(dirname \"\${BASH_SOURCE[0]}\")[/..]\" && pwd)\", with no other text on the line)"; problems=$((problems + 1)); continue
     fi
     while IFS="	" read -r v suffix; do
       [ -n "$v" ] || continue
