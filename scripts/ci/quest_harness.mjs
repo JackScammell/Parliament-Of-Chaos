@@ -2515,6 +2515,16 @@ const cases_ = [
     // The fallback path: a missing agent is re-run as general-purpose, and the re-run is not counted.
     const fbk = await run(ONE, {}, [[/build r1: grumpy-security-nag$/, null]])
     check('#182 fallback: the re-run agent is not counted', fbk.q(1).log.fallbacks['grumpy-security-nag'] === 1 && fbk.q(1).log.reviewer_runs === reviewerCalls(fbk, '(plan|build|bot-fix)') && sum(fbk, 'build') === reviewerCalls(fbk, 'build'), [fbk.q(1).log.fallbacks, fbk.q(1).log.reviewer_runs, reviewerCalls(fbk, 'build')])
+    // #218: baseline runs catch a fallback that is counted and loses its ` (fallback)` label, which reviewerCalls would then count too.
+    // The rule has no `$`, so it also answers the fallback call (k === 2) with APPROVE, with or without the label suffix.
+    const nullOnce = (p, k) => (k === 1 ? null : { verdict: 'APPROVE', findings: [] })
+    const fbBase = await run(ONE, {}, [])
+    const fb1 = await run(ONE, {}, [[/build r1: grumpy-security-nag/, nullOnce]])
+    check('#218 fallback: same counts as a run with no fallback', fb1.q(1).log.reviewer_runs === fbBase.q(1).log.reviewer_runs && JSON.stringify(fb1.q(1).log.loops) === JSON.stringify(fbBase.q(1).log.loops), [fb1.q(1).log.reviewer_runs, fbBase.q(1).log.reviewer_runs])
+    check('#218 fallback: the fallback ran in round 1 only', fb1.q(1).log.fallbacks['grumpy-security-nag'] === 1 && fb1.count(/build r1: grumpy-security-nag/) === 2 && !fb1.has(/build r2: /), fb1.calls.map(c => c.label).filter(l => /grumpy-security-nag|build r2/.test(l)))
+    const bfBase = await run(ONE, {}, botRules([]))
+    const bf1 = await run(ONE, {}, botRules([[/bot-fix r1: grumpy-security-nag/, nullOnce]]))
+    check('#218 bot-fix fallback: same counts', bf1.q(1).log.reviewer_runs === bfBase.q(1).log.reviewer_runs && JSON.stringify(bf1.q(1).log.loops.bot_fix) === JSON.stringify(bfBase.q(1).log.loops.bot_fix) && bf1.q(1).log.fallbacks['grumpy-security-nag'] === 1, [bf1.q(1).log.reviewer_runs, bfBase.q(1).log.reviewer_runs, bf1.q(1).log.fallbacks])
     // Case 10c: a Stop (not-converged) keeps its count.
     const rejLowC = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'low', what: `Reject on low ${'abcdefgh'[k]}`, where: { file: 'x.js', line: k * 20 } }] })
     const c10 = await run(ONE, {}, [[/plan r\d+: correctness$/, rejLowC]])
