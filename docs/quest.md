@@ -956,7 +956,7 @@ tests both copies of the rules.
 --out <dir>/quest-log.json` takes the `log` of quest `<n>` from the task output
 (the wrapped form `result.quests[i].log`, or a bare `{version, quests}`). With no
 such quest, no `log` or bad JSON, `extract` exits 2 and writes no file, and the
-command posts the `workflow-error` log. `render --expect-stop <code>` exits 2 when
+command builds the log from the files on disk (see the next paragraph). `render --expect-stop <code>` exits 2 when
 the log's `stop_reason` (or `outcome`) is not the result, so a log from another
 run is never posted. A path in a Known limits entry shows as `plan.md` for the
 plan, a path relative to the worktree for code, and the file name for any other
@@ -965,7 +965,9 @@ absolute path, so the public pull request body holds no local path.
 When the Workflow call fails or a person stops it, the command reads the PR from
 GitHub and the unpushed commits from the issue worktree, then runs
 `quest_log.py recover`. `recover` reads only file names and the run log in the issue
-folder. It gives the last stage, the plan and build rounds (reason `stopped`) and the
+folder, and counts only files modified at or after `--started`. When no review file of
+the run exists, the rounds show as `unknown`, unless the run log was read and does not
+list the stage; then they show as `none`. It gives the last stage, the plan and build rounds (reason `stopped`) and the
 bot rounds, and lists every other value in `unknown`. A stop by a person has
 `outcome: "stopped"` and `stop_reason: "stopped-by-person"`; a failure stays
 `outcome: "error"` with `stop_reason: "workflow-error"`. The recovered round count is the
@@ -985,6 +987,8 @@ logs from `OWNER`, `MEMBER` and `COLLABORATOR` comments count. Closed issues wit
 no readable newest log show as "done by hand". Each unreadable log adds 1 to
 `unreadable-log`, newest or not. A comments file that is missing or is not a JSON
 list adds 1 to `unreadable-log` and does not count as "done by hand".
+A recovered loop (reason `stopped`) is left out of the loop figures, because its round
+count is partial.
 
 The stats key `reviewer_runs` gives `reviewer_runs.quests`, `total`, `median` and `mean` of the reviewer count for the newest log of each issue. A log with no count (an old log) is left out. A log with a count of 0 (a quest that started no reviewers, for example one that stopped before its first review) is also left out (#217). `reviewer_runs.quests` counts only the logs that are kept. The top-level stats key `quests` is a different count. It counts the newest readable log of each issue. It includes a log with a count of 0 and a log with no count.
 
@@ -1011,7 +1015,7 @@ changes quest and never installs a plugin.
 | `loop-cap` | one or more review loops stopped `not-converged` |
 | `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
 | `common-stop` | a stop reason other than `approved`, `known-limits`, `no-bot` and `stopped-by-person` appears in 2 or more stopped, handed-over or error quests |
-| `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0 |
+| `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0. A log with `known_limits` in `unknown` is left out |
 | `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
 | `window-truncated` | the list of closed issues has 200 entries |
 
@@ -1232,7 +1236,7 @@ that skips all permission checks.**
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
-| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(gh issue comment:*)` |
+| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Ward pass (only when `ward.enabled` is `true`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue create`, `gh issue comment`, `gh issue edit` (adds the marker line to the existing body; rare), `gh repo view`, `gh api graphql`, `gh api repos/<owner>/<repo>/contents/.github/charter.yml`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label list:*)`, `Bash(gh label create ward:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(gh issue create:*)`, `Bash(gh issue comment:*)`, `Bash(gh repo view:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)` |

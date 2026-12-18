@@ -130,15 +130,14 @@ sl = ql.stop_log("stopped-by-person")
 check("stop_log: every UNKNOWABLE name is listed", sorted(sl["unknown"]) == sorted(ql.UNKNOWABLE), sl)
 check("stop_log: stopped-by-person gives outcome stopped", sl["outcome"] == "stopped" and sl["stop_reason"] == "stopped-by-person" and ql.stop_log("workflow-error")["outcome"] == "error")
 st = cli("--stop", "stopped-by-person", "--started", T0, "--stopped", T1, "--quest-version", QV, "--cc-version", CV).stdout
-rows = dict(l.strip("| ").split(" | ", 1) for l in st.split("\n") if l.startswith("| ") and not l.startswith("| Item") )
+rows = dict(l.strip("| ").split(" | ", 1) for l in st.split("\n") if l.startswith("| ") and not l.startswith("| Item"))
 loose = {k: v for k, v in rows.items() if k not in ("Outcome", "Stop reason", "Run time")}
 check("render CLI: --stop marks every recoverable row unknown", loose and all(v.strip(" |") == "unknown" for v in loose.values()) and rows["Run time"].strip(" |") == "90m", rows)
-hu = block(render(dict(ok, unknown=["../etc/x", "pr", 5, "crashes"]))); 
+hu = block(render(dict(ok, unknown=["../etc/x", "pr", 5, "crashes"])))
 check("render: unknown keeps only allow-listed names", hu["unknown"] == ["crashes", "pr"], hu["unknown"])
 okt = render(ok)
 check("render: a log with no unknown key keeps its table", "unknown" not in okt.split("```json")[0] and "Last stage" not in okt)
 
-import time
 def mk(name, files, stamp="20260101T0000", stages=("plan", "build"), old=()):
     d = os.path.join(work, name); os.makedirs(os.path.join(d, "reviews")); os.makedirs(os.path.join(d, "bot"))
     if stages is not None:
@@ -170,12 +169,13 @@ check("recover: a diff file counts as a build round", t["Rounds: build"].strip("
 r, raw, t = rec("rc4", ["reviews/plan-r2-parliament.json"])
 check("recover: parliament findings count as a plan round", t["Rounds: plan"].strip(" |") == "2 (stopped)", t)
 r, raw, t = rec("rc5", ["reviews/plan-r1-a.md", "reviews/plan-r2-a.md"], old=("reviews/plan-r2-a.md",))
-check("recover: a file older than --started is not counted", r.returncode == 0, r.stderr)
-d = mk("rc5b", ["reviews/plan-r1-a.md", "reviews/plan-r2-a.md"], old=("reviews/plan-r2-a.md",))
-r = rc("--dir", d, "--stamp", "20260101T0000", "--started", "2020-01-01T00:00:00Z", "--stop", "x", "--pr", "none", "--unpushed", "no", "--out", os.path.join(d, "o.json"))
-check("recover: an old file is left out", json.load(open(os.path.join(d, "o.json")))["loops"]["plan"][0]["rounds"] == 1)
+check("recover: a file older than --started is not counted", r.returncode == 0 and t["Rounds: plan"].strip(" |") == "1 (stopped)", t)
+d = mk("rcx", [])
 r, raw, t = rec("rc6", [], stages=None)
 check("recover: no run log gives last_stage unknown", "last_stage" in raw["unknown"] and t["Last stage"].strip(" |") == "unknown", raw)
+check("recover: no run log and no files gives rounds unknown", t["Rounds: plan"].strip(" |") == "unknown" and t["Rounds: build"].strip(" |") == "unknown", t)
+r, raw, t = rec("rc6b", [], stages=("plan",))
+check("recover: a stage in the run log with no files gives unknown, a stage not in it gives none", t["Rounds: plan"].strip(" |") == "unknown" and t["Rounds: build"].strip(" |") == "none", t)
 r, raw, t = rec("rc7", [], stages=("hello /Users/x", "plan", "junk"))
 check("recover: a run log line that is not a stage name is skipped", raw["last_stage"] == "plan", raw)
 check("recover: no bot file with last_stage build gives bot_rounds 0", t["Bot rounds"].strip(" |") == "0", t)
@@ -185,21 +185,44 @@ r, raw, t = rec("rc9", [], pr="unknown", unpushed="unknown")
 check("recover: --pr unknown and --unpushed unknown are listed", "pr" in raw["unknown"] and "unpushed_fixes" in raw["unknown"] and t["PR"].strip(" |") == "unknown", raw)
 r, raw, t = rec("rc10", [], pr="none", unpushed="no")
 check("recover: --pr none gives pr null and pr not unknown", raw["pr"] is None and "pr" not in raw["unknown"] and t["PR"].strip(" |") == "none", raw)
-r, raw, t = rec("rc11", ["reviews/plan-rX-a.md", "reviews/../plan-r9-a.md", "reviews/plan-r1-A B.md"])
+check("recover: --unpushed no gives false and shows no", raw["unpushed_fixes"] is False and t["Unpushed local commits"].strip(" |") == "no", raw)
+r, raw, t = rec("rc12", ["bot/round-2.md", "bot/round-5.md"], old=("bot/round-5.md",))
+check("recover: an old bot round file is left out", t["Bot rounds"].strip(" |") == "2", t)
+r, raw, t = rec("rc11", ["reviews/plan-rX-a.md", "reviews/plan-r9-a.md.bak", "reviews/plan-r1-A B.md"])
 check("recover: a bad file name is skipped", raw["loops"]["plan"] == [], raw)
 good = ["--dir", d, "--stamp", "20260101T0000", "--started", T0, "--stop", "x", "--pr", "none", "--unpushed", "no", "--out", os.path.join(d, "o2.json")]
-sub_ = lambda **kw: [kw.get(a, b) if a[2:] in kw else b for a, b in zip(good[::2], good[1::2])]
 def args(**kw):
     out = []
     for f, v in zip(good[::2], good[1::2]):
         out += [f, kw.get(f[2:], v)]
     return out
-check("recover: a --dir that is not a folder exits 2", rc(*args(dir=os.path.join(work, "nope"))).returncode == 2)
-check("recover: a bad --stamp exits 2", rc(*args(stamp="a/b")).returncode == 2)
-check("recover: --pr abc exits 2", rc(*args(pr="abc")).returncode == 2)
-check("recover: a bad --started exits 2", rc(*args(started="yesterday")).returncode == 2)
-check("recover: a bad --unpushed exits 2", rc(*args(unpushed="maybe")).returncode == 2)
+check("recover: the base arguments exit 0", rc(*args()).returncode == 0)
+os.remove(os.path.join(d, "o2.json"))
+def bad(label, msg, **kw):
+    r = rc(*args(**kw))
+    check("recover: " + label + " exits 2", r.returncode == 2 and msg in r.stderr and not os.path.exists(os.path.join(d, "o2.json")), r.stderr)
+bad("a --dir that is not a folder", "--dir", dir=os.path.join(work, "nope"))
+bad("a bad --stamp", "--stamp", stamp="a/b")
+bad("--pr abc", "--pr", pr="abc")
+bad("a bad --started", "--started", started="yesterday")
+bad("an impossible --started", "--started", started="2026-13-40T00:00:00Z")
+bad("a bad --unpushed", "--unpushed", unpushed="maybe")
+wf = os.path.join(d, "wf.json")
+r = rc(*args(stop="workflow-error", out=wf))
+wl = json.load(open(wf)) if r.returncode == 0 else {}
+check("recover: workflow-error keeps outcome error", wl.get("outcome") == "error" and wl.get("stop_reason") == "workflow-error", wl)
+d2 = mk("rctz", ["reviews/plan-r1-a.md"])
+os.utime(os.path.join(d2, "reviews/plan-r1-a.md"), (1767225660, 1767225660))
+o3 = os.path.join(d2, "o.json")
+subprocess.run([sys.executable, os.path.join(root, "src", "workflows", "quest_log.py"), "recover", "--dir", d2, "--stamp", "20260101T0000", "--started", T0, "--stop", "x", "--pr", "none", "--unpushed", "no", "--out", o3], env=dict(os.environ, TZ="America/New_York"), capture_output=True, text=True)
+check("recover: --started is read as UTC", os.path.exists(o3) and len(json.load(open(o3))["loops"]["plan"]) == 1)
+for code in ("workflow-error", "stopped-by-person"):
+    wc = os.path.join(d, "c-%s.json" % code)
+    rc(*args(stop=code, out=wc))
+    rr = cli("--log", wc, "--expect-stop", code, "--started", T0, "--stopped", T1, "--quest-version", QV, "--cc-version", CV)
+    check("recover then render --expect-stop %s exits 0" % code, rr.returncode == 0 and block(rr.stdout)["outcome"] == ("stopped" if code == "stopped-by-person" else "error"), rr.stderr)
 
+# extract (#154) and render --expect-stop
 xcli = lambda *a: subprocess.run([sys.executable, os.path.join(root, "src", "workflows", "quest_log.py"), "extract"] + list(a), capture_output=True, text=True)
 wrapped = os.path.join(work, "wrapped.json"); bare = os.path.join(work, "bare.json"); nolog = os.path.join(work, "nolog.json"); badj = os.path.join(work, "bad.json")
 json.dump({"result": {"quests": [{"n": 1, "log": {"outcome": "stopped", "n": 1}}, {"n": 2, "log": ok}]}}, open(wrapped, "w"))

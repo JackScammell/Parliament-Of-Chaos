@@ -602,22 +602,27 @@ same for the whole run. Display only (#183).
       result. Then treat it like a failed `extract`.
    4. Run `gh issue comment <n> --body-file <dir>/quest-log.md`. A failed post
       prints one line and does not stop the command.
-   5. When the Workflow call fails, is stopped or returns `error`, and for each
-      issue whose `extract` exited 2, do this for each issue that went into
-      `issues`:
+   5. Do the steps below for these issues only. When the Workflow call fails, is
+      stopped or returns `error`: each issue that went into `issues`. Otherwise:
+      only each issue whose `extract` or `render` (items 2.1 to 2.3) exited 2.
+      Never post a second log for an issue that already got one in this run:
       1. `<code>` is `stopped-by-person` when the person stopped the Workflow
          task (the task notification says it was stopped, or the person stopped
          it in this session). Else `<code>` is `workflow-error`.
-      2. PR: `branch` is `git -C <dir>/wt symbolic-ref --short HEAD`. Run
-         `gh pr list --repo <repo> --head <branch> --state all --json number --jq '.[].number'`.
+      2. PR: `branch` is `git -C <dir>/wt symbolic-ref --short HEAD`. When
+         `<branch>` does not match `^[A-Za-z0-9._/-]+$`, run no command with it
+         and use `--pr unknown` and `--unpushed unknown`. Put `<branch>` in double
+         quotes in every command. Run
+         `gh pr list --repo <repo> --head "<branch>" --state all --json number,isCrossRepository --jq '.[] | select(.isCrossRepository | not) | .number'`.
          One number: `--pr <n>`. No line: `--pr none`. Any failure, no worktree,
          or two or more numbers: `--pr unknown`. Use an existing PR from step 4
          when the worktree is missing.
-      3. Unpushed: `git -C <dir>/wt fetch origin <branch>`, then
-         `git -C <dir>/wt rev-list --count origin/<branch>..HEAD`. More than 0:
-         `yes`. 0: `no`. A branch that is not on origin: run
-         `git -C <dir>/wt fetch origin <base>` and count against `origin/<base>`.
-         Any failure (a fetch too) or no worktree: `unknown`.
+      3. Unpushed: run `git -C <dir>/wt ls-remote --exit-code --heads origin "<branch>"`.
+         Exit 0: run `git -C <dir>/wt fetch origin "<branch>"`, then
+         `git -C <dir>/wt rev-list --count origin/<branch>..HEAD`. Exit 2 (the
+         branch is not on origin): run `git -C <dir>/wt fetch origin <base>` and
+         count against `origin/<base>`. More than 0: `yes`. 0: `no`. Any other
+         exit, any failure of a later command, or no worktree: `unknown`.
       4. Run `rm -f <dir>/quest-log.json`, then:
          ```bash
          python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_log.py" recover \

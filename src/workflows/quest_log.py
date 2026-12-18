@@ -18,6 +18,11 @@ quests[i].log, or a bare {version, quests}) and writes it, mode 0600, to --out. 
 such quest, no log, or bad JSON it exits 2 with one line and writes no file. render
 --expect-stop exits 2 when the expected code matches neither the log's stop_reason nor its outcome.
 
+recover (#296) builds the log of a stopped run from file names and the run log in
+--dir, and never runs git or gh. It counts only files modified at or after --started.
+It lists each value it cannot read in unknown, writes --out with mode 0600, and exits 2
+with one line on a bad argument.
+
 The log holds numbers, ISO times, version strings and fixed codes only. Every
 value is checked again here with the rules (log_code, log_token, log_key,
 log_agent, and log_reason for a loop reason) that quest.js also applies, so free text cannot reach the comment.
@@ -354,21 +359,26 @@ def recover(folder, stamp, started, code, pr, unpushed):
         return None, "recover: bad --stamp"
     if _text(STAMP, started) is None:
         return None, "recover: bad --started"
+    try:
+        since = datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None, "recover: bad --started"
     if CODE.fullmatch(code or "") is None:
         return None, "recover: bad --stop"
     if not (pr in ("none", "unknown") or re.fullmatch(r"[0-9]{1,9}", pr or "")):
         return None, "recover: bad --pr"
     if unpushed not in ("yes", "no", "unknown"):
         return None, "recover: bad --unpushed"
-    since = datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
-    unknown = {k for k in UNKNOWABLE if k not in ("pr", "unpushed_fixes", "last_stage", "loops_plan", "loops_build", "bot_rounds")}
-    raw = {"outcome": "stopped" if code == "stopped-by-person" else "error", "stop_reason": code}
+    raw = stop_log(code)
+    unknown = set(raw["unknown"]) - {"pr", "unpushed_fixes", "last_stage", "loops_plan", "loops_build", "bot_rounds"}
     last = None
+    seen = set()
     try:
         with open(os.path.join(folder, RUN_LOG.format(stamp)), encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 if line.strip() in STAGES:
                     last = line.strip()
+                    seen.add(last)
     except OSError:
         pass
     raw["last_stage"] = last
@@ -383,6 +393,10 @@ def recover(folder, stamp, started, code, pr, unpushed):
         m = FILE_DIFF.fullmatch(n)
         if m:
             top["build"] = max(top["build"], int(m.group(1)))
+    for st in ("plan", "build"):
+        # "none" only when the run log was read, the stage is not in it and reviews/ is readable.
+        if not top[st] and (last is None or st in seen or not os.path.isdir(os.path.join(folder, "reviews"))):
+            unknown.add("loops_" + st)
     raw["loops"] = {st: ([{"bot_round": 0, "rounds": top[st], "reason": "stopped", "reviewers": None}] if top[st] else [])
                     for st in ("plan", "build")}
     bots = [int(m.group(1)) for m in (FILE_BOT.fullmatch(n) for n in _files(os.path.join(folder, "bot"), since)) if m]
