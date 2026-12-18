@@ -60,6 +60,9 @@ Reviewer slots (#227) are measured with three more options:
                       A run with neither a parentAgentId nor a description cannot be matched,
                       so it is always its own slot. A StructuredOutput call counts as a report.
                       With --resumes, the fallback runs are also in the top-level figures.
+                      Do not mix --resumes with --label-regex (the label filter drops the
+                      fallback runs; the script exits 2). A run with no timestamp sorts last.
+                      A --session ID that matches no run gives a warning on stderr.
                       The script parses each parent-transcript line that names SendMessage,
                       but keeps only the tool_use input.to values.
 
@@ -606,7 +609,11 @@ def resume_figures(runs, total_weight: float, max_turns: int) -> dict:
     at_limit = [r for r in runs if r["first_segment"] >= max_turns]
     seen = set()  # (session, fork) of an earlier run that did not report
     redispatched = 0
-    for run in sorted(runs, key=lambda r: (r["requests"][0]["ts"] or 0.0, r["order_key"])):
+    # A run with no first-request timestamp sorts after every run that has one, so it cannot swap a pair.
+    def start_key(r):
+        ts = r["requests"][0]["ts"]
+        return (ts is None, ts if ts is not None else 0.0, r["order_key"])
+    for run in sorted(runs, key=start_key):
         if run["fallback"]:
             continue
         key = (run["session"], run["fork"])
@@ -730,8 +737,13 @@ def main(argv=None) -> int:
     except re.error:
         print("ERROR: a regular expression is not valid", file=sys.stderr)
         return 2
+    if args.resumes and args.label_regex is not None:
+        print("ERROR: --resumes and --label-regex do not mix: the label filter drops the ' (fallback)' runs that the slot count needs", file=sys.stderr)
+        return 2
     res = measure(args.root, args.agent_prefix, args.weights, label_re, args.per_quest, bash_re,
                   set(args.session) if args.session else None, args.resumes, args.max_turns or 0)
+    if args.session and res["runs"] == 0:
+        print("WARNING: no run matched the --session ID values; check the IDs and --root", file=sys.stderr)
     if args.count_bash == CHECK_RUN_RE:
         res["check_pattern"] = "default"
     if args.json:

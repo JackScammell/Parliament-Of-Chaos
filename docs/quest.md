@@ -230,7 +230,7 @@ person") says so once, with no second note.
 A reviewer that falls back often has a turn budget that is too small for the
 review. In this repository's own build of `/chaos:quest`,
 `chaos:grumpy-security-nag` returned no result in 5 of 5 review rounds and
-`chaos:grumpy-standards-enforcer` in 1 of 5. The fallback lets those reviews
+`chaos:grumpy-standards-enforcer` in 1 of 5, both at the 5-turn limit. The fallback lets those reviews
 finish. Issue #227 raised the limit from 5 to 8 turns and gave each reviewer a
 written turn plan (stop reading by turn 6, then write the report). The fallback
 stays for the reviewers that still return no result.

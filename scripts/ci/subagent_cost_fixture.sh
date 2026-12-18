@@ -30,6 +30,7 @@
 #   no-leak-quest, bad-regex             the new options print no text; a bad RE exits 2
 #   resumes, max-turns, resumes-needs-args, session, no-leak-resumes   reviewer slots (#227)
 #   two-sessions, no-parent-key, mid-run-verdict, no-such-session   re-dispatch key and report edge cases (#227)
+#   stampless-last, session-none   a run with no timestamp sorts last; an unknown session warns; --resumes with --label-regex exits 2 (#227)
 #   parent-and-round, structured-output, no-key-run   parent plus round key, StructuredOutput report, run with no key (#227)
 # ============================================================================
 set -uo pipefail
@@ -307,10 +308,10 @@ python3 -I "$TOOL" --root "$RROOT" --resumes --session "$SA" >/dev/null 2>&1; rc
 python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 >/dev/null 2>&1; rc2=$?
 if [ "$rc1" -ne 0 ] && [ "$rc2" -ne 0 ]; then pass resumes-needs-args; else fail resumes-needs-args "exit codes $rc1 and $rc2"; fi
 
-# session: --session keeps only the named session (A has 5 runs, B has 1, C has 4, D has 2, E has 3; the default prefix keeps A: 4 runs, C: 4, D: 2 and E: 3)
+# session: --session keeps only the named session (A has 5 runs, B has 1, C has 4, D has 2, E has 3, F has 2; the default prefix keeps A: 4 runs, C: 4, D: 2, E: 3 and F: 2)
 python3 -I "$TOOL" --root "$RROOT" --json >"$WORK/all.json" 2>/dev/null
 python3 -I "$TOOL" --root "$RROOT" --session sess-B --json >"$WORK/onlyb.json" 2>/dev/null
-if [ "$(json_get "$WORK/all.json" runs)" = "14" ] && [ "$(json_get "$WORK/onlyb.json" runs)" = "1" ]; then pass session; else fail session "--session did not keep only the named session"; fi
+if [ "$(json_get "$WORK/all.json" runs)" = "16" ] && [ "$(json_get "$WORK/onlyb.json" runs)" = "1" ]; then pass session; else fail session "--session did not keep only the named session"; fi
 
 # no-leak-resumes: the marker is in the parent transcript prompt, the run prompts and the folder names
 python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session "$SA" >"$WORK/resout.txt" 2>"$WORK/reserr.txt"
@@ -381,3 +382,18 @@ then pass no-such-session; else fail no-such-session "exit $rcn or wrong figures
 
 echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
 [ "$FAILURES" -eq 0 ]
+
+# stampless-last (#227): f1 has timestamps and no report; f2 has none, reports, and shares the fork of f1.
+# f2 must sort after f1, so it counts as a re-dispatch: 2 runs - 1 = 1 slot.
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session sess-F --json >"$WORK/stampless.json" 2>/dev/null
+if python3 -I - "$WORK/stampless.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["resumes"]
+sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (2, 1, 1) else 1)
+PY
+then pass stampless-last; else fail stampless-last "a run with no timestamp swapped the re-dispatch pair"; fi
+
+# session-none and resumes-label: an unknown session warns; --resumes with --label-regex exits 2
+python3 -I "$TOOL" --root "$RROOT" --session no-such-session >/dev/null 2>"$WORK/nosess.err"; rc1=$?
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session sess-F --label-regex >/dev/null 2>&1; rc2=$?
+if [ "$rc1" = "0" ] && grep -q "no run matched" "$WORK/nosess.err" && [ "$rc2" = "2" ]; then pass session-none; else fail session-none "rc=$rc1/$rc2 or no warning"; fi
