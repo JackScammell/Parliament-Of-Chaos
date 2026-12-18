@@ -3941,6 +3941,7 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   clean('a plain call on the line before', agentSyn(H, '  log(q)', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
   clean('an if block that closes on the line before', agentSyn(H, '  if (x) { y() }', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
   clean('a postfix increment on the line before', agentSyn(H, '  n++', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('a name that ends in a keyword on the line before', agentSyn(H, '  const a = plugin', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
   clean('a stashDueSet definition before the helper', agentSyn('function stashDueSet(state, q) { q.stashDue = true }', 'function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }'))
   clean('a full-line comment that names the call', agentSyn('// stashDueSet(STASH, q)', 'function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }'))
   flagged('the flag set after the agent starts', agentSyn('function runCodeAgent(q, p, o, x) { const r = timed(q, p, o, x); stashDueSet(STASH, q); return r }'), /before it starts the agent/, /not found|outside/)
