@@ -23,6 +23,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Known limits](#known-limits)
 - [The trial](#the-trial)
 - [Behind or in conflict with the base branch](#behind-or-in-conflict-with-the-base-branch)
+- [Sync only with `--sync-only`](#sync-only-with---sync-only)
 - [The inquisition](#the-inquisition)
 - [The lexicon](#the-lexicon)
 - [Stop rules](#stop-rules)
@@ -420,9 +421,43 @@ round.
    file, when a path cannot be read, or when the script check fails. Failing checks on a
    resolved merge stop with `sync-checks-failed` and name the resolved files. Nothing is pushed.
 
-At most `SYNC_MAX` (3) syncs run in one run. After the third, a check-only sync still runs: a
+At most `SYNC_MAX` (3) counted syncs run in one run. After the third, a check-only sync still runs: a
 current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
 resolved conflict in a protected file blocks a merge.
+
+A sync that another pull request of the same run caused does not count toward `SYNC_MAX`. The
+script counts the merges of the run. When a quest syncs after a sibling of the run merged, the
+sync is uncounted, with a limit of 2 such syncs for each quest. A pull request that a person or
+another run merged still counts toward the limit of 3. This needs `merge.allowed: true`, because
+with merges off no quest merges and the after stage does not sync. **Known limit (#171):** the script
+counts the merges of its own workflow only. In a batch, each issue runs in its own workflow, so a
+sibling merge is not seen and each sync counts toward the limit of 3. The allowance works only when one
+workflow holds the batch (`--sequential`, or the single-workflow fallback). The result line of a stopped quest
+notes both parts: `merged main into the branch (syncs: 4, after sibling merges: 1)`. The result of
+every quest has the fields `syncs` and `sibling_syncs`.
+
+### Sync only with `--sync-only`
+
+`/chaos:quest <n> <m> --sync-only` brings each open quest pull request of these issues up to date
+with the base branch. It does not plan, build, wait for the bot or merge, and it posts no quest
+log. It uses the same rules as the normal sync for changelog and version conflicts, runs the
+trial or the checks on the merge commit, then pushes the merge and posts the bot re-run comment.
+A failed check stops with `sync-checks-failed` and pushes nothing. It does not wait for that round.
+
+- A conflict in code stops with `sync-needs-review` before any agent resolves it, and nothing is
+  pushed. A normal quest run then waits for the bot on the new code.
+- Local commits that were never pushed stop with `unpushed-local`. A normal quest run reviews
+  them first.
+- An issue with no open pull request by you is skipped with `no-open-pr`.
+- A stacked pull request whose parent pull request is open takes the new commits of the parent branch, not of
+  the base branch (see [Stacked branches](#stacked-branches-171)). When the parent merged, it takes the base branch.
+  All issues run in one workflow with no fixed order, so when the parent and the child are in one run, the child can
+  miss the sync of the parent: run the command again for the child.
+- A pull request that is current gives `#<n> → PR #<p> is up to date with <base>`.
+- At the end of every run, the summary lists each pull request of the run that is in conflict
+  with the base branch, with the `--sync-only` command to fix them. The command leaves out a pull
+  request whose result is `sync-needs-review`, `unpushed-local` or `merge-conflict`: its result
+  line gives the next step.
 
 ## The inquisition
 
@@ -616,7 +651,8 @@ In the bot loop, after each bot review, in this order:
   `no-checks` or `no-user-paths`), has no flaky check ("flaky trial check:
   needs a person") and has a readable `TRIAL checks` line ("trial checks line
   unreadable: needs a person"; a charter with no check commands needs no line).
-  A trial with no record of a readable line counts as unreadable.
+  A trial with no record of a readable line counts as unreadable;
+- the pull request body holds `pr.closing_line` as a whole line (#295). The merge check reads the body again just before a merge, and a check that gives no answer counts as a lost line. This also applies to a resumed pull request that uses other words, for example "Fixes #<n>".
 
 `merge.when: [known_limits]` alone never merges a plain approve: list
 `plain_approve` as well.
@@ -638,7 +674,9 @@ is behind, the merge agent changes nothing and reports it; the sync step
 the checks, pushes and posts the rerun comment. **That counts as a bot round.** A bot note
 that becomes a known limit with no new commit ends the bot stage in the same round, with no extra bot round. So with
 `merge.max_bot_rounds: 2`, a pull request that is behind, or that has new notes,
-after round 2 does not merge: the quest hands over.
+after round 2 does not merge: the quest hands over. A sync after a sibling merge starts a bot
+round too. That round counts toward `merge.max_bot_rounds`, so a low value can turn a merge into a
+hand-over.
 
 Every other case hands over: the quest requests `after.request_review` and marks
 a draft ready when `after.mark_ready` is true. When the script blocks a merge
@@ -660,6 +698,7 @@ for a reason, the result line gives that reason:
 | `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
 | `stopped at the build round limit: needs a person` | The pull request body holds the round-limit note `<!-- chaos:quest round-limit -->` (#164). The merge check reads the body again just before a merge; a check that gives no answer counts as a note that is there. |
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
+| `the PR body lost its closing line: needs a person` | The pull request body does not hold `pr.closing_line` as a whole line just before the merge (#295). This also applies to a resumed pull request that uses other words, for example "Fixes #<n>". Put the line back in the body and run `/chaos:quest <n>` again, or merge by hand. |
 | `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above (or it said the pull request was behind and the sync step found it current). |
 | `resolved a conflict in protected files <files>: check them` | The sync step resolved a conflict in a protected file. The merge is blocked, and a PR comment names the files. |
 
@@ -668,6 +707,7 @@ Sync notes in the result line (these are notes, not hand-over reasons):
 | Note | Meaning |
 |---|---|
 | `merged <base> into the branch (syncs: <n>)` | The sync step merged the base branch into the branch and pushed it (#140). A stop line after a sync also ends with this note. |
+| `merged <base> into the branch (syncs: <n>, after sibling merges: <k>)` | The same note, after a sync that a sibling merge of the run caused (#297). A stop or hand-over line carries it. |
 | `resolved conflicts in <files>` | The sync step resolved a changelog, version-number or code conflict in these files. |
 | `protected files updated from <base>: <files>` | The merge brought changes to protected files from the base branch. A note only: the pull request diff does not change for these files. |
 
@@ -720,7 +760,10 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `pr-closed` | A person closed the pull request while the quest ran. Reopen it and run `/chaos:quest` again, or leave it closed. |
 | `merge-conflict` | The base branch conflicts with the branch in a lock file or in a version file with no target version, the resolve agent could not resolve it, a path could not be read, or the resolved merge failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
 | `sync-checks-failed` | The checks failed on the merge commit of the base branch. The merge was undone and nothing was pushed. |
-| `sync-cap` | The quest ran `SYNC_MAX` (3) syncs in one run and the base branch moved again. Run `/chaos:quest` again. |
+| `sync-cap` | The quest ran `SYNC_MAX` (3) counted syncs in one run and the base branch moved again. Run `/chaos:quest` again, or `/chaos:quest <n> --sync-only` to clear a conflict at a lower cost. |
+| `sync-needs-review` | `--sync-only` found a code conflict. A code conflict needs a bot round: run `/chaos:quest` again without `--sync-only`. Nothing was pushed. |
+| `unpushed-local` | `--sync-only` found local commits that were never pushed. Run `/chaos:quest` again without `--sync-only` to review and push the local commits. |
+| `no-open-pr` | `--sync-only` needs an open PR. |
 | `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Nothing is lost. Follow [Recover from `sync-failed`](#recover-from-sync-failed). |
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
@@ -734,7 +777,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 
 The command itself skips an issue before the script starts, with `closed`,
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `plan-draft-waiting`,
-`folder-not-private` or `already-running`. Each result line ends with the next step for a person. The
+`folder-not-private`, `already-running` or `no-open-pr` (with `--sync-only`). Each result line ends with the next step for a person. The
 quest summary at the start of the run lists these skips too.
 
 The command also makes one stop after run 1, not before the script starts: `plan-changed`. The plan
@@ -910,16 +953,17 @@ collaborator) and run the command again. The capture stage reads the answers.
   Under `--parallel` each quest is its own workflow, so a quest gets no `overlaps` hint and no
   `batch_warnings` check: the person compares the files of the pull requests before merging.
 - Speed: with merges on, each later quest can need one sync and one more bot round
-  for each sibling that merges first (up to 3 syncs). A batch of 3 does not finish 3
-  times faster.
+  for each sibling that merges first. With `--sequential` or the single-workflow fallback, up to 2 such syncs
+  for each quest do not count toward the limit of 3 syncs; with one workflow for each issue, all count. A batch of 3 does not finish 3 times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
   `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. This holds for a quest
   that waited for two or more unrelated earlier quests, and for a quest with no file list. In the default mode, a quest that shares a path with exactly one earlier
   quest is stacked (see "Stacked branches" below), and a quest that shares paths with two or
   more unrelated earlier quests waits for them to end, as before. After you merge one
-  pull request of a batch, run `/chaos:quest` again: the sync step brings the other pull
-  requests up to date.
+  pull request of a batch, run `/chaos:quest <n> <m> --sync-only`: it brings the other pull requests
+  up to date with no bot wait. The summary of each run lists the pull requests that are in conflict with
+  the base branch, with that command.
   `/chaos:dungeon-master` proposes such batches (see [Dungeon master](#dungeon-master)).
   In the single-workflow fallback with `--parallel`, when every quest that shares a path has merged, the line says
   `overlaps #<m> (merged): run /chaos:quest #<n> again`, because the quest was built
@@ -1172,7 +1216,7 @@ round with only parliament reviewers and no parliament findings can be missed.
 `bot_rounds` is the PR-wide count of bot reviews. In a recovered log it is the highest bot round file found, so it can be lower than the real count. The table shows recovered plan and build rounds as `at least <n> (stopped)`. When `recover` exits 2, the command
 runs `render --stop <code>` with no `--log`, which lists every value as `unknown`. Both
 renders get `--flagged` for each flagged step (#298); with no `--flagged`, the flagged results of a stopped run show as `unknown`. A resumed run posts a new log, and the
-moot uses the newest log of each issue. There is no log for `--dry-run`, for
+moot uses the newest log of each issue. There is no log for `--dry-run`, for a `--sync-only` run, for
 skipped issues, or when the Workflow tool is missing.
 
 ## Moot
@@ -1337,7 +1381,7 @@ is reserved for a later command. The `trial` keys are in
 | `commit.trailer` | `""` | A trailer for each commit. |
 | `pr.skill` | `""` | A skill that opens pull requests. Empty = plain `gh`. |
 | `pr.skill_answers` | `""` | Free text passed to that skill. |
-| `pr.closing_line` | `Closes #{n}` | First line of the pull request body. |
+| `pr.closing_line` | `Closes #{n}` | First line of the pull request body. A quest merges only when the body still holds it as a whole line. It must be one non-empty line with no single quote, backslash or control character and no space at either end; otherwise the default is used. |
 | `pr.draft` | `false` | Open as a draft. The review bot may run only on ready pull requests. A build that stops at the round limit always opens a draft. |
 | `pr.assignee` | `""` | Login to assign. |
 | `pr.labels` | `[]` | Labels to add. |

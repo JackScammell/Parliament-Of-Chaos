@@ -166,6 +166,12 @@ Checks (see --list-checks):
                              posts with gh pr comment --body-file, never copies
                              the reason text; the Quest log row of
                              docs/quest.md lists Bash(gh pr comment:*)
+ 21. quest-sync-only       — (#297) commands/quest.md names --sync-only in the
+                             argument-hint and in Options, sync_only in the
+                             Step 8 args, and the Step 9 conflict-list item
+                             names mergeable, CONFLICTING, UNKNOWN,
+                             already-merged and --sync-only, and prints
+                             nothing when no PR is CONFLICTING
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -3850,6 +3856,74 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
             rep.error(cp, f"quest-early-questions self-test: '{name}' gave {n} error(s), expected 1")
 
 
+_QUEST_CONFLICT_ITEM_RE = re.compile(r"\*\*List PRs in conflict\.\*\*.*?(?=^\d+[a-z]?\. |\Z)", re.S | re.M)
+
+
+def quest_sync_only_errors(text: str) -> list[str]:
+    """#297: pure check of the quest command text for --sync-only. Returns the error messages."""
+    errs: list[str] = []
+    hint = re.search(r"^argument-hint:.*$", text, re.M)
+    if hint is None or "--sync-only" not in hint.group(0):
+        errs.append("the argument-hint must name `--sync-only` (#297)")
+    opts = re.search(r"^## Options\b.*?(?=^## )", text, re.S | re.M)
+    if opts is None or "--sync-only" not in opts.group(0):
+        errs.append("Options must describe `--sync-only` (#297)")
+    step8 = re.search(r"^### Step 8\b.*?(?=^### Step 9\b|\Z)", text, re.S | re.M)
+    if step8 is None or "sync_only" not in step8.group(0):
+        errs.append("the Step 8 args must show `sync_only` (#297)")
+    item = _QUEST_CONFLICT_ITEM_RE.search(text)
+    if item is None:
+        errs.append("Step 9 must have the item `**List PRs in conflict.**` (#297)")
+        return errs
+    body = item.group(0)
+    for needle in ("mergeable", "CONFLICTING", "UNKNOWN", "already-merged", "--sync-only", "sync-needs-review", "`OPEN`"):
+        if needle not in body:
+            errs.append(f"the conflict-list item must name `{needle}` (#297)")
+    if "CONFLICTING" in body and "UNKNOWN" in body and "Print nothing when no PR is `CONFLICTING` or `UNKNOWN`" not in body:
+        errs.append("the conflict-list item must say 'Print nothing when no PR is `CONFLICTING` or `UNKNOWN`' (#297)")
+    if "wait 5 seconds once for all of them" not in body:
+        errs.append("the conflict-list item must say 'wait 5 seconds once for all of them' (one shared wait) (#297)")
+    return errs
+
+
+def check_quest_sync_only(root: Path, rep: Report) -> None:
+    """#297: the quest command documents --sync-only and the end-of-run conflict list."""
+    cp = "commands/quest.md"
+    path = root / cp
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    for e in quest_sync_only_errors(text):
+        rep.error(cp, e)
+    # Self-test: each defect below must make the detector report exactly one error.
+    if quest_sync_only_errors(text):
+        return
+    hint = re.search(r"^argument-hint:.*$", text, re.M).group(0)
+    opts = re.search(r"^## Options\b.*?(?=^## )", text, re.S | re.M).group(0)
+    step8 = re.search(r"^### Step 8\b.*?(?=^### Step 9\b|\Z)", text, re.S | re.M).group(0)
+    item = _QUEST_CONFLICT_ITEM_RE.search(text).group(0)
+
+    def swap(old: str, new: str) -> str:
+        return text.replace(old, new, 1)
+
+    cases = {
+        "argument-hint without --sync-only": swap(hint, hint.replace("--sync-only", "--syncing")),
+        "Options without --sync-only": swap(opts, opts.replace("--sync-only", "--syncing")),
+        "Step 8 args without sync_only": swap(step8, step8.replace("sync_only", "syncing")),
+        "no conflict-list heading": swap(item, item.replace("**List PRs in conflict.**", "**List PRs.**", 1)),
+    }
+    for needle, repl in (("mergeable", "mergexx"), ("CONFLICTING", "CLASHING"), ("UNKNOWN", "UNSURE"),
+                         ("already-merged", "already merged"), ("--sync-only", "--syncing"),
+                         ("sync-needs-review", "sync-xx"), ("`OPEN`", "`OPENED`"),
+                         ("Print nothing", "Print zero"),
+                         ("wait 5 seconds once for all of them", "wait 5 seconds for each of them")):
+        cases[f"conflict list without {needle}"] = swap(item, item.replace(needle, repl))
+    for name, bad in cases.items():
+        n = len(quest_sync_only_errors(bad))
+        if n != 1:
+            rep.error(cp, f"quest-sync-only self-test: '{name}' gave {n} error(s), expected 1")
+
+
 # --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
@@ -3880,6 +3954,7 @@ CHECKS = [
     ("gate-trial-split", "the Gate runs the two-copy trial test in its own job behind a path filter, and a tag run runs only release-version", check_gate_trial_split),
     ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
     ("quest-flag-step", "quest step 9 passes --flagged, posts with gh pr comment --body-file, never copies the reason; the Quest log row lists Bash(gh pr comment:*)", check_quest_flag_step),
+    ("quest-sync-only", "the quest command documents --sync-only and prints the PRs in conflict at the end of a run", check_quest_sync_only),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
