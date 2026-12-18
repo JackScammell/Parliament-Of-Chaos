@@ -926,7 +926,10 @@ const cases_ = [
     check('agent_calls counts every call', r.res.agent_calls === r.calls.length, r.res.agent_calls)
     const tests = r.find(/build r1: tests$/).prompt
     check('tests angle: mutations in a throwaway worktree', tests.includes('git -C /tmp/wt worktree add --detach /tmp/cq/issue-1/mut-r1 HEAD') && !/<wt>|<issue-dir>|<seq>/.test(tests.replace(`${NS} ${NS_DIR(1)}`, '')))
-    check('parliament prompt: 5-turn budget', /at most 5 turns/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt) && !/at most 5 turns/.test(tests))
+    const maxTurnsN = Number((readFileSync(new URL('../../agents/grumpy-code-reviewer.md', import.meta.url), 'utf8').match(/^maxTurns:\s*(\d+)/m) || [])[1])
+    const turnText = p => p.includes(`at most ${maxTurnsN} turns`) && p.includes(`Stop reading by turn ${maxTurnsN - 2}`)
+    check('parliament prompt: turn budget from maxTurns', maxTurnsN > 2 && turnText(r.find(/build r1: grumpy-code-reviewer$/).prompt) && !new RegExp(`at most ${maxTurnsN} turns`).test(tests))
+    check('parliament plan prompt: turn budget from maxTurns', turnText(r.find(/plan r1: grumpy-code-reviewer$/).prompt))
     check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge$/) === 1, r.q(1))
     check('happy merge: result line', r.q(1).line === '#1 → PR #100 merged after 1 bot rounds', r.q(1).line)
     const lg = r.q(1).log

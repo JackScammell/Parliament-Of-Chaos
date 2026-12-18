@@ -1686,7 +1686,7 @@ function setStage(q, s) {
   q.stage = s
 }
 // One more try when an agent returns no result. A plugin agent (agentType 'chaos:<name>',
-// maxTurns 5) can run out of turns before it returns, so its second try runs as
+// maxTurns 8) can run out of turns before it returns, so its second try runs as
 // general-purpose with its role file. fb = { q, stage, round } records the fallback.
 // tally (optional) counts the calls, retries included: the builder's calls.
 function roleFile(name) { return A.plugin_root ? `${A.plugin_root}/agents/${name}.md` : `agents/${name}.md of the Parliament of Chaos plugin` }
@@ -1989,6 +1989,8 @@ function councilAngles(stage) {
 }
 
 // #220: written turn budgets for council reviewers. Prompt text only: nothing enforces them.
+// #227: the plugin reviewers have maxTurns 8; the quest harness checks this value against the agent file.
+const PLUGIN_REVIEWER_TURNS = 8
 const COUNCIL_TURNS = { plan: 8, build: 10, cap: 40 }
 function councilTurns(ctx, a, mut) {
   const base = ctx.stage === 'plan' ? COUNCIL_TURNS.plan : COUNCIL_TURNS.build
@@ -2016,11 +2018,11 @@ function reviewPrompt(q, ctx, a, round) {
     ? `the plan at ${q.dir}/plans/plan.md (repository files: ${planRoot(q) || `${A.repo_path}, compare with origin/${q.base}`})`
     : `${ctx.stage === 'bot-fix' ? `the fix commits since ${ctx.since} on branch` : 'branch'} ${q.branchName} in ${q.wt}. The diff is in ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.diff and the changed files in ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}.files.${ctx.stage === 'bot-fix' ? ' Report only problems in the changed lines or problems that those lines cause. Read other files only to check a caller or a test of a changed line.' : ''} Read worktree files with Read and Grep${a.type === 'general-purpose' ? ', or with git show HEAD:<path>' : ''}. No fixer runs during this round.`
   const out = half === 'council' ? `Write your full review to ${q.dir}/reviews/${ctx.stage}-r${ctx.seq}-${a.key}.md.` : 'Return your review only through the result object.'
-  // Plugin reviewers have maxTurns 5 and no Bash: spend the turns on reads, then return.
+  // Plugin reviewers have maxTurns 8 and no Bash: spend the turns on reads, then return.
   const turns = String(a.type || '').startsWith('chaos:')
     ? (ctx.stage === 'plan'
-      ? '\nYou have at most 5 turns. Turn 1: Read the plan. Turn 2: Read at most 4 repository files it names in one parallel turn. Then return the result object.'
-      : '\nYou have at most 5 turns. Turn 1: Read the diff file and the files list together. Turn 2: Read at most 4 changed files in one parallel turn. Then return the result object.')
+      ? `\nYou have at most ${PLUGIN_REVIEWER_TURNS} turns. Turn 1: Read the plan. Turn 2: Read at most 4 repository files it names in one parallel turn. Stop reading by turn ${PLUGIN_REVIEWER_TURNS - 2}. Then return the result object.`
+      : `\nYou have at most ${PLUGIN_REVIEWER_TURNS} turns. Turn 1: Read the diff file and the files list together. Turn 2: Read at most 4 changed files in one parallel turn. Stop reading by turn ${PLUGIN_REVIEWER_TURNS - 2}. Then return the result object.`)
     : (half === 'council' ? `\nTurn budget: about ${councilTurns(ctx, a, mut)} turns. Write your review file and return the result object before you reach it.` : '')
   const built = ctx.stage !== 'plan'
   // #173: a build or bot-fix reviewer can run git, so it gets the stash guard too. It does not set

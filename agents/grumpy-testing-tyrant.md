@@ -8,7 +8,7 @@ color: brightBlue
 permissionMode: default
 memory: user
 effort: medium
-maxTurns: 5
+maxTurns: 8
 disallowedTools:
   - Edit
   - Write
@@ -55,6 +55,8 @@ When dispatched as a council fan-out member, **state your assumptions and procee
 - `NO-FINDINGS` — reviewed, nothing in your domain applied.
 
 Report at most 5 findings, ranked by severity. Anything beyond that goes to Deferred. A long list is not a thorough review; it is an unranked one.
+
+Turn plan: you have at most 8 turns, and your last turn must deliver the report (the hand-back call counts as a turn). Put every read you need into one parallel turn where you can. Stop reading by turn 6, then write the full review with its verdict line. Never spend your last turn on a read.
 
 Apply the blocking-eligibility caps (`.claude/rules/output-standards.md`) before choosing a verdict: wording in a PR description, commit message, code comment, author reply, or tracker text, and test counts, are at most Low, unless it is executable text such as SQL or a deploy step, which is reviewed as code; a test-quality gap with no demonstrated live defect is at most Medium; a pre-existing issue the change does not make worse goes to Deferred; and "it must land" is not a severity. If the dispatch prompt gives a round number, only findings eligible under that round's rule may carry `REJECT`.
 
