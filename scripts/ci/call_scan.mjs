@@ -11,13 +11,18 @@
 //   - A regex after a } that ends a block is misread.
 //   - A balanced misread (a regex read as division) can give a wrong receiver. `ok` only
 //     catches a misread that leaves the brackets unbalanced.
+//   - A { after ; or : or at the start of a statement is read as an object, so receiverAt can
+//     look through a real block.
+// Self-tests: the #262 cases in scripts/ci/quest_harness.mjs. Add a case there for every new form this scanner reads.
 // Every loop stops at the end of the input and every step moves i forward, so it cannot hang.
 
 const KEYWORDS = new Set(['if', 'while', 'for', 'switch', 'return', 'typeof', 'case', 'await', 'catch', 'function', 'new', 'delete', 'void', 'in', 'of', 'instanceof', 'throw', 'yield', 'do', 'else', 'with', 'class', 'extends', 'super', 'try', 'finally', 'default', 'var', 'let', 'const', 'import', 'export', 'async'])
 const BLOCK_KW = new Set(['else', 'try', 'finally', 'do'])
 const SHOWN = { paren: '(', bracket: '[', obj: '{', block: '{', tmpl: '`', dollar: '${' }
 
-export function callScan(src) {
+// target is the helper name whose uses are recorded as sites. Every use counts, not only target( calls,
+// so builderOpts?.(a) is not missed. A function declaration name is skipped.
+export function callScan(src, { target = 'builderOpts' } = {}) {
   const n = src.length
   const frames = []   // every frame: { kind, name, member, open, close }
   const stack = []    // indexes of the open frames
@@ -25,9 +30,19 @@ export function callScan(src) {
   const lineAt = off => { let l = 1; for (let k = 0; k < off && k < n; k++) if (src.charCodeAt(k) === 10) l++; return l }
   // prev: the previous significant token. t is ident, kw, num, str, tmpl, close, op.
   let prev = { t: 'op', v: '' }
-  let prev2 = prev
-  const setPrev = p => { prev2 = prev; prev = p }
+  const setPrev = p => { prev = p }
   const push = (kind, open, name = null, member = null) => { frames.push({ kind, name, member, open, close: Infinity }); stack.push(frames.length - 1) }
+  // The frames open just before the scan reads the character at pos: open < pos and close >= pos.
+  // From the innermost frame outward, skip { object frames. At the first other frame, give the
+  // name of a ( frame, or null for a block, [, ${ or template frame (or when none is open).
+  const receiverAt = pos => {
+    const open = frames.filter(f => f.open < pos && f.close >= pos).sort((a, b) => b.open - a.open)
+    for (const f of open) {
+      if (f.kind === 'obj') continue
+      return f.kind === 'paren' ? f.name : null
+    }
+    return null
+  }
   const top = () => (stack.length ? frames[stack[stack.length - 1]] : null)
   const fail = end => ({ ok: false, end, sites, receiverAt })
   const isStart = c => /[A-Za-z_$]/.test(c)
@@ -41,7 +56,7 @@ export function callScan(src) {
       // Template text.
       if (c === '\\') { i += 2; continue }
       if (c === '`') { t.close = i; stack.pop(); setPrev({ t: 'tmpl' }); i++; continue }
-      if (c === '$' && src[i + 1] === '{') { push('dollar', i); prev = { t: 'op', v: '${' }; i += 2; continue }
+      if (c === '$' && src[i + 1] === '{') { push('dollar', i); setPrev({ t: 'op', v: '${' }); i += 2; continue }
       i++
       continue
     }
@@ -97,6 +112,10 @@ export function callScan(src) {
       while (j < n && isPart(src[j])) j++
       const word = src.slice(i, j)
       const dotBefore = prev.t === 'op' && (prev.v === '.' || prev.v === '?.')
+      if (word === target && !(prev.t === 'ident' && prev.v === 'function')) {
+        const p = top()
+        sites.push({ offset: i, line: lineAt(i), receiver: p && p.kind === 'paren' && p.name ? p.name : null, via: p && p.kind === 'paren' ? p.member : null })
+      }
       setPrev({ t: 'ident', v: word, dotBefore })
       i = j
       continue
@@ -110,11 +129,6 @@ export function callScan(src) {
     }
     if (c === '(') {
       const plain = prev.t === 'ident' && !KEYWORDS.has(prev.v) && !prev.dotBefore
-      if (prev.t === 'ident' && prev.v === 'builderOpts' && !(prev2.t === 'ident' && prev2.v === 'function')) {
-        const p = top()
-        const recv = p && p.kind === 'paren' && p.name ? p.name : null
-        sites.push({ offset: i - 'builderOpts'.length, line: lineAt(i), receiver: recv, via: p && p.kind === 'paren' ? p.member : null })
-      }
       push('paren', i, plain ? prev.v : null, prev.t === 'ident' && prev.dotBefore ? prev.v : null)
       setPrev({ t: 'op', v: '(' })
       i++
@@ -134,7 +148,7 @@ export function callScan(src) {
       if (!ok) return fail(`stray '${c}' at line ${lineAt(i)}`)
       t2.close = i
       stack.pop()
-      if (t2.kind === 'dollar') prev = { t: 'op', v: '${' }
+      if (t2.kind === 'dollar') setPrev({ t: 'op', v: '${' })
       else setPrev({ t: 'close', v: c })
       i++
       continue
@@ -151,15 +165,4 @@ export function callScan(src) {
   }
   return { ok: true, end: null, sites, receiverAt }
 
-  // The frames open just before the scan reads the character at pos: open < pos and close >= pos.
-  // From the innermost frame outward, skip { object frames. At the first other frame, give the
-  // name of a ( frame, or null for a block, [, ${ or template frame (or when none is open).
-  function receiverAt(pos) {
-    const open = frames.filter(f => f.open < pos && f.close >= pos).sort((a, b) => b.open - a.open)
-    for (const f of open) {
-      if (f.kind === 'obj') continue
-      return f.kind === 'paren' ? f.name : null
-    }
-    return null
-  }
 }

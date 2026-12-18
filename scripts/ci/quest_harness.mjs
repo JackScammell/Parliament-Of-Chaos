@@ -3522,8 +3522,7 @@ cases_.push(['#173: a failed implementer makes one final read', async () => {
 const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
 const UNBALANCED = end => `#199: the source scan of quest.js did not end balanced (${end}); check 5 cannot read the file`
 // Returns the problems of source check 5 for one quest.js text: every builderOpts( call must be an argument of runCodeAgent or runFixer.
-const builderCallProblems = src => {
-  const scan = callScan(src)
+const builderCallProblems = (src, scan = callScan(src)) => {
   if (!scan.ok) return [UNBALANCED(scan.end)]
   const out = []
   if (scan.sites.length < 2) out.push(`#199: expected at least two builderOpts( call sites, found ${scan.sites.length}`)
@@ -3534,12 +3533,11 @@ const builderCallProblems = src => {
   return out
 }
 // The call that receives the sync: resolve options. Returns { problem, receiver }.
-const syncResolveReceiver = src => {
+const syncResolveReceiver = (src, scan = callScan(src)) => {
   const label = "L(q, 'sync: resolve')"
   const at = src.indexOf(label)
   if (at < 0) return { problem: 'the sync: resolve label was not found', receiver: null }
   if (at !== src.lastIndexOf(label)) return { problem: 'the sync: resolve label was found more than once', receiver: null }
-  const scan = callScan(src)
   if (!scan.ok) return { problem: UNBALANCED(scan.end), receiver: null }
   return { problem: null, receiver: scan.receiverAt(at) }
 }
@@ -3549,7 +3547,7 @@ cases_.push(['#262: call_scan.mjs reads strings, comments, regex and templates',
     'double-quoted string': ['"timed("'], 'single-quoted string': ["'timed('"], template: ['`timed(`'], regex: ['/timed\\(/'],
     'line comment': ['// timed('], 'block comment': ['/* timed( */'],
     'escaped quotes': ["'it\\'s timed('", '"say \\"timed(\\""'], 'regex class': ['/[/(]timed(/'],
-    'nested template': ['`${`${timed(q)}`}`'], 'escaped backtick': ['`a \\`timed( b`'],
+    'nested template': ['`${`}`}timed(`'], 'escaped backtick': ['`a \\`timed( b`'],
   }
   for (const [name, decoys] of Object.entries(forms)) {
     const src = `x = runCodeAgent(q,\n${decoys.join(',\n')},\nbuilderOpts(a))`
@@ -3566,6 +3564,13 @@ cases_.push(['#262: call_scan.mjs reads strings, comments, regex and templates',
   const s = callScan(b)
   const at = b.indexOf('L(')
   check('#262 scan: receiverAt at the L offset, at the ( and after the (', s.ok && s.receiverAt(at) === 'runCodeAgent' && s.receiverAt(at + 1) === 'runCodeAgent' && s.receiverAt(at + 2) === 'L', [s.receiverAt(at), s.receiverAt(at + 1), s.receiverAt(at + 2)])
+  for (const bad of [')', 'a]', '}', '(]', '[)']) {
+    const r = callScan(bad)
+    check(`#262 scan: stray close ${JSON.stringify(bad)} ends not ok`, r.ok === false && /stray/.test(r.end), r)
+  }
+  // Known limit (see the call_scan.mjs header): a regex after ) is read as division. Here that leaves the scan not ok, so check 5 fails closed. Update this when the limit is fixed.
+  const lim = callScan('if (x) /\\(/.test(y); runCodeAgent(q, p, builderOpts(a))')
+  check('#262 scan: known limit, a regex after ) is misread and the scan ends not ok', lim.ok === false, lim)
   for (const bad of ['`${', '/[abc', '/* ...', "'abc"]) {
     const r = callScan(bad)
     check(`#262 scan: unterminated ${JSON.stringify(bad)} ends not ok`, r.ok === false && r.end !== null, r)
@@ -3604,8 +3609,9 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   check('#199 source: the one stashDueSet call is inside function runCodeAgent(', /^\s*function runCodeAgent\(/.test(site), site)
   check('#199 source: runCodeAgent sets the flag (stashDueSet) before it starts the agent (timed)', site.includes('stashDueSet(STASH, q)') && site.indexOf('stashDueSet(') < site.indexOf('timed('), site)
   // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label.
-  const sync = syncResolveReceiver(text)
-  check(`#199 source: the sync: resolve label was found once and the scan ended balanced (${sync.problem})`, !sync.problem)
+  const real = callScan(text)
+  const sync = syncResolveReceiver(text, real)
+  check('#199 source: the sync: resolve label was found once and the scan ended balanced', !sync.problem, sync.problem)
   check('#199 source: sync: resolve starts through runCodeAgent, not timed', sync.receiver === 'runCodeAgent', sync.receiver)
   // Self-test of builderCallProblems on synthetic text, so check 5 is shown able to fail.
   const syn = (...ls) => builderCallProblems(ls.join('\n'))
@@ -3622,7 +3628,10 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   const ln = syn('y = runCodeAgent(q, p, builderOpts(b))', 'x = timed(q, p, builderOpts(a))', 'z = runFixer(q, p, builderOpts(c))')
   check('#262 self-test: the line number is the line of the wrong call', ln.length === 1 && /not timed\. Line 2\./.test(ln[0]), ln)
   one('an object argument is not a direct argument', ['runCodeAgent(q, p, o, { x: builderOpts(a) })'], /not a direct argument/)
-  one('a member call is not a plain call', ['x = obj.runCodeAgent(q, p, builderOpts(a))'], /not a direct argument/)
+  one('a member call is not a plain call', ['x = obj.runCodeAgent(q, p, builderOpts(a))'], /not a direct argument of a plain call \(it is inside \.runCodeAgent\( \)/)
+  one('an optional member call is not a plain call', ['x = obj?.runCodeAgent(q, p, builderOpts(a))'], /not a direct argument/)
+  one('an optional call of the helper is found and is a problem', ['x = timed(q, p, builderOpts?.(a))'], /not timed/)
+  one('an alias of the helper is not a direct argument', ['const bo = builderOpts', 'x = timed(q, p, bo(a))'], /not a direct argument/)
   one('a keyword before ( is not a call', ['if (builderOpts(a)) {}'], /not a direct argument/)
   one('an arrow body is not a direct argument', ['runCodeAgent(q, p, () => { const o = builderOpts(b); return timed(q, p, o) })'], /not a direct argument/)
   one('the real form with a conditional is clean', ['runFixer(q, p, plan ? opts : builderOpts(q, opts), { tally: x })'], null, 0)
@@ -3633,11 +3642,14 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   check('#262 self-test: sync resolve inside runCodeAgent', sr("runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").receiver === 'runCodeAgent')
   check('#262 self-test: sync resolve inside timed with a runCodeAgent template nearby', sr("timed(q, `${runCodeAgent(q, p, o)}`, { label: L(q, 'sync: resolve') })").receiver === 'timed')
   check('#262 self-test: sync resolve after a comment line uses raw offsets', sr('// a comment line', "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").receiver === 'runCodeAgent')
+  check('#262 self-test: sync resolve inside an arrow body block has no receiver', sr("runCodeAgent(q, p, () => { const o = { label: L(q, 'sync: resolve') }; return timed(q, p, o) })").receiver === null)
+  check('#262 self-test: sync resolve inside a template ${ } has no receiver', sr("runCodeAgent(q, p, `${L(q, 'sync: resolve')}`)").receiver === null)
+  check('#262 self-test: a missing sync resolve label is a problem', /not found/.test(sr('runCodeAgent(q, p, o)').problem || ''))
+  check('#262 self-test: an unbalanced source around sync resolve is a problem', /did not end balanced/.test(sr("runCodeAgent(q, { label: L(q, 'sync: resolve') }").problem || ''))
   check('#262 self-test: a comment that quotes the label is found more than once', /more than once/.test(sr("// L(q, 'sync: resolve')", "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").problem || ''))
   // The real file: pin the sites. A change to the builderOpts( sites in quest.js must update this pin on purpose.
-  const real = callScan(text)
   check('#262 source: the real quest.js has two builderOpts( sites, runFixer then runCodeAgent (update this pin when the sites change)', real.ok && real.sites.length === 2 && real.sites.map(s => s.receiver).join() === 'runFixer,runCodeAgent', real.sites)
-  const bad = builderCallProblems(text)
+  const bad = builderCallProblems(text, real)
   check(`#199 source: ${bad.join(' | ')}`, bad.length === 0, bad)
 }])
 cases_.push(['#173: a plan fix round makes no final read', async () => {
