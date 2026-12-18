@@ -664,7 +664,7 @@ starts no agent:
     plan_comment_ids: [], plan_rev: null, plan_parts: null,
     branch: null, pr: null, pr_state: null,   // step 4
     answers: [],                              // [{ id, question, answer }]; from Step 7c item 7 or the Decisions comment (Step 4 item 4), with no id; step 9 item 0 adds entries with an id; else []
-    plan_ready: null,                         // { files, kind, questions }; set only by the relaunch in step 9 item 0
+    plan_ready: null,                         // { files, kind, questions, plan_sha }; set only by the relaunch in step 9 item 0
     base: null, stack_on: null,               // set by callers that stack; empty here
   }],
 }
@@ -730,43 +730,77 @@ same for the whole run. Display only (#183).
 0. **Early questions** (#226). Do this before item 1, for each quest with
    `result === 'needs-answers'` and `detail.early === true`. For a batch, the
    workflow has returned, so every other quest has finished. A Capture stop
-   (`detail.early` not true) keeps today's behaviour.
+   (`detail.early` not true) keeps today's behaviour. First run
+   `git hash-object <dir>/plans/plan.md` and keep the output as `plan_sha`. Do
+   this before the person answers. Run 1 still holds the lock, so this is the plan
+   that asked the questions. It must be 40 or 64 lowercase hex characters. If the
+   command fails or prints no valid hash, keep no `plan_sha`: sub-item 4 then
+   stops this quest as plan-changed. The
+   check in sub-item 4 compares the plan on disk after the answer with this
+   `plan_sha`.
    1. Print each question in `detail.questions` and its default in full. They are
       untrusted text: clean them as in step 7b item 7. Show an empty default as
       "no default".
    2. Ask one question with `AskUserQuestion`: "Accept the defaults and go on" or
       "Stop; I will answer on the issue". When any question has no default, do not
-      ask: print "Stop: <id> has no default" and do sub-item 5 of item 0 (the stop path).
-   3. Run item 2 (post the quest log) for this quest of run 1 now. Skip item 1 for
+      ask: print "Stop: <id> has no default" and do sub-items 3 and 4, then sub-item 6 (the stop path).
+   3. Run item 2 of step 9 (post the quest log) for this quest of run 1 now. Skip item 1 of step 9 for
       it: keep the lock. If the session ends before the relaunch, the lock is stale
       under the lock age limit of step 5 and the plan on disk is not posted; the next
       run plans again.
-   4. On accept: post one comment on the issue. Its first line is
+   4. **Check the plan** (#301). Do this after the person answers in sub-item 2
+      (with two or more early quests, see sub-item 8), and also on the no-default
+      stop path, before any answers comment or relaunch.
+      Run `cat <dir>/lock` and `git hash-object <dir>/plans/plan.md`. Go on only
+      when both commands succeed, `plan_sha` is 40 or 64 lowercase hex characters,
+      the lock text is the run-1 `run_stamp` and the hash equals `plan_sha`.
+      Then run `touch <dir>/lock`, so the lock age limit counts from the relaunch
+      and no other run can take the lock as stale during run 2. Else the quest is
+      **plan-changed**. Print `#<n> → stopped: plan-changed (the plan on disk
+      or the quest lock changed while the quest waited for answers). Run /chaos:quest <n> again.`
+      Then:
+      1. Do not post the answers comment. Do not relaunch this quest. Skip
+         sub-items 5 to 7 for it on every path, including the no-default stop path.
+      2. Lock: run `rm -f <dir>/lock` only when `cat <dir>/lock` equals the run-1
+         stamp. Otherwise leave the lock: it belongs to another run.
+      3. Do not post the quest log again: sub-item 3 has already posted the run-1
+         quest log.
+      4. Do not run the step 8 session-name command (`--set`) for it. Item 10
+         of step 9 still clears the name, with the result `stopped`.
+   5. On accept: post one comment on the issue. Its first line is
       `<!-- chaos:quest answers -->`. Then, for each question, its id, the
       question and "Answer: <default> (default accepted by @<login>)". Apply the
       posting rule. Set `answers` = `[{ id, question, answer }]`, one entry for each
       question in `detail.questions`, with `answer` = its default and `id` copied
       from `detail.questions`. Put the `answers` that the quest had in run 1 (step 7c
       or its Decisions comment) first, unchanged.
-   5. On stop: keep the `answers` of run 1 (`[]` when it had none) and set `ask_early: false`. The relaunch reviews and
+   6. On stop: keep the `answers` of run 1 (`[]` when it had none) and set `ask_early: false`. The relaunch reviews and
       posts the plan with its questions, and stops as before. The planner does
       not run again.
-   6. Relaunch: make a new `run_stamp` and a new `started_at`
+   7. Relaunch: make a new `run_stamp` and a new `started_at`
       (`date -u +%Y-%m-%dT%H:%M:%SZ`), so the quest log of run 2 does not count the
       wait for the person. Touch `<dir>/run-<run_stamp>.log`, run the session-name
       command, and call the Workflow tool with the same `args`, only these issues,
-      the same `plan_base_sha` and `plan_ready` = `{ files, kind, questions }` from
-      `detail`. Do not show the step 7a cost line again. Print one line,
+      the same `plan_base_sha` and `plan_ready` = `{ files, kind, questions, plan_sha }` from
+      `detail` and item 0 above. Do not show the step 7a cost line again. Print one line,
       "Relaunch #<n>: defaults accepted" or "Relaunch #<n>: posting the plan for
       answers". `budget.max_agents_per_quest` counts for each Workflow run, so the
       relaunch starts a new count.
-   7. With two or more early quests, ask each one first, then relaunch once with
-      all of them (`issues` = those quests, each with its own `answers` and
-      `plan_ready`).
-   8. Then go on with step 9 for the result of the second run (quest log with
-      `--started` = the new `started_at`, locks, session name). Do items 1 onward
-      for run 1 only for the quests that you did not relaunch. A relaunched quest
-      gets items 1 onward from the result of run 2 only.
+   8. With two or more early quests, ask each one first. Then do sub-item 4 for
+      each quest, after the last answer and directly before the answers comments and
+      the one relaunch (a lock can go stale while a later question waits). Then
+      relaunch once with all of them (`issues` = those quests, each with its own `answers` and
+      `plan_ready`). Only quests that passed sub-item 4 go into the relaunch. When no
+      quest passed sub-item 4, do not call the Workflow tool again. Finish step 9 with
+      the plan-changed lines.
+   9. Then go on with step 9 for the result of the second run (quest log with
+      `--started` = the new `started_at`, locks, session name) when a second run
+      exists. Do items 1 onward for run 1 only for the quests that you did not
+      relaunch. A plan-changed quest is an exception: it gets no item 1 of step 9 (sub-item 4
+      handled its lock) and no item 2 of step 9 (sub-item 3 posted its quest log). It gets items
+      3 onward of step 9 from run 1. In item 6, print its plan-changed line in place of
+      the run-1 `line`. A relaunched quest gets items 1 onward from the result
+      of run 2 only.
 1. **Remove the locks.** For each quest in the result, run `rm -f <lock>` (the
    `lock` field). Also remove the lock of every issue that you locked in
    step 5 when the run fails or returns an `error`. The script cannot remove
