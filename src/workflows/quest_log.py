@@ -60,6 +60,10 @@ UNKNOWABLE = {
     "round_seconds": "Round times", "verdicts": None, "bot_verdicts": None, "low_limits": None,
 }
 
+# The names recover reads from the run folder. Every other name stays unknown.
+RECOVERABLE = {"pr", "unpushed_fixes", "last_stage", "loops_plan", "loops_build", "bot_rounds"}
+assert RECOVERABLE <= set(UNKNOWABLE)
+
 
 def log_code(text):
     """The text before the first colon when it fits the rule, else "other". None stays None."""
@@ -233,7 +237,8 @@ def table(o):
 
     def rounds(stage):
         e = loops[stage]
-        return ", ".join("{} ({})".format(x["rounds"], x["reason"]) for x in e) or "none"
+        # A recovered loop has no reviewer count: the number is the last file found, not a final count.
+        return ", ".join("{}{} ({})".format("at least " if x["reviewers"] is None and x["reason"] == "stopped" else "", x["rounds"], x["reason"]) for x in e) or "none"
 
     run = "unknown" if o["run_seconds"] is None else _minutes(o["run_seconds"])
     stages = ", ".join("{} {}".format(k, _minutes(v)) for k, v in o["stage_seconds"].items()) or "none"
@@ -370,7 +375,7 @@ def recover(folder, stamp, started, code, pr, unpushed):
     if unpushed not in ("yes", "no", "unknown"):
         return None, "recover: bad --unpushed"
     raw = stop_log(code)
-    unknown = set(raw["unknown"]) - {"pr", "unpushed_fixes", "last_stage", "loops_plan", "loops_build", "bot_rounds"}
+    unknown = set(raw["unknown"]) - RECOVERABLE
     last = None
     seen = set()
     try:

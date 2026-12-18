@@ -157,19 +157,19 @@ def rec(name, files, pr="292", unpushed="yes", **kw):
     return r, raw, dict(l.strip("| ").split(" | ", 1) for l in render(raw).split("\n") if l.startswith("| ") and not l.startswith("| Item"))
 r, raw, t = rec("rc1", ["reviews/plan-r1-a.md", "reviews/plan-r2-a.md", "reviews/build-r1-a.md", "bot/round-3.md"])
 tv = lambda k: t[k].strip(" |")
-check("recover: stage, rounds, bot rounds, PR and unpushed", r.returncode == 0 and raw["last_stage"] == "build" and tv("Last stage") == "build" and tv("Rounds: plan") == "2 (stopped)"
-      and tv("Rounds: build") == "1 (stopped)" and tv("Rounds: bot-fix") == "unknown" and tv("Bot rounds") == "3" and tv("PR") == "#292"
+check("recover: stage, rounds, bot rounds, PR and unpushed", r.returncode == 0 and raw["last_stage"] == "build" and tv("Last stage") == "build" and tv("Rounds: plan") == "at least 2 (stopped)"
+      and tv("Rounds: build") == "at least 1 (stopped)" and tv("Rounds: bot-fix") == "unknown" and tv("Bot rounds") == "3" and tv("PR") == "#292"
       and tv("Unpushed local commits") == "yes" and raw["outcome"] == "stopped" and raw["stop_reason"] == "stopped-by-person", (r.stderr, t))
 check("recover: every value it cannot read is unknown", all(tv(k) == "unknown" for k in ("Fallbacks", "Crashes", "Trial times", "Files times", "Round times", "Known limits", "Time per stage")), t)
 check("recover writes mode 0600", oct(os.stat(os.path.join(work, "rc1", "quest-log.json")).st_mode & 0o777) == "0o600")
 r, raw, t = rec("rc2", ["reviews/plan-r1-a.md", "reviews/plan-r3-a.md"])
-check("recover: a gap does not lower the round count", t["Rounds: plan"].strip(" |") == "3 (stopped)", t)
+check("recover: a gap does not lower the round count", t["Rounds: plan"].strip(" |") == "at least 3 (stopped)", t)
 r, raw, t = rec("rc3", ["reviews/build-r2.diff"])
-check("recover: a diff file counts as a build round", t["Rounds: build"].strip(" |") == "2 (stopped)", t)
+check("recover: a diff file counts as a build round", t["Rounds: build"].strip(" |") == "at least 2 (stopped)", t)
 r, raw, t = rec("rc4", ["reviews/plan-r2-parliament.json"])
-check("recover: parliament findings count as a plan round", t["Rounds: plan"].strip(" |") == "2 (stopped)", t)
+check("recover: parliament findings count as a plan round", t["Rounds: plan"].strip(" |") == "at least 2 (stopped)", t)
 r, raw, t = rec("rc5", ["reviews/plan-r1-a.md", "reviews/plan-r2-a.md"], old=("reviews/plan-r2-a.md",))
-check("recover: a file older than --started is not counted", r.returncode == 0 and t["Rounds: plan"].strip(" |") == "1 (stopped)", t)
+check("recover: a file older than --started is not counted", r.returncode == 0 and t["Rounds: plan"].strip(" |") == "at least 1 (stopped)", t)
 d = mk("rcx", [])
 r, raw, t = rec("rc6", [], stages=None)
 check("recover: no run log gives last_stage unknown", "last_stage" in raw["unknown"] and t["Last stage"].strip(" |") == "unknown", raw)
