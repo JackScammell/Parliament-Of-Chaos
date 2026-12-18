@@ -134,7 +134,13 @@ Checks (see --list-checks):
                              FORK_ORCHESTRATOR_RE; README.md and
                              parliament-optimize.md do not tell reviewers to
                              set background: true
- 17. gate-trial-split        — (#224) in .github/workflows/gate.yml the
+ 17. quest-early-questions — (#226) commands/quest.md Step 9 names
+                             AskUserQuestion, ask_early, plan_ready, the
+                             <!-- chaos:quest answers --> marker and "no
+                             default"; the relaunch item sets a new started_at;
+                             "keep the lock" comes before "Relaunch:"; Step 9
+                             and the args block show { id, question, answer }
+ 18. gate-trial-split        — (#224) in .github/workflows/gate.yml the
                              trial-fixture job runs the two-copy trial test
                              behind steps.need.outputs.decision == 'run'; the
                              need step writes decision= to $GITHUB_OUTPUT and
@@ -3533,6 +3539,36 @@ def check_command_agents(root: Path, rep: Report) -> None:
                           "add the Lead agent tools note")
 
 
+def check_quest_early_questions(root: Path, rep: Report) -> None:
+    """#226: the quest command asks early questions, keeps the lock, sends answers with ids."""
+    cp = "commands/quest.md"
+    path = root / cp
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    m = re.search(r"^### Step 9\b.*?(?=^### Step 10\b|\Z)", text, re.S | re.M)
+    if m is None:
+        rep.error(cp, "no Step 9 section found")
+        return
+    step9 = m.group(0)
+    for needle in ("AskUserQuestion", "ask_early", "plan_ready", "<!-- chaos:quest answers -->", "no default"):
+        if needle not in step9:
+            rep.error(cp, f"Step 9 must name `{needle}` (early questions, #226)")
+    # Load-bearing phrases: "Relaunch:", "keep the lock", "no default", "started_at".
+    rl = re.search(r"Relaunch:.*?(?=\n\s*\d+\.\s|\Z)", step9, re.S)
+    if rl is None or "started_at" not in rl.group(0):
+        rep.error(cp, "the Step 9 relaunch item must set a new `started_at`")
+    keep = step9.find("keep the lock")
+    relaunch = step9.find("Relaunch:")
+    if keep < 0 or relaunch < 0 or keep > relaunch:
+        rep.error(cp, "Step 9 must say 'keep the lock' before the relaunch item")
+    shape = "{ id, question, answer }"
+    if shape not in step9:
+        rep.error(cp, f"Step 9 must show the answers shape `{shape}`")
+    if shape not in text.split("### Step 9", 1)[0]:
+        rep.error(cp, f"the args block must show the answers shape `{shape}`")
+
+
 # --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
@@ -3559,6 +3595,7 @@ CHECKS = [
     ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh and findings_fixture.sh", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
+    ("quest-early-questions", "the quest command asks early questions, keeps the lock and sends answers with ids", check_quest_early_questions),
     ("gate-trial-split", "the Gate runs the two-copy trial test in its own job behind a path filter, and a tag run runs only release-version", check_gate_trial_split),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
