@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest: the quest no longer asks the review bot to review a commit it already reviewed (#223).** The rerun comment is posted only after a new commit. When every bot finding becomes a Known limit and there is no new commit, the bot round ends `known-limits` with no rerun comment. The quest posts `/council --force` when the bot gave no readable findings, when a fix round made no commit but left findings open, and for a resumed round-limit draft. Release this quest change before the review bot skips same-commit requests.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed
