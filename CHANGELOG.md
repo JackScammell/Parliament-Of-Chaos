@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the approved plan, which accepted `WebFetch` as a risk. Known limit: a small dedicated
   read-only agent for the file guess would avoid this.
 - **/chaos:quest: a sync that a sibling merge of the same run caused does not count toward the limit of 3 (#297).** With `merge.allowed: true`, a quest has up to 2 such uncounted syncs (`SIBLING_SYNC_MAX`). Each one still starts a bot round, which counts toward `bot.max_rounds` and `merge.max_bot_rounds`. The quest result has the new fields `syncs` and `sibling_syncs`.
+- **/chaos:quest test: the run limit is tested with two quests at the same time (#214).** The new case shows that the run limit keeps back one build start for each running quest, and that the quest limit keeps back only one. Only the test harness changes.
 
 ### Fixed
 

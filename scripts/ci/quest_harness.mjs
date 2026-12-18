@@ -4562,6 +4562,22 @@ cases_.push(['#183 budget run: a quest at the run limit makes no plan call', asy
   check('run limit at plan: #1 plans, #2 makes no plan, capture or draft call', r.has(/#1 plan: planner$/) && !r.has(/#2 (plan|capture)/), r.calls.map(c => c.label))
   check('run limit at plan: #2 stops on the run agent limit', r.q(2).result === 'budget' && r.q(2).detail.limit === 'run-agents', r.q(2))
 }])
+cases_.push(['#214 budget run: two quests at once keep back one round each', async () => {
+  const two = [{ n: 1 }, { n: 2 }]
+  const rules = [[/#2 plan: planner$/, { files: ['src/b.js'], open_questions: 0, kind: 'code' }]]
+  const base = await run(two, {}, rules)
+  const W = base.idx(/#1 worktree$/), B = BUILD_R_()
+  check('run limit at build: the two quests overlap, #2 builds before #1 ships', W >= 0 && base.idx(/#2 worktree$/) > W && base.idx(/#2 worktree$/) < base.idx(/#1 ship/), base.calls.map(c => c.label))
+  // Both build checks run with W calls used: #1 with one quest running, #2 with two. So #2 needs W + 2 * B for the run limit, but only one B for its quest limit.
+  const pass = await run(two, { budget: { max_agents: W + 2 * B } }, rules)
+  check('run limit at build: room for two build starts lets both quests start their worktree', pass.has(/#1 worktree$/) && pass.has(/#2 worktree$/), pass.calls.map(c => c.label))
+  const stop = await run(two, { budget: { max_agents: W + 2 * B - 1 } }, rules)
+  check('run limit at build: one call less stops #2 before its worktree', stop.has(/#1 worktree$/) && !stop.has(/#2 worktree$/), stop.calls.map(c => c.label))
+  check('run limit at build: #2 stops on the run agent limit', stop.q(2).result === 'budget' && stop.q(2).detail.limit === 'run-agents', stop.q(2))
+  const P_ = Math.max(before(base, /#1 worktree$/), before(base, /#2 worktree$/, 2))
+  const quest = await run(two, { budget: { max_agents_per_quest: P_ + B } }, rules)
+  check('quest limit at build: one build start of room is enough, also with two quests running', quest.has(/#1 worktree$/) && quest.has(/#2 worktree$/), quest.calls.map(c => c.label))
+}])
 cases_.push(['#183 budget build: no worktree when the build reserve is not free', async () => {
   const base = await run(ONE)
   check('build check: the worktree call comes right before the implementer in the base run', base.idx(/#1 build: implement$/) === base.idx(/#1 worktree$/) + 1, base.calls.map(c => c.label))
