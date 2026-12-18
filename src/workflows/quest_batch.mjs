@@ -8,7 +8,7 @@
 //
 // Usage:
 //   node quest_batch.mjs order --files <json> [--append-only <json list>] [--mode default|parallel]
-//   node quest_batch.mjs next --state <file>
+//   node quest_batch.mjs next --state <file> [--started-at <iso>] [--now <iso>]
 //
 // order prints one JSON line for each issue: { n, parents, stack_on, waits_for, after }.
 //   parents    the earlier issues that share a non-append-only path with the issue
@@ -64,6 +64,12 @@ export function orderPlan(issues, { appendOnly = [], mode = 'default' } = {}) {
 const lastDone = (flows, n) => flows.filter(f => f.n === n).every(f => f.status === 'done')
 const started = (flows, n, kind) => flows.some(f => f.n === n && f.kind === kind)
 const flowOf = (flows, n, kind) => flows.find(f => f.n === n && f.kind === kind)
+// #165: the whole minutes between two ISO times (UTC), or null when either is not a time.
+function minutesBetween(a, b) {
+  const x = Date.parse(a)
+  const y = Date.parse(b)
+  return Number.isNaN(x) || Number.isNaN(y) ? null : Math.max(0, Math.floor((y - x) / 60000))
+}
 const money = v => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
 // The parent is green when its build workflow shipped, no round limit stopped it, and its trial passed on the
@@ -79,7 +85,8 @@ export function parentGreen(res) {
 
 // state = {
 //   mode: 'default' | 'parallel' | 'sequential', append_only: [paths],
-//   budget: { max_usd: number|null, max_agents: int },
+//   budget: { max_usd: number|null, max_agents: int, max_minutes: int|null },
+//   started_at, now: ISO times (the command's Step 5 started_at and the date now) for budget_share.minutes (#165)
 //   issues: [{ n, start }]                       in run order; start is plan, capture, review or bot
 //   flows: [{ n, kind: 'plan'|'resumed'|'full'|'build'|'bot', status: 'running'|'done', result, share }]
 //        result = the quest entry that the workflow returned ({ result, files, head, round_limit, pr, branch, trial, use, ... })
@@ -183,6 +190,11 @@ export function nextStep(state) {
   // issues have stopped, so the command must record every share.
   const maxUsd = budget.max_usd === undefined ? null : budget.max_usd
   const maxAgents = budget.max_agents === undefined ? 500 : budget.max_agents
+  // #165: the time left of the run is not split between workflows: each workflow gets the whole time left. The minutes of the issue
+  // that earlier workflows used (use.minutes of each result, null counts as 0) are carried in used.quest.minutes.
+  const maxMinutes = budget.max_minutes === undefined ? null : budget.max_minutes
+  const gone = maxMinutes === null ? null : minutesBetween(state.started_at, state.now)
+  const leftMinutes = maxMinutes === null || gone === null ? null : Math.max(0, maxMinutes - gone)
   const parts = Math.max(1, issues.length)
   const equal = { usd: maxUsd === null ? null : maxUsd / parts, agents: Math.floor(maxAgents / parts) }
   const running = flows.filter(f => f.status === 'running').map(f => {
@@ -197,10 +209,10 @@ export function nextStep(state) {
   const leftAgents = Math.max(0, maxAgents - usedCalls - heldAgents)
   const runUse = { calls: usedCalls, usd: doneUse.length ? usedUsd : null }
   start.forEach((s, k) => {
-    s.budget_share = { usd: leftUsd === null ? null : leftUsd / needing, agents: Math.floor(leftAgents / needing) }
+    s.budget_share = { usd: leftUsd === null ? null : leftUsd / needing, agents: Math.floor(leftAgents / needing), minutes: leftMinutes }
     // The use of the earlier workflows of the same issue (each a delta, so the sum is the real count).
     const mine = doneUse.filter(f => f.n === s.n)
-    s.used = { quest: { calls: mine.reduce((a, f) => a + (f.result.use.calls || 0), 0), usd: mine.length ? mine.reduce((a, f) => a + money(f.result.use.usd), 0) : null }, run: runUse }
+    s.used = { quest: { calls: mine.reduce((a, f) => a + (f.result.use.calls || 0), 0), usd: mine.length ? mine.reduce((a, f) => a + money(f.result.use.usd), 0) : null, minutes: mine.reduce((a, f) => a + (Number.isInteger(f.result.use.minutes) ? f.result.use.minutes : 0), 0) }, run: runUse }
     s.sweep = k === 0 && !flows.length
     s.trial_in = s.trial_in || null
   })
@@ -240,10 +252,15 @@ function main(argv) {
     if (cmd === 'next') {
       const raw = flagValue(argv, '--state')
       if (raw === undefined) throw new Error('next needs --state <file>')
-      console.log(JSON.stringify(nextStep(readJson(raw, '--state'))))
+      const st = readJson(raw, '--state')
+      const sa = flagValue(argv, '--started-at')
+      const nw = flagValue(argv, '--now')
+      if (sa !== undefined) st.started_at = sa
+      if (nw !== undefined) st.now = nw
+      console.log(JSON.stringify(nextStep(st)))
       return 0
     }
-    throw new Error('usage: quest_batch.mjs order --files <json> | next --state <file>')
+    throw new Error('usage: quest_batch.mjs order --files <json> | next --state <file> [--started-at <iso>] [--now <iso>]')
   } catch (e) {
     console.error(e.message)
     return 2

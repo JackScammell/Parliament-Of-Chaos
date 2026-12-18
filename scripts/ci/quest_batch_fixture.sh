@@ -234,6 +234,24 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const bad = spawnSync('node', [path, 'next'], { encoding: 'utf8' })
   check('next CLI: no --state -> exit 2', bad.status === 2)
 }
+{
+  // #165: the run time left, and the minutes of the issue that earlier workflows used
+  const one = [{ n: 1, start: 'plan' }]
+  const t0 = nextStep(st(one, [], { budget: { max_usd: 30, max_agents: 500, max_minutes: 240 }, started_at: '2026-01-01T09:00:00Z', now: '2026-01-01T10:10:00Z' }))
+  check('#165 next minutes: max_minutes 240, started-at 09:00, now 10:10 -> budget_share.minutes 170', t0.start[0].budget_share.minutes === 170, t0.start)
+  const t1 = nextStep(st(one, [], { started_at: '2026-01-01T09:00:00Z', now: '2026-01-01T10:10:00Z' }))
+  check('#165 next minutes null: max_minutes null -> budget_share.minutes null', t1.start[0].budget_share.minutes === null, t1.start)
+  const t2 = nextStep(st(one, [], { budget: { max_usd: 30, max_agents: 500, max_minutes: 60 }, started_at: '2026-01-01T09:00:00Z', now: '2026-01-01T11:00:00Z' }))
+  check('#165 next minutes: the time left is at least 0', t2.start[0].budget_share.minutes === 0, t2.start)
+  const pf = [{ n: 1, kind: 'plan', status: 'done', result: Object.assign(planned(1, ['a.js']), { use: { calls: 10, usd: 1, minutes: 25 } }) }]
+  const b1 = nextStep(st(one, pf, { budget: { max_usd: 30, max_agents: 500, max_minutes: 240 }, started_at: '2026-01-01T09:00:00Z', now: '2026-01-01T09:30:00Z' }))
+  check('#165 next used minutes: a returned plan workflow with use.minutes 25 -> the build args have used.quest.minutes 25', b1.start.length === 1 && b1.start[0].kind === 'build' && b1.start[0].used.quest.minutes === 25 && b1.start[0].budget_share.minutes === 210, b1.start)
+  const pn = [{ n: 1, kind: 'plan', status: 'done', result: Object.assign(planned(1, ['a.js']), { use: { calls: 10, usd: 1, minutes: null } }) }]
+  const b2 = nextStep(st(one, pn, {}))
+  check('#165 next used minutes: a null use.minutes counts as 0', b2.start[0].used.quest.minutes === 0, b2.start)
+  const cli = spawnSync('node', [path, 'next', '--state', JSON.stringify(st(one, [], { budget: { max_usd: null, max_agents: 500, max_minutes: 100 } })), '--started-at', '2026-01-01T09:00:00Z', '--now', '2026-01-01T09:40:00Z'], { encoding: 'utf8' })
+  check('#165 next CLI: --started-at and --now give budget_share.minutes 60', cli.status === 0 && JSON.parse(cli.stdout).start[0].budget_share.minutes === 60, cli)
+}
 console.log(`quest batch fixture: ${n - fails}/${n} checks passed`)
 process.exit(fails ? 1 : 0)
 JS
