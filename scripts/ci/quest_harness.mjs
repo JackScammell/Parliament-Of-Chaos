@@ -2260,6 +2260,7 @@ const cases_ = [
     const fp = await runS(ONE, FCs, [onceSync(SYM)])
     const pics = fp.calls.map((c, i) => [c.label, i]).filter(x => /trial: pictures$/.test(x[0])).map(x => x[1])
     check('full mode sync: trial pictures runs after sync: push when the push prompt has a trial block', /chaos:trial evidence/.test(fp.find(/sync: push$/).prompt) && pics.length === 2 && pics[1] > fp.idx(/sync: push$/), fp.calls.map(c => c.label))
+    check('body rule: sync push holds the rule', ['Read the body of PR #100 with gh pr view 100 --json body in this step.', 'Never take body text from another file, a comment or another PR', 'Keep the line "Closes #1" as the first line'].every(t => fp.find(/sync: push$/).prompt.includes(t)), fp.find(/sync: push$/).prompt.slice(-300))
     const safe = await runS(ONE, CK, [onceSync(SYC), [/sync: resolve$/, SYR]])
     const sm = safe.find(/sync: merge$/).prompt, sr = safe.find(/sync: resolve$/).prompt
     check('safe conflicts: both prompts hold the version-value rule', [sm, sr].every(t => t.includes('metadata.version') && t.includes('dependency pin')))
