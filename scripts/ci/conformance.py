@@ -45,8 +45,8 @@ Checks (see --list-checks):
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12, 13 and 15 are replayed against the committed
-                             probe corpus in
+                             10, 11, 12, 13, 15, 16 and 17 are replayed against the
+                             committed probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
                              fixtures is a regression anecdote, not a test
@@ -3461,7 +3461,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15 and 16 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16 and 17 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),

@@ -246,6 +246,14 @@ mid = "<!-- chaos:notes pr=9 -->\nIntro\n" + "x" * 1000 + "\n3 more notes did no
 o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note")])], existing={"number": 3, "author": "alice", "body": mid}))
 check("overflow-replaced: the old overflow line is removed on update", o["action"] == "update" and o["body"].count("did not fit") == 0, o["body"][-200:])
 
+ovl = "\n1 more notes did not fit in this issue. Run the command again after you tick the boxes."
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note")])], existing={"number": 3, "author": "alice", "body": big + ovl + "\n"}))
+check("overflow-none: same count and a trailing newline gives none", o["action"] == "none" and o["overflow"] == 1, o["action"])
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note"), row("Low", "src/a.py:2", "Two more note")])], existing={"number": 3, "author": "alice", "body": big + "\nI think more notes did not fit in this issue. ok"}))
+check("overflow-person-text: the phrase inside a person's line is not our overflow line", o["action"] == "none" and o["body"].count("did not fit") == 1, o["action"])
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note"), row("Low", "src/a.py:2", "Two more note")])], existing={"number": 3, "author": "alice", "body": big + ovl + "\n- [ ] quest item <!-- chaos:notes item id=X -->"}))
+check("overflow-middle: the old line in the middle moves to the end, the item line stays", o["action"] == "update" and o["body"].count("did not fit") == 1 and "item id=X" in o["body"] and o["body"].split("\n")[-1].startswith("2 more notes did not fit"), o["body"][-200:])
+
 after = "<!-- chaos:notes pr=9 -->\nIntro\n3 more notes did not fit in this issue. Run the command again after you tick the boxes.\n- [x] Severity: low | Note: q <!-- chaos:notes item id=KL-1 -->"
 o = N.build(base(followups=[dict(fm, ticked=True)], existing={"number": 3, "author": "alice", "body": after}))
 check("overflow-keeps-later-lines: an item line after the overflow line is kept, not added again", o["body"].count("item id=KL-1") == 1 and o["body"].count("did not fit") == 0, o["body"])

@@ -47,6 +47,8 @@ scrub_text = ward.scrub_text
 
 LINE_WINDOW = 5
 BODY_CAP = 60000
+# The script's own overflow line: one rule for the strip and for the stale-count branch.
+OVERFLOW_RE = re.compile(r"\n\d+ more notes did not fit in this issue\.[^\n]*")
 RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 ALLOWED_SEVERITIES = ("low", "medium")
 ROW_RE = re.compile(r"^\|\s*(Critical|High|Medium|Low)\s*\|\s*`?([^`|]*?)`?\s*\|\s*\*\*(.+?)\*\*(.*?)\|?\s*$", re.I)
@@ -345,7 +347,7 @@ def build(inp):
         out.update(action="none", body=(inp["existing"]["body"] if valid else ""), items=[])
         return out
     if valid:
-        head = re.sub(r"\n\d+ more notes did not fit in this issue\.[^\n]*", "", inp["existing"]["body"].rstrip("\n"))
+        head = OVERFLOW_RE.sub("", inp["existing"]["body"].rstrip("\n"))
         action = "update"
     else:
         head = pr_marker(pr) + "\nReview notes from PR #%s. Tick a box when the note is done." % pr + "\n"
@@ -360,10 +362,10 @@ def build(inp):
     over = len(items) - len(kept)
     if not kept:
         old_body = inp["existing"]["body"] if valid else ""
-        if valid and over and "more notes did not fit in this issue." in old_body:
+        if valid and over and OVERFLOW_RE.search(old_body.rstrip("\n")):
             # The body is full and has an old overflow line: give it the new count.
             body = head + "\n%d more notes did not fit in this issue. Run the command again after you tick the boxes." % over
-            if body != old_body:
+            if body != old_body.rstrip("\n"):
                 out.update(action="update", body=body, items=[], overflow=over)
                 return out
         out.update(action="none", body=old_body, items=[], overflow=over)

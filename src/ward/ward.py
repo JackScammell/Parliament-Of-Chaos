@@ -91,7 +91,9 @@ def warn(msg):
 # ---- ported text rules ----------------------------------------------------
 
 def scrub_paths(s):
-    """Port of scrubPaths() in src/workflows/quest.js: user folders, /private, /tmp and /var/folders."""
+    """Port of scrubPaths() in src/workflows/quest.js: user folders, /private, /tmp and /var/folders.
+    A home prefix hides only the user name and keeps the next segment; /tmp and similar hide the whole path.
+    This matches the JS rule on purpose (see scripts/ci/fixtures/ward_vectors.json)."""
     s = re.sub(r"(/Users/|/home/|[A-Za-z]:\\Users\\)[^%s/\\]+" % WS, "<path>", "" if s is None else str(s))
     return re.sub(r"(?<![A-Za-z0-9._-])(/private/|/tmp/|/var/folders/)[^%s]*" % WS, "<path>", s)
 
