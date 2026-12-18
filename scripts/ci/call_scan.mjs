@@ -11,8 +11,9 @@
 //   - A regex after a } that ends a block is misread.
 //   - A balanced misread (a regex read as division) can give a wrong receiver. `ok` only
 //     catches a misread that leaves the brackets unbalanced.
-//   - A { after ; or : or at the start of a statement is read as an object, so receiverAt can
-//     look through a real block.
+//   - A { is read as a block only after ), =>, else, try, finally or do. Any other { is read as
+//     an object: after ; or :, at the start of a statement, a class body or a labelled block.
+//     So receiverAt can look through a real block.
 // Self-tests: the #262 cases in scripts/ci/quest_harness.mjs. Add a case there for every new form this scanner reads.
 // Every loop stops at the end of the input and every step moves i forward, so it cannot hang.
 
@@ -28,7 +29,8 @@ export function callScan(src, { target = 'builderOpts' } = {}) {
   const stack = []    // indexes of the open frames
   const sites = []
   const lineAt = off => { let l = 1; for (let k = 0; k < off && k < n; k++) if (src.charCodeAt(k) === 10) l++; return l }
-  // prev: the previous significant token. t is ident, kw, num, str, tmpl, close, op.
+  // prev: the previous significant token. t is ident (keywords too: check KEYWORDS), num, str
+  // (strings and regex literals), close, op.
   let prev = { t: 'op', v: '' }
   const setPrev = p => { prev = p }
   const push = (kind, open, name = null, member = null) => { frames.push({ kind, name, member, open, close: Infinity }); stack.push(frames.length - 1) }
@@ -164,5 +166,4 @@ export function callScan(src, { target = 'builderOpts' } = {}) {
     return fail(`open '${SHOWN[f.kind]}' from line ${lineAt(f.open)}`)
   }
   return { ok: true, end: null, sites, receiverAt }
-
 }
