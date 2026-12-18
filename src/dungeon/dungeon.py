@@ -64,6 +64,8 @@ def validate_plan(data) -> None:
          '"in_progress" must be a list of objects with a whole number "n"')
     int_list(data.get("external", []), '"external"')
     int_list(data.get("not_looked_at", []), '"not_looked_at"')
+    ao = data.get("append_only", [])
+    need(isinstance(ao, list) and all(isinstance(x, str) for x in ao), '"append_only" must be a list of paths')
 
 
 def load(path: str):
@@ -152,8 +154,10 @@ def plan(data: dict, max_batch: int) -> dict:
                 changed = True
     live = sorted(n for n in cands if n not in held)
     files, sources = {}, {}
+    append_only = set(data.get("append_only", []))  # like the quest: these files never group issues
     for n in live:
         files[n], sources[n] = clean_files(cands[n].get("files"), cands[n].get("files_source"))
+        files[n] = [f for f in files[n] if f.split("/")[-1] != "CHANGELOG.md" and f not in append_only]
     shares = []
     parent = {n: n for n in live}
 
@@ -294,9 +298,12 @@ def check(data: dict, answer, max_batch: int) -> dict:
                 warnings.append("#%d depends on #%d, which comes later" % (n, d))
             elif d in cands and d not in held and d not in pos:
                 warnings.append("#%d depends on #%d, which is not in the list" % (n, d))
+    rank = {n: i for i, n in enumerate(m for b in result["batches"] for m in b)}  # the planned order
     for s in result["shares"]:
-        if s["a"] in pos and s["b"] in pos and pos[s["a"]] > pos[s["b"]]:
-            warnings.append("#%d and #%d share files: run #%d first" % (s["a"], s["b"], s["a"]))
+        if s["a"] in pos and s["b"] in pos and s["a"] in rank and s["b"] in rank:
+            first, second = sorted((s["a"], s["b"]), key=lambda n: rank[n])
+            if pos[first] > pos[second]:
+                warnings.append("#%d and #%d share files: run #%d first" % (s["a"], s["b"], first))
     return {"order": order, "refused": [], "warnings": warnings}
 
 

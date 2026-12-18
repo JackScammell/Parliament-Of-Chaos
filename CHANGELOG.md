@@ -21,8 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **system-architect has no web or MCP tools (#125).** The agent definition now allows only
   `Read`, `Grep` and `Glob`, and also disallows `WebFetch` and `WebSearch`, because `/chaos:dungeon-master` gives it issue text to read.
-  Every command that uses this agent loses web and MCP access through it. Known limit: a small
-  dedicated read-only agent for the file guess would avoid this; it is a follow-up.
+  Every command that uses this agent loses web and MCP access through it, and its text now says
+  that it has no web access and must mark unchecked advice as "not verified". This differs from
+  the approved plan, which accepted `WebFetch` as a risk. Known limit: a small dedicated
+  read-only agent for the file guess would avoid this.
 
 ## [1.45.0] - 2026-12-18
 

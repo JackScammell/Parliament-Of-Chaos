@@ -98,7 +98,7 @@ for c in cases:
     elif cmd == "select":
         code, out, err = run(["select", "--in", put("in.json", {"issues": [cand(x) for x in data]}), "--max", str(c["max"])])
     elif cmd == "plan":
-        code, out, err = run(["plan", "--in", put("in.json", {"candidates": [cand(x) for x in data]}), "--max-batch", str(c["max"])])
+        code, out, err = run(["plan", "--in", put("in.json", {"candidates": [cand(x) for x in data], "append_only": c.get("append_only", [])}), "--max-batch", str(c["max"])])
     else:
         data["candidates"] = [cand(x) for x in data["candidates"]]
         path = put("in.json", data)
@@ -157,6 +157,13 @@ guard() {  # guard <file>: prints a problem for each broken rule
   done
   for t in 'Answer yes, no, or a new list of issue numbers in order.' 'Any other answer, or no, ends the command and starts nothing.' \
     'With `--dry-run`, show the proposal and stop with no question.' 'It never sends a second batch in the same run.' \
+    'Also drop append-only files from each list: `CHANGELOG.md` at any depth and the paths in `batch.append_only`.' \
+    'then .title else null end' \
+    'then .body else null end' \
+    'select(.authorAssociation|IN("OWNER","MEMBER","COLLABORATOR"))' \
+    'The command never passes flags to `/chaos:quest`.' \
+    'A yes to this question sends the `order` list that `check` printed, never batch 1.' \
+    '--answer <dungeon dir>/answer.json --max-batch <batch.max_issues>`' \
     'For yes, the command sends batch 1 from `proposal.json` as it is, and does not run `check`.' \
     'No batch 1 (every issue is held, in progress or external): show the proposal and stop with no question.'; do
     grep -qF -- "$t" "$f" || echo "missing text: $t"
@@ -180,6 +187,13 @@ With `--dry-run`, show the proposal and stop with no question.
 It never sends a second batch in the same run.
 For yes, the command sends batch 1 from `proposal.json` as it is, and does not run `check`.
 No batch 1 (every issue is held, in progress or external): show the proposal and stop with no question.
+Also drop append-only files from each list: `CHANGELOG.md` at any depth and the paths in `batch.append_only`.
+then .title else null end
+then .body else null end
+select(.authorAssociation|IN("OWNER","MEMBER","COLLABORATOR"))
+The command never passes flags to `/chaos:quest`.
+A yes to this question sends the `order` list that `check` printed, never batch 1.
+--answer <dungeon dir>/answer.json --max-batch <batch.max_issues>`
 RULES
 fi
 
@@ -188,8 +202,9 @@ AGENT="$ROOT/agents/system-architect.md"
 for t in Bash Edit Write NotebookEdit Task Agent SendMessage WebFetch WebSearch; do
   sed -n '/^disallowedTools:/,/^---$/p' "$AGENT" | grep -qx "  - $t" || { echo "FAIL agents/system-architect.md must disallow $t"; FAIL=1; }
 done
-# the guess agent gets a read-only whitelist, so no MCP tool reaches it
-sed -n '/^tools:/,/^disallowedTools:/p' "$AGENT" | grep -qx '  - Read' && ! sed -n '/^tools:/,/^disallowedTools:/p' "$AGENT" | grep -q 'mcp__' || { echo "FAIL agents/system-architect.md must whitelist read-only tools"; FAIL=1; }
+# the guess agent gets a read-only whitelist: exactly Read, Grep and Glob, so no other tool reaches it
+got="$(sed -n '/^tools:/,/^disallowedTools:/p' "$AGENT" | sed -n 's/^  - //p' | sort | tr '\n' ' ')"
+[ "$got" = 'Glob Grep Read ' ] || { echo "FAIL agents/system-architect.md tools must be exactly Read, Grep, Glob: $got"; FAIL=1; }
 
 if [ "$FAIL" = 0 ]; then echo "dungeon fixture: all checks passed"; else echo "dungeon fixture: FAILED"; fi
 exit "$FAIL"

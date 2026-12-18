@@ -924,7 +924,8 @@ work.
   without your yes. After yes it starts `/chaos:quest` with only batch 1, in the
   approved order. Run the command again for the next batch. A typed list that
   names an issue outside the ready list gets a warning. So does a listed issue
-  that needs a ready issue that is not in the list.
+  that needs a ready issue that is not in the list. After a warning, the command
+  asks again, and a yes starts the checked list that you typed, not batch 1.
 - **Arguments.** `--dry-run` shows the proposal and stops. `--max <k>` looks at
   no more than `k` issues (a whole number, at most 30; the default is
   `min(30, 3 × batch.max_issues)`).
@@ -937,7 +938,11 @@ work.
 - **Order.** An issue goes after the issues that it depends on (`depends on #n`,
   `blocked by #n`). Issues that name the same file form a group; a group stays in
   one batch and runs in order. Append-only files (`CHANGELOG.md` and the paths in
-  `batch.append_only`) do not count, as in the quest. A group larger than `batch.max_issues` is cut into
+  `batch.append_only`) do not count, as in the quest; `dungeon.py` applies this
+  from the `append_only` list of its input. The quest orders only issues that
+  share files. When two issues in one batch have no shared file and one needs the
+  other, the proposal says so and the quest builds them at the same time: run the
+  first issue alone if the second needs its code. A group larger than `batch.max_issues` is cut into
   consecutive batches in order, and each cut says "after #n". A mention only
   shows a relation. This grouping is advice only: the quest groups again from
   its real plan files, and its grouping wins.
@@ -1263,6 +1268,7 @@ that skips all permission checks.**
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(gh issue comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
+| `/chaos:dungeon-master` | `gh repo view`, `gh api user`, `gh api -X GET repos/<owner>/<repo>/issues`, `gh issue view`, `gh pr list`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-tree`, `python3 <plugin>/src/dungeon/dungeon.py …` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(python3 /<absolute plugin root>/src/dungeon/dungeon.py:*)` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Ward pass (only when `ward.enabled` is `true`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue create`, `gh issue comment`, `gh issue edit` (adds the marker line to the existing body; rare), `gh repo view`, `gh api graphql`, `gh api repos/<owner>/<repo>/contents/.github/charter.yml`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label list:*)`, `Bash(gh label create ward:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(gh issue create:*)`, `Bash(gh issue comment:*)`, `Bash(gh repo view:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)` |
 | Checklist issue (ticked follow-ups, `/chaos:log-notes`) | `gh issue list`, `gh issue create`, `gh issue edit --body-file`, `gh api` for the follow-ups comment, `gh pr view`, `gh api user`, `gh api graphql` (the threads read), `gh label list`, `python3 <plugin>/src/notes/notes_checklist.py --in …` | `Bash(gh issue create:*)`, `Bash(python3 /<absolute plugin root>/src/notes/notes_checklist.py:*)`. Answer the prompt for `gh issue edit`: an allow rule lets the agent edit any issue in the repository. |
