@@ -596,10 +596,16 @@ check('inquisition: one carrier for the terms of a batch', ['Give them all to on
 check('inquisition: Step 9 item 2 says parked quests get no log', step9.slice(step9.indexOf('2. **Post the quest log**'), step9.indexOf('6. Print one line')).includes('parked in step 7c'))
 const step8 = questRaw.slice(i8, questRaw.indexOf('### Step 9'))
 check('inquisition: Step 8 skips a launch when every issue is skipped or parked', step8.includes('If every issue was skipped or parked, go to step 9 with no launch.'))
+check('inquisition: Step 8 sets started_at again after a question', step8.replace(/\s+/g, ' ').includes('set `started_at` again') && step8.replace(/\s+/g, ' ').includes('does not count the wait for the person'))
+check('inquisition: a session that is not interactive asks nothing', flat7c.includes('the session is not interactive') && flat7c.includes('no inquisition (not an interactive session)'))
+const flat9 = step9.replace(/\s+/g, ' ')
+check('inquisition: the relaunch keeps the answers of run 1', flat9.includes('Put the `answers` that the quest had in run 1') && flat9.includes('keep the `answers` of run 1'))
 // The protected paths appear in the script, the command and both lists of the docs.
 const protectedWords = ['charter.yml', '.github/workflows', 'CODEOWNERS', '.claude-plugin', 'LEXICON.md']
 const safetyCmd = questRaw.slice(questRaw.indexOf('## Safety'))
-check('protected paths: named in the Safety list and in the docs', protectedWords.every(w => safetyCmd.includes(w) && docsRaw.includes(w)) && (docsRaw.match(/`LEXICON\.md`/g) || []).length >= 2)
+const docsTop = docsRaw.slice(docsRaw.indexOf('A quest never merges a change'), docsRaw.indexOf('## Contents'))
+const docsMerge = docsRaw.slice(docsRaw.indexOf('the pull request does not touch'), docsRaw.indexOf('no Known limits entry'))
+check('protected paths: named in the Safety list and in both lists of the docs', protectedWords.every(w => safetyCmd.includes(w) && docsMerge.includes(w)) && docsTop.length > 0 && docsTop.includes('LEXICON.md') && docsMerge.length > 0)
 // LEXICON.md follows the format that docs/quest.md sets (#124).
 const lexRaw = readFileSync(new URL('../../LEXICON.md', import.meta.url), 'utf8')
 const lexRows = lexRaw.split('\n').filter(l => l.startsWith('|')).slice(2)
@@ -1792,7 +1798,7 @@ const cases_ = [
     const dp = go.find(/plan: decisions$/).prompt
     check('inquisition answers: the relaunch keeps the Decisions section and the first answers', dp.includes('keep it and add only the answers that are not in it') && dp.includes('"A1"') && go.has(/build: implement$/), dp)
     const halt = await run([{ n: 1, plan_ready: READY226, answers: NOID }], {}, [])
-    check('inquisition answers: the stop path adds no decisions call and posts the plan', !halt.has(/plan: decisions$/) && halt.has(/plan: post$/) && halt.q(1).result === 'needs-answers' && halt.q(1).detail.questions.length === 2, halt.q(1).detail)
+    check('inquisition answers: the stop path adds no decisions call and posts the plan', !halt.has(/plan: decisions$/) && halt.has(/plan: post$/) && halt.find(/plan: post$/).prompt.includes('add a "Decisions" list') && halt.q(1).result === 'needs-answers' && halt.q(1).detail.questions.length === 2, halt.q(1).detail)
     const r = await run(ONE)
     check('reviewer Turn 1 reads brief.md (plan stage)', /Turn 1: Read [^\n]*brief\.md/.test(r.find(/plan r1: grumpy-[a-z-]+$/).prompt))
     check('reviewer Turn 1 reads brief.md (build stage)', /Turn 1: Read [^\n]*brief\.md/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt))

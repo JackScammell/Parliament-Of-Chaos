@@ -7,9 +7,10 @@ repository live in its **charter**, `.github/charter.yml`, which
 
 - To start, type one line, for example `/chaos:quest 118 119`.
 - The run needs no person until it ends. At the end it prints one line for each
-  quest, with the next step for a person. The one exception is the
-  [inquisition](#the-inquisition): before a plan, the quest asks the open
-  points of the issue.
+  quest, with the next step for a person. There are two exceptions, both in an
+  interactive session: the [inquisition](#the-inquisition) asks the open points
+  of the issue before the plan, and the quest asks about the open questions that
+  the planner still finds (#226).
 - A quest merges only when the charter allows it. A quest never merges a change
   to the charter, the workflows, a CODEOWNERS file, the plugin manifest or
   `LEXICON.md`.
@@ -443,7 +444,7 @@ workflow starts (Step 7c of `commands/quest.md`).
   `<!-- chaos:quest open-points -->`, and starts no workflow for it. The other
   issues of the batch go on. To continue, answer on the issue and run
   `/chaos:quest` again: the next run reads the replies and shows them to you
-  before it uses them. Answering `no` to the confirmation of the decisions parks the issue
+  before it uses them. Answers given before `later` are not kept. Answering `no` to the confirmation of the decisions parks the issue
   the same way, and nothing is posted. When every point was already decided in a
   trusted comment, the quest posts nothing and asks whether to use those
   answers; `no` parks the issue.
@@ -461,12 +462,18 @@ workflow starts (Step 7c of `commands/quest.md`).
   to the person, who answers `yes`, gives their own definition, or answers `no`. The terms of a batch go to one quest's pull
   request: the first quest that is not parked and has accepted terms of its own.
   A person reviews and merges that pull request, because a quest never merges a
-  change to `LEXICON.md`.
+  change to `LEXICON.md`. If that quest stops with no pull request, the result
+  says what to do. When its plan is posted, run `/chaos:quest` again: the plan
+  adds the terms. When no plan is posted, add the terms to `LEXICON.md` by hand:
+  the next run does not ask them again. The Decisions comment still lists the
+  terms of its issue.
+- **Change an answer.** To change an answer before the plan is posted, edit the
+  Decisions comment or post a newer comment with the same first line.
 
 The questions come from an agent that read untrusted issue text. The quest
 cleans the text before it shows it, and no command runs with it. It replaces a
-link with its text and a bare URL with `[link]`, removes paths and e-mail
-addresses, and cuts each question and definition to 25
+links with its text and a bare URL with `[link]`, removes local user paths and e-mail
+addresses (a path in the repository stays), and cuts each question and definition to 25
 words with an ellipsis.
 
 ## The lexicon
@@ -478,9 +485,12 @@ says it is data. The format:
 - a title and one sentence ("One word for one thing. People and agents use these
   words.");
 - a table `| Term | Meaning | Do not say |`, sorted A–Z;
-- a Meaning cell is one line. When it names a source file, it copies no number
+- a Meaning cell is one line of at most 200 characters, with no code fence (the
+  quest harness checks this in this repository, and the quest cuts a longer cell
+  in `brief.md`). When it names a source file, it copies no number
   or rule text from that file;
-- a term with no word to avoid has a dash in Do not say.
+- a term with no word to avoid has a dash in Do not say;
+- the quest puts at most 12,000 characters of the table in `brief.md`.
 
 The planner prompt in `src/workflows/quest.js` repeats the table header, because
 the planner reads another repository that has no copy of this page. A new term
