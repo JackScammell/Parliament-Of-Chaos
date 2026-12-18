@@ -125,6 +125,21 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   check('next: a plan with no file list -> one build at a time, in the old order', kinds(r) === '["1:build:null"]', r.start)
 }
 {
+  // a running workflow with no recorded share still holds budget; done is false while a bot workflow is due or a plan relaunch runs
+  const flows = [{ n: 1, kind: 'plan', status: 'done', result: planned(1, ['a.js']) }, { n: 2, kind: 'plan', status: 'done', result: planned(2, ['b.js']) }, { n: 3, kind: 'plan', status: 'done', result: planned(3, ['c.js']) },
+    { n: 1, kind: 'build', status: 'running' }]
+  const r = nextStep(st(issues3, flows, { budget: { max_usd: 30, max_agents: 500 } }))
+  const held = 30 / 3
+  const sum = r.start.reduce((a, s) => a + s.budget_share.usd, 0)
+  check('limits: a running workflow with no share holds an equal part of the limit', r.start.length === 2 && sum + 3 + held <= 30 + 1e-9, r.start.map(s => s.budget_share))
+  const due = ['a.js', 'b.js', 'c.js'].map((f, i) => ({ n: i + 1, kind: 'plan', status: 'done', result: planned(i + 1, [f]) }))
+    .concat([1, 2, 3].map(k => ({ n: k, kind: 'build', status: 'done', result: k === 1 ? shipped(1) : { n: k, result: 'handed-over', use: { calls: 1, usd: 0 } } })))
+  const dr = nextStep(st(issues3, due))
+  check('next: done is false while the bot workflow of a shipped build is due', dr.done === false && dr.start.some(s => s.n === 1 && s.kind === 'bot'), dr)
+  const rel = due.map(f => f).concat([{ n: 2, kind: 'plan', status: 'running' }])
+  check('next: done is false while a plan relaunch runs', nextStep(st(issues3, rel)).done === false)
+}
+{
   const p = nextStep(st(issues3, [], { mode: 'parallel' }))
   check('next: --parallel -> one full workflow for each issue at once, no barrier', kinds(p) === '["1:full:null","2:full:null","3:full:null"]', p.start)
   const s = nextStep(st(issues3, [], { mode: 'sequential' }))

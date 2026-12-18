@@ -177,7 +177,10 @@ export function nextStep(state) {
   const doneUse = flows.filter(f => f.status === 'done' && f.result && f.result.use)
   const usedUsd = doneUse.reduce((a, f) => a + money(f.result.use.usd), 0)
   const usedCalls = doneUse.reduce((a, f) => a + (f.result.use.calls || 0), 0)
-  const running = flows.filter(f => f.status === 'running' && f.share).map(f => f.share)
+  // A running workflow without a recorded share still holds budget: it counts as one equal part of the limit, so a missed
+  // record can never let the starts go above max_usd or max_agents.
+  const equal = { usd: budget.max_usd === null || budget.max_usd === undefined ? null : budget.max_usd / Math.max(1, issues.length), agents: Math.floor((budget.max_agents === undefined ? 500 : budget.max_agents) / Math.max(1, issues.length)) }
+  const running = flows.filter(f => f.status === 'running').map(f => f.share || equal)
   const heldUsd = running.reduce((a, s) => a + money(s.usd), 0)
   const heldAgents = running.reduce((a, s) => a + (s.agents || 0), 0)
   // The workflows that still need a share: these starts and the issues that wait for a start.
