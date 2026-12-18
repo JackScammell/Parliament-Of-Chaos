@@ -8,7 +8,7 @@
 # Use:  bash trial.sh <command> <trial-dir> [args]
 #   guard [--new-run]   check the settings; --new-run also starts runs/<k>/ empty
 #   prepare             run trial.prepare
-#   check <i> [--again] run check command i (1-based, no leading zero;
+#   check <i> [--again] run check command i (1-based, 1 to 9999, no leading zero;
 #                       else error bad-check-index). A check runs once in a run;
 #                       --again runs it one more time, only right after its own fail,
 #                       at most once per check and AGAIN_MAX times per run, and only

@@ -242,7 +242,7 @@ bash trial.sh check <trial-dir> <i> --again   # one more run, only right after i
 - An `again=<i>` line uses the same number rule. Any other `again` value (such as
   `0`, `01` or a word) stops with `bad-again`. `down` does not check the value, so
   a bad line never keeps an app up.
-- `<i>` is a check number from 1, with no leading zero. Any other value (such as
+- `<i>` is a check number from 1 to 9999, with no leading zero. Any other value (such as
   `0`, `01` or a word) stops with `bad-check-index` (exit 2, no row). This is an
   error, not a refusal, so the refusal code list does not change.
 - `/chaos:trial` writes no `again` lines. `/chaos:quest` allows only the checks

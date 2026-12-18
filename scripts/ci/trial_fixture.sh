@@ -648,6 +648,7 @@ expect "check index: 1 still runs" 0 check 1
 # A number with a zero inside is still a number: 10 passes the index rule and then names no check.
 expect "check index: 10 passes the rule" 2 check 10; has "check index: 10 reason" "TRIAL check error no-such-check"
 expect "check index: a 5-digit number is refused" 2 check 99999; has "check index: 5 digits reason" "TRIAL check error bad-check-index"
+expect "check index: a 4-digit number passes the rule" 2 check 9999; has "check index: 4 digits reason" "TRIAL check error no-such-check"
 if [ -s "$C/t/runs/1/checks.tsv" ] && [ "$(wc -l < "$C/t/runs/1/checks.tsv" | tr -d ' ')" = 1 ] && grep -q "^1${TAB:-	}pass" "$C/t/runs/1/checks.tsv"; then ok; else bad "check index: one pass row for check 1"; fi
 # #197: an again value has the same rule.
 new_case; arg check=false; arg again=01
