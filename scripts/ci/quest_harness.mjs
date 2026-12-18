@@ -661,7 +661,12 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
   const N = x => `#1: pushed head ${x} is not a full SHA; ancestry check skipped`
   for (const [name, v, want] of [['full SHA', A40, ''], ['7 hex', 'abc1234', N('abc1234')], ['empty', '', N('none')], ['null', null, N('none')], ['undefined', undefined, N('none')], ['HEAD; ../x', 'HEAD; ../x', N('invalid')], ['deadbeef; rm', 'deadbeef; rm', N('invalid')], ['deadXYZbeef', 'deadXYZbeef', N('invalid')], ['40 upper-case', 'A'.repeat(40), N('aaaaaaaaa')], ['41 hex', 'a'.repeat(41), N('aaaaaaaaa')]])
     check(`#196 pushedHeadNote: ${name}`, P.pushedHeadNote(1, v) === want, P.pushedHeadNote(1, v))
-  check('#265 staleHeadNote: exact text, 7 characters of the git head', P.staleHeadNote(1, 2, B40) === '#1 trial 2: the expected head was stale; git and the trial agree on bbbbbbb', P.staleHeadNote(1, 2, B40))
+  // #265: distinct characters pin the start offset; short, null and undefined heads pin the guard.
+  const G40 = '0123456789abcdef'.repeat(3).slice(0, 40)
+  const SN = (n, r, x) => `#${n} trial ${r}: the expected head was stale; git and the trial agree on ${x}`
+  check('#265 staleHeadNote: exact text, first 7 characters of the git head', P.staleHeadNote(1, 2, G40) === SN(1, 2, '0123456'), P.staleHeadNote(1, 2, G40))
+  check('#265 staleHeadNote: a head shorter than 7 characters is shown whole', P.staleHeadNote(3, 4, 'abc') === SN(3, 4, 'abc'), P.staleHeadNote(3, 4, 'abc'))
+  check('#265 staleHeadNote: a missing head shows none', P.staleHeadNote(5, 6, null) === SN(5, 6, 'none') && P.staleHeadNote(5, 6, undefined) === SN(5, 6, 'none') && P.staleHeadNote(5, 6, '') === SN(5, 6, 'none'))
   check('#196 isFullSha: true only for a 40-character lower-case hex value', P.isFullSha(A40) === true && P.isFullSha('A'.repeat(40)) === false && P.isFullSha('abc1234') === false && P.isFullSha(null) === false && P.isFullSha('') === false)
   // #254: fullShaForPrefix and SHORT_SHA.
   for (const [name, short, out, want] of [['match', 'abc1234', A40.replace(/^.{7}/, 'abc1234'), A40.replace(/^.{7}/, 'abc1234')], ['upper-case output', 'abc1234', A40.replace(/^.{7}/, 'ABC1234'), A40.replace(/^.{7}/, 'abc1234')], ['output with spaces', 'abc1234', ' ' + A40.replace(/^.{7}/, 'abc1234') + '\n', A40.replace(/^.{7}/, 'abc1234')], ['other prefix', 'abc1234', B40, ''], ['39 characters', 'abc1234', 'a'.repeat(39), ''], ['the short id itself', 'abc1234', 'abc1234', ''], ['12-character prefix', 'abc1234', 'abc123400000', ''], ['non-hex', 'abc1234', 'z'.repeat(40), ''], ['null', 'abc1234', null, ''], ['empty short id', '', A40, '']])
@@ -1837,8 +1842,10 @@ const cases_ = [
     // #265: back-up only. No quest run can show a call that passes first.head, because the trial head and the git head share 7 characters in adopt. This check pins only the call arguments.
     {
       const rs = text.indexOf('async function runTrial(')
-      const rtBody = rs >= 0 ? text.slice(rs, text.indexOf('\n}\n', rs)) : ''
-      const calls = rtBody.match(/staleHeadNote\(\s*q\.n\s*,\s*first\.run\s*,\s*read\.head\s*\)/g) || []
+      const re = rs >= 0 ? text.indexOf('\n}\n', rs) : -1
+      const rtBody = re > rs ? text.slice(rs, re) : ''
+      // If you rename the read variable, update this regex: it pins the third argument only.
+      const calls = rtBody.match(/staleHeadNote\([^)]*,\s*read\.head\s*\)/g) || []
       check('#265 adopt warning passes the git head to staleHeadNote (text back-up only)', rtBody !== '' && calls.length === 1, rtBody.slice(0, 200))
     }
     // A short measured head that git confirms: the quest keeps the full head from git, not the short one.

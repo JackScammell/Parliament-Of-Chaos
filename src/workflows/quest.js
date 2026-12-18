@@ -549,7 +549,7 @@ function pushedHeadNote(n, head) {
 // #265: the run warning when the expected head was stale and git agrees with the trial head.
 // run: the trial run number; gitHead: the head that git read (never the trial head). Shows 7 characters.
 function staleHeadNote(n, run, gitHead) {
-  return `#${n} trial ${run}: the expected head was stale; git and the trial agree on ${gitHead.slice(0, 7)}`
+  return `#${n} trial ${run}: the expected head was stale; git and the trial agree on ${String(gitHead ?? '').slice(0, 7) || 'none'}`
 }
 function HEAD_READ(q) {
   const pushed = isFullSha(q.pushedHead) ? ` Run git -C ${q.wt} merge-base --is-ancestor ${q.pushedHead} HEAD: return descends true on exit 0 and false on exit 1; on any other exit leave descends out.` : ''
