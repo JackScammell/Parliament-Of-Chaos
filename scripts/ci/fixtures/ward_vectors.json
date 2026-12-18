@@ -55,6 +55,10 @@
   {
    "input": "Cut -----BEGIN PRIVATE KEY-----\nMIIabc",
    "expected": "Cut <secret>"
+  },
+  {
+   "input": "Copy /tmp/work/out.txt aside",
+   "expected": "Copy <path> aside"
   }
  ],
  "limit_key": [
@@ -85,6 +89,44 @@
   {
    "input": "café au",
    "expected": "caf au"
+  },
+  {
+   "input": "The key NAME=value stays",
+   "expected": "the key namevalue stays"
+  },
+  {
+   "input": "/tmp/x y",
+   "expected": "path y"
+  }
+ ],
+ "redact_keep_assign": [
+  {
+   "input": "db_password=x",
+   "expected": "db_password=…"
+  },
+  {
+   "input": "DBPASSWORD=x",
+   "expected": "DBPASSWORD=…"
+  },
+  {
+   "input": "GITHUBKEY=x",
+   "expected": "GITHUBKEY=…"
+  },
+  {
+   "input": "max_tokens=2",
+   "expected": "max_tokens=2"
+  },
+  {
+   "input": "MONKEY=1",
+   "expected": "MONKEY=1"
+  },
+  {
+   "input": "NAME = value",
+   "expected": "NAME = value"
+  },
+  {
+   "input": "DB_PASSWORD = x",
+   "expected": "DB_PASSWORD=…"
   }
  ]
 }

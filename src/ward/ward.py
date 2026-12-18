@@ -90,13 +90,33 @@ def warn(msg):
 
 # ---- ported text rules ----------------------------------------------------
 
-def redact(s):
+def scrub_paths(s):
+    """Port of scrubPaths() in src/workflows/quest.js: user folders, /private, /tmp and /var/folders."""
+    s = re.sub(r"(/Users/|/home/|[A-Za-z]:\\Users\\)[^%s/\\]+" % WS, "<path>", "" if s is None else str(s))
+    return re.sub(r"(?<![A-Za-z0-9._-])(/private/|/tmp/|/var/folders/)[^%s]*" % WS, "<path>", s)
+
+
+# Port of the secret-name rules of keep-assign mode in src/workflows/quest.js.
+SECRET_WORD = re.compile(r"(?:pass(?:words?|wd)?|pwd|secrets?|token|keys?|credentials?|auth)", re.I)
+SECRET_GLUED = re.compile(r"pass(?:word|wd)|secret|credential|(?:(?:api|secret|private|access|db|auth|encryption|signing)key|(?:db|my|app|user|admin|root|sql)pass)", re.I)
+SECRET_CAPS = re.compile(r"(?![A-Z0-9]*(?:MONKEY|HOTKEY|TURKEY|DONKEY|JOCKEY|HOCKEY|WHISKEY|LOCKEY)S?\Z)[A-Z0-9]*(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|KEY)S?\Z")
+
+
+def secret_name(n):
+    words = re.split(r"[_-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", n))
+    return any(SECRET_WORD.fullmatch(w) for w in words) or bool(SECRET_GLUED.search(n)) or bool(SECRET_CAPS.match(n))
+
+
+def redact(s, keep_assign=False):
     """Port of redact() in src/workflows/quest.js. Shared vectors: scripts/ci/fixtures/ward_vectors.json."""
     s = "" if s is None else str(s)
     s = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)", "<secret>", s)
     s = re.sub(r"[a-z][a-z0-9+.-]*://[^%s]+" % WS, "<address>", s, flags=re.I | re.A)
-    s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^%s]+" % WS, r"\1=…", s, flags=re.A)
-    s = re.sub(r"(/Users/|/home/|[A-Za-z]:\\Users\\)[^%s/\\]+" % WS, "<path>", s)
+    if keep_assign:
+        s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_-]*)[%s]*=[%s]*[^%s]+" % (WS, WS, WS), lambda m: m.group(1) + "=\u2026" if secret_name(m.group(1)) else m.group(0), s, flags=re.A)
+    else:
+        s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^%s]+" % WS, r"\1=…", s, flags=re.A)
+    s = scrub_paths(s)
     s = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "<e-mail>", s)
     s = re.sub(r"\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)", "<secret>", s, flags=re.A)
     return re.sub(r"(password|pwd|secret|token|api[_-]?key)[%s]*[:=][%s]*[^%s]+" % (WS, WS, WS), r"\1=…", s, flags=re.I | re.A)
@@ -114,7 +134,7 @@ def marker_line(key):
 
 def limit_key(what):
     """Port of limitKey() in src/workflows/quest.js. Shared vectors: scripts/ci/fixtures/ward_vectors.json."""
-    s = re.sub(r"[^a-z%s]" % WS, "", ("" if what is None else str(what)).lower())
+    s = re.sub(r"[^a-z%s]" % WS, "", scrub_paths(what).lower())
     return re.sub(r"^[%s]+|[%s]+$" % (WS, WS), "", re.sub(r"[%s]+" % WS, " ", s))[:60]
 
 
