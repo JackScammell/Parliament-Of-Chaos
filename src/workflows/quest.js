@@ -1547,7 +1547,7 @@ if (callUsd) {
   const round = mixUsd(ROUND_MIX, callUsd)
   const build = mixUsd(BUILD_MIX, callUsd)
   const k = A.sequential ? 1 : Math.max(1, A.issues.length)
-  // sequential first: k is 1 there too
+  // Test --sequential before k === 1: a --sequential run of one issue also has k === 1, and the warning must name --sequential.
   const per = A.sequential ? 'for one issue, because the run is --sequential'
     : k === 1 ? 'for the one issue of the run'
     : `for each of the ${k} issues of the run`
