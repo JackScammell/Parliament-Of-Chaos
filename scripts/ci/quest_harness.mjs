@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, pushedHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -662,6 +662,16 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
   for (const [name, v, want] of [['full SHA', A40, ''], ['7 hex', 'abc1234', N('abc1234')], ['empty', '', N('none')], ['null', null, N('none')], ['undefined', undefined, N('none')], ['HEAD; ../x', 'HEAD; ../x', N('invalid')], ['deadbeef; rm', 'deadbeef; rm', N('invalid')], ['deadXYZbeef', 'deadXYZbeef', N('invalid')], ['40 upper-case', 'A'.repeat(40), N('aaaaaaaaa')], ['41 hex', 'a'.repeat(41), N('aaaaaaaaa')]])
     check(`#196 pushedHeadNote: ${name}`, P.pushedHeadNote(1, v) === want, P.pushedHeadNote(1, v))
   check('#196 isFullSha: true only for a 40-character lower-case hex value', P.isFullSha(A40) === true && P.isFullSha('A'.repeat(40)) === false && P.isFullSha('abc1234') === false && P.isFullSha(null) === false && P.isFullSha('') === false)
+  // #254: fullShaForPrefix and SHORT_SHA.
+  for (const [name, short, out, want] of [['match', 'abc1234', A40.replace(/^.{7}/, 'abc1234'), A40.replace(/^.{7}/, 'abc1234')], ['upper-case output', 'abc1234', A40.replace(/^.{7}/, 'ABC1234'), A40.replace(/^.{7}/, 'abc1234')], ['output with spaces', 'abc1234', ' ' + A40.replace(/^.{7}/, 'abc1234') + '\n', A40.replace(/^.{7}/, 'abc1234')], ['other prefix', 'abc1234', B40, ''], ['39 characters', 'abc1234', 'a'.repeat(39), ''], ['the short id itself', 'abc1234', 'abc1234', ''], ['12-character prefix', 'abc1234', 'abc123400000', ''], ['non-hex', 'abc1234', 'z'.repeat(40), ''], ['null', 'abc1234', null, ''], ['empty short id', '', A40, '']])
+    check(`#254 fullShaForPrefix: ${name}`, P.fullShaForPrefix(short, out) === want, P.fullShaForPrefix(short, out))
+  check('#254 SHORT_SHA: accepts a short head; rejects a full SHA, empty, upper case and shell text', P.SHORT_SHA.test('abc1234') && !P.SHORT_SHA.test(A40) && !P.SHORT_SHA.test('') && !P.SHORT_SHA.test('ABC1234') && !P.SHORT_SHA.test("abc1234'; rm -rf ~; '"))
+  {
+    const rs = text.indexOf('async function resolvedHeadOrWarn(')
+    const rbody = rs >= 0 ? text.slice(rs, text.indexOf('\n}\n', rs)) : ''
+    const g = rbody.search(/if \(!SHORT_SHA\.test\([^)]*\)+ return head\n/)
+    check('#254 resolvedHeadOrWarn: SHORT_SHA is tested, with an early return, before the call', g >= 0 && g < rbody.indexOf('await call('), rbody.slice(0, 200))
+  }
   // #196: storePushedHead is the only writer of q.pushedHead (the initial `pushedHead: null` is a property, not an assignment).
   {
     const W = /\bpushedHead\s*=(?!=)/g
@@ -744,6 +754,10 @@ const ok = { ok: true }
 // The quest branch named in a head-read prompt (#162).
 const BR = p => (p.match(/The quest branch is `?([^`\s]+)`?\./) || [])[1]
 // Fake heads are full 40-character SHAs: the merge check hands over on anything else.
+// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
+// #254: the id in the resolve prompt; the DEFAULT rule and the prompt check both use it.
+const RESOLVE_ID = /'([0-9a-f]{7,39})\^\{commit\}'/
+const NO_RESOLVE = [/ship: resolve head$/, { head: '' }]
 const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.repeat(40), H9 = '9'.repeat(40)
 const DEFAULT = [
   [/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code' }],
@@ -759,6 +773,13 @@ const DEFAULT = [
   [/build: implement$/, { ok: true, head_sha: H1 }],
   [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1 }],
   [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2, is_draft: true }],
+  // #254: the resolve of a short read-back gives the first fake head that starts with it. A case that needs the
+  // #196 warning on a draft must override this rule with NO_RESOLVE.
+  [/ship: resolve head$/, p => {
+    const m = p.match(RESOLVE_ID)
+    if (!m) throw new Error('ship: resolve head prompt shape changed')
+    return { head: [H1, H2, H3, H5, H9].find(h => h.startsWith(m[1])) || '' }
+  }],
   // #164: round_limit false = no round-limit note in the PR body (with a PR, a missing round_limit fails closed).
   [/rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false }],
   // The wait step returns a hint only (#134); the read step returns the verdict, findings and files.
@@ -3208,14 +3229,40 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     // M-1/F3: a 7-character read-back of the trial head is the pushed head; the trial is not stale.
     const CK = { checks: { commands: ['npm test'] } }
     const sh = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2.slice(0, 7), is_draft: true }]], C2)
-    check('#196 round-limit draft: one warning for the short pushed head', sh.res.warnings.length === 1 && sh.res.warnings[0] === '#1: pushed head 2222222 is not a full SHA; ancestry check skipped', sh.res.warnings)
-    check('#164 M-1: a 7-character read-back of the trial head -> not stale', sh.q(1).detail.draft.trial_stale === false && sh.q(1).detail.draft.head_read === true && !sh.res.warnings.some(w => /could not be read back/.test(w)), sh.q(1).detail.draft)
+    const shd = sh.q(1).detail.draft
+    const rc = sh.find(/ship: resolve head$/)
+    check('#254 a short read-back resolves: no warning, the full SHA is stored, one resolve call', sh.res.warnings.length === 0 && shd.head === H2 && sh.count(/ship: resolve head$/) === 1, [sh.res.warnings, shd.head])
+    check('#254 the resolve call is a quest mechanics call', !!rc && rc.opts.quest === 1 && rc.opts.model === 'sonnet' && rc.opts.effort === 'low', rc && rc.opts)
+    check('#254 wiring: the stored head gives the ancestry check', P.HEAD_READ({ wt: '/tmp/wt', branchName: 'b', pushedHead: shd.head }).includes(`merge-base --is-ancestor ${H2} HEAD`))
+    check('#254 the resolve prompt: rev-parse --verify --quiet, quoted id, change nothing; the rule regex finds the id', /rev-parse --verify --quiet '2222222\^\{commit\}'/.test(rc.prompt) && /Change nothing/.test(rc.prompt) && RESOLVE_ID.exec(rc.prompt)[1] === '2222222', rc.prompt)
+    check('#164 M-1: a 7-character read-back of the trial head -> not stale', shd.trial_stale === false && shd.head_read === true && !sh.res.warnings.some(w => /could not be read back/.test(w)), shd)
     const ws = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: ' ' + H2.slice(0, 7) + '\n', is_draft: true }]], C2)
     const wd = ws.q(1).detail.draft
     const wu = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2.slice(0, 7).toUpperCase(), is_draft: true }]], C2)
     const wud = wu.q(1).detail.draft
-    check('#194: an upper-case read-back of the trial head is read, not stale, and stored in lower case', wud.head_read === true && wud.trial_stale === false && wud.head === H2.slice(0, 7) && !wu.res.warnings.some(w => /could not be read back/.test(w)), wud)
-    check('#194: a read-back with spaces is trimmed', wd.head_read === true && wd.trial_stale === false && wd.head === H2.slice(0, 7) && !ws.res.warnings.some(w => /could not be read back/.test(w)), wd)
+    check('#194: an upper-case read-back of the trial head is read, not stale, and stored in lower case', wud.head_read === true && wud.trial_stale === false && wud.head === H2 && !wu.res.warnings.some(w => /could not be read back|is not a full SHA|could not be resolved/.test(w)), wud)
+    check('#194: a read-back with spaces is trimmed', wd.head_read === true && wd.trial_stale === false && wd.head === H2 && !ws.res.warnings.some(w => /could not be read back|is not a full SHA|could not be resolved/.test(w)), wd)
+    const st = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H3.slice(0, 7), is_draft: true }]], C2)
+    const std = st.q(1).detail.draft
+    check('#254 a short read-back of another commit resolves and the trial is stale', std.head === H3 && std.trial_stale === true && std.head_read === true && !st.res.warnings.some(w => /is not a full SHA|could not be resolved/.test(w)), [std, st.res.warnings])
+    const full = await run(ONE, CK, [capRej], C2)
+    check('#254 a full read-back gives no resolve call', !full.has(/ship: resolve head$/) && full.q(1).detail.draft.head === H2)
+  }])
+  cases_.push(['#254 round-limit draft: a short head that does not resolve', async () => {
+    const CK = { checks: { commands: ['npm test'] } }
+    const short = [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2.slice(0, 7), is_draft: true }]]
+    const W196 = '#1: pushed head 2222222 is not a full SHA; ancestry check skipped'
+    const base = await run(ONE, CK, short.concat([NO_RESOLVE]), C2)
+    const runs = [['git miss', base, null], ['whitespace reply', await run(ONE, CK, short.concat([[/ship: resolve head$/, { head: ' \n' }]]), C2), null], ['throw', await run(ONE, CK, short.concat([[/ship: resolve head$/, () => { throw new Error('boom GITHUB_TOKEN=abc123 /tmp/wt/secret') }]]), C2), /\(the agent call failed\)$/], ['different prefix', await run(ONE, CK, short.concat([[/ship: resolve head$/, { head: H3 }]]), C2), /\(the reply was not a full SHA that starts with the short id\)$/]]
+    for (const [name, r, why] of runs) {
+      const d = r.q(1).detail
+      const rw = r.res.warnings.filter(w => /could not be resolved/.test(w))
+      check(`#254 (${name}): one #196 warning, the short head kept, nothing else changed`, r.res.warnings.filter(w => w === W196).length === 1 && d.draft.head === H2.slice(0, 7) && d.draft.pr === 100 && d.draft.head_read === true && d.draft.trial_stale === false && !d.note && r.q(1).line === base.q(1).line, [r.res.warnings, d.draft])
+      check(`#254 (${name}): exactly one resolve call`, r.count(/ship: resolve head$/) === 1, r.count(/ship: resolve head$/))
+      check(`#254 (${name}): the resolve warning`, why ? rw.length === 1 && why.test(rw[0]) : rw.length === 0, rw)
+      check(`#254 (${name}): no ancestry check from the stored head`, !P.HEAD_READ({ wt: '/tmp/wt', branchName: 'b', pushedHead: d.draft.head }).includes('merge-base'))
+      check(`#254 (${name}): no secret or path in warnings, line or detail`, ![r.res.warnings.join('\n'), r.q(1).line, JSON.stringify(d)].some(t => /abc123|\/tmp\/wt\/secret/.test(t)))
+    }
   }])
   cases_.push(['#194 round-limit draft: an unread PR head', async () => {
     const CK = { checks: { commands: ['npm test'] } }
@@ -3225,6 +3272,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
       const r = await run(ONE, CK, mock(v), C2)
       const d = r.q(1).detail.draft
       const ws = r.res.warnings.filter(w => /could not be read back/.test(w))
+      check(`#254 (${name}): an unread head gives no resolve call`, !r.has(/ship: resolve head$/))
       check(`#194 (${name}): stale, not read, head is the round-limit head`, d.trial_stale === true && d.head_read === false && d.head === H2, d)
       check(`#194 (${name}): exactly one warning with the exact words`, ws.length === 1 && WARN.test(ws[0]), ws)
       check(`#194 (${name}): the line ends with the unconfirmed words`, /; the PR head was not read back, so the trial evidence is not confirmed for it\.$/.test(r.q(1).line), r.q(1).line)
@@ -3619,6 +3667,9 @@ cases_.push(['#201: a diff read that starts after the flag with a list clears it
 // ---------- #183: agent and cost limits ----------
 const BR_ = () => P.roundMix(3, 5)
 const R_ = () => P.mixCalls(BR_())
+// The round mix and the build-start mix, built from the contracts as quest.js does (the harness charter has no review.extra_angles).
+const MIX_ = () => P.roundMix(Math.max(CONTRACTS.review.council.plan.length, CONTRACTS.review.council.build.length), CONTRACTS.review.panel.max_in_loop)
+const BUILD_MIX_ = m => Object.assign({}, m, { builder: m.builder + 2, mechanics: m.mechanics + 1 })
 const PR183 = { builder: 2.00, review: 0.40, mechanics: 0.10, wait: 0.01, read: 0.40 }
 const CU183 = { builder: 1, review: 0.5, mechanics: 0.1, wait: 0.01, read: 0.5 }
 // The price group of a recorded call: the builder calls pass a tally, which the fake agent cannot see, so they go by label.
@@ -3762,12 +3813,27 @@ cases_.push(['#183 budget cost: no usable prices turn the limit off, with a warn
   }
   const low = await run(ONE, { budget: { max_usd_per_quest: 3 } }, [], { call_usd: CU183 })
   check('low limit: the warning names one round and is logged before the first call', at0(low, /budget\.max_usd_per_quest \$3\.00 is below one round of calls \(about \$\d+\.\d\d\); the quest stops before its first round/), low.log)
-  const round = P.mixUsd(BR_(), CU183)
+  const round = P.mixUsd(MIX_(), CU183)
+  const build = P.mixUsd(BUILD_MIX_(MIX_()), CU183)
   const mid = await run(ONE, { budget: { max_usd_per_quest: round + 0.5 } }, [], { call_usd: CU183 })
   check('build start: a quest limit between one round and the build start warns, and the quest stops after its plan', at0(mid, /budget\.max_usd_per_quest \$\d+\.\d\d is below the build start \(one round and the implementer, about \$\d+\.\d\d\); the quest stops after its plan/) && !mid.log.some(l => /below one round/.test(l)) && mid.has(/#1 plan: post$/) && !mid.has(/#1 worktree$/), [mid.log, mid.q(1).result])
-  const RUN_W = /budget\.max_usd \$\d+\.\d\d is below one round of calls for each issue that runs at the same time \(about \$\d+\.\d\d\); a quest may stop before its first round/
+  const RUN_W = new RegExp('budget\\.max_usd \\$\\d+\\.\\d\\d is ' + reEsc(`below one round of calls for each of the 2 issues of the run (about $${(2 * round).toFixed(2)}); a quest may stop before its first round`))
   const many = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183 })
   check('run limit: two issues and 1.5 rounds warn before the first call', at0(many, RUN_W), many.log)
+  check('run limit: no log line says the old "runs at the same time" text', !many.log.some(l => /runs at the same time/.test(l)), many.log)
+  const three = await run([{ n: 1 }, { n: 2 }, { n: 3 }], { budget: { max_usd: 3 * round + 0.5 } }, [], { call_usd: CU183 })
+  check('run limit: three issues below the build start name 3 issues and the amount', at0(three, new RegExp(reEsc(`budget.max_usd $`) + '\\d+\\.\\d\\d is ' + reEsc(`below the build start for each of the 3 issues of the run (one round and the implementer, about $${(3 * build).toFixed(2)}); a quest may stop after its plan`))) && !three.log.some(l => /below one round|runs at the same time/.test(l)), three.log)
+  const seqLow = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: 0.5 * round } }, [], { call_usd: CU183, sequential: true })
+  check('run limit: --sequential below one round says one issue and the exact amount', at0(seqLow, new RegExp(reEsc(`below one round of calls for one issue, because the run is --sequential (about $${round.toFixed(2)})`))) && !seqLow.log.some(l => /for each of the 2 issues|runs at the same time/.test(l)), seqLow.log)
+  const seqBuild = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: round + 0.5 } }, [], { call_usd: CU183, sequential: true })
+  check('run limit: --sequential below the build start says one issue and the exact amount', at0(seqBuild, new RegExp(reEsc(`below the build start for one issue, because the run is --sequential (one round and the implementer, about $${build.toFixed(2)})`))) && !seqBuild.log.some(l => /below one round|runs at the same time/.test(l)), seqBuild.log)
+  const oneLow = await run(ONE, { budget: { max_usd: 0.5 * round } }, [], { call_usd: CU183 })
+  check('run limit: one issue without --sequential says the one issue of the run', at0(oneLow, new RegExp(reEsc(`below one round of calls for the one issue of the run (about $${round.toFixed(2)})`))) && !oneLow.log.some(l => /issues of the run|--sequential|runs at the same time/.test(l)), oneLow.log)
+  const oneBuild = await run(ONE, { budget: { max_usd: round + 0.5 } }, [], { call_usd: CU183 })
+  check('run limit: one issue without --sequential below the build start says the one issue of the run', at0(oneBuild, new RegExp(reEsc(`below the build start for the one issue of the run (one round and the implementer, about $${build.toFixed(2)})`))) && !oneBuild.log.some(l => /below one round|issues of the run|--sequential/.test(l)), oneBuild.log)
+  const seqOne = await run(ONE, { budget: { max_usd: 0.5 * round } }, [], { call_usd: CU183, sequential: true })
+  check('run limit: --sequential with one issue names --sequential, not the one issue of the run', at0(seqOne, new RegExp(reEsc('for one issue, because the run is --sequential'))) && !seqOne.log.some(l => /the one issue of the run/.test(l)), seqOne.log)
+  check('run limit: res.warnings holds the same run-limit text as the log', many.res.warnings.some(w => RUN_W.test(w)) && !many.res.warnings.some(w => /runs at the same time/.test(w)), many.res.warnings)
   const solo = await run(ONE, { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183 })
   const seq = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183, sequential: true })
   check('run limit: one issue, or two with --sequential, and 1.5 rounds give no budget.max_usd warning', ![solo, seq].some(x => x.log.some(l => /budget\.max_usd \$/.test(l))), [solo.log, seq.log])
@@ -3981,8 +4047,8 @@ cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async (
   check('trial: a reviewer error in a parallel round waits for the trial, then the quest ends with error and no fixer runs', boom.has(/trial 2: runner$/) && Number.isFinite(boom.endSeq(/trial 2: runner$/)) && boom.q(1).result === 'error' && !boom.has(/build fix r2$/), [boom.q(1).result, boom.calls.map(c => c.label)])
 }])
 cases_.push(['#212: docs reserve figures match roundMix', async () => {
-  const mx = P.roundMix(Math.max(CONTRACTS.review.council.plan.length, CONTRACTS.review.council.build.length), CONTRACTS.review.panel.max_in_loop)
-  const bm = Object.assign({}, mx, { builder: mx.builder + 2, mechanics: mx.mechanics + 1 })
+  const mx = MIX_()
+  const bm = BUILD_MIX_(mx)
   const ru = P.mixUsd(mx, PR183), bu = P.mixUsd(bm, PR183)
   const flat = docsRaw.replace(/\s+/g, ' ')
   check('#212 docs: docs/quest.md names the default round size', flat.includes(`one round is ${P.mixCalls(mx)} calls`), P.mixCalls(mx))
