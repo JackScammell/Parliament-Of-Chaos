@@ -708,7 +708,7 @@ const SEAM = `testSeam({
 })`
 const mainMark = onSeam => {
   const f = new AsyncFunction(...WF_PARAMS, 'testSeam', body.replace(STASH_ANCHOR, () => `${STASH_ANCHOR}\n${SEAM}`))
-  return (...a) => f(...a.slice(0, WF_PARAMS.length), onSeam)
+  return (...a) => f(...WF_PARAMS.map((_, i) => a[i]), onSeam)
 }
 
 const ok = { ok: true }
@@ -3419,12 +3419,12 @@ cases_.push(['#173: a read that started before an entry was seen does not report
 // SW: count of stash entry warnings in a run.
 const SW = r => r.res.warnings.filter(w => /stash entry/.test(w)).length
 const CTRL = () => ({ files: ['src/a.js'], stash: [] })
-// finalReadCase(name, diffRule, ctrlRule, extra, fixRule): a correctness REJECT in build round 1 forces the fixer
+// finalReadCase(name, diffRule, ctrlRule, extra): a correctness REJECT in build round 1 forces the fixer
 // and then the round-2 diff read. diffRule (case run) and ctrlRule (control run) answer that diff read.
-// extra and fixRule apply to the case run only, so the control run never shares a seam with it.
-const finalReadCase = async (name, diffRule, ctrlRule, extra = {}, fixRule) => {
-  const rules = (d, fix) => [[/build r1: correctness$/, rejOnce], [/build r2: diff$/, d]].concat(fix ? [[/build fix r1$/, fix]] : [])
-  const r = await run(ONE, {}, rules(diffRule, fixRule), extra)
+// extra applies to the case run only, so the control run never shares a seam with it.
+const finalReadCase = async (name, diffRule, ctrlRule, extra = {}) => {
+  const rules = d => [[/build r1: correctness$/, rejOnce], [/build r2: diff$/, d]]
+  const r = await run(ONE, {}, rules(diffRule), extra)
   const base = await run(ONE, {}, rules(ctrlRule))
   check(`${name}: both runs ran the fixer and the second diff read`, [r, base].every(x => x.has(/build fix r1$/) && x.has(/build r2: diff$/)), [r, base].map(x => x.calls.map(c => c.label)))
   check(`${name}: exactly one final stash read, after the fixer and after the second diff read ends`, r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build fix r1$/) && r.startSeq(/stash: final$/) > r.endSeq(/build r2: diff$/), r.calls.map(c => c.label))
