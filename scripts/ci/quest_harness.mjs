@@ -5000,9 +5000,16 @@ cases_.push(['#297: a quest still stops with sync-cap after 3 syncs and no sibli
   check('sibling sync: a lone quest has no sibling to wait for', (await runS(ONE, {}, [[/sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]])).q(1).result === 'sync-cap')
 }])
 cases_.push(['#297: with merging not allowed there are no sibling syncs', async () => {
-  const always = [/#2 sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]
-  const r = await runS([{ n: 1 }, { n: 2 }], { merge: { allowed: false } }, [PL297, always])
-  check('no-merge sibling: no quest merged and no sync ran, so there are no sibling syncs', !r.has(/after: merge$/) && !r.has(/sync: push$/) && r.q(1).result === 'handed-over' && r.q(2).result === 'handed-over' && r.q(2).sibling_syncs === 0 && r.q(2).syncs === 0, [r.q(1).result, r.q(2).result, r.q(2).syncs, r.q(2).sibling_syncs])
+  // Quest 2 still syncs on a bot timeout with merge off. A hand-over of quest 1 is not a merge, so it is no sibling sync.
+  const g = gate160()
+  const r = await runS([{ n: 1 }, { n: 2 }], { merge: { allowed: false } }, [PL297,
+    [/#2 bot wait 1$/, async p => { await g.wait(); return null }],
+    [/#1 after: hand over$/, () => { g.release(); return { ok: true, pr_state: 'OPEN' } }],
+    [/#2 bot wait 2$/, p => wait297(p, 2)],
+    [/#2 sync: merge$/, moved297(1)]])
+  g.done()
+  check('no-merge sibling: the sync of #2 runs after the hand-over of #1', r.startSeq(/#2 sync: merge$/) > r.endSeq(/#1 after: hand over$/) && !r.has(/after: merge$/), r.calls.map(c => c.label))
+  check('no-merge sibling: one push, one counted sync, no sibling sync', r.count(/#2 sync: push$/) === 1 && r.q(2).syncs === 1 && r.q(2).sibling_syncs === 0 && r.q(1).sibling_syncs === 0, [r.q(2).result, r.count(/#2 sync: push$/), r.q(2).syncs, r.q(2).sibling_syncs])
 }])
 cases_.push(['#297: sibling syncs stop at 2', async () => {
   const g1 = gate160(), g2 = gate160(), g3 = gate160(), g4 = gate160(), g5 = gate160()
