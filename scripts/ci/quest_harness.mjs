@@ -5052,11 +5052,11 @@ cases_.push(['#172: no automatic merge for a PR built on defaults', async () => 
   const bot = v => [/bot: rebuild$/, Object.assign({ limits: [], dropped: [], max_id: 0, round_limit: false }, v)]
   const chk = v => [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false }, v)]
   const a = await run(PR172, BODM, [bot({})])
-  check('#172 (a) fail closed: no merge, unread reason, unknown', !a.has(/after: merge$/) && /defaults marker unread/.test(a.q(1).line) && /built on defaults: unknown/.test(a.q(1).line) && a.q(1).built_on_defaults === null, a.q(1).line)
+  check('#172 (a) fail closed: no merge, unread reason, unknown', !a.has(/after: merge$/) && /defaults marker unread/.test(a.q(1).line) && /built on defaults: unknown/.test(a.q(1).line) && a.q(1).built_on_defaults === null && a.q(1).defaults_block === true, a.q(1).line)
   const b = await run(PR172, BODM, [bot({ built_on_defaults: false }), chk({ built_on_defaults: false })])
-  check('#172 (b) positive control: merge runs, field 0', b.has(/after: merge$/) && b.q(1).built_on_defaults === 0, b.q(1).line)
+  check('#172 (b) positive control: merge runs, field 0', b.has(/after: merge$/) && b.q(1).built_on_defaults === 0 && b.q(1).defaults_block === false, b.q(1).line)
   const c = await run(PR172, BODM, [bot({ built_on_defaults: false }), chk({ built_on_defaults: true })])
-  check('#172 (c) second decision: no merge, reason named', c.has(/after: merge check$/) && !c.has(/after: merge$/) && /built on default answers/.test(c.q(1).line) && c.q(1).built_on_defaults === null, c.q(1).line)
+  check('#172 (c) second decision: no merge, reason named', c.has(/after: merge check$/) && !c.has(/after: merge$/) && /built on default answers/.test(c.q(1).line) && c.q(1).built_on_defaults === null && c.q(1).defaults_block === true, c.q(1).line)
   const h = await run(PR172, { merge: { allowed: true } }, [bot({}), chk({ built_on_defaults: true })])
   check('#172 (h) stop charter, marker found at the merge check: no merge', h.has(/after: merge check$/) && !h.has(/after: merge$/) && /built on default answers/.test(h.q(1).line), h.q(1).line)
   const mc = h.find(/after: merge check$/).prompt
