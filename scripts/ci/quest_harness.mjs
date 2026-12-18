@@ -740,6 +740,8 @@ const mainLow = LIMIT => new AsyncFunction(...WF_PARAMS, body.replace('const AGE
 // - noteUse(o, t), quests() and runUse(): the #213 noteUse case. noteUse is the real function with its real closure.
 //   quests and runUse are declared below this line, so both are in their TDZ when the hook runs.
 //   quests() and runUse() work only after the run passes both declarations, so both fields must stay getters.
+//   General rule: every new field must be a getter or a wrapper that reads the name when it is called, never a value
+//   read when the hook runs.
 const STASH_ANCHOR = 'const STASH = { tick: 0, read: false, known: new Map() }'
 check('mainMark: the stash state line is in the workflow once', body.split(STASH_ANCHOR).length === 2)
 check('mainMark: stashDueSet is in the workflow', /function stashDueSet\(state, q\)/.test(body))
@@ -3783,36 +3785,47 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
     return seam
   }
   // Calls seam.noteUse(opts) and returns the deltas (after minus before). The run is not fresh, so counts are deltas.
+  // st is the delta of the stage that quest 2 is in (key); stageMade says whether that stage exists after the call.
+  // had says whether it existed before. usdNull is true when no usd field holds a number.
   const step = (seam, opts, report = check) => {
     try {
       const priced = seam.runUse().usd !== null
       const q = n => seam.quests().find(x => x.n === n)
-      const key = q(2).stage || 'start'
+      const key = q(2).stage
+      if (typeof key !== 'string' || !key) { report('#213 noteUse: quest 2 has a stage name', false, key); return null }
       const empty = () => ({ calls: 0, usd: priced ? 0 : null })
-      const snap = () => ({ q1: Object.assign({}, q(1).use), q2: Object.assign({}, q(2).use), run: Object.assign({}, seam.runUse()), st: Object.assign(empty(), q(2).use.stages[key]), made: !!q(2).use.stages[key] })
+      const snap = () => ({
+        q1: Object.assign({}, q(1).use),
+        q2: Object.assign({}, q(2).use),
+        run: Object.assign({}, seam.runUse()),
+        st: Object.assign(empty(), q(2).use.stages[key]),
+        made: !!q(2).use.stages[key],
+      })
       const b = snap()
       seam.noteUse(opts)
       const a = snap()
-      if (!priced) {
-        const bad = [a.run.usd, a.q1.usd, a.q2.usd, q(2).use.stages[key] ? a.st.usd : null].some(u => u !== null)
-        if (bad) { report('#213 noteUse: with no prices usd stays null', false, a); return null }
-      }
       const d = (x, y) => ({ calls: x.calls - y.calls, usd: priced ? x.usd - y.usd : null })
-      return { q1: d(a.q1, b.q1), q2: d(a.q2, b.q2), run: d(a.run, b.run), st: d(a.st, b.st), stageMade: a.made, key }
+      const usdNull = [a.run.usd, a.q1.usd, a.q2.usd, a.made ? a.st.usd : null].every(u => u === null)
+      return { q1: d(a.q1, b.q1), q2: d(a.q2, b.q2), run: d(a.run, b.run), st: d(a.st, b.st), had: b.made, stageMade: a.made, usdNull, key }
     } catch (e) { report(`#213 noteUse: the call threw: ${e.message}`, false); return null }
   }
   const near = (x, want) => typeof x === 'number' && Math.abs(x - want) < 1e-9
   const L = { label: '#1 plan: draft' }
   const s0 = await live()
   if (!s0) return
+  check('#213 noteUse: the first run has no prices', s0.runUse().usd === null, s0.runUse())
   // #213: a label alone must not pick the quest.
   const a = step(s0, L)
   if (!a) return
+  check('#213 noteUse: with no prices usd stays null', a.usdNull, a)
   check('#213 noteUse: a label alone counts only for the run', a.q1.calls === 0 && a.q2.calls === 0 && a.run.calls === 1, a)
   // Regression check of the existing behaviour.
+  // Remove the stage first, so the call must make and store a new one.
+  delete s0.quests().find(x => x.n === 2).use.stages[a.key]
   const b = step(s0, Object.assign({ quest: 2 }, L))
   if (!b) return
-  check('#213 noteUse: opts.quest owns the call and its stage', b.q2.calls === 1 && b.st.calls === 1 && b.stageMade && b.q1.calls === 0 && b.run.calls === 1, b)
+  check('#213 noteUse: with no stage yet, opts.quest owns the call and makes the stage', !b.had && b.stageMade && b.q2.calls === 1 && b.st.calls === 1 && b.q1.calls === 0 && b.run.calls === 1, b)
+  check('#213 noteUse: with no prices usd stays null (quest call)', b.usdNull, b)
   const c = step(s0, Object.assign({ quest: '1' }, L))
   if (!c) return
   check('#213 noteUse: a quest that is not a number counts only for the run', c.q1.calls === 0 && c.run.calls === 1, c)
@@ -3824,13 +3837,23 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   const e1 = step(s1, L)
   const e2 = e1 && step(s1, Object.assign({ quest: 2 }, L))
   if (!e2) return
+  // The price of one call comes from the first call (set by CU183), not a literal.
+  const unit = e1.run.usd
+  check('#213 noteUse: one call has a price above 0 (see CU183)', unit > 0, e1)
   check('#213 noteUse: the cost follows opts.quest only',
-    near(e1.q1.usd, 0) && near(e2.q1.usd, 0) && near(e2.q2.usd, 0.5) && e2.q2.calls === 1 && near(e2.st.usd, 0.5) && e2.st.calls === 1 && near(e1.run.usd + e2.run.usd, 1), [e1, e2])
-  // The catch path: a throw gives one clear line and null, so the case stops.
+    near(e1.q1.usd, 0) && near(e2.q1.usd, 0) && near(e2.q2.usd, unit) && e2.q2.calls === 1 && near(e2.st.usd, unit) && e2.st.calls === 1 && near(e2.run.usd, unit) && e1.run.calls === 1 && e2.run.calls === 1, [e1, e2])
+  // Self-check of step(): a throw from noteUse (for example a name the closure cannot resolve) gives one clear line and null.
   const lines = []
   const fake = { noteUse: () => { throw new ReferenceError('ZZ_missing is not defined') }, quests: s0.quests, runUse: s0.runUse }
   const r = step(fake, L, name => lines.push(name))
   check('#213 noteUse: step turns a throw into one clear line', r === null && lines.length === 1 && lines[0].includes('#213 noteUse: the call threw:') && lines[0].includes('ZZ_missing'), lines)
+  // Self-check of live(): a throw and a missing seam each give one clear line and null.
+  const lines2 = []
+  const r2 = await live({ main: async () => { throw new Error('ZZ_boom') } }, name => lines2.push(name))
+  check('#213 noteUse: live turns a fake run throw into one clear line', r2 === null && lines2.length === 1 && lines2[0].includes('the fake run threw') && lines2[0].includes('ZZ_boom'), lines2)
+  const lines3 = []
+  const r3 = await live({ main: async () => ({}) }, name => lines3.push(name))
+  check('#213 noteUse: live reports a seam that was not called', r3 === null && lines3.length === 1 && lines3[0].includes('the mainMark seam was not called'), lines3)
 }])
 cases_.push(['#183 budget cost: the quest cost limit stops mid-run', async () => {
   const base = await run(ONE, {}, [], { call_usd: CU183 })

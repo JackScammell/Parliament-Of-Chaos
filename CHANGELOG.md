@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest test: the agent count test uses the real function (#259).** The `#213 noteUse` case in `scripts/ci/quest_harness.mjs` now gets the real `noteUse` through the `mainMark` test seam, so it keeps no hand-kept list of outside names. A new outside name in `noteUse` no longer breaks the test. Every sub-case reports a throw as one line that names the error, for example the missing name. The test seam gets three more fields: `noteUse`, `quests()` and `runUse()`.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed
