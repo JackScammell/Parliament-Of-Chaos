@@ -3740,19 +3740,29 @@ cases_.push(['#173: a read that started before an entry was seen does not report
 // SW: count of stash entry warnings in a run.
 const SW = r => r.res.warnings.filter(w => /stash entry/.test(w)).length
 const CTRL = () => ({ files: ['src/a.js'], stash: [] })
-// finalReadCase(name, diffRule, ctrlRule, extra): a correctness REJECT in build round 1 forces the fixer
-// and then the round-2 diff read. diffRule (case run) and ctrlRule (control run) answer that diff read.
+// finalReadCase(name, diffRule, extra): a correctness REJECT in build round 1 forces the fixer
+// and then the round-2 diff read. diffRule answers that diff read in the case run.
+// One shared control run (CTRL, no extra) runs once for all cases (#264).
+// Only the calls and warnings arrays are frozen (shallow): a case cannot add, remove or replace entries.
+// The call objects and the other res fields are not frozen, so a case must not change base.
 // extra applies to the case run only, so the control run never shares a seam with it.
-const finalReadCase = async (name, diffRule, ctrlRule, extra = {}) => {
-  const rules = d => [[/build r1: correctness$/, rejOnce], [/build r2: diff$/, d]]
-  const r = await run(ONE, {}, rules(diffRule), extra)
-  const base = await run(ONE, {}, rules(ctrlRule))
+// If the control run fails, every later #201 case fails with the same error. Look at the first failure only.
+const finalRules = d => [[/build r1: correctness$/, rejOnce], [/build r2: diff$/, d]]
+let ctrlRun = null
+let ctrlRuns = 0
+const controlRun = () => {
+  if (!ctrlRun) { ctrlRuns++; ctrlRun = run(ONE, {}, finalRules(CTRL)).then(x => { Object.freeze(x.calls); Object.freeze(x.res.warnings); return x }) }
+  return ctrlRun
+}
+const finalReadCase = async (name, diffRule, extra = {}) => {
+  const r = await run(ONE, {}, finalRules(diffRule), extra)
+  const base = await controlRun()
+  check(`${name}: the control quest ran once for all cases (#264)`, ctrlRuns === 1, ctrlRuns)
   check(`${name}: both runs ran the fixer and the second diff read`, [r, base].every(x => x.has(/build fix r1$/) && x.has(/build r2: diff$/)), [r, base].map(x => x.calls.map(c => c.label)))
   check(`${name}: exactly one final stash read, after the fixer and after the second diff read ends`, r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build fix r1$/) && r.startSeq(/stash: final$/) > r.endSeq(/build r2: diff$/), r.calls.map(c => c.label))
   check(`${name}: the control makes no final stash read`, !base.has(/stash: final$/), base.calls.map(c => c.label))
   check(`${name}: the result matches the control`, base.q(1).result === 'handed-over' && r.q(1).result === base.q(1).result, [base.q(1).result, r.q(1).result])
   check(`${name}: no extra stash entry warning`, SW(r) === SW(base), [SW(r), SW(base)])
-  return { r, base }
 }
 cases_.push(['#201: a diff read that started before a code agent ends after it; one final read follows', async () => {
   let seam, before, due, raised = 0
@@ -3760,12 +3770,12 @@ cases_.push(['#201: a diff read that started before a code agent ends after it; 
   await finalReadCase(name, () => {
     before = seam.tick(); due = seam.setStashDue(1); raised++
     return CTRL()
-  }, CTRL, { main: mainMark(s => { seam = s }) })
+  }, { main: mainMark(s => { seam = s }) })
   check(`${name}: the flag was raised once, above the tick seen during the read`, raised === 1 && due > before, [raised, due, before])
 }])
 cases_.push(['#201: a diff reply with no stash list after a fix; one final read follows', async () => {
   for (const [label, reply] of [['no stash field', { files: ['src/a.js'] }], ['stash is not a list', { files: ['src/a.js'], stash: 'x' }], ['stash is null', { files: ['src/a.js'], stash: null }], ['stash is an object', { files: ['src/a.js'], stash: {} }]])
-    await finalReadCase(`#201 no list (${label})`, () => reply, CTRL)
+    await finalReadCase(`#201 no list (${label})`, () => reply)
 }])
 cases_.push(['#201: a diff read that starts after the flag with a list clears it; no final read', async () => {
   let seam
