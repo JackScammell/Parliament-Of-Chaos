@@ -1,6 +1,6 @@
 # The Gate — Parliament of Chaos release-blocking CI (v1.26.0; extended in v1.29.0)
 #
-# Five jobs, all dependency-light and run in parallel; target end-to-end < 3 min. Each
+# Seven jobs, all dependency-light and run in parallel; target end-to-end < 3 min. Each
 # CLI job installs exactly one CLI from npm, which dominates its run time; mod-check then
 # adds the chaos smoke test, `plugin validate` and all mod tests, which take seconds:
 #   install-smoke        : headless plugin install on a throwaway CLAUDE_CONFIG_DIR, on the
@@ -18,11 +18,21 @@
 #                          install_smoke.sh's per-manifest skip decision, plugin list
 #                          reading, the mod version check, the mod engines floor check, the
 #                          CLI lockfile check, the locked CLI install script, the
-#                          subagent cost script and the /chaos:trial scripts
-#                          (bash, git, jq, awk, grep, sed, curl, python3, node)
+#                          subagent cost script, the trial test path filter and the
+#                          tag-on-main check (bash, git, jq, awk, grep, sed, curl, python3, node)
+#   trial-fixture        : the two-copy /chaos:trial test and the two small trial tests that
+#                          read the same files (#224). On a pull request it runs them only
+#                          when a file that they read changed (scripts/ci/trial_needed.sh);
+#                          otherwise it passes in seconds. Push and manual runs always run them
+#   release-version      : tag runs only: the tag matches plugin.json and the tagged commit is
+#                          on main (#224)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py) and the quest
 #                          workflow-script harness (scripts/ci/quest_fixture.sh)
 #                          (python3 + pyyaml, node, jq)
+#
+# A tag run runs only release-version; every other job has `github.ref_type != 'tag'`
+# (conformance check gate-trial-split). Before you publish a tag, wait for a main Gate run
+# that passed (RELEASE_INSTRUCTIONS.md).
 #
 # The two pinned jobs (install-smoke, mod-check) install the CLI with `npm ci` from the
 # committed lockfile in scripts/ci/claude-cli (#84), so npm checks the sha512 fingerprint of
@@ -59,8 +69,8 @@ concurrency:
 
 env:
   # Upstream-version-coupling control. THE CANARY IS INVERTED relative to v1.26.0:
-  # the PIN is blocking on every run (PR, main and tag alike) and "latest" runs as a
-  # separate, NON-blocking canary job. Rationale:
+  # the PIN is blocking on every PR, main and manual run (a tag run runs only
+  # release-version) and "latest" runs as a separate, NON-blocking canary job. Rationale:
   #   - Reproducibility: a blocking verdict must be a function of the commit, not of what
   #     npm published an hour ago. Under the old arrangement the same commit could be
   #     green then red with no repo change, which is a correctness defect in the gate
@@ -150,6 +160,7 @@ env:
 jobs:
   install-smoke:
     name: install-smoke (headless plugin load, pinned CLI)
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:
@@ -176,26 +187,12 @@ jobs:
           PIN: ${{ env.CLAUDE_CLI_VERSION }}
         run: bash scripts/ci/cli_locked_install.sh install "${PIN}"
 
-      # Its own step, with no `if:`: it runs on PR, main and tag runs, after GITHUB_PATH applies.
+      # Its own step, with no `if:`: it runs on PR, main and manual runs, after GITHUB_PATH applies.
       # It proves `claude` on PATH is the locked install and reports the pin.
       - name: Assert the locked Claude Code CLI (pinned)
         env:
           PIN: ${{ env.CLAUDE_CLI_VERSION }}
         run: bash scripts/ci/cli_locked_install.sh assert "${PIN}"
-
-      - name: Tag/manifest version agreement (release runs only)
-        if: github.ref_type == 'tag'
-        run: |
-          # The Gate's blind spot closed (code-review, v1.26.0): internal version
-          # sync at the WRONG version is still sync. On a tag run, the tag itself
-          # is the expected version — a forgotten bump fails here.
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          MANIFEST_VERSION="$(jq -r '.version' .claude-plugin/plugin.json)"
-          if [ "$TAG_VERSION" != "$MANIFEST_VERSION" ]; then
-            echo "::error::tag v${TAG_VERSION} does not match plugin.json version ${MANIFEST_VERSION} — forgotten version bump"
-            exit 1
-          fi
-          echo "tag v${TAG_VERSION} == plugin.json ${MANIFEST_VERSION}"
 
       - name: Headless install smoke test
         env:
@@ -227,9 +224,10 @@ jobs:
   # publishes today. A failure here means "upstream changed something Parliament may need
   # to adopt", which is information — not a reason to block an unrelated PR. Deliberately
   # NOT a `needs:` dependency of anything, and deliberately without the tag/manifest step:
-  # release-blocking assertions live in install-smoke, on the pin.
+  # release-blocking assertions live in release-version.
   install-smoke-canary:
     name: install-smoke canary (CLI latest, non-blocking)
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:
@@ -299,6 +297,7 @@ jobs:
   # `claude plugin test` EXECUTES the mod's code: nothing the mod's tests run can read it back.
   mod-check:
     name: mod-check (chaos smoke + validate + test mods/parliament-fanout, pinned mod CLI)
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:
@@ -332,7 +331,7 @@ jobs:
           PIN: ${{ env.CLAUDE_MOD_CLI_VERSION }}
         run: bash scripts/ci/cli_locked_install.sh install "${PIN}"
 
-      # Its own step, with no `if:`: it runs on PR, main and tag runs, after GITHUB_PATH applies.
+      # Its own step, with no `if:`: it runs on PR, main and manual runs, after GITHUB_PATH applies.
       # It proves `claude` on PATH is the locked install and reports the pin.
       - name: Assert the locked Claude Code CLI (pinned, mod-capable)
         env:
@@ -382,8 +381,9 @@ jobs:
 
   hook-fixture:
     name: hook-fixture (log_event.sh contract)
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
@@ -442,9 +442,58 @@ jobs:
       - name: Test the session lore reader
         run: bash scripts/ci/lore_fixture.sh
 
+      # #224: the trial-fixture job runs scripts/ci/trial_needed.sh to decide whether the
+      # trial tests are needed; this pins each pattern and the drift guard that scans the
+      # trial tests for files that no pattern covers.
+      - name: Test the trial test path filter
+        run: bash scripts/ci/trial_needed_fixture.sh
+
+      # #224: the release-version job runs scripts/ci/tag_on_main.sh on a tag run.
+      - name: Test the tag-on-main check
+        run: bash scripts/ci/tag_on_main_fixture.sh
+
+  # #224: the slow two-copy trial test and the two small trial tests that read the same
+  # files. On a pull request, they run only when a file that they read changed
+  # (scripts/ci/trial_needed.sh; scripts/ci/trial_needed_fixture.sh keeps its list
+  # complete). Every other pull request gets a green job in a few seconds, so the job can
+  # be a required check and never blocks a merge without a reason. A push to main and a
+  # manual run always run the tests, so main stays fully tested.
+  trial-fixture:
+    name: trial-fixture (two-copy /chaos:trial test)
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
+          # A pull_request checkout is the merge commit, so HEAD^1 is the base branch.
+          fetch-depth: 2
+
+      - name: Decide whether the trial tests are needed
+        id: need
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            DECISION="$(bash scripts/ci/trial_needed.sh HEAD^1 HEAD)"
+          else
+            DECISION=run
+          fi
+          echo "event=${EVENT} head=$(git rev-parse --short HEAD) base=$(git rev-parse --short HEAD^1 2>/dev/null || echo none)"
+          echo "decision=${DECISION}"
+          echo "decision=${DECISION}" >> "$GITHUB_OUTPUT"
+
+      - name: Say why the trial tests are skipped
+        if: steps.need.outputs.decision != 'run'
+        run: echo "::notice::trial tests skipped - no file that they read changed in this pull request"
+
       # #186: scripts/ci/trial_parallel_fixture.sh against stub copies. Each failure rule
       # fails at least once, a good pair passes, and the stubs print the RESULT_FMT line of trial_fixture.sh.
       - name: Test the two-copy trial test with stub copies
+        if: steps.need.outputs.decision == 'run'
         timeout-minutes: 1
         run: bash scripts/ci/trial_parallel_stub_fixture.sh
 
@@ -461,16 +510,53 @@ jobs:
       # Each copy reserves its app port in a shared folder before it starts the app, and checks
       # that the app that answers is its own, so two copies never use the same port (#185).
       - name: Test the /chaos:trial script
+        if: steps.need.outputs.decision == 'run'
         timeout-minutes: 6
         run: bash scripts/ci/trial_parallel_fixture.sh
 
       # #120: src/trial/pictures.sh with a stub gh: one orphan-commit release, held and
       # symlinked pictures never uploaded, the body outside the markers unchanged, clean-up.
       - name: Test the /chaos:trial screenshots script
+        if: steps.need.outputs.decision == 'run'
         run: bash scripts/ci/pictures_fixture.sh
+
+  # #224: a tag run runs only this job. The tag must match plugin.json, and the tagged
+  # commit must be on main. Before you publish a tag, wait for a main Gate run that passed
+  # (see RELEASE_INSTRUCTIONS.md).
+  release-version:
+    name: release-version (tag matches plugin.json)
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Tag is on main
+        run: |
+          git fetch --no-tags origin main
+          bash scripts/ci/tag_on_main.sh "$GITHUB_SHA" origin/main
+
+      - name: Tag/manifest version agreement
+        run: |
+          # The Gate's blind spot closed (code-review, v1.26.0): internal version
+          # sync at the WRONG version is still sync. On a tag run, the tag itself
+          # is the expected version — a forgotten bump fails here.
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          MANIFEST_VERSION="$(jq -r '.version' .claude-plugin/plugin.json)"
+          if [ "$TAG_VERSION" != "$MANIFEST_VERSION" ]; then
+            echo "::error::tag v${TAG_VERSION} does not match plugin.json version ${MANIFEST_VERSION} — forgotten version bump"
+            exit 1
+          fi
+          echo "tag v${TAG_VERSION} == plugin.json ${MANIFEST_VERSION}"
 
   conformance:
     name: conformance (repo shape)
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

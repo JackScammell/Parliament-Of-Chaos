@@ -134,6 +134,15 @@ Checks (see --list-checks):
                              FORK_ORCHESTRATOR_RE; README.md and
                              parliament-optimize.md do not tell reviewers to
                              set background: true
+ 17. gate-trial-split        — (#224) in .github/workflows/gate.yml the
+                             trial-fixture job runs the two-copy trial test
+                             behind steps.need.outputs.decision == 'run'; the
+                             need step writes decision= to $GITHUB_OUTPUT and
+                             writes run for every event but pull_request;
+                             hook-fixture no longer runs the two-copy trial
+                             test; every job but release-version skips a tag
+                             run; release-version runs tag_on_main.sh and
+                             holds the plugin.json check
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -1857,6 +1866,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_contract_probes(root, rep)
     _replay_command_agent_probes(root, rep)
     _replay_fixture_chain_probes(rep)
+    _replay_gate_trial_split_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -2893,6 +2903,126 @@ def check_fixture_chain(root: Path, rep: Report) -> None:
         rep.error(rel(root, path), "quest_fixture.sh no longer runs findings_fixture.sh")
 
 
+# --------------------------------------------------------------------------
+# Check 17 — gate-trial-split
+# --------------------------------------------------------------------------
+TRIAL_SPLIT_GATE = Path(".github") / "workflows" / "gate.yml"
+TRIAL_SPLIT_RUN_IF = "steps.need.outputs.decision == 'run'"
+TRIAL_SPLIT_NOT_TAG = "github.ref_type != 'tag'"
+
+
+def _gate_steps(job) -> list:
+    steps = job.get("steps") if isinstance(job, dict) else None
+    return [st for st in steps if isinstance(st, dict)] if isinstance(steps, list) else []
+
+
+def check_gate_trial_split(root: Path, rep: Report) -> None:
+    """#224: the slow two-copy trial test sits in its own job behind a path
+    filter, and a tag run runs only release-version."""
+    path = root / TRIAL_SPLIT_GATE
+    where = rel(root, path)
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        jobs = data["jobs"]
+    except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
+        rep.error(where, f"unreadable or has no jobs: {exc}")
+        return
+    if not isinstance(jobs, dict):
+        rep.error(where, "jobs is not a mapping")
+        return
+    trial = jobs.get("trial-fixture")
+    steps = _gate_steps(trial)
+    # 1. The two-copy trial test runs behind the filter.
+    if not any("trial_parallel_fixture.sh" in str(st.get("run", "")) and st.get("if") == TRIAL_SPLIT_RUN_IF for st in steps):
+        rep.error(where, f"trial-fixture no longer runs trial_parallel_fixture.sh behind `if: {TRIAL_SPLIT_RUN_IF}`")
+    # 2. The need step writes the decision and runs the tests on every event but pull_request.
+    need = [st for st in steps if st.get("id") == "need"]
+    need_run = str(need[0].get("run", "")) if need else ""
+    if not (need and "decision=" in need_run and "$GITHUB_OUTPUT" in need_run and re.search(r"else\s+DECISION=run\b", need_run)):
+        rep.error(where, "trial-fixture has no `need` step that writes decision= to $GITHUB_OUTPUT and writes run for events other than pull_request")
+    # 3. hook-fixture no longer runs the slow test.
+    if any("trial_parallel_fixture.sh" in str(st.get("run", "")) for st in _gate_steps(jobs.get("hook-fixture"))):
+        rep.error(where, "hook-fixture runs trial_parallel_fixture.sh again — it belongs in trial-fixture")
+    # 4. Every job but release-version skips a tag run.
+    loose = sorted(name for name, job in jobs.items()
+                   if name != "release-version" and TRIAL_SPLIT_NOT_TAG not in str(job.get("if", "") if isinstance(job, dict) else ""))
+    if loose:
+        rep.error(where, f"jobs without `if: {TRIAL_SPLIT_NOT_TAG}` run on a tag: {', '.join(loose)}")
+    # 5. release-version holds the tag checks.
+    rel_job = jobs.get("release-version")
+    rel_runs = " ".join(str(st.get("run", "")) for st in _gate_steps(rel_job))
+    if not (isinstance(rel_job, dict) and "github.ref_type == 'tag'" in str(rel_job.get("if", ""))
+            and "tag_on_main.sh" in rel_runs and "plugin.json" in rel_runs):
+        rep.error(where, "release-version is missing, does not run on tags only, or lacks tag_on_main.sh or the plugin.json check")
+
+
+def _trial_split_control() -> dict:
+    """The good job layout that check 17 accepts."""
+    guard = {"if": TRIAL_SPLIT_NOT_TAG}
+    need_run = ('if [ "$EVENT" = "pull_request" ]; then\n  DECISION="$(bash scripts/ci/trial_needed.sh HEAD^1 HEAD)"\n'
+                'else\n  DECISION=run\nfi\necho "decision=${DECISION}" >> "$GITHUB_OUTPUT"\n')
+    return {"jobs": {
+        "install-smoke": dict(guard, steps=[{"run": "true"}]),
+        "install-smoke-canary": dict(guard, steps=[{"run": "true"}]),
+        "mod-check": dict(guard, steps=[{"run": "true"}]),
+        "hook-fixture": dict(guard, steps=[{"run": "bash scripts/ci/trial_needed_fixture.sh"}]),
+        "trial-fixture": dict(guard, steps=[
+            {"id": "need", "run": need_run},
+            {"if": TRIAL_SPLIT_RUN_IF, "run": "bash scripts/ci/trial_parallel_fixture.sh"},
+        ]),
+        "release-version": {"if": "github.ref_type == 'tag'", "steps": [
+            {"run": 'bash scripts/ci/tag_on_main.sh "$GITHUB_SHA" origin/main'},
+            {"run": "jq -r .version .claude-plugin/plugin.json"},
+        ]},
+        "conformance": dict(guard, steps=[{"run": "true"}]),
+    }}
+
+
+def _replay_gate_trial_split_probes(rep: Report) -> None:
+    """Check 17's detector: the control layout gives no error; each of the five
+    rules gives exactly one error when broken; a missing file gives one."""
+    def broken(edit):
+        data = _trial_split_control()
+        edit(data["jobs"])
+        return data
+
+    def drop_if(jobs):
+        jobs["trial-fixture"]["steps"][1].pop("if")
+
+    def need_no_else(jobs):
+        jobs["trial-fixture"]["steps"][0]["run"] = jobs["trial-fixture"]["steps"][0]["run"].replace("DECISION=run", "DECISION=skip")
+
+    def slow_back(jobs):
+        jobs["hook-fixture"]["steps"].append({"run": "bash scripts/ci/trial_parallel_fixture.sh"})
+
+    def tag_loose(jobs):
+        jobs["mod-check"].pop("if")
+
+    def no_tag_on_main(jobs):
+        jobs["release-version"]["steps"].pop(0)
+
+    cases = (
+        ("the control layout", _trial_split_control(), 0),
+        ("the slow test without its if", broken(drop_if), 1),
+        ("a need step with no run for other events", broken(need_no_else), 1),
+        ("the slow test back in hook-fixture", broken(slow_back), 1),
+        ("a job that runs on a tag", broken(tag_loose), 1),
+        ("release-version without tag_on_main.sh", broken(no_tag_on_main), 1),
+        ("no file", None, 1),
+    )
+    for name, data, want_errors in cases:
+        with tempfile.TemporaryDirectory(prefix="conformance-c17-") as tmp:
+            troot = Path(tmp)
+            if data is not None:
+                (troot / ".github" / "workflows").mkdir(parents=True)
+                (troot / TRIAL_SPLIT_GATE).write_text(yaml.safe_dump(data), encoding="utf-8")
+            sub = Report()
+            check_gate_trial_split(troot, sub)
+            if sub.count("ERROR") != want_errors:
+                rep.error("check 17 probe", f"gate-trial-split drift on {name}: expected "
+                          f"{want_errors} error(s), got {sub.count('ERROR')}")
+
+
 def _replay_contract_probes(root: Path, rep: Report) -> None:
     """Check 13's corpus. Each case patches the good base and lists the error
     substrings it expects (empty = none). A set patch ({"set": [keys...],
@@ -3397,7 +3527,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13 and 15 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15 and 17 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
@@ -3406,6 +3536,7 @@ CHECKS = [
     ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh and findings_fixture.sh", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
+    ("gate-trial-split", "the Gate runs the two-copy trial test in its own job behind a path filter, and a tag run runs only release-version", check_gate_trial_split),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
