@@ -958,7 +958,7 @@ no readable newest log show as "done by hand". Each unreadable log adds 1 to
 `unreadable-log`, newest or not. A comments file that is missing or is not a JSON
 list adds 1 to `unreadable-log` and does not count as "done by hand".
 
-The stats key `reviewer_runs` gives `quests`, `total`, `median` and `mean` of the reviewer count for the newest log of each issue. A log with no count (an old log) is left out. A log with a count of 0 (a quest that started no reviewers, for example one that stopped before its first review) is also left out (#217). `quests` counts only the logs that are kept.
+The stats key `reviewer_runs` gives `reviewer_runs.quests`, `total`, `median` and `mean` of the reviewer count for the newest log of each issue. A log with no count (an old log) is left out. A log with a count of 0 (a quest that started no reviewers, for example one that stopped before its first review) is also left out (#217). `reviewer_runs.quests` counts only the logs that are kept. The top-level stats key `quests` is a different count. It counts the newest readable log of each issue. It includes a log with a count of 0 and a log with no count.
 
 Reviewer count: `reviewer_runs` counts the reviewer agents that started in this run only.
 It does not count a retry, a fallback agent, a fixer or a panel picker.

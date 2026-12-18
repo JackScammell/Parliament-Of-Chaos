@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -661,6 +661,12 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
   const N = x => `#1: pushed head ${x} is not a full SHA; ancestry check skipped`
   for (const [name, v, want] of [['full SHA', A40, ''], ['7 hex', 'abc1234', N('abc1234')], ['empty', '', N('none')], ['null', null, N('none')], ['undefined', undefined, N('none')], ['HEAD; ../x', 'HEAD; ../x', N('invalid')], ['deadbeef; rm', 'deadbeef; rm', N('invalid')], ['deadXYZbeef', 'deadXYZbeef', N('invalid')], ['40 upper-case', 'A'.repeat(40), N('aaaaaaaaa')], ['41 hex', 'a'.repeat(41), N('aaaaaaaaa')]])
     check(`#196 pushedHeadNote: ${name}`, P.pushedHeadNote(1, v) === want, P.pushedHeadNote(1, v))
+  // #265: distinct characters pin the start offset; short, null and undefined heads pin the guard.
+  const G40 = '0123456789abcdef'.repeat(3).slice(0, 40)
+  const SN = (n, r, x) => `#${n} trial ${r}: the expected head was stale; git and the trial agree on ${x}`
+  check('#265 staleHeadNote: exact text, first 7 characters of the git head', P.staleHeadNote(1, 2, G40) === SN(1, 2, '0123456'), P.staleHeadNote(1, 2, G40))
+  check('#265 staleHeadNote: a head shorter than 7 characters is shown whole', P.staleHeadNote(3, 4, 'abc') === SN(3, 4, 'abc'), P.staleHeadNote(3, 4, 'abc'))
+  check('#265 staleHeadNote: a missing head shows none', P.staleHeadNote(5, 6, null) === SN(5, 6, 'none') && P.staleHeadNote(5, 6, undefined) === SN(5, 6, 'none') && P.staleHeadNote(5, 6, '') === SN(5, 6, 'none'))
   check('#196 isFullSha: true only for a 40-character lower-case hex value', P.isFullSha(A40) === true && P.isFullSha('A'.repeat(40)) === false && P.isFullSha('abc1234') === false && P.isFullSha(null) === false && P.isFullSha('') === false)
   // #254: fullShaForPrefix and SHORT_SHA.
   for (const [name, short, out, want] of [['match', 'abc1234', A40.replace(/^.{7}/, 'abc1234'), A40.replace(/^.{7}/, 'abc1234')], ['upper-case output', 'abc1234', A40.replace(/^.{7}/, 'ABC1234'), A40.replace(/^.{7}/, 'abc1234')], ['output with spaces', 'abc1234', ' ' + A40.replace(/^.{7}/, 'abc1234') + '\n', A40.replace(/^.{7}/, 'abc1234')], ['other prefix', 'abc1234', B40, ''], ['39 characters', 'abc1234', 'a'.repeat(39), ''], ['the short id itself', 'abc1234', 'abc1234', ''], ['12-character prefix', 'abc1234', 'abc123400000', ''], ['non-hex', 'abc1234', 'z'.repeat(40), ''], ['null', 'abc1234', null, ''], ['empty short id', '', A40, '']])
@@ -733,17 +739,20 @@ const main = new AsyncFunction(...WF_PARAMS, body)
 // The same script with a tiny agent budget, so that one loop round meets the budget Stop.
 check('mainLow: AGENT_LIMIT found in the workflow', body.includes('const AGENT_LIMIT = 1000'))
 const mainLow = LIMIT => new AsyncFunction(...WF_PARAMS, body.replace('const AGENT_LIMIT = 1000', `const AGENT_LIMIT = ${LIMIT}`))
-// #201: the same script with a test seam after the STASH line.
+// #201, #263: the same script with a test seam after the STASH line.
 // mainMark(onSeam) returns a workflow main. It calls onSeam once, just after STASH is made, with
 // { tick(): the current STASH.tick, setStashDue(n): raises the flag for quest n and returns q.stashDueAt;
-// it throws when there is no quest n }.
+// it throws when there is no quest n } (tick, setStashDue: #201), plus Stop: the Stop class of this run (#263).
 const STASH_ANCHOR = 'const STASH = { tick: 0, read: false, known: new Map() }'
 check('mainMark: the stash state line is in the workflow once', body.split(STASH_ANCHOR).length === 2)
 check('mainMark: stashDueSet is in the workflow', /function stashDueSet\(state, q\)/.test(body))
+const STOP_AT = body.search(/^class Stop extends Error \{/m)
+check('mainMark: the Stop class is declared before the STASH line', STOP_AT >= 0 && STOP_AT < body.indexOf(STASH_ANCHOR))
 check('mainMark: the quests list is in the workflow', /^const quests = /m.test(body))
 const SEAM = `testSeam({
   tick: () => STASH.tick,
   setStashDue: n => { const q = quests.find(x => x.n === n); if (!q) throw new Error('mainMark: no quest ' + n); stashDueSet(STASH, q); return q.stashDueAt },
+  Stop,
 })`
 const mainMark = onSeam => {
   const f = new AsyncFunction(...WF_PARAMS, 'testSeam', body.replace(STASH_ANCHOR, () => `${STASH_ANCHOR}\n${SEAM}`))
@@ -753,11 +762,11 @@ const mainMark = onSeam => {
 const ok = { ok: true }
 // The quest branch named in a head-read prompt (#162).
 const BR = p => (p.match(/The quest branch is `?([^`\s]+)`?\./) || [])[1]
-// Fake heads are full 40-character SHAs: the merge check hands over on anything else.
-// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
 // #254: the id in the resolve prompt; the DEFAULT rule and the prompt check both use it.
 const RESOLVE_ID = /'([0-9a-f]{7,39})\^\{commit\}'/
+// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
 const NO_RESOLVE = [/ship: resolve head$/, { head: '' }]
+// Fake heads are full 40-character SHAs: the merge check hands over on anything else.
 const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.repeat(40), H9 = '9'.repeat(40)
 const DEFAULT = [
   [/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code' }],
@@ -1833,9 +1842,16 @@ const cases_ = [
     const t4 = await run(ONE, CH, [[/trial \d+: runner$/, p => passReport(p, { head: H2 })], [/trial: head$/, p => ({ head: H2, branch: BR(p) })]])
     const t4pre = t4.calls.slice(0, t4.idx(/build r1: correctness$/))
     check('stale implement head: one head read, one runner before the reviewers, no finding', t4.count(/trial: head$/) === 1 && t4pre.filter(c => /trial \d+: runner$/.test(c.label)).length === 1 && !t4.has(/build fix r\d+$/) && !t4.calls.some(c => /trial:report/.test(c.prompt) && / fix /.test(c.label)), t4.calls.map(c => c.label))
-    check('stale implement head: a warning names the stale head', t4.res.warnings.some(w => /#1 trial 1: the expected head was stale; git and the trial agree on 2222222/.test(w)), t4.res.warnings)
-    // #196: no quest run can tell the git head from a 9-character trial head apart, because sameSha() is a case-sensitive prefix compare: both give the same 7 characters. So this is a source-text guard only.
-    check('#196 adopt warning names the git head (text guard only)', /agree on \$\{read\.head\.slice\(0, 7\)\}/.test(text) && !/agree on \$\{String\(first\.head\)/.test(text))
+    check('stale implement head: a warning names the stale head', JSON.stringify(t4.res.warnings.filter(w => w.includes('the expected head was stale'))) === JSON.stringify([P.staleHeadNote(1, 1, H2)]), t4.res.warnings)
+    // #265: back-up only. No quest run can show a call that passes first.head, because the trial head and the git head share 7 characters in adopt. This check pins only the call arguments.
+    {
+      const rs = text.indexOf('async function runTrial(')
+      const re = rs >= 0 ? text.indexOf('\n}\n', rs) : -1
+      const rtBody = re > rs ? text.slice(rs, re) : ''
+      // If you rename the read variable, update this regex: it pins the third argument only.
+      const calls = rtBody.match(/staleHeadNote\([^)]*,\s*read\.head\s*\)/g) || []
+      check('#265 adopt warning passes the git head to staleHeadNote (text back-up only)', rtBody !== '' && calls.length === 1, rtBody.slice(0, 200))
+    }
     // A short measured head that git confirms: the quest keeps the full head from git, not the short one.
     const t4s = await run(ONE, CH, [[/trial \d+: runner$/, (p, k) => (k === 1 ? passReport(p, Object.assign({ head: H2.slice(0, 7) }, failCheck)) : passReport(p))], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })], [/build fix r\d+$/, p => ({ outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'fixed' })), files_touched: ['src/a.js'] })]])
     const t4s2 = t4s.find(/trial 2: runner$/)
@@ -3485,10 +3501,11 @@ cases_.push(['#200: a failed or empty final stash read gives one warning', async
     const nl = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, rule]]))
     check(`#200 final: a read with no list (${name}) gives one warning`, nl.has(/stash: final$/) && nl.q(1).result === r.q(1).result && JSON.stringify(misses(nl.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [nl.q(1), nl.res.warnings])
   }
-  // argsBlock rejects a non key=value line with a Stop; used only to get a real Stop instance (P does not expose Stop).
-  const aStop = (() => { try { P.argsBlock('workdir=/x\nhello') } catch (e) { return e } })()
-  check('#200 final: the thrown value is a real Stop', !!aStop && aStop.constructor.name === 'Stop', aStop)
-  const st = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw aStop }]]))
+  // #263: get Stop from the mainMark seam, so it is the run's own class (same shape as quest.js 'throw new Stop(reason, { status_line })').
+  // If a guard rethrows Stop at the final stash read, the 'a Stop in the final read gives one warning' check below fails.
+  let seam, thrown
+  const st = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { thrown = new seam.Stop('test-final-read-stop', { status_line: 'final read stop' }); throw thrown }]]), { main: mainMark(s => { seam = s }) })
+  check("#200 final: the seam gave the run's Stop class and the final-read rule threw it", typeof seam?.Stop === 'function' && seam.Stop.name === 'Stop' && !!thrown && thrown.constructor === seam.Stop && thrown.reason === 'test-final-read-stop' && thrown.detail.status_line === 'final read stop', thrown)
   check('#200 final: a Stop in the final read gives one warning', st.has(/stash: final$/) && st.q(1).result === r.q(1).result && st.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(st.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [st.q(1), st.res.warnings])
   const two = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 stash: final$/, () => { throw new Error('fatal: /tmp/wt/q1 leak-marker') }], [/#2 stash: final$/, { stash: [] }]].concat(rules.slice(0, 4), [[/stash: final$/, { stash: [] }]]))
   check('#200 final: two quests, only the quest with the failed read warns', two.has(/#1 stash: final$/) && two.has(/#2 stash: final$/) && JSON.stringify(misses(two.res.warnings)) === JSON.stringify([FINAL_MISS(1)]) && !misses(two.res.warnings).some(w => w.startsWith('#2:')), [two.calls.map(c => c.label), two.res.warnings])
@@ -3744,11 +3761,13 @@ cases_.push(['#201: a diff read that starts after the flag with a list clears it
 }])
 
 // ---------- #183: agent and cost limits ----------
-const BR_ = () => P.roundMix(3, 5)
-const R_ = () => P.mixCalls(BR_())
-// The round mix and the build-start mix, built from the contracts as quest.js does (the harness charter has no review.extra_angles).
+// Every test that runs quest.js uses MIX_/R_ (one review round) or BUILD_MIX_/BUILD_R_ (the build start), built from the contracts. The fixed 3 and 5 live only in the '#183 limitHit: edges' case.
+// MIX_ is built like ROUND_MIX in quest.js, minus review.extra_angles (the harness charter does not set it; a check below keeps it so).
 const MIX_ = () => P.roundMix(Math.max(CONTRACTS.review.council.plan.length, CONTRACTS.review.council.build.length), CONTRACTS.review.panel.max_in_loop)
+// BUILD_MIX_ is built like BUILD_MIX in quest.js: the round mix, plus the implementer and fixer calls (builder + 2) and the worktree call (mechanics + 1).
 const BUILD_MIX_ = m => Object.assign({}, m, { builder: m.builder + 2, mechanics: m.mechanics + 1 })
+const R_ = () => P.mixCalls(MIX_())
+const BUILD_R_ = () => P.mixCalls(BUILD_MIX_(MIX_()))
 const PR183 = { builder: 2.00, review: 0.40, mechanics: 0.10, wait: 0.01, read: 0.40 }
 const CU183 = { builder: 1, review: 0.5, mechanics: 0.1, wait: 0.01, read: 0.5 }
 // The price group of a recorded call: the builder calls pass a tally, which the fake agent cannot see, so they go by label.
@@ -3775,9 +3794,11 @@ cases_.push(['#183 budget default: lower than 1000', async () => {
   const b = P.DEFAULTS.budget
   check('budget default: the run default is below 1000, the quest default below the run default', b.max_agents < 1000 && b.max_agents_per_quest < b.max_agents, b)
 }])
+check('MIX_: the harness charter sets no review.extra_angles', !((RC({}).charter.review || {}).extra_angles || []).length)
 cases_.push(['#183 limitHit: edges', async () => {
-  const R = R_()
-  const rs = { calls: R, usd: P.mixUsd(BR_(), PR183) }
+  const m = P.roundMix(3, 5) // fixed numbers, so the $6.50 figure stays stable
+  const R = P.mixCalls(m)
+  const rs = { calls: R, usd: P.mixUsd(m, PR183) }
   check('limitHit: the reserve of one round is $6.50 with the example prices', Math.abs(rs.usd - 6.5) < 1e-9, rs)
   check('limitHit: R calls of room passes', P.limitHit({ calls: 250 - R, usd: null }, { agents: 250, usd: null }, rs) === '')
   check('limitHit: R - 1 calls of room stops on agents', P.limitHit({ calls: 251 - R, usd: null }, { agents: 250, usd: null }, rs) === 'agents')
@@ -3803,11 +3824,13 @@ cases_.push(['#183 budget quest: the quest limit stops at a round start', async 
   check('budget quest: budget, quest-agents, no ship', q.result === 'budget' && q.detail.limit === 'quest-agents' && !r.has(/ ship$/), q)
   check('budget quest: the line names the limit and the local branch, and no path', /the quest agent limit \(\d+ agents\) was reached after \d+ agents/.test(q.line) && /the new work is only on the local branch issue-1-issue-1/.test(q.line) && /raise budget\.max_agents_per_quest/.test(q.line) && !q.line.includes('/tmp/cq'), q.line)
   check('budget quest: the log has the build done line', r.log.some(l => l.startsWith('#1 build done: ')), r.log)
+  const ok = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 build r2: diff$/) + R_() } }, rules)
+  check('budget quest: exactly R_ calls of room runs the build round 2', ok.has(/#1 build r2: diff$/), ok.calls.map(c => c.label))
 }])
 cases_.push(['#183 budget run: a queued quest stops before its worktree', async () => {
   const two = [{ n: 1 }, { n: 2 }]
   const base = await run(two)
-  const B = R_() + 3
+  const B = BUILD_R_()
   const r = await run(two, { budget: { max_agents: base.idx(/#2 worktree$/) + B - 1 } })
   check('budget run: no #2 worktree or implement call', base.has(/#2 worktree$/) && !r.has(/#2 worktree$/) && !r.has(/#2 build: implement$/), r.calls.map(c => c.label))
   check('budget run: #2 stops on the run agent limit', r.q(2).result === 'budget' && r.q(2).detail.limit === 'run-agents' && /the run agent limit/.test(r.q(2).line) && /raise budget\.max_agents in/.test(r.q(2).line), r.q(2))
@@ -3842,7 +3865,7 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   const m = text.match(/function noteUse\(.*\n(?:[\s\S]*?\n)?}\n/)
   check('#213 noteUse: found in quest.js', !!m)
   if (!m) return
-  check('#213 noteUse: the text counts the run and does not read o.label', m[0].includes('runUse.calls++') && !m[0].includes('o.label'), m[0])
+  // #258: no source-text checks here. Cases a-e below prove the label rule from behaviour, so a harmless o.label use (for example in a log line) must not fail this case.
   const fresh = (cu = null) => {
     const nu = () => ({ calls: 0, usd: cu ? 0 : null })
     const s = { quests: [1, 2].map(n => ({ n, stage: 'plan', use: Object.assign(nu(), { stages: {} }) })), runUse: nu() }
@@ -3856,7 +3879,7 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   check('#213 noteUse: a label alone counts only for the run', use(a, 1).calls === 0 && use(a, 2).calls === 0 && a.runUse.calls === 1, [use(a, 1), a.runUse])
   // Regression check of the existing behaviour.
   const b = fresh()
-  b.noteUse({ quest: 2, label: '#1 plan: draft' })
+  b.noteUse({ quest: 2, label: '#1 build: implement' })
   check('#213 noteUse: opts.quest owns the call and its stage', use(b, 2).calls === 1 && use(b, 2).stages.plan.calls === 1 && use(b, 1).calls === 0 && b.runUse.calls === 1, [use(b, 1), use(b, 2)])
   const c = fresh()
   c.noteUse({ quest: '1', label: '#1 plan: draft' })
@@ -3873,7 +3896,7 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
 cases_.push(['#183 budget cost: the quest cost limit stops mid-run', async () => {
   const base = await run(ONE, {}, [], { call_usd: CU183 })
   const u = base.q(1).agents.stages.plan.usd
-  const max = u + P.mixUsd(BR_(), CU183) + 0.5
+  const max = u + P.mixUsd(MIX_(), CU183) + 0.5
   const r = await run(ONE, { budget: { max_usd_per_quest: max } }, [], { call_usd: CU183 })
   const q = r.q(1)
   check('budget cost: the plan ran, the build check stopped the quest under the limit', r.has(/#1 plan: planner$/) && r.has(/#1 plan: post$/) && q.agents.usd > 0 && q.agents.usd <= max && !r.has(/#1 worktree$/), [q.agents, r.calls.map(c => c.label)])
@@ -3934,8 +3957,10 @@ cases_.push(['#183 budget run: a quest at the run limit makes no plan call', asy
 cases_.push(['#183 budget build: no worktree when the build reserve is not free', async () => {
   const base = await run(ONE)
   check('build check: the worktree call comes right before the implementer in the base run', base.idx(/#1 build: implement$/) === base.idx(/#1 worktree$/) + 1, base.calls.map(c => c.label))
-  const r = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 worktree$/) + R_() + 3 - 1 } })
+  const r = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 worktree$/) + BUILD_R_() - 1 } })
   check('build check: no worktree and no implementer, quest-agents', !r.has(/#1 worktree$/) && !r.has(/#1 build: implement$/) && r.q(1).detail.limit === 'quest-agents', [r.q(1), r.calls.map(c => c.label)])
+  const ok = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 worktree$/) + BUILD_R_() } })
+  check('build check: exactly BUILD_R_ calls of room runs the worktree and the implementer', ok.has(/#1 worktree$/) && ok.has(/#1 build: implement$/), ok.calls.map(c => c.label))
 }])
 cases_.push(['#183 budget retry: no reviewer retry when the quest limit is low', async () => {
   const REJ = { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap in the code', where: { file: 'src/a.js', line: 3 } }] }
