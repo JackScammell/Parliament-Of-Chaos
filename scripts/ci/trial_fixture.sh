@@ -611,29 +611,30 @@ expect "again: down with a bad again value" 0 down; has "again: down is not refu
 new_case; arg check=false; arg "again="
 expect "again: an empty again value" 2 check 1; has "again: empty again reason" "TRIAL check error bad-again"
 # #197: down skips the trial.args line and key checks, also for the watchdog; other commands still stop.
-S="$(tname 70)"
-new_case; arg "start=$S & wait"; arg ready=true
-expect "args: up before a bad line" 0 up
-WD_PID="$(cut -f1 "$C/t/watchdog.pid")"
-if [ -n "$WD_PID" ]; then ok; else bad "args: the watchdog pid is recorded"; fi
-arg hello; arg bogus_key=1
+# bad_line_case <secs> <label>: starts the app, records the watchdog pid, then adds two bad lines.
+bad_line_case() {
+  S="$(tname "$1")"; new_case; arg "start=$S & wait"; arg ready=true
+  expect "args: up before a bad line ($2)" 0 up
+  WD_PID="$(cut -f1 "$C/t/watchdog.pid")"
+  if [ -n "$WD_PID" ]; then ok; else bad "args: the watchdog pid is recorded ($2)"; fi
+  arg hello; arg bogus_key=1
+}
+bad_line_case 70 plain
 expect "args: down with a bad trial.args line" 0 down; has "args: down is not stopped by a bad line" "TRIAL down pass down"
 if gone "$S"; then ok; else bad "args: down stopped the app despite a bad line"; reap "$S"; fi
 if [ -n "$WD_PID" ] && alive "$WD_PID"; then bad "args: down stopped the watchdog despite a bad line"; kill -TERM -- "-$WD_PID" 2>/dev/null; else ok; fi
 expect "args: second down with a bad line" 0 down; has "args: second down is safe" "TRIAL down pass down"
 expect "args: guard still stops on a bad line" 2 guard; has "args: guard reason" "args-line-without-key"
-S="$(tname 71)"
-new_case; arg "start=$S & wait"; arg ready=true
-expect "args: up before a bad line (watchdog)" 0 up
-WD_PID="$(cut -f1 "$C/t/watchdog.pid")"
-if [ -n "$WD_PID" ]; then ok; else bad "args: the watchdog pid is recorded (watchdog case)"; fi
-arg hello; arg bogus_key=1
+bad_line_case 71 watchdog
 EXTRA="TRIAL_WATCHDOG=1"
 expect "args: the watchdog down with a bad line" 0 down; has "args: the watchdog down is not stopped" "TRIAL down pass down"
 EXTRA=""
 if gone "$S"; then ok; else bad "args: the watchdog down stopped the app"; reap "$S"; fi
 if [ ! -e "$C/t/watchdog.pid" ]; then ok; else bad "args: the watchdog down removed watchdog.pid"; fi
 [ -z "$WD_PID" ] || kill -TERM -- "-$WD_PID" 2>/dev/null
+# down still stops on a missing workdir line, also with a bad line.
+new_case; grep -v '^workdir=' "$C/t/trial.args" > "$C/args.tmp"; mv "$C/args.tmp" "$C/t/trial.args"; arg hello
+expect "args: down with no workdir and a bad line" 2 down; has "args: no-workdir reason" "no-workdir"
 # #197: a check number has one spelling.
 new_case; arg check=true
 if [ ! -e "$C/t/runs/1" ]; then ok; else bad "check index: no run folder before the calls"; fi
@@ -644,11 +645,16 @@ done
 expect "check index: 01 --again is refused" 2 check 01 --again; has "check index: 01 --again reason" "TRIAL check error bad-check-index"
 if [ ! -e "$C/t/runs/1" ]; then ok; else bad "check index: a refused call makes no run folder"; fi
 expect "check index: 1 still runs" 0 check 1
+# A number with a zero inside is still a number: 10 passes the index rule and then names no check.
+expect "check index: 10 passes the rule" 2 check 10; has "check index: 10 reason" "TRIAL check error no-such-check"
+expect "check index: a 5-digit number is refused" 2 check 99999; has "check index: 5 digits reason" "TRIAL check error bad-check-index"
 if [ -s "$C/t/runs/1/checks.tsv" ] && [ "$(wc -l < "$C/t/runs/1/checks.tsv" | tr -d ' ')" = 1 ] && grep -q "^1${TAB:-	}pass" "$C/t/runs/1/checks.tsv"; then ok; else bad "check index: one pass row for check 1"; fi
 # #197: an again value has the same rule.
 new_case; arg check=false; arg again=01
 expect "again: a leading zero" 2 guard; has "again: leading zero reason" "TRIAL guard error bad-again"
 expect "again: down with a leading zero" 0 down; has "again: down with a leading zero is not refused" "TRIAL down pass down"
+new_case; arg check=false; arg again=10
+expect "again: 10 passes the rule" 0 guard
 new_case; arg check=false; arg again=0
 expect "again: zero" 2 check 1; has "again: zero reason" "TRIAL check error bad-again"
 # A one more run that times out stays a fail and leaves nothing.

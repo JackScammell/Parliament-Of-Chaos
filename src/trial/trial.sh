@@ -12,8 +12,8 @@
 #                       else error bad-check-index). A check runs once in a run;
 #                       --again runs it one more time, only right after its own fail,
 #                       at most once per check and AGAIN_MAX times per run, and only
-#                       for a check that an again=<i> line names (no again line: any check;
-#                       the same number rule; else error bad-again).
+#                       for a check that an again=<i> line names (no again line: any check).
+#                       An again=<i> value uses the same number rule; else error bad-again.
 #                       Refusals (exit 2, no row): check-<i>-ran, check-<i>-again-used,
 #                       check-<i>-no-again, check-<i>-not-allowed, check-<i>-again-cap, usage
 #   up                  seed, start and wait for ready (with a watchdog)
@@ -85,8 +85,8 @@ KNOWN_KEYS=" workdir mode surface prepare seed start stop ready ready_seconds ch
 FENCE_RE='^```+[A-Za-z0-9_-]*[[:space:]]*$'
 arg_list() { grep -E "^$1=" "$ARGS" | sed "s/^$1=//"; }
 arg_get() { arg_list "$1" | head -n 1; }
-# A check number is a number from 1, with no leading zero.
-is_index() { case "$1" in ''|*[!0-9]*|0*) return 1 ;; esac; }
+# A check number is a number from 1, with no leading zero, up to 4 digits.
+is_index() { case "$1" in ''|*[!0-9]*|0*) return 1 ;; esac; [ "${#1}" -le 4 ]; }
 # Value checks on trial.args: a line without a key, an unknown key, a bad again value.
 # down skips all of them, so such a line never keeps an app up (#163, #197).
 # The safety checks above (folder, trial.args, pid-file symlinks) still apply to down.
