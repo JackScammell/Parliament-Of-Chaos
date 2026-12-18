@@ -3763,21 +3763,29 @@ cases_.push(['#183 budget usage: every call names its quest', async () => {
 }])
 cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   // noteUse is below the quest main marker, so P cannot return it. The case takes its text with the same pattern as normFile (#154).
-  // The stubs must supply every free name: quests, runUse, callUsd, callGroup, newUse.
   const m = text.match(/function noteUse\(.*\n(?:[\s\S]*?\n)?}\n/)
   check('#213 noteUse: found in quest.js', !!m)
   if (!m) return
+  // #259: the free names come from the function text: each top-level name of quest.js that noteUse uses must have a stub.
+  // A new outside name gives one failure that names it, before any sub-case runs.
+  const topNames = new Set([...text.matchAll(/^(?:async\s+)?function\s+(\w+)|^(?:const|let|var)\s+(\w+)/gm)].map(x => x[1] || x[2]))
+  const freeNames = [...new Set(m[0].match(/(?<![.\w$])[A-Za-z_$][\w$]*(?!\s*:)/g))].filter(n => n !== 'noteUse' && topNames.has(n))
+  const stubNames = ['quests', 'runUse', 'callUsd', 'callGroup', 'newUse']
+  const unstubbed = freeNames.filter(n => !stubNames.includes(n))
+  check(`#213 noteUse: the stubs supply every outside name of the function${unstubbed.length ? ` (add a stub for: ${unstubbed.join(', ')})` : ''}`, !unstubbed.length, unstubbed)
+  if (unstubbed.length) return
   // #258: no source-text checks here. Cases a-e below prove the label rule from behaviour, so a harmless o.label use (for example in a log line) must not fail this case.
   const fresh = (cu = null) => {
     const nu = () => ({ calls: 0, usd: cu ? 0 : null })
     const s = { quests: [1, 2].map(n => ({ n, stage: 'plan', use: Object.assign(nu(), { stages: {} }) })), runUse: nu() }
-    s.noteUse = new Function('quests', 'runUse', 'callUsd', 'callGroup', 'newUse', `${m[0]}\nreturn noteUse`)(s.quests, s.runUse, cu, P.callGroup, nu)
+    const stubs = { quests: s.quests, runUse: s.runUse, callUsd: cu, callGroup: P.callGroup, newUse: nu }
+    s.noteUse = new Function(...stubNames, `${m[0]}\nreturn noteUse`)(...stubNames.map(n => stubs[n]))
     return s
   }
   const use = (s, n) => s.quests.find(q => q.n === n).use
   // #213: a label alone must not pick the quest.
   const a = fresh()
-  try { a.noteUse({ label: '#1 plan: draft' }) } catch (e) { check(`#213 noteUse: the stubs are missing a dependency: ${e.message}`, false); return }
+  a.noteUse({ label: '#1 plan: draft' })
   check('#213 noteUse: a label alone counts only for the run', use(a, 1).calls === 0 && use(a, 2).calls === 0 && a.runUse.calls === 1, [use(a, 1), a.runUse])
   // Regression check of the existing behaviour.
   const b = fresh()
