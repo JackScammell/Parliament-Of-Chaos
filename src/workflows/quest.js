@@ -4075,7 +4075,7 @@ return {
   agent_calls: calls,
   usd_estimate: runUse.usd,
   quests: quests.map(q => ({
-    n: q.n, result: q.outcome === 'stopped' ? q.stopReason : q.outcome, stop_reason: q.stopReason, line: resultLine(q), built_on_defaults: q.defaultsUnread !== true && Number.isInteger(q.builtOnDefaults) ? q.builtOnDefaults : null,
+    n: q.n, result: q.outcome === 'stopped' ? q.stopReason : q.outcome, stop_reason: q.stopReason, line: resultLine(q), built_on_defaults: q.defaultsUnread !== true && Number.isInteger(q.builtOnDefaults) ? q.builtOnDefaults : null, defaults_block: q.defaultsBlock === true,
     pr: q.pr, url: q.url, branch: q.branchName, worktree: q.wt, issue_dir: q.dir, lock: `${q.dir}/lock`,
     bot_round: q.botRound, bot_verdict: q.botVerdict, known_limits: q.limits.map(e => e.id), dropped_limits: q.dropped,
     plan_urls: q.planUrls, overlaps: q.overlaps, overlaps_merged: q.overlapsMerged, why: q.why, detail: q.detail,
