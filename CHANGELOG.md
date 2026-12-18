@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **/chaos:quest test: whole-run tests for the final stash read (#201).** `scripts/ci/quest_harness.mjs` now runs a whole quest where a diff read is still open when a code agent sets the "final read due" flag, and one where a diff reply has no stash list after a fix. In both, exactly one final stash read follows. Before, only the two small helpers had a test.
+
 ### Changed
 
 - **/chaos:quest: the agent count uses only the issue number of a call (#213).** The count no longer reads the issue number from the start of the call label. A call with no issue number counts only for the run. Every quest call names its issue, so the counts do not change.
