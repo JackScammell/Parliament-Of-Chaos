@@ -66,6 +66,15 @@ Reviewer slots (#227) are measured with three more options:
                       The script parses each parent-transcript line that names SendMessage,
                       but keeps only the tool_use input.to values.
 
+First-call context (#181): --workflow-only keeps runs whose meta inWorkflowRun is true.
+  --first-call adds the `first_call` block: context (p50, p90, mean, in tokens) and cache-write tokens
+  of the first request, and the mean size in characters of each start block (skill list, deferred
+  tool names, CLAUDE.md, auto-memory, prompt snapshot), per agentType, model and label group (the 12
+  mechanical quest steps, the chaos:grumpy-* reviewers, other). Only blocks before the first request
+  count. Example: --agent-prefix "" --workflow-only --first-call [--label-regex '^#[0-9]+ '].
+  With --first-call the script prints the agentType and model names of the runs. They can include
+  the names of your own custom agents: check them before you share the output.
+
 PRIVACY: the script prints counts and ratios only. It never prints transcript
 text, file content, prompts, agent ids or paths. With --per-quest it prints the workflow
 folder name (`wf_<id>`) and the issue number of each group.
@@ -198,7 +207,8 @@ def read_run(path: str, stats: dict, bash_re=None):
     order = 0
     claude_md_chars = 0
     automem_chars = 0
-    att_chars = {"skill_listing": 0, "deferred_tools_delta": 0, "prompt_snapshot": 0}  # sizes only (#181)
+    att_chars = {"skill_listing": 0, "deferred_tools_delta": 0, "prompt_snapshot": 0,
+                 "claude_md": 0, "automem": 0}  # sizes only (#181); every key counts before the first request only
     first_model = None
     denials = 0
     tool_errors = 0
@@ -290,8 +300,12 @@ def read_run(path: str, stats: dict, bash_re=None):
                             continue
                         if f.get("type") in CLAUDE_MD_TYPES:
                             claude_md_chars += len(f["content"])
+                            if not requests:
+                                att_chars["claude_md"] += len(f["content"])
                         elif f.get("type") in AUTOMEM_TYPES:
                             automem_chars += len(f["content"])
+                            if not requests:
+                                att_chars["automem"] += len(f["content"])
             elif kind == "user":
                 msg = rec.get("message")
                 if isinstance(msg, dict):
@@ -421,6 +435,11 @@ MECHANICS_LABEL_RE = re.compile(
 )
 
 
+def _clean(key) -> str:
+    """A group key for the text output: no control characters or odd symbols (a name can come from a file)."""
+    return re.sub(r"[^\w.:/@\[\]-]", "?", str(key), flags=re.ASCII)[:120]
+
+
 def label_group(agent_type, description) -> str:
     """mechanics (the 12 steps), reviewers (chaos:grumpy-*) or other."""
     if isinstance(agent_type, str) and agent_type.startswith("chaos:grumpy-"):
@@ -443,13 +462,12 @@ def first_call_figures(runs) -> dict:
     def summarise(rs):
         ctx = [tokens(r)[0] for r in rs]
         writes = [tokens(r)[1] for r in rs]
-        out = {"runs": len(rs), "context": {"p50": pct(ctx, 50), "p90": pct(ctx, 90)},
+        out = {"runs": len(rs), "context": {"p50": pct(ctx, 50), "p90": pct(ctx, 90),
+                               "mean": round(statistics.fmean(ctx), 1)},
                "cache_write_tokens": sum(writes)}
         out["mean_chars"] = {
-            "claude_md": round(statistics.fmean(r["claude_md_chars"] for r in rs), 1),
-            "automem": round(statistics.fmean(r["automem_chars"] for r in rs), 1),
             **{k: round(statistics.fmean(r["att_chars"][k] for r in rs), 1)
-               for k in ("skill_listing", "deferred_tools_delta", "prompt_snapshot")},
+               for k in ("claude_md", "automem", "skill_listing", "deferred_tools_delta", "prompt_snapshot")},
         }
         return out
 
@@ -768,10 +786,10 @@ def render_text(res: dict) -> str:
         for key, g in groups.items():
             lines.append(
                 "First call {} {}: {} runs, context p50 {} p90 {}, cache write {}, mean chars skill list {} | "
-                "deferred tools {} | CLAUDE.md {} | auto-memory {}".format(
-                    name.replace("by_", ""), key, g["runs"], g["context"]["p50"], g["context"]["p90"],
+                "deferred tools {} | CLAUDE.md {} | auto-memory {} | prompt snapshot {}".format(
+                    name.replace("by_", ""), _clean(key), g["runs"], g["context"]["p50"], g["context"]["p90"],
                     g["cache_write_tokens"], g["mean_chars"]["skill_listing"], g["mean_chars"]["deferred_tools_delta"],
-                    g["mean_chars"]["claude_md"], g["mean_chars"]["automem"])
+                    g["mean_chars"]["claude_md"], g["mean_chars"]["automem"], g["mean_chars"]["prompt_snapshot"])
             )
     for q in res.get("per_quest", []):
         lines.append(

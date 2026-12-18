@@ -32,7 +32,8 @@
 #   two-sessions, no-parent-key, mid-run-verdict, no-such-session   re-dispatch key and report edge cases (#227)
 #   stampless-last, session-none, resumes-label-regex   a run with no timestamp sorts last; an unknown session warns; --resumes with --label-regex exits 2 (#227)
 #   parent-and-round, structured-output, no-key-run   parent plus round key, StructuredOutput report, run with no key (#227)
-#   workflow-only, first-call-figures, first-call-late-attachment, no-leak-first-call   --workflow-only and --first-call (#181)
+#   workflow-only, first-call-figures, first-call-late-attachment, no-leak-first-call, first-call-labels,
+#   first-call-sanitised   --workflow-only and --first-call (#181)
 # ============================================================================
 set -uo pipefail
 
@@ -402,7 +403,8 @@ if [ "$rc2" = "2" ] && grep -q "do not mix" "$WORK/mix.err"; then pass resumes-l
 # workflow-only and first-call (#181): the tree fixtures/subagent-cost/firstcall holds three workflow runs
 # (mechanics "#1 worktree" on Sonnet, reviewer chaos:grumpy-x on Opus, "#1 build r1: fix" on Opus, which is "other")
 # and one run outside a workflow. Each run has a skill list of 400 characters, deferred tools of 204, CLAUDE.md 50,
-# auto-memory 30 and a prompt snapshot of 42, and a late skill list of 999 that must not count.
+# auto-memory 30 and a prompt snapshot of 42, and a late skill list of 999 and a late CLAUDE.md/auto-memory of 777/888
+# (mechanics run) that must not count. The first text of each block starts with the private marker (text must not leak).
 FROOT="$SCRIPT_DIR/fixtures/subagent-cost/firstcall/projects"
 python3 -I "$TOOL" --root "$FROOT" --agent-prefix "" --json >"$WORK/fc-all.json" 2>/dev/null
 python3 -I "$TOOL" --root "$FROOT" --agent-prefix "" --workflow-only --first-call --json >"$WORK/fc.json" 2>"$WORK/fc.err"
@@ -418,9 +420,10 @@ t = fc["by_agent_type"]
 ok = (
     (g["mechanics"]["runs"], g["reviewers"]["runs"], g["other"]["runs"]) == (1, 1, 1)
     and g["mechanics"]["context"]["p50"] == 1010 and g["mechanics"]["cache_write_tokens"] == 1000
-    and g["reviewers"]["cache_write_tokens"] == 3000
+    and g["reviewers"]["cache_write_tokens"] == 3200 and g["reviewers"]["context"]["p50"] == 3920
+    and g["mechanics"]["context"]["mean"] == 1010.0
     and m["claude-opus-5-5"]["runs"] == 2 and m["claude-sonnet-5-5"]["runs"] == 1
-    and m["claude-opus-5-5"]["cache_write_tokens"] == 5000
+    and m["claude-opus-5-5"]["cache_write_tokens"] == 5200
     and t["general-purpose"]["runs"] == 2 and t["chaos:grumpy-x"]["runs"] == 1
     and t["general-purpose"]["context"]["p90"] == 2030
     and g["mechanics"]["mean_chars"] == {"claude_md": 50.0, "automem": 30.0, "skill_listing": 400.0,
@@ -430,14 +433,43 @@ sys.exit(0 if ok else 1)
 PY
 then pass first-call-figures; else fail first-call-figures "figures differ (a request that repeats its requestId must count once)"; fi
 
-# first-call-late-attachment: the 999-character skill list after the first request is not in the mean (400, not 1399)
-if [ "$(json_get "$WORK/fc.json" first_call.by_label_group.mechanics.mean_chars.skill_listing)" = "400.0" ]
+# first-call-late-attachment: the late skill list (999) and late CLAUDE.md/auto-memory (777/888) are not in the means
+if [ "$(json_get "$WORK/fc.json" first_call.by_label_group.mechanics.mean_chars.skill_listing)" = "400.0" ] \
+  && [ "$(json_get "$WORK/fc.json" first_call.by_label_group.mechanics.mean_chars.claude_md)" = "50.0" ] \
+  && [ "$(json_get "$WORK/fc.json" first_call.by_label_group.mechanics.mean_chars.automem)" = "30.0" ]
 then pass first-call-late-attachment; else fail first-call-late-attachment "an attachment after the first request was counted"; fi
 
 python3 -I "$TOOL" --root "$FROOT" --agent-prefix "" --workflow-only --first-call >"$WORK/fc.txt" 2>>"$WORK/fc.err"
 if grep -q "$MARKER" "$WORK/fc.json" "$WORK/fc.txt" "$WORK/fc.err"; then fail no-leak-first-call "the output holds a name or text"
 elif grep -q '^First call label_group mechanics: 1 runs' "$WORK/fc.txt"; then pass no-leak-first-call
 else fail no-leak-first-call "the text mode has no first-call line"; fi
+
+# first-call-labels: every mechanical quest label (and only those) is in the mechanics group
+if python3 -I - "$TOOL" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sc", sys.argv[1])
+sc = importlib.util.module_from_spec(spec)
+sys.modules["sc"] = sc
+spec.loader.exec_module(sc)
+mech = ["#1 build r1: diff", "#1 plan r2: diff", "#1 bot-fix r2: diff", "trial: sweep", "#1 trial: read scroll",
+        "#1 trial: head", "#1 trial: down", "#1 trial: pictures", "#1 worktree", "#1 stash: final",
+        "#1 bot r1: reply", "#1 after: hand over", "#1 sync: checks", "#1 sync: push", "#1 worktree (retry)"]
+other = ["#1 trial 1: runner", "#1 bot wait 1", "#1 bot rerun 1", "#1 sync: merge", "#1 sync: undo", "#1 build fix r1"]
+ok = all(sc.label_group("general-purpose", d) == "mechanics" for d in mech)
+ok = ok and all(sc.label_group("general-purpose", d) == "other" for d in other)
+ok = ok and sc.label_group("chaos:grumpy-x", "#1 worktree") == "reviewers" and sc.label_group(None, None) == "other"
+sys.exit(0 if ok else 1)
+PY
+then pass first-call-labels; else fail first-call-labels "a label is in the wrong group"; fi
+
+# first-call-sanitised: a control character or newline in an agent type does not reach the text output
+CTRL="$WORK/ctrl/projects/proj/sess-c/subagents/workflows/wf_c"
+mkdir -p "$CTRL"
+cp "$FROOT/proj/sess-FIXTURE-PRIVATE-MARKER/subagents/workflows/wf_x/agent-w.jsonl" "$CTRL/agent-c.jsonl"
+python3 -I -c 'import json,sys; json.dump({"agentType": "x\u001b[31m\nFORGED line", "description": "#1 worktree", "inWorkflowRun": True}, open(sys.argv[1], "w"))' "$CTRL/agent-c.meta.json"
+python3 -I "$TOOL" --root "$WORK/ctrl/projects" --agent-prefix "" --workflow-only --first-call >"$WORK/ctrl.txt" 2>/dev/null
+if [ "$(grep -c "FORGED" "$WORK/ctrl.txt")" = "1" ] && ! grep -q "$(printf '\033')" "$WORK/ctrl.txt" && ! grep -q '^FORGED' "$WORK/ctrl.txt"
+then pass first-call-sanitised; else fail first-call-sanitised "the text output holds a control character or a forged line"; fi
 
 echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
 [ "$FAILURES" -eq 0 ]
