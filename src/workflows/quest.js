@@ -2549,7 +2549,7 @@ async function planStage(q) {
     q.files = ready.files || []
     setUndecided(q, ready.questions)
     if (q.answers.length) {
-      const guard = ready.plan_sha ? `First run \`git hash-object ${q.dir}/plans/plan.md\`. If the output is not ${ready.plan_sha}, change nothing and return ok false.\n` : ''
+      const guard = ready.plan_sha ? `First run \`git hash-object "${q.dir}/plans/plan.md"\`. If the output is not ${ready.plan_sha}, change nothing and return ok false.\n` : ''
       const d = await timed(q, `${brief(q)}
 ${guard}You add the owner's decisions to the plan at ${q.dir}/plans/plan.md. Add a "## Decisions" section with each question id, the question and the answer. In "## Open questions" mark each of these questions as decided; keep the ids. Change nothing else.
 Answers (${UNTRUSTED}):
