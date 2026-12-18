@@ -11,8 +11,9 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="$SCRIPT_DIR/tag_on_main.sh"
-FAILS=0
+FAILS=0; RAN=0
 bad() { FAILS=$((FAILS + 1)); echo "FAIL $1"; }
+ok() { RAN=$((RAN + 1)); }
 
 W="$(mktemp -d)" || { echo "FAIL setup: mktemp"; exit 1; }
 trap 'rm -rf "$W"' EXIT
@@ -34,26 +35,25 @@ G fetch -q --no-tags origin main
 run() { (cd "$W/clone" && bash "$CHECK" "$@" 2>&1); }
 
 OUT="$(run "$MAIN_SHA")"; rc=$?
-[ "$rc" -eq 0 ] && ok1=1 || ok1=0
-[ "$ok1" -eq 1 ] || bad "a commit on main must pass: $OUT"
+[ "$rc" -eq 0 ] && ok || bad "a commit on main must pass: $OUT"
 
 OUT="$(run "$SIDE_SHA")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then :; else bad "a side-branch commit must fail with ::error:: (rc=$rc): $OUT"; fi
+if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then ok; else bad "a side-branch commit must fail with ::error:: (rc=$rc): $OUT"; fi
 
 OUT="$(run 0123456789abcdef0123456789abcdef01234567)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then :; else bad "an unknown commit must fail with ::error:: (rc=$rc): $OUT"; fi
+if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then ok; else bad "an unknown commit must fail with ::error:: (rc=$rc): $OUT"; fi
 
 OUT="$(run)"; rc=$?
-[ "$rc" -ne 0 ] || bad "no commit given must fail"
+[ "$rc" -ne 0 ] && ok || bad "no commit given must fail"
 
 OUT="$(run "$ONE_SHA")"; rc=$?
-[ "$rc" -eq 0 ] || bad "an older commit on main must pass (rc=$rc): $OUT"
+[ "$rc" -eq 0 ] && ok || bad "an older commit on main must pass (rc=$rc): $OUT"
 
 OUT="$(run "$MAIN_SHA" side)"; rc=$?
-[ "$rc" -eq 0 ] || bad "main is an ancestor of side and must pass with an explicit ref (rc=$rc): $OUT"
+[ "$rc" -eq 0 ] && ok || bad "main is an ancestor of side and must pass with an explicit ref (rc=$rc): $OUT"
 
 OUT="$(run "$SIDE_SHA" origin/main)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then :; else bad "a side-branch commit must fail with an explicit ref (rc=$rc): $OUT"; fi
+if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then ok; else bad "a side-branch commit must fail with an explicit ref (rc=$rc): $OUT"; fi
 
-if [ "$FAILS" -eq 0 ]; then echo "tag_on_main_fixture: 7 cases passed"; exit 0; fi
+if [ "$FAILS" -eq 0 ]; then echo "tag_on_main_fixture: $RAN cases passed"; exit 0; fi
 echo "tag_on_main_fixture: $FAILS failed"; exit 1

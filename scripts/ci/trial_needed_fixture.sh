@@ -204,13 +204,15 @@ bad_case() {
   if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qF "$4"; then ok; else bad "drift guard: $1 must fail and name $4: $out"; fi
 }
 
+# 2. A $CI read (plain and in braces) of a file that no pattern covers fails.
 bad_case stub-ci scripts/ci/trial_parallel_stub_fixture.sh 'cat "$CI/new_helper.sh"' scripts/ci/new_helper.sh
 bad_case stub-brace scripts/ci/trial_parallel_stub_fixture.sh 'cat "${CI}/new_helper.sh"' scripts/ci/new_helper.sh
+# 3. A $ROOT read of a doc file fails.
 bad_case root-doc scripts/ci/trial_fixture.sh 'cat "$ROOT/docs/x.txt"' docs/x.txt
-# src/trial/* is covered, so the two-step read goes one folder up: src/workflows/new.txt is not.
+# 4. A two-step read fails. src/trial/* is covered, so the two-step read goes one folder up: src/workflows/new.txt is not.
 bad_case two-step src/trial/trial.sh 'cat "$SCRIPT_DIR/../workflows/new.txt"' src/workflows/new.txt
 
-# A read through a relative path to an existing file that no pattern covers.
+# 5. A read through a relative path to an existing file that no pattern covers.
 mkcopy relative
 mkdir -p "$W/relative/src/hooks" && echo x > "$W/relative/src/hooks/new.txt"
 printf '%s\n' 'cd "$ROOT" && cat src/hooks/new.txt' >> "$W/relative/scripts/ci/trial_fixture.sh"
