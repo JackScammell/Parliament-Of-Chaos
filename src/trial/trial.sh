@@ -584,9 +584,11 @@ lock_path() { # prints the absolute lock path; 1 when the work folder is not a g
 }
 # Stale: the recorded process group is gone (its start time no longer matches), or no app was recorded and the lock is older than MAX_MINUTES.
 lock_stale() {
-  local pg st now
-  if [ -f "$LOCK/app" ]; then
-    pg="$(cut -f1 "$LOCK/app")"; st="$(cut -f2- "$LOCK/app")"
+  local rec pg st now
+  # One read: the owner's up can remove the record at any moment, and an empty read means "no app recorded", not "app gone".
+  rec="$(cat "$LOCK/app" 2>/dev/null)"
+  if [ -n "$rec" ]; then
+    pg="$(printf '%s\n' "$rec" | cut -f1)"; st="$(printf '%s\n' "$rec" | cut -f2-)"
     # A detached start (the start command exits 0 and trial.stop stops the app): no process to watch, so only the age rule applies.
     if [ "$pg" = detached ]; then [ -n "$(find "$LOCK/app" -maxdepth 0 -mmin "+$MAX_MINUTES" 2>/dev/null)" ]; return; fi
     case "$pg" in ''|*[!0-9]*) return 0 ;; esac
@@ -606,7 +608,8 @@ take_lock() { # 0 when this folder holds the lock, 1 when another folder does
     # waiters never both remove and take the lock. A guard folder that a crash left behind ends after two minutes.
     [ -n "$(find "$LOCK.reap" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$LOCK.reap" 2>/dev/null
     mkdir "$LOCK.reap" 2>/dev/null || return 1
-    if lock_stale; then
+    # The owner is read again too: a lock that changed hands since the first read is not the stale lock that was tested.
+    if [ "$(cat "$LOCK/owner" 2>/dev/null)" = "$own" ] && lock_stale; then
       rm -rf "$LOCK"
       if mkdir "$LOCK" 2>/dev/null; then printf '%s\n' "$TDIR" > "$LOCK/owner"; rmdir "$LOCK.reap" 2>/dev/null; return 0; fi
     fi

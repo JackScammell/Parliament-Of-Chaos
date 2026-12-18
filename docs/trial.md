@@ -393,7 +393,8 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
   checks in a full-mode repository takes none.
 - `trial.sh wait-lock <trial-dir>` takes the lock, and polls for at most 540 seconds. It ends `pass lock-taken`
   or `fail lock-wait-timeout`. `mkdir` makes it exact: of several waiters, one wins. The tester prompt runs it just before `up`,
-  at most 4 times.
+  at most 4 times. One call waits up to 540 seconds, so the wait can take about 36 minutes. This time is before `up`, so the
+  watchdog and `trial.max_minutes` do not count it. After the fourth timeout the result is `fail lock-wait-timeout`.
 - `up` takes the lock first. A lock that its own trial folder owns counts as taken. Another owner gives
   `error lock-busy`. A work folder that is not a git folder gives `error lock-path`.
 - Only `down` frees the lock, and only when the owner is its own trial folder. `finish()` never frees it, and the first stop of
@@ -404,7 +405,7 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
   `docker compose up -d`) leaves a `detached` marker in `app` as soon as the start command runs (not when it exits): only the age rule (`max_minutes`) applies to it. A new `up`
   takes away the old `app` record at once, so the age rule covers the guard and the seed.
 - A new `up` or `wait-lock` removes a stale lock. The removal takes a second folder, `chaos-trial.lock.reap`, and tests
-  the lock again inside it, so two waiters never both take a stale lock.
+  the lock and its owner again inside it, so two waiters never both take a stale lock.
 
 ## A left-over app
 

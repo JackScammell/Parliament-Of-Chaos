@@ -173,6 +173,18 @@ is "stale lock, two waiters: exactly one takes it" "1" "$n"
 [ ! -d "$LOCK.reap" ] && ok || bad "stale lock, two waiters: the guard folder is left"
 rm -rf "$LOCK"
 
+# 14b: the owner runs up again and again (each up removes and rewrites the app record) while another folder waits:
+# the waiter never takes the live lock; it takes it after the owner's down
+o="$(run up ta)"; is "busy owner: first up" "TRIAL up pass ready" "$(last "$o")"
+( run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=120 TRIAL_LOCK_POLL_SECONDS=0 > "$WORK/sw.out" ) & PIDS="$PIDS $!"; SW=$!
+o="$(run up ta)"; is "busy owner: second up passes" "TRIAL up pass ready" "$(last "$o")"
+is "busy owner: the owner is unchanged" "$WORK/ta" "$(owner)"
+[ ! -s "$WORK/sw.out" ] && ok || bad "busy owner: the waiter ended while the owner was live" "$(last "$(cat "$WORK/sw.out")")"
+run down ta >/dev/null
+wait "$SW"; is "busy owner: the waiter takes the lock after down" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$WORK/sw.out")")"
+is "busy owner: the waiter is the owner" "$WORK/tb" "$(owner)"
+run down tb >/dev/null
+
 # 9b: a work folder that is not a git folder ends lock-path
 mkdir -p "$WORK/plain" "$WORK/td"; printf '%s\n' "workdir=$WORK/plain" "mode=full" "start=sleep 600" "ready=true" > "$WORK/td/trial.args"
 o="$(run up td)"; is "lock path: not a git folder (up)" "TRIAL up error lock-path" "$(last "$o")"
