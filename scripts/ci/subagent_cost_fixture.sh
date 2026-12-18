@@ -422,6 +422,7 @@ ok = (
     and g["mechanics"]["context"]["p50"] == 1010 and g["mechanics"]["cache_write_tokens"] == 1000
     and g["reviewers"]["cache_write_tokens"] == 3200 and g["reviewers"]["context"]["p50"] == 3920
     and g["mechanics"]["context"]["mean"] == 1010.0
+    and t["general-purpose"]["context"]["mean"] == 1520.0
     and m["claude-opus-5-5"]["runs"] == 2 and m["claude-sonnet-5-5"]["runs"] == 1
     and m["claude-opus-5-5"]["cache_write_tokens"] == 5200
     and t["general-purpose"]["runs"] == 2 and t["chaos:grumpy-x"]["runs"] == 1

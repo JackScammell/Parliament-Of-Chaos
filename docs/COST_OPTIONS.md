@@ -156,8 +156,9 @@ names are printed, so check them before you share the output.
 Figures from one maintainer's local records, measured on 18 December 2026 with Claude Code
 2.1.352 installed (the runs span earlier versions). The command is
 `--agent-prefix "" --workflow-only --first-call --label-regex '^#[0-9]+ '`. The label filter keeps
-the quest runs only: 6,415 runs. Context and cache write are in tokens, the block sizes are mean
-characters.
+the quest runs only: 6,415 runs. It leaves out `trial: sweep`, which has no issue number in its
+label, so the first row covers 11 of the 12 steps. Context and cache write are in tokens, the
+block sizes are mean characters.
 
 | Group | Runs | Context p50 (tokens) | Context mean (tokens) | Cache write (tokens) | Skill list (chars) | Deferred tool names (chars) | Memory index (chars) |
 |---|---|---|---|---|---|---|---|
@@ -174,11 +175,12 @@ context. E = S x F is the saving in tokens if both blocks went away.
 | The 12 mechanical quest steps | 10% | 25% | about 2.5% |
 | `chaos:grumpy-*` reviewers | 30% | 22% | about 6.5% |
 
-- The 12 mechanical steps are below the 5% line, so the lean `quest-worker` agent is not worth its
-  cost. Some of the measured steps ran on Opus, not on a cheaper model, so a price weight would
+- The 12 mechanical steps are below 5%, the lowest saving that the plan accepts for a new agent, so
+  the lean `quest-worker` agent is not added, and the 12 steps keep `general-purpose`, whatever the
+  open test shows. It would not be worth its cost. Some of the measured steps ran on Opus, not on a cheaper model, so a price weight would
   not lower the figure much. No price weight is applied here.
-- The reviewers are above the 5% line in tokens, and they run on the most expensive model, so they
-  are the larger target. That is why step 5b (below) is the next step.
+- The reviewers are above 5% in tokens, and they run on the most expensive model, so they
+  are the larger target. That is why the reviewer change (add `Skill` to their `disallowedTools`) is the next step.
 - The count is over one computer, with one plugin set and one memory index. It is not a
   before-and-after figure.
 
@@ -198,8 +200,7 @@ a Workflow script, so it could not run in the quest. A person runs it:
 
 What follows from the result:
 
-- The lean `quest-worker` agent is not added, and the 12 steps keep `general-purpose`.
-- If variant D removes the skill list and returns a result, step 5b is the main deliverable: add
+- If variant D removes the skill list and returns a result, the reviewer change is the main deliverable: add
   `Skill` to the `disallowedTools` of the reviewers. Until then, they keep the skill tool.
 - One local `chaos:senior-council` run has a `tools:` list without `Skill`. It had no skill list
   and no deferred tool names before its first request, and every other `chaos:` run had both. This

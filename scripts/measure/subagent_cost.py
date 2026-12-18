@@ -465,10 +465,8 @@ def first_call_figures(runs) -> dict:
         out = {"runs": len(rs), "context": {"p50": pct(ctx, 50), "p90": pct(ctx, 90),
                                "mean": round(statistics.fmean(ctx), 1)},
                "cache_write_tokens": sum(writes)}
-        out["mean_chars"] = {
-            **{k: round(statistics.fmean(r["att_chars"][k] for r in rs), 1)
-               for k in ("claude_md", "automem", "skill_listing", "deferred_tools_delta", "prompt_snapshot")},
-        }
+        out["mean_chars"] = {k: round(statistics.fmean(r["att_chars"][k] for r in rs), 1)
+                             for k in ("claude_md", "automem", "skill_listing", "deferred_tools_delta", "prompt_snapshot")}
         return out
 
     result = {}
@@ -785,9 +783,9 @@ def render_text(res: dict) -> str:
     for name, groups in (res.get("first_call") or {}).items():
         for key, g in groups.items():
             lines.append(
-                "First call {} {}: {} runs, context p50 {} p90 {}, cache write {}, mean chars skill list {} | "
+                "First call {} {}: {} runs, context p50 {} p90 {} mean {}, cache write {}, mean chars skill list {} | "
                 "deferred tools {} | CLAUDE.md {} | auto-memory {} | prompt snapshot {}".format(
-                    name.replace("by_", ""), _clean(key), g["runs"], g["context"]["p50"], g["context"]["p90"],
+                    name.replace("by_", ""), _clean(key), g["runs"], g["context"]["p50"], g["context"]["p90"], g["context"]["mean"],
                     g["cache_write_tokens"], g["mean_chars"]["skill_listing"], g["mean_chars"]["deferred_tools_delta"],
                     g["mean_chars"]["claude_md"], g["mean_chars"]["automem"], g["mean_chars"]["prompt_snapshot"])
             )
