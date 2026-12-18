@@ -1594,7 +1594,7 @@ async function resolvedHeadOrWarn(q, head, step, phase) {
   if (!SHORT_SHA.test(String(head || ''))) return head
   let r = null
   try {
-    r = await call(`${brief(q)}
+    r = await call(`${mechBrief(q)}
 Run git -C '${q.wt}' rev-parse --verify --quiet '${head}^{commit}' once. Return head as printed (the full 40-character SHA), or "" when the command fails or prints nothing. Change nothing.`,
     qo(q, `${step}: resolve head`, { phase, schema: { type: 'object', properties: { head: STR } }, agentType: 'general-purpose', ...MECHANICS_OPTS }))
   } catch (e) {
