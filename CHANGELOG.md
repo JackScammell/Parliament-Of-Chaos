@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
+- **/chaos:quest test: the code-agent source check finds the call that receives the options (#262).** Before, the check took the nearest call name before each options helper, so a valid call nearby could hide a wrong call, or a wrong call nearby could fail a valid call. The check now reads the source and finds the exact call that holds the helper. The sync resolve check does the same. The scan runs over the masked text of #261, so it has no lexer of its own. New self-tests cover both cases. Only the test harness changes; the quest code is the same.
+- **/chaos:quest test: the code agent source check ignores prompt text (#261).** `scripts/ci/quest_harness.mjs` now blanks strings, template text, regex literals and comments before it looks for `timed(`, `runCodeAgent(`, `runFixer(` and `builderOpts(`, also for the sync resolve check. A call name inside a prompt no longer fails the check or hides a real problem. New self-tests show both cases. A harness guard fails when `scripts/ci/call_scan.mjs` has its own lexer next to `scripts/ci/mask_js.mjs`.
 
 ### Changed
 
@@ -22,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The checklist issue counts only when its author is the current gh user. A ticked follow-up box is added at any severity; an unticked one only when its severity is in `--severity`.
 - The bot read stores the bold title of a review row as `what`, so a Known limit key equals the key of the row.
 - `src/ward/ward.py`: `redact` has a keep-assign mode and the `/private/`, `/tmp/` and `/var/folders/` rule, and `limit_key` removes local paths first, as `quest.js` does. New shared vectors `redact_keep_assign`.
+- **/chaos:quest: the quest no longer asks the review bot to review a commit it already reviewed (#223).** The rerun comment is posted only after a new commit. When every bot finding becomes a Known limit and there is no new commit, the bot round ends `known-limits` with no rerun comment. The quest posts `/council --force` when the bot gave no readable findings, when a fix round made no commit but left findings open, and for a resumed round-limit draft. Release this quest version before the review bot starts to skip same-commit requests; the bot must accept `--force`.
+- **/chaos:quest test: the tool cap reserve checks read the real numbers (#257).** The two reserve numbers are now named constants in the quest code. The docs check builds the guide sentence from them, so a change to the numbers fails the check until docs/quest.md changes. The budget cases in the harness also read them. The quest behaves the same.
+- **/chaos:quest test: the agent count test uses the real function (#259).** The `#213 noteUse` case in `scripts/ci/quest_harness.mjs` now gets the real `noteUse` through the `mainMark` test seam, so it keeps no hand-kept list of outside names. A new outside name in `noteUse` no longer breaks the test. Every sub-case reports a throw as one line that names the error, for example the missing name. The test seam gets three more fields: `noteUse`, `quests()` and `runUse()`.
 
 ### Added
 
