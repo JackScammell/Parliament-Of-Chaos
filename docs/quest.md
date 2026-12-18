@@ -328,10 +328,14 @@ screenshots.
   once more", has the rules.
   When the stored pushed commit is not a full SHA, the quest skips the check that
   HEAD follows it, and the run warnings say `#<n>: pushed head <sha> is not a full SHA; ancestry check skipped`.
-  A full SHA is 40 lower-case hex characters. An upper-case value also gives the warning, and the warning shows it in lower case.
+  A full SHA is 40 lower-case hex characters. An upper-case full SHA, or one with spaces around it, is stored in lower case and gives no warning (#194, #270).
   `<sha>` is the first 9 hex characters, `none` when no head was stored, or `invalid`
   when the value is not hex. The quest does not stop.
-  A short id from a round-limit draft is first resolved to the full SHA with git (#254).
+  A short id is first resolved to the full SHA with git (#254, #270). This holds for a round-limit draft, the ship step,
+  the push of a bot round, the push of unpushed commits and a resumed quest with no new push. The merge push already needs a full SHA.
+  When git cannot find the commit, the warning stays and the short id is kept.
+  When the agent call fails, or its reply is not the full SHA of the short id, the run warnings also say
+  `#<n>: pushed head <id> could not be resolved (<reason>)`. Each warning is given once per short id.
 - **A docs-only change (#225).** After a trial passed on a head, and its trial-files
   step approved it, the diff step of each later loop round also lists, from git, the
   files changed since that head (`git diff --name-only <pass head> HEAD`, a tree diff,

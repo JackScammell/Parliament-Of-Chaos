@@ -733,7 +733,7 @@ function trialStale(trial, head) {
   const t = String(trial.head || '')
   return !(t.length >= 7 && sameHead(t, String(head || '')))
 }
-// #194: the read-back head of the draft push. A SHA of 7 to 40 hex characters (any case, trimmed)
+// #194, #270: a pushed head that an agent read back (draft, ship, bot round, unpushed push, resume). A SHA of 7 to 40 hex characters (any case, trimmed)
 // gives the lower-case SHA; any other value gives ''.
 function readBackHead(v) { const h = String(v || '').trim().toLowerCase(); return /^[0-9a-f]{7,40}$/.test(h) ? h : '' }
 // #254: a short head that may go into a git command: 7 to 39 lower-case hex characters.
@@ -1587,22 +1587,26 @@ const warnings = resolved.warnings.slice()
 // in the worktree. It never throws. It returns the full SHA on success, else the input head unchanged.
 // A failed call, or a reply that is not the full SHA of the short id, adds a run warning.
 // Mechanics calls such as this one use call() and are not timed, like readHead().
-// A caller with a short read-back calls this before storePushedHead(); only shipDraft() does so today
-// (the other callers are not covered by #254).
-async function resolvedHeadOrWarn(q, head) {
+// #270: callers are shipDraft() and storeReadBackHead() (ship, bot-round push, push of unpushed commits, resume).
+// The sync push needs no call: its FULL_SHA check throws first. step and phase name the run-log label.
+async function resolvedHeadOrWarn(q, head, step, phase) {
   if (isFullSha(head)) return head
   if (!SHORT_SHA.test(String(head || ''))) return head
   let r = null
   try {
-    r = await call(`${brief(q)}
+    r = await call(`${mechBrief(q)}
 Run git -C '${q.wt}' rev-parse --verify --quiet '${head}^{commit}' once. Return head as printed (the full 40-character SHA), or "" when the command fails or prints nothing. Change nothing.`,
-    qo(q, 'ship: resolve head', { phase: 'Ship', schema: { type: 'object', properties: { head: STR } }, agentType: 'general-purpose', ...MECHANICS_OPTS }))
+    qo(q, `${step}: resolve head`, { phase, schema: { type: 'object', properties: { head: STR } }, agentType: 'general-purpose', ...MECHANICS_OPTS }))
   } catch (e) {
-    warnings.push(`#${q.n}: pushed head ${head} could not be resolved (the agent call failed)`)
+    const w = `#${q.n}: pushed head ${head} could not be resolved (the agent call failed)`
+    if (!warnings.includes(w)) warnings.push(w)
     return head
   }
   const full = fullShaForPrefix(head, r && r.head)
-  if (!full && r && String(r.head || '').trim()) warnings.push(`#${q.n}: pushed head ${head} could not be resolved (the reply was not a full SHA that starts with the short id)`)
+  if (!full && r && String(r.head || '').trim()) {
+    const w = `#${q.n}: pushed head ${head} could not be resolved (the reply was not a full SHA that starts with the short id)`
+    if (!warnings.includes(w)) warnings.push(w)
+  }
   return full || head
 }
 // #196: the only writer of q.pushedHead (a source check in quest_harness.mjs enforces it).
@@ -1611,6 +1615,14 @@ function storePushedHead(q, head) {
   q.pushedHead = head
   const w = pushedHeadNote(q.n, head)
   if (w && !warnings.includes(w)) warnings.push(w)
+}
+// #270: the ship, bot-round, unpushed-push and resume heads are stored through this one step: a short id is resolved first, then stored.
+// shipDraft() resolves its own head (its fallback is the round-limit head).
+// A value that is not 7 to 40 hex characters goes in unchanged, so the #196 warning stays as it was.
+async function storeReadBackHead(q, raw, step, phase) {
+  const head = await resolvedHeadOrWarn(q, readBackHead(raw) || raw, step, phase)
+  q.head = head
+  storePushedHead(q, head)
 }
 // #183: the expected USD of one call in each price group, from Step 7a (review-contract.md "Cost estimate" step 6).
 // Not valid (a missing key, a negative value, a string, all zeros): the run counts agents only.
@@ -3272,8 +3284,7 @@ async function shipStage(q) {
   if (!r || !r.pr) throw new Stop('ship-failed')
   q.pr = r.pr
   q.url = r.url || ''
-  q.head = r.head
-  storePushedHead(q, r.head)
+  await storeReadBackHead(q, r.head, 'ship', 'Ship')
   if (block) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
 }
 
@@ -3333,7 +3344,7 @@ async function shipDraft(q, stop) {
   const rh = readBackHead(r.head)
   const readBack = rh !== ''
   // #254: a short read-back is resolved to the full SHA with git; when that fails, pushed stays short.
-  const pushed = readBack ? await resolvedHeadOrWarn(q, rh) : q.head
+  const pushed = readBack ? await resolvedHeadOrWarn(q, rh, 'ship', 'Ship') : q.head
   q.pr = r.pr
   q.url = r.url || ''
   q.head = pushed
@@ -3589,7 +3600,7 @@ Return head (the new head, the full 40-character SHA), pushed, on_remote, push_r
     q.head = p.head || q.head
     // The agent must give the full head, and it must not have posted a comment: otherwise follow what it did.
     if (allLimited && /^[0-9a-f]{40}$/i.test(String(p.head || '')) && sameRev(p.head, reviewed) && !p.posted_at) return 'known-limits'
-    storePushedHead(q, q.head)
+    await storeReadBackHead(q, q.head, `bot r${q.botRound}`, 'Bot')
     notePost(q, p.posted_at, q.head)
   }
 }
@@ -3614,8 +3625,7 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   if (prStateOdd(p)) throw new Stop('push-failed')
   if (p.push_rejected || p.on_remote === false) throw new Stop('push-failed')
   if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
-  q.head = p.head || q.head
-  storePushedHead(q, q.head)
+  await storeReadBackHead(q, p.head || q.head, 'bot', 'Bot')
   notePost(q, p.posted_at, q.head)
 }
 
@@ -3781,6 +3791,7 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   if (p.push_rejected || p.on_remote === false) { q.head = oldHead; await undoSync(q, oldHead); throw new Stop('push-failed') }
   if (typeof p.head !== 'string' || !FULL_SHA.test(p.head) || !sameSha(p.head, mergeHead)) throw new Stop('push-failed', { note: 'the pushed head is not the merge commit: check the branch and the worktree: needs a person' })
   if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
+  // #270: no resolve call here: the FULL_SHA check above throws on a short head.
   q.head = mergeHead
   storePushedHead(q, mergeHead)
   notePost(q, p.posted_at, mergeHead)
@@ -4083,7 +4094,7 @@ const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start =
     if (w.mid_merge === true) throw new Stop('sync-failed', { note: MID_NOTE })
     if (!Number.isInteger(w.ahead) || w.ahead < 0) throw new Stop('sync-failed', { note: 'the count of unpushed commits is unknown: needs a person' })
     if (w.ahead > 0) throw new Stop('unpushed-local')
-    storePushedHead(q, q.head)
+    await storeReadBackHead(q, q.head, 'resume', 'Bot')
     q.syncOnly = await syncStage(q, { ruleOnly: true })
     q.outcome = 'handed-over'
     return
@@ -4096,7 +4107,7 @@ const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start =
   else {
     if (wt.mid_merge === true) throw new Stop('sync-failed', { note: MID_NOTE })
     if (wt.ahead > 0) await pushUnpushed(q)
-    else storePushedHead(q, q.head)
+    else await storeReadBackHead(q, q.head, 'resume', 'Bot')
     await syncStage(q)
   }
   await botAndAfter(q)

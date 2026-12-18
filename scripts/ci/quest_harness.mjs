@@ -728,6 +728,13 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
     const g = rbody.search(/if \(!SHORT_SHA\.test\([^)]*\)+ return head\n/)
     check('#254 resolvedHeadOrWarn: SHORT_SHA is tested, with an early return, before the call', g >= 0 && g < rbody.indexOf('await call('), rbody.slice(0, 200))
   }
+  // #270: every read-back pushed head goes through storeReadBackHead. Exactly 3 call sites of storePushedHead(q: in storeReadBackHead, shipDraft and syncStage.
+  {
+    const sites = [...text.matchAll(/(?<!function )\bstorePushedHead\(q\b/g)].map(m => m.index)
+    const bodyOf = h => { const a = text.indexOf(h); return a < 0 ? [-1, -1] : [a, text.indexOf('\n}\n', a)] }
+    const inBody = h => { const [a, b] = bodyOf(h); return sites.filter(i => i > a && i < b).length }
+    check('#270 every read-back pushed head goes through the resolve wrapper', sites.length === 3 && inBody('async function storeReadBackHead(') === 1 && inBody('async function shipDraft(') === 1 && inBody('async function syncStage(') === 1, { n: sites.length })
+  }
   // #196: storePushedHead is the only writer of q.pushedHead (the initial `pushedHead: null` is a property, not an assignment).
   {
     const W = /\bpushedHead\s*=(?!=)/g
@@ -824,8 +831,8 @@ const ok = { ok: true }
 const BR = p => (p.match(/The quest branch is `?([^`\s]+)`?\./) || [])[1]
 // #254: the id in the resolve prompt; the DEFAULT rule and the prompt check both use it.
 const RESOLVE_ID = /'([0-9a-f]{7,39})\^\{commit\}'/
-// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
-const NO_RESOLVE = [/ship: resolve head$/, { head: '' }]
+// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning at any push.
+const NO_RESOLVE = [/: resolve head$/, { head: '' }]
 // Fake heads are full 40-character SHAs: the merge check hands over on anything else.
 const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.repeat(40), H9 = '9'.repeat(40)
 const DEFAULT = [
@@ -844,10 +851,10 @@ const DEFAULT = [
   [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1 }],
   [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2, is_draft: true }],
   // #254: the resolve of a short read-back gives the first fake head that starts with it. A case that needs the
-  // #196 warning on a draft must override this rule with NO_RESOLVE.
-  [/ship: resolve head$/, p => {
+  // #196 warning at any push must override this rule with NO_RESOLVE.
+  [/: resolve head$/, p => {
     const m = p.match(RESOLVE_ID)
-    if (!m) throw new Error('ship: resolve head prompt shape changed')
+    if (!m) throw new Error('resolve head prompt shape changed')
     return { head: [H1, H2, H3, H5, H9].find(h => h.startsWith(m[1])) || '' }
   }],
   // #164: round_limit false = no round-limit note in the PR body (with a PR, a missing round_limit fails closed).
@@ -1023,9 +1030,9 @@ const cases_ = [
     check('plan base: plan fixer names the folder', want(r.find(/plan fix r1$/).prompt))
     check('plan base: build reviewer does not', !r.find(/build r1: tests$/).prompt.includes(PB))
     {
-      const sr = await run(ONE, {}, [[/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1.slice(0, 7) }]])
+      const sr = await run(ONE, {}, [[/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1.slice(0, 7) }], NO_RESOLVE])
       check('#196 ship: a short head gives one warning', sr.res.warnings.length === 1 && sr.res.warnings[0] === '#1: pushed head 1111111 is not a full SHA; ancestry check skipped', sr.res.warnings)
-      const bp = await run(ONE, { bot: { rerun_comment: '/rerun-196' } }, [[/bot read \d+$/, bot(k => (k <= 2 ? 'REJECT' : 'APPROVE'), k => (k <= 2 ? [BF('Problem', 'medium')] : []))], [/bot r\d+: push$/, { head: H3.slice(0, 7), pushed: true, on_remote: true }]])
+      const bp = await run(ONE, { bot: { rerun_comment: '/rerun-196' } }, [[/bot read \d+$/, bot(k => (k <= 2 ? 'REJECT' : 'APPROVE'), k => (k <= 2 ? [BF('Problem', 'medium')] : []))], [/bot r\d+: push$/, { head: H3.slice(0, 7), pushed: true, on_remote: true }], NO_RESOLVE])
       check('#196 bot round: two pushes of the short head', bp.count(/bot r\d+: push$/) === 2, bp.calls.map(c => c.label))
       const fb = await run(ONE, { bot: { rerun_comment: '/rerun-196' } }, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem', 'medium')] : []))], [/bot r\d+: push$/, { head: H3, pushed: true, on_remote: true }]])
       check('#196 bot round: a full-SHA push gives no pushed-head warning', fb.count(/bot r\d+: push$/) >= 1 && fb.res.warnings.filter(w => /pushed head/.test(w)).length === 0, fb.res.warnings)
@@ -1377,7 +1384,7 @@ const cases_ = [
     const a = await run(ONE, {}, [...base, [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }]])
     check('#223 all limits: a comment that was posted is waited for', a.has(/bot wait 2$/) && a.q(1).stop_reason === 'approved', a.q(1))
     const b = await run(ONE, {}, [...base, [/bot r1: push$/, { head: H1.slice(0, 7), pushed: false, on_remote: true }]])
-    check('#223 all limits: a short head does not end the round', b.has(/bot wait 2$/) && b.q(1).stop_reason !== 'known-limits', b.q(1))
+    check('#223 all limits: a short head does not end the round', b.has(/bot wait 2$/) && b.q(1).stop_reason !== 'known-limits' && b.count(/bot r1: resolve head$/) === 1, b.q(1))
     const c = await run(ONE, {}, [...base, [/bot r1: push$/, { pushed: false, on_remote: true }]])
     check('#223 all limits: no head from the agent does not end the round', c.has(/bot wait 2$/) && c.q(1).stop_reason !== 'known-limits', c.q(1))
   }],
@@ -1537,7 +1544,7 @@ const cases_ = [
     check('ahead: the push prompt asks for posted_at in UTC ISO form', r.find(/bot: push unpushed$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
     // #196: the push of unpushed commits stores the head it returns: a full SHA gives no warning, a short one gives exactly one.
     check('#196 ahead: a full-SHA push gives no pushed-head warning', r.res.warnings.filter(w => /pushed head/.test(w)).length === 0, r.res.warnings)
-    const ush = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5.slice(0, 7), pushed: true, on_remote: true }]])
+    const ush = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5.slice(0, 7), pushed: true, on_remote: true }], NO_RESOLVE])
     check('#196 ahead: a short head from the push of unpushed commits gives one warning', ush.res.warnings.filter(w => /pushed head/.test(w)).length === 1 && ush.res.warnings.includes('#1: pushed head 5555555 is not a full SHA; ancestry check skipped'), ush.res.warnings)
     const rej = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pushed: false, push_rejected: true, on_remote: false }]])
     check('ahead: rejected push -> push-failed, no bot wait', rej.q(1).result === 'push-failed' && !rej.has(/bot wait \d+$/), rej.q(1))
@@ -3481,6 +3488,51 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
       check(`#254 (${name}): no secret or path in warnings, line or detail`, ![r.res.warnings.join('\n'), r.q(1).line, JSON.stringify(d)].some(t => /abc123|\/tmp\/wt\/secret/.test(t)))
     }
   }])
+  cases_.push(['#270 every push stores its head through the resolve step', async () => {
+    const PO = '2026-01-01T00:10:00Z'
+    const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
+    const WT = h => [/worktree$/, { path: '/tmp/wt', head: h, ahead: 0, behind: 0, diverged: false }]
+    const WT2 = [/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }]
+    const rejOnceBot = [/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem', 'medium')] : []))]
+    const shipShort = [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1.slice(0, 7) }]
+    const botShort = [/bot r\d+: push$/, { head: H3.slice(0, 7), pushed: true, on_remote: true, posted_at: PO }]
+    const upShort = [/bot: push unpushed$/, { head: H5.slice(0, 7), pushed: true, on_remote: true, posted_at: PO }]
+    const diffPrompt = r => { const c = r.calls.filter(x => /bot-fix r\d+: diff$/.test(x.label)).pop(); return c ? c.prompt : '' }
+    const rej2 = [/bot read \d+$/, bot(k => (k <= 2 ? 'REJECT' : 'APPROVE'), k => (k <= 2 ? [BF('Problem', 'medium')] : []))]
+    // place: [name, issues, rules, resolve label, short id, full SHA, phase, total resolve calls]
+    const places = [
+      ['ship', ONE, [shipShort, rejOnceBot], /ship: resolve head$/, H1.slice(0, 7), H1, 'Ship', 1],
+      ['bot round', ONE, [rej2, botShort], /bot r1: resolve head$/, H3.slice(0, 7), H3, 'Bot', 2],
+      ['ahead', PR, [WT2, upShort, rejOnceBot], /bot: resolve head$/, H5.slice(0, 7), H5, 'Bot', 1],
+      ['resume', PR, [WT(H5.slice(0, 7)), rejOnceBot], /resume: resolve head$/, H5.slice(0, 7), H5, 'Bot', 1],
+    ]
+    for (const [name, issues, rules, re, short, full, phase, total] of places) {
+      const r = await run(issues, {}, rules)
+      check(`#270 ${name}: a short head resolves, no pushed-head warning, one resolve call`, r.count(re) === 1 && r.count(/: resolve head$/) === total && r.res.warnings.filter(w => /pushed head/.test(w)).length === 0, [r.res.warnings, r.calls.map(c => c.label)])
+      check(`#270 ${name}: the resolve call is a mechanics call`, r.find(re).opts.quest === 1 && r.find(re).opts.model === 'sonnet' && r.find(re).opts.phase === phase, r.find(re).opts)
+      check(`#270 ${name}: the next bot-fix diff prompt has the ancestry check for the full SHA`, diffPrompt(r).includes(`merge-base --is-ancestor ${full} HEAD`), diffPrompt(r))
+      const n = await run(issues, {}, rules.concat([NO_RESOLVE]))
+      check(`#270 ${name}: git miss gives one #196 warning, the short head kept, no ancestry check`, n.res.warnings.filter(w => w === `#1: pushed head ${short} is not a full SHA; ancestry check skipped`).length === 1 && diffPrompt(n) !== '' && !diffPrompt(n).includes('merge-base'), n.res.warnings)
+      const t = await run(issues, {}, rules.concat([[/: resolve head$/, () => { throw new Error('boom GITHUB_TOKEN=abc123 /tmp/wt/secret') }]]))
+      const rw = t.res.warnings.filter(w => /could not be resolved/.test(w))
+      check(`#270 ${name}: an agent throw gives the failed-call warning once, no secret or path`, rw.length === 1 && /\(the agent call failed\)$/.test(rw[0]) && t.res.warnings.filter(w => w === `#1: pushed head ${short} is not a full SHA; ancestry check skipped`).length === 1 && !t.res.warnings.some(w => /abc123|\/tmp\/wt\/secret/.test(w)), t.res.warnings)
+    }
+    const up = await run(ONE, {}, [[/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: ' ' + H1.toUpperCase() + '\n' }], rejOnceBot])
+    check('#270 ship: an upper-case full read-back is stored in lower case, no warning, no resolve call', up.res.warnings.filter(w => /pushed head/.test(w)).length === 0 && !up.has(/: resolve head$/) && diffPrompt(up).includes(`merge-base --is-ancestor ${H1} HEAD`), up.res.warnings)
+    const bp = await run(ONE, { bot: { rerun_comment: '/rerun-270' } }, [[/bot read \d+$/, bot(k => (k <= 2 ? 'REJECT' : 'APPROVE'), k => (k <= 2 ? [BF('Problem', 'medium')] : []))], [/bot r\d+: push$/, { head: H3.slice(0, 7), pushed: true, on_remote: true }], [/: resolve head$/, () => { throw new Error('boom') }]])
+    check('#270 bot round: a repeated short head gives one resolve warning and one #196 warning', bp.count(/bot r\d+: resolve head$/) === 2 && bp.res.warnings.filter(w => /could not be resolved/.test(w)).length === 1 && bp.res.warnings.filter(w => /is not a full SHA/.test(w)).length === 1, bp.res.warnings)
+    const bq = await run(ONE, { bot: { rerun_comment: '/rerun-270' } }, [[/bot read \d+$/, bot(k => (k <= 2 ? 'REJECT' : 'APPROVE'), k => (k <= 2 ? [BF('Problem', 'medium')] : []))], [/bot r\d+: push$/, { head: H3.slice(0, 7), pushed: true, on_remote: true }], [/: resolve head$/, { head: H1 }]])
+    check('#270 bot round: a repeated wrong reply gives one resolve warning and one #196 warning', bq.count(/bot r\d+: resolve head$/) === 2 && bq.res.warnings.filter(w => /the reply was not a full SHA/.test(w)).length === 1 && bq.res.warnings.filter(w => /is not a full SHA; ancestry check skipped/.test(w)).length === 1, bq.res.warnings)
+    const bw = await run(ONE, {}, [rejOnceBot, botShort])
+    check('#270 bot round: the wait prompt names the full SHA', bw.find(/bot wait 2$/).prompt.includes(`commit_id is ${H3}`), bw.find(/bot wait 2$/).prompt)
+    const SM_270 = { state: 'merged', head: H5, old_head: H1, base_sha: H9, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md'], from_base: [], changed_vs_base: ['src/a.js'] }
+    const sy = await run(ONE, MERGE_KL, [onceSync(SM_270)])
+    check('#270 sync push: no resolve call', sy.has(/sync: push$/) && !sy.has(/: resolve head$/), sy.calls.map(c => c.label))
+    const so = await run(RP297, {}, [WT(H1.slice(0, 7)), onceSync(SM_270)], SO)
+    check('#270 sync-only: a short worktree head resolves before the sync, no pushed-head warning', so.count(/resume: resolve head$/) === 1 && so.endSeq(/resume: resolve head$/) < so.startSeq(/sync: merge$/) && so.has(/sync: push$/) && so.q(1).result === 'handed-over' && !so.res.warnings.some(w => /pushed head/.test(w)), [so.res.warnings, so.calls.map(c => c.label)])
+    const sn = await run(RP297, {}, [WT(H1.slice(0, 7)), NO_RESOLVE, onceSync(SM_270)], SO)
+    check('#270 sync-only: a head that does not resolve gives one #196 warning and the sync completes', sn.res.warnings.filter(w => /is not a full SHA; ancestry check skipped/.test(w)).length === 1 && sn.has(/sync: push$/) && sn.q(1).result === 'handed-over', [sn.res.warnings, sn.calls.map(c => c.label)])
+  }])
   cases_.push(['#194 round-limit draft: an unread PR head', async () => {
     const CK = { checks: { commands: ['npm test'] } }
     const mock = h => [capRej, [/ship: draft$/, Object.assign({ pr: 100, url: 'https://example.invalid/pr/100', is_draft: true }, h === undefined ? {} : { head: h })]]
@@ -5244,7 +5296,7 @@ cases_.push(['#297: a sibling merge before the worktree of the quest does not co
 }])
 const SO = { sync_only: true }
 const RP297 = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
-const SO_ALLOWED = /^#1 (worktree|sync: merge|sync: push|sync: checks|sync: resolve|trial: sweep)$/
+const SO_ALLOWED = /^#1 (worktree|resume: resolve head|sync: merge|sync: push|sync: checks|sync: resolve|trial: sweep)$/
 cases_.push(['#297: --sync-only', async () => {
   const r = await run(RP297, {}, [onceSync(SYM)], SO)
   check('sync-only: only worktree, sync: merge and sync: push run', r.calls.length > 0 && r.calls.every(c => SO_ALLOWED.test(c.label)) && r.has(/sync: push$/) && !r.has(/plan|implement|bot wait|after: merge|after: hand over|bot rerun|bot read/), r.calls.map(c => c.label))
@@ -5344,6 +5396,8 @@ cases_.push(['#295: one step, temp folder and closing line', async () => {
     check(`one step: ${name} ran, has no brief and no PR command, holds the temp rule`, !!c && !bad.some(b => c.prompt.includes(b)) && c.prompt.includes(ONE_STEP_T) && c.prompt.includes(TMP1), c ? c.prompt.slice(0, 200) : x.calls.map(y => y.label))
   }
   mech('trial: pictures', r, /trial: pictures$/)
+  const rh = await run(ONE, {}, [[/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1.slice(0, 7) }]])
+  mech('ship: resolve head', rh, /ship: resolve head$/)
   const sf = await run(ONE, {}, [[/build: implement$/, { ok: false, tests: 'x' }]])
   mech('stash: final', sf, /stash: final$/)
   const th = await run(ONE, { checks: { commands: ['npm test'] } }, [[/trial \d+: runner$/, p => passReport(p, { head: H2 })], [/trial: head$/, p => ({ head: H2, branch: BR(p) })]])
