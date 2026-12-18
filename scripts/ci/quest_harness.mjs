@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, pushedHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -212,6 +212,13 @@ const np1 = P.nextPending(NA, { rerun_angles: ['fl'], closed_angles: ['a', 'b'] 
 check('nextPending: an unsorted reviewer runs and is not closed', np1.pending.map(x => x.key).join() === 'a,fl' && np1.closed.join() === 'b', np1)
 const np0 = P.nextPending(NA, { rerun_angles: ['fl'], closed_angles: ['a'] }, new Set(), 0, 2)
 check('nextPending: before rerun_from_round everyone runs and no one closes', np0.pending === NA && np0.closed.length === 0, np0)
+
+// #221: floor_approved and low_fix. Null-safe, so on code without them these fail as checks and do not throw.
+const fa = LD([R('fl', 'APPROVE', [], true), R('trial', 'APPROVE', [], true), R('a', 'APPROVE-WITH-NOTES', [LOW(1)])], [], 1, 6, 2)
+check('loopDecision: floor_approved lists an approving floor angle (and an approving trial angle) and keeps both in rerun_angles', (fa.floor_approved || []).includes('fl') && (fa.floor_approved || []).includes('trial') && !(fa.floor_approved || []).includes('a') && fa.rerun_angles.includes('fl') && fa.rerun_angles.includes('trial'), fa)
+check('loopDecision: low_fix is true only for another-round with only Low findings, no REJECT and no silent reviewer', fa.low_fix === true && fa.reason === 'another-round' && LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)])], [], 2, 6, 2).low_fix === false && LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1, 'medium')])], [], 1, 6, 2).low_fix === false && LD([R('a', 'APPROVE')], [], 1, 6, 2).low_fix === false)
+check('loopDecision: a REJECT with only Lows has low_fix false', LD([R('a', 'REJECT', [LOW(1)])], [], 1, 6, 2).low_fix === false)
+check('loopDecision: a silent reviewer (vacuous) next to Lows has low_fix false', LD([R('a', 'APPROVE-WITH-NOTES', [LOW(1)]), R('b', null)], [], 1, 6, 2).low_fix === false)
 
 // #157: the bot-fix scope filter and the council gate.
 const FS = (sev, file, extra = {}) => Object.assign({ id: `f-${sev}-${file || 'none'}`, severity: sev, what: `Problem in ${file}`, where: file === undefined ? { section: 's' } : { file, line: 1 } }, extra)
@@ -520,6 +527,8 @@ check('shared sentences: UNTRUSTED and GUARD_ERROR_RULE found in quest.js', !!U 
 // #173: the stash guard; build-contract.md holds the same sentence (conformance check 13).
 const NS = (text.match(/const NO_STASH = '([^']+)'/) || [])[1]
 check('shared sentences: NO_STASH found in quest.js', !!NS)
+// #202: pins only the meaning (what <k> is). Conformance check 13 is the source of truth for the full sentence and its copies.
+check('NO_STASH: says what the label <k> is (#202)', !!NS && NS.includes('where <k> is a label'))
 const NS_DIR = n => `<issue-dir> is /tmp/cq/issue-${n}.`
 const flat = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').replace(/\s+/g, ' ')
 const testerMd = flat('src/trial/tester.md')
@@ -643,6 +652,22 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
     ['adopt: a short pushed head is treated as unset (no descends)', { expected: A40, measured: B40, read: rd(B40), pushed: A40.slice(0, 9) }, 'adopt'],
   ]
   for (const [name, o, want] of rows) check(`headCheck: ${name} -> ${want}`, HC(o) === want, HC(o))
+  // #196: a short pushed head with descends false is adopted on purpose: the ancestry check is skipped, and storePushedHead() warns about it.
+  check('headCheck: a short pushed head with descends false is adopted (intended skip, #196)', HC({ expected: A40, measured: B40, read: rd(B40, 'fix/1', false), pushed: A40.slice(0, 7) }) === 'adopt')
+  // #196: the exact warning text of pushedHeadNote.
+  const N = x => `#1: pushed head ${x} is not a full SHA; ancestry check skipped`
+  for (const [name, v, want] of [['full SHA', A40, ''], ['7 hex', 'abc1234', N('abc1234')], ['empty', '', N('none')], ['null', null, N('none')], ['undefined', undefined, N('none')], ['HEAD; ../x', 'HEAD; ../x', N('invalid')], ['deadbeef; rm', 'deadbeef; rm', N('invalid')], ['deadXYZbeef', 'deadXYZbeef', N('invalid')], ['40 upper-case', 'A'.repeat(40), N('aaaaaaaaa')], ['41 hex', 'a'.repeat(41), N('aaaaaaaaa')]])
+    check(`#196 pushedHeadNote: ${name}`, P.pushedHeadNote(1, v) === want, P.pushedHeadNote(1, v))
+  check('#196 isFullSha: true only for a 40-character lower-case hex value', P.isFullSha(A40) === true && P.isFullSha('A'.repeat(40)) === false && P.isFullSha('abc1234') === false && P.isFullSha(null) === false && P.isFullSha('') === false)
+  // #196: storePushedHead is the only writer of q.pushedHead (the initial `pushedHead: null` is a property, not an assignment).
+  {
+    const W = /\bpushedHead\s*=(?!=)/g
+    const code = text // raw text: stripping '//' would also cut a line at a URL in a string; no comment in quest.js contains 'pushedHead ='
+    const all = (code.match(W) || []).length
+    const at = code.indexOf('function storePushedHead(')
+    const body = at < 0 ? '' : code.slice(at, code.indexOf('\n}', at))
+    check('#196 storePushedHead is the only writer of q.pushedHead', all === 1 && (body.match(W) || []).length === 1, { all })
+  }
 }
 
 // ---------- botWaitRules ----------
@@ -650,7 +675,8 @@ const HW = 'a'.repeat(40)
 const BOTD = RC({}).charter.bot
 const BW = (botRound, lastPost, head = HW) => P.botWaitRules({ repo: 'o/r', pr: 100, head, botRound, lastPost, bot: BOTD })
 const POLL = `gh api repos/o/r/pulls/100/reviews --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | [.id, .commit_id, .submitted_at] | @tsv'`
-const COMMON = ['only when every matching run has status completed', 'Ignore runs whose conclusion is skipped', 'at least one matching run that is not skipped', 'default branch', 'issue_comment', '--limit 100', 'Never filter the run list by commit (-c)', 'at least 5 minutes after you started this wait', '5 minutes after the last matching run finished', POLL]
+// #222: one call is one slice; the agent reports the PR state and the run counts, the script ends the wait.
+const COMMON = ['Ignore runs whose conclusion is skipped', 'the matching runs are the runs above that are not skipped', 'default branch', 'issue_comment', '--limit 100', 'Never filter the run list by commit (-c)', 'the script decides when the wait ends', 'gh pr view 100 --json state --jq .state', 'When the PR state is MERGED or CLOSED, return found false and pr_state', 'a failed state read is no reason to return, poll on', 'or as soon as there is at least one matching run and every matching run has status completed', 'runs (the number of matching runs) and running (how many of them do not have status completed)', 'End the slice early for no other reason', 'Do not post anything', POLL]
 const LP = '2026-01-01T00:00:00Z'
 const hasAll = (t, a) => a.every(x => t.includes(x))
 const hasNone = (t, a) => a.every(x => !t.includes(x))
@@ -673,7 +699,7 @@ check('botWaitRules 8: month 13 does not throw and takes the wait-start fallback
 const w5d = BW(2, '2026-01-01T00:00:00+00:00'), w5e = BW(2, '2026-01-01 00:00:00')
 check('botWaitRules 5b: an offset or space-separated time takes the wait-start fallback', [w5d, w5e].every(w => hasAll(w, ['created at or after the time you started this wait minus 60 seconds']) && hasNone(w, ['2026-01-01'])), [w5d, w5e])
 const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: LP, bot: { ...BOTD, wait_minutes: 17, max_rounds: 3, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
-check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for up to 17 minutes', 'no_run true', 'Do not post anything']) && hasNone(wa, ['github-actions[bot]', '/council', 'for up to 60 minutes', 'below 4']), wa)
+check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for 10 minutes', 'Do not post anything']) && hasNone(wa, ['github-actions[bot]', '/council', 'for 60 minutes', 'for up to', 'no_run', 'below 4']), wa)
 
 const wb = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: null, bot: { ...BOTD, author: 'my-app[bot]' } })
 check('botWaitRules 9b: custom author in the pull_request clause', wb.includes('submitted_at of the newest review by my-app[bot] on this PR') && !wb.includes('github-actions[bot]'), wb)
@@ -689,10 +715,27 @@ if (ti > 0) {
 // ---------- the workflow, with fake agents ----------
 const body = text.replace('export const meta', 'const meta')
 const AsyncFunction = (async () => {}).constructor
-const main = new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'log', 'phase', 'budget', 'workflow', body)
+const WF_PARAMS = ['args', 'agent', 'parallel', 'pipeline', 'log', 'phase', 'budget', 'workflow']
+const main = new AsyncFunction(...WF_PARAMS, body)
 // The same script with a tiny agent budget, so that one loop round meets the budget Stop.
 check('mainLow: AGENT_LIMIT found in the workflow', body.includes('const AGENT_LIMIT = 1000'))
-const mainLow = LIMIT => new AsyncFunction('args', 'agent', 'parallel', 'pipeline', 'log', 'phase', 'budget', 'workflow', body.replace('const AGENT_LIMIT = 1000', `const AGENT_LIMIT = ${LIMIT}`))
+const mainLow = LIMIT => new AsyncFunction(...WF_PARAMS, body.replace('const AGENT_LIMIT = 1000', `const AGENT_LIMIT = ${LIMIT}`))
+// #201: the same script with a test seam after the STASH line.
+// mainMark(onSeam) returns a workflow main. It calls onSeam once, just after STASH is made, with
+// { tick(): the current STASH.tick, setStashDue(n): raises the flag for quest n and returns q.stashDueAt;
+// it throws when there is no quest n }.
+const STASH_ANCHOR = 'const STASH = { tick: 0, read: false, known: new Map() }'
+check('mainMark: the stash state line is in the workflow once', body.split(STASH_ANCHOR).length === 2)
+check('mainMark: stashDueSet is in the workflow', /function stashDueSet\(state, q\)/.test(body))
+check('mainMark: the quests list is in the workflow', /^const quests = /m.test(body))
+const SEAM = `testSeam({
+  tick: () => STASH.tick,
+  setStashDue: n => { const q = quests.find(x => x.n === n); if (!q) throw new Error('mainMark: no quest ' + n); stashDueSet(STASH, q); return q.stashDueAt },
+})`
+const mainMark = onSeam => {
+  const f = new AsyncFunction(...WF_PARAMS, 'testSeam', body.replace(STASH_ANCHOR, () => `${STASH_ANCHOR}\n${SEAM}`))
+  return (...a) => f(...WF_PARAMS.map((_, i) => a[i]), onSeam)
+}
 
 const ok = { ok: true }
 // The quest branch named in a head-read prompt (#162).
@@ -716,7 +759,10 @@ const DEFAULT = [
   // #164: round_limit false = no round-limit note in the PR body (with a PR, a missing round_limit fails closed).
   [/rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false }],
   // The wait step returns a hint only (#134); the read step returns the verdict, findings and files.
-  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
+  // #235: the wait returns the head the prompt asks for (the script treats a review on another head as older).
+  [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: (p.match(/its commit_id is ([0-9a-f]{40})/) || [])[1] || H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
+  // #222: a later slice of wait <k> finds the review too.
+  [/bot wait (\d+): slice \d+$/, (p, k, m) => ({ found: true, head: (p.match(/its commit_id is ([0-9a-f]{40})/) || [])[1] || H1, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
   [/bot rerun \d+$/, { posted: true, posted_at: '2026-01-01T00:10:00Z' }],
   [/bot read (\d+)$/, (p, k, m) => ({ found: true, round: Number(m[1]), verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H1 })],
   [/triage$/, { items: [] }],
@@ -808,6 +854,9 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
 const ONE = [{ n: 1 }]
 const MERGE = { merge: { allowed: true } }
 const MERGE_KL = { merge: { allowed: true, when: ['plain_approve', 'known_limits'] } }
+// #222: a merge is allowed, so the after-stage sync runs, but a plain approve still hands over.
+const SYNC_ON = { merge: { allowed: true, when: ['known_limits'] } }
+const runS = (issues, charter = {}, rules, extra) => run(issues, Object.assign({}, SYNC_ON, charter), rules, extra)
 const fixAll = action => (p, k) => ({ head: H2, files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'not-a-problem', reason: 'r' })) })
 const triageAll = action => p => ({ items: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'known-limit', reason: 'r' })) })
 const bot = (verdict, findings, round) => (p, k) => ({ found: true, round: round || k, verdict: typeof verdict === 'function' ? verdict(k) : verdict, findings: typeof findings === 'function' ? findings(k) : findings, files: ['src/a.js'], head: H1 })
@@ -871,6 +920,15 @@ const cases_ = [
     check('plan base: planner names the folder', want(r.find(/plan: planner$/).prompt))
     check('plan base: plan fixer names the folder', want(r.find(/plan fix r1$/).prompt))
     check('plan base: build reviewer does not', !r.find(/build r1: tests$/).prompt.includes(PB))
+    {
+      const sr = await run(ONE, {}, [[/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1.slice(0, 7) }]])
+      check('#196 ship: a short head gives one warning', sr.res.warnings.length === 1 && sr.res.warnings[0] === '#1: pushed head 1111111 is not a full SHA; ancestry check skipped', sr.res.warnings)
+      const bp = await run(ONE, { bot: { rerun_comment: '/rerun-196' } }, [[/bot read \d+$/, bot(k => (k <= 2 ? 'REJECT' : 'APPROVE'), k => (k <= 2 ? [BF('Problem', 'medium')] : []))], [/bot r\d+: push$/, { head: H3.slice(0, 7), pushed: true, on_remote: true }]])
+      check('#196 bot round: two pushes of the short head', bp.count(/bot r\d+: push$/) === 2, bp.calls.map(c => c.label))
+      const fb = await run(ONE, { bot: { rerun_comment: '/rerun-196' } }, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem', 'medium')] : []))], [/bot r\d+: push$/, { head: H3, pushed: true, on_remote: true }]])
+      check('#196 bot round: a full-SHA push gives no pushed-head warning', fb.count(/bot r\d+: push$/) >= 1 && fb.res.warnings.filter(w => /pushed head/.test(w)).length === 0, fb.res.warnings)
+      check('#196 bot round: one warning for the repeated short head', bp.res.warnings.filter(w => w === '#1: pushed head 3333333 is not a full SHA; ancestry check skipped').length === 1, bp.res.warnings)
+    }
     check('plan base: no warning on the normal path', r.res.warnings.length === 0, r.res.warnings)
     const none = await run(ONE, {}, [], { plan_base_sha: undefined })
     check('plan base: missing sha -> one warning and the local checkout', none.res.warnings.filter(w => /plan_base_sha/.test(w)).length === 1 && /repository files: \/tmp\/repo/.test(none.find(/plan r1: correctness$/).prompt), none.res.warnings)
@@ -1199,7 +1257,7 @@ const cases_ = [
     check('council wait: wait 2 has no run-for-head, no -c head and no pull_request run', !/run for head/.test(w2) && !w2.includes(`-c ${H3}`) && !w2.includes('pull_request run with headSha'), w2)
     check('council wait: wait 2 names the default branch and issue_comment', w2.includes('issue_comment') && w2.includes('default branch'))
     check('council wait: wait 2 holds the head, the round floor and the time filter', w2.includes(`commit_id is ${H3}`) && w2.includes('the number of reviews by github-actions[bot] on this PR is above 1') && w2.includes('created at or after 2026-01-01T00:00:00Z minus 60 seconds'))
-    check('council wait: wait 2 holds the early-exit and skipped rules', w2.includes('only when every matching run has status completed') && w2.includes('Ignore runs whose conclusion is skipped') && w2.includes('at least one matching run that is not skipped'))
+    check('council wait: wait 2 holds the slice and skipped rules', w2.includes('the script decides when the wait ends') && w2.includes('Ignore runs whose conclusion is skipped') && w2.includes('the matching runs are the runs above that are not skipped'))
     check('council wait: the push prompt asks for posted_at in UTC ISO form', r.find(/bot r1: push$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
     check('council wait: a valid posted_at writes no log line', !r.log.some(l => l.includes('is not UTC ISO')))
     const rb = await run(ONE, {}, ALL_FIX.concat([[/bot r1: push$/, { head: H3, pushed: true, posted_at: 'x; rm -rf /' }]]))
@@ -1262,6 +1320,10 @@ const cases_ = [
     check('ahead: review diff is the local commits only', /diff origin\/issue-1-x\.\.HEAD/.test(r.find(/bot-fix r1: diff$/).prompt))
     check('ahead: push replaces the known-limits block', /chaos:quest known-limits/.test(r.find(/bot: push unpushed$/).prompt))
     check('ahead: the push prompt asks for posted_at in UTC ISO form', r.find(/bot: push unpushed$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
+    // #196: the push of unpushed commits stores the head it returns: a full SHA gives no warning, a short one gives exactly one.
+    check('#196 ahead: a full-SHA push gives no pushed-head warning', r.res.warnings.filter(w => /pushed head/.test(w)).length === 0, r.res.warnings)
+    const ush = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5.slice(0, 7), pushed: true, on_remote: true }]])
+    check('#196 ahead: a short head from the push of unpushed commits gives one warning', ush.res.warnings.filter(w => /pushed head/.test(w)).length === 1 && ush.res.warnings.includes('#1: pushed head 5555555 is not a full SHA; ancestry check skipped'), ush.res.warnings)
     const rej = await run(PR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pushed: false, push_rejected: true, on_remote: false }]])
     check('ahead: rejected push -> push-failed, no bot wait', rej.q(1).result === 'push-failed' && !rej.has(/bot wait \d+$/), rej.q(1))
     for (const p of [{ push_rejected: true }, { push_rejected: false, on_remote: false }]) {
@@ -1274,13 +1336,33 @@ const cases_ = [
     check('resumed bot quest: worktree time counts under bot', JSON.stringify((tw.q(1).timings || { stages: [] }).stages.map(s => [s.stage, s.minutes])) === '[["bot",4]]', tw.q(1).timings)
   }],
   ['bot rerun: the script decides on one re-run comment; the read checks the review (#134)', async () => {
-    const SENT = '/rerun-sentinel-134', NR = { found: false, no_run: true, reviews: 0 }, PO = '2026-01-01T00:10:00Z'
+    const SENT = '/rerun-sentinel-134', NR = { found: false, runs: 0, running: 0, reviews: 0 }, PO = '2026-01-01T00:10:00Z'
     const C1 = { bot: { rerun_comment: SENT } }
     const RA = o => P.rerunRefusal(Object.assign({ reviews: 0, botRound: 0, maxRounds: 4, head: H1, rerunFor: null, reruns: 0 }, o))
     check('rerunRefusal: one allowed row', RA({}) === '')
     for (const [n, o, why] of [['reviews 1.5', { reviews: 1.5 }, 'no review count'], ['reviews -1', { reviews: -1 }, 'no review count'], ['reviews missing', { reviews: undefined }, 'no review count'], ['reviews at the cap', { reviews: 4 }, 'round cap'], ['low reviews, botRound at the cap', { reviews: 0, botRound: 4 }, 'round cap'], ['rerunFor is the head', { rerunFor: H1 }, 'same head'], ['reruns 1', { reruns: 1 }, 're-run already used']])
       check(`rerunRefusal: ${n} -> ${why}`, RA(o) === why)
     check('rerunRefusal: no head -> allowed (the reruns counter caps it)', RA({ head: null }) === '')
+    // #195: the draft re-run guard counts a post only when it has a time and is for the current head.
+    {
+      const T = '2026-01-01T00:05:00Z'
+      const DR = o => P.draftRerunDue(Object.assign({ roundLimit: true, isDraft: true, reruns: 0, lastPost: null, lastPostHead: null, head: H5 }, o))
+      for (const [n, o, want] of [['no post', {}, true], ['post for the head', { lastPost: T, lastPostHead: H5 }, false], ['short lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 7) }, false], ['short head', { lastPost: T, lastPostHead: H5, head: H5.slice(0, 7) }, false], ['6-character lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 6) }, true], ['upper-case lastPostHead', { lastPost: T, lastPostHead: H5.toUpperCase() }, false], ['post for another head', { lastPost: T, lastPostHead: H1 }, true], ['post with no head', { lastPost: T, lastPostHead: null }, true], ['head with no post time', { lastPost: null, lastPostHead: H5 }, true], ['unknown head', { lastPost: T, lastPostHead: H5, head: null }, true], ['roundLimit false', { roundLimit: false }, false], ['isDraft false', { isDraft: false }, false], ['reruns 1', { reruns: 1 }, false]])
+        check(`#195 draftRerunDue: ${n} -> ${want}`, DR(o) === want)
+      const nq = { lastPost: null, lastPostHead: null, rerunFor: null }
+      P.notePost(nq, T, H1)
+      check('#195 notePost: a timed post sets all three', nq.lastPost === T && nq.lastPostHead === H1 && nq.rerunFor === H1, nq)
+      P.notePost(nq, undefined, H5)
+      check('#195 notePost: a post with no time moves only rerunFor', nq.lastPost === T && nq.lastPostHead === H1 && nq.rerunFor === H5, nq)
+      P.notePost(nq, '2026-01-01T00:06:00Z', undefined)
+      check('#195 notePost: a timed post with no head clears lastPostHead', nq.lastPost === '2026-01-01T00:06:00Z' && nq.lastPostHead === null && nq.rerunFor === H5, nq)
+      const body = text.slice(text.indexOf('function notePost('), text.indexOf('\n}', text.indexOf('function notePost(')))
+      // Any assignment to a lastPost or lastPostHead name counts, with any receiver or spacing, and so does Object.assign onto q. Only notePost may assign.
+      const W = /\blastPost(Head)?\s*=(?!=)/g
+      const all = (text.replace(/\/\/.*$/gm, '').match(W) || []).length
+      const inBody = (body.match(W) || []).length
+      check('#195 notePost is the only writer of lastPost and lastPostHead', all === 2 && inBody === 2 && /q\.lastPost\s*=(?!=)/.test(body) && /q\.lastPostHead\s*=(?!=)/.test(body) && !/Object\.assign\(\s*q\b/.test(text), { all, inBody })
+    }
     const r = await run(ONE, C1, [[/bot wait 1$/, NR]])
     const wp = r.calls.filter(c => /bot wait \d+$/.test(c.label)).map(c => c.prompt), rp = r.calls.filter(c => /bot rerun \d+$/.test(c.label))
     check('rerun path: one rerun, no retry, then a second wait and a read', rp.length === 1 && !r.has(/bot rerun \d+ \(retry\)$/) && r.count(/bot wait \d+$/) === 2 && r.count(/bot read \d+$/) === 1 && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
@@ -1294,6 +1376,7 @@ const cases_ = [
       check(`rerun ${n}: bot-timeout, one rerun call, no second wait, no read`, f.q(1).result === 'bot-timeout' && f.count(/bot rerun \d+/) === 1 && !f.has(/bot wait 2$/) && !f.has(/bot read/) && !f.has(/triage/), f.calls.map(c => c.label))
     }
     const res = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], C1, [[/worktree$/, { path: '/tmp/wt', ahead: 0, behind: 0, diverged: false }], [/bot wait \d+$/, (p, k) => Object.assign({}, NR, { head: k === 1 ? H2 : H3 })]])
+    check('#196 resume with no head: one warning, pushed head none', res.res.warnings.filter(w => /pushed head/.test(w)).length === 1 && res.res.warnings.includes('#1: pushed head none is not a full SHA; ancestry check skipped'), res.res.warnings)
     check('resume with no head, a new head on each wait: one rerun, then bot-timeout', res.count(/bot rerun \d+$/) === 1 && res.q(1).result === 'bot-timeout', res.calls.map(c => c.label))
     const rr = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true }]])
     check('rerun then a read with changes: the next read prompt keeps the rerun posted_at', rr.find(/bot read 3$/).prompt.includes(`is after ${PO}`), rr.calls.map(c => c.label))
@@ -1313,10 +1396,10 @@ const cases_ = [
     const rh = plain.find(/bot read 1$/).prompt
     check('read prompt: with a known head, the fetched head must equal it', rh.includes(`It must equal ${H1}`), rh)
     // Wiring at the call site: the cap, a missing count, a bad review id.
-    const cap = await run(ONE, { bot: { rerun_comment: SENT, max_rounds: 2 } }, [[/bot wait 1$/, { found: false, no_run: true, reviews: 2 }]])
+    const cap = await run(ONE, { bot: { rerun_comment: SENT, max_rounds: 2 } }, [[/bot wait 1$/, { found: false, runs: 0, running: 0, reviews: 2 }]])
     check('no rerun at the cap: the log names the reason', cap.log.some(l => l.includes('no re-run is allowed: round cap')), cap.log)
     check('no rerun when the review count is at the cap', cap.count(/bot rerun/) === 0 && cap.q(1).result === 'bot-timeout', cap.calls.map(c => c.label))
-    const nr = await run(ONE, C1, [[/bot wait 1$/, { found: false, no_run: true }]])
+    const nr = await run(ONE, C1, [[/bot wait 1$/, { found: false, runs: 0, running: 0 }]])
     check('no rerun without a review count: the log names the reason', nr.log.some(l => l.includes('no re-run is allowed: no review count')), nr.log)
     check('no rerun when the wait gives no review count', nr.count(/bot rerun/) === 0 && nr.q(1).result === 'bot-timeout', nr.calls.map(c => c.label))
     const ru = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true, posted_at: PO }], [/bot wait 2$/, { ...NR, reviews: 1 }]])
@@ -1331,8 +1414,9 @@ const cases_ = [
     const fr = await run(ONE, C1, [[/bot read \d+$/, bot('APPROVE', [])]])
     check('fresh quest: no newest-on-head log line when posted_at is unset', !fr.log.some(l => l.includes('newest-on-head rule only')), fr.log)
     // q.head comes from the read, never from the wait hint.
-    const hd = await run(ONE, MERGE, [[/bot wait 1$/, { found: true, head: H2, review_id: '101', reviews: 1 }], [/bot read 1$/, bot('APPROVE', [])]])
-    check('head from the read, not the wait: merged, pinned to the read head', hd.q(1).result === 'merged' && hd.find(/after: merge$/).prompt.includes(`--match-head-commit ${H1}`), hd.q(1))
+    // #235: a short wait head, so the commit rule (full SHAs only) skips it and the hint reaches read 1.
+    const hd = await run(ONE, MERGE, [[/bot wait 1$/, { found: true, head: H2.slice(0, 7), review_id: '101', reviews: 1 }], [/bot read 1$/, bot('APPROVE', [])]])
+    check('head from the read, not the wait: merged, pinned to the read head', hd.q(1).result === 'merged' && !hd.has(/bot wait 2$/) && hd.find(/after: merge$/).prompt.includes(`--match-head-commit ${H1}`), hd.q(1))
     // A re-run with no posted_at: the second wait falls back to the wait-start rule.
     const np = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true }]])
     check('rerun without posted_at: the second wait uses the wait-start rule', np.find(/bot wait 2$/).prompt.includes('created at or after the time you started this wait minus 60 seconds'), np.calls.map(c => c.label))
@@ -1384,10 +1468,86 @@ const cases_ = [
       [/capture: repost$/, { ok: true, files: ['src/a.js'] }]])
     check('repost: its file list replaces the capture list', !two.res.batch_warnings.some(w => /both change src\/a\.js/.test(w)), two.res.batch_warnings)
   }],
-  ['bot wait found false -> bot-timeout', async () => {
-    const r = await run(ONE, MERGE, [[/bot wait \d+$/, { found: false }]])
+  ['bot wait gives no result -> bot-timeout', async () => {
+    const r = await run(ONE, MERGE, [[/bot wait \d+$/, null]])
     check('timeout: result', r.q(1).result === 'bot-timeout', r.q(1))
     check('timeout: no triage, fix or merge', !r.has(/triage|bot fix|after: merge$/))
+  }],
+  // #235: the wait or the read lands on an older review: the quest waits again, a bounded number of times in a bot round.
+  ['bot wait: an older review -> wait again, bounded', async () => {
+    const PO = '2026-01-01T00:10:00Z', OLD_AT = '2026-01-01T00:05:00Z', NEW_AT = '2026-01-01T00:11:00Z'
+    const OR = o => P.oldReview(Object.assign({ reviews: 2, botRound: 1, submittedAt: NEW_AT, lastPost: PO, head: H3, waitHead: H3 }, o))
+    check('oldReview: a new review -> no reason', OR({}) === '')
+    check('oldReview: count at the round -> older', OR({ reviews: 1 }) === 'the review count 1 is not above round 1')
+    check('oldReview: count below the round -> older', OR({ reviews: 0 }) !== '')
+    check('oldReview: no count, round 0 or a bad count -> the count rule does not apply', OR({ reviews: undefined }) === '' && OR({ reviews: 0, botRound: 0 }) === '' && OR({ reviews: 1.5 }) === '' && OR({ reviews: '1' }) === '')
+    check('oldReview: a review on another commit -> older', OR({ waitHead: H1 }) === 'it is on another commit')
+    check('oldReview: no head, a short head or a bad wait head -> the commit rule does not apply', OR({ head: null, waitHead: H1 }) === '' && OR({ waitHead: H1.slice(0, 7) }) === '' && OR({ waitHead: undefined }) === '' && OR({ waitHead: 'x' }) === '')
+    check('oldReview: submitted before or at the re-run comment -> older', OR({ submittedAt: OLD_AT }) === 'it is not after the re-run comment' && OR({ submittedAt: PO }) === 'it is not after the re-run comment')
+    check('oldReview: no or bad submitted_at, or no or bad post time -> the time rule does not apply', OR({ submittedAt: undefined }) === '' && OR({ submittedAt: 'yesterday' }) === '' && OR({ submittedAt: '2026-01-01T00:05:00+00:00' }) === '' && OR({ submittedAt: OLD_AT, lastPost: null }) === '' && OR({ submittedAt: OLD_AT, lastPost: 'x' }) === '')
+    check('old waits: 2 full extra waits, 4 in all, 60 seconds for a full wait', P.OLD_REVIEW_WAITS === 2 && P.OLD_REVIEW_WAITS_MAX === 4 && P.OLD_WAIT_SECONDS === 60)
+    const steps = secs => { let st = { waits: 0, paced: 0 }; const out = []; for (const x of secs) { st = P.oldWaitStep(st, x); out.push(st.again ? st.waits : 'stop') } return JSON.stringify(out) }
+    check('oldWaitStep: full waits (or no clock) -> 2 extra waits, then stop', steps([null, null, null]) === '[1,2,"stop"]' && steps([5, 60, 600]) === '[1,2,"stop"]', [steps([null, null, null]), steps([5, 60, 600])])
+    check('oldWaitStep: quick waits do not use the cap of 2, but 4 extra waits is the most', steps([2, 2, 2, 2, 2]) === '[1,2,3,4,"stop"]' && steps([2, 2, 59, 120, 120]) === '[1,2,3,4,"stop"]' && steps([2, 2, 120, 120]) === '[1,2,3,"stop"]', [steps([2, 2, 2, 2, 2]), steps([2, 2, 59, 120, 120]), steps([2, 2, 120, 120])])
+    // Round 1 gives a note that becomes a Known limit: no push, but the re-run comment is posted (the #219 run).
+    const R1 = [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('limit')],
+      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }]]
+    const W1 = { found: true, head: H1, review_id: '101', reviews: 1, submitted_at: OLD_AT }
+    const W2 = { found: true, head: H1, review_id: '202', reviews: 2, submitted_at: NEW_AT }
+    const QK = { started_at: '2026-01-01T00:20:00Z', at: '2026-01-01T00:20:02Z' }
+    const ids = r => r.calls.filter(c => /bot read \d+$/.test(c.label)).map(c => (c.prompt.match(/Another agent found review (\d+)/) || [])[1])
+    const o = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k < 3 ? W1 : W2)]]))
+    check('older review once: wait 3 finds the new review and read 3 reads it, no read 2', o.q(1).result === 'handed-over' && o.count(/bot wait \d+$/) === 3 && !o.has(/bot read 2$/) && o.has(/bot read 3$/) && JSON.stringify(ids(o)) === '["101","202"]', o.calls.map(c => c.label))
+    check('older review once: the next wait ignores the older review and pauses first, the log says why', o.find(/bot wait 3$/).prompt.includes('Review 101 is an older review, not the target review: ignore it.') && o.find(/bot wait 3$/).prompt.includes('This is an extra wait after an older review: run sleep 60 before the first poll.') && !/older review|sleep 60/.test(o.find(/bot wait 2$/).prompt) && o.log.some(l => l.includes('bot wait: review 101 is an older review (the review count 1 is not above round 1); waiting again (extra wait 1, at most 4)')), o.log)
+    check('wait prompt: asks for submitted_at in UTC form and reviews', o.find(/bot wait 1$/).prompt.includes('review_id, submitted_at (UTC, as GitHub returns it, for example 2026-01-01T00:00:00Z) and reviews'))
+    // The time rule alone: the wait gives no count, and a submitted_at before the re-run comment.
+    const t = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k === 1 ? W1 : (k === 2 ? { found: true, head: H1, review_id: '101', submitted_at: OLD_AT } : W2))]]))
+    check('older review by time: wait 3 and read 3 of the new review', t.q(1).result === 'handed-over' && JSON.stringify(ids(t)) === '["101","202"]' && t.log.some(l => l.includes('(it is not after the re-run comment); waiting again (extra wait 1, at most 4)')), t.log)
+    // The cap: the older review on every full-length wait ends in bot-failed after 2 extra waits, with no read of it.
+    const c = await run(ONE, {}, R1.concat([[/bot wait \d+$/, W1]]))
+    check('older review every time: bot-failed after waits 2 to 4, one read only', c.q(1).result === 'bot-failed' && c.count(/bot wait \d+$/) === 4 && c.count(/bot read \d+$/) === 1 && c.log.some(l => l.includes('bot wait: review 101 is an older review (the review count 1 is not above round 1); no extra wait left after 2')), c.calls.map(cl => cl.label))
+    // CR-2: quick waits (2 s by their own clock) do not use up the cap at once: the new review after 3 quick waits is still read.
+    const qn = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k === 1 ? W1 : (k < 5 ? { ...W1, ...QK } : W2))]]))
+    check('quick older reviews: waits 2 to 4 return at once, wait 5 finds the new review and read 5 reads it', qn.q(1).result === 'handed-over' && qn.count(/bot wait \d+$/) === 5 && JSON.stringify(ids(qn)) === '["101","202"]' && qn.log.some(l => l.includes('waiting again (extra wait 3, at most 4; that wait ran 2 s)')), qn.log)
+    const qc = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k === 1 ? W1 : { ...W1, ...QK })]]))
+    check('quick older reviews every time: bot-failed after 4 extra waits', qc.q(1).result === 'bot-failed' && qc.count(/bot wait \d+$/) === 6 && qc.count(/bot read \d+$/) === 1 && qc.log.some(l => l.includes('no extra wait left after 4; that wait ran 2 s')), qc.calls.map(cl => cl.label))
+    // #222 with #235: an extra wait runs in slices. Its pause is only in slice 1, and its clock runs from the start of
+    // slice 1 to the end of the slice that found the review: a quick last slice after a 10-minute slice is a full wait.
+    const SL1 = { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 1, started_at: '2026-01-01T00:20:00Z', at: '2026-01-01T00:30:00Z' }
+    const SL2 = { ...W1, started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:02Z' }
+    const sl = await run(ONE, {}, R1.concat([[/bot wait \d+$/, (p, k) => (k === 1 ? W1 : SL1)], [/bot wait \d+: slice 2$/, SL2]]))
+    check('sliced extra waits: a quick last slice after a long one counts as a full wait -> bot-failed after 2 extra waits', sl.q(1).result === 'bot-failed' && sl.count(/bot wait \d+$/) === 4 && sl.log.some(l => l.includes('no extra wait left after 2')) && !sl.log.some(l => /that wait ran/.test(l)), [sl.calls.map(cl => cl.label), sl.log])
+    // Wait 2 is the wait after the round 1 push; wait 3 is the first extra wait.
+    check('sliced extra waits: the pause is in slice 1 of an extra wait only', !sl.find(/bot wait 2$/).prompt.includes('sleep 60') && sl.find(/bot wait 3$/).prompt.includes('run sleep 60 before the first poll') && !sl.find(/bot wait 3: slice 2$/).prompt.includes('sleep 60') && sl.find(/bot wait 3: slice 2$/).prompt.includes('Review 101 is an older review, not the target review: ignore it.'), sl.calls.map(cl => cl.label))
+    // CR-1: after a push to a new head, the wait hands back the review of the old head with no count and no time.
+    const hp = await run(ONE, {}, botRules([[/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: PO }],
+      [/bot wait \d+$/, (p, k) => (k === 1 ? { found: true, head: H1, review_id: '101', reviews: 1 } : (k === 2 ? { found: true, head: H1, review_id: '101' } : { found: true, head: H3, review_id: '303', reviews: 2 }))]]))
+    check('older review on the old head: wait again, then read the review of the new head', hp.q(1).result === 'handed-over' && JSON.stringify(ids(hp)) === '["101","303"]' && hp.log.some(l => l.includes('review 101 is an older review (it is on another commit); waiting again')), hp.log)
+    // The read refuses an older review (commit, newest or time check): wait again; the other checks stop at once.
+    const RF = f => ({ found: false, failed: f, files: [] })
+    for (const f of ['time', 'commit']) {
+      const rt = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k === 2 ? RF(f) : bot(j => (j === 1 ? 'REJECT' : 'APPROVE'), j => (j === 1 ? [BF('Problem one', 'medium')] : []))(p, k === 1 ? 1 : 2))], [/triage$/, triageAll('limit')],
+        [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k === 1 ? W1 : (k === 2 ? W2 : { ...W2, review_id: '303', reviews: 2 }))]])
+      check(`read refuses by ${f}: wait 3 ignores review 202, read 3 reads review 303`, rt.q(1).result === 'handed-over' && JSON.stringify(ids(rt)) === '["101","202","303"]' && rt.find(/bot wait 3$/).prompt.includes('Review 202 is an older review') && rt.log.some(l => l.includes(`bot read: review 202 failed the ${f} check; waiting again (extra wait 1, at most 4)`)), rt.log)
+      if (f === 'time') {
+        check('read prompt: asks which check failed', rt.find(/bot read 2$/).prompt.includes('return found false and failed (author, commit, newest or time: the check that failed)') && rt.find(/bot read 2$/).prompt.includes(`It must equal ${H1}; if not, return found false and failed head and do nothing more.`))
+        check('schemas: the wait takes submitted_at, the read takes failed with commit, newest and time', 'submitted_at' in rt.find(/bot wait 1$/).opts.schema.properties && ['commit', 'newest', 'time'].every(v => rt.find(/bot read 2$/).opts.schema.properties.failed.enum.includes(v)), rt.find(/bot read 2$/).opts.schema.properties.failed)
+      }
+    }
+    for (const f of ['head', 'author', undefined, 'other']) {
+      const x = await run(ONE, {}, [[/bot read \d+$/, RF(f)]])
+      check(`read refuses with failed ${f}: bot-failed, no second wait`, x.q(1).result === 'bot-failed' && !x.has(/bot wait 2$/) && x.log.some(l => l.includes(`review 101 failed the ${f === 'head' || f === 'author' ? f : 'head, author, commit, newest or time'} check`)), x.log)
+    }
+    const rn = await run(ONE, {}, [[/bot read \d+$/, RF('newest')]])
+    check('read refuses by newest every time: bot-failed after waits 2 and 3', rn.q(1).result === 'bot-failed' && rn.count(/bot wait \d+$/) === 3 && rn.count(/bot read \d+$/) === 3 && rn.find(/bot wait 3$/).prompt.includes('Reviews 101 and 202 are older reviews, not the target review: ignore them.'), rn.calls.map(cl => cl.label))
+    // TT-2: the wait side and the read side share one budget in a bot round.
+    const sh = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k === 2 ? RF('newest') : bot('REJECT', [BF('Problem one', 'medium')])(p, k))], [/triage$/, triageAll('limit')],
+      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k === 3 ? W2 : W1)]])
+    check('shared budget: an older review by the wait, then a read refusal, then the older review again -> bot-failed after wait 4', sh.q(1).result === 'bot-failed' && sh.count(/bot wait \d+$/) === 4 && sh.count(/bot read \d+$/) === 2 && sh.log.some(l => l.includes('no extra wait left after 2')), sh.calls.map(cl => cl.label))
+    // The extra waits start again in each bot round: two in round 1 and two in round 2 still reach the approval.
+    const rs = await run(ONE, {}, [[/bot read \d+$/, (p, k) => (k < 3 ? RF('newest') : bot(j => (j === 1 ? 'REJECT' : 'APPROVE'), j => (j === 1 ? [BF('Problem one', 'medium')] : []))(p, k - 2))], [/triage$/, triageAll('limit')],
+      [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }], [/bot wait \d+$/, (p, k) => (k < 4 ? { ...W1, review_id: `${k}01`, submitted_at: undefined } : (k < 6 ? W1 : { ...W2, review_id: '601' }))]])
+    check('extra waits reset after a read: 2 in round 1, 2 in round 2, then handed-over', rs.q(1).result === 'handed-over' && rs.count(/bot wait \d+$/) === 6 && JSON.stringify(ids(rs)) === '["101","201","301","601"]' && !/older review|sleep 60/.test(rs.find(/bot wait 4$/).prompt), rs.calls.map(cl => cl.label))
   }],
   ['first wait already at round 4 -> bot-cap without a fix', async () => {
     const r = await run(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF()], 4)]])
@@ -1625,6 +1785,8 @@ const cases_ = [
     const t4pre = t4.calls.slice(0, t4.idx(/build r1: correctness$/))
     check('stale implement head: one head read, one runner before the reviewers, no finding', t4.count(/trial: head$/) === 1 && t4pre.filter(c => /trial \d+: runner$/.test(c.label)).length === 1 && !t4.has(/build fix r\d+$/) && !t4.calls.some(c => /trial:report/.test(c.prompt) && / fix /.test(c.label)), t4.calls.map(c => c.label))
     check('stale implement head: a warning names the stale head', t4.res.warnings.some(w => /#1 trial 1: the expected head was stale; git and the trial agree on 2222222/.test(w)), t4.res.warnings)
+    // #196: no quest run can tell the git head from a 9-character trial head apart, because sameSha() is a case-sensitive prefix compare: both give the same 7 characters. So this is a source-text guard only.
+    check('#196 adopt warning names the git head (text guard only)', /agree on \$\{read\.head\.slice\(0, 7\)\}/.test(text) && !/agree on \$\{String\(first\.head\)/.test(text))
     // A short measured head that git confirms: the quest keeps the full head from git, not the short one.
     const t4s = await run(ONE, CH, [[/trial \d+: runner$/, (p, k) => (k === 1 ? passReport(p, Object.assign({ head: H2.slice(0, 7) }, failCheck)) : passReport(p))], [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })], [/build fix r\d+$/, p => ({ outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'fixed' })), files_touched: ['src/a.js'] })]])
     const t4s2 = t4s.find(/trial 2: runner$/)
@@ -1650,7 +1812,7 @@ const cases_ = [
     check('worktree moved: the bot-fix diff read checks the pushed head', !!bmDiff && bmDiff.prompt.includes(`merge-base --is-ancestor ${H1} HEAD`) && !t2.find(/build r1: diff$/).prompt.includes('merge-base --is-ancestor'), bmDiff && bmDiff.prompt)
     // 8. Guard: sync never adopts another head.
     const CK = { checks: { commands: ['npm test'] } }
-    const sy = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { head: H9 })]])
+    const sy = await runS(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { head: H9 })]])
     check('sync never adopts another head: no head read, no push, undo, sync-checks-failed with a detail', !sy.has(/trial: head$/) && !sy.has(/sync: push$/) && sy.has(/sync: undo$/) && sy.q(1).result === 'sync-checks-failed' && (sy.q(1).detail.checks || []).length > 0 && /trial: blocked \(head difference\)/.test(sy.q(1).line), sy.q(1))
     // 9. Guard: after never adopts another head.
     const moved = [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 })], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'] })], [/trial 2: runner$/, p => passReport(p, { head: H9 })]]
@@ -1909,23 +2071,25 @@ const cases_ = [
     }
   }],
   // ---------- #140: sync with the base branch ----------
+  // #222: the after-stage sync runs only when merge.allowed is true. runS adds SYNC_ON (merge allowed,
+  // merge.when ['known_limits'] only), so a plain approve still hands over as these cases expect.
   ['sync: current, only behind, and safe conflicts', async () => {
     const CK = { checks: { commands: ['npm test'] } }
-    const cur = await run(ONE)
+    const cur = await runS(ONE)
     check('sync current: one sync: merge before the hand-over, nothing else', cur.count(/sync: merge$/) === 1 && cur.idx(/sync: merge$/) < cur.idx(/hand over$/) && !cur.has(/sync: (resolve|checks|push|undo)$/) && !cur.has(/bot wait 2$/) && cur.q(1).result === 'handed-over', cur.q(1))
-    const behind = await run(ONE, CK, [onceSync(Object.assign({}, SYM, { from_base: [SYPJ] }))])
+    const behind = await runS(ONE, CK, [onceSync(Object.assign({}, SYM, { from_base: [SYPJ] }))])
     const at = re => behind.idx(re)
     check('sync behind: merge < runner on the merge head < push < bot wait 2', at(/sync: merge$/) < at(/trial 2: runner$/) && at(/trial 2: runner$/) < at(/sync: push$/) && at(/sync: push$/) < at(/bot wait 2$/), behind.calls.map(c => c.label))
     check('sync behind: wait 2 looks for the pushed head, line notes the sync and the protected file', new RegExp(`commit_id is ${H5}`).test(behind.find(/bot wait 2$/).prompt) && behind.q(1).result === 'handed-over' && behind.q(1).line.includes('merged main into the branch (syncs: 1)') && behind.q(1).line.includes(`protected files updated from main: ${SYPJ}`) && !/Quest resolved a conflict/.test(behind.find(/sync: push$/).prompt), behind.q(1).line)
     check('sync behind: the push prompt pins the head, never forces, and posts the rerun comment', behind.find(/sync: push$/).prompt.includes(`The expected head is ${H5}.`) && /never --force/.test(behind.find(/sync: push$/).prompt) && behind.find(/sync: push$/).prompt.includes('"/council"'))
-    const nb = await run(ONE, { bot: { enabled: false } }, [onceSync(SYM)])
+    const nb = await runS(ONE, { bot: { enabled: false } }, [onceSync(SYM)])
     check('sync with no bot: push < hand over, a second sync: merge, the rerun comment is posted', nb.has(/sync: push$/) && nb.idx(/sync: push$/) < nb.idx(/hand over$/) && nb.count(/sync: merge$/) === 2 && nb.q(1).result === 'handed-over' && nb.q(1).line.includes('merged main into the branch (syncs: 1)') && nb.find(/sync: push$/).prompt.includes('"/council"'), nb.q(1))
     check('sync push prompt: posted_at asks for a UTC ISO time', /posted_at \(the created_at of the rerun comment as GitHub returns it, UTC/.test(behind.find(/sync: push$/).prompt))
     const FCs = Object.assign({ checks: { commands: ['npm test'] }, trial: FULL_T }, MERGE)
-    const fp = await run(ONE, FCs, [onceSync(SYM)])
+    const fp = await runS(ONE, FCs, [onceSync(SYM)])
     const pics = fp.calls.map((c, i) => [c.label, i]).filter(x => /trial: pictures$/.test(x[0])).map(x => x[1])
     check('full mode sync: trial pictures runs after sync: push when the push prompt has a trial block', /chaos:trial evidence/.test(fp.find(/sync: push$/).prompt) && pics.length === 2 && pics[1] > fp.idx(/sync: push$/), fp.calls.map(c => c.label))
-    const safe = await run(ONE, CK, [onceSync(SYC), [/sync: resolve$/, SYR]])
+    const safe = await runS(ONE, CK, [onceSync(SYC), [/sync: resolve$/, SYR]])
     const sm = safe.find(/sync: merge$/).prompt, sr = safe.find(/sync: resolve$/).prompt
     check('safe conflicts: both prompts hold the version-value rule', [sm, sr].every(t => t.includes('metadata.version') && t.includes('dependency pin')))
     check('safe conflicts: the resolve prompt holds the target, the changelog rule and the pinned merge', sr.includes('1.34.3') && sr.includes(`merge --no-ff --no-commit ${H9}`) && sr.includes(`git diff ${H9} -- <file>`) && !sr.includes(`${H9} HEAD -- CHANGELOG.md`) && !/reset --hard/.test(sm + sr), sr)
@@ -1933,45 +2097,45 @@ const cases_ = [
     check('safe conflicts: the resolve prompt holds NO_STASH and the issue folder, the merge check prompt does not (#173)', !!NS && sr.includes(`${NS} ${NS_DIR(1)}`) && !sm.includes(NS), sr)
     check('safe conflicts: exactly one stash: final, after sync: resolve (#173)', safe.count(/stash: final$/) === 1 && safe.idx(/stash: final$/) > safe.idx(/sync: resolve$/), safe.calls.map(c => c.label))
     check('safe conflicts: resolve < runner < push < bot wait 2; protected comment; line notes it', safe.idx(/sync: resolve$/) < safe.idx(/trial 2: runner$/) && safe.idx(/trial 2: runner$/) < safe.idx(/sync: push$/) && safe.idx(/sync: push$/) < safe.idx(/bot wait 2$/) && /Quest resolved a conflict in protected files \.claude-plugin\/plugin\.json/.test(safe.find(/sync: push$/).prompt) && safe.q(1).line.includes('resolved a conflict in protected files .claude-plugin/plugin.json: check them'), safe.q(1).line)
-    const clean = await run(ONE, CK, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [Object.assign({}, SYROW, { fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }), { path: 'CHANGELOG.md', fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }] })), [/sync: resolve$/, Object.assign({}, SYR, { version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.3",', '+  "version": "1.34.4",'] }] })]])
+    const clean = await runS(ONE, CK, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [Object.assign({}, SYROW, { fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }), { path: 'CHANGELOG.md', fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3' }] })), [/sync: resolve$/, Object.assign({}, SYR, { version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.3",', '+  "version": "1.34.4",'] }] })]])
     check('safe conflicts: a clean version merge plus a changelog conflict still resolves, with 1.34.4', clean.has(/sync: resolve$/) && clean.find(/sync: resolve$/).prompt.includes('1.34.4') && clean.has(/sync: push$/), clean.q(1))
-    const noV = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])
+    const noV = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])
     check('safe conflicts: with no version row the resolve prompt holds no null', noV.has(/sync: push$/) && !/null/.test(noV.find(/sync: resolve$/).prompt), noV.q(1))
   }],
   ['sync: unsafe conflicts and bad agent results stop the quest', async () => {
     // The owner ruling (#140, 11 Dec): a code conflict goes to the resolve agent; the checks and the bot round judge it.
     const codeC = Object.assign({}, SYC, { files: ['src/a.js'], versions: [], pr_files: ['src/a.js'], base_files: ['src/a.js'] })
     const codeR = Object.assign({}, SYR, { resolved: ['src/a.js'], version_diff: [], changed_vs_ours: ['src/a.js'], changed_vs_base: ['src/a.js'] })
-    const code = await run(ONE, {}, [onceSync(codeC), [/sync: resolve$/, codeR]])
+    const code = await runS(ONE, {}, [onceSync(codeC), [/sync: resolve$/, codeR]])
     check('code conflict: the resolve agent gets the file as a code rule, then push and a bot round', code.has(/sync: resolve$/) && code.find(/sync: resolve$/).prompt.includes('{"path":"src/a.js","rule":"code"}') && code.has(/sync: push$/) && code.has(/bot wait 2$/) && code.q(1).line.includes('resolved conflicts in src/a.js'), code.q(1).line)
-    const mix = await run(ONE, {}, [onceSync(Object.assign({}, codeC, { files: ['CHANGELOG.md', 'src/a.js'], versions: [{ path: 'CHANGELOG.md', fork: '1.34.1', ours: '1.34.2', theirs: '1.34.2' }], base_files: ['src/a.js', 'CHANGELOG.md'] })), [/sync: resolve$/, Object.assign({}, codeR, { resolved: ['CHANGELOG.md', 'src/a.js'], changed_vs_ours: ['CHANGELOG.md', 'src/a.js'], changed_vs_base: ['CHANGELOG.md', 'src/a.js'] })]])
+    const mix = await runS(ONE, {}, [onceSync(Object.assign({}, codeC, { files: ['CHANGELOG.md', 'src/a.js'], versions: [{ path: 'CHANGELOG.md', fork: '1.34.1', ours: '1.34.2', theirs: '1.34.2' }], base_files: ['src/a.js', 'CHANGELOG.md'] })), [/sync: resolve$/, Object.assign({}, codeR, { resolved: ['CHANGELOG.md', 'src/a.js'], changed_vs_ours: ['CHANGELOG.md', 'src/a.js'], changed_vs_base: ['CHANGELOG.md', 'src/a.js'] })]])
     check('code conflict: a mix with a changelog resolves both files', mix.has(/sync: push$/) && mix.q(1).line.includes('CHANGELOG.md, src/a.js'), mix.q(1).line)
-    const codeFail = await run(ONE, {}, [onceSync(codeC), [/sync: resolve$/, Object.assign({}, codeR, { state: 'conflict', files: [], clean: true })]])
+    const codeFail = await runS(ONE, {}, [onceSync(codeC), [/sync: resolve$/, Object.assign({}, codeR, { state: 'conflict', files: [], clean: true })]])
     check('code conflict: the agent cannot resolve it -> merge-conflict names the planned file, no push', codeFail.q(1).result === 'merge-conflict' && codeFail.q(1).line.includes('src/a.js') && !codeFail.has(/sync: push$/), codeFail.q(1).line)
-    const codeOut = await run(ONE, {}, [onceSync(codeC), [/sync: resolve$/, Object.assign({}, codeR, { changed_vs_ours: ['src/a.js', 'src/z.js'] })]])
+    const codeOut = await runS(ONE, {}, [onceSync(codeC), [/sync: resolve$/, Object.assign({}, codeR, { changed_vs_ours: ['src/a.js', 'src/z.js'] })]])
     check('code conflict: a file outside the plan -> undo, merge-conflict', codeOut.q(1).result === 'merge-conflict' && codeOut.has(/sync: undo$/) && !codeOut.has(/sync: push$/), codeOut.q(1).line)
-    const codeChk = await run(ONE, { checks: { commands: ['npm test'] } }, [onceSync(codeC), [/sync: resolve$/, codeR], [/trial 2: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'x' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]])
+    const codeChk = await runS(ONE, { checks: { commands: ['npm test'] } }, [onceSync(codeC), [/sync: resolve$/, codeR], [/trial 2: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'x' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]])
     check('code conflict: failing checks on the resolved merge -> undo, sync-checks-failed, no push, names the resolved file', codeChk.q(1).result === 'sync-checks-failed' && codeChk.has(/sync: undo$/) && !codeChk.has(/sync: push$/) && codeChk.q(1).line.includes('in resolved src/a.js'), codeChk.q(1).line)
     const gateC = Object.assign({}, codeC, { files: ['.github/workflows/gate.yml'], pr_files: ['.github/workflows/gate.yml'], base_files: ['.github/workflows/gate.yml'] })
     const gateR = Object.assign({}, codeR, { resolved: ['.github/workflows/gate.yml'], changed_vs_ours: ['.github/workflows/gate.yml'], changed_vs_base: ['.github/workflows/gate.yml'] })
-    const gate = await run(ONE, { merge: { allowed: true } }, [onceSync(gateC), [/sync: resolve$/, gateR]])
+    const gate = await runS(ONE, { merge: { allowed: true } }, [onceSync(gateC), [/sync: resolve$/, gateR]])
     check('code conflict in a protected file: push comment warns, hand-over says touches protected files, no merge', gate.find(/sync: push$/).prompt.includes('Quest resolved a conflict in protected files .github/workflows/gate.yml') && gate.count(/after: merge$/) === 0 && /touches protected files/.test(gate.q(1).line), gate.q(1).line)
-    const noFiles = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['src/a.js'], versions: [] })), [/sync: resolve$/, Object.assign({}, codeR, { state: 'conflict', files: [], clean: true })]])
+    const noFiles = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['src/a.js'], versions: [] })), [/sync: resolve$/, Object.assign({}, codeR, { state: 'conflict', files: [], clean: true })]])
     check('merge-conflict with no reported files still names the planned files', /src\/a\.js/.test(noFiles.q(1).line), noFiles.q(1).line)
     // No conflicted file, only a both-bumped version row: the stop line falls back to the work paths.
-    const onlyRow = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: [], versions: [{ path: SYPJ, fork: '1.34.1', ours: '1.34.2', theirs: '1.34.3', only_version: true }], base_files: [SYPJ] })), [/sync: resolve$/, { state: 'conflict', files: [], clean: true }]])
+    const onlyRow = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: [], versions: [{ path: SYPJ, fork: '1.34.1', ours: '1.34.2', theirs: '1.34.3', only_version: true }], base_files: [SYPJ] })), [/sync: resolve$/, { state: 'conflict', files: [], clean: true }]])
     check('merge-conflict with no files at all falls back to the version row path', onlyRow.q(1).result === 'merge-conflict' && onlyRow.q(1).line.includes(SYPJ), onlyRow.q(1).line)
-    const lock = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['package-lock.json', 'src/a.js'], versions: [], base_files: ['package-lock.json', 'src/a.js'] }))])
+    const lock = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['package-lock.json', 'src/a.js'], versions: [], base_files: ['package-lock.json', 'src/a.js'] }))])
     check('lock file conflict: merge-conflict names it, no resolve call, no push', lock.q(1).result === 'merge-conflict' && lock.q(1).line.includes('package-lock.json') && !lock.has(/sync: resolve$/) && !lock.has(/sync: push$/), lock.q(1).line)
-    const code2 = await run(ONE, {}, [onceSync(Object.assign({}, codeC, { files: ['package.json'], versions: [{ path: 'package.json', fork: '1.0.0', ours: '1.0.1', theirs: '1.0.1', only_version: false }], base_files: ['package.json'] })), [/sync: resolve$/, Object.assign({}, codeR, { resolved: ['package.json'], changed_vs_ours: ['package.json'], changed_vs_base: ['package.json'] })]])
+    const code2 = await runS(ONE, {}, [onceSync(Object.assign({}, codeC, { files: ['package.json'], versions: [{ path: 'package.json', fork: '1.0.0', ours: '1.0.1', theirs: '1.0.1', only_version: false }], base_files: ['package.json'] })), [/sync: resolve$/, Object.assign({}, codeR, { resolved: ['package.json'], changed_vs_ours: ['package.json'], changed_vs_base: ['package.json'] })]])
     const cprompt = code2.find(/sync: resolve$/).prompt
     check('code conflict in a version file: the prompt fixes the value to the target', cprompt.includes('each version value must read 1.0.2') && code2.has(/sync: push$/), cprompt)
-    const logC = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [{ path: 'CHANGELOG.md', fork: '1.1.0', ours: '1.2.0', theirs: '1.2.0' }] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])
+    const logC = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [{ path: 'CHANGELOG.md', fork: '1.1.0', ours: '1.2.0', theirs: '1.2.0' }] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])
     const lp = logC.find(/sync: resolve$/).prompt
     check('both-bumped changelog with no target: the changelog rules and the removed-lines check still apply', lp.includes('changelog files (["CHANGELOG.md"])') && lp.includes('code files ([])'), lp)
-    const lowEf = code.find(/sync: resolve$/), safeEf = (await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])).find(/sync: resolve$/)
+    const lowEf = code.find(/sync: resolve$/), safeEf = (await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['CHANGELOG.md'], versions: [] })), [/sync: resolve$/, Object.assign({}, SYR, { resolved: ['CHANGELOG.md'], version_diff: [], changed_vs_ours: ['CHANGELOG.md'], changed_vs_base: ['CHANGELOG.md'] })]])).find(/sync: resolve$/)
     check('resolve effort: a code conflict drops low effort, a changelog-only resolve keeps it', lowEf.opts.effort !== 'low' && safeEf.opts.effort === 'low', JSON.stringify([lowEf.opts, safeEf.opts]))
-    const odd = await run(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['../x\nboom'], versions: [] }))])
+    const odd = await runS(ONE, {}, [onceSync(Object.assign({}, SYC, { files: ['../x\nboom'], versions: [] }))])
     check('bad path: the line says the files could not be read and holds no boom', odd.q(1).line.includes('files that could not be read') && !odd.q(1).line.includes('boom'), odd.q(1).line)
     const R = o => [onceSync(SYC), [/sync: resolve$/, Object.assign({}, SYR, o)]]
     const cases = [
@@ -1999,7 +2163,7 @@ const cases_ = [
       ['merged with a both-bumped version row', [onceSync(Object.assign({}, SYM, { versions: [{ path: SYPJ, fork: '1.34.2', ours: '1.34.3', theirs: '1.34.3', only_version: true }] }))], 'sync-failed', true, null],
     ]
     for (const [name, rules, reason, undo, text] of cases) {
-      const r = await run(ONE, {}, rules)
+      const r = await runS(ONE, {}, rules)
       if (/no files and no rows|base_sha not a full SHA/.test(name)) check(`${name}: no resolve call`, !r.has(/sync: resolve$/))
       check(`bad result (${name}): ${reason}, undo ${undo}, no push, no wait 2`, r.q(1).result === reason && r.has(/sync: undo$/) === undo && !r.has(/sync: push$/) && !r.has(/bot wait 2$/) && (!text || r.q(1).line.includes(text)), r.q(1).line)
     }
@@ -2007,74 +2171,76 @@ const cases_ = [
   ['sync: failed checks, failed push, timeouts and the cap', async () => {
     const CK = { checks: { commands: ['npm test'] } }
     const failRun = p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'x' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })
-    const t1 = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, failRun]])
+    const t1 = await runS(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, failRun]])
     check('checks fail (trial on): undo, sync-checks-failed, the line names the check, no push', t1.q(1).result === 'sync-checks-failed' && t1.has(/sync: undo$/) && !t1.has(/sync: push$/) && t1.q(1).line.includes('npm test'), t1.q(1).line)
-    const t2 = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner( \(retry\))?$/, null]])
+    const t2 = await runS(ONE, CK, [onceSync(SYM), [/trial 2: runner( \(retry\))?$/, null]])
     check('checks fail (runner null): the line holds trial blocked', t2.q(1).result === 'sync-checks-failed' && t2.q(1).line.includes('trial blocked'), t2.q(1).line)
     const OFF = { trial: { mode: 'off' }, checks: { commands: ['gate'] } }
-    const o1 = await run(ONE, OFF, [onceSync(SYC), [/sync: resolve$/, SYR], [/sync: checks$/, { failed: ['gate'] }]])
+    const o1 = await runS(ONE, OFF, [onceSync(SYC), [/sync: resolve$/, SYR], [/sync: checks$/, { failed: ['gate'] }]])
     check('checks fail (trial off): sync: checks after resolve, undo, the line names gate', o1.q(1).result === 'sync-checks-failed' && o1.idx(/sync: resolve$/) < o1.idx(/sync: checks$/) && o1.has(/sync: undo$/) && o1.q(1).line.includes('gate') && o1.find(/sync: checks$/).prompt.includes('"gate"'), o1.q(1).line)
-    const o2 = await run(ONE, OFF, [onceSync(SYM), [/sync: checks( \(retry\))?$/, null]])
+    const o2 = await runS(ONE, OFF, [onceSync(SYM), [/sync: checks( \(retry\))?$/, null]])
     check('checks fail (sync: checks null): stop with no check result', o2.q(1).result === 'sync-checks-failed' && o2.q(1).line.includes('no check result') && o2.has(/sync: undo$/), o2.q(1).line)
-    const sk = await run(ONE, { trial: Object.assign({}, FULL_T, { user_paths: ['src'] }) }, [onceSync(Object.assign({}, SYM, { pr_files: ['docs/x.md'], changed_vs_base: ['docs/x.md'] })), [/trial: read scroll$/, { steps: [], no_steps_reason: 'none' }]])
+    const sk = await runS(ONE, { trial: Object.assign({}, FULL_T, { user_paths: ['src'] }) }, [onceSync(Object.assign({}, SYM, { pr_files: ['docs/x.md'], changed_vs_base: ['docs/x.md'] })), [/trial: read scroll$/, { steps: [], no_steps_reason: 'none' }]])
     check('full mode, no commands, no user path: the trial skips and the push goes on', !sk.has(/sync: undo$/) && sk.has(/sync: push$/), sk.q(1))
-    const ge = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })]])
+    const ge = await runS(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })]])
     check('trial guard error: undo, trial-guard-error, no push', ge.q(1).result === 'trial-guard-error' && ge.has(/sync: undo$/) && !ge.has(/sync: push$/), ge.q(1))
-    const geU = await run(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })], [/sync: undo$/, { head: H9, clean: true }]])
+    const geU = await runS(ONE, CK, [onceSync(SYM), [/trial 2: runner$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })], [/sync: undo$/, { head: H9, clean: true }]])
     check('trial guard error and a failed undo: sync-failed with the unpushed note wins', geU.q(1).result === 'sync-failed' && geU.q(1).line.includes('unpushed merge commit') && !geU.has(/sync: push$/), geU.q(1).line)
     for (const [name, push, undo] of [['rejected', { push_rejected: true }, true], ['not on the remote', { push_rejected: false, on_remote: false }, true], ['another head', { head: H9, pushed: true, on_remote: true }, false]]) {
-      const r = await run(ONE, {}, [onceSync(SYM), [/sync: push$/, Object.assign({ head: H5 }, push)]])
+      const r = await runS(ONE, {}, [onceSync(SYM), [/sync: push$/, Object.assign({ head: H5 }, push)]])
       check(`push ${name}: push-failed, undo ${undo}, no wait 2, no hand-over`, r.q(1).result === 'push-failed' && r.has(/sync: undo$/) === undo && !r.has(/bot wait 2$/) && !r.has(/hand over$/), r.q(1))
     }
-    const pn = await run(ONE, {}, [onceSync(SYM), [/sync: push( \(retry\))?$/, null]])
+    const pn = await runS(ONE, {}, [onceSync(SYM), [/sync: push( \(retry\))?$/, null]])
     check('push null: push-failed with the unpushed-merge note, no wait 2', pn.q(1).result === 'push-failed' && pn.q(1).line.includes('unpushed merge commit') && !pn.has(/bot wait 2$/), pn.q(1).line)
     // #154: the note stands alone, with no second needs-a-person text for local commits.
     check('#154 unpushed: a sync push with no result gives the note once and no unpushed-commits text', (pn.q(1).line.match(/unpushed merge commit/g) || []).length === 1 && !/unpushed local commits/.test(pn.q(1).line) && pn.q(1).log.unpushed_fixes === false, pn.q(1).line)
-    const ph = await run(ONE, {}, [onceSync(SYM), [/sync: push$/, { head: H9, pushed: true, on_remote: true }]])
+    const ph = await runS(ONE, {}, [onceSync(SYM), [/sync: push$/, { head: H9, pushed: true, on_remote: true }]])
     check('push another head: the line tells the person to check the branch', ph.q(1).line.includes('not the merge commit'), ph.q(1).line)
     // #134: the wait reports only the review id; the read on the merge head gives the verdict.
-    const to = [/bot wait (\d+)$/, (p, k) => (k === 1 ? { found: false } : { found: true, head: H5, review_id: '202', reviews: 2 })]
+    const to = [/bot wait (\d+)(: slice \d+)?$/, (p, k, m) => (m[1] === '1' ? { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 } : { found: true, head: H5, review_id: '202', reviews: 2 })]
     const toRead = [/bot read (\d+)$/, { found: true, round: 2, verdict: 'APPROVE', findings: [], files: ['src/a.js'], head: H5 }]
-    const t3 = await run(ONE, {}, [to, toRead, onceSync(SYM)])
+    const t3 = await runS(ONE, {}, [to, toRead, onceSync(SYM)])
     check('bot timeout then sync merged: a second wait and a hand-over', t3.q(1).result === 'handed-over' && t3.has(/bot wait 2$/) && t3.has(/sync: push$/), t3.q(1))
-    const t4 = await run(ONE, {}, [[/bot wait \d+$/, { found: false }]])
+    // TT-6: the waits run out bot.wait_minutes with a running bot run.
+    const SLOWW = [/bot wait \d+(: slice \d+)?$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }]
+    const t4 = await runS(ONE, {}, [SLOWW])
     check('bot timeout then sync current: bot-timeout as before', t4.q(1).result === 'bot-timeout' && !t4.has(/sync: push$/), t4.q(1))
-    const t5 = await run(ONE, {}, [[/bot wait \d+$/, { found: false }], onceSync(SYM)])
+    const t5 = await runS(ONE, {}, [SLOWW, onceSync(SYM)])
     check('both waits time out after a sync: bot-timeout, one push, the line notes the sync', t5.q(1).result === 'bot-timeout' && t5.count(/sync: push$/) === 1 && t5.q(1).line.includes('merged main into the branch (syncs: 1)'), t5.q(1).line)
     const always = [/sync: merge$/, (p, k) => Object.assign({}, SYM, { head: String(k % 9 + 1).repeat(40) })]
-    const cap = await run(ONE, {}, [always])
+    const cap = await runS(ONE, {}, [always])
     check('sync cap: 3 pushes, then sync-cap; the line notes the syncs', cap.q(1).result === 'sync-cap' && cap.count(/sync: push$/) === 3 && cap.q(1).line.includes('merged main into the branch (syncs: 3)') && cap.q(1).line.includes('Run /chaos:quest again'), cap.q(1).line)
-    const capM = await run(ONE, {}, [always, [/sync: undo$/, { head: H1, clean: true }]])
+    const capM = await runS(ONE, {}, [always, [/sync: undo$/, { head: H1, clean: true }]])
     check('sync cap: a merge made by an agent that ignored the check-only prompt is undone', capM.q(1).result === 'sync-cap' && capM.has(/sync: undo$/), capM.q(1).line)
     // After the third sync the base branch stops moving: the check-only sync finds it current and the quest hands over.
     const stops = [/sync: merge$/, (p, k) => (k <= 3 ? Object.assign({}, SYM, { head: String(k + 4).repeat(40) }) : SYCUR)]
-    const capOk = await run(ONE, {}, [stops])
+    const capOk = await runS(ONE, {}, [stops])
     check('sync cap reached, base stops moving: a hand-over, not sync-cap', capOk.q(1).result === 'handed-over' && capOk.count(/sync: push$/) === 3 && capOk.count(/sync: merge$/) === 4, capOk.q(1))
     check('sync cap: the check-only prompt does not merge', !/git merge --no-ff/.test(capOk.calls.filter(c => /sync: merge$/.test(c.label)).pop().prompt) && /do not merge anything/.test(capOk.calls.filter(c => /sync: merge$/.test(c.label)).pop().prompt))
     const RP = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
-    const capR = await run(RP, {}, [always])
+    const capR = await runS(RP, {}, [always])
     check('sync cap on a resumed PR: 3 pushes in all, then sync-cap', capR.q(1).result === 'sync-cap' && capR.count(/sync: push$/) === 3, capR.q(1))
-    const bc = await run(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF()], 4)]])
+    const bc = await runS(ONE, {}, [[/bot read \d+$/, bot('REJECT', [BF()], 4)]])
     check('bot cap: no sync: merge call', bc.q(1).stop_reason === 'bot-cap' && !bc.has(/sync: merge$/), bc.q(1))
   }],
   ['sync: a resumed PR syncs at once, with the changed-file list from the sync', async () => {
     const RP = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
-    const r = await run(RP, {}, [onceSync(SYM)])
+    const r = await runS(RP, {}, [onceSync(SYM)])
     check('resumed: sync: merge runs after the worktree and before bot wait 1', r.idx(/worktree$/) < r.idx(/sync: merge$/) && r.idx(/sync: merge$/) < r.idx(/bot wait 1$/) && r.has(/sync: push$/), r.calls.map(c => c.label))
-    const mid = await run(RP, {}, [[/worktree$/, { path: '/tmp/wt', head: H1, ahead: 2, behind: 0, diverged: false, mid_merge: true }]])
+    const mid = await runS(RP, {}, [[/worktree$/, { path: '/tmp/wt', head: H1, ahead: 2, behind: 0, diverged: false, mid_merge: true }]])
     check('resumed: a worktree mid-merge -> sync-failed, no push of unpushed commits', mid.q(1).result === 'sync-failed' && mid.q(1).line.includes('mid-merge') && !mid.has(/bot: push unpushed$/) && !mid.has(/sync: merge$/), mid.q(1).line)
     const FT = { trial: Object.assign({}, FULL_T, { user_paths: ['src'] }) }
     const scroll = [/trial: read scroll$/, { surface: 'web', preconditions: [], steps: [{ id: 'S1', from: 'issue: Done looks like 1', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }]
-    const ft = await run(RP, FT, [scroll, onceSync(Object.assign({}, SYM, { pr_files: ['src/a.js'] }))])
+    const ft = await runS(RP, FT, [scroll, onceSync(Object.assign({}, SYM, { pr_files: ['src/a.js'] }))])
     check('resumed full mode: a tester runs after sync: merge and before sync: push', ft.idx(/sync: merge$/) < ft.idx(/trial \d+: tester$/) && ft.idx(/trial \d+: tester$/) < ft.idx(/sync: push$/), ft.calls.map(c => c.label))
-    const fc = await run(RP, FT, [scroll, onceSync(Object.assign({}, SYM, { pr_files: [] }))])
+    const fc = await runS(RP, FT, [scroll, onceSync(Object.assign({}, SYM, { pr_files: [] }))])
     check('resumed full mode control: with no user path in pr_files, no tester call', !fc.has(/trial \d+: tester$/), fc.calls.map(c => c.label))
   }],
   ['models: the mechanics steps run on sonnet; the panel, the tester and the judgement steps do not', async () => {
     const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over', 'sync: merge', 'sync: checks', 'sync: push', 'sync: undo', 'stash: final']
     const re = a => new RegExp(`^(#\\d+ )?(${a.join('|')})( \\(retry\\))?$`)
     const LOW = /(: panel|after: merge check|sync: resolve)( \(retry\))?$/
-    const WAIT = re(['bot wait \\d+', 'bot rerun \\d+']), READ = re(['bot read \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
+    const WAIT = re(['bot wait \\d+', 'bot wait \\d+: slice \\d+', 'bot rerun \\d+']), READ = re(['bot read \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
     const wt = [[/worktree( \(retry\))?$/, (p, k) => (k === 1 ? null : { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false })]]
     const shapes = [[false, await run([{ n: 1, branch: 'issue-1-x' }], { trial: FULL_T }, wt)],
       [true, await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))],
@@ -2083,9 +2249,11 @@ const cases_ = [
       // the string 'true' is not a merge (resolveCharter coerces it to false); kept as one more model shape
       [false, await run(ONE, { merge: { allowed: 'true' } })],
       // #134: no bot run starts on the first wait, so the rerun step runs too
-      [true, await run(ONE, MERGE, [[/bot wait 1$/, { found: false, no_run: true, reviews: 0 }]])],
-      [false, await run(ONE, { trial: { mode: 'off' }, checks: { commands: ['gate'] } }, [onceSync(SYC), [/sync: resolve$/, SYR], [/sync: checks$/, { failed: ['gate'] }]])],
-      [false, await run(ONE, {}, [onceSync(SYM)])]]
+      [true, await run(ONE, MERGE, [[/bot wait 1$/, { found: false, runs: 0, running: 0, reviews: 0 }]])],
+      [false, await runS(ONE, { trial: { mode: 'off' }, checks: { commands: ['gate'] } }, [onceSync(SYC), [/sync: resolve$/, SYR], [/sync: checks$/, { failed: ['gate'] }]])],
+      [true, await run(ONE, MERGE_KL, [onceSync(SYM)])],
+      // #222: a second wait slice (Haiku), after a first slice with a running bot run
+      [false, await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }]])]]
     const key = l => l.replace(/^#\d+ /, '').replace(/ \(retry\)$/, '').replace(/^[a-z-]+: panel$/, 'panel').replace(/\d+/g, 'k')
     const seen = new Set()
     for (const [merge, r] of shapes) for (const c of r.calls) {
@@ -2093,7 +2261,7 @@ const cases_ = [
       // #134: bot wait and bot rerun run on haiku at effort low; bot read runs on opus with the session effort
       if (WAIT.test(c.label) || READ.test(c.label)) {
         const w = WAIT.test(c.label)
-        seen.add(c.label.replace(/^#\d+ /, '').replace(/\d+/, 'k').replace(/ \(retry\)$/, ''))
+        seen.add(c.label.replace(/^#\d+ /, '').replace(/\d+/g, 'k').replace(/ \(retry\)$/, ''))
         check(`models: ${c.label} on ${w ? 'haiku at effort low' : 'opus'}`, w ? c.opts.model === 'haiku' && c.opts.effort === 'low' : c.opts.model === 'opus' && !('effort' in c.opts), c.opts)
         continue
       }
@@ -2111,7 +2279,7 @@ const cases_ = [
     // #134: the bot wait is on haiku whether or not the charter allows a merge (the string 'true' is not a merge)
     const strWaits = shapes[4][1].calls.filter(c => /bot wait \d+$/.test(c.label))
     check('models: string true still puts bot wait on haiku', strWaits.length > 0 && strWaits.every(c => c.opts.model === 'haiku'), strWaits.map(c => c.opts))
-    for (const k of [...SONNET, 'bot wait k', 'bot rerun k', 'bot read k', 'retry', 'panel', 'after: merge check', 'trial k: tester', 'sync: resolve'])
+    for (const k of [...SONNET, 'bot wait k', 'bot wait k: slice k', 'bot rerun k', 'bot read k', 'retry', 'panel', 'after: merge check', 'trial k: tester', 'sync: resolve'])
       check(`models: a call was seen for ${k}`, seen.has(k), [...seen])
   }],
   ['builder: unknown, missing or unsafe kind -> default builder and one warning', async () => {
@@ -2169,7 +2337,7 @@ const cases_ = [
     const lateB = (cc, extra = []) => run(ONE, {}, [[/build r\d+: grumpy-code-reviewer$/, lowB], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]].concat(extra), cc ? { contracts: CC(cc) } : {})
     const b2 = await lateB(null)
     const b3 = await lateB(c => { c.review.loop.rerun_from_round = 3 }, [[/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
-    check('#182 B: the build count is 14 (rerun from 2) and 12 (rerun from 3)', sum(b2, 'build') === 14 && sum(b3, 'build') === 12, [sum(b2, 'build'), sum(b3, 'build')])
+    check('#182 B: the build count is 9 (rerun from 2) and 10 (rerun from 3)', sum(b2, 'build') === 9 && sum(b3, 'build') === 10, [sum(b2, 'build'), sum(b3, 'build')])
     check('#182 B: the build count equals the reviewer calls', sum(b2, 'build') === reviewerCalls(b2, 'build') && sum(b3, 'build') === reviewerCalls(b3, 'build'), [reviewerCalls(b2, 'build'), reviewerCalls(b3, 'build')])
     check('#182 B: reviewer_runs equals the sum of the loop counts', [b2, b3].every(r => r.q(1).log.reviewer_runs === sum(r, 'plan') + sum(r, 'build') + sum(r, 'bot_fix')), [b2.q(1).log.reviewer_runs])
     // The fallback path: a missing agent is re-run as general-purpose, and the re-run is not counted.
@@ -2219,13 +2387,13 @@ const cases_ = [
     check('9: the round-2 record shows correctness CLOSED, never APPROVE', v2 && v2.verdicts.correctness === 'CLOSED', v2)
     const post9 = s9.find(/plan: post$/).prompt
     check('9: the plan post header counts the closed reviewers', post9.includes('1 reviewers closed on Low findings') && !post9.includes('undefined'), post9.slice(-700))
-    // 10: the #124 shape. A floor reviewer gives a new Low every round; the stop comes at round 3.
+    // 10: the #124 shape. A floor reviewer gives a new Low every round; the stop comes at round 2 (#221).
     const s10 = await run(ONE, {}, [[/plan r\d+: grumpy-code-reviewer$/, lowNew]])
-    check('10: the fixer runs in rounds 1 and 2, not in round 3', s10.has(/plan fix r1$/) && s10.has(/plan fix r2$/) && !s10.has(/plan fix r3$/) && !s10.has(/plan r4: /))
+    check('10: the fixer runs in round 1 only, not in round 2', s10.has(/plan fix r1$/) && !s10.has(/plan fix r2$/) && !s10.has(/plan r3: /))
     const l10 = s10.q(1).log
-    check('10: the loop passes low-only at round 3', JSON.stringify(l10.loops.plan.map(l => [l.rounds, l.reason])) === '[[3,"low-only"]]', l10.loops)
-    check('10: the Low is a Known limit with the real round in the reason', s10.q(1).known_limits.length === 1 && s10.find(/plan: post$/).prompt.includes('Low, after round 3'), s10.q(1).known_limits)
-    check('10: the plan post holds the limit and the low-only header', s10.find(/plan: post$/).prompt.includes('Low wording gap') && s10.find(/plan: post$/).prompt.includes('stopped at round 3 with only Low findings open'))
+    check('10: the loop passes low-only at round 2', JSON.stringify(l10.loops.plan.map(l => [l.rounds, l.reason])) === '[[2,"low-only"]]', l10.loops)
+    check('10: the Low is a Known limit with the real round in the reason', s10.q(1).known_limits.length === 1 && s10.find(/plan: post$/).prompt.includes('Low, after round 2'), s10.q(1).known_limits)
+    check('10: the plan post holds the limit and the low-only header', s10.find(/plan: post$/).prompt.includes('Low wording gap') && s10.find(/plan: post$/).prompt.includes('stopped at round 2 with only Low findings open'))
     check('10: low_limits and known_limits are both 1', l10.low_limits === 1 && l10.known_limits === 1, l10)
     check('10: the hidden kl comment marks the automatic Low', /<!-- kl id=KL-\d+ [^>]*auto=1 -->/.test(s10.find(/plan: post$/).prompt), s10.find(/plan: post$/).prompt.slice(-600))
     // 10d: a limit that the fixer writes is not an automatic Low limit.
@@ -2250,12 +2418,111 @@ const cases_ = [
     // 11b: late-check cost. The round-1 fixer reports a new file outside the round-1 diff.
     const late = (cc, extra = []) => run(ONE, {}, [[/build r\d+: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]].concat(extra), cc ? { contracts: CC(cc) } : {})
     const l2 = await late(null)
-    check('11b (rerun from 2): a late check runs: two panel picks, scoped council in round 4, low-only in round 4', l2.count(/build: panel$/) === 2 && l2.has(/build r4: correctness$/) && l2.find(/build r4: correctness$/).prompt.includes('Scope: only these files') && l2.q(1).log.loops.build.some(l => l.reason === 'low-only' && l.rounds === 4), l2.q(1).log.loops)
-    check('11b: the late low-only Known limit holds the real round 4', l2.calls.some(c => (c.prompt || '').includes('Low, after round 4')) && l2.q(1).log.low_limits >= 1, l2.q(1).known_limits)
+    check('11b (rerun from 2): the main loop stops low-only at round 2; the Low-only late check is floor-only: one panel pick, no council angle, low-only in round 3', l2.count(/build: panel$/) === 1 && l2.has(/build r3: grumpy-code-reviewer$/) && l2.has(/build r3: grumpy-security-nag$/) && !l2.has(/build r3: correctness$/) && !l2.has(/build r4: /) && l2.q(1).log.loops.build.some(l => l.reason === 'low-only' && l.rounds === 3), l2.q(1).log.loops)
+    check('11b: the late low-only Known limit holds the real round 3', l2.calls.some(c => (c.prompt || '').includes('Low, after round 3')) && l2.q(1).log.low_limits >= 1, l2.q(1).known_limits)
     const l3 = await late(c => { c.review.loop.rerun_from_round = 3 }, [[/build r2: diff$/, { files: ['src/a.js', 'src/new.js'] }]])
-    check('11b (rerun from 3): round 2 is a full round, so no late check', l3.count(/build: panel$/) === 1 && !l3.has(/build r4: /), l3.calls.map(c => c.label))
+    check('11b (rerun from 3): round 2 is a full round, so no late check', l3.count(/build: panel$/) === 1 && !l3.has(/build r3: /) && !l3.has(/build r4: /), l3.calls.map(c => c.label))
     const rc2 = l2.calls.filter(c => /build(?: r\d+: (?!diff)|: panel$)/.test(c.label)).length, rc3 = l3.calls.filter(c => /build(?: r\d+: (?!diff)|: panel$)/.test(c.label)).length
-    check('11b: the late check adds review calls and panel picks: 16 with re-runs from round 2, 13 from round 3', rc2 === 16 && rc3 === 13, [rc2, rc3])
+    check('11b: the late check adds review calls and panel picks: 10 with re-runs from round 2, 11 from round 3', rc2 === 10 && rc3 === 11, [rc2, rc3])
+  }],
+  ['loop (#221): Low-only stop at round 2, floor skip after a Low-only fix, floor-only late check', async () => {
+    const lowNew = (p, k) => ({ verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: `Low wording gap ${'abcdefgh'[k]}`, where: { file: 'src/a.js', line: k * 20 } }] })
+    const medNew = (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Medium gap ${'abcdefgh'[k]}`, where: { file: 'src/a.js', line: k * 20 } }] })
+    const SEC = 'grumpy-security-nag', CODE = 'grumpy-code-reviewer'
+    const fixA = [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]
+    const CK = { checks: { commands: ['npm test'] } }
+    const v = (r, round) => (r.q(1).log.verdicts.find(x => x.stage === 'build' && x.round === round) || { verdicts: {} }).verdicts
+    // 221a: a build loop with Lows in every round stops low-only at round 2.
+    const a = await run(ONE, {}, [[/build r\d+: grumpy-code-reviewer$/, lowNew]])
+    check('221a: the build loop stops low-only at round 2 and no round 3 runs', a.q(1).log.loops.build.some(l => l.reason === 'low-only' && l.rounds === 2) && !a.has(/build r3: grumpy-code-reviewer$/), a.q(1).log.loops)
+    // 221b: a non-floor angle raises the only Low; the approving floor skips round 2.
+    const b = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA])
+    check('221b: the trial ran in rounds 1 and 2', b.has(/trial 1: runner$/) && b.has(/trial 2: runner$/), b.calls.map(c => c.label))
+    check('221b: the approving floor reviewers skip round 2 and show CLOSED', v(b, 2)[SEC] === 'CLOSED' && v(b, 2)[CODE] === 'CLOSED' && !b.has(/build r2: grumpy-security-nag$/) && !b.has(/build r2: grumpy-code-reviewer$/), v(b, 2))
+    // 221c: only floor A has a Low; floor B is skipped; the loop ends closed-approve, never all-approve.
+    const c = await run(ONE, CK, [[/build r1: grumpy-code-reviewer$/, lowNew], [/build r2: grumpy-code-reviewer$/, { verdict: 'APPROVE', findings: [] }], fixA])
+    check('221c: floor A runs in round 2, floor B is skipped (CLOSED)', c.has(/build r2: grumpy-code-reviewer$/) && !c.has(/build r2: grumpy-security-nag$/) && v(c, 2)[SEC] === 'CLOSED', v(c, 2))
+    check('221c: round 2 ends closed-approve, never all-approve', c.log.some(l => /build r2:.*-> closed-approve/.test(l)) && !c.log.some(l => /build r2:.*-> all-approve/.test(l)), c.log.filter(l => /build r2:/.test(l)))
+    // 221d: a Medium in round 1 makes the approving floor run in round 2.
+    const d = await run(ONE, CK, [[/build r1: correctness$/, medNew], fixA])
+    check('221d: after a Medium fix the approving floor runs in round 2', d.has(/build r2: grumpy-security-nag$/) && v(d, 2)[SEC] !== 'CLOSED', v(d, 2))
+    // 221e: protected path, empty list, git list with a protected file: the floor runs.
+    const e1 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: ['.github/charter.yml'] }]])
+    check('221e: a Low-only fix that touches the charter keeps the floor', e1.has(/build r2: grumpy-security-nag$/), v(e1, 2))
+    const e2 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: [] }]])
+    check('221e: an empty fix list keeps the floor', e2.has(/build r2: grumpy-security-nag$/), v(e2, 2))
+    const e3 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', '.github/charter.yml'] }]])
+    check('221e: a protected file in the git list keeps the floor', e3.has(/build r2: grumpy-security-nag$/), v(e3, 2))
+    const e4 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: ['/tmp/cq/issue-1/reviews/x.json'] }]])
+    check('221e: a path outside the worktree keeps the floor', e4.has(/build r2: grumpy-security-nag$/), v(e4, 2))
+    const e5 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', '../outside.js'] }]])
+    check('221e: a path outside the worktree in the git list keeps the floor', e5.has(/build r2: grumpy-security-nag$/), v(e5, 2))
+    const e6 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], [/build fix r\d+$/, { head: H2, outcomes: [], files_touched: ['/tmp/wt/.github/charter.yml'] }], [/build r2: diff$/, { files: [], fix_files: [] }]])
+    check('221e: an absolute path to a protected file keeps the floor (the git lists are empty: only the fixer list can keep it)', e6.has(/build r2: grumpy-security-nag$/) && v(e6, 2)[SEC] !== 'CLOSED', v(e6, 2))
+    const e7 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', 'src/b.js'], fix_files: ['src/a.js', 'src/b.js'] }]])
+    check('221e: a file of the fix commits that the fixer did not report keeps the floor', e7.has(/build r2: grumpy-security-nag$/) && v(e7, 2)[SEC] !== 'CLOSED', v(e7, 2))
+    // 221e8: the realistic build shape: the branch holds more files than the fix; the fix commits hold only the reported file.
+    const e8 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/build r2: diff$/, { files: ['src/a.js', 'src/b.js'], fix_files: ['src/a.js'] }]])
+    check('221e8: a branch with files the fix did not touch still skips the approving floor', !e8.has(/build r2: grumpy-security-nag$/) && v(e8, 2)[SEC] === 'CLOSED', v(e8, 2))
+    // 221f: trial off: the floor runs as before.
+    const f = await run(ONE, { trial: { mode: 'off' }, checks: { commands: ['npm test'] } }, [[/build r1: correctness$/, lowNew], fixA])
+    check('221f: with the trial off the approving floor runs in round 2', f.has(/build r2: grumpy-security-nag$/), v(f, 2))
+    // 221g: the plan loop keeps the floor re-check.
+    const g = await run(ONE, {}, [[/plan r1: correctness$/, lowNew], [/plan fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]])
+    check('221g: the plan loop re-runs the approving floor after a Low-only fix', g.has(/plan r2: grumpy-security-nag$/), g.calls.map(x => x.label))
+    // 221i: a Medium fix: the late check still runs the council and a new panel.
+    const i = await run(ONE, {}, [[/build r1: grumpy-code-reviewer$/, medNew], [/build r2: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]])
+    check('221i/k: a Medium fix then Lows: the loop stops low-only at round 2 and the late check is full (two panel picks, council angle)', i.count(/build: panel$/) === 2 && i.has(/build r3: correctness$/), i.calls.map(x => x.label))
+    // 221j: floor A skipped in round 2 after a Low-only round 1; floor B raises a Medium in round 2; the skipped floor returns in round 3.
+    const j = await run(ONE, CK, [[/build r1: grumpy-code-reviewer$/, lowNew], [/build r2: grumpy-code-reviewer$/, medNew], [/build r3: grumpy-code-reviewer$/, { verdict: 'APPROVE', findings: [] }], fixA])
+    check('221j: the skipped floor runs again after a fix above Low', !j.has(/build r2: grumpy-security-nag$/) && j.has(/build r3: grumpy-security-nag$/) && v(j, 3)[SEC] !== 'CLOSED', [v(j, 2), v(j, 3)])
+    // 221l: the bot-fix loop skips the approving floor too.
+    const l = await run(ONE, CK, botRules([[/bot-fix r\d+: grumpy-code-reviewer$/, lowNew], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }]]))
+    check('221l: bot-fix round 2 runs; the approving security floor is skipped (CLOSED)', l.has(/bot-fix r2: grumpy-code-reviewer$/) && !l.has(/bot-fix r2: grumpy-security-nag$/), l.calls.map(x => x.label).filter(x => /bot-fix/.test(x)))
+    // 221r: the bot-fix loop, a Low-only fix that reports a new file: the late check is floor-only and each floor angle runs once.
+    const r = await run(ONE, CK, botRules([[/bot-fix r\d+: grumpy-code-reviewer$/, lowNew], [/bot-fix fix r\d+$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]]))
+    const lbl = r.calls.map(x => x.label)
+    const ANG = /bot-fix r1: (?!grumpy-(?:security-nag|code-reviewer)$|diff$)/
+    const councilAngles = lbl.filter(x => ANG.test(x)).map(x => x.replace(/^.*bot-fix r1: /, ''))
+    check('221r: the bot-fix council runs angles in round 1 (the positive control for the late-check ban)', councilAngles.length > 0, lbl.filter(x => /bot-fix/.test(x)))
+    check('221r: bot-fix Low-only fix with a new file: the late check (round 3) runs none of the round-1 council angles and no new panel pick', councilAngles.every(a => !r.has(new RegExp('bot-fix r[23]: ' + a + '$'))) && r.count(/bot-fix: panel$/) === 1, lbl.filter(x => /bot-fix/.test(x)))
+    check('221r: each floor angle runs exactly once in the late-check round', r.count(/bot-fix r3: grumpy-security-nag$/) === 1 && r.count(/bot-fix r3: grumpy-code-reviewer$/) === 1, lbl.filter(x => /bot-fix r3: /.test(x)))
+    check('221r: the bot-fix late check ends low-only at round 3, with no round 4', !r.has(/bot-fix r4: /) && r.q(1).log.loops.bot_fix.some(l => l.reason === 'low-only' && l.rounds === 3) && r.calls.some(c => (c.prompt || '').includes('Low, after round 3')), r.q(1).log.loops)
+    // 221s: a Medium fix first in the bot-fix loop: the late check is full (two panel picks, a council angle in round 3).
+    const s2 = await run(ONE, CK, botRules([[/bot-fix r1: grumpy-code-reviewer$/, medNew], [/bot-fix r2: grumpy-code-reviewer$/, lowNew], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]]))
+    check('221s: a Medium fix then Lows in bot-fix: the late check is full (two panel picks, a round-3 council angle)', s2.count(/bot-fix: panel$/) === 2 && councilAngles.some(a => s2.has(new RegExp('bot-fix r3: ' + a + '$'))), s2.calls.map(x => x.label).filter(x => /bot-fix/.test(x)))
+    // 221m: a failing trial on the fixed head: the floor runs in round 2 (in the same round, after the trial).
+    const m = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/trial 2: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'boom' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]])
+    check('221m: a failing trial on the fixed head keeps the floor in round 2', m.has(/build r2: grumpy-security-nag$/) && v(m, 2)[SEC] !== 'CLOSED', v(m, 2))
+    const bSum = (r, k) => r.q(1).log.loops[k].reduce((a, l) => a + l.reviewers, 0)
+    const bCalls = (r, stage) => r.calls.filter(c => new RegExp(` ${stage} r\\d+: (?!diff$)[a-z0-9-]+$`).test(c.label)).length
+    check('221m: the fallback floor runs are counted: build count equals reviewer calls and reviewer_runs equals the loop sum', bSum(m, 'build') === bCalls(m, 'build') && m.q(1).log.reviewer_runs === bSum(m, 'plan') + bSum(m, 'build') + (m.q(1).log.loops.bot_fix ? bSum(m, 'bot_fix') : 0), [bSum(m, 'build'), bCalls(m, 'build'), m.q(1).log.reviewer_runs])
+    // 221m: the trial must be on the fixed head, and it must exist and pass.
+    const headR = k => [/trial \d+: runner$/, (p, n) => passReport(p, n >= 2 ? { head: k } : {})]
+    const headG = [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]
+    const m2 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, headR(H9), headG])
+    check('221m: a trial on another head than the git head keeps the floor in round 2', m2.has(/build r2: grumpy-security-nag$/) && v(m2, 2)[SEC] !== 'CLOSED' && m2.res.warnings.some(w => /blocked: the trial head is not the git head/.test(w)), [v(m2, 2), m2.res.warnings])
+    const m3 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, headR(H1), headG])
+    check('221m: a trial on the head before the fix keeps the floor in round 2', m3.has(/build r2: grumpy-security-nag$/) && v(m3, 2)[SEC] !== 'CLOSED', v(m3, 2))
+    const m4 = await run(ONE, CK, [[/build r1: correctness$/, lowNew], fixA, [/trial 2: runner( \(retry\))?$/, null]])
+    check('221m: a trial with no result keeps the floor in round 2', m4.has(/build r2: grumpy-security-nag$/) && v(m4, 2)[SEC] !== 'CLOSED', [m4.q(1).result, m4.q(1).line, m4.calls.map(x => x.label).filter(x => /trial|r2/.test(x))])
+    // 221p: the skip lasts one round. With the Low stop at round 4, the skipped floor runs again in round 3.
+    const pp = await run(ONE, CK, [[/build r\d+: grumpy-code-reviewer$/, lowNew], fixA], { contracts: CC(c => { c.review.loop.low_stop_from_round = 4 }) })
+    check('221p: the skipped floor runs again in the next round', !pp.has(/build r2: grumpy-security-nag$/) && pp.has(/build r2: grumpy-code-reviewer$/) && pp.has(/build r3: grumpy-security-nag$/), pp.calls.map(x => x.label).filter(x => /build r\d/.test(x)))
+    // 221q: a Low-only fix that touches a protected file and a new file: the late check is full.
+    const q2 = await run(ONE, CK, [[/build r1: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['.github/charter.yml', 'src/new.js'] }]])
+    check('221q: a protected file in a Low-only fix gives the full late check (two panel picks, council angle)', q2.count(/build: panel$/) === 2 && q2.has(/build r3: correctness$/), q2.calls.map(x => x.label))
+    // 221h: charter floor angle in the floor-only late check.
+    const h = await run(ONE, { review: { extra_angles: [{ key: 'sec2', role: 'sec2', angle: 'Sec.', stage: 'build', floor: true }] } }, [[/build r1: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }]])
+    check('221h: the floor-only late check runs the charter floor angle and no non-floor council angle', h.has(/build r3: sec2$/) && !h.has(/build r3: correctness$/), h.calls.map(x => x.label).filter(x => /r3/.test(x)))
+  }],
+  ['#221 measure: Low-only late-check cost', async () => {
+    const lowNew = (p, k) => ({ verdict: 'APPROVE-WITH-NOTES', findings: [{ severity: 'low', what: `Low wording gap ${'abcdefgh'[k]}`, where: { file: 'src/a.js', line: k * 20 } }] })
+    const r = await run(ONE, { checks: { commands: ['npm test'] } }, [[/build r\d+: grumpy-code-reviewer$/, lowNew], [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/new.js'] }], [/build r2: diff$/, { files: ['src/a.js', 'src/new.js'], fix_files: ['src/new.js'] }]])
+    const labels = r.calls.map(c => c.label).filter(x => /build r\d+: (?!diff)/.test(x))
+    const lg = r.q(1).log
+    console.log('MEASURE 221n ' + JSON.stringify({ calls: labels.length, rounds: (lg.loops.build || []).map(x => x.rounds), reviewers: (lg.loops.build || []).map(x => x.reviewers), reviewerRuns: lg.reviewer_runs, late: labels.filter(x => /build r3: /.test(x)) }))
+    check('221n: the Low-only late check runs only the floor in round 3', labels.length === 8 && JSON.stringify((lg.loops.build || []).map(x => x.rounds)) === '[3]' && labels.filter(x => /build r3: /.test(x)).length === 2, labels)
   }],
   ['loop: council and parliament review together in round 1, one fixer', async () => {
     const rej = f => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: f, where: { file: 'src/a.js', line: 3 } }] })
@@ -2804,6 +3071,24 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     const plain = await run(RESUME, {}, [RB({ round_limit: false, is_draft: true })])
     check('#164 re-run: no banner -> no re-run before the first wait', !plain.has(/bot rerun \d+$/), plain.calls.map(c => c.label))
   }])
+  cases_.push(['#195 resume: a stale post before the sync gets a new re-run comment', async () => {
+    const WT = [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 1, behind: 0, diverged: false }]
+    const PU = [/bot: push unpushed$/, { head: H1, pushed: true, on_remote: true, posted_at: '2026-01-01T00:05:00Z' }]
+    const base = [RB({ round_limit: true, is_draft: true }), WT, PU]
+    const r = await run(RESUME, {}, [...base, onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true }]])
+    const w1 = r.has(/bot wait 1$/) ? r.find(/bot wait 1$/).prompt : ''
+    check('#195 stale: push unpushed, sync push, then one re-run comment, then the wait', r.idx(/bot: push unpushed$/) < r.idx(/sync: push$/) && r.idx(/sync: push$/) < r.idx(/bot rerun \d+$/) && r.idx(/bot rerun \d+$/) < r.idx(/bot wait 1$/) && r.count(/sync: push$/) === 1 && r.count(/bot rerun \d+$/) === 1 && r.find(/bot rerun \d+$/).prompt.includes('"/council"'), r.calls.map(c => c.label))
+    check('#195 stale: the wait targets the new head and the new post time, not the old one', w1.includes(`commit_id is ${H5}`) && w1.includes('2026-01-01T00:10:00Z') && !w1.includes('2026-01-01T00:05:00Z'), w1.slice(0, 300))
+    const ctl = await run(RESUME, {}, [...base, onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true, posted_at: '2026-01-01T00:07:00Z' }]])
+    const cw = ctl.has(/bot wait 1$/) ? ctl.find(/bot wait 1$/).prompt : ''
+    check('#195 control: a sync push that posted for the current head gets no second comment', !ctl.has(/bot rerun \d+$/) && cw.includes('2026-01-01T00:07:00Z') && cw.includes(`commit_id is ${H5}`), ctl.calls.map(c => c.label))
+    const cur = await run(RESUME, {}, [...base, [/sync: merge$/, SYCUR]])
+    const uw = cur.has(/bot wait 1$/) ? cur.find(/bot wait 1$/).prompt : ''
+    check('#195 current: a post for the current head and no sync push gets no re-run comment', !cur.has(/bot rerun \d+$/) && uw.includes(`commit_id is ${H1}`) && uw.includes('2026-01-01T00:05:00Z'), cur.calls.map(c => c.label))
+    const to = await runS(RESUME, {}, [...base, [/sync: merge$/, (p, k) => (k === 2 ? SYM : SYCUR)], [/bot wait \d+(: slice \d+)?$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }], [/sync: push$/, { head: H5, pushed: true, on_remote: true }]])
+    const w2 = to.has(/bot wait 2$/) ? to.find(/bot wait 2$/).prompt : ''
+    check('#195 timeout path: wait 1, sync push, one re-run comment, wait 2 for the new head', to.idx(/bot wait 1$/) < to.idx(/sync: push$/) && to.idx(/sync: push$/) < to.idx(/bot rerun \d+$/) && to.idx(/bot rerun \d+$/) < to.idx(/bot wait 2$/) && to.count(/bot rerun \d+$/) === 1 && to.count(/sync: push$/) === 1 && w2.includes(`commit_id is ${H5}`) && to.q(1).result === 'bot-timeout', to.calls.map(c => c.label))
+  }])
   cases_.push(['#164 resume: a deleted Known limit is fixed again', async () => {
     const r = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true, dropped: ['KL-1'], max_id: 1 })].concat(botRules([])))
     check('#164 deleted limit: the bot finding goes to triage and the fixer, not to a reply', r.has(/bot r1: triage$/) && r.find(/bot r1: triage$/).prompt.includes('Problem one') && r.has(/bot fix r1$/) && !r.has(/: reply$/), r.calls.map(c => c.label))
@@ -2830,7 +3115,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
   }])
   cases_.push(['#164 build cap: a stale trial head is named in the line', async () => {
     const r = await run(ONE, { checks: { commands: ['npm test'] } }, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H3, is_draft: true }]], C2)
-    check('#164 stale: the line ends with the stale-trial words', r.q(1).detail.draft.trial_stale === true && /; the trial evidence is not for the PR head\.$/.test(r.q(1).line), r.q(1).line)
+    check('#164 stale: the line ends with the stale-trial words', r.q(1).detail.draft.trial_stale === true && r.q(1).detail.draft.head_read === true && !r.res.warnings.some(w => /could not be read back/.test(w)) && /; the trial evidence is not for the PR head\.$/.test(r.q(1).line), r.q(1).line)
     const ok_ = await run(ONE, { checks: { commands: ['npm test'] } }, [capRej], C2)
     check('#164 stale: a trial on the pushed head is not stale', ok_.q(1).detail.draft.trial === 'pass' && ok_.q(1).detail.draft.trial_stale === false && !/not for the PR head/.test(ok_.q(1).line), ok_.q(1).detail.draft)
   }])
@@ -2875,7 +3160,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     const up = await run(RESUME, {}, [RB({ round_limit: false, is_draft: false }), [/worktree$/, { path: '/tmp/wt', head: H1, ahead: 1, behind: 0, diverged: false }]])
     check('#164 SEC-4: a push of unpushed commits with no note keeps the note words once', up.has(/bot: push unpushed$/) && up.find(/bot: push unpushed$/).prompt.split(KEEP_TEXT).length === 2)
     const SM = { state: 'merged', head: H5, old_head: H1, base_sha: H9, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md'], from_base: [], changed_vs_base: ['src/a.js'] }
-    const sy = await run(ONE, {}, [onceSync(SM)])
+    const sy = await run(ONE, MERGE_KL, [onceSync(SM)])
     const sp = sy.has(/sync: push$/) ? sy.find(/sync: push$/).prompt : ''
     check('#164 L-2/SEC-4: the sync push has the note words once, with a space before the next sentence', sp.split(KEEP_TEXT).length === 2 && sp.includes(`${KEEP_TEXT} Then post a PR comment`), sp)
   }])
@@ -2893,13 +3178,49 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     check('#164 L-1: ROUND_LIMIT_END is the end marker', P.ROUND_LIMIT_END === '<!-- /chaos:quest round-limit -->' && b.endsWith('\n' + P.ROUND_LIMIT_END))
   }])
   cases_.push(['#164 review fixes: the stale trial uses the pushed head', async () => {
-    // M-1/F3: a read-back head that is not a SHA falls back to the head at the round limit, as the banner does.
+    // M-1/F3: a 7-character read-back of the trial head is the pushed head; the trial is not stale.
     const CK = { checks: { commands: ['npm test'] } }
-    const r = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: 'not-a-sha', is_draft: true }]], C2)
-    const dp = r.find(/ship: draft$/).prompt
-    check('#164 M-1: a non-SHA read-back head -> not stale, the same as the banner', r.q(1).detail.draft.trial_stale === false && !/not for the PR head/.test(r.q(1).line) && !/this result is stale/.test(dp), [r.q(1).detail.draft, dp.match(/> Trial:[^\n]*/)])
     const sh = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2.slice(0, 7), is_draft: true }]], C2)
-    check('#164 M-1: a 7-character read-back of the trial head -> not stale', sh.q(1).detail.draft.trial_stale === false, sh.q(1).detail.draft)
+    check('#196 round-limit draft: one warning for the short pushed head', sh.res.warnings.length === 1 && sh.res.warnings[0] === '#1: pushed head 2222222 is not a full SHA; ancestry check skipped', sh.res.warnings)
+    check('#164 M-1: a 7-character read-back of the trial head -> not stale', sh.q(1).detail.draft.trial_stale === false && sh.q(1).detail.draft.head_read === true && !sh.res.warnings.some(w => /could not be read back/.test(w)), sh.q(1).detail.draft)
+    const ws = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: ' ' + H2.slice(0, 7) + '\n', is_draft: true }]], C2)
+    const wd = ws.q(1).detail.draft
+    const wu = await run(ONE, CK, [capRej, [/ship: draft$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H2.slice(0, 7).toUpperCase(), is_draft: true }]], C2)
+    const wud = wu.q(1).detail.draft
+    check('#194: an upper-case read-back of the trial head is read, not stale, and stored in lower case', wud.head_read === true && wud.trial_stale === false && wud.head === H2.slice(0, 7) && !wu.res.warnings.some(w => /could not be read back/.test(w)), wud)
+    check('#194: a read-back with spaces is trimmed', wd.head_read === true && wd.trial_stale === false && wd.head === H2.slice(0, 7) && !ws.res.warnings.some(w => /could not be read back/.test(w)), wd)
+  }])
+  cases_.push(['#194 round-limit draft: an unread PR head', async () => {
+    const CK = { checks: { commands: ['npm test'] } }
+    const mock = h => [capRej, [/ship: draft$/, Object.assign({ pr: 100, url: 'https://example.invalid/pr/100', is_draft: true }, h === undefined ? {} : { head: h })]]
+    const WARN = /^#1: the draft PR head could not be read back; the quest uses the head at the round limit; the trial is not confirmed for the PR head$/
+    for (const [name, v] of [['non-SHA', '/tmp/wt/x GITHUB_TOKEN=abc123'], ['missing', undefined], ['empty', '']]) {
+      const r = await run(ONE, CK, mock(v), C2)
+      const d = r.q(1).detail.draft
+      const ws = r.res.warnings.filter(w => /could not be read back/.test(w))
+      check(`#194 (${name}): stale, not read, head is the round-limit head`, d.trial_stale === true && d.head_read === false && d.head === H2, d)
+      check(`#194 (${name}): exactly one warning with the exact words`, ws.length === 1 && WARN.test(ws[0]), ws)
+      check(`#194 (${name}): the line ends with the unconfirmed words`, /; the PR head was not read back, so the trial evidence is not confirmed for it\.$/.test(r.q(1).line), r.q(1).line)
+      check(`#194 (${name}): no secret or path in warnings, line or detail`, ![r.res.warnings.join('\n'), r.q(1).line, JSON.stringify(r.q(1).detail)].some(t => /abc123|\/tmp\/wt/.test(t)))
+      if (name === 'non-SHA') check('#194 (non-SHA): the banner is unchanged', !/this result is stale/.test(r.find(/ship: draft$/).prompt))
+    }
+    const failRun = await run(ONE, CK, mock('not-a-sha').concat([[/trial \d+: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'fail', first_error: 'boom' }], status_line: 'TRIAL status fail checks=0/1 shots=0' })]]), C2)
+    const fd = failRun.q(1).detail.draft
+    const fw = failRun.res.warnings.filter(w => /could not be read back/.test(w))
+    check('#194 failing trial: stale, not read, one warning and the unconfirmed line', fd.trial === 'fail' && fd.trial_stale === true && fd.head_read === false && fw.length === 1 && fw[0].endsWith(P.UNREAD_HEAD_WARN) && failRun.q(1).line.endsWith(P.UNREAD_HEAD_LINE + '.'), { fd, fw, line: failRun.q(1).line })
+    const nt = await run(ONE, {}, mock('not-a-sha'), C2)
+    const nw = nt.res.warnings.filter(w => /could not be read back/.test(w))
+    check('#194 no trial: one warning without a trial clause, line unchanged', nw.length === 1 && /^#1: the draft PR head could not be read back; the quest uses the head at the round limit$/.test(nw[0]) && nt.q(1).detail.draft.trial_stale === false && nt.q(1).detail.draft.head_read === false && !/not confirmed|not for the PR head/.test(nt.q(1).line), [nw, nt.q(1).line])
+    const sk = await run(ONE, { trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) }, mock('not-a-sha'), C2)
+    const sw = sk.res.warnings.filter(w => /could not be read back/.test(w))
+    check('#194 skipped trial: one warning without a trial clause, line unchanged', sw.length === 1 && /^#1: the draft PR head could not be read back; the quest uses the head at the round limit$/.test(sw[0]) && sk.q(1).detail.draft.trial_stale === false && sk.q(1).detail.draft.head_read === false && !/not confirmed|not for the PR head/.test(sk.q(1).line), [sw, sk.q(1).line])
+  }])
+  cases_.push(['#194 trialStale and readBackHead', async () => {
+    const T = (skipped, status) => ({ skipped, status, head: H1 })
+    check('#194 trialStale: empty head -> stale for a trial that ran', P.trialStale(T(false, 'pass'), '') === true && P.trialStale(T(false, 'fail'), '') === true && P.trialStale(T(true, 'skipped'), '') === false && P.trialStale(null, '') === false)
+    check('#194 draftTrialSuffix: three outputs, and a missing head_read keeps the old words', P.draftTrialSuffix({ trial_stale: false, head_read: false }) === '' && P.draftTrialSuffix({ trial_stale: true }) === P.STALE_HEAD_LINE && P.draftTrialSuffix({ trial_stale: true, head_read: true }) === P.STALE_HEAD_LINE && P.draftTrialSuffix({ trial_stale: true, head_read: false }) === P.UNREAD_HEAD_LINE && P.STALE_HEAD_LINE === '; the trial evidence is not for the PR head')
+    check('#194 readBackHead: valid ids are trimmed and lower-cased', P.readBackHead('ABCDEF1') === 'abcdef1' && P.readBackHead(' abc1234\n') === 'abc1234' && P.readBackHead(H1) === H1)
+    check('#194 readBackHead: bad values give an empty string', ['not-a-sha', '/tmp/wt/x GITHUB_TOKEN=abc123', '', undefined, 'abcdef', 'a'.repeat(41)].every(v => P.readBackHead(v) === ''))
   }])
   cases_.push(['#164 review fixes: a throw before the draft call keeps the Stop and rolls back', async () => {
     // F4: a throw while the Known limits, the trial block and the banner are built. The quest copies
@@ -2923,7 +3244,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     for (const [name, x] of [['null', null], ['posted false', { posted: false }]]) {
       const r = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true }), [/bot rerun 0$/, x]])
       check(`#164 T-2 (${name}): bot wait 1 runs, with no post time, and the log names the draft`, r.has(/bot wait 1$/) && !r.find(/bot wait 1$/).prompt.includes('2026-01-01T00:10:00Z') && r.log.some(l => /bot rerun: .* on the round-limit draft/.test(l)), [r.calls.map(c => c.label), r.log.filter(l => /rerun/.test(l))])
-      const nr = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true }), [/bot rerun 0$/, x], [/bot wait 1$/, { found: false, no_run: true, reviews: 0 }]])
+      const nr = await run(RESUME, {}, [RB({ round_limit: true, is_draft: true }), [/bot rerun 0$/, x], [/bot wait 1$/, { found: false, runs: 0, running: 0, reviews: 0 }]])
       check(`#164 T-2 (${name}): a no-run at bot wait 1 posts a second re-run (the count stayed 0)`, nr.has(/bot rerun 0$/) && nr.has(/bot rerun 1$/) && nr.idx(/bot rerun 1$/) > nr.idx(/bot wait 1$/), nr.calls.map(c => c.label))
     }
   }])
@@ -2938,6 +3259,8 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
   cases_.push(['#164 docs: the draft PR at the build round limit', async () => {
     check('#164 docs: docs/quest.md names the draft pull request on the build-not-converged row', /build-not-converged[^\n]*draft pull request/.test(docsRaw))
     check('#164 docs: docs/quest.md holds the round-limit marker', docsRaw.includes(P.ROUND_LIMIT_MARK))
+    check('#194 docs: docs/quest.md names the unread PR head', docsRaw.replace(/\s+/g, ' ').includes(P.UNREAD_HEAD_LINE.slice(2)))
+    check('#194 docs: docs/quest.md quotes the run warning', docsRaw.replace(/\s+/g, ' ').includes('the draft PR head could not be read back; the quest uses the head at the round limit') && docsRaw.replace(/\s+/g, ' ').includes(P.UNREAD_HEAD_WARN))
     check('#164 docs: commands/quest.md has the draft result line', questRaw.includes('opened at the round limit'))
   }])
 }
@@ -3000,6 +3323,9 @@ const STASH_CMD = "git -C /tmp/repo stash list --format='%H%x09%<(80,trunc)%gs'"
 const SP = '7'.repeat(40), SQ = '8'.repeat(40), SM = '6'.repeat(40)
 const WT_OK = { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }
 const noLeak = (ws, words) => ws.every(w => words.every(x => !w.includes(x)))
+// #200: the literal text on purpose (not P.STASH_FINAL_MISS), so a wording change must change the test.
+const FINAL_MISS = n => `#${n}: the stash list was not checked after the last code change (the last read failed or gave no list)`
+const misses = ws => ws.filter(w => /stash list was not checked/.test(w))
 cases_.push(['#173: the worktree and diff prompts ask for the stash list', async () => {
   const r = await run(ONE)
   for (const re of [/#1 worktree$/, /build r1: diff$/]) {
@@ -3061,8 +3387,46 @@ cases_.push(['#173: a stop right after a fix makes one final read', async () => 
   check('#173 final: critical-unfixed stops the quest', r.q(1).result === 'critical-unfixed', r.q(1))
   check('#173 final: exactly one final read, after the fixer, on the mechanics model', fin.length === 1 && r.idx(/stash: final$/) > r.idx(/build fix r1$/) && fin[0].prompt.includes(STASH_CMD) && fin[0].opts.model === 'sonnet' && fin[0].opts.effort === 'low', r.calls.map(c => c.label))
   check('#173 final: one restore warning for the entry from before the run', r.res.warnings.filter(w => w.includes(`git stash store -m restored ${SP}`)).length === 1, r.res.warnings)
-  const boom = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw new Error('final read failed') }]]))
-  check('#173 final: a failed final read is ignored', boom.has(/stash: final$/) && boom.q(1).result === r.q(1).result, boom.q(1))
+}])
+cases_.push(['#200: a failed or empty final stash read gives one warning', async () => {
+  let br = ''
+  const pLine = `${SP}\tOn main: x`
+  const rules = [
+    [/#1 worktree$/, Object.assign({ stash: [pLine] }, WT_OK)],
+    [/ r\d+: diff$/, p => { br = br || BR(p); return { files: ['src/a.js'], stash: [pLine] } }],
+    [/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'critical', what: 'Data loss', where: { file: 'src/a.js', line: 3 } }] }],
+    [/build fix r1$/, fixAll('limit')],
+    [/stash: final$/, { stash: [] }],
+  ]
+  const r = await run(ONE, {}, rules)
+  check('#200 final: a good final read gives no miss warning', misses(r.res.warnings).length === 0, r.res.warnings)
+  const clean = await run(ONE)
+  check('#200 final: a run with no late fix makes no final read and gives no miss warning', !clean.has(/stash: final$/) && misses(clean.res.warnings).length === 0, clean.res.warnings)
+  const boom = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw new Error(`fatal: /tmp/wt/q1 on ${br}: final read failed`) }]]))
+  check('#200 final: a failed final read gives one warning', boom.has(/stash: final$/) && boom.q(1).result === r.q(1).result && boom.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(boom.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [boom.q(1), boom.res.warnings])
+  check('#200 final: the warning holds no branch, path or error text', !!br && noLeak(boom.res.warnings, [br, '/tmp/', 'final read failed', 'fatal:']), boom.res.warnings)
+  for (const [name, rule] of [['empty object', () => ({})], ['null', () => null], ['stash not an array', () => ({ stash: 'x' })]]) {
+    const nl = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, rule]]))
+    check(`#200 final: a read with no list (${name}) gives one warning`, nl.has(/stash: final$/) && nl.q(1).result === r.q(1).result && JSON.stringify(misses(nl.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [nl.q(1), nl.res.warnings])
+  }
+  // argsBlock rejects a non key=value line with a Stop; used only to get a real Stop instance (P does not expose Stop).
+  const aStop = (() => { try { P.argsBlock('workdir=/x\nhello') } catch (e) { return e } })()
+  check('#200 final: the thrown value is a real Stop', !!aStop && aStop.constructor.name === 'Stop', aStop)
+  const st = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw aStop }]]))
+  check('#200 final: a Stop in the final read gives one warning', st.has(/stash: final$/) && st.q(1).result === r.q(1).result && st.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(st.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [st.q(1), st.res.warnings])
+  const two = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 stash: final$/, () => { throw new Error('fatal: /tmp/wt/q1 leak-marker') }], [/#2 stash: final$/, { stash: [] }]].concat(rules.slice(0, 4), [[/stash: final$/, { stash: [] }]]))
+  check('#200 final: two quests, only the quest with the failed read warns', two.has(/#1 stash: final$/) && two.has(/#2 stash: final$/) && JSON.stringify(misses(two.res.warnings)) === JSON.stringify([FINAL_MISS(1)]) && !misses(two.res.warnings).some(w => w.startsWith('#2:')), [two.calls.map(c => c.label), two.res.warnings])
+  check('#200 final: the two-quest warning holds no path or error text', noLeak(two.res.warnings, ['/tmp/', 'leak-marker', 'fatal:']), two.res.warnings)
+  const mirror = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 stash: final$/, { stash: [] }], [/#2 stash: final$/, () => { throw new Error('x') }]].concat(rules.slice(0, 4), [[/stash: final$/, { stash: [] }]]))
+  check('#200 final: the warning names the quest whose read failed (#2)', JSON.stringify(misses(mirror.res.warnings)) === JSON.stringify([FINAL_MISS(2)]) && !misses(mirror.res.warnings).some(w => w.startsWith('#1:')), mirror.res.warnings)
+}])
+cases_.push(['#200: a resumed quest warns once when the final stash read fails', async () => {
+  const r = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'b7' }], {}, [
+    [/(?:bot-fix|bot) r\d+: diff$/, { files: ['src/a.js'] }],
+    [/stash: final$/, () => { throw new Error('final read failed') }],
+  ].concat(ALL_FIX))
+  const lastFix = Math.max(...r.calls.map((c, i) => /fix/.test(c.label) ? i : -1))
+  check('#200 resumed: one final read, after the last fixer, and one warning', r.has(/#1 stash: final$/) && r.idx(/#1 stash: final$/) > lastFix && JSON.stringify(misses(r.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [r.calls.map(c => c.label), r.res.warnings])
 }])
 cases_.push(['#173: the build and bot-fix reviewers get the stash guard; the plan reviewers do not', async () => {
   const r = await run(ONE, {}, ALL_FIX)
@@ -3076,6 +3440,78 @@ cases_.push(['#173: the build and bot-fix reviewers get the stash guard; the pla
 cases_.push(['#173: a failed implementer makes one final read', async () => {
   const r = await run(ONE, {}, [[/build: implement$/, { ok: false, tests: 'x' }]])
   check('#173 implement failed: build-failed and exactly one stash: final', r.q(1).result === 'build-failed' && r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build: implement$/), r.calls.map(c => c.label))
+}])
+// #199: the final stash read is marked as due where a code-changing agent starts, not where its prompt is built.
+const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
+// The last timed( / runCodeAgent( / runFixer( token in joined between from and to, or null.
+const lastCallToken = (joined, from, to) => {
+  const toks = [...joined.slice(from, to).matchAll(/\b(timed|runCodeAgent|runFixer)\(/g)]
+  return toks.length ? toks[toks.length - 1][1] : null
+}
+// Returns the problems of source check 5 for one quest.js text: every builderOpts( call must start through runCodeAgent or runFixer.
+const builderCallProblems = src => {
+  const code = codeLines(src)
+  const joined = code.map(([, l]) => l).join('\n')
+  const lineAt = off => code[joined.slice(0, off).split('\n').length - 1][0]
+  const sites = [...joined.matchAll(/builderOpts\(/g)].map(m => m.index)
+  const out = []
+  const calls = sites.filter(o => joined.slice(Math.max(0, o - 9), o) !== 'function ')
+  if (calls.length < 2) out.push(`#199: expected at least two builderOpts( call sites, found ${calls.length}`)
+  for (const o of calls) {
+    const prev = sites.filter(s => s < o).pop()
+    const from = prev === undefined ? 0 : prev
+    const last = lastCallToken(joined, from, o)
+    if (!last) out.push(`#199: no call token found before builderOpts( at line ${lineAt(o)}`)
+    else if (last === 'timed') out.push(`#199: a builder (code-changing) agent must start through runCodeAgent, not timed. Line ${lineAt(o)}.`)
+  }
+  return out
+}
+cases_.push(['#199: every code fixer marks the final read as due when it starts', async () => {
+  const retryRe = re => new RegExp(re.source.replace(/\$$/, '(?: \\(retry\\))?$')) // timed retries a null answer as '<label> (retry)'
+  const lastIdx = (calls, re) => calls.map(c => c.label).findLastIndex(l => re.test(l))
+  const CODE = [/build: implement$/, ...BUILDER_FIXERS]
+  const STOP = { 'build fix r1$': 'build-failed', 'bot-fix fix r1$': 'botfix-failed', 'bot fix r1$': 'botfix-failed' }
+  const DIFF = / r\d+: diff$/
+  for (const re of BUILDER_FIXERS) {
+    const r = await run(ONE, {}, [[retryRe(re), () => null]].concat(ALL_FIX))
+    check(`#199: label ${re} never ran under ALL_FIX`, r.has(re), r.calls.map(c => c.label))
+    check(`#199 ${re}: the quest stops with ${STOP[re.source]}`, r.q(1).result === STOP[re.source], r.q(1).result)
+    const pre = r.calls.slice(0, r.idx(re))
+    check(`#199 ${re}: a diff step cleared the flag of every earlier code-changing step`, CODE.every(c => lastIdx(pre, DIFF) > lastIdx(pre, c)), pre.map(c => c.label))
+    check(`#199 ${re}: exactly one final read, after this step`, r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > lastIdx(r.calls, retryRe(re)), r.calls.map(c => c.label))
+  }
+  // A throw is not retried: the final read must still be due when the implementer throws (regression guard; the placement itself is pinned by the source case below).
+  const t = await run(ONE, {}, [[/build: implement$/, () => { throw new Error('agent died') }]].concat(ALL_FIX))
+  check('#199 throw: the implementer ran', t.has(/build: implement$/), t.calls.map(c => c.label))
+  check('#199 throw: the quest stops with build-failed', t.q(1).result === 'build-failed', t.q(1).result)
+  check('#199 throw: exactly one final read, after the implementer', t.count(/stash: final$/) === 1 && t.idx(/stash: final$/) > t.idx(/build: implement$/), t.calls.map(c => c.label))
+  // Negative control: every code step is followed by a diff step, so no final read is due.
+  const c = await run(ONE, {}, ALL_FIX)
+  check('#199 control: a code-changing step never ran under ALL_FIX, so the control is vacuous', CODE.every(x => c.has(x) && lastIdx(c.calls, DIFF) > lastIdx(c.calls, x)), c.calls.map(x => x.label))
+  check('#199 control: no final read when a diff step follows every code step', c.count(/stash: final$/) === 0, c.calls.map(x => x.label))
+}])
+cases_.push(['#199: the flag is set in one place, and every builder call goes through it', async () => {
+  const code = codeLines(text)
+  check('#199 source: codeAgentGuard is gone', !text.includes('codeAgentGuard'))
+  const sites = code.filter(([, l]) => /(?<!function )\bstashDueSet\(/.test(l))
+  check(`#199 source: stashDueSet is called from exactly one place. Lines: ${sites.map(s => s[0]).join(', ')}`, sites.length === 1, sites.map(s => s[0]))
+  const site = sites.length === 1 ? sites[0][1] : ''
+  check('#199 source: the one stashDueSet call is inside function runCodeAgent(', /^\s*function runCodeAgent\(/.test(site), site)
+  check('#199 source: runCodeAgent sets the flag (stashDueSet) before it starts the agent (timed)', site.includes('stashDueSet(STASH, q)') && site.indexOf('stashDueSet(') < site.indexOf('timed('), site)
+  // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label.
+  const joined = code.map(([, l]) => l).join('\n')
+  const at = joined.indexOf("L(q, 'sync: resolve')")
+  check('#199 source: the sync: resolve label was found', at >= 0)
+  check('#199 source: sync: resolve starts through runCodeAgent, not timed', at >= 0 && lastCallToken(joined, 0, at) === 'runCodeAgent', at >= 0 && lastCallToken(joined, 0, at))
+  // Self-test of builderCallProblems on synthetic text, so check 5 is shown able to fail.
+  const syn = (...ls) => builderCallProblems(ls.join('\n'))
+  check('#199 self-test: timed( before builderOpts( is a problem', syn('x = timed(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 1)
+  check('#199 self-test: no token before builderOpts( is a problem', syn('x = builderOpts(a)', 'y = runCodeAgent(q, p, builderOpts(b))').some(m => /no call token/.test(m)))
+  check('#199 self-test: one call site is too few', syn('x = runCodeAgent(q, p, builderOpts(a))').some(m => /expected at least two/.test(m)))
+  check('#199 self-test: runCodeAgent( and runFixer( are clean', syn('x = runCodeAgent(q, p, builderOpts(a))', 'y = runFixer(q, p, builderOpts(b))').length === 0)
+  check('#199 self-test: a function builderOpts( definition is skipped', syn('function builderOpts(a) {}', 'x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
+  const bad = builderCallProblems(text)
+  check(`#199 source: ${bad.join(' | ')}`, bad.length === 0, bad)
 }])
 cases_.push(['#173: a plan fix round makes no final read', async () => {
   const r = await run(ONE, {}, [[/plan r\d+: correctness$/, rejOnce], [/plan fix r1$/, (p, k) => Object.assign(fixAll('fixed')(p, k), { files: ['src/a.js'], open_questions: 1 })]])
@@ -3111,6 +3547,46 @@ cases_.push(['#173: a read that started before an entry was seen does not report
   const ws = r.res.warnings.filter(w => w.includes(X.slice(0, 7)))
   check('#173 out of order: the two diff reads overlap', overlap, r.calls.map(c => c.label))
   check('#173 out of order: the entry is added once and never reported removed', ws.length === 1 && !ws.some(w => /removed/.test(w)), ws)
+}])
+
+// ---------- #201: whole-run tests of the final stash read ----------
+// SW: count of stash entry warnings in a run.
+const SW = r => r.res.warnings.filter(w => /stash entry/.test(w)).length
+const CTRL = () => ({ files: ['src/a.js'], stash: [] })
+// finalReadCase(name, diffRule, ctrlRule, extra): a correctness REJECT in build round 1 forces the fixer
+// and then the round-2 diff read. diffRule (case run) and ctrlRule (control run) answer that diff read.
+// extra applies to the case run only, so the control run never shares a seam with it.
+const finalReadCase = async (name, diffRule, ctrlRule, extra = {}) => {
+  const rules = d => [[/build r1: correctness$/, rejOnce], [/build r2: diff$/, d]]
+  const r = await run(ONE, {}, rules(diffRule), extra)
+  const base = await run(ONE, {}, rules(ctrlRule))
+  check(`${name}: both runs ran the fixer and the second diff read`, [r, base].every(x => x.has(/build fix r1$/) && x.has(/build r2: diff$/)), [r, base].map(x => x.calls.map(c => c.label)))
+  check(`${name}: exactly one final stash read, after the fixer and after the second diff read ends`, r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build fix r1$/) && r.startSeq(/stash: final$/) > r.endSeq(/build r2: diff$/), r.calls.map(c => c.label))
+  check(`${name}: the control makes no final stash read`, !base.has(/stash: final$/), base.calls.map(c => c.label))
+  check(`${name}: the result matches the control`, base.q(1).result === 'handed-over' && r.q(1).result === base.q(1).result, [base.q(1).result, r.q(1).result])
+  check(`${name}: no extra stash entry warning`, SW(r) === SW(base), [SW(r), SW(base)])
+  return { r, base }
+}
+cases_.push(['#201: a diff read that started before a code agent ends after it; one final read follows', async () => {
+  let seam, before, due, raised = 0
+  const name = '#201 late read'
+  await finalReadCase(name, () => {
+    before = seam.tick(); due = seam.setStashDue(1); raised++
+    return CTRL()
+  }, CTRL, { main: mainMark(s => { seam = s }) })
+  check(`${name}: the flag was raised once, above the tick seen during the read`, raised === 1 && due > before, [raised, due, before])
+}])
+cases_.push(['#201: a diff reply with no stash list after a fix; one final read follows', async () => {
+  for (const [label, reply] of [['no stash field', { files: ['src/a.js'] }], ['stash is not a list', { files: ['src/a.js'], stash: 'x' }], ['stash is null', { files: ['src/a.js'], stash: null }], ['stash is an object', { files: ['src/a.js'], stash: {} }]])
+    await finalReadCase(`#201 no list (${label})`, () => reply, CTRL)
+}])
+cases_.push(['#201: a diff read that starts after the flag with a list clears it; no final read', async () => {
+  let seam
+  const name = '#201 early flag'
+  const r = await run(ONE, {}, [[/build r1: correctness$/, rejOnce], [/build fix r1$/, (p, k) => { seam.setStashDue(1); return fixAll('fixed')(p, k) }], [/build r2: diff$/, CTRL]], { main: mainMark(s => { seam = s }) })
+  check(`${name}: the fixer and the second diff read ran`, r.has(/build fix r1$/) && r.has(/build r2: diff$/), r.calls.map(c => c.label))
+  check(`${name}: no final stash read`, r.count(/stash: final$/) === 0, r.calls.map(c => c.label))
+  check(`${name}: the result is handed-over`, r.q(1).result === 'handed-over', r.q(1).result)
 }])
 
 // ---------- #183: agent and cost limits ----------
@@ -3202,6 +3678,40 @@ cases_.push(['#183 budget usage: every call names its quest', async () => {
   check('every call: the runs hold a stash: final and a trial: sweep call', runs[1].has(/#1 stash: final$/) && runs[2].has(/^trial: sweep$/), runs.map(x => x.calls.map(c => c.label)))
   const bad = runs.flatMap(x => x.calls).filter(c => c.label !== 'trial: sweep' && !(typeof c.opts.quest === 'number' && c.label.startsWith(`#${c.opts.quest} `)))
   check('every call: each call except trial: sweep has a number opts.quest that its label names', !bad.length, bad.map(c => c.label))
+}])
+cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
+  // noteUse is below the quest main marker, so P cannot return it. The case takes its text with the same pattern as normFile (#154).
+  // The stubs must supply every free name: quests, runUse, callUsd, callGroup, newUse.
+  const m = text.match(/function noteUse\(.*\n(?:[\s\S]*?\n)?}\n/)
+  check('#213 noteUse: found in quest.js', !!m)
+  if (!m) return
+  check('#213 noteUse: the text counts the run and does not read o.label', m[0].includes('runUse.calls++') && !m[0].includes('o.label'), m[0])
+  const fresh = (cu = null) => {
+    const nu = () => ({ calls: 0, usd: cu ? 0 : null })
+    const s = { quests: [1, 2].map(n => ({ n, stage: 'plan', use: Object.assign(nu(), { stages: {} }) })), runUse: nu() }
+    s.noteUse = new Function('quests', 'runUse', 'callUsd', 'callGroup', 'newUse', `${m[0]}\nreturn noteUse`)(s.quests, s.runUse, cu, P.callGroup, nu)
+    return s
+  }
+  const use = (s, n) => s.quests.find(q => q.n === n).use
+  // #213: a label alone must not pick the quest.
+  const a = fresh()
+  try { a.noteUse({ label: '#1 plan: draft' }) } catch (e) { check(`#213 noteUse: the stubs are missing a dependency: ${e.message}`, false); return }
+  check('#213 noteUse: a label alone counts only for the run', use(a, 1).calls === 0 && use(a, 2).calls === 0 && a.runUse.calls === 1, [use(a, 1), a.runUse])
+  // Regression check of the existing behaviour.
+  const b = fresh()
+  b.noteUse({ quest: 2, label: '#1 plan: draft' })
+  check('#213 noteUse: opts.quest owns the call and its stage', use(b, 2).calls === 1 && use(b, 2).stages.plan.calls === 1 && use(b, 1).calls === 0 && b.runUse.calls === 1, [use(b, 1), use(b, 2)])
+  const c = fresh()
+  c.noteUse({ quest: '1', label: '#1 plan: draft' })
+  check('#213 noteUse: a quest that is not a number counts only for the run', use(c, 1).calls === 0 && c.runUse.calls === 1, [use(c, 1), c.runUse])
+  const d = fresh()
+  let threw = false
+  try { d.noteUse({ quest: 9, label: '#1 plan: draft' }) } catch { threw = true }
+  check('#213 noteUse: a number that matches no quest counts only for the run', !threw && use(d, 1).calls === 0 && d.runUse.calls === 1, [use(d, 1), d.runUse])
+  const e = fresh({ review: 0.5 })
+  e.noteUse({ label: '#1 plan: draft' })
+  e.noteUse({ quest: 2, label: '#1 plan: draft' })
+  check('#213 noteUse: the cost follows opts.quest only', use(e, 1).usd === 0 && use(e, 2).usd === 0.5 && e.runUse.usd === 1, [use(e, 1), use(e, 2), e.runUse])
 }])
 cases_.push(['#183 budget cost: the quest cost limit stops mid-run', async () => {
   const base = await run(ONE, {}, [], { call_usd: CU183 })
@@ -3443,6 +3953,20 @@ cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async (
   g.done()
   check('trial: a reviewer error in a parallel round waits for the trial, then the quest ends with error and no fixer runs', boom.has(/trial 2: runner$/) && Number.isFinite(boom.endSeq(/trial 2: runner$/)) && boom.q(1).result === 'error' && !boom.has(/build fix r2$/), [boom.q(1).result, boom.calls.map(c => c.label)])
 }])
+cases_.push(['#212: docs reserve figures match roundMix', async () => {
+  const mx = P.roundMix(Math.max(CONTRACTS.review.council.plan.length, CONTRACTS.review.council.build.length), CONTRACTS.review.panel.max_in_loop)
+  const bm = Object.assign({}, mx, { builder: mx.builder + 2, mechanics: mx.mechanics + 1 })
+  const ru = P.mixUsd(mx, PR183), bu = P.mixUsd(bm, PR183)
+  const flat = docsRaw.replace(/\s+/g, ' ')
+  check('#212 docs: docs/quest.md names the default round size', flat.includes(`one round is ${P.mixCalls(mx)} calls`), P.mixCalls(mx))
+  check('#212 docs: the cost example matches mixUsd', [`one round costs about $${ru.toFixed(2)}`, `about $${bu.toFixed(2)}`, `at most $${(15 - bu).toFixed(2)}`, `after about $${(15 - ru).toFixed(2)}`].every(t => flat.includes(t)) && bu > 10, [ru, bu])
+  // The figures 40 and 6 must match Math.max(40, 6 * running) in limitWhy (src/workflows/quest.js).
+  const toolText = 'The Workflow tool cap keeps back at least 40 calls, or 6 for each running quest when that is more'
+  const questText = 'limits (`budget.max_agents_per_quest`, `budget.max_usd_per_quest`) keep back one round'
+  check('#212 docs: the tool cap reserve is pinned', flat.includes(toolText), toolText)
+  check('#212 docs: the quest limits keep back one round', flat.includes(questText), questText)
+  check('#212 docs: the run limits keep back one round for each running quest', flat.includes('keep back the same amount for each quest that runs at the time of the check, and at least one'))
+}])
 cases_.push(['#160: roundMix and questStats rows', async () => {
   const m = P.roundMix(3, 5)
   check('roundMix: one round counts council + panel + 3 review calls', m.review === 3 + 5 + 3 && m.mechanics === 1 && m.builder === 1, m)
@@ -3454,6 +3978,316 @@ cases_.push(['#160: roundMix and questStats rows', async () => {
   check('questStats: round_seconds rows are an allow-list', st.round_seconds.length === 1 && JSON.stringify(Object.keys(st.round_seconds[0])) === JSON.stringify(['stage', 'bot_round', 'round', 'seconds', 'trials', 'trial_seconds', 'files_seconds', 'serial']) && st.round_seconds[0].stage === 'oops' && st.round_seconds[0].trial_seconds === null && st.round_seconds[0].files_seconds === null && st.round_seconds[0].serial === false && !JSON.stringify(st).includes('/Users/'), st.round_seconds)
   const many = P.questStats(Object.assign(fakeQ(), { trialTimes: Array.from({ length: 50 }, (_, i) => i) }))
   check('questStats: the time lists keep the last 40', many.trial_seconds.length === 40 && many.trial_seconds[0] === 10, many.trial_seconds.length)
+}])
+
+// #225: a change since the last passed trial that touches docs only skips the trial; the pass carries to the new head.
+// docsOnly comes from its own Function, so the P export list above stays unchanged.
+const P225 = new Function(`${above}\nreturn { docsOnly, codeChange }`)()
+cases_.push(['#225: a docs-only change after a passed trial skips the trial', async () => {
+  const D = P225.docsOnly
+  check('#225 docsOnly: CHANGELOG.md, README*.md and text or image files under docs/', D(['CHANGELOG.md', 'README.md', 'docs/quest.md', './docs/x.md', 'docs/a/b.rst', 'docs/img/a.PNG', 'docs/a.adoc']))
+  for (const f of ['src/a.js', 'tests/a.test.js', 'scripts/ci/quest_harness.mjs', 'scripts/ci/x_fixture.sh', 'scripts/ci/fixtures/a.json', 'docs/CODEOWNERS', '../docs/x.md', 'docs/../src/a.js', 'commands/quest.md',
+    'docs/conf.py', 'docs/conftest.py', 'docs/test_x.py', 'docs/package.json', 'docs/app.js', 'docs/Makefile', 'docs/page.mdx', 'docs/a.svg', 'docs/examples/charter/a.yml', 'docs/examples/a.md', 'docs/schemas/x.md', 'docs/tests/a.md', 'docs/fixtures/a.md', 'docs/requirements.txt', 'docs/source/requirements.txt', 'docs/notes.txt']) {
+    check(`#225 docsOnly: ${f} is not docs for the carry`, !D([f]) && !D(['docs/x.md', f]))
+  }
+  check('#225 docsOnly: an empty or missing list is not docs only', !D([]) && !D(null))
+  // ARCH-6: a file the trial may skip must also be non-code for the council gate.
+  for (const f of ['CHANGELOG.md', 'README.md', 'docs/quest.md', 'docs/a.png', 'docs/a.rst', 'docs/a.adoc', 'docs/a/b.markdown']) {
+    check(`#225 docsOnly: ${f} is docs for the carry and not code for the council gate`, D([f]) && P225.codeChange([f]) === false)
+  }
+  const CH = Object.assign(CHK(['npm test']), MERGE)
+  const diff = since => p => Object.assign({ files: ['docs/x.md'], head: H2, branch: BR(p), descends: true, stash: [] }, since ? { since_pass: since, pass_ancestor: true } : {})
+  // Round 2 of the bot reads the pushed docs-only head H2.
+  const tail = [[/bot (wait|read) 2$/, (p, k, m) => (m[1] === 'wait' ? { found: true, head: H2, review_id: '202', reviews: 2 } : { found: true, round: 2, verdict: 'APPROVE', findings: [], files: ['src/a.js', 'docs/x.md'], head: H2 })], [/bot r1: push$/, { head: H2, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }], [/sync: merge$/, { state: 'current', head: H2 }], [/after: merge check$/, MCK({ head: H2, changed: 2, files: ['src/a.js', 'docs/x.md'] })]]
+  const r = await run(ONE, CH, tail.concat(botRules([[/bot-fix r1: diff$/, diff(['docs/x.md'])]])))
+  const SKIP = '#1 bot-fix r1: trial skipped on 2222222: the change since the pass on 1111111 touches docs only (docs/x.md)'
+  check('#225 docs: no trial and no trial-files step runs after the passed build trial', !r.has(/trial [2-9]: /) && r.count(/trial 1: runner$/) === 1 && r.count(/trial 1: files$/) === 1, r.calls.map(c => c.label))
+  check('#225 docs: the bot-fix diff step reads the files since the passed head and its ancestry; the build diff step does not',
+    r.find(/bot-fix r1: diff$/).prompt.includes(`diff --name-only --no-renames ${H1} HEAD`) && r.find(/bot-fix r1: diff$/).prompt.includes(`merge-base --is-ancestor ${H1} HEAD (return pass_ancestor`) && !/since_pass/.test(r.find(/build r1: diff$/).prompt), r.find(/bot-fix r1: diff$/).prompt)
+  check('#225 docs: the diff schema takes since_pass and pass_ancestor', ['since_pass', 'pass_ancestor'].every(k => k in r.find(/bot-fix r1: diff$/).opts.schema.properties))
+  check('#225 docs: the log and the run warnings say the trial was skipped and why, once each', r.log.filter(l => l === SKIP).length === 1 && r.res.warnings.filter(w => w === '#1 trial: skipped on 2222222; the pass on 1111111 carries to it, the change since touches docs only (docs/x.md)').length === 1, [r.log.filter(l => /trial/.test(l)), r.res.warnings])
+  const BLOCK = '**Trial** on `1111111`, carried to `2222222` (no trial ran on it: the change since touches docs only), mode `checks`: checks 1/1 pass.'
+  check('#225 docs: the PR trial block names the head the trial ran on and the head it carries to', r.find(/bot r1: push$/).prompt.includes(BLOCK), r.find(/bot r1: push$/).prompt)
+  check('#225 docs: the merge gate reads the carried pass on the PR head and merges', r.q(1).result === 'merged' && r.has(/after: merge$/), r.q(1).line)
+  // A second bot-fix round on the same carried head logs and warns nothing again.
+  const twice = await run(ONE, CH, tail.concat(botRules([[/bot-fix r\d+: diff$/, diff(['docs/x.md'])], [/bot-fix r1: grumpy-code-reviewer$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Doc gap', where: { file: 'docs/x.md', line: 3 } }] }], [/bot-fix fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }]])))
+  check('#225 docs: a later round on the carried head runs no trial and repeats no skip line', twice.has(/bot-fix r2: /) && !twice.has(/trial [2-9]: /) && twice.log.filter(l => /trial skipped/.test(l)).length === 1 && twice.res.warnings.filter(w => /trial: skipped/.test(w)).length === 1, [twice.log.filter(l => /trial/.test(l)), twice.calls.map(c => c.label)])
+  // The merge gate: a carried pass has the PR head as its head (trialIn gives status and head), so it counts.
+  const mc = P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['docs/x.md'], limits: [], trial: { status: 'pass', head: H2, flaky: 0, lineOk: true }, head: H2 })
+  check('#225 mergeDecision: a pass carried to the PR head merges; the old pass head alone does not', mc.merge && !P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['docs/x.md'], limits: [], trial: { status: 'pass', head: H1 }, head: H2 }).merge, mc)
+  check('#225 trialMarkdown: a plain pass keeps its header', /^\*\*Trial\*\* on `1111111`, mode `checks`: s\.$/m.test(P.trialMarkdown({ skipped: false, status: 'pass', head: H1, evidence: [{ summary: 's', checks: [], steps: [], scroll: [], shots: [] }] }, Object.assign(CHK([]), { trial: { mode: 'checks' } }))))
+  // The charter switch.
+  const off = await run(ONE, Object.assign({ trial: { docs_carry: false } }, CH), tail.concat(botRules([[/bot-fix r1: diff$/, diff(['docs/x.md'])]])))
+  check('#225 charter: trial.docs_carry false runs the trial', off.has(/trial 2: runner$/) && !off.log.some(l => /trial skipped/.test(l)), off.calls.map(c => c.label))
+  check('#225 charter: trial.docs_carry defaults to true, is strict and a known key', P.DEFAULTS.trial.docs_carry === true && P.CHARTER_KEYS.includes('trial.docs_carry') && P.resolveCharter({ trial: { docs_carry: 'no' } }).charter.trial.docs_carry === false && P.resolveCharter({ trial: { docs_carry: 'no' } }).warnings.length === 1 && P.resolveCharter({ trial: { docs_carry: false } }).warnings.length === 0)
+  // A code file since the pass runs the trial.
+  const code = await run(ONE, CH, tail.concat(botRules([[/bot-fix r1: diff$/, diff(['docs/x.md', 'src/a.js'])]])))
+  check('#225 code: a code file since the passed head runs the trial in the bot-fix round, with no skip line', code.idx(/trial 2: runner$/) > code.idx(/bot-fix r1: diff$/) && code.idx(/trial 2: runner$/) < code.idx(/bot r1: push$/) && !code.log.some(l => /trial skipped/.test(l)) && !code.res.warnings.some(w => /trial: skipped/.test(w)) && code.q(1).result === 'merged', code.calls.map(c => c.label))
+  // Fail safe: every missing or disagreeing answer runs the trial.
+  for (const [name, d] of [
+    ['the pass head is not an ancestor', p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: false })],
+    ['no git answer at all', diff(null)],
+    ['a list with no pass_ancestor answer', p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: undefined })],
+    ['a pass_ancestor answer with no since_pass list', p => Object.assign(diff(['docs/x.md'])(p), { since_pass: undefined })],
+    ['an empty since_pass list', diff([])],
+    // The !isProtected guard in docsOnly is a defence for a future protected docs text path; docs/CODEOWNERS already fails on its extension.
+    ['a protected path that is not docs text (docs/CODEOWNERS)', diff(['docs/CODEOWNERS'])],
+    ['a test file', diff(['tests/a.test.js'])],
+    ['a path outside the worktree that relFiles drops', diff(['docs/x.md', '/tmp/cq/issue-1/notes.md'])],
+    ['no head from git', p => Object.assign(diff(['docs/x.md'])(p), { head: undefined })],
+    ['a bot-fix range with code although since_pass is docs only', p => Object.assign(diff(['docs/x.md'])(p), { files: ['docs/x.md', 'src/a.js'] })],
+  ]) {
+    const f = await run(ONE, CH, tail.concat(botRules([[/bot-fix r1: diff$/, d]])))
+    check(`#225 fail safe: ${name} runs the trial`, f.has(/trial 2: runner$/) && !f.log.some(l => /trial skipped/.test(l)), f.calls.map(c => c.label))
+  }
+  // Mode full: a docs file in user_paths is user-facing, so the trial runs; one outside user_paths carries the pass.
+  for (const [up, runs] of [[['docs'], true], [['src/app'], false]]) {
+    const f = await run(ONE, Object.assign({ checks: { commands: ['npm test'] }, trial: Object.assign({}, FULL_T, { user_paths: up }) }, MERGE), tail.concat(botRules([[/bot-fix r1: diff$/, diff(['docs/x.md'])]])))
+    check(`#225 full mode, user_paths ${JSON.stringify(up)}: ${runs ? 'the trial runs' : 'the pass carries'}`, f.has(/trial 2: (runner|tester)$/) === runs && f.log.some(l => /trial skipped/.test(l)) === !runs, f.calls.map(c => c.label))
+  }
+  // No earlier pass: the build trial fails, the fix touches docs only, and the trial still runs.
+  const R1 = [[/build fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }], [/build r2: diff$/, diff(['docs/x.md'])]]
+  const nopass = await run(ONE, CHK(['npm test']), R1.concat([[/trial 1: runner$/, failReport160]]))
+  check('#225 no pass: a docs-only fix after a failed trial still runs the trial, and the diff step asks no since_pass', nopass.has(/trial 2: runner$/) && !/since_pass/.test(nopass.find(/build r2: diff$/).prompt) && !nopass.log.some(l => /trial skipped/.test(l)), nopass.calls.map(c => c.label))
+  // A pass that its files step rejected is never carried.
+  const filesRej = await run(ONE, CHK(['npm test']), R1.concat([[/trial 1: files$/, { verdict: 'REJECT', findings: [{ severity: 'high', what: 'report differs', where: { section: 'trial:report' } }] }]]))
+  check('#225 files REJECT: the pass is not carried; the next round runs the trial', filesRej.has(/trial 2: runner$/) && !/since_pass/.test(filesRej.find(/build r2: diff$/).prompt), filesRej.calls.map(c => c.label))
+  // Build stage: a docs-only fix after a pass carries it; the correctness reviewer runs the checks once.
+  const bld = await run(ONE, CHK(['npm test']), R1.concat(R2))
+  const c2 = bld.find(/build r2: correctness$/)
+  check('#225 build: a docs-only build fix after a pass runs no trial; the correctness reviewer is told to run the checks once', !bld.has(/trial 2: /) && !!c2 && /Run the local checks once/.test(c2.prompt) && bld.log.includes('#1 build r2: trial skipped on 2222222: the change since the pass on 1111111 touches docs only (docs/x.md)'), bld.calls.map(c => c.label))
+  // Build stage: the fixer reports a code file although since_pass is docs only: the trial runs.
+  const lied = await run(ONE, CHK(['npm test']), [[/build fix r1$/, { head: H2, outcomes: [], files_touched: ['src/a.js'] }], [/build r2: diff$/, diff(['docs/x.md'])]].concat(R2))
+  check('#225 build: a fixer list with code runs the trial', lied.has(/trial 2: runner$/) && !lied.log.some(l => /trial skipped/.test(l)), lied.calls.map(c => c.label))
+  // A newer failed trial drops the older pass: pass on H1, a trial on H2 runs (no ancestry) and fails, then a docs-only H3 runs the trial.
+  const H3d = p => Object.assign(diff(['docs/x.md'])(p), { head: H3 })
+  const newer = await run(ONE, CHK(['npm test']), [
+    [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }], [/build fix r2$/, { head: H3, outcomes: [], files_touched: ['docs/x.md'] }],
+    [/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: false })], [/build r3: diff$/, H3d], [/trial 2: runner$/, failReport160]].concat(R2))
+  check('#225 newer fail: a failed trial after the pass drops it, so the next docs-only head runs the trial and asks no since_pass', newer.has(/trial 3: runner$/) && !/since_pass/.test(newer.find(/build r3: diff$/).prompt) && !newer.log.some(l => /trial skipped/.test(l)), newer.calls.map(c => c.label))
+  // SEC-6: a head-blocked trial with failed checks drops the older pass too.
+  const blk = await run(ONE, CHK(['npm test']), [
+    [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }], [/build fix r2$/, { head: H3, outcomes: [], files_touched: ['docs/x.md'] }],
+    [/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: false })], [/build r3: diff$/, H3d],
+    [/trial [23]: runner$/, p => Object.assign(failReport160(p), { head: H9, status_line: `TRIAL status fail checks=0/1 shots=0 head=${H9}` })],
+    [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]].concat(R2))
+  check('#225 head-blocked fail: a head-blocked trial with failed checks drops the pass, so the next docs-only head runs the trial', blk.res.warnings.includes('#1 trial 3: blocked: the trial head is not the git head') && blk.has(/trial 4: runner$/) && !blk.log.some(l => /trial skipped/.test(l)), blk.calls.map(c => c.label))
+  // SEC-6: a head-blocked trial with no findings keeps the older pass, so the next docs-only head carries it.
+  const blk0 = await run(ONE, CHK(['npm test']), [
+    [/build fix r1$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }], [/build fix r2$/, { head: H3, outcomes: [], files_touched: ['docs/x.md'] }],
+    [/build r2: correctness$/, REJ160], [/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { pass_ancestor: false })], [/build r3: diff$/, H3d],
+    [/trial [23]: runner$/, p => Object.assign(passReport(p), { head: H9, status_line: `TRIAL status pass checks=1/1 shots=0 head=${H9}` })],
+    [/trial: head$/, p => ({ head: H2, branch: BR(p), descends: true })]].concat(R2))
+  check('#225 head-blocked, no findings: the pass is kept, so the next docs-only head carries it', blk0.res.warnings.includes('#1 trial 3: blocked: the trial head is not the git head') && blk0.log.some(l => /build r3: trial skipped on/.test(l)), [blk0.res.warnings, blk0.log.filter(l => /trial/.test(l))])
+  // A round on the pass head itself (the fix made no commit) carries nothing and runs no trial.
+  const same = await run(ONE, CHK(['npm test']), [[/build r2: diff$/, p => Object.assign(diff(['docs/x.md'])(p), { head: H1 })], [/build fix r1$/, { head: H1, outcomes: [], files_touched: ['docs/x.md'] }]].concat(R2))
+  check('#225 same head: a round on the pass head carries nothing and runs no new trial', !same.log.some(l => /trial skipped/.test(l)) && !same.has(/trial 2: /), same.calls.map(c => c.label))
+  // A sync pass has no trial-files step, so it is never carried: a docs-only bot fix after the sync runs the trial, and no files step runs on a carried copy.
+  const sync = await run(ONE, CH, [
+    [/bot wait (\d+)$/, (p, k, m) => ({ found: true, head: [H1, H5, H2][Number(m[1]) - 1] || H2, review_id: `${m[1]}0${m[1]}`, reviews: Number(m[1]) })],
+    [/bot read (\d+)$/, (p, k, m) => {
+      const n = Number(m[1])
+      if (n === 2) return { found: true, round: 2, verdict: 'REJECT', findings: [BF('Doc typo', 'medium')], files: ['src/a.js'], head: H5 }
+      return { found: true, round: n, verdict: 'APPROVE', findings: [], files: ['src/a.js', 'docs/x.md'], head: n === 1 ? H1 : H2 }
+    }],
+    [/triage$/, triageAll('fix')],
+    [/sync: merge$/, (p, k) => (k === 1 ? SYM : { state: 'current', head: H2 })],
+    [/bot fix r\d+$/, { head: H2, outcomes: [], files_touched: ['docs/x.md'] }],
+    [/bot-fix r\d+: diff$/, p => Object.assign({ files: ['docs/x.md'], head: H2, branch: BR(p), descends: true, stash: [] }, /since_pass/.test(p) ? { since_pass: ['docs/x.md'], pass_ancestor: true } : {})],
+    [/bot r\d+: push$/, { head: H2, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
+    [/after: merge check$/, MCK({ head: H2, changed: 2, files: ['src/a.js', 'docs/x.md'] })],
+  ])
+  check('#225 sync pass: a docs-only bot fix after the sync runs the trial, no files step on a carried copy, no skip line, and the quest merges',
+    sync.has(/trial 2: runner$/) && sync.has(/trial 3: runner$/) && !sync.has(/trial 2: files$/) && !sync.log.some(l => /trial skipped/.test(l)) && sync.q(1).result === 'merged', [sync.q(1).result, sync.calls.map(c => c.label)])
+}])
+
+// ---------- #222: a PR that a person merges or closes, and the script-decided bot wait ----------
+cases_.push(['#222: waitNext decides when a bot wait ends', async () => {
+  const T0 = { used: 0, slice: 10, n: 0, graced: false, grace: false }
+  const W = (w, t = T0, max = 60, el) => P.waitNext(w, t, max, el)
+  const O = o => Object.assign({ found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }, o)
+  check('waitNext: no result -> timeout', W(null).end === 'timeout')
+  check('waitNext: MERGED -> merged, also with found true', W(O({ pr_state: 'MERGED' })).end === 'merged' && W(O({ pr_state: 'MERGED', found: true })).end === 'merged')
+  check('waitNext: closed (any case, spaces) -> closed', W(O({ pr_state: ' closed ' })).end === 'closed')
+  check('waitNext: found -> found', W(O({ found: true })).end === 'found')
+  for (const st of ['DRAFT', '', 'gh: HTTP 502', undefined]) check(`waitNext: state ${JSON.stringify(st)} goes on like OPEN`, W(O({ pr_state: st })).next === 10)
+  // PERF-2: missing or inconsistent counts decide nothing; the wait goes on within bot.wait_minutes.
+  for (const [n, o] of [['no counts at all', { runs: undefined, running: undefined }], ['no running', { running: undefined }], ['running above runs', { runs: 1, running: 2 }], ['negative runs', { runs: -1 }], ['fractional', { running: 0.5 }], ['zero runs, no running', { runs: 0, running: undefined }]]) {
+    const d = W(O(o))
+    check(`waitNext: ${n} -> another slice, no decision`, d.next === 10 && d.why === 'no run counts' && d.t.graced === false, d)
+  }
+  check('waitNext: unknown counts at the wait_minutes cap -> timeout', W(O({ runs: undefined }), Object.assign({}, T0, { used: 50 })).end === 'timeout')
+  check('waitNext: no matching run after 10 minutes -> no-run', W(O({ runs: 0, running: 0 })).end === 'no-run')
+  const run1 = W(O({}))
+  check('waitNext: a running run -> another 10-minute slice', run1.next === 10 && run1.t.used === 10 && run1.t.n === 1 && run1.t.graced === false, run1)
+  // PERF-1: real minutes from the clock text, at most the planned slice.
+  const short = W(O({ runs: 0, running: 0 }), T0, 60, 0.5)
+  check('waitNext: a slice back after 30 s with no run -> charged 0.5 minutes, not no-run', short.next === 10 && short.t.used === 0.5, short)
+  check('waitNext: a slice that overran is charged its planned length', W(O({}), T0, 60, 25).t.used === 10)
+  check('waitNext: a negative or not-a-number elapsed falls back to the planned slice', W(O({}), T0, 60, -3).t.used === 10 && W(O({}), T0, 60, NaN).t.used === 10)
+  const late = W(O({}), Object.assign({}, T0, { used: 52.5 }), 60, 3)
+  check('waitNext: the next slice is cut to the whole minutes left', late.next === 5 && late.t.used === 55.5, late)
+  // PERF-4 / SEC-3: completed runs -> one grace slice per wait; completed again -> no-review.
+  const done1 = W(O({ running: 0 }), T0, 60, 2)
+  check('waitNext: every run completed (early return) -> one 5-minute grace slice', done1.next === 5 && done1.t.grace === true && done1.t.graced === true && done1.t.used === 2, done1)
+  check('waitNext: still completed after the grace slice -> no-review', W(O({ running: 0 }), done1.t).end === 'no-review')
+  const again = W(O({ runs: 2, running: 1 }), done1.t)
+  check('waitNext: a new run after the grace -> a 10-minute slice, no second grace', again.next === 10 && again.t.grace === false && again.t.graced === true && again.t.used === 7, again)
+  check('waitNext: completed again after the grace -> no-review at once', W(O({ runs: 2, running: 0 }), again.t).end === 'no-review')
+  const cap = W(O({}), Object.assign({}, T0, { used: 50 }))
+  check('waitNext: bot.wait_minutes reached -> timeout', cap.end === 'timeout' && /wait_minutes \(60\)/.test(cap.why), cap)
+  check('waitNext: the slice cap is ceil(wait_minutes / 10) + 2', P.waitSliceCap(60) === 8 && P.waitSliceCap(25) === 5 && P.waitSliceCap(5) === 3)
+  const sc = W(O({}), Object.assign({}, T0, { n: 7 }), 60, 0)
+  check('waitNext: the 8th slice at 60 minutes ends the wait (slice cap), however short the slices', sc.end === 'timeout' && /slice cap \(8\)/.test(sc.why), sc)
+  check('waitNext: the last slice is cut to the minutes left', W(O({}), T0, 15).next === 5)
+  check('waitNext: a full first slice measured at 9.6 minutes with no run -> no-run (CR-5)', W(O({ runs: 0, running: 0 }), T0, 60, 9.6).end === 'no-run' && W(O({ runs: 0, running: 0 }), T0, 60, 9.4).next === 1)
+  check('waitNext: wait_minutes 5 and no run -> timeout, not no-run', W(O({ runs: 0, running: 0 }), Object.assign({}, T0, { slice: 5 }), 5).end === 'timeout')
+}])
+cases_.push(['#222: a merged or closed PR stops the quest cleanly', async () => {
+  const MS = { state: 'current', pr_state: 'MERGED' }
+  const STATE = 'gh pr view 100 --json state --jq .state. If the command fails, run it once more; if it fails again, go on with the steps below. Only when it prints MERGED or CLOSED: return pr_state (the state as printed)'
+  // Before a sync (merge allowed): no sync push, no wait, no merge, no hand-over.
+  const s1 = await run(ONE, MERGE, [[/sync: merge$/, MS]])
+  const q1 = s1.q(1)
+  check('merged before a sync: already-merged, stop reason pr-merged, nothing after it', q1.result === 'already-merged' && q1.stop_reason === 'pr-merged' && !s1.has(/sync: (resolve|checks|push|undo)$/) && !s1.has(/bot wait 2$/) && !s1.has(/after: merge/) && !s1.has(/hand over$/), [q1, s1.calls.map(c => c.label)])
+  check('merged before a sync: the line and the log', q1.line === '#1 → already merged: PR #100 (merged while the quest ran; the quest stopped)' && q1.log.outcome === 'already-merged' && q1.log.stop_reason === 'pr-merged' && q1.log.unpushed_fixes === false && s1.log.some(l => l === '#1 sync: merge: PR #100 is merged; the quest stops'), [q1.line, q1.log, s1.log])
+  const sp = s1.find(/sync: merge$/).prompt
+  check('sync prompt: the PR state is read before step 1, and only MERGED or CLOSED stops', sp.includes(STATE) && sp.indexOf(STATE) < sp.indexOf('1. Run git') && sp.includes('Never return pr_state in any other case.'), sp)
+  // An agent that merged anyway and then saw the merged PR: still a clean stop, no push.
+  const s1b = await run(ONE, MERGE, [[/sync: merge$/, Object.assign({}, SYM, { pr_state: 'MERGED' })]])
+  check('merged before a sync, merge made anyway: already-merged, no checks and no push', s1b.q(1).result === 'already-merged' && !s1b.has(/sync: (checks|push)$/) && !s1b.has(/trial 2: runner$/), s1b.calls.map(c => c.label))
+  // Before the sync push: the merge commit stays local and is not an unpushed fix.
+  const s2 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pr_state: 'MERGED' }]])
+  check('merged before the sync push: already-merged, no wait 2, no hand-over, no unpushed fixes', s2.q(1).result === 'already-merged' && !s2.has(/bot wait 2$/) && !s2.has(/hand over$/) && !s2.has(/sync: undo$/) && s2.q(1).log.unpushed_fixes === false && s2.q(1).line === '#1 → already merged: PR #100 (merged while the quest ran; the quest stopped)', s2.q(1))
+  check('sync push prompt: the PR state is read before the push', /gh pr view 100 --json state --jq \.state[^\n]*push nothing, post nothing and stop\. Never return pr_state in any other case\.\nPush with/.test(s2.find(/sync: push$/).prompt), s2.find(/sync: push$/).prompt)
+  const s3 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pr_state: 'CLOSED' }]])
+  check('closed before the sync push: pr-closed, the next step and the unpushed-merge note, no unpushed fixes', s3.q(1).result === 'pr-closed' && s3.q(1).log.outcome === 'stopped' && s3.q(1).line.includes('stopped: pr-closed (PR #100). A person closed the PR while the quest ran.') && s3.q(1).line.includes('unpushed merge commit') && !/unpushed local commits/.test(s3.q(1).line) && s3.q(1).log.unpushed_fixes === false && !s3.has(/bot wait 2$/) && !s3.has(/hand over$/), s3.q(1).line)
+  // CR-1: a state the script does not know never looks like a push.
+  for (const st of ['gh: HTTP 502', 'unknown']) {
+    const o1 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pr_state: st }]])
+    check(`sync push with pr_state ${JSON.stringify(st)}: push-failed with the unpushed-merge note, no wait 2, no sync note`, o1.q(1).result === 'push-failed' && o1.q(1).line.includes('unpushed merge commit') && !o1.q(1).line.includes('merged main into the branch') && !o1.has(/bot wait 2$/) && o1.q(1).log.unpushed_fixes === false, o1.q(1).line)
+    const o2 = await run(ONE, {}, botRules([[/bot r1: push$/, { head: H2, pr_state: st }]]))
+    check(`bot push with pr_state ${JSON.stringify(st)}: push-failed, no wait 2, unpushed fixes noted`, o2.q(1).result === 'push-failed' && !o2.has(/bot wait 2$/) && o2.q(1).log.unpushed_fixes === true, o2.q(1))
+    const o3 = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pr_state: st }]])
+    check(`push unpushed with pr_state ${JSON.stringify(st)}: push-failed, no sync and no wait`, o3.q(1).result === 'push-failed' && !o3.has(/sync: merge$/) && !o3.has(/bot wait/), o3.calls.map(c => c.label))
+    const o4 = await run(ONE, MERGE, [[/sync: merge$/, { state: 'current', pr_state: st }]])
+    check(`sync merge with pr_state ${JSON.stringify(st)}: sync-failed, no merge`, o4.q(1).result === 'sync-failed' && !o4.has(/after: merge/), o4.q(1))
+    // At the hand-over nothing can be lost: the quest still hands over, and the line says the step changed nothing.
+    const o5 = await run(ONE, {}, [[/hand over$/, { ok: true, pr_state: st }]])
+    check(`hand-over with pr_state ${JSON.stringify(st)}: handed over with the unknown-state note`, o5.q(1).result === 'handed-over' && o5.q(1).line.includes('the hand-over read an unknown PR state and changed nothing: needs a person'), o5.q(1).line)
+  }
+  for (const st of ['OPEN', '']) {
+    const h = await run(ONE, {}, [[/hand over$/, { ok: true, pr_state: st }]])
+    check(`hand-over with pr_state ${JSON.stringify(st)}: handed over with no unknown-state note`, h.q(1).result === 'handed-over' && !h.q(1).line.includes('unknown PR state'), h.q(1).line)
+  }
+  for (const st of ['OPEN', 'open', '']) {
+    const ok2 = await run(ONE, MERGE, [onceSync(SYM), [/sync: push$/, { head: H5, pushed: true, on_remote: true, posted_at: '2026-01-01T01:00:00Z', pr_state: st }]])
+    check(`sync push with pr_state ${JSON.stringify(st)}: the push counts and wait 2 runs`, ok2.has(/bot wait 2$/) && ok2.q(1).result === 'merged', ok2.q(1))
+  }
+  // During a bot wait: no read, no sync, no hand-over.
+  const w1 = await run(ONE, MERGE, [[/bot wait 1$/, { found: false, pr_state: 'MERGED' }]])
+  check('merged during a bot wait: already-merged, no read, no sync, no hand-over', w1.q(1).result === 'already-merged' && w1.q(1).stop_reason === 'pr-merged' && !w1.has(/bot read/) && !w1.has(/sync: merge$/) && !w1.has(/hand over$/) && !w1.has(/after: merge/), w1.calls.map(c => c.label))
+  const wl = await run(ONE, MERGE, [[/bot wait 1$/, { found: false, pr_state: 'merged' }]])
+  check('merged (lower case) during a bot wait: already-merged', wl.q(1).result === 'already-merged' && !wl.has(/bot read/), wl.q(1))
+  const wp = w1.find(/bot wait 1$/).prompt
+  check('wait prompt: the PR state is read at the start and every 2 minutes, and gh pr view is an allowed command', wp.includes('Read the PR state with gh pr view 100 --json state --jq .state at the start of the slice and then about every 2 minutes') && wp.includes('run only gh pr view, gh run list'), wp)
+  const w2 = await run(ONE, MERGE, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }], [/bot wait 1: slice 2$/, { found: false, pr_state: 'MERGED' }]])
+  check('merged in a later slice of a bot wait: already-merged, no third slice, no read', w2.q(1).result === 'already-merged' && w2.has(/bot wait 1: slice 2$/) && !w2.has(/slice 3$/) && !w2.has(/bot read/), w2.calls.map(c => c.label))
+  const w3 = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'CLOSED' }]])
+  check('closed during a bot wait: pr-closed, no read, no sync, no hand-over', w3.q(1).result === 'pr-closed' && !w3.has(/bot read/) && !w3.has(/sync: merge$/) && !w3.has(/hand over$/) && /Reopen it and run \/chaos:quest again/.test(w3.q(1).line), w3.q(1).line)
+  // CR-1 scenario 2: one failed state read in a slice does not end the wait.
+  const w4 = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: '' }]])
+  check('a slice with an empty state and no counts: the wait goes on to slice 2 and finds the review', w4.has(/bot wait 1: slice 2$/) && w4.has(/bot read 1$/) && w4.q(1).result === 'handed-over' && w4.log.some(l => l === '#1 bot wait 1: slice 1 gave no run counts; the wait goes on'), [w4.calls.map(c => c.label), w4.log])
+  // Before the push of a bot round: the fixes stay local; the PR is merged (SEC-1: the line says so).
+  const b1 = await run(ONE, {}, botRules([[/bot r1: push$/, { head: H2, pr_state: 'MERGED' }]]))
+  check('merged before a bot round push: already-merged, no second wait', b1.q(1).result === 'already-merged' && b1.has(/bot r1: push$/) && !b1.has(/bot wait 2$/), b1.calls.map(c => c.label))
+  check('merged before a bot round push: the line names the unpushed fix commits', b1.q(1).log.unpushed_fixes === true && b1.q(1).line.startsWith('#1 → already merged: PR #100 (merged while the quest ran; the quest stopped); unpushed local commits after 111111111: the merged PR does not hold them: needs a person'), b1.q(1).line)
+  check('bot push prompt: the PR state is read before step 1', /gh pr view 100 --json state --jq \.state[^\n]*Never return pr_state in any other case\.\n1\. Push/.test(b1.find(/bot r1: push$/).prompt))
+  // A resumed quest with unpushed commits: the push step finds the PR merged.
+  const u1 = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }], {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H5, pr_state: 'MERGED' }]])
+  check('merged before a push of unpushed commits: already-merged, no sync and no wait', u1.q(1).result === 'already-merged' && !u1.has(/sync: merge$/) && !u1.has(/bot wait/), u1.calls.map(c => c.label))
+  check('push unpushed prompt: the PR state is read before the push', /gh pr view 7 --json state --jq \.state[^\n]*push nothing, post nothing and stop\. Never return pr_state in any other case\.\nPush branch/.test(u1.find(/bot: push unpushed$/).prompt), u1.find(/bot: push unpushed$/).prompt)
+  // CR-4: the hand-over reads the state too (merge off: a person merged right after the approve).
+  const h1 = await run(ONE, {}, [[/after: hand over$/, { ok: true, pr_state: 'MERGED' }]])
+  check('merged before the hand-over: already-merged, not handed-over', h1.q(1).result === 'already-merged' && h1.q(1).stop_reason === 'pr-merged', h1.q(1))
+  check('hand-over prompt: the PR state is read first', h1.find(/after: hand over$/).prompt.includes(STATE) && h1.find(/after: hand over$/).prompt.indexOf(STATE) < h1.find(/after: hand over$/).prompt.indexOf('Hand PR #100 over'), h1.find(/after: hand over$/).prompt)
+  // TT-1: the schemas carry the fields the script reads.
+  for (const [x, re] of [[s2, /sync: merge$/], [s2, /sync: push$/], [b1, /bot r1: push$/], [u1, /bot: push unpushed$/], [h1, /after: hand over$/]]) check(`schema: ${re} has pr_state`, 'pr_state' in x.find(re).opts.schema.properties, x.find(re).opts.schema)
+  const ws = w2.find(/bot wait 1$/).opts.schema.properties
+  check('schema: bot wait has pr_state, runs and running, and no no_run', ['pr_state', 'runs', 'running'].every(k => k in ws) && !('no_run' in ws), Object.keys(ws))
+  // TT-2: a merged first quest makes the next quest of the group fetch the base branch.
+  const two = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 bot wait 1$/, { found: false, pr_state: 'MERGED' }]], { sequential: true })
+  check('a quest merged by a person: the next quest in its group fetches main, no overlaps hint', two.q(1).result === 'already-merged' && two.find(/#2 worktree$/).prompt.includes('fetch origin main: an earlier quest in this batch merged') && !two.q(2).overlaps, [two.q(2).overlaps, two.find(/#2 worktree$/).prompt.slice(0, 600)])
+  // An OPEN state goes on as before.
+  const ok1 = await run(ONE, MERGE, [[/sync: merge$/, { state: 'current', pr_state: 'OPEN' }]])
+  check('an OPEN PR state: the quest merges as before', ok1.q(1).result === 'merged', ok1.q(1))
+}])
+cases_.push(['#222: merge.allowed false does not sync after the bot', async () => {
+  const off = await run(ONE)
+  check('merge off, approve: no sync, a hand-over', off.count(/sync: merge$/) === 0 && off.q(1).result === 'handed-over' && off.q(1).stop_reason === 'approved', off.calls.map(c => c.label))
+  const offKL = await run(ONE, {}, [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])
+  check('merge off, known-limits: no sync, a hand-over', offKL.count(/sync: merge$/) === 0 && offKL.q(1).result === 'handed-over' && offKL.q(1).stop_reason === 'known-limits', offKL.calls.map(c => c.label))
+  const offNB = await run(ONE, { bot: { enabled: false } })
+  check('merge off, no bot: no sync, a hand-over', offNB.count(/sync: merge$/) === 0 && offNB.q(1).result === 'handed-over', offNB.calls.map(c => c.label))
+  const offStr = await run(ONE, { merge: { allowed: 'true' } })
+  check('merge.allowed "true" (a string, not a merge): no sync', offStr.count(/sync: merge$/) === 0, offStr.calls.map(c => c.label))
+  const on = await run(ONE, MERGE)
+  check('merge on, approve: one sync before the merge', on.count(/sync: merge$/) === 1 && on.idx(/sync: merge$/) < on.idx(/after: merge$/) && on.q(1).result === 'merged', on.calls.map(c => c.label))
+  // The bot-timeout sync is not an after-stage sync: it still runs with merge off.
+  const to = await run(ONE, {}, [[/bot wait \d+$/, null]])
+  check('merge off, bot timeout: the sync that restarts the bot still runs', to.count(/sync: merge$/) === 1 && to.q(1).result === 'bot-timeout', to.calls.map(c => c.label))
+}])
+cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () => {
+  const SLOW = { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }
+  const ST = (s, o) => Object.assign({ started_at: s, at: s }, o)
+  const r = await run(ONE, {}, [[/bot wait 1$/, ST('2026-01-01T00:30:00Z', SLOW)]])
+  const s1 = r.find(/bot wait 1$/).prompt, s2 = r.find(/bot wait 1: slice 2$/).prompt
+  check('slices: a running bot run -> a second slice of wait 1, then the read', r.count(/bot wait 1(: slice \d+)?$/) === 2 && r.idx(/bot wait 1: slice 2$/) < r.idx(/bot read 1$/) && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
+  check('slices: slice 2 counts the runs since the started_at of slice 1', s2.includes('created at or after 2026-01-01T00:30:00Z minus 60 seconds') && s1.includes('created at or after the time you started this wait minus 60 seconds'), s2)
+  check('slices: slice 1 lasts 10 minutes and slice 2 the minutes left, on haiku', s1.includes('for 10 minutes') && s2.includes('for 10 minutes') && r.find(/bot wait 1: slice 2$/).opts.model === 'haiku', s2)
+  // TT-5 (c): a later slice's own started_at does not move the time filter.
+  const r3 = await run(ONE, {}, [[/bot wait 1$/, ST('2026-01-01T00:30:00Z', SLOW)], [/bot wait 1: slice 2$/, ST('2026-01-01T00:40:00Z', SLOW)]])
+  check('slices: slice 3 still names the start of slice 1', r3.find(/bot wait 1: slice 3$/).prompt.includes('created at or after 2026-01-01T00:30:00Z minus 60 seconds') && !r3.find(/bot wait 1: slice 3$/).prompt.includes('00:40:00Z'), r3.calls.map(c => c.label))
+  // PERF-4: an early return for completed runs, then one grace slice that does not return early for them.
+  const DONE = { found: false, pr_state: 'OPEN', runs: 1, running: 0, reviews: 0 }
+  const d = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, DONE]])
+  const g = d.find(/bot wait 1: slice 2$/).prompt
+  check('slices: every run completed -> one 5-minute grace slice, then the wait ends (no-review)', g.includes('for 5 minutes') && !g.includes('every matching run has status completed') && s1.includes('or as soon as there is at least one matching run and every matching run has status completed') && !d.has(/bot wait 1: slice 3$/) && !d.has(/bot read/) && d.log.some(l => l === '#1 bot wait 1: ended after 2 slices: no-review (every bot run ended with no review)'), [d.calls.map(c => c.label), d.log])
+  check('slices: a no-review end is a bot timeout, and the line says why', d.q(1).result === 'bot-timeout' && d.q(1).line === '#1 → stopped: no bot review on PR #100 (the wait ended: every bot run ended with no review). Run /chaos:quest again to continue from the open PR.', d.q(1).line)
+  const cap = await run(ONE, { bot: { wait_minutes: 25 } }, [[/bot wait 1(: slice \d+)?$/, SLOW]])
+  check('slices: bot.wait_minutes 25 -> slices of 10, 10 and 5 minutes, then bot-timeout', cap.count(/bot wait 1(: slice \d+)?$/) === 3 && cap.find(/bot wait 1: slice 3$/).prompt.includes('for 5 minutes') && cap.q(1).result === 'bot-timeout' && cap.log.some(l => /bot wait 1: ended after 3 slices: timeout \(bot.wait_minutes \(25\) reached\)/.test(l)) && cap.q(1).line.includes('(the wait ended: bot.wait_minutes (25) reached)'), [cap.calls.map(c => c.label), cap.log])
+  // TT-5 (b): a short wait starts with a short slice.
+  const w5 = await run(ONE, { bot: { wait_minutes: 5 } })
+  check('slices: bot.wait_minutes 5 -> the first slice is 5 minutes', w5.find(/bot wait 1$/).prompt.includes('for 5 minutes'), w5.find(/bot wait 1$/).prompt.slice(0, 900))
+  const nr = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0 }]])
+  check('slices: no matching run in the first slice -> the script posts the one re-run comment', nr.has(/bot rerun 1$/) && !nr.has(/bot wait 1: slice 2$/) && nr.has(/bot wait 2$/), nr.calls.map(c => c.label))
+  // PERF-1: a slice that came back after 30 s with no run is not a no-run.
+  const quick = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0, started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:30Z' }]])
+  const quick20 = await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0, started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:20Z' }]])
+  check('slices: a 20-second slice with no run -> another slice, no re-run', quick20.has(/bot wait 1: slice 2$/) && !quick20.has(/bot rerun/), quick20.calls.map(c => c.label))
+  // PERF-7: a no-run slice of 9.4 minutes is followed by a 1-minute slice, not a 10-minute one.
+  const topUp = P.waitNext({ found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0 }, { used: 0, slice: 10, n: 0, graced: false, grace: false }, 60, 9.4)
+  check('waitNext: a 9.4-minute slice with no run -> a 1-minute slice, then no-run', topUp.next === 1 && P.waitNext({ found: false, pr_state: 'OPEN', runs: 0, running: 0 }, topUp.t, 60, 1).end === 'no-run', topUp)
+  // SEC-4 with PERF-7: quick no-run slices are charged their real time and stop at the slice cap, never a re-run.
+  const q20all = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, { found: false, pr_state: 'OPEN', runs: 0, running: 0, reviews: 0, started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:20Z' }]])
+  check('slices: 20-second no-run slices stop at the slice cap of 8, no re-run', q20all.count(/bot wait 1(: slice \d+)?$/) === 8 && !q20all.has(/bot rerun/) && q20all.q(1).result === 'bot-timeout', q20all.calls.map(c => c.label))
+  check('slices: a 30-second slice with no run -> another slice, no re-run', quick.has(/bot wait 1: slice 2$/) && !quick.has(/bot rerun/) && quick.has(/bot read 1$/), quick.calls.map(c => c.label))
+  // PERF-6: stamps that give 0 seconds, on a slice that did not return for completed runs: charged the planned 10 minutes.
+  const zero = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, ST('2026-01-01T00:30:00Z', SLOW)]])
+  check('slices: zero-second stamps on running runs -> 6 slices by wait_minutes, not the cap', zero.count(/bot wait 1(: slice \d+)?$/) === 6 && zero.log.some(l => /timeout \(bot.wait_minutes \(60\) reached\)/.test(l)), zero.calls.map(c => c.label))
+  const zeroDone = await run(ONE, { bot: { wait_minutes: 18 } }, [[/bot wait 1$/, ST('2026-01-01T00:30:00Z', DONE)], [/bot wait 1: slice 2$/, Object.assign({ started_at: '2026-01-01T00:30:10Z', at: '2026-01-01T00:35:10Z' }, SLOW)]])
+  check('slices: a quick early return for completed runs is charged its real time', zeroDone.has(/bot wait 1: slice 2$/) && zeroDone.find(/bot wait 1: slice 2$/).prompt.includes('for 5 minutes') && zeroDone.find(/bot wait 1: slice 3$/).prompt.includes('for 10 minutes') && !zeroDone.find(/bot wait 1: slice 3$/).prompt.includes('for 3 minutes'), zeroDone.calls.map(c => c.label))
+  check('wait prompt: an early return for completed runs polls the reviews once more first (CR-6)', s1.includes('then run the poll command once more first'), s1)
+  const six = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, SLOW]])
+  check('slices: the default bot.wait_minutes (60) gives 6 slices of running runs', six.count(/bot wait 1(: slice \d+)?$/) === 6 && six.q(1).result === 'bot-timeout', six.calls.map(c => c.label))
+  // Slices that come back after 40 seconds each: the slice cap still holds.
+  const ALT = Object.assign({ started_at: '2026-01-01T00:30:00Z', at: '2026-01-01T00:30:40Z' }, SLOW)
+  const fast = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, ALT]])
+  check('slices: 40-second slices stop at the cap of 8', fast.count(/bot wait 1(: slice \d+)?$/) === 8 && fast.q(1).result === 'bot-timeout' && fast.log.some(l => /slice cap \(8\) reached/.test(l)), fast.calls.map(c => c.label))
+  // TT-3: the limits are checked before each later slice.
+  const base = await run(ONE, {}, [[/bot wait 1$/, SLOW]])
+  const lim = await run(ONE, { budget: { max_agents_per_quest: before(base, /#1 bot wait 1: slice 2$/) + R_() - 1 } }, [[/bot wait 1$/, SLOW]])
+  check('slices: a budget limit between slice 1 and slice 2 stops the quest before slice 2', base.has(/bot wait 1: slice 2$/) && lim.has(/bot wait 1$/) && !lim.has(/bot wait 1: slice 2$/) && lim.q(1).result === 'budget', [lim.q(1).result, lim.calls.map(c => c.label).slice(-4)])
 }])
 
 for (const [name, fn] of cases_) {

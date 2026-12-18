@@ -10,6 +10,7 @@
 # example.test and 127.0.0.1.
 # Test processes carry the run token, so two copies can run at once (#174).
 # Each copy reserves its app port, so two copies never share a port (#185).
+# The reservation folder is TRIAL_PORT_DIR, default ${TMPDIR:-/tmp}/chaos-trial-ports-<uid>.
 # ============================================================================
 set -uo pipefail
 # Tests only (#185): names a function that gives pick_port its candidate ports. Cleared, so a value in the environment never reaches a real run.
@@ -117,16 +118,27 @@ left() { [ -n "$(matches "$1")" ]; }
 # GONE_SECONDS (default 20, read at call time), so a slow machine gets the same time, not the same count
 # of tries (#163). Shared budget: after the first gone that reaches its deadline, later calls in this copy
 # wait at most 5 s (GONE_SPENT=1), so a leak at every site costs about 20 + 8 x 5 s.
+# The first time-out prints "gone: budget spent at <name> ..." (#193). A later time-out names that first wait,
+# because a later fail on the short wait may only follow from it. Read the first one first.
 # Rule: a gone target sleeps at least GONE_SECONDS + 10 s, so a process that trial.sh really leaves behind
 # is still alive at the deadline. The only exceptions are the two controls of "gone: waits by the clock",
 # which wait for a process to end on purpose.
 GONE_SPENT=""
+GONE_FIRST="" # the name of the first wait that timed out; set only together with GONE_SPENT
 gone() {
   local limit="${GONE_SECONDS:-20}" end
   [ -n "$GONE_SPENT" ] && [ "$limit" -gt 5 ] && limit=5
   end=$(( $(date +%s) + limit ))
   while left "$1"; do
-    [ "$(date +%s)" -ge "$end" ] && { GONE_SPENT=1; return 1; }
+    if [ "$(date +%s)" -ge "$end" ]; then
+      if [ -z "$GONE_SPENT" ]; then
+        echo "gone: budget spent at $1 after $limit s; later waits get at most 5 s"
+        GONE_SPENT=1; GONE_FIRST="$1"
+      else
+        echo "gone: $1 still runs after $limit s; it may follow from the budget spent at $GONE_FIRST"
+      fi
+      return 1
+    fi
     sleep 0.25
   done
   return 0
@@ -420,14 +432,16 @@ ln -s "$$" "$PD/41008"; PORT_DIR="$PD" PORT_OK=0 release_ports
 if [ -L "$PD/41008" ]; then ok; else bad "port: an unsafe folder: release removes nothing"; fi
 rm -f "$PD/41008"
 # Negative control for own_app: an app that serves another copy's token on a port of this copy.
-QHELD=1; Q="$(pick_port)" || { bad "port: negative control: no port reserved (exit $?)"; QHELD=0; Q="$(free_port)"; }
+QHELD=1; Q="$(pick_port)" || { bad "port: negative control: no port reserved (exit $?)" "later port cases may fail because of this"; QHELD=0; Q="$(free_port)"; }
 mkdir -p "$WORK/other"; printf '%s' "$OTHER_TOK" > "$WORK/other/copy.$TOK"
 (cd "$WORK/other" && exec python3 -m http.server --bind 127.0.0.1 "$Q") >/dev/null 2>&1 & QPID=$!; PIDS="$PIDS $QPID"
-END=$(( $(date +%s) + 15 )); GOT=""
+# The wait stops early when the server has ended (#204): it will never answer, so more waiting cannot help.
+END=$(( $(date +%s) + 15 )); GOT=""; QDIED=0
 while [ "$(date +%s)" -lt "$END" ]; do
-  GOT="$(app_token "$Q" 1)"; [ "$GOT" = "$OTHER_TOK" ] && break; sleep 0.1
+  GOT="$(app_token "$Q" 1)"; [ "$GOT" = "$OTHER_TOK" ] && break; alive "$QPID" || { QDIED=1; break; }; sleep 0.1
 done
-if [ "$GOT" != "$OTHER_TOK" ]; then bad "port: negative control: the other app did not answer"
+if [ "$GOT" != "$OTHER_TOK" ] && [ "$QDIED" = 1 ]; then bad "port: negative control: the other app's server ended before it answered" "port $Q"
+elif [ "$GOT" != "$OTHER_TOK" ]; then bad "port: negative control: the other app did not answer in 15 s"
 else own_app "$Q"; RC=$?; [ "$RC" -eq 1 ] && ok || bad "port: another copy's app is not this copy's app" "own_app exit $RC, want 1"; fi
 # Remove only a link this copy made: a fallback Q from free_port may be held by another copy.
 kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; [ "$QHELD" = 1 ] && rm -f "$PORT_DIR/$Q"
@@ -438,7 +452,7 @@ mkdir -m 755 "$WORK/wide"
 if port_dir_ok "$WORK/wide" && [ "$(ls -ld "$WORK/wide" | cut -c1-10)" = "drwx------" ]; then ok; else bad "port: a 755 reservation folder ends at mode 700" "$(ls -ld "$WORK/wide" | cut -c1-10)"; fi
 
 # ---------- app and checks ----------
-P="$(pick_port)" || { bad "port: no port reserved (exit $?)" "${PORT_DIR##*/}"; P="$(free_port)"; }
+P="$(pick_port)" || { bad "port: no port reserved (exit $?)" "${PORT_DIR##*/}; later app and port cases may fail because of this"; P="$(free_port)"; }
 new_case
 printf '%s' "$TOK" > "$C/wt/copy.$TOK"
 arg "start=python3 -m http.server --bind 127.0.0.1 $P"; arg "ready=http://127.0.0.1:$P/"; arg "url=http://127.0.0.1:$P/"
@@ -532,14 +546,19 @@ if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:fail:[0-9]+'; then ok; else 
 # ---------- again: one more run of a failed check (#163) ----------
 rows() { awk -F'\t' '{ printf "%s:%s:%s:%s,", $1, $2, NF, $4 }' "$C/t/runs/1/checks.tsv" 2>/dev/null; }
 same_rows() { if cmp -s "$C/t/runs/1/checks.tsv" "$C/rows.copy"; then ok; else bad "$1" "$(cat "$C/t/runs/1/checks.tsv")"; fi; }
-new_case; arg "check=test -f $C/flag || { sleep 2; false; }"
+# The first run sleeps 6 s, so its row is clearly slower than the one more run, even on a busy runner (#236).
+new_case; arg "check=test -f $C/flag || { $(tname 6); false; }"
 expect "again: run 1 fails" 1 check 1; cp "$C/t/runs/1/checks/1.log" "$C/first.log"; touch "$C/flag"
 expect "again: fail then pass is flaky" 0 check 1 --again
 if [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "TRIAL check pass check-1-flaky" ]; then ok; else bad "again: flaky last line" "$OUT"; fi
 if [ "$(rows)" = "1:fail:3:,1:flaky:4:again," ]; then ok; else bad "again: rows 1 fail and 1 flaky again" "$(rows)"; fi
 if cmp -s "$C/t/runs/1/checks/1.log" "$C/first.log" && [ -f "$C/t/runs/1/checks/1.again.log" ]; then ok; else bad "again: checks/1.log unchanged, checks/1.again.log present"; fi
 expect "again: status after a flaky check" 0 status
-if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:flaky:[01]'; then ok; else bad "again: checks line 1:flaky with the last row seconds" "$OUT"; fi
+# The checks line shows the seconds of the last row (the pass), and these are fewer than those of the first row
+# (the fail). The test compares the two rows, not a fixed number, so a slow runner cannot fail it (#236).
+S1="$(awk -F'\t' 'NR == 1 { print $3 }' "$C/t/runs/1/checks.tsv")"; S2="$(awk -F'\t' 'NR == 2 { print $3 }' "$C/t/runs/1/checks.tsv")"
+if [[ "$S1" =~ ^[0-9]+$ && "$S2" =~ ^[0-9]+$ ]] && [ "$S2" -lt "$S1" ] && printf '%s\n' "$OUT" | grep -qxF "TRIAL checks 1:flaky:$S2"; then ok
+else bad "again: checks line 1:flaky with the last row seconds" "rows $S1 then $S2; $OUT"; fi
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status pass checks=1/1" ]; then ok; else bad "again: flaky counts as passed" "$OUT"; fi
 CF="$C"
 new_case; arg check=false
@@ -591,6 +610,54 @@ expect "again: bad-again at guard" 2 guard; has "again: guard bad-again" "TRIAL 
 expect "again: down with a bad again value" 0 down; has "again: down is not refused" "TRIAL down pass down"
 new_case; arg check=false; arg "again="
 expect "again: an empty again value" 2 check 1; has "again: empty again reason" "TRIAL check error bad-again"
+# #197: down skips the trial.args line and key checks, also for the watchdog; other commands still stop.
+# bad_line_case <secs> <label>: starts the app, records the watchdog pid, then adds two bad lines.
+bad_line_case() {
+  S="$(tname "$1")"; new_case; arg "start=$S & wait"; arg ready=true
+  expect "args: up before a bad line ($2)" 0 up
+  WD_PID="$(cut -f1 "$C/t/watchdog.pid")"
+  if [ -n "$WD_PID" ]; then ok; else bad "args: the watchdog pid is recorded ($2)"; fi
+  arg hello; arg bogus_key=1
+}
+bad_line_case 70 plain
+expect "args: down with a bad trial.args line" 0 down; has "args: down is not stopped by a bad line" "TRIAL down pass down"
+if gone "$S"; then ok; else bad "args: down stopped the app despite a bad line"; reap "$S"; fi
+if [ -n "$WD_PID" ] && alive "$WD_PID"; then bad "args: down stopped the watchdog despite a bad line"; kill -TERM -- "-$WD_PID" 2>/dev/null; else ok; fi
+expect "args: second down with a bad line" 0 down; has "args: second down is safe" "TRIAL down pass down"
+expect "args: guard still stops on a bad line" 2 guard; has "args: guard reason" "args-line-without-key"
+bad_line_case 71 watchdog
+EXTRA="TRIAL_WATCHDOG=1"
+expect "args: the watchdog down with a bad line" 0 down; has "args: the watchdog down is not stopped" "TRIAL down pass down"
+EXTRA=""
+if gone "$S"; then ok; else bad "args: the watchdog down stopped the app"; reap "$S"; fi
+if [ ! -e "$C/t/watchdog.pid" ]; then ok; else bad "args: the watchdog down removed watchdog.pid"; fi
+[ -z "$WD_PID" ] || kill -TERM -- "-$WD_PID" 2>/dev/null
+# down still stops on a missing workdir line, also with a bad line.
+new_case; grep -v '^workdir=' "$C/t/trial.args" > "$C/args.tmp"; mv "$C/args.tmp" "$C/t/trial.args"; arg hello
+expect "args: down with no workdir and a bad line" 2 down; has "args: no-workdir reason" "no-workdir"
+# #197: a check number has one spelling.
+new_case; arg check=true
+if [ ! -e "$C/t/runs/1" ]; then ok; else bad "check index: no run folder before the calls"; fi
+for I in 01 00 0; do
+  expect "check index: $I is refused" 2 check "$I"; has "check index: $I reason" "TRIAL check error bad-check-index"
+  if printf '%s' "$OUT" | grep -q 'sed:'; then bad "check index: $I runs no sed"; else ok; fi
+done
+expect "check index: 01 --again is refused" 2 check 01 --again; has "check index: 01 --again reason" "TRIAL check error bad-check-index"
+if [ ! -e "$C/t/runs/1" ]; then ok; else bad "check index: a refused call makes no run folder"; fi
+expect "check index: 1 still runs" 0 check 1
+# A number with a zero inside is still a number: 10 passes the index rule and then names no check.
+expect "check index: 10 passes the rule" 2 check 10; has "check index: 10 reason" "TRIAL check error no-such-check"
+expect "check index: a 5-digit number is refused" 2 check 99999; has "check index: 5 digits reason" "TRIAL check error bad-check-index"
+expect "check index: a 4-digit number passes the rule" 2 check 9999; has "check index: 4 digits reason" "TRIAL check error no-such-check"
+if [ -s "$C/t/runs/1/checks.tsv" ] && [ "$(wc -l < "$C/t/runs/1/checks.tsv" | tr -d ' ')" = 1 ] && grep -q "^1${TAB:-	}pass" "$C/t/runs/1/checks.tsv"; then ok; else bad "check index: one pass row for check 1"; fi
+# #197: an again value has the same rule.
+new_case; arg check=false; arg again=01
+expect "again: a leading zero" 2 guard; has "again: leading zero reason" "TRIAL guard error bad-again"
+expect "again: down with a leading zero" 0 down; has "again: down with a leading zero is not refused" "TRIAL down pass down"
+new_case; arg check=false; arg again=10
+expect "again: 10 passes the rule" 0 guard
+new_case; arg check=false; arg again=0
+expect "again: zero" 2 check 1; has "again: zero reason" "TRIAL check error bad-again"
 # A one more run that times out stays a fail and leaves nothing.
 S="$(tname 39)"
 new_case; arg "check=if [ -f $C/flag ]; then $S & wait; else false; fi"; arg check_seconds=2
@@ -619,8 +686,13 @@ if [ "$RC" -eq 0 ] && [ $(( T1 - T0 )) -ge 10 ]; then ok; else bad "gone: waits 
 wait "$GPID" 2>/dev/null
 S="$(tname 45)"; $S & GPID=$!; PIDS="$PIDS $GPID"
 for _ in $(seq 1 20); do left "$S" && break; sleep 0.25; done
-T0=$(date +%s); ( GONE_SPENT=; GONE_SECONDS=3 gone "$S" ); RC=$?; T1=$(date +%s)
+T0=$(date +%s); GMSG="$( GONE_SPENT=; GONE_SECONDS=3 gone "$S" )"; RC=$?; T1=$(date +%s)
 if [ "$RC" -eq 1 ] && [ $(( T1 - T0 )) -ge 3 ] && [ $(( T1 - T0 )) -lt 15 ]; then ok; else bad "gone: returns 1 at its deadline" "rc $RC after $(( T1 - T0 )) s"; fi
+# The messages of #193: the first time-out names its wait, and a later one names that first wait.
+if [ "$GMSG" = "gone: budget spent at $S after 3 s; later waits get at most 5 s" ]; then ok; else bad "gone: the first time-out names its wait" "$GMSG"; fi
+# Two time-outs in one subshell: the second names the first, so the handover is tested, not set by hand.
+GMSG="$( GONE_SPENT=; GONE_FIRST=; GONE_SECONDS=1; gone "$S" >/dev/null; gone "$S" )"; RC=$?
+if [ "$RC" -eq 1 ] && [ "$GMSG" = "gone: $S still runs after 1 s; it may follow from the budget spent at $S" ]; then ok; else bad "gone: a later time-out names the first wait" "rc $RC: $GMSG"; fi
 reap "$S"; wait "$GPID" 2>/dev/null
 # The seconds come from the third column of checks.tsv, exactly.
 new_case; arg check=true; arg check=true

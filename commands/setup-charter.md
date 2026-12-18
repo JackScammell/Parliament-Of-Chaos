@@ -272,6 +272,7 @@ trial:                               # /chaos:trial; reference: docs/trial.md
   screenshots: release               # release | local
   tester_notes: []
   max_steps: 25
+  docs_carry: true                   # false = run the trial on every new head (#225); set false when a check that is not required reads docs (links, conformance)
 # Reserved for later commands: lexicon, dungeon_master (/chaos:dungeon-master)
 ```
 
