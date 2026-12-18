@@ -3449,6 +3449,32 @@ def check_command_agents(root: Path, rep: Report) -> None:
                           "add the Lead agent tools note")
 
 
+def quest_early_errors(text: str) -> list[str]:
+    """#226: pure check of the quest command text. Returns the error messages."""
+    errs: list[str] = []
+    m = re.search(r"^### Step 9\b.*?(?=^### Step 10\b|\Z)", text, re.S | re.M)
+    if m is None:
+        return ["no Step 9 section found"]
+    step9 = m.group(0)
+    for needle in ("AskUserQuestion", "ask_early", "plan_ready", "<!-- chaos:quest answers -->", "no default"):
+        if needle not in step9:
+            errs.append(f"Step 9 must name `{needle}` (early questions, #226)")
+    # Load-bearing phrases: "Relaunch:", "keep the lock", "no default", "started_at".
+    rl = re.search(r"Relaunch:.*?(?=\n\s*\d+\.\s|\Z)", step9, re.S)
+    if rl is None or "started_at" not in rl.group(0):
+        errs.append("the Step 9 relaunch item must set a new `started_at`")
+    keep = step9.find("keep the lock")
+    relaunch = step9.find("Relaunch:")
+    if keep < 0 or relaunch < 0 or keep > relaunch:
+        errs.append("Step 9 must say 'keep the lock' before the relaunch item")
+    shape = "{ id, question, answer }"
+    if shape not in step9:
+        errs.append(f"Step 9 must show the answers shape `{shape}`")
+    if shape not in text.split("### Step 9", 1)[0]:
+        errs.append(f"the args block must show the answers shape `{shape}`")
+    return errs
+
+
 def check_quest_early_questions(root: Path, rep: Report) -> None:
     """#226: the quest command asks early questions, keeps the lock, sends answers with ids."""
     cp = "commands/quest.md"
@@ -3456,27 +3482,25 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
     if not path.is_file():
         return
     text = path.read_text(encoding="utf-8")
-    m = re.search(r"^### Step 9\b.*?(?=^### Step 10\b|\Z)", text, re.S | re.M)
-    if m is None:
-        rep.error(cp, "no Step 9 section found")
+    for e in quest_early_errors(text):
+        rep.error(cp, e)
+    # Self-test: each defect below must make the detector report exactly one error.
+    if quest_early_errors(text):
         return
-    step9 = m.group(0)
-    for needle in ("AskUserQuestion", "ask_early", "plan_ready", "<!-- chaos:quest answers -->", "no default"):
-        if needle not in step9:
-            rep.error(cp, f"Step 9 must name `{needle}` (early questions, #226)")
-    # Load-bearing phrases: "Relaunch:", "keep the lock", "no default", "started_at".
-    rl = re.search(r"Relaunch:.*?(?=\n\s*\d+\.\s|\Z)", step9, re.S)
-    if rl is None or "started_at" not in rl.group(0):
-        rep.error(cp, "the Step 9 relaunch item must set a new `started_at`")
-    keep = step9.find("keep the lock")
-    relaunch = step9.find("Relaunch:")
-    if keep < 0 or relaunch < 0 or keep > relaunch:
-        rep.error(cp, "Step 9 must say 'keep the lock' before the relaunch item")
-    shape = "{ id, question, answer }"
-    if shape not in step9:
-        rep.error(cp, f"Step 9 must show the answers shape `{shape}`")
-    if shape not in text.split("### Step 9", 1)[0]:
-        rep.error(cp, f"the args block must show the answers shape `{shape}`")
+    step9_at = text.index("### Step 9")
+    head, tail = text[:step9_at], text[step9_at:]
+    swapped = tail.replace("keep the lock", "KEEPX", 1).replace("Relaunch:", "Relaunch: keep the lock", 1)
+    no_stamp = re.sub(r"(Relaunch:.*?)started_at", r"\1start_time", tail, count=1, flags=re.S)
+    no_shape = head.replace("{ id, question, answer }", "{ id, answer }")
+    cases = {
+        "keep-the-lock after Relaunch": head + swapped.replace("KEEPX", "retain"),
+        "relaunch without started_at": head + no_stamp,
+        "args block without the answers shape": no_shape + tail,
+    }
+    for name, bad in cases.items():
+        n = len(quest_early_errors(bad))
+        if n != 1:
+            rep.error(cp, f"quest-early-questions self-test: '{name}' gave {n} error(s), expected 1")
 
 
 # --------------------------------------------------------------------------
