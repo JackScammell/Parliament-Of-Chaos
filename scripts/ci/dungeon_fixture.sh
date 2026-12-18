@@ -88,7 +88,7 @@ for c in cases:
             args = [sub_cmd, "--in", put("in.json", content)]
             args += ["--max", "3"] if sub_cmd == "select" else ["--max-batch", "3"]
             if sub_cmd == "check":
-                args += ["--answer", put("answer.json", {"answer": "1"})]
+                args += ["--answer", put("answer.json", {"answer": "zz"})]
             code, out, err = run(args)
             if code != 2 or out or len(err.strip().splitlines()) != 1 or "Traceback" in err:
                 bad("%s #%d" % (name, i), "expected exit 2 with one stderr line, got %d %r %r" % (code, out, err))
@@ -165,7 +165,9 @@ guard() {  # guard <file>: prints a problem for each broken rule
     'A yes to this question sends the `order` list that `check` printed, never batch 1.' \
     '--answer <dungeon dir>/answer.json --max-batch <batch.max_issues>`' \
     'For yes, the command sends batch 1 from `proposal.json` as it is, and does not run `check`.' \
-    'No batch 1 (every issue is held, in progress or external): show the proposal and stop with no question.'; do
+    'No batch 1 (every issue is held, in progress or external): show the proposal and stop with no question.' \
+    'at most 10 in one turn (the next 10 go in the next turn, after these agents have returned, and so on)' \
+    'Guessing files for <k> issues with <k> agents.'; do
     grep -qF -- "$t" "$f" || echo "missing text: $t"
   done
 }
@@ -194,6 +196,8 @@ select(.authorAssociation|IN("OWNER","MEMBER","COLLABORATOR"))
 The command never passes flags to `/chaos:quest`.
 A yes to this question sends the `order` list that `check` printed, never batch 1.
 --answer <dungeon dir>/answer.json --max-batch <batch.max_issues>`
+at most 10 in one turn (the next 10 go in the next turn, after these agents have returned, and so on)
+Guessing files for <k> issues with <k> agents.
 RULES
 fi
 
