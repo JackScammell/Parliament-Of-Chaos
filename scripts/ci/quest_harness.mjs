@@ -3518,7 +3518,13 @@ cases_.push(['#173: a failed implementer makes one final read', async () => {
 }])
 // #199: the final stash read is marked as due where a code-changing agent starts, not where its prompt is built.
 const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
-const codeView = src => { const code = codeLines(src); const joined = code.map(([, l]) => l).join('\n'); return { code, joined, lineAt: off => code[joined.slice(0, off).split('\n').length - 1][0] } }
+// lineAt maps an offset in joined to a source line number.
+const codeView = src => {
+  const code = codeLines(src)
+  const joined = code.map(([, l]) => l).join('\n')
+  const lineAt = off => code[joined.slice(0, off).split('\n').length - 1][0]
+  return { code, joined, lineAt }
+}
 // The last timed( / runCodeAgent( / runFixer( token in joined between from and to, or null.
 const lastCallToken = (joined, from, to) => {
   const toks = [...joined.slice(from, to).matchAll(/\b(timed|runCodeAgent|runFixer)\(/g)]
@@ -3540,7 +3546,7 @@ const builderCallProblems = src => {
   }
   return out
 }
-// Not a JS parser: it skips // and /* */ comments and '...', "..." and `...` literals (with backslash escapes), and counts the other { and }.
+// Not a JS parser: it skips // and /* */ comments and '...', "..." and `...` literals (with backslash escapes), and counts the other { and }. Regex literals are not skipped: a } in one gives a wrong body end (fails closed).
 const BODY_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|[{}]/g
 // From the { at offset open, walk to its matching }. Returns { end, masked } (masked: the body with comments and literals blanked, same offsets) or null.
 const bodyAt = (joined, open) => {
@@ -3548,8 +3554,9 @@ const bodyAt = (joined, open) => {
   let depth = 0
   let masked = ''
   let pos = open
-  BODY_TOKEN.lastIndex = open
-  for (let m; (m = BODY_TOKEN.exec(joined)); ) {
+  const tok = new RegExp(BODY_TOKEN.source, 'g') // a local copy: BODY_TOKEN keeps no shared lastIndex
+  tok.lastIndex = open
+  for (let m; (m = tok.exec(joined)); ) {
     masked += joined.slice(pos, m.index)
     pos = m.index + m[0].length
     if (m[0] === '{' || m[0] === '}') {
@@ -3560,6 +3567,7 @@ const bodyAt = (joined, open) => {
   }
   return null
 }
+const STASH_CALL = /(?<!function\s+)\bstashDueSet\s*\(/g
 // Returns the problems of the runCodeAgent source check: it is the one place that sets the flag, at the top level of its body, before timed(.
 const codeAgentProblems = src => {
   const { joined, lineAt } = codeView(src)
@@ -3571,14 +3579,15 @@ const codeAgentProblems = src => {
   const body = bodyAt(joined, open)
   if (!body) return [`#199: function runCodeAgent( at line ${lineAt(head.index)} has no closing brace`]
   const out = []
-  const all = [...joined.matchAll(/(?<!function\s+)\bstashDueSet\s*\(/g)].map(m => m.index)
+  const all = [...joined.matchAll(STASH_CALL)].map(m => m.index)
   if (all.length !== 1) out.push(`#199: stashDueSet is called from ${all.length} places (lines ${all.map(lineAt).join(', ')})`)
   for (const o of all) if (o < open || o >= body.end) out.push(`#199: the stashDueSet call at line ${lineAt(o)} is outside function runCodeAgent`)
-  const inBody = [...body.masked.matchAll(/(?<!function\s+)\bstashDueSet\s*\(/g)].map(m => m.index)
+  const inBody = [...body.masked.matchAll(STASH_CALL)].map(m => m.index)
   if (!inBody.length) { out.push('#199: runCodeAgent does not call stashDueSet'); return out }
   const at = inBody[0]
   const before = body.masked.slice(0, at)
   if (before.split('{').length - before.split('}').length !== 1) out.push('#199: runCodeAgent must call stashDueSet at the top level of its body')
+  if (!/(?:[{};]|\n)[ \t]*$/.test(before)) out.push('#199: runCodeAgent must call stashDueSet as its own statement')
   const arg = /\bstashDueSet\s*\(\s*STASH\s*,\s*([A-Za-z_$][\w$]*)\s*\)/y
   arg.lastIndex = at
   const am = arg.exec(body.masked)
@@ -3650,11 +3659,18 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   flagged('a second call in another function', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }', 'function other(q) { stashDueSet(STASH, q) }'), /called from 2 places/)
   flagged('the flag set on another object', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, other); return timed(q, p, o, x) }'), /must call stashDueSet\(STASH, q\)/, /not found|outside/)
   flagged('a braced closure', agentSyn('function runCodeAgent(q, p, o, x) { const later = () => { stashDueSet(STASH, q) }; return timed(q, p, o, x) }'), /top level of its body/)
+  flagged('a closure with no braces', agentSyn('function runCodeAgent(q, p, o, x) { const mark = () => stashDueSet(STASH, q); const r = timed(q, p, o, x); mark(); return r }'), /own statement/)
+  flagged('a condition before the call', agentSyn('function runCodeAgent(q, p, o, x) { if (x) stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
+  flagged('a short-circuit call', agentSyn('function runCodeAgent(q, p, o, x) { x && stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
+  // The call count is not comment-aware inside the body: it fails closed, on purpose.
+  flagged('a block comment in the body that names the call is counted on purpose', agentSyn('function runCodeAgent(q, p, o, x) { /* stashDueSet(STASH, q) */ stashDueSet(STASH, q); return timed(q, p, o, x) }'), /called from 2 places/)
+  // Regex literals are not skipped (see BODY_TOKEN): the } in the literal ends the body early. Any problem is enough.
+  check('#199 self-test (runCodeAgent): a regex literal with a brace is flagged, as a known limit', agentSyn('function runCodeAgent(q, p, o, x) { const re = /\\}/; stashDueSet(STASH, q); return timed(q, p, o, x) }').length > 0)
   flagged('no runCodeAgent', agentSyn('function other(q) { return 1 }'), /not found/)
   flagged('no parameters', agentSyn('function runCodeAgent() { stashDueSet(STASH, q); return timed(q) }'), /has no parameters/)
   flagged('an unclosed body', agentSyn(H, '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)'), /no closing brace/)
   flagged('a comment brace does not move the body end', agentSyn(H, '  stashDueSet(STASH, q) // }', '  return timed(q, p, o, x)', '}', 'function other(q) { stashDueSet(STASH, q) }'), /outside function runCodeAgent/)
-  flagged('a trailing comment outside the helper counts as a call', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }', 'x() // stashDueSet(STASH, q)'), /called from 2 places/)
+  flagged('a trailing comment outside the helper is counted as a call on purpose (the count is not comment-aware)', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }', 'x() // stashDueSet(STASH, q)'), /called from 2 places/)
 }])
 cases_.push(['#173: a plan fix round makes no final read', async () => {
   const r = await run(ONE, {}, [[/plan r\d+: correctness$/, rejOnce], [/plan fix r1$/, (p, k) => Object.assign(fixAll('fixed')(p, k), { files: ['src/a.js'], open_questions: 1 })]])
