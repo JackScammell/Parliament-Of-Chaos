@@ -45,7 +45,7 @@ Checks (see --list-checks):
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12, 13 and 15 are replayed against the committed
+                             10, 11, 12, 13, 15 and 18 are replayed against the committed
                              probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
