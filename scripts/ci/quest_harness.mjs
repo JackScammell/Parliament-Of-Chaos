@@ -3743,8 +3743,9 @@ const lexerGuardProblem = callScanText => {
   try { masked = maskJs(callScanText) } catch (e) {
     return `#261 guard: scripts/ci/call_scan.mjs could not be read as code (${e.message}); the guard fails closed`
   }
+  // The binding list holds no quote, ( or . so a side-effect import, import(...) or import.meta cannot pair with a later re-export.
   // The masked text blanks string contents, so find the quote in code and read the path from the source at the same offsets.
-  for (const m of masked.matchAll(/\bimport\b[^;]*?\bfrom\s*(['"])/g)) {
+  for (const m of masked.matchAll(/\bimport\s+[\w$*{},\s]*?\bfrom\s*(['"])/g)) {
     const q = m.index + m[0].length - 1
     if (callScanText.slice(q + 1, callScanText.indexOf(m[1], q + 1)) === './mask_js.mjs') return null
   }
@@ -4017,7 +4018,9 @@ cases_.push(['#261: maskJs blanks text and keeps code', async () => {
     ['the import text only in a string', "const s = \"import { maskJs } from './mask_js.mjs'\"\nexport function callScan(src) {}"],
     ['the import text only in a template literal', "const s = `import { maskJs } from './mask_js.mjs'`\nexport function callScan(src) {}"],
     ['an import from another path', "import { maskJs } from './mask_js2.mjs'\nexport function callScan(src) {}"],
-    ['a re-export with no import', "export { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}"]
+    ['a re-export with no import', "export { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}"],
+    ['a side-effect import before a re-export', "import './setup.mjs'\nexport { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}"],
+    ['a dynamic import before a re-export', "const m = await import('./x.mjs')\nexport { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}"]
   ]) check(`#300 self-test: ${name} is a guard problem`, /has its own lexer/.test(lexerGuardProblem(src) || ''), lexerGuardProblem(src))
   check('#300 self-test: the import after another import gives no guard problem', lexerGuardProblem("import { readFileSync } from 'node:fs'\nimport { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}") === null)
   check('#300 self-test: a multi-line import after another import gives no guard problem', lexerGuardProblem("import { readFileSync } from 'node:fs'\nimport {\n  maskJs\n} from './mask_js.mjs'\nexport function callScan(src) {}") === null)
