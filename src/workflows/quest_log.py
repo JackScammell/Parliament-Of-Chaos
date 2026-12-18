@@ -4,6 +4,7 @@
 Usage:
   quest_log.py render (--log FILE | --stop CODE) --started T --stopped T
                       --quest-version V --cc-version V [--expect-stop CODE]
+                      [--flagged LABEL ...]
   quest_log.py extract --output FILE --n N --out FILE
 
 render prints the comment that quest posts on an issue when a run stops: the
@@ -18,7 +19,7 @@ such quest, no log, or bad JSON it exits 2 with one line and writes no file. ren
 
 The log holds numbers, ISO times, version strings and fixed codes only. Every
 value is checked again here with the rules (log_code, log_token, log_key,
-log_agent, and log_reason for a loop reason) that quest.js also applies, so free text cannot reach the comment.
+log_agent, log_reason for a loop reason, and log_step for a flagged step label) that quest.js also applies, so free text cannot reach the comment.
 scripts/ci/fixtures/quest_log_rules.json tests both copies. Every rule matches
 the whole value with re.fullmatch and writes [0-9], never \\d.
 Standard library only, Python 3.8 or later.

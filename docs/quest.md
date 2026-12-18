@@ -938,7 +938,7 @@ codes, so it holds no transcript text and no personal data:
   characters; any other label is `unknown`; duplicates drop first; at most 20, the
   last ones). The script cannot see the flag while it runs, so command step 9 reads
   the flag lines from the run output when the run returns, passes each label with
-  `--flagged`, adds `; flagged by auto mode: <labels>` to the quest line and posts
+  `--flagged`, adds `; flagged by auto mode: <k> (<labels>)` to the quest line and posts
   a comment on the PR that asks a person to check the flagged step. The reason text
   of the flag is never copied. **Known limit:** a quest can merge before step 9
   reads the flag, because the script has no in-run sign. Then the PR comment says
@@ -947,10 +947,13 @@ codes, so it holds no transcript text and no personal data:
 There is no `tokens` key: the Workflow result gives no token counts today.
 
 **How the privacy rule works.** The script records the log in an allow-list.
-`src/workflows/quest_log.py render` checks every value again with the same four
-rules and drops what does not fit: a code is `[a-z][a-z0-9-]{0,40}`, a verdict
+`src/workflows/quest_log.py render` checks every value again with the same
+rules and drops what does not fit (a flagged step label that does not fit becomes
+`unknown`; it is not dropped): a code is `[a-z][a-z0-9-]{0,40}`, a verdict
 token is `[A-Z][A-Z-]{0,39}` (else `OTHER`), a verdict key is
-`[a-z][a-z0-9-]{0,60}` and a fallback agent is `grumpy-[a-z-]+`. The error
+`[a-z][a-z0-9-]{0,60}`, a fallback agent is `grumpy-[a-z-]+`, and a step label is a fixed first word,
+then `[:] [a-z0-9-]+` parts and an optional `(retry)` or `(fallback)`, at most 80
+characters (else `unknown`). The error
 message of a failed quest is never copied. `scripts/ci/fixtures/quest_log_rules.json`
 tests both copies of the rules.
 
@@ -966,8 +969,9 @@ plan, a path relative to the worktree for code, and the file name for any other
 absolute path, so the public pull request body holds no local path.
 
 When the Workflow call fails, the command runs `render --stop workflow-error`
-with no `--log`. That log has the versions, the times, `outcome: "error"` and
-`stop_reason: "workflow-error"` only. A resumed run posts a new log, and the
+with no `--log`, and with `--flagged` for each flagged step. That log has the
+versions, the times, `outcome: "error"`, `stop_reason: "workflow-error"` and the
+flagged step labels only. A resumed run posts a new log, and the
 moot uses the newest log of each issue. There is no log for `--dry-run`, for
 skipped issues, or when the Workflow tool is missing.
 

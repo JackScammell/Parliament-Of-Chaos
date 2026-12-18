@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **/chaos:quest: auto-mode flags show in the quest log, the quest line and a PR comment (#298).** The script cannot see the flag while it runs, so command step 9 reads the flag lines from the run output when the run returns. The quest log has a new `flagged_results` field (fixed step labels only, at most 20), `render` takes `--flagged`, the quest line shows `; flagged by auto mode: <labels>`, and step 9 posts a PR comment that asks a person to check each flagged step. A quest can merge before step 9 reads the flag. The docs name this limit.
+- **/chaos:quest: auto-mode flags show in the quest log, the quest line and a PR comment (#298).** The script cannot see the flag while it runs, so command step 9 reads the flag lines from the run output when the run returns. The quest log has a new `flagged_results` field (fixed step labels only, at most 20), `render` takes `--flagged`, the quest line shows `; flagged by auto mode: <k> (<labels>)`, and step 9 posts a PR comment that asks a person to check each flagged step. A quest can merge before step 9 reads the flag. The docs name this limit.
 
 ## [1.45.0] - 2026-12-18
 

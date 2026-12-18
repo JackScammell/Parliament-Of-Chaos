@@ -243,7 +243,7 @@ check('codeChange: commands/x.md, .github/workflows/x.yml, docs/CODEOWNERS, one 
 check('normPath: .. is resolved, a .. that leaves the root stays (#157)', P.normPath('src/x/../a.js') === 'src/a.js' && P.normPath('src/../src/a.js') === 'src/a.js' && P.normPath('../docs/x.md') === '../docs/x.md' && cc(['../docs/x.md']))
 check('codeChange: ./ and .. segments are resolved (#157)', cc(['./docs/x.md']) === false && cc(['docs/../src/a.js']) && cc(['tests/../src/a.js']) && cc(['docs/../docs/x.md']) === false)
 
-// ---------- quest log (#131): the four rules and questStats ----------
+// ---------- quest log (#131): the five rules and questStats ----------
 const FX = n => JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/${n}`, import.meta.url)), 'utf8'))
 const LOGRULE = { code: P.logCode, token: P.logToken, key: P.logKey, agent: P.logAgent, step: P.logStep, 'loop-reason': P.logReason }
 for (const c of FX('quest_log_rules.json')) check(`log rule ${c.rule} ${JSON.stringify(c.input)}`, LOGRULE[c.rule](c.input) === c.expected, LOGRULE[c.rule](c.input))

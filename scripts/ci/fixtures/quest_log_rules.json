@@ -246,7 +246,47 @@
  },
  {
   "rule": "step",
-  "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "input": "bot wait aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "expected": "unknown"
+ },
+ {
+  "rule": "step",
+  "input": "bot wait aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "expected": "bot wait aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ },
+ {
+  "rule": "step",
+  "input": "worktree",
+  "expected": "worktree"
+ },
+ {
+  "rule": "step",
+  "input": "capture",
+  "expected": "capture"
+ },
+ {
+  "rule": "step",
+  "input": "ship",
+  "expected": "ship"
+ },
+ {
+  "rule": "step",
+  "input": "ship: draft",
+  "expected": "ship: draft"
+ },
+ {
+  "rule": "step",
+  "input": "follow-ups: raise",
+  "expected": "follow-ups: raise"
+ },
+ {
+  "rule": "step",
+  "input": "stash: final",
+  "expected": "stash: final"
+ },
+ {
+  "rule": "step",
+  "input": "bot-fix r1: correctness",
+  "expected": "bot-fix r1: correctness"
  }
 ]
