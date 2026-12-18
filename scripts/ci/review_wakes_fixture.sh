@@ -170,6 +170,19 @@ else
   fail "symlinks" "the run exited non-zero"
 fi
 
+# --session keeps only the named sessions: sess-B holds one run, and sess-A is gone
+if python3 -I "$TOOL" --root "$ROOT" --all-projects --session sess-B --json >"$WORK/sess.json" 2>"$WORK/sess.err"; then
+  if python3 -I - "$WORK/sess.json" "$WORK/out.json" <<'PY'
+import json, sys
+one = json.load(open(sys.argv[1]))["sessions"]
+full = json.load(open(sys.argv[2]))["sessions"]
+sys.exit(0 if len(one) == 1 and one[0] == full[1] and len(full) == 9 else 1)
+PY
+  then pass "--session sess-B keeps only that session"; else fail "--session" "the other sessions were not removed"; fi
+else
+  fail "--session" "the run exited non-zero: $(head -c 300 "$WORK/sess.err")"
+fi
+
 # --project limits the walk; an unknown project exits 2
 if ! python3 -I "$TOOL" --root "$ROOT" --project proj --json >"$WORK/proj.json" 2>"$WORK/proj.err"; then
   fail "--project" "the run exited non-zero: $(head -c 300 "$WORK/proj.err")"

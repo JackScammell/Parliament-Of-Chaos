@@ -28,6 +28,7 @@
 #   per-quest     one total for each workflow folder and issue number
 #   turns-and-bash, count-bash-default, count-bash-regex   turns and charter-check Bash calls
 #   no-leak-quest, bad-regex             the new options print no text; a bad RE exits 2
+#   resumes, max-turns, resumes-needs-args, session, no-leak-resumes   reviewer slots (#227)
 # ============================================================================
 set -uo pipefail
 
@@ -270,6 +271,50 @@ else fail text-mode-quest "rc=$GP_RC1/$GP_RC2; the text output lacks the turns, 
 # bad-regex: an invalid expression exits 2
 python3 -I "$TOOL" --root "$ROOT" --label-regex '(' >/dev/null 2>&1
 if [ "$?" = "2" ]; then pass bad-regex; else fail bad-regex "an invalid regular expression did not exit 2"; fi
+
+# Reviewer slots (#227): the tree fixtures/subagent-cost/resumes holds session A (5 runs) and session B (1 run).
+# A: a1 8 requests, no report, resumed by a SendMessage in the parent transcript; a2 5 requests ending in a hand-back;
+# a3 3 requests, no report, a later user message and 2 more requests (resumed in the run); a4 same type and fork as a3
+# (a re-dispatch), 2 requests and a hand-back; a5 a general-purpose "(fallback)" run, 3 requests and a verdict.
+# 23 requests of 100 weight each: billed weight 2300; slots 5 - 1 - 1 = 3; 2300 / 3 = 766.67.
+RROOT="$SCRIPT_DIR/fixtures/subagent-cost/resumes/projects"
+SA="sess-A-$MARKER"
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session "$SA" --json >"$WORK/res8.json" 2>"$WORK/res8.err"
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 5 --session "$SA" --json >"$WORK/res5.json" 2>"$WORK/res5.err"
+if python3 -I - "$WORK/res8.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+want = {"runs": 5, "runs_at_limit": 1, "runs_at_limit_unreported": 1, "runs_resumed": 2, "resume_requests": 2,
+        "reported_first_segment": 3, "runs_redispatched": 1, "runs_fallback": 1, "slots": 3,
+        "billed_weight_per_slot": 766.67, "max_turns": 8}
+bad = {k: (r["resumes"].get(k), v) for k, v in want.items() if r["resumes"].get(k) != v}
+sys.exit(1 if bad or r["billed_weight"] != 2300.0 else 0)
+PY
+then pass resumes; else fail resumes "the figures differ: $(head -c 300 "$WORK/res8.err")"; fi
+
+# max-turns: the limit that the caller names decides runs_at_limit (a2 has 5 requests)
+if python3 -I - "$WORK/res8.json" "$WORK/res5.json" <<'PY'
+import json, sys
+a, b = (json.load(open(p))["resumes"] for p in sys.argv[1:3])
+sys.exit(0 if (a["runs_at_limit"], b["runs_at_limit"]) == (1, 2) and b["runs_at_limit_unreported"] == 1 else 1)
+PY
+then pass max-turns; else fail max-turns "--max-turns 5 did not give a larger runs_at_limit than 8"; fi
+
+# resumes-needs-args: --resumes without --max-turns, and without --session, exits non-zero
+python3 -I "$TOOL" --root "$RROOT" --resumes --session "$SA" >/dev/null 2>&1; rc1=$?
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 >/dev/null 2>&1; rc2=$?
+if [ "$rc1" -ne 0 ] && [ "$rc2" -ne 0 ]; then pass resumes-needs-args; else fail resumes-needs-args "exit codes $rc1 and $rc2"; fi
+
+# session: --session keeps only the named session (A has 5 runs, B has 1; the default prefix keeps A: 4 runs)
+python3 -I "$TOOL" --root "$RROOT" --json >"$WORK/all.json" 2>/dev/null
+python3 -I "$TOOL" --root "$RROOT" --session sess-B --json >"$WORK/onlyb.json" 2>/dev/null
+if [ "$(json_get "$WORK/all.json" runs)" = "5" ] && [ "$(json_get "$WORK/onlyb.json" runs)" = "1" ]; then pass session; else fail session "--session did not keep only the named session"; fi
+
+# no-leak-resumes: the marker is in the parent transcript prompt, the run prompts and the folder names
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session "$SA" >"$WORK/resout.txt" 2>"$WORK/reserr.txt"
+if grep -q "$MARKER" "$WORK/res8.json" "$WORK/res8.err" "$WORK/resout.txt" "$WORK/reserr.txt" "$WORK/all.json"; then
+  fail no-leak-resumes "the output holds transcript text or a name"
+elif grep -q "Reviewer slots" "$WORK/resout.txt"; then pass no-leak-resumes; else fail no-leak-resumes "the text mode has no slots line"; fi
 
 echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
 [ "$FAILURES" -eq 0 ]
