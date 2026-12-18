@@ -205,10 +205,10 @@ def read_run(path: str, stats: dict, bash_re=None):
     seen_tools = set()  # tool_use ids already counted: Claude Code writes one record for each content block
     requests = {}  # requestId -> {"ts", "tok", "handback", "order"}
     order = 0
-    claude_md_chars = 0
-    automem_chars = 0
+    claude_md_chars = 0  # WHOLE run: every instructions attachment (used by the omitClaudeMd estimate)
+    automem_chars = 0  # WHOLE run, as claude_md_chars
     att_chars = {"skill_listing": 0, "deferred_tools_delta": 0, "prompt_snapshot": 0,
-                 "claude_md": 0, "automem": 0}  # sizes only (#181); every key counts before the first request only
+                 "claude_md": 0, "automem": 0}  # sizes only (#181); every key counts before the first request only (unlike claude_md_chars and automem_chars above, which count the whole run)
     first_model = None
     denials = 0
     tool_errors = 0
