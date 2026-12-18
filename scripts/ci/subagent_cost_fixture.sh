@@ -30,7 +30,7 @@
 #   no-leak-quest, bad-regex             the new options print no text; a bad RE exits 2
 #   resumes, max-turns, resumes-needs-args, session, no-leak-resumes   reviewer slots (#227)
 #   two-sessions, no-parent-key, mid-run-verdict, no-such-session   re-dispatch key and report edge cases (#227)
-#   stampless-last, session-none   a run with no timestamp sorts last; an unknown session warns; --resumes with --label-regex exits 2 (#227)
+#   stampless-last, session-none, resumes-label-regex   a run with no timestamp sorts last; an unknown session warns; --resumes with --label-regex exits 2 (#227)
 #   parent-and-round, structured-output, no-key-run   parent plus round key, StructuredOutput report, run with no key (#227)
 # ============================================================================
 set -uo pipefail
@@ -380,9 +380,6 @@ sys.exit(0 if r["runs"] == 0 and r["slots"] == 0 and r["billed_weight_per_slot"]
 PY
 then pass no-such-session; else fail no-such-session "exit $rcn or wrong figures"; fi
 
-echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
-[ "$FAILURES" -eq 0 ]
-
 # stampless-last (#227): f1 has timestamps and no report; f2 has none, reports, and shares the fork of f1.
 # f2 must sort after f1, so it counts as a re-dispatch: 2 runs - 1 = 1 slot.
 python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session sess-F --json >"$WORK/stampless.json" 2>/dev/null
@@ -393,7 +390,14 @@ sys.exit(0 if (r["runs"], r["runs_redispatched"], r["slots"]) == (2, 1, 1) else 
 PY
 then pass stampless-last; else fail stampless-last "a run with no timestamp swapped the re-dispatch pair"; fi
 
-# session-none and resumes-label: an unknown session warns; --resumes with --label-regex exits 2
+# session-none: an unknown session warns and exits 0
 python3 -I "$TOOL" --root "$RROOT" --session no-such-session >/dev/null 2>"$WORK/nosess.err"; rc1=$?
-python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session sess-F --label-regex >/dev/null 2>&1; rc2=$?
-if [ "$rc1" = "0" ] && grep -q "no run matched" "$WORK/nosess.err" && [ "$rc2" = "2" ]; then pass session-none; else fail session-none "rc=$rc1/$rc2 or no warning"; fi
+if [ "$rc1" = "0" ] && grep -q "no run matched" "$WORK/nosess.err"; then pass session-none; else fail session-none "rc=$rc1 or no warning"; fi
+
+# resumes-label-regex: --resumes with a valid --label-regex exits 2 with the mix message
+python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session sess-F --label-regex 'grumpy' >/dev/null 2>"$WORK/mix.err"; rc2=$?
+if [ "$rc2" = "2" ] && grep -q "do not mix" "$WORK/mix.err"; then pass resumes-label-regex; else fail resumes-label-regex "rc=$rc2 or no mix message"; fi
+
+echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
+[ "$FAILURES" -eq 0 ]
+
