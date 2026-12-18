@@ -447,7 +447,7 @@ workflow starts (Step 7c of `commands/quest.md`).
   before it uses them. Answers given before `later` are not kept. Answering `no` to the confirmation of the decisions parks the issue
   the same way, and nothing is posted. When every point was already decided in a
   trusted comment, the quest posts nothing and asks whether to use those
-  answers; `no` parks the issue.
+  answers (`Use these decisions for #<n>? (yes/no)`); `no` parks the issue.
 - **Confirm, then post.** The person sees the answers and says `yes` before each
   post. The quest removes secrets, tokens, private host names, local user paths and e-mail
   addresses first. The Decisions comment starts with the line
