@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **/chaos:quest test: whole-run tests for the final stash read (#201).** `scripts/ci/quest_harness.mjs` now runs a whole quest where a diff read is still open when a code agent sets the "final read due" flag, and one where a diff reply has no stash list after a fix. In both, exactly one final stash read follows. Before, only the two small helpers had a test.
+
 ### Changed
 
 - **/chaos:quest: the agent count uses only the issue number of a call (#213).** The count no longer reads the issue number from the start of the call label. A call with no issue number counts only for the run. Every quest call names its issue, so the counts do not change.
@@ -16,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **/chaos:trial: `down` ignores a bad settings line, and a check number has one spelling (#197).** `down` no longer stops on a `trial.args` line without a key or an unknown key, so a bad line cannot keep an app up. This also applies to the watchdog. `check <i>` and an `again=<i>` line now refuse a number with a leading zero. A check number has at most 4 digits. `check 0` now ends with `bad-check-index`, not `no-such-check`. An `again=0` or `again=01` line now ends with `bad-again`.
 - **/chaos:quest: a round-limit draft gets the bot re-run comment when the earlier post in the run was for an older commit (#195).** The quest now records the commit of each timed re-run post. A post for an older commit, or a post with no time or no commit, no longer stops the re-run comment before the first wait.
+- **/chaos:quest: a failed final stash read now warns (#200).** When the final stash read of a quest fails or gives no list, the run gives one warning. The warning holds only the issue number. Run `git stash list` in the repository root to check the list yourself.
 - **Build contract: the label in the comparison folder name (#202).** The no-stash rule now says that `<k>` in `<issue-dir>/cmp-<k>` is a label of letters, digits and hyphens. The quest prompt and the build contract use the same words.
 - **/chaos:quest: a round-limit draft no longer calls an unconfirmed trial current (#194).** When the quest cannot read back the commit that the draft push put in the pull request, it now adds a run warning. When a trial ran, the result line ends with "the PR head was not read back, so the trial evidence is not confirmed for it". An upper-case commit id from the read-back now counts as valid. The round-limit note in the pull request body does not change.
 - **/chaos:quest docs: the limit reserve (#212).** The guide now says that one round is 13 calls only with the default review contract and no extra angles, and that the run limits keep back one round for each quest that runs at the time of the check. The old figure of 12 calls left out the trial-files step (#160). The cost example uses the 13-call round, and the guide's launch-warnings bullet says that the warning counts every issue of the run.
