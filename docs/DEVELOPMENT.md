@@ -135,9 +135,9 @@ Parliament-Of-Chaos/
 │   ├── plugin.json                   # Plugin manifest (holds the plugin version)
 │   └── marketplace.json              # Marketplace metadata
 ├── agents/                           # 33 agent definitions (2 orchestrators, 2 planning, 16 specialists, 12 grumpy reviewers, 1 utility)
-├── commands/                         # 74 slash commands across 15 categories
+├── commands/                         # 75 slash commands across 15 categories
 │   ├── manifest.yaml                 # Source-of-truth registry — reconciled by /parliament-doctor
-│   └── <74 .md files>
+│   └── <75 .md files>
 │
 ├── src/                              # Live plugin sources
 │   ├── hooks/                        # Hook scripts (_common.sh, log_event.sh, notify_teams.sh, log_debate_completion.sh)
@@ -145,6 +145,7 @@ Parliament-Of-Chaos/
 │   ├── findings/                     # /scry, /moot: shared report format (TEMPLATE.md) and findings.py
 │   ├── notes/                        # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 │   ├── moot/                         # /moot: moot.py (quest log numbers and plugin lists)
+│   ├── dungeon/                      # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch)
 │   ├── lore/                         # /legend-lore, /reckoning: lore.py (session record reader, redaction, corrections, marker, report check)
 │   └── workflows/                    # Workflow scripts started by commands (quest.js for /quest)
 │
@@ -173,10 +174,10 @@ Parliament-Of-Chaos/
 ### Key Directories
 
 - **`agents/`**: 33 agent definitions (Markdown with YAML frontmatter)
-- **`commands/`**: 74 command definitions plus `manifest.yaml` (the source-of-truth registry)
+- **`commands/`**: 75 command definitions plus `manifest.yaml` (the source-of-truth registry)
 - **`.claude/rules/`**: Project rules (agent-standards, governance, output-standards) — loaded via the `InstructionsLoaded` hook
 - **`.claude-plugin/`**: Plugin manifest and marketplace metadata (version must stay in sync)
-- **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, `src/workflows/quest_log.py`, `src/workflows/quest_cleanup.sh` and `src/moot/moot.py` and `src/lore/lore.py`, the executable code the plugin ships
+- **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, `src/workflows/quest_log.py`, `src/workflows/quest_cleanup.sh` and `src/moot/moot.py`, `src/lore/lore.py` and `src/dungeon/dungeon.py`, the executable code the plugin ships
 - **`reference/`**: **Non-executing** Python reference implementation of the deliberation system, with its own tests and examples — see `reference/README.md`
 - **`docs/`**: User-facing documentation
 

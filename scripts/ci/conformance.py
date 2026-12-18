@@ -46,7 +46,7 @@ Checks (see --list-checks):
                              blocking-eligibility caps summary; and (#227) a
                              turn plan that matches the reviewer maxTurns
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12, 13, 15, 16, 18 and 19 are replayed against the
+                             10, 11, 12, 13, 15, 16, 18, 19 and 20 are replayed against the
                              committed probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
@@ -110,12 +110,14 @@ Checks (see --list-checks):
                              non-floor reviewers or builders); and the build
                              contract prose agrees with its machine block (the
                              Builders table, the work and fixer rules)
- 14. fixture-chain         — (#131, #121) scripts/ci/quest_fixture.sh keeps the live
+ 14. fixture-chain         — (#131, #121, #125) scripts/ci/quest_fixture.sh keeps the live
                              call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
                              bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1 and
-                             bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1,
-                             so CI runs the moot, ward, findings and notes tests
+                             bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1 and
+                             bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1,
+                             each before the final exit "$FAIL" line, so CI runs
+                             the moot, ward, findings, notes and dungeon tests
  15. command-agents        — (#228) every commands/*.md `agent:` line is
                              `chaos:<name>` and agents/<name>.md exists, so a
                              forked command loads its named agent; a command
@@ -155,6 +157,10 @@ Checks (see --list-checks):
                              for a request to log review notes, and the
                              commands/log-notes.md description holds the
                              phrase "log the review notes as issues"
+ 20. quest-flag-step       — (#298) commands/quest.md Step 9 passes --flagged,
+                             posts with gh pr comment --body-file, never copies
+                             the reason text; the Quest log row of
+                             docs/quest.md lists Bash(gh pr comment:*)
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -491,6 +497,8 @@ BOM_SCAN_GLOBS = (
     # check would have passed that regression silently.
     "scripts/ci/**/*.py",
     "scripts/ci/**/*.sh",
+    "src/dungeon/**/*.py",
+    "scripts/ci/fixtures/dungeon_*.json",
     "scripts/ci/fixtures/*.txt",
     "scripts/measure/**/*.py",
     "src/hooks/**/*.sh",
@@ -1862,35 +1870,42 @@ def _replay_charter_probes(root: Path, rep: Report) -> None:
 
 
 def _replay_fixture_chain_probes(rep: Report) -> None:
-    """Check 14's detector: the real call lines pass; a comment, a call without
-    `|| FAIL=1` and a missing call each give exactly one error, with the other
-    call line live; a missing file gives one error."""
-    moot = 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1'
-    ward = 'bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1'
-    find = 'bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1'
-    notes = 'bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1'
-    cases = (
-        ("the call lines", moot + "\n" + ward + "\n" + find + "\n" + notes + "\n", 0),
-        ("a commented moot call", "# " + moot + "\n" + ward + "\n" + find + "\n" + notes + "\n", 1),
-        ("a moot call without || FAIL=1", 'bash "$SCRIPT_DIR/moot_fixture.sh"\n' + ward + "\n" + find + "\n" + notes + "\n", 1),
-        ("a missing moot call", ward + "\n" + find + "\n" + notes + "\n", 1),
-        ("a commented ward call", moot + "\n# " + ward + "\n" + find + "\n" + notes + "\n", 1),
-        ("a ward call without || FAIL=1", moot + '\nbash "$SCRIPT_DIR/ward_fixture.sh"\n' + find + "\n" + notes + "\n", 1),
-        ("a missing ward call", moot + "\n" + find + "\n" + notes + "\n", 1),
-        ("a commented findings call", moot + "\n" + ward + "\n# " + find + "\n" + notes + "\n", 1),
-        ("a findings call without || FAIL=1", moot + "\n" + ward + '\nbash "$SCRIPT_DIR/findings_fixture.sh"\n' + notes + "\n", 1),
-        ("a missing findings call", moot + "\n" + ward + "\n" + notes + "\n", 1),
-        ("a commented notes call", moot + "\n" + ward + "\n" + find + "\n# " + notes + "\n", 1),
-        ("a notes call without || FAIL=1", moot + "\n" + ward + "\n" + find + '\nbash "$SCRIPT_DIR/notes_checklist_fixture.sh"\n', 1),
-        ("a missing notes call", moot + "\n" + ward + "\n" + find + "\n", 1),
+    """Check 14's detector: the good file passes; for each call a comment, a
+    call without `|| FAIL=1`, a call after the exit line and a missing call
+    each give exactly one error, with the other call lines live; a file with no
+    exit line and a missing file give one error."""
+    calls = {
+        "moot": 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1',
+        "ward": 'bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1',
+        "findings": 'bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1',
+        "notes": 'bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1',
+        "dungeon": 'bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1',
+    }
+    end = 'exit "$FAIL"'
+
+    def body(**changes: str | None) -> str:
+        lines = [changes.get(k, v) for k, v in calls.items()]
+        return "\n".join(x for x in lines if x is not None) + "\n" + end + "\n"
+
+    cases: list[tuple[str, str | None, int]] = [("the good file", body(), 0)]
+    for k, v in calls.items():
+        bare = v.replace(" || FAIL=1", "")
+        cases += [
+            (f"a commented {k} call", body(**{k: "# " + v}), 1),
+            (f"a {k} call without || FAIL=1", body(**{k: bare}), 1),
+            (f"a {k} call after the exit line", body(**{k: None}) + v + "\n", 1),
+            (f"no {k} call", body(**{k: None}), 1),
+        ]
+    cases += [
+        ("no exit line", "\n".join(calls.values()) + "\n", 1),
         ("no file", None, 1),
-    )
-    for name, body, want_errors in cases:
+    ]
+    for name, text, want_errors in cases:
         with tempfile.TemporaryDirectory(prefix="conformance-c14-") as tmp:
             troot = Path(tmp)
-            if body is not None:
+            if text is not None:
                 (troot / "scripts" / "ci").mkdir(parents=True)
-                (troot / "scripts" / "ci" / "quest_fixture.sh").write_text(body, encoding="utf-8")
+                (troot / "scripts" / "ci" / "quest_fixture.sh").write_text(text, encoding="utf-8")
             sub = Report()
             check_fixture_chain(troot, sub)
             if sub.count("ERROR") != want_errors:
@@ -1919,6 +1934,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_fixture_chain_probes(rep)
     _replay_gate_trial_split_probes(rep)
     _replay_log_notes_probes(rep)
+    _replay_quest_flag_step_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -2961,28 +2977,37 @@ def check_contracts(root: Path, rep: Report) -> None:
         rep.error(path, msg)
 
 
-MOOT_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
-WARD_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
-FINDINGS_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
-NOTES_CALL = re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/notes_checklist_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)
+CHAIN_CALLS = (
+    ("moot", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("ward", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("findings", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("notes_checklist", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/notes_checklist_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("dungeon", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/dungeon_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+)
+CHAIN_EXIT = re.compile(r'^[ \t]*exit[ \t]+"\$FAIL"[ \t]*$', re.MULTILINE)
 
 
 def check_fixture_chain(root: Path, rep: Report) -> None:
-    """#131, #121, #122, #229: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh, findings_fixture.sh and notes_checklist_fixture.sh, so CI runs their tests."""
+    """#131, #121, #122, #229, #125: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh,
+    findings_fixture.sh, notes_checklist_fixture.sh and dungeon_fixture.sh, each live and
+    before the final exit line, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         rep.error(rel(root, path), f"unreadable: {exc}")
         return
-    if not MOOT_CALL.search(text):
-        rep.error(rel(root, path), "quest_fixture.sh no longer runs moot_fixture.sh")
-    if not WARD_CALL.search(text):
-        rep.error(rel(root, path), "quest_fixture.sh no longer runs ward_fixture.sh")
-    if not FINDINGS_CALL.search(text):
-        rep.error(rel(root, path), "quest_fixture.sh no longer runs findings_fixture.sh")
-    if not NOTES_CALL.search(text):
-        rep.error(rel(root, path), "quest_fixture.sh no longer runs notes_checklist_fixture.sh")
+    exits = list(CHAIN_EXIT.finditer(text))
+    if not exits:
+        rep.error(rel(root, path), "quest_fixture.sh has no final exit \"$FAIL\" line")
+        return
+    final = exits[-1].start()
+    for name, pattern in CHAIN_CALLS:
+        found = pattern.search(text)
+        if not found:
+            rep.error(rel(root, path), f"quest_fixture.sh no longer runs {name}_fixture.sh")
+        elif found.start() > final:
+            rep.error(rel(root, path), f"quest_fixture.sh runs {name}_fixture.sh after the final exit line")
 
 
 LOG_NOTES_RULE = Path(".claude") / "rules" / "review-contract.md"
@@ -3034,6 +3059,61 @@ def _replay_log_notes_probes(rep: Report) -> None:
         got = len(log_notes_route_errors(r_text, c_text))
         if got != want:
             rep.error("check 19 probe", f"log-notes-route drift on {name}: expected {want} error(s), got {got}")
+
+
+# --------------------------------------------------------------------------
+# Check 20 — quest-flag-step
+# --------------------------------------------------------------------------
+QUEST_FLAG_COMMAND = Path("commands") / "quest.md"
+QUEST_FLAG_DOCS = Path("docs") / "quest.md"
+QUEST_FLAG_COMMENT = re.compile(r"gh pr comment <pr> --body-file")
+
+
+def quest_flag_step_errors(command_text: str, docs_text: str) -> list:
+    """#298: step 9 of the quest command passes --flagged, posts the PR comment with
+    --body-file and never copies the reason text; the Quest log row lists the pr comment rule."""
+    errs = []
+    if "--flagged" not in command_text:
+        errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not pass --flagged to quest_log.py render"))
+    if not QUEST_FLAG_COMMENT.search(command_text):
+        errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not post the flag comment with gh pr comment <pr> --body-file"))
+    if "Never copy the reason text" not in command_text:
+        errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not say to never copy the reason text of a flag line"))
+    row = [ln for ln in docs_text.splitlines() if ln.startswith("| Quest log |")]
+    if not row or "Bash(gh pr comment:*)" not in row[0]:
+        errs.append((str(QUEST_FLAG_DOCS), "the Quest log row of the permissions table does not list Bash(gh pr comment:*)"))
+    return errs
+
+
+def check_quest_flag_step(root: Path, rep: Report) -> None:
+    """#298 (check 20): the command text and the permissions row exist."""
+    texts = []
+    for relpath in (QUEST_FLAG_COMMAND, QUEST_FLAG_DOCS):
+        try:
+            texts.append((root / relpath).read_text(encoding="utf-8"))
+        except OSError as exc:
+            rep.error(str(relpath), f"unreadable: {exc}")
+    if len(texts) < 2:
+        return
+    for where, msg in quest_flag_step_errors(texts[0], texts[1]):
+        rep.error(where, msg)
+
+
+def _replay_quest_flag_step_probes(rep: Report) -> None:
+    """Check 20's detector: the good text gives no error; no --flagged, a --body post and a
+    Quest log row with no gh pr comment rule give one error each."""
+    cmd = "render --flagged <label>\n`gh pr comment <pr> --body-file <f>`\nNever copy the reason text.\n"
+    docs = "| Quest log | x | `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |\n"
+    cases = (
+        ("the good text", cmd, docs, 0),
+        ("no --flagged", cmd.replace("--flagged", "--other"), docs, 1),
+        ("a --body post", cmd.replace("--body-file", "--body"), docs, 1),
+        ("no pr comment rule", cmd, docs.replace(", `Bash(gh pr comment:*)`", ""), 1),
+    )
+    for name, c_text, d_text, want in cases:
+        got = len(quest_flag_step_errors(c_text, d_text))
+        if got != want:
+            rep.error("check 20 probe", f"quest-flag-step drift on {name}: expected {want} error(s), got {got}")
 
 
 # --------------------------------------------------------------------------
@@ -3737,18 +3817,19 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18 and 19 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19 and 20 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("fixture-chain", "quest_fixture.sh calls moot_fixture.sh, ward_fixture.sh, findings_fixture.sh and notes_checklist_fixture.sh", check_fixture_chain),
+    ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon) before the final exit line", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
     ("quest-early-questions", "the quest command asks early questions, keeps the lock and sends answers with ids", check_quest_early_questions),
     ("gate-trial-split", "the Gate runs the two-copy trial test in its own job behind a path filter, and a tag run runs only release-version", check_gate_trial_split),
     ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
+    ("quest-flag-step", "quest step 9 passes --flagged, posts with gh pr comment --body-file, never copies the reason; the Quest log row lists Bash(gh pr comment:*)", check_quest_flag_step),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
