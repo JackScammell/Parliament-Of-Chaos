@@ -759,11 +759,11 @@ const mainMark = onSeam => {
 const ok = { ok: true }
 // The quest branch named in a head-read prompt (#162).
 const BR = p => (p.match(/The quest branch is `?([^`\s]+)`?\./) || [])[1]
-// Fake heads are full 40-character SHAs: the merge check hands over on anything else.
-// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
 // #254: the id in the resolve prompt; the DEFAULT rule and the prompt check both use it.
 const RESOLVE_ID = /'([0-9a-f]{7,39})\^\{commit\}'/
+// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
 const NO_RESOLVE = [/ship: resolve head$/, { head: '' }]
+// Fake heads are full 40-character SHAs: the merge check hands over on anything else.
 const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.repeat(40), H9 = '9'.repeat(40)
 const DEFAULT = [
   [/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code' }],
@@ -3776,7 +3776,7 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   const m = text.match(/function noteUse\(.*\n(?:[\s\S]*?\n)?}\n/)
   check('#213 noteUse: found in quest.js', !!m)
   if (!m) return
-  check('#213 noteUse: the text counts the run and does not read o.label', m[0].includes('runUse.calls++') && !m[0].includes('o.label'), m[0])
+  // #258: no source-text checks here. Cases a-e below prove the label rule from behaviour, so a harmless o.label use (for example in a log line) must not fail this case.
   const fresh = (cu = null) => {
     const nu = () => ({ calls: 0, usd: cu ? 0 : null })
     const s = { quests: [1, 2].map(n => ({ n, stage: 'plan', use: Object.assign(nu(), { stages: {} }) })), runUse: nu() }
@@ -3790,7 +3790,7 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   check('#213 noteUse: a label alone counts only for the run', use(a, 1).calls === 0 && use(a, 2).calls === 0 && a.runUse.calls === 1, [use(a, 1), a.runUse])
   // Regression check of the existing behaviour.
   const b = fresh()
-  b.noteUse({ quest: 2, label: '#1 plan: draft' })
+  b.noteUse({ quest: 2, label: '#1 build: implement' })
   check('#213 noteUse: opts.quest owns the call and its stage', use(b, 2).calls === 1 && use(b, 2).stages.plan.calls === 1 && use(b, 1).calls === 0 && b.runUse.calls === 1, [use(b, 1), use(b, 2)])
   const c = fresh()
   c.noteUse({ quest: '1', label: '#1 plan: draft' })

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
+
 ### Changed
 
 - **/chaos:quest test: the stale-head warning test runs the code (#265).** The warning text is now in the helper `staleHeadNote()`, which gets only the git head. The quest-run test checks the exact warning. The warning text does not change.
