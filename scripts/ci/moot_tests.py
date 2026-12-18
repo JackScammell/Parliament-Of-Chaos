@@ -144,6 +144,9 @@ check("parse: an undated unreadable log does not hide a dated valid log", nb[0] 
 qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
 for needle in ("quest_log.py\" merge", "quest_batch.mjs\" next", "stop_after", "stack_on", "Stacked on #", "baseRefName", "--head <baseRefName>", "retarget", "stack.json"):
     check("quest.md names %s (#171)" % needle, needle.replace("\\", "") in qm or needle in qm)
+# the command passes the time left and the carried minutes into each workflow (#165)
+for needle in ("--started-at", "--now", "budget_share.minutes", "used.quest.minutes", "use.minutes"):
+    check("quest.md names %s (#165)" % needle, needle in qm)
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
                "quest_log.py\" extract", "quest_log.py\" recover", "--stop stopped-by-person", "--expect-stop", "--flagged", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
     check("quest.md names %s" % needle, needle in qm)

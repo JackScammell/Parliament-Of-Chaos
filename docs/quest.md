@@ -31,7 +31,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [A draft pull request at the build round limit](#a-draft-pull-request-at-the-build-round-limit)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
-- [Agent and cost limits](#agent-and-cost-limits)
+- [Agent, cost and time limits](#agent-cost-and-time-limits)
 - [Dungeon master](#dungeon-master)
 - [Quest log](#quest-log)
 - [Moot](#moot)
@@ -236,7 +236,7 @@ pushed twice. A crash is not a fallback: it has its own note in the result line
 and in the Known limits block (on a "Reviewer crashes:" line, not the fallbacks
 line), "Reviewer <agent> crashed, retried 1x", and its own `crashes` count in the
 quest log. When an agent or cost limit leaves less than one round of calls
-([Agent and cost limits](#agent-and-cost-limits)), quest does not retry, but it records the
+([Agent, cost and time limits](#agent-cost-and-time-limits)), quest does not retry, but it records the
 crash: "Reviewer <agent> crashed, not retried (budget)". A reviewer with no result in a round shows as `NONE` in the verdicts of the
 quest log, and the round cannot pass.
 
@@ -774,6 +774,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `worktree-moved` | Git shows another branch in the worktree, or a HEAD that does not follow the last pushed commit. Nothing was pushed and the worktree was not changed. A pushed commit that is not a full SHA skips this check and gives a run warning (see "In the loop"). Check the worktree, then run `/chaos:quest` again. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
 | `budget` | The quest or the run reached an agent or cost limit, or the Workflow tool cap of 1,000 agents. The line names the limit. |
+| `time` | The quest or the run reached a time limit (`budget.max_minutes_per_quest` or `budget.max_minutes`). The line names the limit. In the build stage a reviewed head opens a draft pull request; run the command again to continue. |
 | `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |
 | `trial-guard-error` | The trial guard stopped with an error (for example, a bad `trial.args` line). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. Read the last guard line (for a runner or tester stop, `detail.status_line` in the quest output), fix the cause, then run the command again. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
@@ -991,7 +992,7 @@ collaborator) and run the command again. The capture stage reads the answers.
   Use it only when the entry is yours, you did not pop or drop it yourself, and
   `git stash list` does not show it.
 - The agents of one issue and of the whole run have limits: see
-  [Agent and cost limits](#agent-and-cost-limits).
+  [Agent, cost and time limits](#agent-cost-and-time-limits).
 
 ### Stacked branches (#171)
 
@@ -1022,9 +1023,9 @@ a fast plan can wait for the slowest plan. After that:
 - Full app trials take a lock (see `docs/trial.md`, "The lock"), so two quests never use the one trial address at the same time.
 
 
-## Agent and cost limits
+## Agent, cost and time limits
 
-Four charter keys limit the agent calls and the estimated cost (#183):
+Six charter keys limit the agent calls, the estimated cost and the time (#183, #165):
 
 | Key | Default | What it limits |
 |---|---|---|
@@ -1032,6 +1033,8 @@ Four charter keys limit the agent calls and the estimated cost (#183):
 | `budget.max_agents_per_quest` | `250` | Agent calls for one issue. At most 1,000. |
 | `budget.max_usd` | `null` | Estimated USD for one run. `null` = no cost limit. A number must be above 0. |
 | `budget.max_usd_per_quest` | `null` | Estimated USD for one issue. `null` = no cost limit. A number must be above 0. |
+| `budget.max_minutes` | `null` | Minutes for one run. `null` = no time limit. A whole number from 1 to 1440 (one day). |
+| `budget.max_minutes_per_quest` | `null` | Minutes for one issue. `null` = no time limit. A whole number from 1 to 1440. |
 
 Each limit counts one run of the command. A local `--charter` file can change the limits.
 
@@ -1045,7 +1048,7 @@ Each limit counts one run of the command. A local `--charter` file can change th
   Agents that already run finish. The quest stops with `budget`, the same way as at the
   Workflow tool cap, and the result line names the limit and the charter key to raise, for example
   `#128 → stopped: budget: the quest agent limit (250 agents) was reached after 241 agents, about $38.10 (PR #137). Run /chaos:quest again for this issue. To allow more, raise budget.max_agents_per_quest in the charter.`
-  A later limit (such as a time limit) can use the same check points and the same stop.
+  The time limits use the same check points and the same stop, with the reason `time`.
 - **The reserve.** A check keeps back the calls of one round: every council angle (with
   `review.extra_angles`), the full panel, the panel choice, the trial runner or tester, the
   trial-files step, the diff and the fixer. With the default review contract (3 council
@@ -1080,8 +1083,32 @@ Each limit counts one run of the command. A local `--charter` file can change th
 - **What you see.** After each stage of each issue, the run logs the agents and the
   estimated cost for that issue and for the run, for example
   `#118 plan done: 41 agents, about $3.20 (run so far: 88 agents, about $7.10)`. The result
-  has `agent_calls`, `usd_estimate` and, for each quest, `agents`.
-- **A stop in the build stage** keeps the work on the local branch; nothing is pushed and
+  has `agent_calls`, `usd_estimate` and, for each quest, `agents`. With a known clock the line ends with the
+  minutes of the issue and of the run, for example `; 70 min (run 95 of 240 min)` (`of <c>` only with `budget.max_minutes`).
+- **The time limits (#165).** The script has no clock. The time comes only from the `started_at`
+  and `at` stamps that the stage agents return (the plan loop clock moves only when another agent
+  returns a stamp; reviewers return none). The run clock starts at the run stamp, or at the first
+  stamp when that is earlier. The clock of one issue starts at the first agent of that issue: the
+  time that an issue waits behind another issue does not count for `budget.max_minutes_per_quest`,
+  but it does count for `budget.max_minutes`. With one workflow for each issue, the command gives
+  each workflow the run time that is left (`budget_share.minutes`) and the minutes that the issue
+  used before (`used.quest.minutes`). The time limits keep back nothing: a quest stops at the
+  first check point after the limit.
+- **Overshoot.** One long step (the implementer or the fixer) and one last review round can run
+  past the limit. The worst case is one implementer or fixer call plus one diff, trial and
+  review round: in run `wf_1962fe68-f30` that was about 65 plus 10 minutes. The status line shows the overshoot.
+- **The last review round.** When the time is up in the build stage and no pull request exists,
+  the reviewers read the head once more and nobody fixes it. A pass ships as usual, except that a
+  pass after a fix that changed files no full council round read gives a draft, because the late
+  check does not run at the time limit. Otherwise the quest opens a draft pull request with the
+  round-limit note (`Stopped at the time limit`), the open findings as Known limits
+  and the unread files. It opens no draft when a critical finding, a high security or
+  personal-data finding, or a silent floor reviewer is open. A time stop in the plan
+  stage or the bot stage posts nothing, and a pull request that is already open stays as it is.
+- **The bot wait.** A wait for the review bot never runs past the time that is left. A wait that the
+  time limit ended with no review stops with `time`, not `bot-timeout`.
+- **A stop in the build stage** (an agent or cost stop, or a time stop with no reviewed head)
+  keeps the work on the local branch; nothing is pushed and
   the line says so. The next run builds the issue again. A stop after the pull request
   opens leaves the pull request open, and the next run continues from it.
 
@@ -1411,10 +1438,12 @@ is reserved for a later command. The `trial` keys are in
 | `batch.max_issues` | `3` | Most issues in one run. Each issue has its own workflow, so it also caps the workflows that run at the same time (#171). |
 | `dungeon_master.ready_label` | `ready` | The label that `/chaos:dungeon-master` looks for. A label name: letters, digits, spaces and `. _ : / -`, 1 to 50 characters, the first is a letter or a digit and the last is not a space. A bad value gives a warning and the default. |
 | `batch.append_only` | `[]` | Exact repo-relative paths that quests only add to. They add to the built-in `CHANGELOG.md` rule and do not make quests wait for each other. |
-| `budget.max_agents` | `500` | Most agent calls in one run; at most 1,000. See [Agent and cost limits](#agent-and-cost-limits). |
+| `budget.max_agents` | `500` | Most agent calls in one run; at most 1,000. See [Agent, cost and time limits](#agent-cost-and-time-limits). |
 | `budget.max_agents_per_quest` | `250` | Most agent calls for one issue; at most 1,000. |
 | `budget.max_usd` | `null` | Most estimated USD for one run. `null` = no cost limit. A number must be above 0. |
 | `budget.max_usd_per_quest` | `null` | Most estimated USD for one issue. `null` = no cost limit. A number must be above 0. |
+| `budget.max_minutes` | `null` | Most minutes for one run. `null` = no time limit. A whole number from 1 to 1440. See [Agent, cost and time limits](#agent-cost-and-time-limits). |
+| `budget.max_minutes_per_quest` | `null` | Most minutes for one issue. `null` = no time limit. A whole number from 1 to 1440. |
 | `cleanup.after_merge` | `true` | Remove the worktree, the local branch and the issue folder of a quest after its PR is merged or closed. Any value other than `true` stops the cleanup. A value that is not a boolean also gives a warning. |
 | `trial.*` | mode `checks` | The trial in the build loop: see `docs/trial.md`. |
 

@@ -250,6 +250,8 @@ budget:
   max_agents_per_quest: 250          # agents for one issue; at most 1000
   max_usd: null                      # estimated USD for one run; null = no cost limit
   max_usd_per_quest: null            # estimated USD for one issue
+  max_minutes: null                  # minutes for one run; null = no time limit; at most 1440
+  max_minutes_per_quest: null        # minutes for one issue; null = no time limit; at most 1440
 cleanup:
   after_merge: true                  # remove a finished quest's worktree, branch and folder
 trial:                               # /chaos:trial; reference: docs/trial.md
