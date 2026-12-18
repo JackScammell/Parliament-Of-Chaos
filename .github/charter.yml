@@ -18,5 +18,7 @@ checks:
     - "bash scripts/ci/quest_fixture.sh"
     - "bash scripts/ci/trial_fixture.sh"
     - "bash scripts/ci/pictures_fixture.sh"
+batch:
+  max_issues: 9                         # owner choice: up to 9 issues in one run (default 3)
 trial:
   mode: checks                         # this plugin has no app to start: checks only
