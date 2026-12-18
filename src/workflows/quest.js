@@ -1896,12 +1896,13 @@ function followUpsMarkdown(q) {
   const fu = q.limits.filter(e => e.kind === 'follow-up')
   if (!fu.length) return ''
   // Reviewer text is one line in the comment: fold whitespace and drop comment markers, so a note cannot add a forged ticked line.
-  const one = t => String(t || '').replace(/<!--|-->/g, ' ').replace(/\s+/g, ' ').trim()
+  const one = t => String(t || '').replace(/<!--|-->/g, ' ').replace(/\s+/g, ' ').replace(/\[( |x|X)\]/g, '($1)').replace(/\bfu id=/gi, 'fu-id ').trim()
   const line = e => {
-    const at = one(limitAtText(e))
+    const raw = limitAtText(e)
+    const at = raw ? ` ${one(raw)}` : ''
     const done = (q.raised || {})[e.id]
     const box = done || (q.ticked || []).includes(e.id) ? 'x' : ' '
-    return `- [${box}] ${e.id} (${e.severity}${e.source ? `, from ${one(e.source)}` : ''})${at}: ${one(e.what)} <!-- fu id=${e.id} -->${done ? ` raised #${done}` : ''}`
+    return `- [${box}] ${e.id} (${one(e.severity)}${e.source ? `, from ${one(e.source)}` : ''})${at}: ${one(e.what)} <!-- fu id=${e.id} -->${done ? ` raised #${done}` : ''}`
   }
   return [FU_OPEN, '### Follow-ups', ...fu.map(line), `Tick, then run /chaos:quest ${q.n} again before you merge.`, FU_CLOSE].join('\n')
 }
