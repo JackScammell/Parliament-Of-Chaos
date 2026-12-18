@@ -49,7 +49,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
+const P = new Function(`${above}\nreturn { nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, sameRev, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -882,7 +882,11 @@ const MERGE_KL = { merge: { allowed: true, when: ['plain_approve', 'known_limits
 const SYNC_ON = { merge: { allowed: true, when: ['known_limits'] } }
 const runS = (issues, charter = {}, rules, extra) => run(issues, Object.assign({}, SYNC_ON, charter), rules, extra)
 const fixAll = action => (p, k) => ({ head: H2, files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'not-a-problem', reason: 'r' })) })
-const triageBy = pick => p => ({ items: [...p.matchAll(/"id": "([^"]+)",\s*"severity": "[^"]*",\s*"what": "([^"]*)"/g)].map(m => ({ finding_id: m[1], action: pick(m[2]), kind: 'known-limit', reason: 'r' })) })
+const triageBy = pick => p => {
+  const items = [...p.matchAll(/"id": "([^"]+)",\s*"severity": "[^"]*",\s*"what": "([^"]*)"/g)].map(m => ({ finding_id: m[1], action: pick(m[2]), kind: 'known-limit', reason: 'r' }))
+  if (!items.length) throw new Error('triageBy: the triage fence did not match; update the pattern') // #223: fail loudly, not default to fix
+  return { items }
+}
 const triageAll = action => p => ({ items: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action, kind: 'known-limit', reason: 'r' })) })
 const bot = (verdict, findings, round) => (p, k) => ({ found: true, round: round || k, verdict: typeof verdict === 'function' ? verdict(k) : verdict, findings: typeof findings === 'function' ? findings(k) : findings, files: ['src/a.js'], head: H1 })
 const BF = (what = 'Name is unclear', sev = 'low') => ({ severity: sev, what, where: { file: 'src/a.js', line: 12 }, comment_id: 'c1' })
@@ -1260,13 +1264,45 @@ const cases_ = [
     const pp = r.find(/bot r1: push$/).prompt
     check('#223 all limits: the prompt posts nothing on the reviewed head', pp.includes('post nothing and return posted_at null'), pp)
     check('#223 all limits: no second wait, known-limits', !r.has(/bot wait 2$/) && r.q(1).stop_reason === 'known-limits', r.q(1))
-    const u = await run(ONE, {}, rules(H1.toUpperCase()))
-    check('#223 all limits: an upper-case head is the same head', u.q(1).stop_reason === 'known-limits' && !u.has(/bot wait 2$/), u.q(1))
+    check('#223 all limits: the reply names the limit id', /"limit":"KL-\d+"/.test(pp), pp)
   }],
-  ['#223 bot round: all-limit triage posts no rerun and stores no post', async () => {
+  ['#223 sameRev: case, short ids and missing ids', async () => {
+    const A = 'abcdef0'.padEnd(40, '1')
+    check('#223 sameRev: upper case and a 7-character prefix match; null, empty and another id do not', P.sameRev(A, A.toUpperCase()) && P.sameRev(A.slice(0, 7).toUpperCase(), A) && !P.sameRev(null, null) && !P.sameRev('', A) && !P.sameRev(A, H1))
+  }],
+  ['#223 bot round: every fix became a limit, but the head is new -> plain rerun, next round', async () => {
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')], [/bot fix r\d+$|bot-fix r\d+: fix|bot fix/, fixAll('limit')], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z' }]])
+    check('#223 all limits, new head: the quest waits again and ends approved, not known-limits', r.has(/bot wait 2$/) && r.q(1).stop_reason === 'approved', r.q(1))
+  }],
+  ['#223 bot round: all limits on the same head, but the agent posted or gave a short head -> no stop', async () => {
+    const PO = '2026-01-01T00:10:00Z'
+    const base = [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')], [/bot fix r\d+$|bot-fix r\d+: fix|bot fix/, fixAll('limit')]]
+    const a = await run(ONE, {}, [...base, [/bot r1: push$/, { head: H1, pushed: false, on_remote: true, posted_at: PO }]])
+    check('#223 all limits: a comment that was posted is waited for', a.has(/bot wait 2$/) && a.q(1).stop_reason === 'approved', a.q(1))
+    const b = await run(ONE, {}, [...base, [/bot r1: push$/, { head: H1.slice(0, 7), pushed: false, on_remote: true }]])
+    check('#223 all limits: a short head does not end the round', b.has(/bot wait 2$/) && b.q(1).stop_reason !== 'known-limits', b.q(1))
+    const c = await run(ONE, {}, [...base, [/bot r1: push$/, { pushed: false, on_remote: true }]])
+    check('#223 all limits: no head from the agent does not end the round', c.has(/bot wait 2$/) && c.q(1).stop_reason !== 'known-limits', c.q(1))
+  }],
+  ['#223 bot round: a fixer that limits every finding but edits files is not all limited', async () => {
+    const touching = (p, k) => Object.assign(fixAll('limit')(p, k), { files_touched: ['a.js'] })
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('fix')], [/bot fix r\d+$|bot-fix r\d+: fix|bot fix/, touching], [/bot r1: push$/, { head: H1, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z' }]])
+    const pp = r.find(/bot r1: push$/).prompt
+    check('#223 touched files: the prompt forces and the quest waits again', pp.includes('"/council --force"') && r.has(/bot wait 2$/) && r.q(1).stop_reason !== 'known-limits', r.q(1))
+  }],
+  ['#223 bot round: one fixed and one limited finding on the reviewed head -> forced rerun', async () => {
+    const PO = '2026-01-01T00:10:00Z'
+    const mixed = (p, k) => { const o = fixAll('fixed')(p, k); o.outcomes[0].action = 'limit'; return o }
+    const r = await run(ONE, {}, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium'), BF('Problem two', 'medium')] : []))], [/triage$/, triageAll('fix')], [/bot fix r\d+$|bot-fix r\d+: fix|bot fix/, mixed], [/bot r1: push$/, { head: H1, pushed: true, on_remote: true, posted_at: PO }]])
+    const pp = r.find(/bot r1: push$/).prompt
+    check('#223 partly fixed: the prompt forces and does not say post nothing', pp.includes('"/council --force"') && !pp.includes('post nothing and return posted_at null'), pp)
+    check('#223 partly fixed: the quest waits again', r.has(/bot wait 2$/) && r.q(1).stop_reason !== 'known-limits', r.q(1))
+  }],
+  ['#223 bot round: all-limit triage posts no rerun comment', async () => {
     const r = await run(ONE, {}, [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]])
     const pp = r.find(/bot r1: push$/).prompt
     check('#223 triage limits: the prompt posts no re-run comment', pp.includes('Post no re-run comment') && !pp.includes('/council'), pp)
+    check('#223 triage limits: known-limits, no second wait, no rerun call', r.q(1).stop_reason === 'known-limits' && !r.has(/bot wait 2$/) && !r.has(/bot rerun \d+$/), r.q(1))
   }],
   ['bot REJECT with known limits only -> no merge, one hand-over', async () => {
     const r = await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('REJECT', [BF()])], [/triage$/, triageAll('limit')]])

@@ -2143,12 +2143,14 @@ Return files_touched (paths you changed, relative to the worktree root as git di
   for (const o of r.outcomes || []) byId[o.finding_id] = o
   // #180: a finding with no outcome is unsorted: its reviewer stays open, so the next round runs it again.
   const unsorted = new Set()
+  // #223: finding id -> the id addLimit gave it, so the bot round can tell a round that changed nothing and name the limits in its replies.
+  const limited = new Map()
   for (const f of toFix) {
     const o = byId[f.id]
     if (!o || (o.action !== 'fixed' && o.action !== 'limit')) { if (f.source) unsorted.add(f.source); continue }
     if (o.action !== 'limit') continue
     if (f.severity === 'critical') throw new Stop('critical-unfixed', { finding: f })
-    addLimit(q, f, o, ctx)
+    limited.set(f.id, addLimit(q, f, o, ctx).id)
   }
   if (ctx.stage === 'plan') {
     if (Array.isArray(r.files)) q.files = r.files
@@ -2156,9 +2158,6 @@ Return files_touched (paths you changed, relative to the worktree root as git di
   }
   // hint only: the next writeDiff() replaces it with the git head
   if (r.head) q.head = r.head
-  // #223: the ids passed to addLimit, so the bot round can tell a round that changed nothing.
-  const limited = new Set()
-  for (const f of toFix) { const o = byId[f.id]; if (o && o.action === 'limit') limited.add(f.id) }
   return { touched: r.files_touched || [], unsorted, limited }
 }
 
@@ -3386,7 +3385,9 @@ ${fence(open.map(f => ({ id: f.id, severity: f.severity, what: f.what, where: f.
       const before = q.pushedHead
       const fctx = { stage: 'bot', name: 'botfix', phase: 'Bot', round: q.botRound, botRound: q.botRound, pos: ctx.pos, seq: 0 }
       const fr = await fixRound(q, fctx, toFix, q.botRound, `bot round ${q.botRound}`)
-      allLimited = toFix.every(f => fr.limited.has(f.id))
+      // A fixer that limits every finding but still edits files did change the code: not all limited.
+      allLimited = toFix.every(f => fr.limited.has(f.id)) && !(fr.touched || []).length
+      for (const f of toFix) if (fr.limited.has(f.id)) answered.push({ comment_id: f.comment_id, limit: fr.limited.get(f.id) })
       await reviewLoop(q, 'bot-fix', { botRound: q.botRound, since: before, scope: `Scope: only the commits since ${before} that answer ${q.dir}/bot/round-${q.botRound}.md. Re-check only those fixes.` })
     }
     const tb = trialBlockStep(q, '3b. Replace')
@@ -3417,7 +3418,8 @@ Return head (the new head, the full 40-character SHA), pushed, on_remote, push_r
     // #223: every finding is a Known limit and no commit was made: no push, no re-run comment, and the head stays.
     if (fs.length && !toFix.length) return 'known-limits'
     q.head = p.head || q.head
-    if (allLimited && sameRev(q.head, reviewed)) return 'known-limits'
+    // The agent must give the full head, and it must not have posted a comment: otherwise follow what it did.
+    if (allLimited && /^[0-9a-f]{40}$/i.test(String(p.head || '')) && sameRev(p.head, reviewed) && !p.posted_at) return 'known-limits'
     storePushedHead(q, q.head)
     notePost(q, p.posted_at, q.head)
   }
