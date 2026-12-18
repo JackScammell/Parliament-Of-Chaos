@@ -3278,8 +3278,8 @@ ${NO_PUSH}`,
   if (s.state === 'current') return
   const oldHead = String(s.old_head || '')
   if (s.state === 'merged') {
-    if (!FULL_SHA.test(String(s.head || ''))) throw new Stop('sync-failed', { note: UNPUSHED_NOTE })
-    q.head = s.head
+    if (!FULL_SHA.test(String(s.head || '')) || !FULL_SHA.test(oldHead)) throw new Stop('sync-failed', { note: UNPUSHED_NOTE })
+    await verifyMerge(q, oldHead, s.head, q.prFiles && q.prFiles.length ? q.prFiles : pathsOf(s.from_base || []), [], q.pr ? 'Bot' : 'Build')
     noteStackFrom(q, s.from_base)
     return
   }
@@ -3297,10 +3297,11 @@ ${NO_PUSH} ${stashGuard(q)}`,
   { label: L(q, 'stack: resolve'), phase: q.pr ? 'Bot' : 'Build', schema: S.sync, agentType: 'general-purpose' }, { retry: false })
   if (!r) throw new Stop('sync-failed')
   if (r.state !== 'merged' || !FULL_SHA.test(String(r.head || ''))) throw new Stop('merge-conflict', Object.assign({ files }, r.clean === true ? {} : { note: MID_NOTE }))
-  q.head = r.head
+  await verifyMerge(q, oldHead, r.head, q.prFiles && q.prFiles.length ? q.prFiles : pathsOf(r.from_base || []), pathsOf(r.resolved || []), q.pr ? 'Bot' : 'Build')
   noteStackFrom(q, r.from_base)
   // A resolved protected file blocks the auto-merge (q.syncResolved) and goes into the PR text once (q.stackProt).
-  for (const f of pathsOf(r.resolved || []).filter(isProtected)) { if (!q.syncResolved.includes(f)) q.syncResolved.push(f); if (!q.stackProt.includes(f)) q.stackProt.push(f) }
+  // The conflict list that the script read counts too: the report of the resolver may leave resolved out.
+  for (const f of [...new Set(files.concat(pathsOf(r.resolved || [])))].filter(isProtected)) { if (!q.syncResolved.includes(f)) q.syncResolved.push(f); if (!q.stackProt.includes(f)) q.stackProt.push(f) }
 }
 // A protected file that came in with the merge is named in the hand-over note.
 function noteStackFrom(q, list) {
@@ -3757,6 +3758,31 @@ function trialNames(q) {
   }
   return out
 }
+// Checks on a merge commit (syncStage and stackSync): the trial pinned to the merge head when it is active, else the
+// check commands. On a failure the local merge is undone and the quest stops. q.head is the merge head afterwards.
+async function verifyMerge(q, oldHead, mergeHead, files, resolved, ph) {
+  q.head = mergeHead
+  let failed = null
+  if (trialActive()) {
+    // Pinned (#162): a head difference here is "blocked", never adopted. A worktree-moved stop
+    // never runs undoSync(): its reset --hard must not run in a worktree that something else moved.
+    try { await runTrial(q, { stage: q.stage, round: 0, files, pinned: true }) } catch (e) {
+      if (e instanceof Stop && e.reason === 'worktree-moved') { e.detail.note = UNPUSHED_NOTE; throw e }
+      q.head = oldHead; await undoSync(q, oldHead); throw e
+    }
+    if (!(q.trial.status === 'pass' || q.trial.skipped)) {
+      failed = trialNames(q)
+      if (!failed.length && q.trial.headBlocked) failed = ['trial: blocked (head difference)']
+    }
+  } else if (C.checks.commands.length) {
+    const c = await timed(q, `${brief(q)}
+Run each of these commands in ${q.wt}, each in its own call: ${JSON.stringify(C.checks.commands)}. Change nothing. Return failed: the commands that failed (exit code not 0), verbatim. ${NO_PUSH}`,
+    { label: L(q, 'sync: checks'), phase: ph, schema: S.syncChecks, agentType: 'general-purpose', ...MECHANICS_OPTS })
+    failed = c && Array.isArray(c.failed) ? c.failed : []
+    if (c && !failed.length) failed = null
+  }
+  if (failed) { q.head = oldHead; await undoSync(q, oldHead); throw new Stop('sync-checks-failed', { checks: failed, files: resolved.length ? pathsOf(resolved) : undefined }) }
+}
 async function syncStage(q) {
   // At the cap the step only looks: a current branch still hands over, a moved base branch stops.
   const capped = q.syncs >= SYNC_MAX
@@ -3831,28 +3857,8 @@ ${NO_PUSH} ${stashGuard(q)}`,
     resolved = r.resolved
     fromBase = Array.isArray(r.from_base) ? r.from_base : []
   }
-  // Checks on the merge commit: one path for every merge.
-  q.head = mergeHead
-  let failed = null
-  if (trialActive()) {
-    // Pinned (#162): a head difference here is "blocked", never adopted. A worktree-moved stop
-    // never runs undoSync(): its reset --hard must not run in a worktree that something else moved.
-    try { await runTrial(q, { stage: q.stage, round: 0, files: q.prFiles.length ? q.prFiles : prFiles, pinned: true }) } catch (e) {
-      if (e instanceof Stop && e.reason === 'worktree-moved') { e.detail.note = UNPUSHED_NOTE; throw e }
-      q.head = oldHead; await undoSync(q, oldHead); throw e
-    }
-    if (!(q.trial.status === 'pass' || q.trial.skipped)) {
-      failed = trialNames(q)
-      if (!failed.length && q.trial.headBlocked) failed = ['trial: blocked (head difference)']
-    }
-  } else if (C.checks.commands.length) {
-    const c = await timed(q, `${brief(q)}
-Run each of these commands in ${q.wt}, each in its own call: ${JSON.stringify(C.checks.commands)}. Change nothing. Return failed: the commands that failed (exit code not 0), verbatim. ${NO_PUSH}`,
-    { label: L(q, 'sync: checks'), phase: ph, schema: S.syncChecks, agentType: 'general-purpose', ...MECHANICS_OPTS })
-    failed = c && Array.isArray(c.failed) ? c.failed : []
-    if (c && !failed.length) failed = null
-  }
-  if (failed) { q.head = oldHead; await undoSync(q, oldHead); throw new Stop('sync-checks-failed', { checks: failed, files: resolved.length ? pathsOf(resolved) : undefined }) }
+  // Checks on the merge commit: one path for every merge (shared with stackSync).
+  await verifyMerge(q, oldHead, mergeHead, q.prFiles.length ? q.prFiles : prFiles, resolved, ph)
   const prot = pathsOf(resolved).filter(isProtected)
   const tb = trialBlockStep(q, 'Then replace')
   const p = await timed(q, `${brief(q)}

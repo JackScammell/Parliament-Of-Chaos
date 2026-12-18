@@ -5039,7 +5039,7 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
     const free = await run(ONE, { budget: { max_agents_per_quest: 400 } }, [], { used: U(69), stop_after: 'ship' })
     check('#171 used.quest carried: returned use is the delta', free.q(1).result === 'shipped' && free.q(1).use.calls === free.res.agent_calls && free.q(1).agents.calls === free.res.agent_calls, free.q(1))
     const sum = await run(ONE, { budget: { max_agents_per_quest: free.res.agent_calls + 69 + 2 } }, [], { used: U(69) })
-    check('#171 used.quest plus new use: three workflows (10, +40, +20) sum to 70 and the stop reports the sum', sum.q(1).result === 'budget' && sum.q(1).detail.used >= 69 + sum.q(1).use.calls - 1, sum.q(1).detail)
+    check('#171 used.quest plus new use: the stop reports used.quest plus the use of this workflow', sum.q(1).result === 'budget' && sum.q(1).detail.used === 69 + sum.q(1).use.calls, sum.q(1).detail)
     const usd = await run(ONE, { budget: { max_usd_per_quest: 0.5 } }, [], { used: U(0, 0.4), call_usd: CU183 })
     check('#171 used.quest usd plus new use over max_usd_per_quest -> stop quest-usd', usd.q(1).result === 'budget' && usd.q(1).detail.limit === 'quest-usd', usd.q(1))
     const sh = await run(ONE, {}, [], { budget_share: { usd: 0.01, agents: 5000 }, call_usd: CU183 })
@@ -5080,7 +5080,28 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
     check('#171 stacked: bot fix push runs stackSync first', r.has(/stack: merge$/) && r.idx(/stack: merge$/) < r.idx(/bot r1: push$/), r.calls.map(c => c.label))
     const prot = await run(STKR, MERGE, botRules([[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['x.js'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, resolved: ['.github/workflows/gate.yml'], from_base: [] }]]))
     check('#171 stackSync protected file: the push prompt posts the "check them" comment', /Quest resolved a conflict in protected files \.github\/workflows\/gate\.yml: check them\./.test(prot.find(/bot r1: push$/).prompt), prot.find(/bot r1: push$/).prompt)
-    check('#171 stackSync protected file: no merge, protected reason', !prot.has(/after: merge$/), prot.calls.map(c => c.label))
+    // The stack rule cannot block here: the parent is merged and the child is on the run base. Only the protected file blocks.
+    const protOnly = await run(STKR, MERGE, botRules([[/stack: parent$/, { pr_state: 'MERGED', branch_exists: true }], [/stack: merge$/, { state: 'conflict', old_head: H1, files: ['x.js'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, resolved: ['.github/workflows/gate.yml'], from_base: [] }], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'], base_ref: 'main', parent_state: 'MERGED' })]]))
+    check('#171 stackSync protected file: no merge, the hand-over says it touches protected files', !protOnly.has(/after: merge$/) && /touches protected files/.test(JSON.stringify(protOnly.calls.filter(c => /hand over/.test(c.label)).map(c => c.prompt))), protOnly.calls.map(c => c.label))
+    // The resolver leaves resolved out: the conflict list that the script read still marks the protected file.
+    const noRep = await run(STKR, MERGE, botRules([[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['.github/workflows/gate.yml'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, from_base: [] }]]))
+    check('#171 stackSync protected conflict with no resolved list: the push still posts the check-them comment', /Quest resolved a conflict in protected files \.github\/workflows\/gate\.yml: check them\./.test(noRep.find(/bot r1: push$/).prompt), noRep.calls.map(c => c.label))
+  }])
+  cases_.push(['#171 stackSync: checks on the merge commit, unpushed commits, fetch_base', async () => {
+    const CHK = { trial: { mode: 'off' }, checks: { commands: ['bash scripts/ci/x.sh'] } }
+    const mrg = [/stack: merge$/, { state: 'merged', head: H5, old_head: H1, from_base: ['src/z.js'] }]
+    const ok = await run(STK, CHK, [mrg], { stop_after: 'ship' })
+    const tri = await run(STK, { checks: { commands: ['bash scripts/ci/x.sh'] } }, [mrg], { stop_after: 'ship' })
+    check('#171 stackSync clean merge with the trial on: a second trial runs on the merge commit before the ship', tri.idx(/stack: merge$/) < tri.idx(/trial 2: runner$/) && tri.idx(/trial 2: runner$/) < tri.idx(/ ship$/), tri.calls.map(c => c.label))
+    check('#171 stackSync clean merge: the checks run on the merge commit before the ship', ok.idx(/stack: merge$/) < ok.idx(/sync: checks$/) && ok.idx(/sync: checks$/) < ok.idx(/ ship$/) && ok.q(1).result === 'shipped', ok.calls.map(c => c.label))
+    const bad = await run(STK, CHK, [mrg, [/sync: checks$/, { failed: ['bash scripts/ci/x.sh'] }]], { stop_after: 'ship' })
+    check('#171 stackSync clean merge, a check fails: merge undone, stop sync-checks-failed, no ship', bad.q(1).result === 'sync-checks-failed' && bad.has(/sync: undo$/) && !bad.has(/ ship$/), bad.q(1))
+    const rsv = await run(STK, CHK, [[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['src/b.js'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, resolved: ['src/b.js'], from_base: ['src/b.js'] }], [/sync: checks$/, { failed: ['bash scripts/ci/x.sh'] }]], { stop_after: 'ship' })
+    check('#171 stackSync resolved merge, a check fails: undone, stop sync-checks-failed', rsv.q(1).result === 'sync-checks-failed' && rsv.has(/sync: undo$/), rsv.q(1))
+    const un = await run(STKR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], mrg])
+    check('#171 stacked resume with an unpushed commit: the parent merge comes before the push', un.has(/stack: merge$/) && un.idx(/stack: merge$/) < un.idx(/bot: push unpushed$/), un.calls.map(c => c.label))
+    const fb = await run([{ n: 1, plan_comment_ids: [5], fetch_base: true }], {}, [], { stop_after: 'ship' })
+    check('#171 fetch_base true: the worktree prompt fetches origin main first', /fetch origin main: an earlier quest in this batch merged/.test(fb.find(/worktree$/).prompt), fb.find(/worktree$/).prompt)
   }])
   cases_.push(['#171 resumed stacked child: the parent is merged, not the run base', async () => {
     const r = await run(STKR, SYNC_ON, [onceSync(SYM)])
@@ -5142,9 +5163,6 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
     check('#171 sharedPaths: CHANGELOG and append_only paths are dropped', JSON.stringify(P.sharedPaths({ files: ['CHANGELOG.md', 'a.js', 'docs/x.md'] }, { files: ['./CHANGELOG.md', 'a.js', 'docs/x.md'] }, ['docs/x.md'])) === '["a.js"]')
     check('#171 sharedPaths: no file list shares nothing', P.sharedPaths({ files: null }, { files: ['a.js'] }, []).length === 0 && P.sharedPaths({ files: [] }, { files: [] }, []).length === 0)
     check('#171 groupQuests: the #156 cases still group the same way', gnums(gq([['x'], ['x', 'y'], ['y']])) === '[[1,2,3]]' && gnums(gq([['CHANGELOG.md'], ['CHANGELOG.md']])) === '[[1],[2]]')
-  }])
-  cases_.push(['#171 fresh stack: a stacked quest keeps pr base and the second decide in step', async () => {
-    check('#171 isStacked helpers are in the script', /function isStacked\(q\)/.test(text) && /async function stackSync\(q\)/.test(text) && /function stackLine\(q\)/.test(text))
   }])
 }
 

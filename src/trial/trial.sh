@@ -16,7 +16,8 @@
 #                       An again=<i> value uses the same number rule; else error bad-again.
 #                       Refusals (exit 2, no row): check-<i>-ran, check-<i>-again-used,
 #                       check-<i>-no-again, check-<i>-not-allowed, check-<i>-again-cap, usage
-#   up                  seed, start and wait for ready (with a watchdog)
+#   wait-lock           (mode full) wait for the lock of the full trial of this repository (see docs/trial.md)
+#   up                  seed, start and wait for ready (with a watchdog); in mode full it takes the lock, down frees it
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
 #   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that
 #                       is uploaded) before an upload
@@ -586,6 +587,8 @@ lock_stale() {
   local pg st now
   if [ -f "$LOCK/app" ]; then
     pg="$(cut -f1 "$LOCK/app")"; st="$(cut -f2- "$LOCK/app")"
+    # A detached start (the start command exits 0 and trial.stop stops the app): no process to watch, so only the age rule applies.
+    if [ "$pg" = detached ]; then [ -n "$(find "$LOCK/app" -maxdepth 0 -mmin "+$MAX_MINUTES" 2>/dev/null)" ]; return; fi
     case "$pg" in ''|*[!0-9]*) return 0 ;; esac
     now="$(pid_start "$pg")"
     [ -z "$now" ] || [ "$now" != "$st" ]
@@ -599,8 +602,15 @@ take_lock() { # 0 when this folder holds the lock, 1 when another folder does
   own="$(cat "$LOCK/owner" 2>/dev/null)"
   [ "$own" = "$TDIR" ] && return 0
   if lock_stale; then
-    rm -rf "$LOCK"
-    if mkdir "$LOCK" 2>/dev/null; then printf '%s\n' "$TDIR" > "$LOCK/owner"; return 0; fi
+    # The removal of a stale lock is serialised by a second atomic folder, and the test is repeated inside it, so two
+    # waiters never both remove and take the lock. A guard folder that a crash left behind ends after two minutes.
+    [ -n "$(find "$LOCK.reap" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$LOCK.reap" 2>/dev/null
+    mkdir "$LOCK.reap" 2>/dev/null || return 1
+    if lock_stale; then
+      rm -rf "$LOCK"
+      if mkdir "$LOCK" 2>/dev/null; then printf '%s\n' "$TDIR" > "$LOCK/owner"; rmdir "$LOCK.reap" 2>/dev/null; return 0; fi
+    fi
+    rmdir "$LOCK.reap" 2>/dev/null
   fi
   return 1
 }
@@ -622,6 +632,8 @@ do_up() {
   if lock_enabled; then
     LOCK="$(lock_path)" || finish error lock-path
     take_lock || finish error lock-busy
+    # Forget an app record of an earlier up of this folder: the age rule covers the guard and the seed until the new app is recorded.
+    rm -f "$LOCK/app"; touch "$LOCK" 2>/dev/null
   fi
   ensure_run_dir
   do_down   # a left-over app from this folder (this does not free the lock)
@@ -658,6 +670,8 @@ do_up() {
     wait "$pid" 2>/dev/null; rc=$?
     [ "$rc" -eq 0 ] || up_fail start-failed
     [ -n "$(arg_get stop)" ] || up_fail detached-without-stop
+    # Detached: the recorded process is gone but the app runs. The lock now holds the age rule only.
+    [ -n "$LOCK" ] && printf 'detached\n' > "$LOCK/app"
   fi
   t=$(date +%s)
   while :; do

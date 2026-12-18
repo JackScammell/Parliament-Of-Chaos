@@ -794,25 +794,27 @@ collaborator) and run the command again. The capture stage reads the answers.
 
 ## Many issues in one run
 
-- Quests run in parallel. After every plan is ready, quests that share a planned
-  file run one after the other, in the order given. Files that are append-only
-  do not count (see below). `--sequential` runs every quest in order.
+- Quests run in parallel, one workflow for each issue. After every plan is ready, a quest that shares a
+  planned file with exactly one earlier quest is stacked on it, and a quest that shares files with two or
+  more unrelated earlier quests waits for them to end (see "Stacked branches"). Files that are append-only
+  do not count (see below). `--sequential` runs every quest in order in one workflow.
 - Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
   append-only by default, because the sync step joins two changelog edits safely.
   A repository can name more exact paths in the charter key `batch.append_only`.
   `README.md` is not on the default list: its lines are edited, not only added.
   List only files that quests add to, never files that quests edit. Two edits to the
   same line conflict, and the sync step then sends the conflict to the resolve agent like any code conflict.
-- When quests still run in order, the run logs the files that caused the order
-  before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
-  The result also lists them in `order_reasons`, each with a `line` that holds this text.
+- With `--sequential` (and the single-workflow fallback), quests run in order. The run logs the files that
+  caused the order before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
+  The result also lists them in `order_reasons`, each with a `line` that holds this text. The order log,
+  `order_reasons` and `batch_warnings` belong to that single batch workflow only.
 - `--parallel` builds every quest at the same time, even when plans share files.
   Merge the pull requests one at a time. A quest that shares a path with an earlier
   quest and did not merge gets the `overlaps` hint. With merges on, `--parallel` can
   auto-merge code conflict resolutions that no person read. Use it with merges off,
   or check the synced pull requests. `--sequential` wins when both arrive.
-  A quest with no planned file list gets no `overlaps` hint under `--parallel`; the
-  `batch_warnings` check after the build still applies.
+  Under `--parallel` each quest is its own workflow, so a quest gets no `overlaps` hint and no
+  `batch_warnings` check: the person compares the files of the pull requests before merging.
 - Speed: with merges on, each later quest can need one sync and one more bot round
   for each sibling that merges first (up to 3 syncs). A batch of 3 does not finish 3
   times faster.
@@ -949,7 +951,9 @@ codes, so it holds no transcript text and no personal data:
 - the quest version, the Claude Code version, the start and stop times and the
   run time in seconds;
 - the issue number, the PR number and the outcome (`merged`, `already-merged`,
-  `handed-over`, `stopped` or `error`);
+  `handed-over`, `planned`, `shipped`, `stopped` or `error`). `shipped` is the final outcome of a parent that
+  stopped at the build round limit; `planned` is the final outcome of a child that did not start. A merged
+  log of one issue (`quest_log.py merge`) takes the last outcome and the known limits of the last log;
 - the stop reason as a code, for example `approved`, `bot-cap` or
   `plan-not-converged`;
 - the rounds and the end reason of each review loop (`plan`, `build`, `bot_fix`),
@@ -1249,7 +1253,7 @@ that skips all permission checks.**
 | Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
-| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(gh issue comment:*)` |
+| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py render …`, then `gh issue comment <n> --body-file` (also in the Plan stage row) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(gh issue comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Ward pass (only when `ward.enabled` is `true`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue create`, `gh issue comment`, `gh issue edit` (adds the marker line to the existing body; rare), `gh repo view`, `gh api graphql`, `gh api repos/<owner>/<repo>/contents/.github/charter.yml`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label list:*)`, `Bash(gh label create ward:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(gh issue create:*)`, `Bash(gh issue comment:*)`, `Bash(gh repo view:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)` |

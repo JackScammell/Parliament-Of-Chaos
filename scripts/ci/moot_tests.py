@@ -77,7 +77,7 @@ mo = os.path.join(work, "merged-log.json")
 mr = mcli("--logs", mlog("m1.json", lp), mlog("m2.json", ls), mlog("m3.json", lm), "--out", mo)
 mj = json.load(open(mo)) if mr.returncode == 0 else {}
 check("merge: planned + shipped + merged logs of one issue -> outcome merged, stop_reason of the last log, no error stop", mr.returncode == 0 and mj.get("outcome") == "merged" and mj.get("stop_reason") == "approved" and not str(mj.get("stop_reason")).startswith("error"), mr.stderr)
-check("merge: the counts are summed and the lists joined", mj.get("known_limits") == 3 and mj.get("bot_rounds") == 1 and mj.get("fallbacks") == {"grumpy-a": 3} and mj.get("stage_seconds") == {"plan": 65, "build": 120, "bot": 30} and len(mj["loops"]["plan"]) == 1 and len(mj["loops"]["build"]) == 1 and len(mj["bot_verdicts"]) == 1, mj)
+check("merge: known_limits come from the last log, the other counts are summed and the lists joined", mj.get("known_limits") == 0 and mj.get("bot_rounds") == 1 and mj.get("fallbacks") == {"grumpy-a": 3} and mj.get("stage_seconds") == {"plan": 65, "build": 120, "bot": 30} and len(mj["loops"]["plan"]) == 1 and len(mj["loops"]["build"]) == 1 and len(mj["bot_verdicts"]) == 1, mj)
 check("merge: the pull request comes from the last log", mj.get("pr") == ok.get("pr"))
 mu = os.path.join(work, "merged-unpushed.json")
 mcli("--logs", mlog("m4.json", dict(lp, unpushed_fixes=True)), mlog("m5.json", lm), "--out", mu)

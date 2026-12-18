@@ -117,7 +117,8 @@ and `plan.md` into it.
 3. Start the **tester** (mode `full`) or a **runner** (mode `checks`) with the
    Agent tool. The tester prompt: "Read `<plugin_root>/src/trial/tester.md`
    first and follow it", the trial folder, the `trial.args` text and the
-   scroll steps. A runner does only `guard --new-run`, `prepare`, each
+   scroll steps. In mode `full` the tester runs `trial.sh wait-lock` before `up`. The
+   result `lock-busy` or `lock-wait-timeout` means that another full trial of this repository is running. A runner does only `guard --new-run`, `prepare`, each
    `check <i>`, a `check <i> --again` by the rule below, `status` and `down`,
    and returns `up: "skipped"` and
    `steps: []`. The runner and the tester also return `checks_line`, the

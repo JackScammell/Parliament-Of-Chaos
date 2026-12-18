@@ -12,6 +12,9 @@ command -v node >/dev/null 2>&1 || { echo "ERROR: node is needed for the batch f
 node --input-type=module - "$ROOT/src/workflows/quest_batch.mjs" <<'JS'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, symlinkSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
 const path = process.argv[2]
 const { orderPlan, nextStep, parentGreen } = await import(pathToFileURL(path).href)
 let fails = 0
@@ -138,6 +141,66 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   check('limits: nothing starts while the plans run', none.start.length === 0)
   const nolimit = nextStep(st(issues3, [], { budget: { max_usd: null, max_agents: 90 } }))
   check('limits: no max_usd -> usd null, agents shared', nolimit.start.every(s => s.budget_share.usd === null && s.budget_share.agents === 30), nolimit.start[0].budget_share)
+}
+{
+  // a chain whose first parent is not green: every issue below it gets a waits line and the batch ends
+  const pl = files => files.map((f, i) => ({ n: i + 1, kind: 'plan', status: 'done', result: planned(i + 1, f) }))
+  const chain = pl([['x'], ['x', 'y'], ['y']])
+  const failed = chain.concat([{ n: 1, kind: 'build', status: 'done', result: { n: 1, result: 'build-failed', use: { calls: 5, usd: 1 } } }])
+  const r = nextStep(st(issues3, failed))
+  check('next: chain [[x],[x,y],[y]] with #1 failed -> waits lines for #2 and #3, done true', r.start.length === 0 && r.waits.map(w => w.n).join() === '2,3' && r.done === true, r)
+  const rl = nextStep(st(issues3, chain.concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1, { round_limit: true }) }])))
+  check('next: chain with #1 at round_limit -> two waits lines, done true', rl.waits.length === 2 && rl.done === true, rl)
+  // waits_for: a blocked parent counts as ended
+  const four = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start: 'plan' }, { n: 4, start: 'plan' }]
+  const wf = pl([['a'], ['a', 'b'], ['c'], ['b', 'c']]).concat([
+    { n: 1, kind: 'build', status: 'done', result: { n: 1, result: 'build-failed', use: { calls: 1, usd: 0 } } },
+    { n: 3, kind: 'build', status: 'done', result: { n: 3, result: 'handed-over', use: { calls: 1, usd: 0 } } }])
+  const w = nextStep(st(four, wf))
+  check('next: #4 waits for blocked #2 and ended #3 -> it builds from the run base with the overlaps hint', kinds(w) === '["4:build:null"]' && w.start[0].base === null && w.start[0].overlaps === 3 && w.waits.map(x => x.n).join() === '2', w)
+  // an issue shipped but its bot workflow has not started: a waiting issue does not start in the same call
+  const sh = pl([['a', 'c'], ['b'], ['c'], ['a', 'b']])
+  const f = sh.concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1) }, { n: 2, kind: 'build', status: 'done', result: { n: 2, result: 'handed-over', use: { calls: 1, usd: 0 } } }])
+  const g = nextStep(st(four, f))
+  check('next: #4 does not start in the call that starts the bot workflow of #1', g.start.some(s => s.n === 1 && s.kind === 'bot') && !g.start.some(s => s.n === 4), g.start)
+  const f2 = f.concat([{ n: 1, kind: 'bot', status: 'running' }])
+  check('next: #4 still waits while the bot workflow of #1 runs', !nextStep(st(four, f2)).start.some(s => s.n === 4))
+  const f3 = f.concat([{ n: 1, kind: 'bot', status: 'done', result: { n: 1, result: 'merged', use: { calls: 1, usd: 0 } } }])
+  const g3 = nextStep(st(four, f3))
+  check('next: #4 starts after the bot workflow of #1 is done, with fetch_base true', g3.start.some(s => s.n === 4 && s.fetch_base === true), g3.start)
+  // a relaunched plan: the build gets the plan ids of the last planned flow
+  const rel = [{ n: 1, kind: 'plan', status: 'done', result: { n: 1, result: 'needs-answers', use: { calls: 1, usd: 0 } } }, { n: 1, kind: 'plan', status: 'done', result: planned(1, ['a.js'], [77]) }]
+  const rr = nextStep(st([{ n: 1, start: 'plan' }], rel))
+  check('next: needs-answers plan, then a planned plan with id 77 -> build with plan_comment_ids [77]', JSON.stringify(rr.start[0] && rr.start[0].plan_comment_ids) === '[77]', rr.start)
+  // a stacked parent keeps its own stack in its bot workflow
+  const ch2 = chain.concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1) }, { n: 1, kind: 'bot', status: 'done', result: { n: 1, result: 'handed-over', use: { calls: 1, usd: 0 } } }, { n: 2, kind: 'build', status: 'done', result: shipped(2) }])
+  const b2 = nextStep(st(issues3, ch2)).start.find(s => s.n === 2 && s.kind === 'bot')
+  check('next: the bot workflow of a stacked parent carries stack_on #1 and its base', b2 && b2.stack_on && b2.stack_on.n === 1 && b2.base === 'b1', b2)
+  // a shared path that is not a safe path is left out of the stack list; the charter append-only list is used
+  const odd = pl([['app/[id]/page.tsx', 'a.js'], ['app/[id]/page.tsx', 'a.js', 'docs/log.md']])
+  const oddOk = odd.concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1) }])
+  const og = nextStep(st([{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }], oddOk, { append_only: ['docs/log.md'] }))
+  const sh2 = og.start.find(s => s.n === 2).stack_on.shared
+  check('next: shared list leaves out an unsafe path', JSON.stringify(sh2) === '["a.js"]', sh2)
+}
+{
+  // the CLI runs through a symlink
+  const dir = mkdtempSync(join(tmpdir(), 'qb-'))
+  const link = join(dir, 'quest_batch.mjs')
+  symlinkSync(path, link)
+  symlinkSync(dirname(path) + '/quest.js', join(dir, 'quest.js'))
+  const r = spawnSync('node', [link, 'order', '--files', '[["a.js"],["a.js"]]'], { encoding: 'utf8' })
+  check('order CLI: through a symlink still prints the schedule', r.status === 0 && r.stdout.trim().split('\n').length === 2, r)
+  rmSync(dir, { recursive: true, force: true })
+}
+{
+  // running workflows hold a share: the new shares plus the held share plus the use stay within the limits
+  const done = [1, 2].map(k => ({ n: k, kind: 'plan', status: 'done', result: planned(k, [k === 1 ? 'a.js' : 'b.js']) }))
+  const run = { n: 3, kind: 'resumed', status: 'running', share: { usd: 20, agents: 400 } }
+  const r = nextStep(st([{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start: 'bot' }], done.concat([run])))
+  const usd = r.start.reduce((a, s) => a + s.budget_share.usd, 0) + 20 + 2 * 1
+  const ag = r.start.reduce((a, s) => a + s.budget_share.agents, 0) + 400 + 2 * 10
+  check('limits: new shares + held share + use stay within max_usd and max_agents', r.start.length === 2 && usd <= 30 + 1e-9 && ag <= 500, [usd, ag, r.start.map(s => s.budget_share)])
 }
 {
   const bad = spawnSync('node', [path, 'next'], { encoding: 'utf8' })

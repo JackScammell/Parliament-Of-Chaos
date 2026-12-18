@@ -17,7 +17,7 @@
 //   after      a plan with no file list: the issue runs after the issue before it, from the run base
 // next prints { single, start, waits, done } for the state of the batch (see nextStep).
 // Exit 0 on success, 2 on bad input (one line on stderr).
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const SCRIPT = fileURLToPath(new URL('./quest.js', import.meta.url))
@@ -30,7 +30,7 @@ function load() {
   const at = text.indexOf(MARKER)
   if (at < 0) throw new Error('quest.js has no quest main marker')
   const above = text.slice(0, at).replace('export const meta', 'const meta')
-  helpers = new Function(`${above}\nreturn { sharedPaths }`)()
+  helpers = new Function(`${above}\nreturn { sharedPaths, isSafeRelPath }`)()
   return helpers
 }
 
@@ -111,35 +111,54 @@ export function nextStep(state) {
     const planned = plans.filter(f => f.result && f.result.result === 'planned')
     const ord = orderPlan(planned.map(f => ({ n: f.n, files: f.result.files })), { appendOnly: state.append_only || [] })
     const stackedOn = new Set(ord.map(o => o.stack_on).filter(n => n !== null))
-    const byN = n => ord.find(o => o.n === n)
-    const lastEnded = n => lastDone(flows, n) && flows.some(f => f.n === n && f.kind !== 'plan')
-    const resultOf = (n, kind) => { const f = flowOf(flows, n, kind); return f && f.status === 'done' ? f.result : null }
+    // A shipped build whose bot workflow has not started yet is not ended: the bot workflow starts in this call.
+    const botDue = n => {
+      const b = flowOf(flows, n, 'build')
+      return !!b && b.status === 'done' && !!b.result && b.result.result === 'shipped' && b.result.round_limit !== true && !started(flows, n, 'bot')
+    }
+    const lastEnded = n => lastDone(flows, n) && flows.some(f => f.n === n && f.kind !== 'plan') && !botDue(n)
+    // An issue that never starts (its parent stopped before a green build, or is itself blocked) is blocked: it gets
+    // a waits line and its children are blocked too. ord lists a parent before its child.
+    const blocked = new Map() // issue -> the root issue that has to be fixed
+    const block = (o, why, root) => { blocked.set(o.n, root); waits.push({ n: o.n, line: `#${o.n} → waits: ${why}; run /chaos:quest #${o.n} again after #${root} is fixed` }) }
+    // The stack of an issue that is itself stacked: its bot workflow syncs from the branch of its own parent.
+    const stackFor = n => {
+      const me = ord.find(x => x.n === n)
+      if (!me || me.stack_on === null) return {}
+      const pf = flowOf(flows, me.stack_on, 'build')
+      if (!pf || pf.status !== 'done' || !pf.result) return {}
+      const r = pf.result
+      return { base: r.branch, stack_on: { n: me.stack_on, pr: r.pr, branch: r.branch, head: r.head, shared: sharedList(planned, me, state.append_only) } }
+    }
     for (const o of ord) {
-      const planRes = flowOf(flows, o.n, 'plan').result
+      const planRes = plans.filter(f => f.n === o.n && f.result && f.result.result === 'planned').pop().result
       if (started(flows, o.n, 'build')) continue
       const launch = extra => add(o.n, 'build', stackedOn.has(o.n) ? 'ship' : null, Object.assign({ plan_comment_ids: planRes.plan_comment_ids || [], overlaps: null, fetch_base: false }, extra))
       // An issue that waits for earlier issues builds from the run base: the hint names an earlier issue that did not merge (as today).
       const merged = n => { const l = flows.filter(f => f.n === n).pop(); return !!l && l.result && ['merged', 'already-merged'].includes(l.result.result) }
       const hint = ps => { const open = ps.filter(p => !merged(p)); return { overlaps: open.length ? open[open.length - 1] : null, fetch_base: ps.some(merged) } }
       if (o.after !== null) {
-        if (lastEnded(o.after)) launch(hint([o.after]))
+        if (blocked.has(o.after)) block(o, `#${o.after} did not start`, blocked.get(o.after))
+        else if (lastEnded(o.after)) launch(hint([o.after]))
         else pendingBuilds++
       } else if (o.waits_for.length) {
-        if (o.waits_for.every(lastEnded)) launch(hint(o.waits_for))
+        // A blocked parent never runs, so it counts as ended: the issue builds from the run base with the overlaps hint.
+        if (o.waits_for.every(p => blocked.has(p) || lastEnded(p))) launch(hint(o.waits_for))
         else pendingBuilds++
       } else if (o.stack_on !== null) {
+        if (blocked.has(o.stack_on)) { block(o, `#${o.stack_on} did not start`, blocked.get(o.stack_on)); continue }
         const pf = flowOf(flows, o.stack_on, 'build')
         if (!pf || pf.status !== 'done') { pendingBuilds++; continue }
         const res = pf.result
         if (!parentGreen(res)) {
-          waits.push({ n: o.n, line: `#${o.n} → waits: #${o.stack_on} stopped before a green build; run /chaos:quest #${o.n} again after #${o.stack_on} is fixed` })
+          block(o, `#${o.stack_on} stopped before a green build`, o.stack_on)
           continue
         }
-        const stack = { n: o.stack_on, pr: res.pr, branch: res.branch, head: res.head, shared: sharedList(planned, o) }
+        const stack = { n: o.stack_on, pr: res.pr, branch: res.branch, head: res.head, shared: sharedList(planned, o, state.append_only) }
         launch({ base: res.branch, stack_on: stack })
         // The parent goes on to its bot stage at once, with the trial result of its build workflow.
         if (!started(flows, o.stack_on, 'bot') && !start.some(s => s.n === o.stack_on && s.kind === 'bot')) {
-          add(o.stack_on, 'bot', null, { pr: res.pr, branch: res.branch, trial_in: res.trial || null })
+          add(o.stack_on, 'bot', null, Object.assign({ pr: res.pr, branch: res.branch, trial_in: res.trial || null }, stackFor(o.stack_on)))
         }
       } else {
         launch({})
@@ -149,7 +168,7 @@ export function nextStep(state) {
     for (const f of flows) {
       if (f.kind === 'build' && f.status === 'done' && f.result && f.result.result === 'shipped' && f.result.round_limit !== true &&
         !started(flows, f.n, 'bot') && !start.some(s => s.n === f.n && s.kind === 'bot')) {
-        add(f.n, 'bot', null, { pr: f.result.pr, branch: f.result.branch, trial_in: f.result.trial || null })
+        add(f.n, 'bot', null, Object.assign({ pr: f.result.pr, branch: f.result.branch, trial_in: f.result.trial || null }, stackFor(f.n)))
       }
     }
   }
@@ -179,12 +198,12 @@ export function nextStep(state) {
   return { single: false, start, waits, done: allDone && start.length === 0 && pendingBuilds === 0 }
 }
 
-function sharedList(planned, o) {
-  const { sharedPaths } = load()
+function sharedList(planned, o, appendOnly) {
+  const { sharedPaths, isSafeRelPath } = load()
   const me = planned.find(f => f.n === o.n)
   const par = planned.find(f => f.n === o.stack_on)
   if (!me || !par) return []
-  return sharedPaths({ files: par.result.files }, { files: me.result.files }, [])
+  return sharedPaths({ files: par.result.files }, { files: me.result.files }, appendOnly || []).filter(isSafeRelPath)
 }
 
 function readJson(arg, what) {
@@ -220,4 +239,8 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exit(main(process.argv.slice(2)))
+// Compare real paths: node resolves symlinks in import.meta.url but not in argv[1].
+function isMain() {
+  try { return !!process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1]) } catch (e) { return false }
+}
+if (isMain()) process.exit(main(process.argv.slice(2)))

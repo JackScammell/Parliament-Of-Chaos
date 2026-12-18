@@ -1,8 +1,11 @@
 merge:
   allowed: false
 bot:
-  wait_minutes: 10
-  max_rounds: 1
+  enabled: true
+  workflow: review-bot.yml
+  author: github-actions[bot]
+  wait_minutes: 30
+  max_rounds: 2
 trial:
   mode: checks
 checks:

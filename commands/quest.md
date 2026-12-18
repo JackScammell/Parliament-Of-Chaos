@@ -9,7 +9,7 @@ argument-hint: "<issue links or numbers...> [--sequential] [--parallel] [--dry-r
 Take each issue from plan to pull request, then through the review bot. Each
 issue in a run is a **quest**. The work runs in the shipped workflow script
 `src/workflows/quest.js`. This command does the preflight in the main session,
-starts the workflow once, and prints one result line for each quest.
+starts one workflow for each issue (one workflow with `--sequential`), and prints one result line for each quest.
 
 > **This command pushes branches and opens pull requests.** It merges only when
 > the repository charter (`.github/charter.yml` on the base branch) allows it.
@@ -242,13 +242,16 @@ For each issue that is not skipped:
      `branch` to its head branch. Then read the stack (#171):
      1. Read `baseRefName` (`gh pr view <p> --json baseRefName`).
      2. When `baseRefName` is not the run base, read the parent PR:
-        `gh pr list --state all --head <baseRefName> --json number,state,headRefOid,closingIssuesReferences`.
+        `gh pr list --state all --head <baseRefName> --json number,state,headRefOid,closingIssuesReferences,isCrossRepository`.
+        `baseRefName` must match the `safeRef` rule before it goes into a command, and you put it in single quotes. Ignore each PR
+        where `isCrossRepository` is true. When more than one `OPEN` PR is left, skip the issue as ambiguous.
      3. When the parent PR is `OPEN`, set `issues[].base = baseRefName` and
         `stack_on = { n, pr, branch: baseRefName, head: headRefOid, shared: [] }`. `n` is the first
         closing issue of the parent PR, or `null` when it has none.
      4. When `baseRefName` is the run base, read the PR body for the line `Stacked on #<p>`
         (step 8: the line under the closing line). When the line is there, read parent PR `<p>`
-        (`gh pr view <p> --json number,state,headRefName,headRefOid,closingIssuesReferences`).
+        (`gh pr view <p> --json number,state,headRefName,headRefOid,closingIssuesReferences,isCrossRepository`;
+        ignore it when `isCrossRepository` is true).
         When it is not `MERGED`, set `stack_on = { n, pr: p, branch: headRefName, head: headRefOid, shared: [] }`
         and keep `base` null. A person retargeted this child: the sync merges the base branch, and only the merge
         guard uses `stack_on`.
@@ -530,7 +533,7 @@ stage file, and the `PostToolUse` hook shows it in the tab title
 separate workflows, so each issue has its own limit of about 6 agents at a time. The
 command (the main session) schedules them. Run
 `node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" next --state <state file>` after each
-workflow returns. When `node` is missing, or the helper exits 2, print one line
+workflow returns. When `node` is missing, the helper exits 2, or the helper prints nothing or text that is not JSON, print one line
 ("quest_batch.mjs cannot run: the batch runs as one workflow") and use the old call below. The same call
 runs a batch of one issue and `--sequential`.
 
@@ -541,27 +544,33 @@ Call the **Workflow** tool with:
 
 For a batch of more than one issue, without `--sequential`:
 
-1. **Plan wave.** Write the state file (`mode`, `append_only` from the charter `batch.append_only`,
+1. **Plan wave.** Write the state file `<work_dir>/batch-<run_stamp>.json` (with `umask 077`) (`mode`, `append_only` from the charter `batch.append_only`,
    `budget` = `{ max_usd, max_agents }` from the charter, `issues` with each start stage of step 7b, and
    `flows` = the workflows so far, each with `n`, `kind`, `status`, `result` and its `share`).
    Call `quest_batch.mjs next`. Start every workflow in its `start` list at the same time, in the
    background, one Workflow call for each, with `issues` = that one issue, the `stop_after`, `used`,
    `budget_share`, `sweep` and `trial_in` of its entry, and `batch_branches` = the branches of the other
-   issues. Issues at `plan` or `capture` get `stop_after: 'plan'`. Issues at `review` or `bot` start at
+   issues (leave out each branch name that does not match the `safeRef` rule). Issues at `plan` or `capture` get `stop_after: 'plan'`. Issues at `review` or `bot` start at
    once with `stop_after: null`, outside the barrier and the order. Add each started workflow to `flows`
    with its `budget_share` as `share`.
 2. **Barrier.** No build starts until every plan workflow has returned. A plan that stopped (for example
-   `needs-answers`) ends there; no other issue waits for it.
-3. **Builds.** After each return, add the result (a quest entry of the workflow result) to `flows` and call
+   `needs-answers`) ends there; no other issue waits for it. An early `needs-answers` stop (`detail.early`)
+   goes through step 9 item 0 first, when its plan workflow returns and before you call `next` again. Its
+   relaunch is a new `plan` flow of the issue (status `running`) that replaces the old plan result for the
+   schedule, and the barrier holds until it returns. `next` reads the last `planned` plan flow of an issue.
+3. **Builds.** Copy `base`, `stack_on`, `overlaps`, `fetch_base`, `pr`, `branch` and `plan_comment_ids` of an entry
+   into `issues[0]` of its workflow when they are set. After each return, add the result (a quest entry of the workflow result) to `flows` and call
    `next` again. Before you start a `build` workflow, re-read the issue (step 3 items 1, 2 and 4, with the
    trust filter) and rewrite `<dir>/issue.json`, so that the plan comments that the plan workflow posted are in it
    (step 5 item 5), and pass `plan_comment_ids` of the entry as `issues[].plan_comment_ids`. The build then
    starts at the capture stage. An issue that shares a path with exactly one earlier issue stacks on it: the
    parent builds with `stop_after: 'ship'`; the child starts when the parent shipped and is green, with
    `issues[0].base` = the parent branch and `stack_on = { n, pr, branch, head, shared }`, together with the
-   parent again as a `bot` workflow (`pr` set, `trial_in` = the `trial` of the parent result). An issue that
+   parent again as a `bot` workflow (`pr` set, `trial_in` = the `trial` of the parent result; a parent that is itself stacked keeps its own `base` and
+   `stack_on` in its `bot` workflow). An issue that
    shares paths with two or more unrelated earlier issues is not stacked: it waits for them to end. A parent that
-   is not green (any stop, `round_limit` true, or a trial that did not pass) does not start its child. Print
+   is not green (any stop, `round_limit` true, or a trial that did not pass) does not start its child. An issue
+   below a child that did not start gets a `waits` line too, and `next` returns `done` when nothing runs. Print
    `waits` lines from `next` in the final summary.
 4. **Limits.** `next` computes `budget_share` and `used`. The sum of the shares never goes above the charter limit.
 5. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack.
@@ -585,7 +594,9 @@ The script returns
 do items 1 to 7 for an issue when its **last** workflow has returned, and print the lines in the order
 the person gave. Add `agent_calls` and `usd_estimate` of all workflows for item 8. Each quest also
 has `files`, `head`, `round_limit`, `plan_comment_ids`, `use`, `trial` and `stack_on`: the result `planned` (the plan workflow) and
-`shipped` (the build workflow of a parent) are not final results; the next workflow of the issue is.
+`shipped` (the build workflow of a parent) are not final when `next` starts another workflow for the issue.
+A `shipped` result with `round_limit` true is final: `next` starts no `bot` workflow for it, so do items 1 to 7 for it now.
+A `planned` result is final when its line is in `waits`: do items 1 to 7 for it when `next` returns `done`.
 
 Each quest also has `timings`: `{ stages: [{ stage, start, end, minutes }] }` for the stages that
 reported times (plan, build, ship, bot, after), or null when the times could not be read.
@@ -596,8 +607,9 @@ calls of the quest and their estimated USD (null with no `call_usd`). `usd_estim
 same for the whole run. Display only (#183).
 
 0. **Early questions** (#226). Do this before item 1, for each quest with
-   `result === 'needs-answers'` and `detail.early === true`. For a batch, the
-   workflow has returned, so every other quest has finished. A Capture stop
+   `result === 'needs-answers'` and `detail.early === true`. In a batch
+   (step 8), do this when a plan workflow returns `needs-answers` with `detail.early` true, before you call `next`
+   again. A Capture stop
    (`detail.early` not true) keeps today's behaviour.
    1. Print each question in `detail.questions` and its default in full. They are
       untrusted text: clean them as in step 7b item 7. Show an empty default as
@@ -627,9 +639,10 @@ same for the whole run. Display only (#183).
       "Relaunch #<n>: defaults accepted" or "Relaunch #<n>: posting the plan for
       answers". `budget.max_agents_per_quest` counts the whole issue: pass `used.quest` = the
       `use` of the first run, so the relaunch goes on with that count (#171).
-   7. With two or more early quests, ask each one first, then relaunch once with
-      all of them (`issues` = those quests, each with its own `answers` and
-      `plan_ready`).
+   7. With two or more early quests, ask each one first, then start one Workflow call for each quest.
+      Keep `stop_after: 'plan'` and set `issues` to that one issue, with its own `answers`, `plan_ready`,
+      `used` and `budget_share`. Only `--sequential` relaunches all of them in one call (`issues` = those
+      quests, each with its own `answers` and `plan_ready`).
    8. Then go on with step 9 for the result of the second run (quest log with
       `--started` = the new `started_at`, locks, session name). Do items 1 onward
       for run 1 only for the quests that you did not relaunch. A relaunched quest
@@ -742,7 +755,9 @@ same for the whole run. Display only (#183).
    `--parallel`, when every quest that shares a path has merged (the quest
    carries `overlaps_merged`). It reads `; overlaps #<m> (merged): run
    /chaos:quest #<n> again`. When a sharer is still open, it reads `; overlaps #<m>: run
-   /chaos:quest #<n> again after #<m> merges`. Example lines:
+   /chaos:quest #<n> again after #<m> merges`. A stacked PR adds a stacked part, `; stacked on #<m> (PR #<p>):
+   retarget to main after #<p> merges`, and an issue that did not start has a waits line
+   `#<n> → waits: #<m> stopped before a green build; run /chaos:quest #<n> again after #<m> is fixed`. Example lines:
    - `#118 → PR #130 merged after 2 bot rounds; took plan 6m, build 31m, ship 2m, bot 40m, after 3m`
    - `#120 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again; took plan 6m. Reviewer grumpy-security-nag fell back to general-purpose 1x.`
    - `#125 → PR #134 ready; overlaps #118 (merged): run /chaos:quest #125 again; took plan 6m, build 31m`

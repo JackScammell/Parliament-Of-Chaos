@@ -1,7 +1,24 @@
 name: review-bot
-on: { pull_request: {} }
+on:
+  pull_request:
+    types: [opened, synchronize]
+  issue_comment:
+    types: [created]
+permissions:
+  pull-requests: write
+env:
+  # The fixed delay of the stub bot. Record this value with the results.
+  BOT_DELAY: 900
 jobs:
   review:
+    if: github.event_name == 'pull_request' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/council'))
     runs-on: ubuntu-latest
     steps:
-      - run: echo "stub review bot for the quest batch live fixture"
+      - run: sleep "$BOT_DELAY"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          gh pr review "$PR" --repo "${{ github.repository }}" --comment --body "Review bot
+
+          **Verdict:** APPROVE"

@@ -117,6 +117,33 @@ wait "$LPID"; is "two waiters: the other takes the lock after the winner's down"
 is "two waiters: the owner is the other" "$WORK/$LOSE" "$(owner)"
 run down "$LOSE" >/dev/null
 
+# 12: a detached start (the start command exits 0, trial.stop stops the app): the lock holds by age, not by process
+printf '%s\n' "workdir=$MAIN" "mode=full" "start=true" "stop=true" "ready=true" "check=true" "watchdog_seconds=600" > "$WORK/td2.args"
+mkdir -p "$WORK/tdet"; cp "$WORK/td2.args" "$WORK/tdet/trial.args"
+o="$(run up tdet)"; is "detached start: up passes" "TRIAL up pass ready" "$(last "$o")"
+is "detached start: the lock holds a detached marker" "detached" "$(cut -f1 "$LOCK/app" 2>/dev/null)"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "detached start: another wait-lock does not take the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+touch -t 202001010000 "$LOCK/app"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is "detached start: an old marker is stale" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+run down tb >/dev/null
+
+# 13: the age rule: no app recorded, another owner
+mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"
+o="$(run up tb)"; is "age rule: a new lock without an app is busy" "TRIAL up error lock-busy" "$(last "$o")"
+touch -t 202001010000 "$LOCK"
+o="$(run up tb)"; is "age rule: an old lock without an app is taken" "TRIAL up pass ready" "$(last "$o")"
+run down tb >/dev/null
+
+# 14: two waiters on one stale lock: exactly one takes it
+mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"; touch -t 202001010000 "$LOCK"
+( run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=3 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/sb.out" ) & PIDS="$PIDS $!"; SB=$!
+( run wait-lock tc TRIAL_LOCK_WAIT_SECONDS=3 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/sc.out" ) & PIDS="$PIDS $!"; SC=$!
+wait "$SB" "$SC"
+n=0; grep -q "wait-lock pass lock-taken" "$WORK/sb.out" && n=$((n + 1)); grep -q "wait-lock pass lock-taken" "$WORK/sc.out" && n=$((n + 1))
+is "stale lock, two waiters: exactly one takes it" "1" "$n"
+[ ! -d "$LOCK.reap" ] && ok || bad "stale lock, two waiters: the guard folder is left"
+rm -rf "$LOCK"
+
 # 9b: a work folder that is not a git folder ends lock-path
 mkdir -p "$WORK/plain" "$WORK/td"; printf '%s\n' "workdir=$WORK/plain" "mode=full" "start=sleep 600" "ready=true" > "$WORK/td/trial.args"
 o="$(run up td)"; is "lock path: not a git folder (up)" "TRIAL up error lock-path" "$(last "$o")"

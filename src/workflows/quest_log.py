@@ -327,7 +327,7 @@ def extract(output, n):
 def merge_logs(logs):
     """One log from the logs of one issue, in workflow order (#171).
 
-    outcome, stop_reason and pr come from the last log; counts are added; lists are joined.
+    outcome, stop_reason, pr, known_limits and low_limits come from the last log; the other counts are added; lists are joined.
     Returns (log, None) or (None, one-line reason).
     """
     cleaned = [clean_log(x) for x in logs if isinstance(x, dict)]
@@ -347,8 +347,9 @@ def merge_logs(logs):
             for k, v in c[key].items():
                 m[k] = m.get(k, 0) + v
         out[key] = m
-    for key in ("known_limits", "low_limits", "flaky_checks"):
-        out[key] = sum(c[key] for c in cleaned)
+    # The bot workflow rebuilds the limits of the build workflow from the PR body: take them from the last log.
+    # Flaky checks are counted for each workflow, so they are added.
+    out["flaky_checks"] = sum(c["flaky_checks"] for c in cleaned)
     out["reviewer_runs"] = sum(c["reviewer_runs"] or 0 for c in cleaned)
     out["unpushed_fixes"] = any(c["unpushed_fixes"] for c in cleaned)
     out["trial_seconds"] = [v for c in cleaned for v in c["trial_seconds"]][-40:]

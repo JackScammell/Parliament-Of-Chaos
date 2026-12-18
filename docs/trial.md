@@ -268,7 +268,7 @@ The refusal codes, as in the `trial.sh` header:
 
 **Time bound.** Each second run is one `trial.sh` call, limited by
 `trial.check_seconds`. The worst case adds 2 x `check_seconds` to one trial run.
-Trials that start the app run one at a time, so a second run can also delay the trials of other
+Full trials (trials that start the app) run one at a time in a repository, through the lock (see "The lock"), so a second run can also delay the trials of other
 quests in the batch that start the app. Checks-mode trials of different quests can run at the same time. The checks run before `up`, so the app watchdog
 (`trial.max_minutes`) does not count this time.
 
@@ -399,7 +399,11 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
 - Only `down` frees the lock, and only when the owner is its own trial folder. `finish()` never frees it, and the first stop of
   the app inside `up` keeps it.
 - A lock is stale when its recorded process group is gone (the start time no longer matches), or when no app was recorded and
-  it is older than `max_minutes`. A new `up` or `wait-lock` removes a stale lock.
+  it is older than `max_minutes`. A start command that exits 0 with `trial.stop` set (a detached start, for example
+  `docker compose up -d`) leaves a `detached` marker in `app`: only the age rule (`max_minutes`) applies to it. A new `up`
+  takes away the old `app` record at once, so the age rule covers the guard and the seed.
+- A new `up` or `wait-lock` removes a stale lock. The removal takes a second folder, `chaos-trial.lock.reap`, and tests
+  the lock again inside it, so two waiters never both take a stale lock.
 
 ## A left-over app
 
