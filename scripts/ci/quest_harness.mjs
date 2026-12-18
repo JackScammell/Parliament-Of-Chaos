@@ -11,6 +11,7 @@
 // makes it). Without it the harness exits 2: a broken extraction must fail the job, not skip cases.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { callScan } from './call_scan.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../src/workflows/quest.js', import.meta.url))
 const MARKER = '// ---- quest main ----'
@@ -3517,30 +3518,59 @@ cases_.push(['#173: a failed implementer makes one final read', async () => {
   check('#173 implement failed: build-failed and exactly one stash: final', r.q(1).result === 'build-failed' && r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build: implement$/), r.calls.map(c => c.label))
 }])
 // #199: the final stash read is marked as due where a code-changing agent starts, not where its prompt is built.
+// Only the stashDueSet check below uses codeLines. Check 5 and the sync resolve check read the raw text through callScan (#262).
 const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
-// The last timed( / runCodeAgent( / runFixer( token in joined between from and to, or null.
-const lastCallToken = (joined, from, to) => {
-  const toks = [...joined.slice(from, to).matchAll(/\b(timed|runCodeAgent|runFixer)\(/g)]
-  return toks.length ? toks[toks.length - 1][1] : null
-}
-// Returns the problems of source check 5 for one quest.js text: every builderOpts( call must start through runCodeAgent or runFixer.
+const UNBALANCED = end => `#199: the source scan of quest.js did not end balanced (${end}); check 5 cannot read the file`
+// Returns the problems of source check 5 for one quest.js text: every builderOpts( call must be an argument of runCodeAgent or runFixer.
 const builderCallProblems = src => {
-  const code = codeLines(src)
-  const joined = code.map(([, l]) => l).join('\n')
-  const lineAt = off => code[joined.slice(0, off).split('\n').length - 1][0]
-  const sites = [...joined.matchAll(/builderOpts\(/g)].map(m => m.index)
+  const scan = callScan(src)
+  if (!scan.ok) return [UNBALANCED(scan.end)]
   const out = []
-  const calls = sites.filter(o => joined.slice(Math.max(0, o - 9), o) !== 'function ')
-  if (calls.length < 2) out.push(`#199: expected at least two builderOpts( call sites, found ${calls.length}`)
-  for (const o of calls) {
-    const prev = sites.filter(s => s < o).pop()
-    const from = prev === undefined ? 0 : prev
-    const last = lastCallToken(joined, from, o)
-    if (!last) out.push(`#199: no call token found before builderOpts( at line ${lineAt(o)}`)
-    else if (last === 'timed') out.push(`#199: a builder (code-changing) agent must start through runCodeAgent, not timed. Line ${lineAt(o)}.`)
+  if (scan.sites.length < 2) out.push(`#199: expected at least two builderOpts( call sites, found ${scan.sites.length}`)
+  for (const s of scan.sites) {
+    if (!s.receiver) out.push(`#199: builderOpts( at line ${s.line} is not a direct argument of a plain call${s.via ? ` (it is inside .${s.via}( )` : ''}`)
+    else if (s.receiver !== 'runCodeAgent' && s.receiver !== 'runFixer') out.push(`#199: a builder (code-changing) agent must start through runCodeAgent, not ${s.receiver}. Line ${s.line}.`)
   }
   return out
 }
+// The call that receives the sync: resolve options. Returns { problem, receiver }.
+const syncResolveReceiver = src => {
+  const label = "L(q, 'sync: resolve')"
+  const at = src.indexOf(label)
+  if (at < 0) return { problem: 'the sync: resolve label was not found', receiver: null }
+  if (at !== src.lastIndexOf(label)) return { problem: 'the sync: resolve label was found more than once', receiver: null }
+  const scan = callScan(src)
+  if (!scan.ok) return { problem: UNBALANCED(scan.end), receiver: null }
+  return { problem: null, receiver: scan.receiverAt(at) }
+}
+cases_.push(['#262: call_scan.mjs reads strings, comments, regex and templates', async () => {
+  // Each decoy is an unclosed timed( before builderOpts( inside a runCodeAgent( call. A scanner that does not skip the decoy gives the wrong receiver.
+  const forms = {
+    'double-quoted string': ['"timed("'], 'single-quoted string': ["'timed('"], template: ['`timed(`'], regex: ['/timed\\(/'],
+    'line comment': ['// timed('], 'block comment': ['/* timed( */'],
+    'escaped quotes': ["'it\\'s timed('", '"say \\"timed(\\""'], 'regex class': ['/[/(]timed(/'],
+    'nested template': ['`${`${timed(q)}`}`'], 'escaped backtick': ['`a \\`timed( b`'],
+  }
+  for (const [name, decoys] of Object.entries(forms)) {
+    const src = `x = runCodeAgent(q,\n${decoys.join(',\n')},\nbuilderOpts(a))`
+    const r = callScan(src)
+    check(`#262 scan: ${name} is skipped`, r.ok && r.sites.length === 1 && r.sites[0].receiver === 'runCodeAgent', [r.ok, r.end, r.sites])
+  }
+  const d = callScan('z = (a) / 2 / (b); y = runCodeAgent(q, /\\)/.source, builderOpts(a))')
+  check('#262 scan: division is not a regex', d.ok && d.sites.length === 1 && d.sites[0].receiver === 'runCodeAgent', [d.end, d.sites])
+  const k = callScan('return /\\(/.test(s) ? runCodeAgent(q, p, builderOpts(a)) : 0')
+  check('#262 scan: a regex after a keyword is skipped', k.ok && k.sites.length === 1 && k.sites[0].receiver === 'runCodeAgent', [k.end, k.sites])
+  const neg = callScan('x = runCodeAgent(q,\ntimed(q,\nbuilderOpts(a)))')
+  check('#262 scan: negative control, a plain timed( receives the options', neg.ok && neg.sites.length === 1 && neg.sites[0].receiver === 'timed', [neg.end, neg.sites])
+  const b = "runCodeAgent(q, { label: L(q, 'x') })"
+  const s = callScan(b)
+  const at = b.indexOf('L(')
+  check('#262 scan: receiverAt at the L offset, at the ( and after the (', s.ok && s.receiverAt(at) === 'runCodeAgent' && s.receiverAt(at + 1) === 'runCodeAgent' && s.receiverAt(at + 2) === 'L', [s.receiverAt(at), s.receiverAt(at + 1), s.receiverAt(at + 2)])
+  for (const bad of ['`${', '/[abc', '/* ...', "'abc"]) {
+    const r = callScan(bad)
+    check(`#262 scan: unterminated ${JSON.stringify(bad)} ends not ok`, r.ok === false && r.end !== null, r)
+  }
+}])
 cases_.push(['#199: every code fixer marks the final read as due when it starts', async () => {
   const retryRe = re => new RegExp(re.source.replace(/\$$/, '(?: \\(retry\\))?$')) // timed retries a null answer as '<label> (retry)'
   const lastIdx = (calls, re) => calls.map(c => c.label).findLastIndex(l => re.test(l))
@@ -3574,17 +3604,39 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   check('#199 source: the one stashDueSet call is inside function runCodeAgent(', /^\s*function runCodeAgent\(/.test(site), site)
   check('#199 source: runCodeAgent sets the flag (stashDueSet) before it starts the agent (timed)', site.includes('stashDueSet(STASH, q)') && site.indexOf('stashDueSet(') < site.indexOf('timed('), site)
   // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label.
-  const joined = code.map(([, l]) => l).join('\n')
-  const at = joined.indexOf("L(q, 'sync: resolve')")
-  check('#199 source: the sync: resolve label was found', at >= 0)
-  check('#199 source: sync: resolve starts through runCodeAgent, not timed', at >= 0 && lastCallToken(joined, 0, at) === 'runCodeAgent', at >= 0 && lastCallToken(joined, 0, at))
+  const sync = syncResolveReceiver(text)
+  check(`#199 source: the sync: resolve label was found once and the scan ended balanced (${sync.problem})`, !sync.problem)
+  check('#199 source: sync: resolve starts through runCodeAgent, not timed', sync.receiver === 'runCodeAgent', sync.receiver)
   // Self-test of builderCallProblems on synthetic text, so check 5 is shown able to fail.
   const syn = (...ls) => builderCallProblems(ls.join('\n'))
   check('#199 self-test: timed( before builderOpts( is a problem', syn('x = timed(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 1)
-  check('#199 self-test: no token before builderOpts( is a problem', syn('x = builderOpts(a)', 'y = runCodeAgent(q, p, builderOpts(b))').some(m => /no call token/.test(m)))
+  check('#199 self-test: no token before builderOpts( is a problem', syn('x = builderOpts(a)', 'y = runCodeAgent(q, p, builderOpts(b))').some(m => /not a direct argument/.test(m)))
   check('#199 self-test: one call site is too few', syn('x = runCodeAgent(q, p, builderOpts(a))').some(m => /expected at least two/.test(m)))
   check('#199 self-test: runCodeAgent( and runFixer( are clean', syn('x = runCodeAgent(q, p, builderOpts(a))', 'y = runFixer(q, p, builderOpts(b))').length === 0)
   check('#199 self-test: a function builderOpts( definition is skipped', syn('function builderOpts(a) {}', 'x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
+  // #262: the call that receives the options is found by position, not by the nearest name.
+  const OK2 = 'z = runCodeAgent(q, p, builderOpts(c))'
+  const one = (name, lines, re, count = 1) => { const r = syn(...lines, OK2); check(`#262 self-test: ${name}`, r.length === count && (count === 0 || re.test(r[0])), r) }
+  one('a valid call nearby does not hide a wrong call', ['x = timed(q, `${runCodeAgent(q, p, o)}`, builderOpts(a))'], /not timed/)
+  one('a wrong call nearby does not fail a valid call', ['x = runCodeAgent(q, `${timed(q, p, o)}`, builderOpts(a))'], null, 0)
+  const ln = syn('y = runCodeAgent(q, p, builderOpts(b))', 'x = timed(q, p, builderOpts(a))', 'z = runFixer(q, p, builderOpts(c))')
+  check('#262 self-test: the line number is the line of the wrong call', ln.length === 1 && /not timed\. Line 2\./.test(ln[0]), ln)
+  one('an object argument is not a direct argument', ['runCodeAgent(q, p, o, { x: builderOpts(a) })'], /not a direct argument/)
+  one('a member call is not a plain call', ['x = obj.runCodeAgent(q, p, builderOpts(a))'], /not a direct argument/)
+  one('a keyword before ( is not a call', ['if (builderOpts(a)) {}'], /not a direct argument/)
+  one('an arrow body is not a direct argument', ['runCodeAgent(q, p, () => { const o = builderOpts(b); return timed(q, p, o) })'], /not a direct argument/)
+  one('the real form with a conditional is clean', ['runFixer(q, p, plan ? opts : builderOpts(q, opts), { tally: x })'], null, 0)
+  one('a wrapped helper is a problem and names assign', ['runCodeAgent(q, p, Object.assign(builderOpts(a)))'], /assign/)
+  const ub = syn('x = runCodeAgent(q, p, builderOpts(a)', 'y = runFixer(q, p, builderOpts(b))')
+  check('#262 self-test: an unbalanced source gives one did-not-end-balanced problem', ub.length === 1 && /did not end balanced/.test(ub[0]) && ub[0].includes("open '('"), ub)
+  const sr = (...ls) => syncResolveReceiver(ls.join('\n'))
+  check('#262 self-test: sync resolve inside runCodeAgent', sr("runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").receiver === 'runCodeAgent')
+  check('#262 self-test: sync resolve inside timed with a runCodeAgent template nearby', sr("timed(q, `${runCodeAgent(q, p, o)}`, { label: L(q, 'sync: resolve') })").receiver === 'timed')
+  check('#262 self-test: sync resolve after a comment line uses raw offsets', sr('// a comment line', "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").receiver === 'runCodeAgent')
+  check('#262 self-test: a comment that quotes the label is found more than once', /more than once/.test(sr("// L(q, 'sync: resolve')", "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })").problem || ''))
+  // The real file: pin the sites. A change to the builderOpts( sites in quest.js must update this pin on purpose.
+  const real = callScan(text)
+  check('#262 source: the real quest.js has two builderOpts( sites, runFixer then runCodeAgent (update this pin when the sites change)', real.ok && real.sites.length === 2 && real.sites.map(s => s.receiver).join() === 'runFixer,runCodeAgent', real.sites)
   const bad = builderCallProblems(text)
   check(`#199 source: ${bad.join(' | ')}`, bad.length === 0, bad)
 }])

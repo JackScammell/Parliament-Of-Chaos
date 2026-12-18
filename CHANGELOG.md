@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest test: the code-agent source check finds the call that receives the options (#262).** Before, the check took the nearest call name before each options helper, so a valid call nearby could hide a wrong call, or a wrong call nearby could fail a valid call. The check now reads the source and finds the exact call that holds the helper. The sync resolve check does the same. New self-tests cover both cases. Only the test harness changes; the quest code is the same.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed
