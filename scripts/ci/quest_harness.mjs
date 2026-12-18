@@ -3528,6 +3528,10 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     const SM_270 = { state: 'merged', head: H5, old_head: H1, base_sha: H9, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md'], from_base: [], changed_vs_base: ['src/a.js'] }
     const sy = await run(ONE, MERGE_KL, [onceSync(SM_270)])
     check('#270 sync push: no resolve call', sy.has(/sync: push$/) && !sy.has(/: resolve head$/), sy.calls.map(c => c.label))
+    const so = await run(RP297, {}, [WT(H1.slice(0, 7)), onceSync(SM_270)], SO)
+    check('#270 sync-only: a short worktree head resolves before the sync, no pushed-head warning', so.count(/resume: resolve head$/) === 1 && so.endSeq(/resume: resolve head$/) < so.startSeq(/sync: merge$/) && so.has(/sync: push$/) && so.q(1).result === 'handed-over' && !so.res.warnings.some(w => /pushed head/.test(w)), [so.res.warnings, so.calls.map(c => c.label)])
+    const sn = await run(RP297, {}, [WT(H1.slice(0, 7)), NO_RESOLVE, onceSync(SM_270)], SO)
+    check('#270 sync-only: a head that does not resolve gives one #196 warning and the sync completes', sn.res.warnings.filter(w => /is not a full SHA; ancestry check skipped/.test(w)).length === 1 && sn.has(/sync: push$/) && sn.q(1).result === 'handed-over', [sn.res.warnings, sn.calls.map(c => c.label)])
   }])
   cases_.push(['#194 round-limit draft: an unread PR head', async () => {
     const CK = { checks: { commands: ['npm test'] } }
@@ -5292,7 +5296,7 @@ cases_.push(['#297: a sibling merge before the worktree of the quest does not co
 }])
 const SO = { sync_only: true }
 const RP297 = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
-const SO_ALLOWED = /^#1 (worktree|sync: merge|sync: push|sync: checks|sync: resolve|trial: sweep)$/
+const SO_ALLOWED = /^#1 (worktree|resume: resolve head|sync: merge|sync: push|sync: checks|sync: resolve|trial: sweep)$/
 cases_.push(['#297: --sync-only', async () => {
   const r = await run(RP297, {}, [onceSync(SYM)], SO)
   check('sync-only: only worktree, sync: merge and sync: push run', r.calls.length > 0 && r.calls.every(c => SO_ALLOWED.test(c.label)) && r.has(/sync: push$/) && !r.has(/plan|implement|bot wait|after: merge|after: hand over|bot rerun|bot read/), r.calls.map(c => c.label))
@@ -5392,6 +5396,8 @@ cases_.push(['#295: one step, temp folder and closing line', async () => {
     check(`one step: ${name} ran, has no brief and no PR command, holds the temp rule`, !!c && !bad.some(b => c.prompt.includes(b)) && c.prompt.includes(ONE_STEP_T) && c.prompt.includes(TMP1), c ? c.prompt.slice(0, 200) : x.calls.map(y => y.label))
   }
   mech('trial: pictures', r, /trial: pictures$/)
+  const rh = await run(ONE, {}, [[/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1.slice(0, 7) }]])
+  mech('ship: resolve head', rh, /ship: resolve head$/)
   const sf = await run(ONE, {}, [[/build: implement$/, { ok: false, tests: 'x' }]])
   mech('stash: final', sf, /stash: final$/)
   const th = await run(ONE, { checks: { commands: ['npm test'] } }, [[/trial \d+: runner$/, p => passReport(p, { head: H2 })], [/trial: head$/, p => ({ head: H2, branch: BR(p) })]])
