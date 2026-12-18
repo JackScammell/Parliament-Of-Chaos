@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest test: a reviewer fallback keeps the reviewer count the same as a run with no fallback (#218).** Before, the fallback check compared the count with a figure taken from the agent names, so a fallback that was counted and lost its label passed. New checks run each stage with and without a fallback and compare the counts, for the build stage and the bot-fix stage. Only the test harness changes; the quest code is the same.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed
@@ -14,7 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **/chaos:quest test: the code agent source check reads the whole helper body (#260).** A line break or a renamed parameter in `runCodeAgent` no longer fails the check. It still fails when the flag is set after the agent starts, outside the helper, inside a nested block, or not as its own statement.
 - **/chaos:quest test: the cost test no longer fails on a harmless label use in `noteUse` (#258).** The source-text ban on `o.label` is gone. Cases a to e still prove that only `opts.quest` owns a call.
 - **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
-- **/chaos:quest test: a reviewer fallback keeps the reviewer count the same as a run with no fallback (#218).** Before, the fallback check compared the count with a figure taken from the agent names, so a fallback that was counted and lost its label passed. New checks run each stage with and without a fallback and compare the counts, for the build stage and the bot-fix stage. Only the test harness changes; the quest code is the same.
 - **/chaos:quest test: the code-agent source check finds the call that receives the options (#262).** Before, the check took the nearest call name before each options helper, so a valid call nearby could hide a wrong call, or a wrong call nearby could fail a valid call. The check now reads the source and finds the exact call that holds the helper. The sync resolve check does the same. The scan runs over the masked text of #261, so it has no lexer of its own. New self-tests cover both cases. Only the test harness changes; the quest code is the same.
 - **/chaos:quest test: the code agent source check ignores prompt text (#261).** `scripts/ci/quest_harness.mjs` now blanks strings, template text, regex literals and comments before it looks for `timed(`, `runCodeAgent(`, `runFixer(` and `builderOpts(`, also for the sync resolve check. A call name inside a prompt no longer fails the check or hides a real problem. New self-tests show both cases. A harness guard fails when `scripts/ci/call_scan.mjs` has its own lexer next to `scripts/ci/mask_js.mjs`.
 
