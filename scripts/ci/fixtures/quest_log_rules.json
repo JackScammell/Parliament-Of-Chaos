@@ -148,5 +148,145 @@
   "rule": "loop-reason",
   "input": null,
   "expected": null
+ },
+ {
+  "rule": "step",
+  "input": "plan: draft",
+  "expected": "plan: draft"
+ },
+ {
+  "rule": "step",
+  "input": "build r2: grumpy-security-nag",
+  "expected": "build r2: grumpy-security-nag"
+ },
+ {
+  "rule": "step",
+  "input": "build fix r1",
+  "expected": "build fix r1"
+ },
+ {
+  "rule": "step",
+  "input": "build r1: diff",
+  "expected": "build r1: diff"
+ },
+ {
+  "rule": "step",
+  "input": "bot wait 3",
+  "expected": "bot wait 3"
+ },
+ {
+  "rule": "step",
+  "input": "bot wait 3: slice 2",
+  "expected": "bot wait 3: slice 2"
+ },
+ {
+  "rule": "step",
+  "input": "bot read 3",
+  "expected": "bot read 3"
+ },
+ {
+  "rule": "step",
+  "input": "bot r1: push",
+  "expected": "bot r1: push"
+ },
+ {
+  "rule": "step",
+  "input": "trial 2: runner",
+  "expected": "trial 2: runner"
+ },
+ {
+  "rule": "step",
+  "input": "trial: sweep",
+  "expected": "trial: sweep"
+ },
+ {
+  "rule": "step",
+  "input": "sync: resolve",
+  "expected": "sync: resolve"
+ },
+ {
+  "rule": "step",
+  "input": "after: hand over",
+  "expected": "after: hand over"
+ },
+ {
+  "rule": "step",
+  "input": "bot wait 3 (retry)",
+  "expected": "bot wait 3 (retry)"
+ },
+ {
+  "rule": "step",
+  "input": "build r1: grumpy-x (fallback)",
+  "expected": "build r1: grumpy-x (fallback)"
+ },
+ {
+  "rule": "step",
+  "input": "x; ../etc/y",
+  "expected": "unknown"
+ },
+ {
+  "rule": "step",
+  "input": "a@b.com",
+  "expected": "unknown"
+ },
+ {
+  "rule": "step",
+  "input": "Plan: Draft",
+  "expected": "unknown"
+ },
+ {
+  "rule": "step",
+  "input": "bot wait 3 (other)",
+  "expected": "unknown"
+ },
+ {
+  "rule": "step",
+  "input": "",
+  "expected": "unknown"
+ },
+ {
+  "rule": "step",
+  "input": "bot wait aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "expected": "unknown"
+ },
+ {
+  "rule": "step",
+  "input": "bot wait aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "expected": "bot wait aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ },
+ {
+  "rule": "step",
+  "input": "worktree",
+  "expected": "worktree"
+ },
+ {
+  "rule": "step",
+  "input": "capture",
+  "expected": "capture"
+ },
+ {
+  "rule": "step",
+  "input": "ship",
+  "expected": "ship"
+ },
+ {
+  "rule": "step",
+  "input": "ship: draft",
+  "expected": "ship: draft"
+ },
+ {
+  "rule": "step",
+  "input": "follow-ups: raise",
+  "expected": "follow-ups: raise"
+ },
+ {
+  "rule": "step",
+  "input": "stash: final",
+  "expected": "stash: final"
+ },
+ {
+  "rule": "step",
+  "input": "bot-fix r1: correctness",
+  "expected": "bot-fix r1: correctness"
  }
 ]
