@@ -5841,6 +5841,159 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
   }])
 }
 
+// ---------- #165: time limits ----------
+{
+  const TS = (a, b) => ({ started_at: `2026-01-01T${a}:00Z`, at: `2026-01-01T${b}:00Z` })
+  const IMPL = (a, b) => [/build: implement$/, Object.assign({ ok: true, head_sha: H1 }, TS(a, b))]
+  const DIFF = (a, b) => [/build r1: diff$/, Object.assign({ files: ['src/a.js'], head: H1, descends: true, stash: [] }, TS(a, b))]
+  const FIX1 = (a, b, files = []) => [/build fix r1$/, p => Object.assign({ head: H2, outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'fixed' })), files_touched: files }, TS(a, b))]
+  const MIN30 = { budget: { max_minutes_per_quest: 30 } }
+  const REJALL = [/build r\d+: correctness$/, () => REJ160]
+  const bannerOf = r => (r.find(/ship: draft$/).prompt.match(/<!-- chaos:quest round-limit -->[\s\S]*?<!-- \/chaos:quest round-limit -->/) || [''])[0]
+
+  cases_.push(['#165 charter: minute keys accept null and whole numbers, warn on 0, -1, 1.5, "60", true, 2000', async () => {
+    const d = RC({}).charter.budget
+    check('#165 charter: both keys default to null', d.max_minutes === null && d.max_minutes_per_quest === null, d)
+    for (const key of ['max_minutes', 'max_minutes_per_quest']) for (const v of [0, -1, 1.5, '60', true, 2000]) {
+      const r = RC({ budget: { [key]: v } })
+      check(`#165 charter: ${key} ${JSON.stringify(v)} gives null with a warning`, r.charter.budget[key] === null && /must be a positive whole number of minutes \(at most 1440\) or null; using no time limit/.test(r.warnings.join()), r)
+    }
+    const ok = RC({ budget: { max_minutes: 240, max_minutes_per_quest: 1440 } })
+    check('#165 charter: 240 and 1440 stay, no warning', ok.charter.budget.max_minutes === 240 && ok.charter.budget.max_minutes_per_quest === 1440 && !ok.warnings.length, ok)
+  }])
+  cases_.push(['#165 time: no limit set, a 10-hour clock never stops a quest', async () => {
+    const r = await run(ONE, {}, [IMPL('09:00', '19:00'), DIFF('19:00', '19:30')])
+    check('#165 no limit: handed over, no draft', r.q(1).result === 'handed-over' && !r.has(/ship: draft$/), r.q(1).line)
+  }])
+  cases_.push(['#165 time quest: a stop after a review round, before the fixer, opens one draft', async () => {
+    const r = await run(ONE, MIN30, [IMPL('09:00', '09:20'), DIFF('09:20', '09:35'), [/build r1: correctness$/, rejOnce]])
+    check('#165 time quest: result time, no fixer, one draft, no normal ship', r.q(1).result === 'time' && !r.has(/build fix r1$/) && r.count(/ship: draft$/) === 1 && !r.has(/ ship$/), [r.q(1).result, r.calls.map(c => c.label).slice(-4)])
+    const b = bannerOf(r)
+    check('#165 time quest: the banner says Stopped at the time limit, the detail names the draft', /Stopped at the time limit\*\* \(35 of 30 minutes\) after 1 rounds/.test(b) && r.q(1).detail.draft.pr === 100 && r.q(1).detail.limit === 'quest-minutes', [b, r.q(1).detail])
+    check('#165 time quest: the result line names the limit, the draft and the key', /stopped: time: the quest time limit \(30 minutes\) was reached after 35 minutes; draft PR #100 opened with 1 open finding/.test(r.q(1).line) && /raise budget\.max_minutes_per_quest/.test(r.q(1).line), r.q(1).line)
+    check('#165 time quest: the draft known limit says time limit', r.calls.find(c => /ship: draft$/.test(c.label)).prompt.includes('open at the time limit (round 1); a person decides'))
+    check('#165 time quest: no bot wait follows', !r.has(/bot wait/), r.calls.map(c => c.label).slice(-3))
+  }])
+  cases_.push(['#165 time r1: the implementer passes the limit; one last review round runs, then a draft', async () => {
+    const r = await run(ONE, MIN30, [IMPL('09:00', '09:40'), [/build r1: correctness$/, rejOnce]])
+    check('#165 time r1: one diff, reviewers ran, no fixer, no round 2, one draft', r.count(/build r1: diff$/) === 1 && r.has(/build r1: correctness$/) && !r.has(/build fix r1$/) && !r.has(/build r2: diff$/) && r.count(/ship: draft$/) === 1 && r.q(1).result === 'time', r.calls.map(c => c.label))
+  }])
+  cases_.push(['#165 time fixer: the fixer passes the limit; round 2 reviews the fixer commit with no fix, then a draft', async () => {
+    const r = await run(ONE, MIN30, [IMPL('09:00', '09:10'), [/build r\d+: correctness$/, () => REJ160], FIX1('09:10', '09:50')])
+    check('#165 time fixer: one round-2 diff, no round-2 fixer, one draft', r.count(/build r2: diff$/) === 1 && r.count(/build fix r1$/) === 1 && !r.has(/build fix r2$/) && r.count(/ship: draft$/) === 1 && r.q(1).result === 'time' && /after 2 rounds/.test(bannerOf(r)), r.calls.map(c => c.label))
+  }])
+  cases_.push(['#165 time pass: the last round passes after the limit; the quest ships as usual', async () => {
+    const r = await run(ONE, MIN30, [IMPL('09:00', '09:40')])
+    check('#165 time pass: one normal ship, no draft', r.count(/ ship$/) === 1 && !r.has(/ship: draft$/) && r.q(1).pr === 100, r.calls.map(c => c.label).slice(-4))
+    check('#165 time pass: the open PR stays; the bot stage stops with the time result and names the PR', r.q(1).result === 'time' && /\(PR #100\)/.test(r.q(1).line) && !r.has(/bot wait/), r.q(1).line)
+  }])
+  cases_.push(['#165 time late check: no late check after the time is up; the draft names the unread file', async () => {
+    const rules = [IMPL('09:00', '09:10'), [/build r1: correctness$/, rejOnce], FIX1('09:10', '09:50', ['src/new.js'])]
+    const r = await run(ONE, MIN30, rules)
+    check('#165 time late check: one panel pick, no round 3, no normal ship, one draft', r.count(/build: panel$/) === 1 && !r.has(/build r3: /) && !r.has(/ ship$/) && r.count(/ship: draft$/) === 1 && r.q(1).result === 'time', r.calls.map(c => c.label))
+    const b = bannerOf(r)
+    check('#165 time late check: the banner (anchored)', /^> \*\*Stopped at the time limit\*\* \(\d+ of 30 minutes\) after 2 rounds\. No findings are open; 1 file was not read by a full council round \(Known limits under Risks\)\./m.test(b) && /Not read by a full council round: src\/new\.js\./.test(b), b)
+    const kl = r.calls.find(c => /ship: draft$/.test(c.label)).prompt
+    check('#165 time late check: one Known limit names the file', /files changed by a fix that no full council round read \(time limit\)/.test(kl) && kl.includes('src/new.js') && r.q(1).known_limits.length === 1, r.q(1).known_limits)
+    check('#165 time late check: the result line names the unread file count', /with 0 open findings and 1 file no full council round read/.test(r.q(1).line), r.q(1).line)
+    const off = await run(ONE, {}, [IMPL('09:00', '09:10'), [/build r1: correctness$/, rejOnce], FIX1('09:10', '09:50', ['src/new.js'])])
+    check('#165 time late check off: with no limit the late check still runs', off.count(/build: panel$/) === 2 && off.has(/build r3: correctness$/) && off.find(/build r3: correctness$/).prompt.includes('Scope: only these files'), off.calls.map(c => c.label))
+  }])
+  cases_.push(['#165 time and agents: both limits crossed in the last round give the time stop', async () => {
+    const t = [IMPL('09:00', '09:20'), DIFF('09:20', '09:35'), [/build r1: correctness$/, rejOnce]]
+    const base = await run(ONE, MIN30, t)
+    const r = await run(ONE, { budget: { max_minutes_per_quest: 30, max_agents_per_quest: before(base, /#1 build r1: diff$/) + R_() + 3 } }, t)
+    check('#165 time and agents: result time with the time numbers, one draft', r.q(1).result === 'time' && r.q(1).detail.limit === 'quest-minutes' && r.count(/ship: draft$/) === 1 && /the quest time limit \(30 minutes\) was reached after \d+ minutes/.test(r.q(1).line) && !/agent limit/.test(r.q(1).line), [r.q(1).result, r.q(1).line])
+  }])
+  cases_.push(['#165 time pushRefused and floor: no draft, the local-branch note stays', async () => {
+    const sec = await run(ONE, MIN30, [IMPL('09:00', '09:40'), [/build r1: grumpy-security-nag$/, { verdict: 'REJECT', findings: [{ severity: 'high', what: 'Secret in log', where: { file: 'src/a.js', line: 2 } }] }]])
+    check('#165 time pushRefused: an open high security finding opens no draft', sec.q(1).result === 'time' && !sec.has(/ship: draft$/) && /a high security or personal-data finding is open; no draft PR opened/.test(sec.q(1).line) && sec.q(1).pr === null, [sec.q(1).result, sec.q(1).line])
+    const floor = await run(ONE, MIN30, [IMPL('09:00', '09:40'), [/build r1: grumpy-code-reviewer( \((retry|fallback)\))?$/, null]])
+    check('#165 time floor: a silent correctness reviewer opens no draft', floor.q(1).result === 'time' && !floor.has(/ship: draft$/) && /floor reviewer gave no result at the time limit/.test(floor.q(1).line), [floor.q(1).result, floor.q(1).line])
+  }])
+  cases_.push(['#165 time bot-fix: a time hit at a bot-fix round start throws at once', async () => {
+    const r = await run(ONE, MIN30, [IMPL('09:00', '09:05'), [/bot read \d+$/, (p, k) => Object.assign(bot(k < 2 ? 'REJECT' : 'APPROVE', k < 2 ? [BF('Problem one', 'medium')] : [])(p, k), TS('09:05', '09:50'))], [/triage$/, triageAll('fix')]])
+    check('#165 time bot-fix: result time, no bot-fix round, no draft', r.q(1).result === 'time' && !r.has(/bot-fix r1: diff$/) && !r.has(/ship: draft$/) && /\(PR #100\)/.test(r.q(1).line), [r.q(1).result, r.q(1).line, r.calls.map(c => c.label).slice(-3)])
+  }])
+  cases_.push(['#165 time plan: a stop in the plan stage posts nothing', async () => {
+    const r = await run(ONE, { budget: { max_minutes_per_quest: 1 } }, [[/plan: planner$/, Object.assign({ files: ['src/a.js'], open_questions: 0, kind: 'code' }, TS('09:00', '09:30'))]])
+    check('#165 time plan: result time, no plan post, no draft plan, no PR, the line says run again', r.q(1).result === 'time' && !r.has(/plan: post$/) && !r.has(/plan: draft$/) && !r.has(/build: implement/) && r.q(1).pr === null && /Run \/chaos:quest again/.test(r.q(1).line), [r.q(1).result, r.q(1).line])
+  }])
+  cases_.push(['#165 time quest clock: queue time counts for the run limit only', async () => {
+    const two = [{ n: 1 }, { n: 2 }]
+    const rules = [[/#2 plan: planner$/, Object.assign({ files: ['src/a.js'], open_questions: 0, kind: 'code' }, TS('09:00', '09:05'))], [/#1 build: implement$/, Object.assign({ ok: true, head_sha: H1 }, TS('09:05', '10:05'))], [/#2 build: implement$/, Object.assign({ ok: true, head_sha: H1 }, TS('10:05', '10:15'))]]
+    const a = await run(two, { budget: { max_minutes_per_quest: 62 } }, rules, { sequential: true })
+    check('#165 time quest clock: quest 2 waited 60 minutes but is not stopped by the quest limit', a.q(2).result === 'handed-over' && a.q(1).result === 'handed-over', [a.q(1).result, a.q(2).result])
+    const b = await run(two, { budget: { max_minutes: 65 } }, rules, { sequential: true })
+    check('#165 time run: the run limit stops quest 2 with run-minutes before its worktree', b.q(2).result === 'time' && b.q(2).detail.limit === 'run-minutes' && !b.has(/#2 worktree$/), [b.q(2).result, b.q(2).detail])
+    check('#165 time run: quest 1 stops at its next check point with a draft', b.q(1).result === 'time' && b.q(1).detail.limit === 'run-minutes', [b.q(1).result, b.q(1).detail])
+  }])
+  cases_.push(['#165 time bot: a capped wait with a stamp stops with time; no stamp gives bot-timeout', async () => {
+    const PRQ = [{ n: 1, pr: 7, branch: 'b7' }]
+    const R0 = [/worktree$/, Object.assign({ path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false, stash: [] }, TS('09:00', '09:01'))]
+    const SL = extra => [/bot wait 1$/, Object.assign({ found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }, extra)]
+    const r = await run(PRQ, { budget: { max_minutes_per_quest: 10 } }, [R0, SL(TS('09:01', '09:10'))])
+    check('#165 time bot: the wait prompt says 9 minutes, not bot.wait_minutes', /for 9 minutes/.test(r.find(/bot wait 1$/).prompt) && !/for 60 minutes/.test(r.find(/bot wait 1$/).prompt), r.find(/bot wait 1$/).prompt.slice(0, 400))
+    check('#165 time bot: result time, no hand-over', r.q(1).result === 'time' && !r.has(/hand over/) && /\(PR #7\)/.test(r.q(1).line), [r.q(1).result, r.q(1).line])
+    const n = await run(PRQ, { budget: { max_minutes_per_quest: 10 } }, [R0, SL({})])
+    check('#165 time bot: a wait with no stamp does not give time', n.q(1).result !== 'time', n.q(1).result)
+  }])
+  cases_.push(['#165 time carry-in and share: used.quest.minutes and budget_share.minutes', async () => {
+    const zero = { calls: 0, usd: null }
+    const c = await run(ONE, MIN30, [], { used: { quest: Object.assign({ minutes: 30 }, zero), run: zero } })
+    check('#165 time carry-in: minutes at the limit stop the quest at plan start, no plan call', c.q(1).result === 'time' && !c.calls.some(x => /^#1 plan/.test(x.label)), [c.q(1).result, c.calls.map(x => x.label)])
+    const s = await run(ONE, { budget: { max_minutes: 240 } }, [IMPL('09:00', '09:40')], { budget_share: { usd: null, agents: 1000, minutes: 30 } })
+    check('#165 time share: budget_share.minutes 30 stops at 30 minutes after the first stamp', s.q(1).result === 'time' && s.q(1).detail.limit === 'run-minutes' && s.q(1).detail.max === 30, [s.q(1).result, s.q(1).detail])
+    const bad = await run(ONE, {}, [], { budget_share: { usd: null, agents: 1000, minutes: -1 } })
+    check('#165 time share: a bad minutes value is an args error', !!bad.res.error && /budget_share/.test(bad.res.error), bad.res.error)
+    const bq = await run(ONE, {}, [], { used: { quest: { calls: 0, usd: null, minutes: 'x' }, run: zero } })
+    check('#165 time carry-in: bad used.quest.minutes is an args error', !!bq.res.error, bq.res.error)
+  }])
+  cases_.push(['#165 time crash: a reviewer crash in the last round is retried once', async () => {
+    const r = await run(ONE, MIN30, [IMPL('09:00', '09:40'), [/build r1: correctness( \(retry\))?$/, (p, k) => { if (k === 1) throw new Error('boom'); return REJ160 }]])
+    const c = r.q(1).crashes.find(x => x.stage === 'build')
+    check('#165 time crash: retried in the last round, so no refusal from the crash alone', c && c.retried === true && r.q(1).result === 'time' && r.has(/ship: draft$/), [r.q(1).crashes, r.q(1).result])
+    check('#165 time crash: crashNotes says time limit', P.crashNotes({ crashes: [{ agent: 'x', retried: false, why: 'time' }] })[0] === 'Reviewer x crashed, not retried (time limit)' && P.crashNotes({ crashes: [{ agent: 'x', retried: false, why: 'budget' }] })[0] === 'Reviewer x crashed, not retried (budget)')
+  }])
+  cases_.push(['#165 status line: three states', async () => {
+    const none = await run(ONE)
+    check('#165 status line: no stamps, the #183 text', none.log.some(l => /^#1 build done: \d+ agents \(run so far: \d+ agents\)$/.test(l)), none.log)
+    const rules = [IMPL('09:00', '09:20')]
+    const a = await run(ONE, {}, rules)
+    check('#165 status line: stamps and no limit, minutes without "of"', a.log.some(l => /^#1 build done: \d+ agents \(run so far: \d+ agents\); 20 min \(run 20 min\)$/.test(l)), a.log)
+    const b = await run(ONE, { budget: { max_minutes: 240 } }, rules)
+    check('#165 status line: stamps and a limit, "of 240"', b.log.some(l => /^#1 build done: \d+ agents \(run so far: \d+ agents\); 20 min \(run 20 of 240 min\)$/.test(l)), b.log)
+  }])
+  cases_.push(['#165 clock: a mark before run_stamp moves the start back; a bad stamp warns once', async () => {
+    const r = await run(ONE, { budget: { max_minutes: 240 } }, [IMPL('08:30', '09:00')])
+    check('#165 clock: the run started at 08:30', r.log.some(l => /^#1 build done: .*; 30 min \(run 30 of 240 min\)$/.test(l)), r.log)
+    const bad = await run(ONE, MIN30, [], { run_stamp: 'bad' })
+    check('#165 clock: a bad run_stamp with a limit warns once', bad.res.warnings.filter(w => /a time limit is set, but args\.run_stamp is not a stamp/.test(w)).length === 1, bad.res.warnings)
+  }])
+  cases_.push(['#165 result use.minutes: whole quest-clock minutes of this workflow', async () => {
+    const zero = { calls: 0, usd: null }
+    const r = await run(ONE, {}, [IMPL('09:00', '09:25')], { used: { quest: Object.assign({ minutes: 7 }, zero), run: zero } })
+    check('#165 use.minutes: 25, without the carried 7', r.q(1).use.minutes === 25, r.q(1).use)
+    const n = await run(ONE)
+    check('#165 use.minutes: null with no stamps', n.q(1).use.minutes === null, n.q(1).use)
+  }])
+  cases_.push(['#165 replay: three queued builds with long implementer calls', async () => {
+    const three = [{ n: 1 }, { n: 2 }, { n: 3 }]
+    const st = [[/#1 build: implement$/, Object.assign({ ok: true, head_sha: H1 }, TS('09:00', '10:00'))], [/#2 build: implement$/, Object.assign({ ok: true, head_sha: H1 }, TS('10:00', '11:05'))], [/#3 build: implement$/, Object.assign({ ok: true, head_sha: H1 }, TS('11:05', '12:10'))]]
+    const all = await run(three, {}, st, { sequential: true })
+    const lim = await run(three, { budget: { max_minutes: 120, max_minutes_per_quest: 60 } }, st.concat([[/build r\d+: correctness$/, () => REJ160]]), { sequential: true })
+    check('#165 replay: no limit, every quest hands over', [1, 2, 3].every(n => all.q(n).result === 'handed-over'), [1, 2, 3].map(n => all.q(n).result))
+    check('#165 replay: #1 and #2 stop with one last round and a draft, #3 stops on the run limit before its worktree', lim.q(1).result === 'time' && lim.q(2).result === 'time' && lim.q(1).detail.draft && lim.q(2).detail.draft && lim.q(3).result === 'time' && lim.q(3).detail.limit === 'run-minutes' && !lim.has(/#3 worktree$/) && !lim.has(/build fix/), [1, 2, 3].map(n => [lim.q(n).result, lim.q(n).detail.limit]))
+    check('#165 replay: the limited run makes fewer agent calls', lim.calls.length < all.calls.length, [lim.calls.length, all.calls.length])
+  }])
+  cases_.push(['#165 docs and charter template', async () => {
+    const docs = readFileSync(new URL('../../docs/quest.md', import.meta.url), 'utf8')
+    check('#165 docs: the time rows, the section name and the time result', docs.includes('## Agent, cost and time limits') && docs.includes('`budget.max_minutes_per_quest`') && docs.includes('| `time` |'))
+    const sc = readFileSync(new URL('../../commands/setup-charter.md', import.meta.url), 'utf8')
+    check('#165 setup-charter: both keys in the template', /max_minutes: null/.test(sc) && /max_minutes_per_quest: null/.test(sc))
+  }])
+}
+
 for (const [name, fn] of cases_) {
   try { await fn() } catch (e) { failures++; cases++; console.log(`FAIL ${name}: threw ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`) }
 }
