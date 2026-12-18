@@ -19,7 +19,7 @@ def check(name, cond, extra=None):
 
 fx = os.path.join(root, "scripts", "ci", "fixtures")
 ok = json.load(open(os.path.join(fx, "quest_log_ok.json")))
-rules = {"code": ql.log_code, "token": ql.log_token, "key": ql.log_key, "agent": ql.log_agent, "loop-reason": ql.log_reason}
+rules = {"code": ql.log_code, "token": ql.log_token, "key": ql.log_key, "agent": ql.log_agent, "step": ql.log_step, "loop-reason": ql.log_reason}
 for c in json.load(open(os.path.join(fx, "quest_log_rules.json"))):
     got = rules[c["rule"]](c["input"])
     check("rule %s %r" % (c["rule"], c["input"]), got == c["expected"], got)
@@ -85,8 +85,27 @@ check("merge: unpushed_fixes is true when any log has it", json.load(open(mu)).g
 mx = mcli("--logs", mlog("m6.json", dict(lp, n=1)), mlog("m7.json", dict(lm, n=2)), "--out", os.path.join(work, "never.json"))
 check("merge: logs of two issues exit 2 and write no file", mx.returncode == 2 and not os.path.exists(os.path.join(work, "never.json")), mx.stderr)
 check("render: planned and shipped outcomes are kept, not error", block(render(lp))["outcome"] == "planned" and block(render(ls))["outcome"] == "shipped")
+# merge with the keys of #296 and #298
+mk = lambda name, *logs: (mcli("--logs", *[mlog("%s%d.json" % (name, i), l) for i, l in enumerate(logs)], "--out", os.path.join(work, name + ".json")), json.load(open(os.path.join(work, name + ".json"))))[1]
+mf = mk("mflag", dict(lp, flagged_results=["plan: planner", "unknown"]), dict(ls, flagged_results=["stack: resolve", "plan: planner"]), lm)
+check("merge: the flagged steps of every workflow are joined, duplicates drop", mf["flagged_results"] == ["plan: planner", "unknown", "stack: resolve"], mf["flagged_results"])
+mn = mk("munk", dict(lp, unknown=["fallbacks", "pr", "last_stage", "known_limits", "flagged_results"], last_stage="plan"), dict(ls, flagged_results=["ship"]), lm)
+check("merge: unknown joins the added values only; pr, last_stage and known_limits follow the last log; a read flag is known", mn["unknown"] == ["fallbacks"] and mn["last_stage"] is None, [mn["unknown"], mn["last_stage"]])
+ml = mk("mlast", dict(lp, unpushed_fixes=False), dict(ls, unpushed_fixes=False, outcome="stopped", stop_reason="stopped-by-person", last_stage="build", unknown=["pr", "unpushed_fixes"]))
+check("merge: the last log gives last_stage and its unknown values", ml["last_stage"] == "build" and ml["unknown"] == ["pr", "unpushed_fixes"], [ml["last_stage"], ml["unknown"]])
 my = mcli("--logs", os.path.join(work, "missing.json"), "--out", os.path.join(work, "never.json"))
 check("merge: a missing log file exits 2", my.returncode == 2)
+# flagged results (#298)
+fr = lambda *a: block(cli(*a).stdout)["flagged_results"]
+check("render --flagged: a bad label becomes unknown", fr("--stop", "workflow-error", "--flagged", "bot wait 3", "--flagged", "bad label; rm -rf") == ["bot wait 3", "unknown"])
+check("render --flagged: duplicates drop before log_step", fr("--stop", "workflow-error", "--flagged", "a; x", "--flagged", "b@c", "--flagged", "bot wait 3", "--flagged", "bot wait 3") == ["unknown", "unknown", "bot wait 3"])
+check("render --flagged: only the last 20 stay", fr("--stop", "workflow-error", *[x for i in range(25) for x in ("--flagged", "bot wait %d" % i)]) == ["bot wait %d" % i for i in range(5, 25)])
+check("render: no --flagged gives an empty list", fr("--stop", "workflow-error") == [])
+check("table: a stopped run with no flag read shows unknown, not none", "| Flagged results | unknown |" in cli("--stop", "stopped-by-person").stdout)
+check("table: a stopped run shows a flag that was read", "| Flagged results | 1: bot wait 3 |" in cli("--stop", "workflow-error", "--flagged", "bot wait 3").stdout)
+check("render --flagged: merges with the log value", fr("--log", lf, "--flagged", "trial: sweep") == ["trial: sweep"])
+check("table: the Flagged results row", "| Flagged results | 2: bot wait 3, unknown |" in render(dict(ok, flagged_results=["bot wait 3", "x; y"])) and "| Flagged results | none |" in render(ok))
+
 # parse
 def comment(raw, assoc="OWNER", at="2026-01-02T00:00:00Z", body=None):
     return {"author_association": assoc, "created_at": at, "body": body if body is not None else render(raw)}
@@ -126,16 +145,128 @@ qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
 for needle in ("quest_log.py\" merge", "quest_batch.mjs\" next", "stop_after", "stack_on", "Stacked on #", "baseRefName", "--head <baseRefName>", "retarget", "stack.json"):
     check("quest.md names %s (#171)" % needle, needle.replace("\\", "") in qm or needle in qm)
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
-               "quest_log.py\" extract", "--expect-stop", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
+               "quest_log.py\" extract", "quest_log.py\" recover", "--stop stopped-by-person", "--expect-stop", "--flagged", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
     check("quest.md names %s" % needle, needle in qm)
 # the flags quest.md names must be the flags the parser accepts
 m = re.search(r'quest_log\.py" render(.*?)> <dir>/quest-log\.md', qm, re.S)
 doc_flags = re.findall(r"--[a-z-]+", m.group(1)) if m else []
-check("quest.md: the render step names six flags", sorted(doc_flags) == ["--cc-version", "--expect-stop", "--log", "--quest-version", "--started", "--stopped"], doc_flags)
+check("quest.md: the render step names seven flags", sorted(doc_flags) == ["--cc-version", "--expect-stop", "--flagged", "--log", "--quest-version", "--started", "--stopped"], doc_flags)
 dr = cli(*[x for f in doc_flags for x in (f, lf if f == "--log" else ("approved" if f == "--expect-stop" else "2026-01-01T00:00:00Z"))])
 check("quest.md: the render step flags are accepted by quest_log.py", dr.returncode == 0 and bool(m), dr.stderr)
 sr = cli("--stop", "workflow-error")
 check("quest.md: --stop workflow-error is accepted by quest_log.py", "--stop workflow-error" in qm and sr.returncode == 0, sr.stderr)
+
+sp = cli("--stop", "stopped-by-person")
+check("quest.md: --stop stopped-by-person is accepted by quest_log.py", sp.returncode == 0 and block(sp.stdout)["outcome"] == "stopped", sp.stderr)
+rc = lambda *a: subprocess.run([sys.executable, os.path.join(root, "src", "workflows", "quest_log.py"), "recover"] + list(a), capture_output=True, text=True)
+m = re.search(r'quest_log\.py" recover(.*?)--out <dir>/quest-log\.json', qm, re.S)
+rflags = re.findall(r"--[a-z-]+", m.group(1)) if m else []
+check("quest.md: the recover step names six flags", sorted(rflags) == ["--dir", "--pr", "--stamp", "--started", "--stop", "--unpushed"], rflags)
+rdir0 = os.path.join(work, "rc0"); os.makedirs(rdir0)
+vals = {"--dir": rdir0, "--stamp": "20260101T0000", "--started": T0, "--stop": "stopped-by-person", "--pr": "none", "--unpushed": "unknown"}
+rr = rc(*[x for f in rflags for x in (f, vals[f])], "--out", os.path.join(work, "rc0.json"))
+check("quest.md: the recover step flags are accepted by quest_log.py", rr.returncode == 0 and bool(m), rr.stderr)
+
+# #296: stop_log, unknown and recover
+sl = ql.stop_log("stopped-by-person")
+check("stop_log: every UNKNOWABLE name is listed", sorted(sl["unknown"]) == sorted(ql.UNKNOWABLE), sl)
+check("stop_log: stopped-by-person gives outcome stopped", sl["outcome"] == "stopped" and sl["stop_reason"] == "stopped-by-person" and ql.stop_log("workflow-error")["outcome"] == "error")
+st = cli("--stop", "stopped-by-person", "--started", T0, "--stopped", T1, "--quest-version", QV, "--cc-version", CV).stdout
+rows = dict(l.strip("| ").split(" | ", 1) for l in st.split("\n") if l.startswith("| ") and not l.startswith("| Item"))
+loose = {k: v for k, v in rows.items() if k not in ("Outcome", "Stop reason", "Run time")}
+check("render CLI: --stop marks every recoverable row unknown", loose and all(v.strip(" |") == "unknown" for v in loose.values()) and rows["Run time"].strip(" |") == "90m", rows)
+hu = block(render(dict(ok, unknown=["../etc/x", "pr", 5, "crashes"])))
+check("render: unknown keeps only allow-listed names", hu["unknown"] == ["crashes", "pr"], hu["unknown"])
+okt = render(ok)
+check("render: a log with no unknown key keeps its table", "unknown" not in okt.split("```json")[0] and "Last stage" not in okt)
+check("render: a normal loop has no lower bound text", "| Rounds: plan |" in okt and "at least" not in okt.split("```json")[0])
+LP0 = lambda why, rv: {"plan": [{"bot_round": 0, "rounds": 2, "reason": why, "reviewers": rv}], "build": [], "bot_fix": []}
+check("render: only a recovered stopped loop says at least", "at least" not in render(dict(ok, loops=LP0("not-converged", None))).split("```json")[0] and "at least" not in render(dict(ok, loops=LP0("stopped", 3))).split("```json")[0] and "at least" in render(dict(ok, loops=LP0("stopped", None))).split("```json")[0])
+
+def mk(name, files, stamp="20260101T0000", stages=("plan", "build"), old=()):
+    d = os.path.join(work, name); os.makedirs(os.path.join(d, "reviews")); os.makedirs(os.path.join(d, "bot"))
+    if stages is not None:
+        open(os.path.join(d, "run-%s.log" % stamp), "w").write("\n".join(stages) + "\n")
+    for f in files:
+        open(os.path.join(d, f), "w").write("x")
+        if f in old:
+            os.utime(os.path.join(d, f), (1, 1))
+    return d
+def rec(name, files, pr="292", unpushed="yes", **kw):
+    d = mk(name, files, **kw)
+    out = os.path.join(d, "quest-log.json")
+    r = rc("--dir", d, "--stamp", "20260101T0000", "--started", "2020-01-01T00:00:00Z", "--stop", "stopped-by-person", "--pr", pr, "--unpushed", unpushed, "--out", out)
+    if r.returncode != 0:
+        return r, None, None
+    raw = json.load(open(out))
+    return r, raw, dict(l.strip("| ").split(" | ", 1) for l in render(raw).split("\n") if l.startswith("| ") and not l.startswith("| Item"))
+r, raw, t = rec("rc1", ["reviews/plan-r1-a.md", "reviews/plan-r2-a.md", "reviews/build-r1-a.md", "bot/round-3.md"])
+tv = lambda k: t[k].strip(" |")
+check("recover: stage, rounds, bot rounds, PR and unpushed", r.returncode == 0 and raw["last_stage"] == "build" and tv("Last stage") == "build" and tv("Rounds: plan") == "at least 2 (stopped)"
+      and tv("Rounds: build") == "at least 1 (stopped)" and tv("Rounds: bot-fix") == "unknown" and tv("Bot rounds") == "3" and tv("PR") == "#292"
+      and tv("Unpushed local commits") == "yes" and raw["outcome"] == "stopped" and raw["stop_reason"] == "stopped-by-person", (r.stderr, t))
+check("recover: every value it cannot read is unknown", all(tv(k) == "unknown" for k in ("Fallbacks", "Crashes", "Trial times", "Files times", "Round times", "Known limits", "Time per stage")), t)
+check("recover writes mode 0600", oct(os.stat(os.path.join(work, "rc1", "quest-log.json")).st_mode & 0o777) == "0o600")
+check("recover: exactly the names it does not read are listed", set(ql.UNKNOWABLE) - {"pr", "unpushed_fixes", "last_stage", "loops_plan", "loops_build", "bot_rounds"} == set(raw["unknown"]), raw["unknown"])
+r, raw, t = rec("rc2", ["reviews/plan-r1-a.md", "reviews/plan-r3-a.md"])
+check("recover: a gap does not lower the round count", t["Rounds: plan"].strip(" |") == "at least 3 (stopped)", t)
+r, raw, t = rec("rc3", ["reviews/build-r2.diff"])
+check("recover: a diff file counts as a build round", t["Rounds: build"].strip(" |") == "at least 2 (stopped)", t)
+r, raw, t = rec("rc4", ["reviews/plan-r2-parliament.json"])
+check("recover: parliament findings count as a plan round", t["Rounds: plan"].strip(" |") == "at least 2 (stopped)", t)
+r, raw, t = rec("rc5", ["reviews/plan-r1-a.md", "reviews/plan-r2-a.md"], old=("reviews/plan-r2-a.md",))
+check("recover: a file older than --started is not counted", r.returncode == 0 and t["Rounds: plan"].strip(" |") == "at least 1 (stopped)", t)
+d = mk("rcx", [])
+r, raw, t = rec("rc6", [], stages=None)
+check("recover: no run log gives last_stage unknown", "last_stage" in raw["unknown"] and t["Last stage"].strip(" |") == "unknown", raw)
+check("recover: no run log and no files gives rounds unknown", t["Rounds: plan"].strip(" |") == "unknown" and t["Rounds: build"].strip(" |") == "unknown", t)
+r, raw, t = rec("rc6b", [], stages=("plan",))
+check("recover: a stage in the run log with no files gives unknown, a stage not in it gives none", t["Rounds: plan"].strip(" |") == "unknown" and t["Rounds: build"].strip(" |") == "none", t)
+r, raw, t = rec("rc7", [], stages=("hello /Users/x", "plan", "junk"))
+check("recover: a run log line that is not a stage name is skipped", raw["last_stage"] == "plan", raw)
+check("recover: no bot file with last_stage build gives bot_rounds 0", t["Bot rounds"].strip(" |") == "0", t)
+r, raw, t = rec("rc8", [], stages=("plan", "bot"))
+check("recover: no bot file with last_stage bot lists bot_rounds in unknown", "bot_rounds" in raw["unknown"] and t["Bot rounds"].strip(" |") == "unknown", raw)
+r, raw, t = rec("rc9", [], pr="unknown", unpushed="unknown")
+check("recover: --pr unknown and --unpushed unknown are listed", "pr" in raw["unknown"] and "unpushed_fixes" in raw["unknown"] and t["PR"].strip(" |") == "unknown", raw)
+r, raw, t = rec("rc10", [], pr="none", unpushed="no")
+check("recover: --pr none gives pr null and pr not unknown", raw["pr"] is None and "pr" not in raw["unknown"] and t["PR"].strip(" |") == "none", raw)
+check("recover: --unpushed no gives false and shows no", raw["unpushed_fixes"] is False and t["Unpushed local commits"].strip(" |") == "no", raw)
+r, raw, t = rec("rc12", ["bot/round-2.md", "bot/round-5.md"], old=("bot/round-5.md",))
+check("recover: an old bot round file is left out", t["Bot rounds"].strip(" |") == "2", t)
+r, raw, t = rec("rc11", ["reviews/plan-rX-a.md", "reviews/plan-r9-a.md.bak", "reviews/plan-r1-A B.md"])
+check("recover: a bad file name is skipped", raw["loops"]["plan"] == [], raw)
+good = ["--dir", d, "--stamp", "20260101T0000", "--started", T0, "--stop", "x", "--pr", "none", "--unpushed", "no", "--out", os.path.join(d, "o2.json")]
+def args(**kw):
+    out = []
+    for f, v in zip(good[::2], good[1::2]):
+        out += [f, kw.get(f[2:], v)]
+    return out
+check("recover: the base arguments exit 0", rc(*args()).returncode == 0)
+os.remove(os.path.join(d, "o2.json"))
+def bad(label, msg, **kw):
+    r = rc(*args(**kw))
+    check("recover: " + label + " exits 2", r.returncode == 2 and msg in r.stderr and not os.path.exists(os.path.join(d, "o2.json")), r.stderr)
+bad("a --dir that is not a folder", "--dir", dir=os.path.join(work, "nope"))
+bad("a bad --stamp", "--stamp", stamp="a/b")
+bad("--pr abc", "--pr", pr="abc")
+bad("a bad --started", "--started", started="yesterday")
+bad("an impossible --started", "--started", started="2026-13-40T00:00:00Z")
+bad("a bad --unpushed", "--unpushed", unpushed="maybe")
+wf = os.path.join(d, "wf.json")
+r = rc(*args(stop="workflow-error", out=wf))
+wl = json.load(open(wf)) if r.returncode == 0 else {}
+check("recover: workflow-error keeps outcome error", wl.get("outcome") == "error" and wl.get("stop_reason") == "workflow-error", wl)
+d2 = mk("rctz", ["reviews/plan-r1-a.md"])
+os.utime(os.path.join(d2, "reviews/plan-r1-a.md"), (1767225660, 1767225660))
+o3 = os.path.join(d2, "o.json")
+subprocess.run([sys.executable, os.path.join(root, "src", "workflows", "quest_log.py"), "recover", "--dir", d2, "--stamp", "20260101T0000", "--started", T0, "--stop", "x", "--pr", "none", "--unpushed", "no", "--out", o3], env=dict(os.environ, TZ="America/New_York"), capture_output=True, text=True)
+check("recover: --started is read as UTC", os.path.exists(o3) and len(json.load(open(o3))["loops"]["plan"]) == 1)
+for code in ("workflow-error", "stopped-by-person"):
+    wc = os.path.join(d, "c-%s.json" % code)
+    rc(*args(stop=code, out=wc))
+    rr = cli("--log", wc, "--expect-stop", code, "--started", T0, "--stopped", T1, "--quest-version", QV, "--cc-version", CV)
+    check("recover then render --expect-stop %s exits 0" % code, rr.returncode == 0 and block(rr.stdout)["outcome"] == ("stopped" if code == "stopped-by-person" else "error"), rr.stderr)
 
 # extract (#154) and render --expect-stop
 xcli = lambda *a: subprocess.run([sys.executable, os.path.join(root, "src", "workflows", "quest_log.py"), "extract"] + list(a), capture_output=True, text=True)
@@ -261,6 +392,18 @@ check("summarise: only reviewer_runs 0 logs give no value", sz0["reviewer_runs"]
 sv, _ = summarise("rrev", {1: L(1, runs=7), 2: L(2, runs=8)})
 check("summarise: an even count gives the float median", sv["reviewer_runs"]["median"] == 7.5, sv["reviewer_runs"])
 check("summarise: quests and by_hand", s["quests"] == 9 and s["by_hand"] == [9, 11], s)
+# moot figures
+base, _ = summarise("m0", {1: L(1)})
+sp1, c1 = summarise("m1", {1: L(1), 2: L(2, "stopped", "stopped-by-person"), 3: L(3, "stopped", "stopped-by-person")})
+check("summarise: stopped-by-person does not fire common-stop", "common-stop" not in c1, c1)
+rec_log = dict(L(4, "stopped", "stopped-by-person", loops=LP("plan", 1, "stopped")), unknown=["known_limits"], known_limits=0)
+sp2, _ = summarise("m2", {1: L(1), 2: rec_log})
+check("summarise: a recovered stopped loop is left out of the loop figures", sp2["loops"] == base["loops"], sp2["loops"])
+many_l = lambda n: L(n, limits=5)
+sp3, c3 = summarise("m3", {1: many_l(1), 2: many_l(2), 3: dict(many_l(3), unknown=["known_limits"], known_limits=0), 4: dict(many_l(4), unknown=["known_limits"], known_limits=0), 5: dict(many_l(5), unknown=["known_limits"], known_limits=0)})
+check("summarise: a log with known_limits unknown is left out of the limits median", "many-limits" in c3, c3)
+
+
 md = os.path.join(work, "a"); os.remove(os.path.join(md, "comments-11.json"))
 ms = json.loads(subprocess.run([sys.executable, os.path.join(root, "src", "moot", "moot.py"), "summarise", "--issues", os.path.join(md, "issues.json"), "--comments-dir", md, "--since", "2026-01-01", "--until", "2026-01-08"], capture_output=True, text=True, cwd=work).stdout)
 check("summarise: a missing comments file is unreadable, not by hand", 11 not in ms["by_hand"] and ms["unreadable"] == 1 and "unreadable-log" in {p["code"] for p in ms["problems"]}, ms)

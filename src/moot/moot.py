@@ -30,7 +30,7 @@ SLOW_STAGE_MINUTES = 30
 MANY_LIMITS = 3
 WINDOW_LIMIT = 200
 PASS_REASONS = ("all-approve", "known-limits-only", "low-only", "closed-approve")
-NORMAL_STOPS = ("approved", "known-limits", "no-bot")
+NORMAL_STOPS = ("approved", "known-limits", "no-bot", "stopped-by-person")
 SKIPPED_STATES = ("NOT_PLANNED", "DUPLICATE")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
@@ -94,7 +94,8 @@ def summarise(issues_path, comments_dir, since, until):
                   "max_minutes": _round(max(v) / 60)} for k, v in per_stage.items()}
     loops, not_converged = {}, 0
     for stage in ("plan", "build", "bot_fix"):
-        entries = [e for q in qs for e in q["loops"][stage]]
+        # A recovered loop (reason "stopped") has a partial round count: leave it out.
+        entries = [e for q in qs for e in q["loops"][stage] if e["reason"] != "stopped"]
         nc = sum(1 for e in entries if e["reason"] == "not-converged")
         not_converged += nc
         loops[stage] = {
@@ -114,7 +115,8 @@ def summarise(issues_path, comments_dir, since, until):
         if q["stop_reason"] is not None:
             stops[q["stop_reason"]] = stops.get(q["stop_reason"], 0) + 1
     # The automatic Low limits (auto_low) do not count toward many-limits.
-    limits = [q["known_limits"] - min(q["low_limits"], q["known_limits"]) for q in qs]
+    limits = [q["known_limits"] - min(q["low_limits"], q["known_limits"]) for q in qs
+              if "known_limits" not in q["unknown"]]
     limit_median = statistics.median(limits) if limits else 0
     # #217: None (an old log with no count) and 0 (a quest that started no reviewers) are both left out.
     runs = [q["reviewer_runs"] for q in qs if q["reviewer_runs"] is not None and q["reviewer_runs"] > 0]

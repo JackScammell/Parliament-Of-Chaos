@@ -7,15 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **/chaos:quest: auto-mode flags show in the quest log, the quest line and a PR comment (#298).** The script cannot see the flag while it runs, so command step 9 reads the flag lines from the run output when the run returns. The quest log has a new `flagged_results` field (fixed step labels only, at most 20), `render` takes `--flagged`, the quest line shows `; flagged by auto mode: <k> (<labels>)`, and step 9 posts a PR comment that asks a person to check each flagged step. A quest can merge before step 9 reads the flag. The docs name this limit.
+- **/chaos:quest: the inquisition (#124).** Before a quest writes a plan, it asks the
+  person the open points of the issue, one question at a time, each with a default.
+  The person answers, takes the default, or says `later` to park that issue only. After
+  a `yes`, the quest posts the answers as one Decisions comment, and the planner copies
+  them into the plan so the reviewers see them. An issue that already has a Decisions
+  comment, or has no open point, gets no questions. A session that is not interactive
+  asks nothing. A new `LEXICON.md` holds the terms
+  of this repository. The quest agents read it. New terms go in through a pull request
+  that a person merges: a quest never merges a change to `LEXICON.md`.
+- **/chaos:dungeon-master: choose and order the next batch of ready issues (#125).** The
+  command lists the open issues that are assigned to you and carry the ready label, shows
+  which are related and which share files, puts them in a safe order and asks for your yes.
+  After yes it starts `/chaos:quest` with batch 1. New charter key
+  `dungeon_master.ready_label` (default `ready`); `dungeon_master` is no longer a reserved
+  key. `/chaos:setup-charter` asks for the label. The quest
+  stacks or orders issues that share files (#171).
+- **/chaos:quest: a PR built on default answers lists them and waits for a person (#172).** With `plan.open_questions: build_on_defaults` the PR body gets an "Open questions" section with each question and its default. A plan that the quest did not write gets one issue comment. The quest reads the PR marker on every charter, so such a PR never merges automatically; with `build_on_defaults`, a marker that cannot be read also stops the merge. The result line holds `built on defaults: <count>`. This repository's charter now uses `build_on_defaults`, so a live session here no longer asks the open questions before the build starts.
+- **/chaos:trial: a lock for full app trials (#171).** `trial.sh wait-lock` and the lock in `up` and `down` make two quests of one repository take turns on the one trial address. Mode `checks` takes no lock. `scripts/ci/trial_lock_fixture.sh` tests it.
+
 ### Changed
 
+- **system-architect has no web or MCP tools (#125).** The agent definition now allows only
+  `Read`, `Grep` and `Glob`, and also disallows `WebFetch` and `WebSearch`, because `/chaos:dungeon-master` gives it issue text to read.
+  Every command that uses this agent loses web and MCP access through it, and its text now says
+  that it has no web access and must mark unchecked advice as "not verified". This differs from
+  the approved plan, which accepted `WebFetch` as a risk. Known limit: a small dedicated
+  read-only agent for the file guess would avoid this.
 - **/chaos:quest: each issue of a batch runs in its own workflow (#171).** Before, one workflow held the whole batch, so all quests shared the limit of about 6 agents at a time, and a quest that shared a file with an earlier quest waited for that quest's whole pipeline (bot wait and merge check included). Now the command starts one workflow for each issue. All plans run at the same time, and no build starts until every plan of the batch is ready. A quest that shares a path with exactly one earlier quest is stacked: it starts from the branch of that quest when its build is green, and its pull request targets that branch and says which pull request it is stacked on and to retarget it after the parent merges. Quest never merges a stacked pull request into the parent branch, and never auto-merges it while the parent pull request is open. A quest that shares paths with two or more unrelated quests waits for them, as before. `--sequential` keeps the single batch workflow, and `--parallel` runs one workflow for each issue with no stacking. `--parallel` gives no `overlaps` hint and no `batch_warnings` check, so compare the pull request files before you merge. The helper `src/workflows/quest_batch.mjs` holds the schedule; `quest_log.py merge` adds the logs of one issue.
 - **/chaos:quest: new optional args for one workflow of a batch (#171).** `stop_after` (`plan` or `ship`), `issues[].stack_on`, `used`, `budget_share`, `trial_in`, `sweep` and `batch_branches`. The outcomes `planned` and `shipped` are new. `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue across its workflows, and `budget.max_agents` and `budget.max_usd` are shared out between the workflows, never above the charter limit.
 - **/chaos:quest: the merge decision reads the live target of the pull request (#171).** The merge check now also returns the target branch of the pull request, and (for a stacked pull request) the state of the parent pull request. A pull request whose target is not the base branch, or whose parent is not merged, is handed to a person. A missing target also hands over.
 
-### Added
+### Fixed
 
-- **/chaos:trial: a lock for full app trials (#171).** `trial.sh wait-lock` and the lock in `up` and `down` make two quests of one repository take turns on the one trial address. Mode `checks` takes no lock. `scripts/ci/trial_lock_fixture.sh` tests it.
+- **/chaos:quest: a stopped run posts a full and correct quest log (#296).** Before, a run that a person stopped posted an empty log with the wrong values (`PR none`, `Unpushed local commits no`, `none` for fallbacks and times) and the outcome `error`. The quest now reads the PR from GitHub, the unpushed commits from the worktree and the last stage and the rounds from the files of the run (new `quest_log.py recover`). A person stop has the outcome `stopped` and the reason `stopped-by-person`. A value the log cannot read shows as `unknown`. The moot ignores person stops and `unknown` values.
+- **/chaos:quest test: the stash flag source check fails on a call split after a member dot, a spread or `instanceof` (#299).** Before, a line that ended in `obj.`, `x?.`, `...` or `instanceof` let the next-line `stashDueSet(` call pass as its own statement. New self-tests pin each case. Only the test harness changes; the quest code is the same.
+- **/chaos:quest test: the lexer guard reads only code (#300).** The guard in `scripts/ci/quest_harness.mjs` now looks for the `mask_js.mjs` import in the masked source, so the import text in a comment, a string or a template no longer passes it. A file it cannot read as code fails the guard. New self-tests cover each case. Three low notes from #261 are cleared too: a length and line count check of the masked quest file, a spare helper alias, and an exact result for the regex misread self-test. Only the test harness changes.
+- **/chaos:quest: a relaunch no longer applies answers to a changed plan (#301).** When a quest stops with plan questions, the command records the plan fingerprint (`git hash-object`). After the person answers, it checks the fingerprint and the lock before it posts the answers or relaunches. On a mismatch it stops with `plan-changed`, posts nothing more and removes only its own lock. The decisions agent checks the fingerprint again (`plan_ready.plan_sha`). A relaunch with no fingerprint works as before. New conformance checks and harness cases keep this in place.
 
 ## [1.45.0] - 2026-12-18
 
