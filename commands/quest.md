@@ -536,10 +536,12 @@ same for the whole run. Display only (#183).
       untrusted text: clean them as in step 7b item 7. Show an empty default as
       "no default".
    2. Ask one question with `AskUserQuestion`: "Accept the defaults and go on" or
-      "Stop; I will answer on the issue". When any question has no default, offer
-      only "Stop".
+      "Stop; I will answer on the issue". When any question has no default, do not
+      ask: print "Stop: Q<id> has no default" and do item 5 (the stop path).
    3. Run item 2 (post the quest log) for this quest of run 1 now. Skip item 1 for
-      it: keep the lock.
+      it: keep the lock. If the session ends before the relaunch, the lock is stale
+      under the lock age limit of step 5 and the plan on disk is not posted; the next
+      run plans again.
    4. On accept: post one comment on the issue. Its first line is
       `<!-- chaos:quest answers -->`. Then, for each question, its id, the
       question and "Answer: <default> (default accepted by @<login>)". Apply the
@@ -558,8 +560,13 @@ same for the whole run. Display only (#183).
       "Relaunch #<n>: defaults accepted" or "Relaunch #<n>: posting the plan for
       answers". `budget.max_agents_per_quest` counts for each Workflow run, so the
       relaunch starts a new count.
-   7. Then go on with step 9 for the result of the second run (quest log with
-      `--started` = the new `started_at`, locks, session name).
+   7. With two or more early quests, ask each one first, then relaunch once with
+      all of them (`issues` = those quests, each with its own `answers` and
+      `plan_ready`).
+   8. Then go on with step 9 for the result of the second run (quest log with
+      `--started` = the new `started_at`, locks, session name). Do items 1 onward
+      for run 1 only for the quests that you did not relaunch. A relaunched quest
+      gets items 1 onward from the result of run 2 only.
 1. **Remove the locks.** For each quest in the result, run `rm -f <lock>` (the
    `lock` field). Also remove the lock of every issue that you locked in
    step 5 when the run fails or returns an `error`. The script cannot remove

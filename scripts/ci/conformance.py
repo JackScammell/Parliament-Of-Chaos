@@ -135,6 +135,13 @@ Checks (see --list-checks):
                              parliament-optimize.md do not tell reviewers to
                              set background: true
 
+ 17. quest-early-questions — (#226) commands/quest.md Step 9 names
+                             AskUserQuestion, ask_early, plan_ready, the
+                             <!-- chaos:quest answers --> marker and "no
+                             default"; the relaunch item sets a new started_at;
+                             "keep the lock" comes before "Relaunch:"; Step 9
+                             and the args block show { id, question, answer }
+
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
 
@@ -3395,7 +3402,8 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
     for needle in ("AskUserQuestion", "ask_early", "plan_ready", "<!-- chaos:quest answers -->", "no default"):
         if needle not in step9:
             rep.error(cp, f"Step 9 must name `{needle}` (early questions, #226)")
-    rl = re.search(r"Relaunch:.*?(?=\n   7\.)", step9, re.S)
+    # Load-bearing phrases: "Relaunch:", "keep the lock", "no default", "started_at".
+    rl = re.search(r"Relaunch:.*?(?=\n\s*\d+\.\s|\Z)", step9, re.S)
     if rl is None or "started_at" not in rl.group(0):
         rep.error(cp, "the Step 9 relaunch item must set a new `started_at`")
     keep = step9.find("keep the lock")
