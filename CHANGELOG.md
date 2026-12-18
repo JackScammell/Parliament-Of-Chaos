@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
+
 ### Changed
 
 - **/chaos:quest test: the tool cap reserve checks read the real numbers (#257).** The two reserve numbers are now named constants in the quest code. The docs check builds the guide sentence from them, so a change to the numbers fails the check until docs/quest.md changes. The budget cases in the harness also read them. The quest behaves the same.
