@@ -43,9 +43,10 @@ Checks (see --list-checks):
                              NO-FINDINGS) in its own verdict instruction, and
                              instructs no binary approve/reject; and (v1.28.0)
                              its Fan-Out Contract carries the mirrored
-                             blocking-eligibility caps summary
+                             blocking-eligibility caps summary; and (#227) a
+                             turn plan that matches the reviewer maxTurns
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12, 13, 15, 16 and 18 are replayed against the
+                             10, 11, 12, 13, 15, 16, 18 and 19 are replayed against the
                              committed probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
@@ -141,7 +142,16 @@ Checks (see --list-checks):
                              default"; the relaunch item sets a new started_at;
                              "keep the lock" comes before "Relaunch:"; Step 9
                              and the args block show { id, question, answer }
- 18. log-notes-route       — (#229) review-contract.md names /chaos:log-notes
+ 18. gate-trial-split        — (#224) in .github/workflows/gate.yml the
+                             trial-fixture job runs the two-copy trial test
+                             behind steps.need.outputs.decision == 'run'; the
+                             need step writes decision= to $GITHUB_OUTPUT and
+                             writes run for every event but pull_request;
+                             hook-fixture no longer runs the two-copy trial
+                             test; every job but release-version skips a tag
+                             run; release-version runs tag_on_main.sh and
+                             holds the plugin.json check
+ 19. log-notes-route       — (#229) review-contract.md names /chaos:log-notes
                              for a request to log review notes, and the
                              commands/log-notes.md description holds the
                              phrase "log the review notes as issues"
@@ -395,7 +405,7 @@ MAXTURNS_BY_ROLE = {
     "planning": 20,
     "task-executor": 20,
     "specialist": 15,
-    "reviewer": 5,
+    "reviewer": 8,
 }
 MEMORY_BY_ROLE = {  # reviewers accumulate cross-project review taste
     "orchestrator": "project",
@@ -698,6 +708,9 @@ FM_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:")
 # presence check, not a wording check: when a cap changes, the 12 summaries are
 # updated by hand in the same commit (output-standards.md says so).
 CAPS_MIRROR_MARKER = "blocking-eligibility caps"
+# #227: each reviewer's Fan-Out Contract carries a written turn plan whose
+# numbers follow the reviewer maxTurns: "at most N turns" and a stop turn of N - 2.
+TURN_PLAN_MARKER = "Turn plan: you have at most"
 
 
 def caps_mirror_in_contract(text: str) -> bool:
@@ -710,6 +723,26 @@ def caps_mirror_in_contract(text: str) -> bool:
     """
     heading = FANOUT_HEADING_RE.search(text)
     return bool(heading) and CAPS_MIRROR_MARKER in text[heading.start():]
+
+
+def turn_plan_in_contract(text: str, n: int) -> bool:
+    """Check 7 assertion (f): the turn plan sits inside the Fan-Out Contract.
+
+    True only when, after the heading, the marker is followed by n and the text
+    has "Stop reading by turn {n - 2}", so the plan cannot drift from maxTurns.
+    """
+    heading = FANOUT_HEADING_RE.search(text)
+    if not heading:
+        return False
+    region = text[heading.start():]
+    at = region.find(TURN_PLAN_MARKER)
+    if at < 0:
+        return False
+    plan = region[at:]
+    return (
+        re.match(re.escape(TURN_PLAN_MARKER) + rf" {n}\b", plan) is not None
+        and re.search(rf"Stop reading by turn {n - 2}\b", plan) is not None
+    )
 
 # Checks 4 and 9: the primary plugin's marketplace entry, found BY NAME. Mods
 # are appended to the same plugins[] array; nothing depends on chaos's position
@@ -728,6 +761,7 @@ VERDICT_PROBES = FIXTURES_DIR / "verdict_probes.txt"
 # revertible with the gate staying green. See the header of the file itself.
 VERDICT_REGION_PROBES = FIXTURES_DIR / "verdict_region_probes.txt"
 CAPS_MIRROR_PROBES = FIXTURES_DIR / "caps_mirror_probes.txt"
+TURN_PLAN_PROBES = FIXTURES_DIR / "turn_plan_probes.txt"
 BOM_PROBES = FIXTURES_DIR / "bom_probes.txt"
 # Checks 9 and 10 (v1.29.0): every error branch shown able to fail.
 MARKETPLACE_PROBES = FIXTURES_DIR / "marketplace_probes.json"
@@ -1481,6 +1515,17 @@ def check_reviewer_verdicts(root: Path, rep: Report) -> None:
                 "wording nits become merge blocks",
             )
 
+        # (f) The Fan-Out Contract carries the turn plan, with numbers that
+        # follow the reviewer maxTurns (#227).
+        if not turn_plan_in_contract(text, MAXTURNS_BY_ROLE["reviewer"]):
+            rep.error(
+                p,
+                f"Fan-Out Contract is missing the turn plan ({TURN_PLAN_MARKER!r} "
+                f"{MAXTURNS_BY_ROLE['reviewer']}, with 'Stop reading by turn "
+                f"{MAXTURNS_BY_ROLE['reviewer'] - 2}'). A reviewer without a turn "
+                "plan reads until the limit and returns no report",
+            )
+
         # (b)-(d) Negative — binary pairs, uncompensated gating, and the casing
         # backstops, over EVERY line including frontmatter. Only individually
         # allowlisted frontmatter matches are excused.
@@ -1872,6 +1917,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_contract_probes(root, rep)
     _replay_command_agent_probes(root, rep)
     _replay_fixture_chain_probes(rep)
+    _replay_gate_trial_split_probes(rep)
     _replay_log_notes_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
@@ -1969,6 +2015,33 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
                 )
         if seen_caps == 0:
             rep.error(c, "caps-mirror probe corpus contains no probes")
+
+    # --- turn-plan probes (check 7 assertion f) -------------------------
+    tp = root / TURN_PLAN_PROBES
+    t = str(TURN_PLAN_PROBES)
+    if not tp.is_file():
+        rep.error(t, "turn-plan probe corpus is missing — check 7 assertion (f) is unproven")
+    else:
+        seen_tp = 0
+        for lineno, expectation, probe in _read_probe_rows(tp):
+            if expectation not in ("PRESENT", "MISSING"):
+                rep.error(t, f"line {lineno}: expectation must be PRESENT or MISSING, found {expectation!r}")
+                continue
+            seen_tp += 1
+            found = turn_plan_in_contract(
+                probe.replace("\\n", "\n").replace("{N}", str(MAXTURNS_BY_ROLE["reviewer"]))
+                .replace("{M}", str(MAXTURNS_BY_ROLE["reviewer"] - 2)),
+                MAXTURNS_BY_ROLE["reviewer"],
+            )
+            if found != (expectation == "PRESENT"):
+                rep.error(
+                    t,
+                    f"line {lineno}: assertion (f) reported "
+                    f"{'PRESENT' if found else 'MISSING'} but the fixture expects "
+                    f"{expectation} — file {probe!r}",
+                )
+        if seen_tp == 0:
+            rep.error(t, "turn-plan probe corpus contains no probes")
 
     # --- BOM probes -----------------------------------------------------
     bp = root / BOM_PROBES
@@ -2933,7 +3006,7 @@ def log_notes_route_errors(rule_text: str, command_text: str) -> list:
 
 
 def check_log_notes_route(root: Path, rep: Report) -> None:
-    """#229 (check 18): the router line and the command description exist."""
+    """#229 (check 19): the router line and the command description exist."""
     texts = []
     for relpath in (LOG_NOTES_RULE, LOG_NOTES_COMMAND):
         try:
@@ -2948,7 +3021,7 @@ def check_log_notes_route(root: Path, rep: Report) -> None:
 
 
 def _replay_log_notes_probes(rep: Report) -> None:
-    """Check 18's detector: both present gives no error; the rule line missing and the
+    """Check 19's detector: both present gives no error; the rule line missing and the
     description phrase missing give one error each."""
     rule = "A request runs /chaos:log-notes <pr>.\n"
     cmd = '---\ndescription: Log notes - use for "log the review notes as issues"\n---\nbody\n'
@@ -2960,7 +3033,150 @@ def _replay_log_notes_probes(rep: Report) -> None:
     for name, r_text, c_text, want in cases:
         got = len(log_notes_route_errors(r_text, c_text))
         if got != want:
-            rep.error("check 18 probe", f"log-notes-route drift on {name}: expected {want} error(s), got {got}")
+            rep.error("check 19 probe", f"log-notes-route drift on {name}: expected {want} error(s), got {got}")
+
+
+# --------------------------------------------------------------------------
+# Check 18 — gate-trial-split
+# --------------------------------------------------------------------------
+TRIAL_SPLIT_GATE = Path(".github") / "workflows" / "gate.yml"
+TRIAL_SPLIT_RUN_IF = "steps.need.outputs.decision == 'run'"
+TRIAL_SPLIT_NOT_TAG = "github.ref_type != 'tag'"
+
+
+def _gate_steps(job) -> list:
+    steps = job.get("steps") if isinstance(job, dict) else None
+    return [st for st in steps if isinstance(st, dict)] if isinstance(steps, list) else []
+
+
+def check_gate_trial_split(root: Path, rep: Report) -> None:
+    """#224: the slow two-copy trial test sits in its own job behind a path
+    filter, and a tag run runs only release-version."""
+    path = root / TRIAL_SPLIT_GATE
+    where = rel(root, path)
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        jobs = data["jobs"]
+    except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
+        rep.error(where, f"unreadable or has no jobs: {exc}")
+        return
+    if not isinstance(jobs, dict):
+        rep.error(where, "jobs is not a mapping")
+        return
+    trial = jobs.get("trial-fixture")
+    steps = _gate_steps(trial)
+    # 1. The two-copy trial test runs behind the filter.
+    if not any("trial_parallel_fixture.sh" in str(st.get("run", "")) and st.get("if") == TRIAL_SPLIT_RUN_IF for st in steps):
+        rep.error(where, f"trial-fixture no longer runs trial_parallel_fixture.sh behind `if: {TRIAL_SPLIT_RUN_IF}`")
+    # 2. The need step writes the decision and runs the tests on every event but pull_request.
+    need = [st for st in steps if st.get("id") == "need"]
+    need_run = str(need[0].get("run", "")) if need else ""
+    if not (need and "decision=" in need_run and "$GITHUB_OUTPUT" in need_run and re.search(r"else\s+DECISION=run\b", need_run)
+            and "trial_needed.sh HEAD^1 HEAD" in need_run):
+        rep.error(where, "trial-fixture has no `need` step that writes decision= to $GITHUB_OUTPUT and writes run for events other than pull_request, or does not call trial_needed.sh HEAD^1 HEAD")
+    # 3. hook-fixture no longer runs the slow test.
+    if any("trial_parallel_fixture.sh" in str(st.get("run", "")) for st in _gate_steps(jobs.get("hook-fixture"))):
+        rep.error(where, "hook-fixture runs trial_parallel_fixture.sh again — it belongs in trial-fixture")
+    # 4. Every job but release-version skips a tag run.
+    loose = sorted(name for name, job in jobs.items()
+                   if name != "release-version" and str(job.get("if", "") if isinstance(job, dict) else "").strip() != TRIAL_SPLIT_NOT_TAG)
+    if loose:
+        rep.error(where, f"jobs without `if: {TRIAL_SPLIT_NOT_TAG}` run on a tag: {', '.join(loose)}")
+    # 5. release-version holds the tag checks.
+    rel_job = jobs.get("release-version")
+    rel_runs = " ".join(str(st.get("run", "")) for st in _gate_steps(rel_job))
+    if not (isinstance(rel_job, dict) and str(rel_job.get("if", "")).strip() == "github.ref_type == 'tag'"
+            and "tag_on_main.sh" in rel_runs and "plugin.json" in rel_runs):
+        rep.error(where, "release-version is missing, does not run on tags only, or lacks tag_on_main.sh or the plugin.json check")
+
+
+def _trial_split_control() -> dict:
+    """The good job layout that check 18 accepts."""
+    guard = {"if": TRIAL_SPLIT_NOT_TAG}
+    need_run = ('if [ "$EVENT" = "pull_request" ]; then\n  DECISION="$(bash scripts/ci/trial_needed.sh HEAD^1 HEAD)"\n'
+                'else\n  DECISION=run\nfi\necho "decision=${DECISION}" >> "$GITHUB_OUTPUT"\n')
+    return {"jobs": {
+        "install-smoke": dict(guard, steps=[{"run": "true"}]),
+        "install-smoke-canary": dict(guard, steps=[{"run": "true"}]),
+        "mod-check": dict(guard, steps=[{"run": "true"}]),
+        "hook-fixture": dict(guard, steps=[{"run": "bash scripts/ci/trial_needed_fixture.sh"}]),
+        "trial-fixture": dict(guard, steps=[
+            {"id": "need", "run": need_run},
+            {"if": TRIAL_SPLIT_RUN_IF, "run": "bash scripts/ci/trial_parallel_fixture.sh"},
+        ]),
+        "release-version": {"if": "github.ref_type == 'tag'", "steps": [
+            {"run": 'bash scripts/ci/tag_on_main.sh "$GITHUB_SHA" origin/main'},
+            {"run": "jq -r .version .claude-plugin/plugin.json"},
+        ]},
+        "conformance": dict(guard, steps=[{"run": "true"}]),
+    }}
+
+
+def _replay_gate_trial_split_probes(rep: Report) -> None:
+    """Check 18's detector: the control layout gives no error; each of the five
+    rules gives exactly one error when broken; a missing file gives one."""
+    def broken(edit):
+        data = _trial_split_control()
+        edit(data["jobs"])
+        return data
+
+    def drop_if(jobs):
+        jobs["trial-fixture"]["steps"][1].pop("if")
+
+    def need_no_else(jobs):
+        jobs["trial-fixture"]["steps"][0]["run"] = jobs["trial-fixture"]["steps"][0]["run"].replace("DECISION=run", "DECISION=skip")
+
+    def slow_back(jobs):
+        jobs["hook-fixture"]["steps"].append({"run": "bash scripts/ci/trial_parallel_fixture.sh"})
+
+    def tag_loose(jobs):
+        jobs["mod-check"].pop("if")
+
+    def no_tag_on_main(jobs):
+        jobs["release-version"]["steps"].pop(0)
+
+    def need_wrong_base(jobs):
+        jobs["trial-fixture"]["steps"][0]["run"] = jobs["trial-fixture"]["steps"][0]["run"].replace("HEAD^1 HEAD", "HEAD HEAD")
+
+    def tag_or_always(jobs):
+        jobs["mod-check"]["if"] = TRIAL_SPLIT_NOT_TAG + " || always()"
+
+    def rel_no_if(jobs):
+        jobs["release-version"].pop("if")
+
+    def rel_always(jobs):
+        jobs["release-version"]["if"] = "always()"
+
+    def rel_no_plugin_json(jobs):
+        jobs["release-version"]["steps"].pop(1)
+
+    cases = (
+        ("the control layout", _trial_split_control(), 0),
+        ("a need step with the wrong base", broken(need_wrong_base), 1),
+        ("a job with `|| always()` after the tag guard", broken(tag_or_always), 1),
+        ("release-version without its if", broken(rel_no_if), 1),
+        ("release-version that runs on more than tags", broken(rel_always), 1),
+        ("release-version without the plugin.json check", broken(rel_no_plugin_json), 1),
+        ("no release-version job", broken(lambda jobs: jobs.pop("release-version")), 1),
+        ("no trial-fixture job", broken(lambda jobs: jobs.pop("trial-fixture")), 2),
+        ("the slow test without its if", broken(drop_if), 1),
+        ("a need step with no run for other events", broken(need_no_else), 1),
+        ("the slow test back in hook-fixture", broken(slow_back), 1),
+        ("a job that runs on a tag", broken(tag_loose), 1),
+        ("release-version without tag_on_main.sh", broken(no_tag_on_main), 1),
+        ("no file", None, 1),
+    )
+    for name, data, want_errors in cases:
+        with tempfile.TemporaryDirectory(prefix="conformance-c18-") as tmp:
+            troot = Path(tmp)
+            if data is not None:
+                (troot / ".github" / "workflows").mkdir(parents=True)
+                (troot / TRIAL_SPLIT_GATE).write_text(yaml.safe_dump(data), encoding="utf-8")
+            sub = Report()
+            check_gate_trial_split(troot, sub)
+            if sub.count("ERROR") != want_errors:
+                rep.error("check 18 probe", f"gate-trial-split drift on {name}: expected "
+                          f"{want_errors} error(s), got {sub.count('ERROR')}")
 
 
 def _replay_contract_probes(root: Path, rep: Report) -> None:
@@ -3450,6 +3666,32 @@ def check_command_agents(root: Path, rep: Report) -> None:
                           "add the Lead agent tools note")
 
 
+def quest_early_errors(text: str) -> list[str]:
+    """#226: pure check of the quest command text. Returns the error messages."""
+    errs: list[str] = []
+    m = re.search(r"^### Step 9\b.*?(?=^### Step 10\b|\Z)", text, re.S | re.M)
+    if m is None:
+        return ["no Step 9 section found"]
+    step9 = m.group(0)
+    for needle in ("AskUserQuestion", "ask_early", "plan_ready", "<!-- chaos:quest answers -->", "no default"):
+        if needle not in step9:
+            errs.append(f"Step 9 must name `{needle}` (early questions, #226)")
+    # Load-bearing phrases: "Relaunch:", "keep the lock", "no default", "started_at".
+    rl = re.search(r"Relaunch:.*?(?=\n\s*\d+\.\s|\Z)", step9, re.S)
+    if rl is None or "started_at" not in rl.group(0):
+        errs.append("the Step 9 relaunch item must set a new `started_at`")
+    keep = step9.find("keep the lock")
+    relaunch = step9.find("Relaunch:")
+    if keep < 0 or relaunch < 0 or keep > relaunch:
+        errs.append("Step 9 must say 'keep the lock' before the relaunch item")
+    shape = "{ id, question, answer }"
+    if shape not in step9:
+        errs.append(f"Step 9 must show the answers shape `{shape}`")
+    if shape not in text.split("### Step 9", 1)[0]:
+        errs.append(f"the args block must show the answers shape `{shape}`")
+    return errs
+
+
 def check_quest_early_questions(root: Path, rep: Report) -> None:
     """#226: the quest command asks early questions, keeps the lock, sends answers with ids."""
     cp = "commands/quest.md"
@@ -3457,27 +3699,25 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
     if not path.is_file():
         return
     text = path.read_text(encoding="utf-8")
-    m = re.search(r"^### Step 9\b.*?(?=^### Step 10\b|\Z)", text, re.S | re.M)
-    if m is None:
-        rep.error(cp, "no Step 9 section found")
+    for e in quest_early_errors(text):
+        rep.error(cp, e)
+    # Self-test: each defect below must make the detector report exactly one error.
+    if quest_early_errors(text):
         return
-    step9 = m.group(0)
-    for needle in ("AskUserQuestion", "ask_early", "plan_ready", "<!-- chaos:quest answers -->", "no default"):
-        if needle not in step9:
-            rep.error(cp, f"Step 9 must name `{needle}` (early questions, #226)")
-    # Load-bearing phrases: "Relaunch:", "keep the lock", "no default", "started_at".
-    rl = re.search(r"Relaunch:.*?(?=\n\s*\d+\.\s|\Z)", step9, re.S)
-    if rl is None or "started_at" not in rl.group(0):
-        rep.error(cp, "the Step 9 relaunch item must set a new `started_at`")
-    keep = step9.find("keep the lock")
-    relaunch = step9.find("Relaunch:")
-    if keep < 0 or relaunch < 0 or keep > relaunch:
-        rep.error(cp, "Step 9 must say 'keep the lock' before the relaunch item")
-    shape = "{ id, question, answer }"
-    if shape not in step9:
-        rep.error(cp, f"Step 9 must show the answers shape `{shape}`")
-    if shape not in text.split("### Step 9", 1)[0]:
-        rep.error(cp, f"the args block must show the answers shape `{shape}`")
+    step9_at = text.index("### Step 9")
+    head, tail = text[:step9_at], text[step9_at:]
+    swapped = tail.replace("keep the lock", "KEEPX", 1).replace("Relaunch:", "Relaunch: keep the lock", 1)
+    no_stamp = re.sub(r"(Relaunch:.*?)started_at", r"\1start_time", tail, count=1, flags=re.S)
+    no_shape = head.replace("{ id, question, answer }", "{ id, answer }")
+    cases = {
+        "keep-the-lock after Relaunch": head + swapped.replace("KEEPX", "retain"),
+        "relaunch without started_at": head + no_stamp,
+        "args block without the answers shape": no_shape + tail,
+    }
+    for name, bad in cases.items():
+        n = len(quest_early_errors(bad))
+        if n != 1:
+            rep.error(cp, f"quest-early-questions self-test: '{name}' gave {n} error(s), expected 1")
 
 
 # --------------------------------------------------------------------------
@@ -3497,7 +3737,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16 and 18 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18 and 19 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
@@ -3507,6 +3747,7 @@ CHECKS = [
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
     ("quest-early-questions", "the quest command asks early questions, keeps the lock and sends answers with ids", check_quest_early_questions),
+    ("gate-trial-split", "the Gate runs the two-copy trial test in its own job behind a path filter, and a tag run runs only release-version", check_gate_trial_split),
     ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}

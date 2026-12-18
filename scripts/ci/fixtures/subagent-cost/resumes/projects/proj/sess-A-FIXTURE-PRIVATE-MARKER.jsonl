@@ -1,0 +1,4 @@
+{"type": "user", "timestamp": "2026-01-02T10:00:00.000Z", "message": {"role": "user", "content": "FIXTURE-PRIVATE-MARKER prompt text"}}
+{"type": "assistant", "requestId": "p1", "timestamp": "2026-01-02T10:01:00.000Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "s1", "name": "SendMessage", "input": {"to": "a1", "message": "FIXTURE-PRIVATE-MARKER"}}], "usage": {"input_tokens": 1}}}
+{"type": "assistant", "requestId": "p2", "timestamp": "2026-01-02T10:02:00.000Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "s2", "name": "SendMessage", "input": {"to": "agent-a2", "message": "FIXTURE-PRIVATE-MARKER"}}], "usage": {"input_tokens": 1}}}
+{"type": "assistant", "requestId": "p3", "timestamp": "2026-01-02T10:03:00.000Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "s3", "name": "SendMessage", "input": {"to": "zz", "message": "FIXTURE-PRIVATE-MARKER"}}], "usage": {"input_tokens": 1}}}

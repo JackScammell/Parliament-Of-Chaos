@@ -48,6 +48,24 @@ Quest reviewers (#220) are `general-purpose` workflow agents. Three options find
                       quest_harness.mjs, conformance.py; pass RE for other repositories) and has no `/mut-r` in it
                       (a mutation worktree). Counts only.
 
+Reviewer slots (#227) are measured with three more options:
+
+  --session ID        (repeatable) keep only runs under <root>/<project>/<ID>/subagents/.
+  --max-turns N       the turn limit that the sessions ran under. Required with --resumes.
+  --resumes           needs --session. Adds the `resumes` block: runs at the turn limit, runs
+                      that were resumed (a SendMessage in the parent transcript, or a later
+                      user message in the run), re-dispatched runs, and fallback runs (a
+                      general-purpose run whose description ends in ` (fallback)`). A slot is
+                      one reviewer place in one review round: runs - re-dispatches - fallbacks.
+                      A run with neither a parentAgentId nor a description cannot be matched,
+                      so it is always its own slot. A StructuredOutput call counts as a report.
+                      With --resumes, the fallback runs are also in the top-level figures.
+                      Do not mix --resumes with --label-regex (the label filter drops the
+                      fallback runs; the script exits 2). A run with no timestamp sorts last.
+                      A --session ID that matches no run gives a warning on stderr.
+                      The script parses each parent-transcript line that names SendMessage,
+                      but keeps only the tool_use input.to values.
+
 PRIVACY: the script prints counts and ratios only. It never prints transcript
 text, file content, prompts, agent ids or paths. With --per-quest it prints the workflow
 folder name (`wf_<id>`) and the issue number of each group.
@@ -80,6 +98,8 @@ CHECK_RUN_RE = (
 )
 MUTATION_DIR = "/mut-r"
 RETRY_SUFFIX = " (retry)"
+FALLBACK_SUFFIX = " (fallback)"
+VERDICT_TOKEN_RE = re.compile(r"\b(?:REJECT|APPROVE-WITH-NOTES|APPROVE|NO-FINDINGS)\b")
 GAP_MIN_S = 5 * 60
 GAP_MAX_S = 60 * 60
 # An error tool result counts as a permission denial when its text matches this pattern.
@@ -175,6 +195,10 @@ def read_run(path: str, stats: dict, bash_re=None):
     automem_chars = 0
     denials = 0
     tool_errors = 0
+    prompts = 0  # string user records that are not system reminders: the first is the task, a later one is a resume
+    first_segment = None  # requests before the first follow-up user record
+    handback_seen = False  # a hand-back call before the first resume
+    last_text_verdict = False  # the last assistant text before the first resume holds a verdict token
     try:
         handle = open(path, encoding="utf-8", errors="replace")
     except OSError:
@@ -215,6 +239,19 @@ def read_run(path: str, stats: dict, bash_re=None):
                     isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SubagentHandback"
                     for c in content
                 )
+                # A quest reviewer reports through a StructuredOutput call, so that counts as a report too.
+                structured = any(
+                    isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "StructuredOutput"
+                    for c in content
+                )
+                if first_segment is None:
+                    if handback or structured:
+                        handback_seen = True
+                    texts = [c["text"] for c in content
+                             if isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str)]
+                    # Only the last assistant record of the segment can be the report: a mid-run note
+                    # such as "I lean to APPROVE" is overwritten by the next record.
+                    last_text_verdict = any(VERDICT_TOKEN_RE.search(t) for t in texts)
                 if rid in requests:
                     stats["duplicate_records"] += 1
                     req = requests[rid]
@@ -241,6 +278,11 @@ def read_run(path: str, stats: dict, bash_re=None):
             elif kind == "user":
                 msg = rec.get("message")
                 if isinstance(msg, dict):
+                    body = msg.get("content")
+                    if isinstance(body, str) and not body.lstrip().startswith("<system-reminder"):
+                        prompts += 1
+                        if prompts == 2 and first_segment is None:
+                            first_segment = len(requests)
                     for is_error, text in tool_result_texts(msg.get("content")):
                         # Only an error result can be a harness denial. Text in a normal
                         # result is file or command output, often the reviewed code itself.
@@ -256,6 +298,9 @@ def read_run(path: str, stats: dict, bash_re=None):
         "denials": denials,
         "tool_errors": tool_errors,
         "check_runs": check_runs,
+        "first_segment": len(reqs) if first_segment is None else first_segment,
+        "resumed_in_run": first_segment is not None,
+        "reported_first_segment": handback_seen or last_text_verdict,
     }
 
 
@@ -298,17 +343,68 @@ def find_runs(root: str):
                 yield os.path.join(dirpath, name), os.path.join(dirpath, base + ".jsonl"), workflow
 
 
+def session_of(meta_path: str):
+    """The session folder that holds a run: the parent of the `subagents` folder above it."""
+    cur = os.path.dirname(meta_path)
+    while os.path.basename(cur) != "subagents":
+        nxt = os.path.dirname(cur)
+        if nxt == cur:
+            return None
+        cur = nxt
+    return os.path.dirname(cur)
+
+
+def sent_message_targets(session_dir: str) -> set:
+    """The agent ids that the parent transcript sent a SendMessage to.
+
+    PRIVACY: the lines can hold prompt and user text. Keep only the tool_use input.to strings.
+    Never print `line` or `rec`; on an error print counts only.
+    """
+    targets = set()
+    path = session_dir + ".jsonl"
+    if not os.path.isfile(path):
+        return targets
+    try:
+        handle = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return targets
+    with handle:
+        for line in handle:
+            if "SendMessage" not in line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            msg = rec.get("message") if isinstance(rec, dict) else None
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if not isinstance(content, list):
+                continue
+            for c in content:
+                if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SendMessage":
+                    inp = c.get("input")
+                    to = inp.get("to") if isinstance(inp, dict) else None
+                    if isinstance(to, str):
+                        targets.add(to)
+    return targets
+
+
 def issue_of(description) -> str:
     """The `#<n>` at the start of a quest label, or `#?`."""
     m = re.match(r"#(\d+)\b", description) if isinstance(description, str) else None
     return f"#{m.group(1)}" if m else "#?"
 
 
-def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = False, bash_re=None) -> dict:
+def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = False, bash_re=None,
+            sessions=None, resumes: bool = False, max_turns: int = 0) -> dict:
     stats = {"unreadable_files": 0, "malformed_lines": 0, "duplicate_records": 0}
     runs = []
     shapes = {"background": 0, "non_interactive": 0}
+    sent_cache = {}
     for meta_path, jsonl_path, workflow in find_runs(root):
+        session_dir = session_of(meta_path)
+        if sessions and (session_dir is None or os.path.basename(session_dir) not in sessions):
+            continue
         # Open regular files only: a FIFO or device named like a transcript would block open().
         if not os.path.isfile(meta_path):
             stats["unreadable_files"] += 1
@@ -323,9 +419,11 @@ def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = Fa
             stats["unreadable_files"] += 1
             continue
         agent_type = meta.get("agentType")
-        if not isinstance(agent_type, str) or not agent_type.startswith(prefix):
-            continue
         description = meta.get("description")
+        fallback = (resumes and agent_type == "general-purpose" and isinstance(description, str)
+                    and description.endswith(FALLBACK_SUFFIX))
+        if not fallback and (not isinstance(agent_type, str) or not agent_type.startswith(prefix)):
+            continue
         if label_re is not None and not (isinstance(description, str) and label_re.search(description)):
             continue
         if not os.path.isfile(jsonl_path):
@@ -338,6 +436,23 @@ def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = Fa
         run["workflow"] = workflow or ""
         run["issue"] = issue_of(description)
         run["retry"] = isinstance(description, str) and description.endswith(RETRY_SUFFIX)
+        run["fallback"] = fallback
+        run["order_key"] = meta_path
+        if resumes:
+            if session_dir not in sent_cache:
+                sent_cache[session_dir] = sent_message_targets(session_dir)
+            agent_id = os.path.basename(jsonl_path)[len("agent-"):-len(".jsonl")]
+            run["resumed"] = run["resumed_in_run"] or agent_id in sent_cache[session_dir] or ("agent-" + agent_id) in sent_cache[session_dir]
+            parent = meta.get("parentAgentId")
+            desc = description[:-len(RETRY_SUFFIX)] if run["retry"] else description
+            # The description is always in the key: quest labels carry the round (`#N build r1: ...`),
+            # so two rounds under one parent stay two slots.
+            parent = parent if isinstance(parent, str) else None
+            desc = desc if isinstance(desc, str) else None
+            # A run with neither a parent nor a description cannot be matched to another run:
+            # it gets its own key and always counts as its own slot.
+            run["fork"] = (agent_type, parent, desc) if (parent or desc) else (agent_type, None, None, meta_path)
+            run["session"] = session_dir
         if meta.get("requestShape") == "background":
             shapes["background"] += 1
         if meta.get("requestNonInteractive") is True:
@@ -485,6 +600,41 @@ def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = Fa
         "retries": sum(1 for r in runs if r["retry"]),
         **({"check_runs": sum(r["check_runs"] for r in runs)} if bash_re is not None else {}),
         **({"per_quest": quests} if quests is not None else {}),
+        **({"resumes": resume_figures(runs, total_weight, max_turns)} if resumes else {}),
+    }
+
+
+def resume_figures(runs, total_weight: float, max_turns: int) -> dict:
+    """Counts for the reviewer slots (#227). A slot is one reviewer place in one review round."""
+    at_limit = [r for r in runs if r["first_segment"] >= max_turns]
+    seen = set()  # (session, fork) of an earlier run that did not report
+    redispatched = 0
+    # A run with no first-request timestamp sorts after every run that has one, so it cannot swap a pair.
+    def start_key(r):
+        ts = r["requests"][0]["ts"]
+        return (ts is None, ts if ts is not None else 0.0, r["order_key"])
+    for run in sorted(runs, key=start_key):
+        if run["fallback"]:
+            continue
+        key = (run["session"], run["fork"])
+        if key in seen:
+            redispatched += 1
+        if not run["reported_first_segment"]:
+            seen.add(key)
+    fallbacks = sum(1 for r in runs if r["fallback"])
+    slots = len(runs) - redispatched - fallbacks
+    return {
+        "max_turns": max_turns,
+        "runs": len(runs),
+        "runs_at_limit": len(at_limit),
+        "runs_at_limit_unreported": sum(1 for r in at_limit if not r["reported_first_segment"]),
+        "runs_resumed": sum(1 for r in runs if r["resumed"]),
+        "resume_requests": sum(len(r["requests"]) - r["first_segment"] for r in runs if r["resumed"]),
+        "reported_first_segment": sum(1 for r in runs if r["reported_first_segment"]),
+        "runs_redispatched": redispatched,
+        "runs_fallback": fallbacks,
+        "slots": slots,
+        "billed_weight_per_slot": round(total_weight / slots, 2) if slots > 0 else None,
     }
 
 
@@ -532,6 +682,13 @@ def render_text(res: dict) -> str:
                 "Check pattern: the default matches only the Parliament-Of-Chaos scripts/ci checks; "
                 "pass --count-bash RE for another repository."
             )
+    if "resumes" in res:
+        rs = res["resumes"]
+        lines.append(
+            "Reviewer slots (limit {max_turns}): {runs} runs, {slots} slots; at limit {runs_at_limit} "
+            "({runs_at_limit_unreported} with no report); resumed {runs_resumed} ({resume_requests} more requests); "
+            "re-dispatched {runs_redispatched}; fallbacks {runs_fallback}; billed weight per slot {billed_weight_per_slot}".format(**rs)
+        )
     for q in res.get("per_quest", []):
         lines.append(
             "Quest {} {}: {} runs, {} turns (p50 {}, max {}), billed weight {}, {} retries{}".format(
@@ -557,8 +714,20 @@ def main(argv=None) -> int:
                     help="one total for each workflow folder and issue number")
     ap.add_argument("--count-bash", nargs="?", const=CHECK_RUN_RE, default=None, metavar="RE",
                     help="count Bash calls that match RE outside mutation worktrees (no value: the Parliament-Of-Chaos scripts/ci checks only; pass RE for another repository)")
+    ap.add_argument("--session", action="append", default=None, metavar="ID",
+                    help="keep only runs of this session folder (repeatable)")
+    ap.add_argument("--max-turns", type=int, default=None, metavar="N",
+                    help="the turn limit the sessions ran under (required with --resumes)")
+    ap.add_argument("--resumes", action="store_true",
+                    help="count runs at the turn limit, resumes, re-dispatches and fallbacks; the fallback runs are also in the top-level figures (needs --session and --max-turns)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
+    if args.resumes and (args.max_turns is None or args.max_turns < 1):
+        print("ERROR: --resumes needs --max-turns N (N >= 1)", file=sys.stderr)
+        return 2
+    if args.resumes and not args.session:
+        print("ERROR: --resumes needs at least one --session ID", file=sys.stderr)
+        return 2
     if not os.path.isdir(args.root):
         print("ERROR: --root is not a folder", file=sys.stderr)
         return 2
@@ -568,7 +737,13 @@ def main(argv=None) -> int:
     except re.error:
         print("ERROR: a regular expression is not valid", file=sys.stderr)
         return 2
-    res = measure(args.root, args.agent_prefix, args.weights, label_re, args.per_quest, bash_re)
+    if args.resumes and args.label_regex is not None:
+        print("ERROR: --resumes and --label-regex do not mix: the label filter drops the ' (fallback)' runs that the slot count needs", file=sys.stderr)
+        return 2
+    res = measure(args.root, args.agent_prefix, args.weights, label_re, args.per_quest, bash_re,
+                  set(args.session) if args.session else None, args.resumes, args.max_turns or 0)
+    if args.session and res["runs"] == 0:
+        print("WARNING: no run matched the --session ID values; check the IDs and --root", file=sys.stderr)
     if args.count_bash == CHECK_RUN_RE:
         res["check_pattern"] = "default"
     if args.json:

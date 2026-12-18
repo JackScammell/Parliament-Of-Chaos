@@ -45,8 +45,9 @@ The three `chaos` values must match (the mod's entry in `marketplace.json` shows
 - [ ] Stage all changed files
 - [ ] Commit with message: `vX.Y.Z: <summary of changes>`
 - [ ] Push the release branch and open a PR. `main` is protected by a ruleset: direct pushes
-      and force-pushes are rejected, and the Gate's three blocking checks (install-smoke,
-      conformance, hook-fixture) must pass before the PR can be merged
+      and force-pushes are rejected, and the required checks (install-smoke, conformance,
+      hook-fixture, and trial-fixture once the owner has added it to the ruleset) must pass
+      before the PR can be merged. mod-check is a Gate job but is not a required check
 - [ ] Merge the PR, then verify the merge landed:
   ```bash
   git log origin/main --oneline -1
@@ -82,7 +83,10 @@ If it still shows the old version:
 1. Go to: https://github.com/JackScammell/Parliament-Of-Chaos/releases/new
 2. **Tag**: `vX.Y.Z` (lowercase `v`). Tags matching `v*` are protected: once pushed they
    cannot be moved or deleted, so double-check the target commit before publishing
-3. **Target**: `main`
+3. **Target**: `main`. Wait for a main Gate run that passed (not cancelled) on the target commit
+   before you publish the tag. A newer push to main cancels the older main run. If the last main
+   run on the target commit was cancelled, start the Gate again with a manual run
+   (`workflow_dispatch`) on main. The tag Gate runs only the version check and the on-main check
 4. **Title**: `vX.Y.Z - <brief description>`
 5. **Body**: Copy the relevant `CHANGELOG.md` section
 6. **Options**: Set as latest release

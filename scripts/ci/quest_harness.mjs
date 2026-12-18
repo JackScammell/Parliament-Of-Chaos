@@ -953,7 +953,10 @@ const cases_ = [
     check('agent_calls counts every call', r.res.agent_calls === r.calls.length, r.res.agent_calls)
     const tests = r.find(/build r1: tests$/).prompt
     check('tests angle: mutations in a throwaway worktree', tests.includes('git -C /tmp/wt worktree add --detach /tmp/cq/issue-1/mut-r1 HEAD') && !/<wt>|<issue-dir>|<seq>/.test(tests.replace(`${NS} ${NS_DIR(1)}`, '')))
-    check('parliament prompt: 5-turn budget', /at most 5 turns/.test(r.find(/build r1: grumpy-code-reviewer$/).prompt) && !/at most 5 turns/.test(tests))
+    const maxTurnsN = Number((readFileSync(new URL('../../agents/grumpy-code-reviewer.md', import.meta.url), 'utf8').match(/^maxTurns:\s*(\d+)/m) || [])[1])
+    const turnText = p => p.includes(`at most ${maxTurnsN} turns`) && p.includes(`Stop reading by turn ${maxTurnsN - 2}`)
+    check('parliament prompt: turn budget from maxTurns', maxTurnsN > 2 && turnText(r.find(/build r1: grumpy-code-reviewer$/).prompt) && !new RegExp(`at most ${maxTurnsN} turns`).test(tests))
+    check('parliament plan prompt: turn budget from maxTurns', turnText(r.find(/plan r1: grumpy-code-reviewer$/).prompt))
     check('happy merge: merged', r.q(1).result === 'merged' && r.count(/after: merge$/) === 1, r.q(1))
     check('happy merge: result line', r.q(1).line === '#1 → PR #100 merged after 1 bot rounds', r.q(1).line)
     const lg = r.q(1).log
@@ -4044,7 +4047,7 @@ cases_.push(['#226: plan_ready with answers goes on without a planner', async ()
 cases_.push(['#226: round 2 review fixes', async () => {
   const z = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 2, questions: [], kind: 'code' }]])
   check('#226 empty list keeps the planner count: needs-answers, early false', z.q(1).result === 'needs-answers' && z.q(1).detail.early === false && z.q(1).detail.open_questions === 2, z.q(1).detail)
-  for (const [label, bad] of [['files not an array', { files: 'src/a.js', kind: 'docs' }], ['unknown kind', { files: ['src/a.js'], kind: 'nope' }], ['question items not objects', { files: ['src/a.js'], kind: 'docs', questions: ['x'] }], ['question id not a string', { files: ['src/a.js'], kind: 'docs', questions: [{ id: 1, question: 'q', default: 'd' }] }]]) {
+  for (const [label, bad] of [['files not an array', { files: 'src/a.js', kind: 'docs' }], ['unknown kind', { files: ['src/a.js'], kind: 'nope' }], ['question items not objects', { files: ['src/a.js'], kind: 'docs', questions: ['x'] }], ['unsafe file path', { files: ['../x'], kind: 'docs' }], ['question id not a string', { files: ['src/a.js'], kind: 'docs', questions: [{ id: 1, question: 'q', default: 'd' }] }]]) {
     const b = await run([{ n: 1, plan_ready: bad, answers: ANS226 }], {}, [])
     check(`#226 bad plan_ready (${label}): the planner runs and one warning`, b.has(/plan: planner$/) && b.res.warnings.some(w => /plan_ready ignored/.test(w)), b.res.warnings)
   }
@@ -4052,8 +4055,21 @@ cases_.push(['#226: round 2 review fixes', async () => {
   const c = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan r1: correctness$/, { verdict: 'REJECT', findings: [{ id: 'F1', severity: 'medium', what: 'x', where: { section: 'In short' } }] }], [/plan fix r1$/, () => ({ head: H2, files: ['src/a.js'], files_touched: [], open_questions: 1, questions: chg, outcomes: [{ finding_id: 'F1', action: 'fixed' }] })]])
   check('#226 a reused id with new text stays open: needs-answers', c.q(1).result === 'needs-answers' && c.q(1).detail.questions.length === 1 && c.q(1).detail.questions[0].question === chg[0].question, c.q(1).detail)
   const f = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan r1: correctness$/, { verdict: 'REJECT', findings: [{ id: 'F1', severity: 'medium', what: 'x', where: { section: 'In short' } }] }], [/plan fix r1$/, () => ({ head: H2, files: ['src/a.js'], files_touched: [], open_questions: 0, questions: Q226, outcomes: [{ finding_id: 'F1', action: 'fixed' }] })]])
+  // A fixer that returns no list keeps its count: the stop shows the count and an empty list.
+  const fe = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan r1: correctness$/, { verdict: 'REJECT', findings: [{ id: 'F1', severity: 'medium', what: 'x', where: { section: 'In short' } }] }], [/plan fix r1$/, () => ({ head: H2, files: ['src/a.js'], files_touched: [], open_questions: 2, questions: [], outcomes: [{ finding_id: 'F1', action: 'fixed' }] })]])
+  check('#226 fixer empty list keeps its count: needs-answers, open_questions 2, no question text', fe.q(1).result === 'needs-answers' && fe.q(1).detail.open_questions === 2 && fe.q(1).detail.questions.length === 0, fe.q(1).detail)
+  // White space in a question text does not reopen a decided question.
+  const ws = Q226.map(x => Object.assign({}, x, { question: x.question + '  ' }))
+  const w = await run([{ n: 1, plan_ready: READY226, answers: ANS226 }], {}, [[/plan r1: correctness$/, { verdict: 'REJECT', findings: [{ id: 'F1', severity: 'medium', what: 'x', where: { section: 'In short' } }] }], [/plan fix r1$/, () => ({ head: H2, files: ['src/a.js'], files_touched: [], open_questions: 0, questions: ws, outcomes: [{ finding_id: 'F1', action: 'fixed' }] })]])
+  check('#226 trailing white space in a question: still decided, build runs', w.q(1).result !== 'needs-answers' && w.has(/build: implement$/), w.q(1).result)
   const fp = f.find(/plan fix r1$/).prompt
   check('#226 fixer prompt: the answers fence closes before Findings', /```\nFindings from/.test(fp) && !/```Findings/.test(fp), fp.slice(0, 600))
+}])
+cases_.push(['#226: batch and capture start', async () => {
+  const b = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 plan: planner$/, PL226[1]]], { ask_early: true })
+  check('#226 batch: quest 1 stops early, quest 2 is untouched and finishes its plan and build', b.q(1).result === 'needs-answers' && b.q(1).detail.early === true && b.has(/#2 plan r1: correctness/) && b.has(/#2 build: implement/) && b.q(2).result !== 'needs-answers', [b.q(1).result, b.q(2).result])
+  const c = await run([{ n: 1, plan_comment_ids: [5], plan_ready: READY226, answers: ANS226 }], {}, [])
+  check('#226 plan_ready with plan_comment_ids: capture runs, plan: decisions does not', c.has(/capture$/) && !c.has(/plan: decisions$/), c.calls.map(x => x.label))
 }])
 cases_.push(['#226: plan_ready without answers takes the stop path', async () => {
   const r = await run([{ n: 1, plan_ready: READY226, answers: [] }], {}, [])

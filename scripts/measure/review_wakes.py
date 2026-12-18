@@ -262,7 +262,7 @@ def find_forks(session_dir: str):
     return forks
 
 
-def measure(root: str, project: str | None = None) -> dict:
+def measure(root: str, project: str | None = None, session_ids=None) -> dict:
     sessions = []
     walk_root = os.path.join(root, project) if project else root
     for dirpath, dirnames, filenames in os.walk(walk_root):
@@ -272,6 +272,8 @@ def measure(root: str, project: str | None = None) -> dict:
             continue
         for name in sorted(filenames):
             if name.endswith(".jsonl"):
+                if session_ids and name[: -len(".jsonl")] not in session_ids:
+                    continue
                 path = os.path.join(dirpath, name)
                 if os.path.isfile(path) and not os.path.islink(path):
                     sessions.append(path)
@@ -458,6 +460,8 @@ def main(argv=None) -> int:
                     help="read only this project folder under --root")
     ap.add_argument("--all-projects", action="store_true",
                     help="read every project folder under --root (needed when --project is not given)")
+    ap.add_argument("--session", action="append", default=None, metavar="ID",
+                    help="read only this session (repeatable); the same ID as subagent_cost.py --session")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
     if not os.path.isdir(args.root):
@@ -477,7 +481,7 @@ def main(argv=None) -> int:
     if args.project and not os.path.isdir(os.path.join(args.root, args.project)):
         print("ERROR: --project is not a folder under --root", file=sys.stderr)
         return 2
-    res = to_result(measure(args.root, args.project))
+    res = to_result(measure(args.root, args.project, set(args.session) if args.session else None))
     if args.json:
         print(json.dumps(res, indent=2, sort_keys=True))
     else:

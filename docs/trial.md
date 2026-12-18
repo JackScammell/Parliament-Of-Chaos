@@ -455,7 +455,7 @@ of the process), and it is safe to run twice.
     stage the correctness reviewer runs the checks once; in a bot-fix round no
     reviewer runs them, and the merge step waits for the required GitHub
     checks. In the Parliament of Chaos repository, the Gate workflow's
-    conformance, hook-fixture and install-smoke checks are required on `main`. In a
+    conformance, hook-fixture, trial-fixture and install-smoke checks are required on `main`. In a
     repository where a docs change can break a check that is not required, set
     `trial.docs_carry: false` or make that check required. The file list and
     the ancestry come from an agent that runs git; the script cannot read git
