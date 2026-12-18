@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **CI: the slow two-copy trial test runs in its own Gate job and only when needed (#224).** The hook-fixture job finishes in about 40 seconds, not about 4.5 minutes. The new `trial-fixture` job holds the two-copy trial test and the two small trial tests that read the same files. On a pull request it runs them only when a trial file, `src/workflows/quest.js` or the Gate workflow changed (`scripts/ci/trial_needed.sh`); otherwise it passes in seconds. A push to main and a manual run always run them. A tag run now runs only the new `release-version` job: the tag must match `plugin.json`, and the tagged commit must be on main (`scripts/ci/tag_on_main.sh`). Wait for a main Gate run that passed before you publish a tag. New conformance check `gate-trial-split`. After the merge, the owner adds `trial-fixture (two-copy /chaos:trial test)` to the required checks of the main ruleset.
+
 ## [1.44.0] - 2026-12-18
 
 ### Fixed
