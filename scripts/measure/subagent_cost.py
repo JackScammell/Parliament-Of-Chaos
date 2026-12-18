@@ -181,6 +181,11 @@ def tool_result_texts(content):
             )
 
 
+def _json_len(value) -> int:
+    """Length in characters of a JSON value; 0 when there is none. Only the size is kept."""
+    return 0 if value is None else len(json.dumps(value))
+
+
 def read_run(path: str, stats: dict, bash_re=None):
     """Read one transcript. Return a run dict, or None when the file is unreadable.
 
@@ -193,6 +198,8 @@ def read_run(path: str, stats: dict, bash_re=None):
     order = 0
     claude_md_chars = 0
     automem_chars = 0
+    att_chars = {"skill_listing": 0, "deferred_tools_delta": 0, "prompt_snapshot": 0}  # sizes only (#181)
+    first_model = None
     denials = 0
     tool_errors = 0
     prompts = 0  # string user records that are not system reminders: the first is the task, a later one is a resume
@@ -258,6 +265,8 @@ def read_run(path: str, stats: dict, bash_re=None):
                     req["tok"] = usage_tokens(msg["usage"])  # the last record carries the final usage
                     req["handback"] = req["handback"] or handback
                 else:
+                    if first_model is None and isinstance(msg.get("model"), str):
+                        first_model = msg["model"]
                     requests[rid] = {
                         "ts": parse_ts(rec.get("timestamp")),
                         "tok": usage_tokens(msg["usage"]),
@@ -267,6 +276,14 @@ def read_run(path: str, stats: dict, bash_re=None):
                     order += 1
             elif kind == "attachment":
                 att = rec.get("attachment")
+                if isinstance(att, dict) and not requests:
+                    # Only the attachments before the first request count: they make the first call.
+                    if att.get("type") == "skill_listing" and isinstance(att.get("content"), str):
+                        att_chars["skill_listing"] += len(att["content"])
+                    elif att.get("type") == "deferred_tools_delta":
+                        att_chars["deferred_tools_delta"] += _json_len(att.get("addedLines"))
+                    elif att.get("type") == "prompt_snapshot":
+                        att_chars["prompt_snapshot"] += _json_len(att.get("systemPrompt"))
                 if isinstance(att, dict) and att.get("type") == "instructions":
                     for f in att.get("files") or []:
                         if not isinstance(f, dict) or not isinstance(f.get("content"), str):
@@ -295,6 +312,8 @@ def read_run(path: str, stats: dict, bash_re=None):
         "requests": reqs,
         "claude_md_chars": claude_md_chars,
         "automem_chars": automem_chars,
+        "att_chars": att_chars,
+        "first_model": first_model,
         "denials": denials,
         "tool_errors": tool_errors,
         "check_runs": check_runs,
@@ -395,8 +414,58 @@ def issue_of(description) -> str:
     return f"#{m.group(1)}" if m else "#?"
 
 
+# The 12 short mechanical quest steps that #181 may move to a lean agent (labels as in quest.js).
+MECHANICS_LABEL_RE = re.compile(
+    r"^(#\d+ )?((plan|build|bot-fix) r\d+: diff|trial: (sweep|read scroll|head|down|pictures)|worktree|"
+    r"stash: final|bot r\d+: reply|after: hand over|sync: (checks|push))( \(retry\))?$"
+)
+
+
+def label_group(agent_type, description) -> str:
+    """mechanics (the 12 steps), reviewers (chaos:grumpy-*) or other."""
+    if isinstance(agent_type, str) and agent_type.startswith("chaos:grumpy-"):
+        return "reviewers"
+    if isinstance(description, str) and MECHANICS_LABEL_RE.search(description):
+        return "mechanics"
+    return "other"
+
+
+def first_call_figures(runs) -> dict:
+    """First-call context per agentType, per model and per label group (#181). Counts and sizes only.
+
+    The first call is the first request of a run: input + cache write + cache read tokens. The write
+    figure is the cache write of that request, which is what the removable block costs.
+    """
+    def tokens(r):
+        t = r["requests"][0]["tok"]
+        return t["in"] + t["w5m"] + t["w1h"] + t["read"], t["w5m"] + t["w1h"]
+
+    def summarise(rs):
+        ctx = [tokens(r)[0] for r in rs]
+        writes = [tokens(r)[1] for r in rs]
+        out = {"runs": len(rs), "context": {"p50": pct(ctx, 50), "p90": pct(ctx, 90)},
+               "cache_write_tokens": sum(writes)}
+        out["mean_chars"] = {
+            "claude_md": round(statistics.fmean(r["claude_md_chars"] for r in rs), 1),
+            "automem": round(statistics.fmean(r["automem_chars"] for r in rs), 1),
+            **{k: round(statistics.fmean(r["att_chars"][k] for r in rs), 1)
+               for k in ("skill_listing", "deferred_tools_delta", "prompt_snapshot")},
+        }
+        return out
+
+    result = {}
+    for name, key in (("by_agent_type", lambda r: r["agent_type"]), ("by_model", lambda r: r["model"]),
+                      ("by_label_group", lambda r: r["label_group"])):
+        groups = {}
+        for r in runs:
+            groups.setdefault(key(r), []).append(r)
+        result[name] = {k: summarise(v) for k, v in sorted(groups.items())}
+    return result
+
+
 def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = False, bash_re=None,
-            sessions=None, resumes: bool = False, max_turns: int = 0) -> dict:
+            sessions=None, resumes: bool = False, max_turns: int = 0, workflow_only: bool = False,
+            first_call: bool = False) -> dict:
     stats = {"unreadable_files": 0, "malformed_lines": 0, "duplicate_records": 0}
     runs = []
     shapes = {"background": 0, "non_interactive": 0}
@@ -426,6 +495,8 @@ def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = Fa
             continue
         if label_re is not None and not (isinstance(description, str) and label_re.search(description)):
             continue
+        if workflow_only and meta.get("inWorkflowRun") is not True:
+            continue
         if not os.path.isfile(jsonl_path):
             stats["unreadable_files"] += 1
             continue
@@ -438,6 +509,9 @@ def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = Fa
         run["retry"] = isinstance(description, str) and description.endswith(RETRY_SUFFIX)
         run["fallback"] = fallback
         run["order_key"] = meta_path
+        run["model"] = run["first_model"] if isinstance(run["first_model"], str) else (
+            meta.get("model") if isinstance(meta.get("model"), str) else "unknown")
+        run["label_group"] = label_group(agent_type, description)
         if resumes:
             if session_dir not in sent_cache:
                 sent_cache[session_dir] = sent_message_targets(session_dir)
@@ -599,6 +673,7 @@ def measure(root: str, prefix: str, w: dict, label_re=None, per_quest: bool = Fa
         "turns": quest_figures(runs)["turns"],
         "retries": sum(1 for r in runs if r["retry"]),
         **({"check_runs": sum(r["check_runs"] for r in runs)} if bash_re is not None else {}),
+        **({"first_call": first_call_figures(runs)} if first_call else {}),
         **({"per_quest": quests} if quests is not None else {}),
         **({"resumes": resume_figures(runs, total_weight, max_turns)} if resumes else {}),
     }
@@ -689,6 +764,15 @@ def render_text(res: dict) -> str:
             "({runs_at_limit_unreported} with no report); resumed {runs_resumed} ({resume_requests} more requests); "
             "re-dispatched {runs_redispatched}; fallbacks {runs_fallback}; billed weight per slot {billed_weight_per_slot}".format(**rs)
         )
+    for name, groups in (res.get("first_call") or {}).items():
+        for key, g in groups.items():
+            lines.append(
+                "First call {} {}: {} runs, context p50 {} p90 {}, cache write {}, mean chars skill list {} | "
+                "deferred tools {} | CLAUDE.md {} | auto-memory {}".format(
+                    name.replace("by_", ""), key, g["runs"], g["context"]["p50"], g["context"]["p90"],
+                    g["cache_write_tokens"], g["mean_chars"]["skill_listing"], g["mean_chars"]["deferred_tools_delta"],
+                    g["mean_chars"]["claude_md"], g["mean_chars"]["automem"])
+            )
     for q in res.get("per_quest", []):
         lines.append(
             "Quest {} {}: {} runs, {} turns (p50 {}, max {}), billed weight {}, {} retries{}".format(
@@ -720,6 +804,10 @@ def main(argv=None) -> int:
                     help="the turn limit the sessions ran under (required with --resumes)")
     ap.add_argument("--resumes", action="store_true",
                     help="count runs at the turn limit, resumes, re-dispatches and fallbacks; the fallback runs are also in the top-level figures (needs --session and --max-turns)")
+    ap.add_argument("--workflow-only", action="store_true",
+                    help="keep only workflow runs (meta inWorkflowRun is true)")
+    ap.add_argument("--first-call", action="store_true",
+                    help="report the first-call context and the size of each start block, per agentType, model and label group (#181)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
     if args.resumes and (args.max_turns is None or args.max_turns < 1):
@@ -741,7 +829,8 @@ def main(argv=None) -> int:
         print("ERROR: --resumes and --label-regex do not mix: the label filter drops the ' (fallback)' runs that the slot count needs", file=sys.stderr)
         return 2
     res = measure(args.root, args.agent_prefix, args.weights, label_re, args.per_quest, bash_re,
-                  set(args.session) if args.session else None, args.resumes, args.max_turns or 0)
+                  set(args.session) if args.session else None, args.resumes, args.max_turns or 0,
+                  args.workflow_only, args.first_call)
     if args.session and res["runs"] == 0:
         print("WARNING: no run matched the --session ID values; check the IDs and --root", file=sys.stderr)
     if args.count_bash == CHECK_RUN_RE:

@@ -350,6 +350,7 @@ Then use `/roadmap-item-scope` to expand items into specs and tasks, and `/imple
 - **Session Token Monitor**: Real-time tracking with automatic compression triggers
 - **Statement Deduplication**: Jaccard similarity detection to prevent redundant arguments
 - **Bounded Memory**: Token usage independent of debate length
+- **Short start context**: Keep your `MEMORY.md` short, and turn off plugins and MCP servers that you do not use. Each agent loads them ([details](docs/COST_OPTIONS.md#quest-agents-first-call-context-181))
 
 ### Structured Deliberation
 - **4 Debate Modes**: fast (3 rounds), adversarial (5-7), consensus (5), deep (7-10)

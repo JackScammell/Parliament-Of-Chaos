@@ -32,6 +32,7 @@
 #   two-sessions, no-parent-key, mid-run-verdict, no-such-session   re-dispatch key and report edge cases (#227)
 #   stampless-last, session-none, resumes-label-regex   a run with no timestamp sorts last; an unknown session warns; --resumes with --label-regex exits 2 (#227)
 #   parent-and-round, structured-output, no-key-run   parent plus round key, StructuredOutput report, run with no key (#227)
+#   workflow-only, first-call-figures, first-call-late-attachment, no-leak-first-call   --workflow-only and --first-call (#181)
 # ============================================================================
 set -uo pipefail
 
@@ -397,6 +398,46 @@ if [ "$rc1" = "0" ] && grep -q "no run matched" "$WORK/nosess.err"; then pass se
 # resumes-label-regex: --resumes with a valid --label-regex exits 2 with the mix message
 python3 -I "$TOOL" --root "$RROOT" --resumes --max-turns 8 --session sess-F --label-regex 'grumpy' >/dev/null 2>"$WORK/mix.err"; rc2=$?
 if [ "$rc2" = "2" ] && grep -q "do not mix" "$WORK/mix.err"; then pass resumes-label-regex; else fail resumes-label-regex "rc=$rc2 or no mix message"; fi
+
+# workflow-only and first-call (#181): the tree fixtures/subagent-cost/firstcall holds three workflow runs
+# (mechanics "#1 worktree" on Sonnet, reviewer chaos:grumpy-x on Opus, "#1 build r1: fix" on Opus, which is "other")
+# and one run outside a workflow. Each run has a skill list of 400 characters, deferred tools of 204, CLAUDE.md 50,
+# auto-memory 30 and a prompt snapshot of 42, and a late skill list of 999 that must not count.
+FROOT="$SCRIPT_DIR/fixtures/subagent-cost/firstcall/projects"
+python3 -I "$TOOL" --root "$FROOT" --agent-prefix "" --json >"$WORK/fc-all.json" 2>/dev/null
+python3 -I "$TOOL" --root "$FROOT" --agent-prefix "" --workflow-only --first-call --json >"$WORK/fc.json" 2>"$WORK/fc.err"
+if [ "$(json_get "$WORK/fc-all.json" runs)" = "4" ] && [ "$(json_get "$WORK/fc.json" runs)" = "3" ]
+then pass workflow-only; else fail workflow-only "runs=$(json_get "$WORK/fc-all.json" runs)/$(json_get "$WORK/fc.json" runs) (want 4 and 3)"; fi
+
+if python3 -I - "$WORK/fc.json" <<'PY'
+import json, sys
+fc = json.load(open(sys.argv[1]))["first_call"]
+g = fc["by_label_group"]
+m = fc["by_model"]
+t = fc["by_agent_type"]
+ok = (
+    (g["mechanics"]["runs"], g["reviewers"]["runs"], g["other"]["runs"]) == (1, 1, 1)
+    and g["mechanics"]["context"]["p50"] == 1010 and g["mechanics"]["cache_write_tokens"] == 1000
+    and g["reviewers"]["cache_write_tokens"] == 3000
+    and m["claude-opus-5-5"]["runs"] == 2 and m["claude-sonnet-5-5"]["runs"] == 1
+    and m["claude-opus-5-5"]["cache_write_tokens"] == 5000
+    and t["general-purpose"]["runs"] == 2 and t["chaos:grumpy-x"]["runs"] == 1
+    and t["general-purpose"]["context"]["p90"] == 2030
+    and g["mechanics"]["mean_chars"] == {"claude_md": 50.0, "automem": 30.0, "skill_listing": 400.0,
+                                          "deferred_tools_delta": 204.0, "prompt_snapshot": 42.0}
+)
+sys.exit(0 if ok else 1)
+PY
+then pass first-call-figures; else fail first-call-figures "figures differ (a request that repeats its requestId must count once)"; fi
+
+# first-call-late-attachment: the 999-character skill list after the first request is not in the mean (400, not 1399)
+if [ "$(json_get "$WORK/fc.json" first_call.by_label_group.mechanics.mean_chars.skill_listing)" = "400.0" ]
+then pass first-call-late-attachment; else fail first-call-late-attachment "an attachment after the first request was counted"; fi
+
+python3 -I "$TOOL" --root "$FROOT" --agent-prefix "" --workflow-only --first-call >"$WORK/fc.txt" 2>>"$WORK/fc.err"
+if grep -q "$MARKER" "$WORK/fc.json" "$WORK/fc.txt" "$WORK/fc.err"; then fail no-leak-first-call "the output holds a name or text"
+elif grep -q '^First call label_group mechanics: 1 runs' "$WORK/fc.txt"; then pass no-leak-first-call
+else fail no-leak-first-call "the text mode has no first-call line"; fi
 
 echo "subagent_cost_fixture: $((CASES - FAILURES))/$CASES passed, $SKIPS skipped"
 [ "$FAILURES" -eq 0 ]

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`subagent_cost.py` reads the first-call context of workflow agents (#181).** New `--workflow-only` (keep runs with `inWorkflowRun`) and `--first-call` (first-call context p50 and p90, cache-write tokens, and the mean size in characters of the skill list, deferred tool names, CLAUDE.md, memory index and prompt snapshot, per agent type, model and label group; counts and sizes only). `docs/COST_OPTIONS.md` records the first figures and says that the settings test, the lean quest agent and the reviewer change are still open.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed

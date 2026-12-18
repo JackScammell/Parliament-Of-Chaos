@@ -32,6 +32,7 @@ python3 -I scripts/measure/subagent_cost.py --json     # the same figures as JSO
 python3 -I scripts/measure/subagent_cost.py --agent-prefix chaos: --weights out=4
 python3 -I scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash   # quest council reviewers (#220)
 python3 -I scripts/measure/subagent_cost.py --resumes --max-turns 8 --session <id> --json   # reviewer slots: resumes, re-dispatches, fallbacks (#227)
+python3 -I scripts/measure/subagent_cost.py --agent-prefix "" --workflow-only --first-call   # first-call context and start blocks, per agent type, model and label group (#181)
 ```
 
 The script only reads files. It prints counts and ratios, never transcript text, file content
@@ -140,3 +141,41 @@ bills. Each pair costs money, so run it only when you choose to.
 5. Run `scripts/measure/subagent_cost.py` on the same runs to see which token class moved.
 
 `commands/cost-report.md` (*Measure the multipliers*) uses the same paired method for effort.
+
+## Quest agents: first-call context (#181)
+
+Every agent starts with a block of text that it does not use: the skill list, the deferred tool
+names, the memory index and the project rules. `--first-call` measures it. It reads the first
+request of each run, and the sizes (in characters) of the start blocks before that request. It
+keeps counts and sizes only, never text. `--workflow-only` keeps the runs of workflow agents.
+
+Figures from this computer (8,769 workflow runs of all workflows, not only the quest; sizes are the
+mean characters of the start blocks, token figures are the sum of the first-call cache writes):
+
+| Group | Runs | First-call context p50 | First-call cache write | Skill list | Deferred tool names | Memory index |
+|---|---|---|---|---|---|---|
+| The 12 mechanical quest steps | 609 | 37,630 | 20.5M | 30,138 | 9,275 | 15,997 |
+| `chaos:grumpy-*` reviewers | 1,780 | 47,255 | 62.3M | 30,142 | 9,078 | 18,715 |
+| Other workflow agents | 6,380 | 43,300 | 195.5M | 30,139 | 8,752 | 19,727 |
+
+- The skill list and the deferred tool names are about 26% of the first call of a mechanical step
+  (about 39,400 characters of about 37,600 tokens) and about 21% for a reviewer.
+- The 12 mechanical steps are 7% of the first-call cache-write tokens, and they run on the cheapest
+  model (Sonnet, low effort). Their saving, S x F, is therefore below the 5% line of the plan in
+  tokens and lower still in cost. The reviewers are 22% of the tokens and run on the most expensive
+  model, so they are the larger target.
+- The count is over all workflow runs on one computer, with one plugin set and one memory index.
+  It is a bound for the share S in the plan, not a before-and-after figure.
+
+**Not done in this change (open).** The plan needs a test that finds which agent settings remove
+the skill list and still let the agent run commands and return its structured result. That test
+starts agents from a Workflow script, so it could not run in the quest. Until it runs:
+
+- The lean `quest-worker` agent is not added, and the 12 steps keep `general-purpose`. The figures
+  above say that its saving is below the 5% line.
+- The 12 reviewers keep the skill tool. Add `Skill` to their `disallowedTools` only after the test
+  shows that the skill list goes away and the reviewer still returns its verdict.
+
+What Claude Code cannot remove from this side: the memory index and project rules (kept on purpose),
+and the skill list of any agent that keeps the skill tool. What a person can do: keep `MEMORY.md`
+short, and turn off plugins and MCP servers that they do not use. Each agent loads them.
