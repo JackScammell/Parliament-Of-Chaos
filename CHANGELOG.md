@@ -11,8 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/chaos:log-notes <pr>` (#229): one checklist issue for the review notes of a pull request. It reads the newest review bot round, leaves out each note that the PR records as a Known limit (quest hidden entries, prose lines, answered threads), marks a doubtful match as a possible Known limit, and adds only new notes when it runs again. Script: `src/notes/notes_checklist.py`.
 
+### Fixed
+
+- **/chaos:moot: the guide names the reviewer runs count `reviewer_runs.quests` (#273).** Before, the guide called it `quests`, the same name as the top-level count of the newest readable log of each issue. The figures do not change.
+
 ### Changed
 
+- **/chaos:quest test: the stash warning test makes its stop with the Stop class of the run (#263).** The `#200` case no longer gives bad input to `argsBlock` to get a `Stop`. It makes the `Stop` through the `mainMark` test seam, so the stop is the class that the run catches.
 - The quest adds each ticked follow-up box to the same checklist issue (marker `chaos:notes pr=<n>`), not to one issue for each box. An id that an older run raised as its own issue is not added again.
 - Ward keys of findings that hold a local path change, because `limit_key` now removes the path first. A ward issue that was posted before this change may get one duplicate ward issue.
 - The checklist issue counts only when its author is the current gh user. A ticked follow-up box is added at any severity; an unticked one only when its severity is in `--severity`.

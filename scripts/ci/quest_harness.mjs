@@ -733,17 +733,20 @@ const main = new AsyncFunction(...WF_PARAMS, body)
 // The same script with a tiny agent budget, so that one loop round meets the budget Stop.
 check('mainLow: AGENT_LIMIT found in the workflow', body.includes('const AGENT_LIMIT = 1000'))
 const mainLow = LIMIT => new AsyncFunction(...WF_PARAMS, body.replace('const AGENT_LIMIT = 1000', `const AGENT_LIMIT = ${LIMIT}`))
-// #201: the same script with a test seam after the STASH line.
+// #201, #263: the same script with a test seam after the STASH line.
 // mainMark(onSeam) returns a workflow main. It calls onSeam once, just after STASH is made, with
 // { tick(): the current STASH.tick, setStashDue(n): raises the flag for quest n and returns q.stashDueAt;
-// it throws when there is no quest n }.
+// it throws when there is no quest n } (tick, setStashDue: #201), plus Stop: the Stop class of this run (#263).
 const STASH_ANCHOR = 'const STASH = { tick: 0, read: false, known: new Map() }'
 check('mainMark: the stash state line is in the workflow once', body.split(STASH_ANCHOR).length === 2)
 check('mainMark: stashDueSet is in the workflow', /function stashDueSet\(state, q\)/.test(body))
+const STOP_AT = body.search(/^class Stop extends Error \{/m)
+check('mainMark: the Stop class is declared before the STASH line', STOP_AT >= 0 && STOP_AT < body.indexOf(STASH_ANCHOR))
 check('mainMark: the quests list is in the workflow', /^const quests = /m.test(body))
 const SEAM = `testSeam({
   tick: () => STASH.tick,
   setStashDue: n => { const q = quests.find(x => x.n === n); if (!q) throw new Error('mainMark: no quest ' + n); stashDueSet(STASH, q); return q.stashDueAt },
+  Stop,
 })`
 const mainMark = onSeam => {
   const f = new AsyncFunction(...WF_PARAMS, 'testSeam', body.replace(STASH_ANCHOR, () => `${STASH_ANCHOR}\n${SEAM}`))
@@ -753,11 +756,11 @@ const mainMark = onSeam => {
 const ok = { ok: true }
 // The quest branch named in a head-read prompt (#162).
 const BR = p => (p.match(/The quest branch is `?([^`\s]+)`?\./) || [])[1]
-// Fake heads are full 40-character SHAs: the merge check hands over on anything else.
-// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
 // #254: the id in the resolve prompt; the DEFAULT rule and the prompt check both use it.
 const RESOLVE_ID = /'([0-9a-f]{7,39})\^\{commit\}'/
+// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
 const NO_RESOLVE = [/ship: resolve head$/, { head: '' }]
+// Fake heads are full 40-character SHAs: the merge check hands over on anything else.
 const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.repeat(40), H9 = '9'.repeat(40)
 const DEFAULT = [
   [/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code' }],
@@ -3506,10 +3509,11 @@ cases_.push(['#200: a failed or empty final stash read gives one warning', async
     const nl = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, rule]]))
     check(`#200 final: a read with no list (${name}) gives one warning`, nl.has(/stash: final$/) && nl.q(1).result === r.q(1).result && JSON.stringify(misses(nl.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [nl.q(1), nl.res.warnings])
   }
-  // argsBlock rejects a non key=value line with a Stop; used only to get a real Stop instance (P does not expose Stop).
-  const aStop = (() => { try { P.argsBlock('workdir=/x\nhello') } catch (e) { return e } })()
-  check('#200 final: the thrown value is a real Stop', !!aStop && aStop.constructor.name === 'Stop', aStop)
-  const st = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { throw aStop }]]))
+  // #263: get Stop from the mainMark seam, so it is the run's own class (same shape as quest.js 'throw new Stop(reason, { status_line })').
+  // If a guard rethrows Stop at the final stash read, the 'a Stop in the final read gives one warning' check below fails.
+  let seam, thrown
+  const st = await run(ONE, {}, rules.slice(0, 4).concat([[/stash: final$/, () => { thrown = new seam.Stop('test-final-read-stop', { status_line: 'final read stop' }); throw thrown }]]), { main: mainMark(s => { seam = s }) })
+  check("#200 final: the seam gave the run's Stop class and the final-read rule threw it", typeof seam?.Stop === 'function' && seam.Stop.name === 'Stop' && !!thrown && thrown.constructor === seam.Stop && thrown.reason === 'test-final-read-stop' && thrown.detail.status_line === 'final read stop', thrown)
   check('#200 final: a Stop in the final read gives one warning', st.has(/stash: final$/) && st.q(1).result === r.q(1).result && st.q(1).stop_reason === r.q(1).stop_reason && JSON.stringify(misses(st.res.warnings)) === JSON.stringify([FINAL_MISS(1)]), [st.q(1), st.res.warnings])
   const two = await run([{ n: 1 }, { n: 2 }], {}, [[/#1 stash: final$/, () => { throw new Error('fatal: /tmp/wt/q1 leak-marker') }], [/#2 stash: final$/, { stash: [] }]].concat(rules.slice(0, 4), [[/stash: final$/, { stash: [] }]]))
   check('#200 final: two quests, only the quest with the failed read warns', two.has(/#1 stash: final$/) && two.has(/#2 stash: final$/) && JSON.stringify(misses(two.res.warnings)) === JSON.stringify([FINAL_MISS(1)]) && !misses(two.res.warnings).some(w => w.startsWith('#2:')), [two.calls.map(c => c.label), two.res.warnings])
@@ -3785,7 +3789,7 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   const m = text.match(/function noteUse\(.*\n(?:[\s\S]*?\n)?}\n/)
   check('#213 noteUse: found in quest.js', !!m)
   if (!m) return
-  check('#213 noteUse: the text counts the run and does not read o.label', m[0].includes('runUse.calls++') && !m[0].includes('o.label'), m[0])
+  // #258: no source-text checks here. Cases a-e below prove the label rule from behaviour, so a harmless o.label use (for example in a log line) must not fail this case.
   const fresh = (cu = null) => {
     const nu = () => ({ calls: 0, usd: cu ? 0 : null })
     const s = { quests: [1, 2].map(n => ({ n, stage: 'plan', use: Object.assign(nu(), { stages: {} }) })), runUse: nu() }
@@ -3799,7 +3803,7 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   check('#213 noteUse: a label alone counts only for the run', use(a, 1).calls === 0 && use(a, 2).calls === 0 && a.runUse.calls === 1, [use(a, 1), a.runUse])
   // Regression check of the existing behaviour.
   const b = fresh()
-  b.noteUse({ quest: 2, label: '#1 plan: draft' })
+  b.noteUse({ quest: 2, label: '#1 build: implement' })
   check('#213 noteUse: opts.quest owns the call and its stage', use(b, 2).calls === 1 && use(b, 2).stages.plan.calls === 1 && use(b, 1).calls === 0 && b.runUse.calls === 1, [use(b, 1), use(b, 2)])
   const c = fresh()
   c.noteUse({ quest: '1', label: '#1 plan: draft' })
