@@ -3551,6 +3551,8 @@ const BODY_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\
 // From the { at offset open, walk to its matching }. Returns { end, masked } (masked: the body with comments and literals blanked, same offsets) or null.
 const bodyAt = (joined, open) => {
   const blank = t => t.replace(/[^\n]/g, ' ')
+  // A string keeps its quotes, so the code before a call does not end in an operator when it ends in a string.
+  const mask = t => /^['"`]/.test(t) ? t[0] + blank(t.slice(1, -1)) + t[t.length - 1] : blank(t)
   let depth = 0
   let masked = ''
   let pos = open
@@ -3563,14 +3565,16 @@ const bodyAt = (joined, open) => {
       masked += m[0]
       depth += m[0] === '{' ? 1 : -1
       if (depth === 0) return { end: pos, masked }
-    } else masked += blank(m[0])
+    } else masked += mask(m[0])
   }
   return null
 }
-// True when the code before a call ends with a control head (if/for/while/with (...), else, do, =>), so the call on the next line is conditional.
+// True when the code before a call ends with a control head (if/for/while/with (...), else, do, =>), a trailing operator or a bare return, so the call on the next line is conditional.
 const controlsNext = before => {
   const t = before.replace(/\s+$/, '')
   if (/(?:\b(?:else|do)|=>)$/.test(t)) return true
+  // A trailing operator, comma, open bracket or bare return/throw/etc. means the call continues an expression or is unreachable. x++ and x-- end a statement.
+  if (!/(?:\+\+|--)$/.test(t) && /(?:[&|?:,=+\-*/%<>!^~([]|\b(?:return|throw|yield|await|void|typeof|new|delete|in|of|case))$/.test(t)) return true
   if (!t.endsWith(')')) return false
   let depth = 0
   for (let i = t.length - 1; i >= 0; i--) {
@@ -3663,6 +3667,9 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   clean('a nested block in the body', agentSyn(H, '  stashDueSet(STASH, q)', '  if (x) { y() }', '  return timed(q, p, o, x)', '}'))
   clean('a brace in a string', agentSyn(H, "  const s = '}'", '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
   clean('a trailing comment with a brace', agentSyn(H, "  stashDueSet(STASH, q) // don't { reorder", '  return timed(q, p, o, x)', '}'))
+  clean('a plain call on the line before', agentSyn(H, '  log(q)', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('an if block that closes on the line before', agentSyn(H, '  if (x) { y() }', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
+  clean('a postfix increment on the line before', agentSyn(H, '  n++', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'))
   clean('a stashDueSet definition before the helper', agentSyn('function stashDueSet(state, q) { q.stashDue = true }', 'function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }'))
   clean('a full-line comment that names the call', agentSyn('// stashDueSet(STASH, q)', 'function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }'))
   flagged('the flag set after the agent starts', agentSyn('function runCodeAgent(q, p, o, x) { const r = timed(q, p, o, x); stashDueSet(STASH, q); return r }'), /before it starts the agent/, /not found|outside/)
@@ -3676,6 +3683,17 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   flagged('a condition on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  if (x)\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
   flagged('an else on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  if (x) { o = 1 } else\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
   flagged('an arrow on the line before', agentSyn('function runCodeAgent(q, p, o, x) {\n  const mark = () =>\n    stashDueSet(STASH, q)\n  return timed(q, p, o, x)\n}'), /own statement/)
+  flagged('a nested condition on the line before', agentSyn(H, '  if (f(x))', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a for loop on the line before', agentSyn(H, '  for (const y of x)', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a while on the line before', agentSyn(H, '  while (x)', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a with on the line before', agentSyn(H, '  with (x)', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a do on the line before', agentSyn(H, '  do', '    stashDueSet(STASH, q)', '  while (x)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a short-circuit on the line before', agentSyn(H, '  x &&', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('an or on the line before', agentSyn(H, '  x ||', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a ternary on the line before', agentSyn(H, '  const r = x ?', '    stashDueSet(STASH, q) : 0', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a comma on the line before', agentSyn(H, '  a(b,', '    stashDueSet(STASH, q))', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a bare return on the line before', agentSyn(H, '  return', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  check('#199 self-test: controlsNext fails closed on an unbalanced paren', controlsNext('  x = 1)') === true)
   flagged('a short-circuit call', agentSyn('function runCodeAgent(q, p, o, x) { x && stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
   // The call count is not comment-aware inside the body: it fails closed, on purpose.
   flagged('a block comment in the body that names the call is counted on purpose', agentSyn('function runCodeAgent(q, p, o, x) { /* stashDueSet(STASH, q) */ stashDueSet(STASH, q); return timed(q, p, o, x) }'), /called from 2 places/)
