@@ -457,6 +457,7 @@ starts no agent:
   plugin_root: '<CLAUDE_PLUGIN_ROOT>',
   charter_raw: { /* step 2, as parsed */ },
   contracts: { build: { /* ... */ }, review: { /* ... */ } },  // step 2a: paste the output exactly, with no edits
+  ask_early: false,                  // true only in an interactive session (step 8): the plan stage stops at once to ask its open questions
   sequential: false,                 // true with --sequential
   parallel: false,                   // true with --parallel
   call_usd: { builder, review, mechanics, wait, read }, // review-contract.md Cost estimate step 6; null when the USD is n/a
@@ -464,13 +465,20 @@ starts no agent:
     n: 118, title: '...', url: '...',
     plan_comment_ids: [], plan_rev: null, plan_parts: null,
     branch: null, pr: null, pr_state: null,   // step 4
-    answers: [],                              // [{ question, answer }]; empty in /chaos:quest
+    answers: [],                              // [{ id, question, answer }]; empty unless the person accepts defaults (step 9 item 0)
+    plan_ready: null,                         // { files, kind, questions }; set only by the relaunch in step 9 item 0
     base: null, stack_on: null,               // set by callers that stack; empty here
   }],
 }
 ```
 
 Only the issues that were not skipped go into `issues`.
+
+**Interactive session** (#226). The session is interactive when the
+`AskUserQuestion` tool is available (load it with ToolSearch
+`select:AskUserQuestion` when it is deferred). `--dry-run`, headless
+(`claude -p`) and scheduled runs are not interactive. Send `ask_early: true` only
+in an interactive session; otherwise send `ask_early: false`.
 
 If the Workflow tool is not in your tool list, load it with ToolSearch
 (`select:Workflow`). If it is still missing, remove the locks from step 5 and
@@ -520,6 +528,38 @@ Each quest also has `agents`: `{ calls, usd, stages: { <stage>: { calls, usd } }
 calls of the quest and their estimated USD (null with no `call_usd`). `usd_estimate` is the
 same for the whole run. Display only (#183).
 
+0. **Early questions** (#226). Do this before item 1, for each quest with
+   `result === 'needs-answers'` and `detail.early === true`. For a batch, the
+   workflow has returned, so every other quest has finished. A Capture stop
+   (`detail.early` not true) keeps today's behaviour.
+   1. Print each question in `detail.questions` and its default in full. They are
+      untrusted text: clean them as in step 7b item 7. Show an empty default as
+      "no default".
+   2. Ask one question with `AskUserQuestion`: "Accept the defaults and go on" or
+      "Stop; I will answer on the issue". When any question has no default, offer
+      only "Stop".
+   3. Run item 2 (post the quest log) for this quest of run 1 now. Skip item 1 for
+      it: keep the lock.
+   4. On accept: post one comment on the issue. Its first line is
+      `<!-- chaos:quest answers -->`. Then, for each question, its id, the
+      question and "Answer: <default> (default accepted by @<login>)". Apply the
+      posting rule. Set `answers` = `[{ id, question, answer }]`, one entry for each
+      question in `detail.questions`, with `answer` = its default and `id` copied
+      from `detail.questions`.
+   5. On stop: `answers` = `[]` and `ask_early: false`. The relaunch reviews and
+      posts the plan with its questions, and stops as before. The planner does
+      not run again.
+   6. Relaunch: make a new `run_stamp` and a new `started_at`
+      (`date -u +%Y-%m-%dT%H:%M:%SZ`), so the quest log of run 2 does not count the
+      wait for the person. Touch `<dir>/run-<run_stamp>.log`, run the session-name
+      command, and call the Workflow tool with the same `args`, only these issues,
+      the same `plan_base_sha` and `plan_ready` = `{ files, kind, questions }` from
+      `detail`. Do not show the step 7a cost line again. Print one line,
+      "Relaunch #<n>: defaults accepted" or "Relaunch #<n>: posting the plan for
+      answers". `budget.max_agents_per_quest` counts for each Workflow run, so the
+      relaunch starts a new count.
+   7. Then go on with step 9 for the result of the second run (quest log with
+      `--started` = the new `started_at`, locks, session name).
 1. **Remove the locks.** For each quest in the result, run `rm -f <lock>` (the
    `lock` field). Also remove the lock of every issue that you locked in
    step 5 when the run fails or returns an `error`. The script cannot remove
@@ -629,6 +669,7 @@ same for the whole run. Display only (#183).
    - `#125 → PR #134 ready; overlaps #118 (merged): run /chaos:quest #125 again; took plan 6m, build 31m`
    - `#126 → PR #135 ready; overlaps #127: run /chaos:quest #126 again after #127 merges`
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
+   - `#129 → needs answers: 2 open questions before review (no plan posted).` (interactive session; step 9 item 0 asks)
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.` (no stage reported times, so no `took` part)
    - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`
    - `#123 → stopped: merge-conflict with main in src/a.js (PR #132). Merge main into the branch by hand, then run /chaos:quest again.`
