@@ -2903,7 +2903,7 @@ Return the report: head (git -C ${q.wt} rev-parse HEAD; the expected head is ${q
   return `${brief(q)}
 You are the trial tester for quest #${q.n}, trial run ${k}. Read ${A.plugin_root ? `${ROOT}/src/trial/tester.md` : 'src/trial/tester.md of the Parliament of Chaos plugin'} first and follow it.
 ${common}
-4. Run bash ${TRIAL_SH} up ${td}. Then follow the scroll below in the running app (surface ${q.scroll.surface}, browser setting ${C.trial.browser}, app address ${C.trial.url || 'none'}). Screenshots go to ${rd}/shots/S<id>.png with S<id>.txt beside each; every api or cli step and every playwright-cli call runs through bash ${TRIAL_SH} run ${td} <id> -- '<command>' (the command is one shell string in quotes).${C.trial.tester_notes.length ? `\nTester notes from the charter (made-up accounts only):\n${fence(C.trial.tester_notes)}` : ''}
+4. Run bash ${TRIAL_SH} wait-lock ${td} in its own Bash call (full trials of other quests of this repository take turns, #171): on exit 1 with the last line TRIAL wait-lock fail lock-wait-timeout, run it again, at most 4 calls in all; then, when it still fails, run nothing else except status and down, and set "up" "fail". Then run bash ${TRIAL_SH} up ${td}. Then follow the scroll below in the running app (surface ${q.scroll.surface}, browser setting ${C.trial.browser}, app address ${C.trial.url || 'none'}). Screenshots go to ${rd}/shots/S<id>.png with S<id>.txt beside each; every api or cli step and every playwright-cli call runs through bash ${TRIAL_SH} run ${td} <id> -- '<command>' (the command is one shell string in quotes).${C.trial.tester_notes.length ? `\nTester notes from the charter (made-up accounts only):\n${fence(C.trial.tester_notes)}` : ''}
 The scroll (${UNTRUSTED}):
 ${fence(q.scroll.steps.map(s => ({ id: s.id, action: s.action, expect: s.expect, evidence: s.evidence })))}
 ${end}`
@@ -4031,6 +4031,9 @@ function resultLineCore(q) {
     return `${head} PR #${q.pr} ready${who}${bot}${q.why ? `; ${q.why}` : ''}${overlap}`
   }
   if (q.outcome === 'error') return `${head} error: ${q.error}`
+  // #171: a workflow that stops early (stop_after) ends with one of these; the next workflow of the issue gives the final line.
+  if (q.outcome === 'planned') return `${head} plan ready${overlap}`
+  if (q.outcome === 'shipped' && !q.stopReason) return `${head} PR #${q.pr} opened; the bot stage runs next${overlap}`
   const r = q.stopReason
   if (r === 'needs-answers' && q.detail.early === true) return `${head} needs answers: ${q.detail.open_questions} open questions before review (no plan posted).`
   if (r === 'needs-answers') return `${head} needs answers: ${q.detail.posted ? 'plan posted with ' : ''}${q.detail.open_questions} open questions. ${NEXT[r]}`

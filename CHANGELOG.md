@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest: each issue of a batch runs in its own workflow (#171).** Before, one workflow held the whole batch, so all quests shared the limit of about 6 agents at a time, and a quest that shared a file with an earlier quest waited for that quest's whole pipeline (bot wait and merge check included). Now the command starts one workflow for each issue. All plans run at the same time, and no build starts until every plan of the batch is ready. A quest that shares a path with exactly one earlier quest is stacked: it starts from the branch of that quest when its build is green, and its pull request targets that branch and says which pull request it is stacked on and to retarget it after the parent merges. Quest never merges a stacked pull request into the parent branch, and never auto-merges it while the parent pull request is open. A quest that shares paths with two or more unrelated quests waits for them, as before. `--sequential` keeps the single batch workflow, and `--parallel` runs one workflow for each issue with no stacking. The helper `src/workflows/quest_batch.mjs` holds the schedule; `quest_log.py merge` adds the logs of one issue.
+- **/chaos:quest: new optional args for one workflow of a batch (#171).** `stop_after` (`plan` or `ship`), `issues[].stack_on`, `used`, `budget_share`, `trial_in`, `sweep` and `batch_branches`. The outcomes `planned` and `shipped` are new. `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue across its workflows, and `budget.max_agents` and `budget.max_usd` are shared out between the workflows, never above the charter limit.
+- **/chaos:quest: the merge decision reads the live target of the pull request (#171).** The merge check now also returns the target branch of the pull request, and (for a stacked pull request) the state of the parent pull request. A pull request whose target is not the base branch, or whose parent is not merged, is handed to a person. A missing target also hands over.
+
+### Added
+
+- **/chaos:trial: a lock for full app trials (#171).** `trial.sh wait-lock` and the lock in `up` and `down` make two quests of one repository take turns on the one trial address. Mode `checks` takes no lock. `scripts/ci/trial_lock_fixture.sh` tests it.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed

@@ -43,10 +43,12 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
 
 - `<issue links or numbers...>` (required): issue numbers (`118`), `#118`,
   `owner/repo#118` or issue URLs. All issues must be in the current repository.
-- `--sequential`: run the quests one after the other, in the order given.
+- `--sequential`: run the quests one after the other, in the order given. This keeps
+  the single batch workflow (#171); it is the old one-after-another mode.
 - `--parallel`: build every quest at the same time, even when plans share files.
-  Merge the pull requests one at a time; the sync step brings the others up to date.
-  Do not use it with `--sequential`.
+  Each issue still has its own workflow. Quests do not stack: each builds from the
+  base branch. Merge the pull requests one at a time; the sync step brings the others
+  up to date. Do not use it with `--sequential`.
 - `--dry-run`: print the resolved charter, the charter warnings, the quest
   summary (step 7b) and the cost line. Start no workflow and change nothing.
 - `--charter <path>`: read the charter from a local file instead of the base
@@ -237,7 +239,20 @@ For each issue that is not skipped:
    - Open PR whose author is not the current `gh` user (`gh api user --jq .login`):
      skip the issue with `#<n> → stopped: pr-by-other (PR #<p>). Needs a person.`
    - Open PR by the current user: keep `pr`, `pr_state: 'OPEN'` and set
-     `branch` to its head branch.
+     `branch` to its head branch. Then read the stack (#171):
+     1. Read `baseRefName` (`gh pr view <p> --json baseRefName`).
+     2. When `baseRefName` is not the run base, read the parent PR:
+        `gh pr list --state all --head <baseRefName> --json number,state,headRefOid,closingIssuesReferences`.
+     3. When the parent PR is `OPEN`, set `issues[].base = baseRefName` and
+        `stack_on = { n, pr, branch: baseRefName, head: headRefOid, shared: [] }`. `n` is the first
+        closing issue of the parent PR, or `null` when it has none.
+     4. When `baseRefName` is the run base, read the PR body for the line `Stacked on #<p>`
+        (step 8: the line under the closing line). When the line is there, read parent PR `<p>`
+        (`gh pr view <p> --json number,state,headRefName,headRefOid,closingIssuesReferences`).
+        When it is not `MERGED`, set `stack_on = { n, pr: p, branch: headRefName, head: headRefOid, shared: [] }`
+        and keep `base` null. A person retargeted this child: the sync merges the base branch, and only the merge
+        guard uses `stack_on`.
+     5. When the parent PR is `MERGED` or there is none, `base` stays null and `stack_on` stays null.
 
 ### Step 5 — Make the issue folders
 
@@ -467,8 +482,16 @@ starts no agent:
     branch: null, pr: null, pr_state: null,   // step 4
     answers: [],                              // [{ id, question, answer }]; empty unless the person accepts defaults (step 9 item 0)
     plan_ready: null,                         // { files, kind, questions }; set only by the relaunch in step 9 item 0
-    base: null, stack_on: null,               // set by callers that stack; empty here
+    base: null, stack_on: null,               // step 8: the parent branch and { n, pr, branch, head, shared } of a stacked child
+    overlaps: null, fetch_base: false,        // step 8: an earlier issue that did not merge / merged (#156 hint)
   }],
+  // Optional keys of one workflow of a batch (#171). Step 8 sets them; a plain run leaves them out.
+  stop_after: null,                  // 'plan' (end after the plan), 'ship' (end after the PR is open) or null (the whole quest); one issue only
+  used: { quest: { calls: 0, usd: null }, run: { calls: 0, usd: null } },  // the use of the earlier workflows of this issue / of the run
+  budget_share: { usd: null, agents: 500 },  // this workflow's part of budget.max_usd and budget.max_agents
+  trial_in: null,                    // { status, skipped, head, skip_reason, flaky, line_ok } from the build workflow of this issue
+  sweep: true,                       // false for every workflow of a batch but the first
+  batch_branches: [],                // the branches of the other issues of the batch
 }
 ```
 
@@ -503,22 +526,66 @@ a session name never stops a run. The stage agents append the stage to the
 stage file, and the `PostToolUse` hook shows it in the tab title
 (`docs/hooks.md`, "Session names").
 
-Call the **Workflow** tool once with:
+**One workflow for each issue** (#171). A batch of more than one issue runs as
+separate workflows, so each issue has its own limit of about 6 agents at a time. The
+command (the main session) schedules them. Run
+`node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" next --state <state file>` after each
+workflow returns. When `node` is missing, or the helper exits 2, print one line
+("quest_batch.mjs cannot run: the batch runs as one workflow") and use the old call below. The same call
+runs a batch of one issue and `--sequential`.
+
+Call the **Workflow** tool with:
 - `scriptPath`: `${CLAUDE_PLUGIN_ROOT}/src/workflows/quest.js` (the expanded
   absolute path);
 - `args`: the object above.
+
+For a batch of more than one issue, without `--sequential`:
+
+1. **Plan wave.** Write the state file (`mode`, `append_only` from the charter `batch.append_only`,
+   `budget` = `{ max_usd, max_agents }` from the charter, `issues` with each start stage of step 7b, and
+   `flows` = the workflows so far, each with `n`, `kind`, `status`, `result` and its `share`).
+   Call `quest_batch.mjs next`. Start every workflow in its `start` list at the same time, in the
+   background, one Workflow call for each, with `issues` = that one issue, the `stop_after`, `used`,
+   `budget_share`, `sweep` and `trial_in` of its entry, and `batch_branches` = the branches of the other
+   issues. Issues at `plan` or `capture` get `stop_after: 'plan'`. Issues at `review` or `bot` start at
+   once with `stop_after: null`, outside the barrier and the order. Add each started workflow to `flows`
+   with its `budget_share` as `share`.
+2. **Barrier.** No build starts until every plan workflow has returned. A plan that stopped (for example
+   `needs-answers`) ends there; no other issue waits for it.
+3. **Builds.** After each return, add the result (a quest entry of the workflow result) to `flows` and call
+   `next` again. Before you start a `build` workflow, re-read the issue (step 3 items 1, 2 and 4, with the
+   trust filter) and rewrite `<dir>/issue.json`, so that the plan comments that the plan workflow posted are in it
+   (step 5 item 5), and pass `plan_comment_ids` of the entry as `issues[].plan_comment_ids`. The build then
+   starts at the capture stage. An issue that shares a path with exactly one earlier issue stacks on it: the
+   parent builds with `stop_after: 'ship'`; the child starts when the parent shipped and is green, with
+   `issues[0].base` = the parent branch and `stack_on = { n, pr, branch, head, shared }`, together with the
+   parent again as a `bot` workflow (`pr` set, `trial_in` = the `trial` of the parent result). An issue that
+   shares paths with two or more unrelated earlier issues is not stacked: it waits for them to end. A parent that
+   is not green (any stop, `round_limit` true, or a trial that did not pass) does not start its child. Print
+   `waits` lines from `next` in the final summary.
+4. **Limits.** `next` computes `budget_share` and `used`. The sum of the shares never goes above the charter limit.
+5. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack.
+
+Quest never merges a stacked pull request into the parent branch, and never auto-merges it while the parent pull
+request is open. The pull request body says which pull request it is stacked on. After the parent merges, the
+person changes the target of the stacked pull request to the base branch. A later `/chaos:quest` run finds the stack
+again from the pull request target (step 4 item 3).
 
 If the Workflow tool refuses the path (for example a read-permission error),
 copy the script with `cp "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest.js" <work_dir>/quest.js`
 and call the Workflow tool again with `scriptPath: <work_dir>/quest.js`.
 
-Print the run id that the Workflow tool returns.
+Print the run id that each Workflow call returns.
 
 ### Step 9 — When the run returns
 
 The script returns
 `{ version, warnings, batch_warnings, agent_calls, usd_estimate, quests: [...] }`, or
-`{ version, error, quests: [] }` when `args` is not valid.
+`{ version, error, quests: [] }` when `args` is not valid. With one workflow for each issue (step 8),
+do items 1 to 7 for an issue when its **last** workflow has returned, and print the lines in the order
+the person gave. Add `agent_calls` and `usd_estimate` of all workflows for item 8. Each quest also
+has `files`, `head`, `round_limit`, `plan_comment_ids`, `use`, `trial` and `stack_on`: the result `planned` (the plan workflow) and
+`shipped` (the build workflow of a parent) are not final results; the next workflow of the issue is.
 
 Each quest also has `timings`: `{ stages: [{ stage, start, end, minutes }] }` for the stages that
 reported times (plan, build, ship, bot, after), or null when the times could not be read.
@@ -558,8 +625,8 @@ same for the whole run. Display only (#183).
       the same `plan_base_sha` and `plan_ready` = `{ files, kind, questions }` from
       `detail`. Do not show the step 7a cost line again. Print one line,
       "Relaunch #<n>: defaults accepted" or "Relaunch #<n>: posting the plan for
-      answers". `budget.max_agents_per_quest` counts for each Workflow run, so the
-      relaunch starts a new count.
+      answers". `budget.max_agents_per_quest` counts the whole issue: pass `used.quest` = the
+      `use` of the first run, so the relaunch goes on with that count (#171).
    7. With two or more early quests, ask each one first, then relaunch once with
       all of them (`issues` = those quests, each with its own `answers` and
       `plan_ready`).
@@ -577,6 +644,11 @@ same for the whole run. Display only (#183).
    personal data). Quests that did not run get no log: `--dry-run`, issues
    skipped in steps 3–5 (closed, untrusted author, lock held, folder not
    private), and a missing Workflow tool.
+   0. An issue that ran in more than one workflow (plan, build, bot): extract the log of each
+      workflow to `<dir>/quest-log-<k>.json`, then run
+      `python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_log.py" merge --logs <dir>/quest-log-1.json <dir>/quest-log-2.json --out <dir>/quest-log.json`
+      (in workflow order), and go on with sub-item 2. `merge` adds the counts and takes the outcome, the stop reason and
+      the pull request of the last log; it exits 2 for logs of two issues.
    1. Run `umask 077`. Run `rm -f <dir>/quest-log.json`, where `<dir>` is the
       issue folder of the quest, so that no old log can be posted. Then run:
       ```bash
@@ -708,7 +780,8 @@ same for the whole run. Display only (#183).
 
 After you merge one pull request of a batch, run `/chaos:quest` again for the
 other open pull requests: the sync step brings them up to date with the base
-branch. A worktree stays while its PR is open, because a later bot round or a
+branch. For a stacked pull request, first change its target to the base branch
+(the line `Stacked on #<p>` in its body names the parent). A worktree stays while its PR is open, because a later bot round or a
 person may need it. The next run removes it after the PR is merged or closed
 (step 5a). `docs/quest.md` gives the manual `git worktree remove` step for other
 cases.

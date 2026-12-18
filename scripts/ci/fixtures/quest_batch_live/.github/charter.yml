@@ -1,0 +1,10 @@
+merge:
+  allowed: false
+bot:
+  wait_minutes: 10
+  max_rounds: 1
+trial:
+  mode: checks
+checks:
+  commands:
+    - node scripts/check.js

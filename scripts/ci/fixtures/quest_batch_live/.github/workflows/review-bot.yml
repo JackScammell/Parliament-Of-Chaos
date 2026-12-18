@@ -1,0 +1,7 @@
+name: review-bot
+on: { pull_request: {} }
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "stub review bot for the quest batch live fixture"

@@ -508,6 +508,7 @@ BOM_SCAN_GLOBS = (
     # #118: the quest workflow script is loaded by the Workflow tool, and the
     # example charters are copied into user repositories.
     "src/workflows/**/*.js",
+    "src/workflows/**/*.mjs",
     "src/workflows/**/*.py",
     # #141: the quest cleanup script.
     "src/workflows/**/*.sh",

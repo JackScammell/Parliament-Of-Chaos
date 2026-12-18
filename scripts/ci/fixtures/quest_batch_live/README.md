@@ -1,0 +1,1 @@
+Seed repository for the live measurement of the batch run of /chaos:quest (#171). Copy it to a scratch repository, add the three issues from issues/, and run the quest on them. The measurement needs a real GitHub repository and is not run in CI.

@@ -365,8 +365,8 @@ screenshots.
   command prints the advice (see `docs/trial.md`, "The announced refusal").
 - **Cost.** Mode `checks`: one small runner agent for each code change. Mode
   `full`: one scribe, one tester for each code change and one pictures agent
-  for each body write, and one trial-files step (session model) for each new trial. Trials that start the app
-  run one at a time in a run; the trials of two quests that do not start the app (mode `checks`, or a
+  for each body write, and one trial-files step (session model) for each new trial. Full trials that start the app
+  run one at a time in a repository (a lock, see `docs/trial.md`, "The lock"); the trials of two quests that do not start the app (mode `checks`, or a
   change outside `trial.user_paths`) can run at the same time. The runner and the pictures agent
   run on Sonnet at effort low. The scribe and the tester run on the session model.
 
@@ -818,16 +818,49 @@ collaborator) and run the command again. The capture stage reads the answers.
   times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
-  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. The quest does not
-  stack branches. After you merge one pull request of a batch, run `/chaos:quest`
-  again: the sync step brings the other pull requests up to date.
+  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. This holds under
+  `--parallel`. In the default mode, a quest that shares a path with exactly one earlier
+  quest is stacked (see "Stacked branches" below), and a quest that shares paths with two or
+  more unrelated earlier quests waits for them to end, as before. After you merge one
+  pull request of a batch, run `/chaos:quest` again: the sync step brings the other pull
+  requests up to date.
   Under `--parallel`, when every quest that shares a path has merged, the line says
   `overlaps #<m> (merged): run /chaos:quest #<n> again`, because the quest was built
   without that change.
-- The runtime runs about 6 agents at a time in one workflow; extra calls wait.
-  One quest uses up to about 5 at a time, so `batch.max_issues` defaults to 3.
-  Raise it only when your Claude Code version runs more agents at a time.
-- At most 3 quests wait for the bot at once while others build.
+- Each issue runs in its own workflow, and one quest uses up to about 5 agents at a time.
+  `batch.max_issues` (default 3) caps the issues in one run, so it also caps the workflows
+  that run at the same time. The runtime runs about 6 agents at a time in one workflow; extra
+  calls wait. A batch of k issues can run about 5k agents at once.
+- At most 3 quests wait for the bot at once while others build. The gate counts the quests of one
+  workflow only; across workflows, all quests can wait for the bot at once.
+
+### Stacked branches (#171)
+
+The command runs each issue of a batch as its own workflow (`src/workflows/quest_batch.mjs` holds the
+schedule). All plans run at the same time. No build starts until every plan of the batch is ready, so
+a fast plan can wait for the slowest plan. After that:
+
+- An issue that shares no non-append-only path with an earlier issue builds at once from the base branch.
+- An issue that shares a path with exactly one earlier issue (after dropping a parent that is an ancestor of
+  another parent) is **stacked**. It waits only until the parent build is green (the parent shipped, no round
+  limit, and its trial passed on the shipped head or was skipped for no-checks), then builds from the parent branch.
+  The child builder prompt says that its plan was written before the parent was built, and names the shared files.
+- An issue that shares paths with two or more unrelated earlier issues is not stacked. It waits for them to end.
+- A plan with no file list: every issue runs one after another from the base branch, as before.
+- When the parent build is not green, the child does not start. Its line says to run quest again after the parent is fixed.
+- The stacked pull request has the parent branch as its target, and its body says
+  `Stacked on #<parent PR>. Retarget this PR to <base> after #<parent PR> merges`.
+  After a squash or rebase merge it adds "then merge <base> into this branch".
+  Quest never merges a stacked pull request into the parent branch, and never auto-merges it while the
+  parent pull request is open (the merge guard reads the live target and the parent state). A later run finds
+  the stack again from the pull request target, or from the `Stacked on #<p>` line after a person retargeted it.
+- Before each push, quest merges new commits of the parent branch into the stacked branch. When the parent
+  merged first, the stacked quest takes its updates from the base branch. A conflict in a protected file blocks
+  the auto-merge and is named in the pull request.
+- Limits: `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue (the command
+  carries the use of the earlier workflows). `budget.max_agents` and `budget.max_usd` are shared out: each new
+  workflow gets an equal part of what is left and not held by running workflows, so the total never goes above the limit.
+- Full app trials take a lock (below), so two quests never use the one trial address at the same time.
 - Every worktree of a repository shares one stash list with your own checkout, so quest
   agents must not use `git stash`. The quest reads the list from the repository root in the
   worktree and diff steps, and once more when a quest ends right after a fix or a merge-conflict
@@ -1144,7 +1177,7 @@ Unknown keys give a warning and are ignored. The keys `lexicon` and
 | `after.request_review` | `[]` | Logins to request when the quest hands over. |
 | `after.mark_ready` | `true` | Mark a draft ready on hand-over. |
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
-| `batch.max_issues` | `3` | Most issues in one run. |
+| `batch.max_issues` | `3` | Most issues in one run. Each issue has its own workflow, so it also caps the workflows that run at the same time (#171). |
 | `batch.append_only` | `[]` | Exact repo-relative paths that quests only add to. They add to the built-in `CHANGELOG.md` rule and do not make quests wait for each other. |
 | `budget.max_agents` | `500` | Most agent calls in one run; at most 1,000. See [Agent and cost limits](#agent-and-cost-limits). |
 | `budget.max_agents_per_quest` | `250` | Most agent calls for one issue; at most 1,000. |
