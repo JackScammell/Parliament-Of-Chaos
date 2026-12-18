@@ -14,15 +14,16 @@ INPUT.json is written by commands/log-notes.md from gh reads:
 
 Field shapes: where is {file, line} or a "path:line" string. raised is the
 issue number (int) of a note already raised on its own, or null. existing.author
-is the login string (not the gh --json author object, which is {login: ...}).
-A wrong author shape makes the issue look foreign, so a second one is created.
+is the login string. The gh --json author object {login: ...} is also accepted.
+Any other shape makes the issue look foreign, so a second one is created.
 
 A follow-up with ticked true is added at any severity. An unticked one is added
 only when its severity is in severities. An existing issue counts only when its
 author equals gh_user.
 
 With no new notes the action is none and the body is returned unchanged. An
-old "N more notes did not fit" line stays until a run adds notes.
+old "N more notes did not fit" line stays until a run has new notes. Then the line is
+removed, or it gets the new count when none of the new notes fit.
 
 Stdout (JSON): {action: create|update|none, number, title, body, items,
 possible, skipped, earlier, overflow}. The script reads no network and writes
@@ -219,7 +220,10 @@ def existing_markers(existing, pr, gh_user=None):
     """(valid, set of item marker texts). Only a body that starts with the PR marker, written by gh_user, counts."""
     if not existing or not isinstance(existing.get("body"), str):
         return False, set()
-    if not gh_user or existing.get("author") != gh_user:
+    author = existing.get("author")
+    if isinstance(author, dict):
+        author = author.get("login")
+    if not gh_user or author != gh_user:
         return False, set()
     lines = existing["body"].split("\n")
     if not lines or lines[0].strip() != pr_marker(pr):

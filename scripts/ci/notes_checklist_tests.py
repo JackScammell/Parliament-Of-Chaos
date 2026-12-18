@@ -258,6 +258,9 @@ check("overflow-middle: the old line in the middle moves to the end, the item li
 o = N.build(base(reviews=[], existing={"number": 3, "author": "alice", "body": mid}))
 check("overflow-stale-kept: no new notes gives none and keeps the old overflow line", o["action"] == "none" and o["body"] == mid and o["items"] == [], o["action"])
 
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note")])], existing={"number": 3, "author": {"login": "alice"}, "body": mid}))
+check("author-object: the gh author object {login} counts as the login string", o["action"] == "update" and o["number"] == 3, o["action"])
+
 after = "<!-- chaos:notes pr=9 -->\nIntro\n3 more notes did not fit in this issue. Run the command again after you tick the boxes.\n- [x] Severity: low | Note: q <!-- chaos:notes item id=KL-1 -->"
 o = N.build(base(followups=[dict(fm, ticked=True)], existing={"number": 3, "author": "alice", "body": after}))
 check("overflow-keeps-later-lines: an item line after the overflow line is kept, not added again", o["body"].count("item id=KL-1") == 1 and o["body"].count("did not fit") == 0, o["body"])
