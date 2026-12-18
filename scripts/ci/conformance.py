@@ -3726,6 +3726,9 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
             rep.error(cp, f"quest-early-questions self-test: '{name}' gave {n} error(s), expected 1")
 
 
+_QUEST_CONFLICT_ITEM_RE = re.compile(r"\*\*List PRs in conflict\.\*\*.*?(?=^\d+[a-z]?\. |\Z)", re.S | re.M)
+
+
 def quest_sync_only_errors(text: str) -> list[str]:
     """#297: pure check of the quest command text for --sync-only. Returns the error messages."""
     errs: list[str] = []
@@ -3738,7 +3741,7 @@ def quest_sync_only_errors(text: str) -> list[str]:
     step8 = re.search(r"^### Step 8\b.*?(?=^### Step 9\b|\Z)", text, re.S | re.M)
     if step8 is None or "sync_only" not in step8.group(0):
         errs.append("the Step 8 args must show `sync_only` (#297)")
-    item = re.search(r"\*\*List PRs in conflict\.\*\*.*?(?=^\d+[a-z]?\. |\Z)", text, re.S | re.M)
+    item = _QUEST_CONFLICT_ITEM_RE.search(text)
     if item is None:
         errs.append("Step 9 must have the item `**List PRs in conflict.**` (#297)")
         return errs
@@ -3768,7 +3771,7 @@ def check_quest_sync_only(root: Path, rep: Report) -> None:
     hint = re.search(r"^argument-hint:.*$", text, re.M).group(0)
     opts = re.search(r"^## Options\b.*?(?=^## )", text, re.S | re.M).group(0)
     step8 = re.search(r"^### Step 8\b.*?(?=^### Step 9\b|\Z)", text, re.S | re.M).group(0)
-    item = re.search(r"\*\*List PRs in conflict\.\*\*.*?(?=^\d+[a-z]?\. |\Z)", text, re.S | re.M).group(0)
+    item = _QUEST_CONFLICT_ITEM_RE.search(text).group(0)
 
     def swap(old: str, new: str) -> str:
         return text.replace(old, new, 1)
