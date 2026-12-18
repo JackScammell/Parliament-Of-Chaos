@@ -45,9 +45,9 @@ The three `chaos` values must match (the mod's entry in `marketplace.json` shows
 - [ ] Stage all changed files
 - [ ] Commit with message: `vX.Y.Z: <summary of changes>`
 - [ ] Push the release branch and open a PR. `main` is protected by a ruleset: direct pushes
-      and force-pushes are rejected, and the blocking checks of the Gate (install-smoke,
-      mod-check, hook-fixture, conformance, and trial-fixture once the owner has added it
-      to the ruleset) must pass before the PR can be merged
+      and force-pushes are rejected, and the required checks (install-smoke, conformance,
+      hook-fixture, and trial-fixture once the owner has added it to the ruleset) must pass
+      before the PR can be merged. mod-check is a Gate job but is not a required check
 - [ ] Merge the PR, then verify the merge landed:
   ```bash
   git log origin/main --oneline -1

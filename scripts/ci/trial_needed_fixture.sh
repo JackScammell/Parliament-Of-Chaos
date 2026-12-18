@@ -160,7 +160,7 @@ guard() {
       fi
     done < <(grep -oE '(src|scripts|\.github)/[A-Za-z0-9_./-]+' "$root/$cur" | sort -u)
     if [ -z "$vars" ]; then
-      echo "problem: $cur sets no directory variable that the guard can learn (accepted shapes: NAME=\"\${BASH_SOURCE[0]}\" or NAME=\"\$(cd \"\$(dirname \"\${BASH_SOURCE[0]}\")[/..]\" && pwd)\", with no other text on the line)"; problems=$((problems + 1)); continue
+      echo "problem: $cur sets no directory variable that the guard can learn (accepted shapes: NAME=\"\$(cd \"\$(dirname \"\${BASH_SOURCE[0]}\")<suffix>\" && pwd)\", or SELF=\"\${BASH_SOURCE[0]}\" and then NAME=\"\$(cd \"\$(dirname \"\$SELF\")<suffix>\" && pwd)\"; <suffix> has no double quote; each on its own line with no other text)"; problems=$((problems + 1)); continue
     fi
     while IFS="	" read -r v suffix; do
       [ -n "$v" ] || continue
@@ -223,7 +223,7 @@ if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -qF src/hooks/new.txt; then ok; 
 mkcopy nodir
 sed -i.bak '/^SCRIPT_DIR=/d' "$W/nodir/scripts/ci/trial_parallel_fixture.sh" && rm -f "$W/nodir/scripts/ci/trial_parallel_fixture.sh.bak"
 OUT="$(guard "$W/nodir")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -qF "sets no directory variable"; then ok; else bad "drift guard: a removed directory assignment must fail: $OUT"; fi
+if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -qF "sets no directory variable" && printf '%s' "$OUT" | grep -qF "accepted shapes"; then ok; else bad "drift guard: a removed directory assignment must fail: $OUT"; fi
 
 if [ "$FAILS" -eq 0 ]; then echo "trial_needed_fixture: $RAN cases passed"; exit 0; fi
 echo "trial_needed_fixture: $FAILS failed, $RAN passed"; exit 1
