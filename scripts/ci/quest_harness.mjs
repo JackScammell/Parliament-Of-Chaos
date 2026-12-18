@@ -762,11 +762,11 @@ const mainMark = onSeam => {
 const ok = { ok: true }
 // The quest branch named in a head-read prompt (#162).
 const BR = p => (p.match(/The quest branch is `?([^`\s]+)`?\./) || [])[1]
-// Fake heads are full 40-character SHAs: the merge check hands over on anything else.
-// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
 // #254: the id in the resolve prompt; the DEFAULT rule and the prompt check both use it.
 const RESOLVE_ID = /'([0-9a-f]{7,39})\^\{commit\}'/
+// #254: the resolve rule that finds no commit (git miss); use it to keep the #196 warning on a draft.
 const NO_RESOLVE = [/ship: resolve head$/, { head: '' }]
+// Fake heads are full 40-character SHAs: the merge check hands over on anything else.
 const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.repeat(40), H9 = '9'.repeat(40)
 const DEFAULT = [
   [/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code' }],
