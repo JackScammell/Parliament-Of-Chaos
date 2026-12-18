@@ -143,7 +143,12 @@ Checks (see --list-checks):
                              <!-- chaos:quest answers --> marker and "no
                              default"; the relaunch item sets a new started_at;
                              "keep the lock" comes before "Relaunch:"; Step 9
-                             and the args block show { id, question, answer }
+                             and the args block show { id, question, answer };
+                             (#301) Step 9 checks the plan (git hash-object,
+                             plan-changed, touch <dir>/lock, conditional lock
+                             removal) before the answers comment and the
+                             relaunch, and the relaunch item and the args
+                             block carry plan_sha
  18. gate-trial-split        — (#224) in .github/workflows/gate.yml the
                              trial-fixture job runs the two-copy trial test
                              behind steps.need.outputs.decision == 'run'; the
@@ -161,6 +166,12 @@ Checks (see --list-checks):
                              posts with gh pr comment --body-file, never copies
                              the reason text; the Quest log row of
                              docs/quest.md lists Bash(gh pr comment:*)
+ 21. quest-sync-only       — (#297) commands/quest.md names --sync-only in the
+                             argument-hint and in Options, sync_only in the
+                             Step 8 args, and the Step 9 conflict-list item
+                             names mergeable, CONFLICTING, UNKNOWN,
+                             already-merged and --sync-only, and prints
+                             nothing when no PR is CONFLICTING
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -3764,6 +3775,30 @@ def quest_early_errors(text: str) -> list[str]:
     relaunch = step9.find("Relaunch:")
     if keep < 0 or relaunch < 0 or keep > relaunch:
         errs.append("Step 9 must say 'keep the lock' before the relaunch item")
+    flat9 = re.sub(r"\s+", " ", step9)
+    # #301: the plan check. The relaunch item must carry plan_sha; a Step 9-wide needle cannot see that.
+    for needle in ("git hash-object", "plan-changed", "touch <dir>/lock",
+                   "only when `cat <dir>/lock` equals the run-1 stamp",
+                   "do sub-items 3 and 4, then sub-item 6",
+                   "keep the output as `plan_sha`. Do this before the person answers."):
+        if needle not in flat9:
+            errs.append(f"Step 9 must name `{needle}` (plan check, #301)")
+    if rl is None or "plan_sha" not in rl.group(0):
+        errs.append("the Step 9 relaunch item must send `plan_sha` in plan_ready (#301)")
+    if "plan_sha" not in text.split("### Step 9", 1)[0]:
+        errs.append("the args block must show `plan_sha` (#301)")
+    chk = re.search(r"\*\*Check the plan\*\*.*?(?=\n   \d+\.\s|\Z)", step9, re.S)
+    if chk is not None:
+        flat_chk = re.sub(r"\s+", " ", chk.group(0))
+        for needle in ("`git hash-object <dir>/plans/plan.md`. Go on only when both commands succeed",
+                       "the lock text is the run-1 `run_stamp` and the hash equals `plan_sha`",
+                       "Do not post the answers comment. Do not relaunch this quest."):
+            if needle not in flat_chk:
+                errs.append(f"the Step 9 plan check must say `{needle}` (#301)")
+    check_at = step9.find("Check the plan")
+    answers_at = step9.find("<!-- chaos:quest answers -->")
+    if check_at < 0 or relaunch < 0 or answers_at < 0 or check_at > answers_at or check_at > relaunch:
+        errs.append("Step 9 must check the plan before the answers comment and the relaunch")
     shape = "{ id, question, answer }"
     if shape not in step9:
         errs.append(f"Step 9 must show the answers shape `{shape}`")
@@ -3789,7 +3824,27 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
     swapped = tail.replace("keep the lock", "KEEPX", 1).replace("Relaunch:", "Relaunch: keep the lock", 1)
     no_stamp = re.sub(r"(Relaunch:.*?)started_at", r"\1start_time", tail, count=1, flags=re.S)
     no_shape = head.replace("{ id, question, answer }", "{ id, answer }")
+    no_sha = re.sub(r"(Relaunch:.*?)plan_sha", r"\1plan_hash", tail, count=1, flags=re.S)
+    chk_after_rl = tail.replace("Check the plan", "CHKX", 1).replace("Relaunch:", "Relaunch: Check the plan", 1)
+    chk_after_ans = tail.replace("Check the plan", "CHKX", 1).replace("<!-- chaos:quest answers -->", "<!-- chaos:quest answers --> Check the plan", 1)
+    no_touch = tail.replace("touch <dir>/lock", "refresh the lock")
+    plain_rm = re.sub(r"only when\s+`cat <dir>/lock`\s+equals\s+the\s+run-1\s+stamp", "always", tail, count=1)
+    no_cmp = tail.replace("the hash equals", "the hash exists", 1)
+    no_stop = tail.replace("Do not post the answers comment.", "Post the answers comment.", 1)
+    no_ptr = tail.replace("do sub-items 3 and 4, then sub-item 6", "do sub-item 6", 1)
+    no_rec = re.sub(r"Do\s+this\s+before\s+the\s+person\s+answers\.", "", tail, count=1)
     cases = {
+        "relaunch without plan_sha": head + no_sha,
+        "check after Relaunch": head + chk_after_rl,
+        "check after the answers comment": head + chk_after_ans,
+        "no lock refresh": head + no_touch,
+        "plain lock removal for plan-changed": head + plain_rm,
+        "no-default path skips the check": head + no_ptr,
+        "record step without the before-answer rule": head + no_rec,
+        "check without the comparison": head + no_cmp,
+        "check without the stop": head + no_stop,
+        "args block without plan_sha": head.replace("plan_sha", "plan_hash") + tail,
+        "no plan-changed stop": head + tail.replace("plan-changed", "plan-differs"),
         "keep-the-lock after Relaunch": head + swapped.replace("KEEPX", "retain"),
         "relaunch without started_at": head + no_stamp,
         "args block without the answers shape": no_shape + tail,
@@ -3798,6 +3853,74 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
         n = len(quest_early_errors(bad))
         if n != 1:
             rep.error(cp, f"quest-early-questions self-test: '{name}' gave {n} error(s), expected 1")
+
+
+_QUEST_CONFLICT_ITEM_RE = re.compile(r"\*\*List PRs in conflict\.\*\*.*?(?=^\d+[a-z]?\. |\Z)", re.S | re.M)
+
+
+def quest_sync_only_errors(text: str) -> list[str]:
+    """#297: pure check of the quest command text for --sync-only. Returns the error messages."""
+    errs: list[str] = []
+    hint = re.search(r"^argument-hint:.*$", text, re.M)
+    if hint is None or "--sync-only" not in hint.group(0):
+        errs.append("the argument-hint must name `--sync-only` (#297)")
+    opts = re.search(r"^## Options\b.*?(?=^## )", text, re.S | re.M)
+    if opts is None or "--sync-only" not in opts.group(0):
+        errs.append("Options must describe `--sync-only` (#297)")
+    step8 = re.search(r"^### Step 8\b.*?(?=^### Step 9\b|\Z)", text, re.S | re.M)
+    if step8 is None or "sync_only" not in step8.group(0):
+        errs.append("the Step 8 args must show `sync_only` (#297)")
+    item = _QUEST_CONFLICT_ITEM_RE.search(text)
+    if item is None:
+        errs.append("Step 9 must have the item `**List PRs in conflict.**` (#297)")
+        return errs
+    body = item.group(0)
+    for needle in ("mergeable", "CONFLICTING", "UNKNOWN", "already-merged", "--sync-only", "sync-needs-review", "`OPEN`"):
+        if needle not in body:
+            errs.append(f"the conflict-list item must name `{needle}` (#297)")
+    if "CONFLICTING" in body and "UNKNOWN" in body and "Print nothing when no PR is `CONFLICTING` or `UNKNOWN`" not in body:
+        errs.append("the conflict-list item must say 'Print nothing when no PR is `CONFLICTING` or `UNKNOWN`' (#297)")
+    if "wait 5 seconds once for all of them" not in body:
+        errs.append("the conflict-list item must say 'wait 5 seconds once for all of them' (one shared wait) (#297)")
+    return errs
+
+
+def check_quest_sync_only(root: Path, rep: Report) -> None:
+    """#297: the quest command documents --sync-only and the end-of-run conflict list."""
+    cp = "commands/quest.md"
+    path = root / cp
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    for e in quest_sync_only_errors(text):
+        rep.error(cp, e)
+    # Self-test: each defect below must make the detector report exactly one error.
+    if quest_sync_only_errors(text):
+        return
+    hint = re.search(r"^argument-hint:.*$", text, re.M).group(0)
+    opts = re.search(r"^## Options\b.*?(?=^## )", text, re.S | re.M).group(0)
+    step8 = re.search(r"^### Step 8\b.*?(?=^### Step 9\b|\Z)", text, re.S | re.M).group(0)
+    item = _QUEST_CONFLICT_ITEM_RE.search(text).group(0)
+
+    def swap(old: str, new: str) -> str:
+        return text.replace(old, new, 1)
+
+    cases = {
+        "argument-hint without --sync-only": swap(hint, hint.replace("--sync-only", "--syncing")),
+        "Options without --sync-only": swap(opts, opts.replace("--sync-only", "--syncing")),
+        "Step 8 args without sync_only": swap(step8, step8.replace("sync_only", "syncing")),
+        "no conflict-list heading": swap(item, item.replace("**List PRs in conflict.**", "**List PRs.**", 1)),
+    }
+    for needle, repl in (("mergeable", "mergexx"), ("CONFLICTING", "CLASHING"), ("UNKNOWN", "UNSURE"),
+                         ("already-merged", "already merged"), ("--sync-only", "--syncing"),
+                         ("sync-needs-review", "sync-xx"), ("`OPEN`", "`OPENED`"),
+                         ("Print nothing", "Print zero"),
+                         ("wait 5 seconds once for all of them", "wait 5 seconds for each of them")):
+        cases[f"conflict list without {needle}"] = swap(item, item.replace(needle, repl))
+    for name, bad in cases.items():
+        n = len(quest_sync_only_errors(bad))
+        if n != 1:
+            rep.error(cp, f"quest-sync-only self-test: '{name}' gave {n} error(s), expected 1")
 
 
 # --------------------------------------------------------------------------
@@ -3826,10 +3949,11 @@ CHECKS = [
     ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon) before the final exit line", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
-    ("quest-early-questions", "the quest command asks early questions, keeps the lock and sends answers with ids", check_quest_early_questions),
+    ("quest-early-questions", "the quest command asks early questions, keeps the lock, checks the plan before a relaunch and sends answers with ids", check_quest_early_questions),
     ("gate-trial-split", "the Gate runs the two-copy trial test in its own job behind a path filter, and a tag run runs only release-version", check_gate_trial_split),
     ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
     ("quest-flag-step", "quest step 9 passes --flagged, posts with gh pr comment --body-file, never copies the reason; the Quest log row lists Bash(gh pr comment:*)", check_quest_flag_step),
+    ("quest-sync-only", "the quest command documents --sync-only and prints the PRs in conflict at the end of a run", check_quest_sync_only),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 

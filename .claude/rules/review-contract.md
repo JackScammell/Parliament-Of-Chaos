@@ -192,10 +192,14 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    times in a bot round, and each extra wait can lead to a read (#235). The expected <m> counts one
    `sync: merge` for each quest when the charter allows a merge (none when it does not, #222),
    and one more for a resumed pull request. The worst case counts
-   (`SYNC_MAX` + 1) × `sync: merge` (when the charter allows a merge: (2 × `SYNC_MAX` + 2) ×
-   `sync: merge`, because each behind answer from the merge step adds one sync) and `SYNC_MAX` ×
+   (`SYNC_TOTAL` + 1) × `sync: merge` (when the charter allows a merge: (2 × `SYNC_TOTAL` + 2) ×
+   `sync: merge`, because each behind answer from the merge step adds one sync) and `SYNC_TOTAL` ×
    (`sync: checks` + `sync: push`) in <m> for each quest, and each sync adds one bot wait to <w>
-   and one bot read to <d>. `sync: resolve` runs on the session model, up to `SYNC_MAX` times.
+   and one bot read to <d>. `sync: resolve` runs on the session model, up to `SYNC_TOTAL` times.
+   `SYNC_TOTAL` is `SYNC_MAX` + min(`SIBLING_SYNC_MAX`, issues − 1) when the charter allows a
+   merge and the run has more than one issue (#297). Otherwise it is `SYNC_MAX`. With
+   `--sync-only`, count one sync for each issue (one `sync: merge`, one `sync: checks` or trial,
+   one `sync: push`, at most one `sync: resolve`) and no plan, build or bot calls.
    The other commands keep the line as it is.
 5. The soft-cap check uses the **worst case**. Over the soft cap: warn and ask to go on. No
    history: say "estimate unavailable — proceed?". Never a hard block. Skip the check below the
