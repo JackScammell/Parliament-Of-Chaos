@@ -30,7 +30,7 @@ export function callScan(src, { target = 'builderOpts' } = {}) {
   const sites = []
   const lineAt = off => { let l = 1; for (let k = 0; k < off && k < n; k++) if (src.charCodeAt(k) === 10) l++; return l }
   // prev: the previous significant token. t is ident (keywords too: check KEYWORDS), num, str
-  // (strings and regex literals), close, op.
+  // (strings and regex literals), tmpl (the end of a template), close, op.
   let prev = { t: 'op', v: '' }
   const setPrev = p => { prev = p }
   const push = (kind, open, name = null, member = null) => { frames.push({ kind, name, member, open, close: Infinity }); stack.push(frames.length - 1) }
