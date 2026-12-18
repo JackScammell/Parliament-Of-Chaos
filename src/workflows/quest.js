@@ -1528,8 +1528,7 @@ const warnings = resolved.warnings.slice()
 // in the worktree. It never throws. It returns the full SHA on success, else the input head unchanged.
 // A failed call, or a reply that is not the full SHA of the short id, adds a run warning.
 // Mechanics calls such as this one use call() and are not timed, like readHead().
-// A caller with a short read-back calls this before storePushedHead(); only shipDraft() does so today
-// (the other callers are not covered by #254).
+// Every caller with a read-back head calls this before storePushedHead() (#254, #270).
 async function resolvedHeadOrWarn(q, head) {
   if (isFullSha(head)) return head
   if (!SHORT_SHA.test(String(head || ''))) return head
@@ -3018,8 +3017,10 @@ async function shipStage(q) {
   if (!r || !r.pr) throw new Stop('ship-failed')
   q.pr = r.pr
   q.url = r.url || ''
-  q.head = r.head
-  storePushedHead(q, r.head)
+  // #270: a short read-back is resolved to the full SHA with git; when that fails, head stays short.
+  const pushed = await resolvedHeadOrWarn(q, r.head)
+  q.head = pushed
+  storePushedHead(q, pushed)
   if (block) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
 }
 
@@ -3317,9 +3318,11 @@ Return head (the new head, the full 40-character SHA), pushed, on_remote, push_r
     if (prStateOdd(p)) throw new Stop('push-failed')
     if (p.push_rejected || (toFix.length && p.on_remote === false)) throw new Stop('push-failed')
     if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
-    q.head = p.head || q.head
-    storePushedHead(q, q.head)
-    notePost(q, p.posted_at, q.head)
+    // #270: a short read-back is resolved to the full SHA with git; when that fails, head stays short.
+    const pushed = await resolvedHeadOrWarn(q, p.head || q.head)
+    q.head = pushed
+    storePushedHead(q, pushed)
+    notePost(q, p.posted_at, pushed)
   }
 }
 
@@ -3342,9 +3345,11 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   if (prStateOdd(p)) throw new Stop('push-failed')
   if (p.push_rejected || p.on_remote === false) throw new Stop('push-failed')
   if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
-  q.head = p.head || q.head
-  storePushedHead(q, q.head)
-  notePost(q, p.posted_at, q.head)
+  // #270: a short read-back is resolved to the full SHA with git; when that fails, head stays short.
+  const pushed = await resolvedHeadOrWarn(q, p.head || q.head)
+  q.head = pushed
+  storePushedHead(q, pushed)
+  notePost(q, p.posted_at, pushed)
 }
 
 const HANDOVER_ODD_NOTE = 'the hand-over read an unknown PR state and changed nothing: needs a person'
