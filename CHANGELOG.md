@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.44.0] - 2026-12-18
+
 ### Fixed
 
 - **/chaos:quest: the launch warning for the run cost limit names the real count (#256).** The `budget.max_usd` warning now says that it counts each issue of the run, with the number of issues, or one issue because the run is `--sequential`. Before, it said that it counted only the issues that run at the same time. The count does not change.
@@ -1717,6 +1719,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.44.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.43.0...v1.44.0
 [1.43.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.42.0...v1.43.0
 [1.42.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.41.0...v1.42.0
 [1.41.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.40.0...v1.41.0
