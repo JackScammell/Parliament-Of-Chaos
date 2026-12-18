@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest test: the run limit is tested with two quests at the same time (#214).** The new case shows that the run limit keeps back one build start for each running quest, and that the quest limit keeps back only one. Only the test harness changes.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed
