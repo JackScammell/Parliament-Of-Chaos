@@ -2910,7 +2910,7 @@ def check_fixture_chain(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
-# Check 17 — gate-trial-split
+# Check 18 — gate-trial-split
 # --------------------------------------------------------------------------
 TRIAL_SPLIT_GATE = Path(".github") / "workflows" / "gate.yml"
 TRIAL_SPLIT_RUN_IF = "steps.need.outputs.decision == 'run'"
@@ -2964,7 +2964,7 @@ def check_gate_trial_split(root: Path, rep: Report) -> None:
 
 
 def _trial_split_control() -> dict:
-    """The good job layout that check 17 accepts."""
+    """The good job layout that check 18 accepts."""
     guard = {"if": TRIAL_SPLIT_NOT_TAG}
     need_run = ('if [ "$EVENT" = "pull_request" ]; then\n  DECISION="$(bash scripts/ci/trial_needed.sh HEAD^1 HEAD)"\n'
                 'else\n  DECISION=run\nfi\necho "decision=${DECISION}" >> "$GITHUB_OUTPUT"\n')
@@ -2986,7 +2986,7 @@ def _trial_split_control() -> dict:
 
 
 def _replay_gate_trial_split_probes(rep: Report) -> None:
-    """Check 17's detector: the control layout gives no error; each of the five
+    """Check 18's detector: the control layout gives no error; each of the five
     rules gives exactly one error when broken; a missing file gives one."""
     def broken(edit):
         data = _trial_split_control()
@@ -3040,7 +3040,7 @@ def _replay_gate_trial_split_probes(rep: Report) -> None:
         ("no file", None, 1),
     )
     for name, data, want_errors in cases:
-        with tempfile.TemporaryDirectory(prefix="conformance-c17-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="conformance-c18-") as tmp:
             troot = Path(tmp)
             if data is not None:
                 (troot / ".github" / "workflows").mkdir(parents=True)
@@ -3048,7 +3048,7 @@ def _replay_gate_trial_split_probes(rep: Report) -> None:
             sub = Report()
             check_gate_trial_split(troot, sub)
             if sub.count("ERROR") != want_errors:
-                rep.error("check 17 probe", f"gate-trial-split drift on {name}: expected "
+                rep.error("check 18 probe", f"gate-trial-split drift on {name}: expected "
                           f"{want_errors} error(s), got {sub.count('ERROR')}")
 
 
@@ -3586,7 +3586,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15 and 17 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15 and 18 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
