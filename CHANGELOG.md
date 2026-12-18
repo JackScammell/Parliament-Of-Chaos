@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dungeon_master.ready_label` (default `ready`); `dungeon_master` is no longer a reserved
   key. `/chaos:setup-charter` asks for the label. Issues that share files run in order in
   one quest run; real stacked pull requests are not built.
+- **/chaos:quest: a PR built on default answers lists them and waits for a person (#172).** With `plan.open_questions: build_on_defaults` the PR body gets an "Open questions" section with each question and its default. A plan that the quest did not write gets one issue comment. The quest reads the PR marker on every charter, so such a PR never merges automatically; with `build_on_defaults`, a marker that cannot be read also stops the merge. The result line holds `built on defaults: <count>`. This repository's charter now uses `build_on_defaults`, so a live session here no longer asks the open questions before the build starts.
 
 ### Changed
 
