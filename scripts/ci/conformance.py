@@ -3748,6 +3748,8 @@ def quest_sync_only_errors(text: str) -> list[str]:
             errs.append(f"the conflict-list item must name `{needle}` (#297)")
     if "CONFLICTING" in body and "UNKNOWN" in body and "Print nothing when no PR is `CONFLICTING` or `UNKNOWN`" not in body:
         errs.append("the conflict-list item must say 'Print nothing when no PR is `CONFLICTING` or `UNKNOWN`' (#297)")
+    if "wait 5 seconds once for all of them" not in body:
+        errs.append("the conflict-list item must say 'wait 5 seconds once for all of them' (one shared wait) (#297)")
     return errs
 
 
@@ -3780,7 +3782,8 @@ def check_quest_sync_only(root: Path, rep: Report) -> None:
     for needle, repl in (("mergeable", "mergexx"), ("CONFLICTING", "CLASHING"), ("UNKNOWN", "UNSURE"),
                          ("already-merged", "already merged"), ("--sync-only", "--syncing"),
                          ("sync-needs-review", "sync-xx"), ("`OPEN`", "`OPENED`"),
-                         ("Print nothing", "Print zero")):
+                         ("Print nothing", "Print zero"),
+                         ("wait 5 seconds once for all of them", "wait 5 seconds for each of them")):
         cases[f"conflict list without {needle}"] = swap(item, item.replace(needle, repl))
     for name, bad in cases.items():
         n = len(quest_sync_only_errors(bad))
