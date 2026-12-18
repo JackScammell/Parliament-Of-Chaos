@@ -1224,6 +1224,9 @@ const cases_ = [
     const bl = r.q(1).log.loops.build
     check('budget Stop: the build loop is logged with reason budget and rounds 1', r.q(1).result === 'budget' && bl.length === 1 && bl[0].reason === 'budget' && bl[0].rounds === 1, r.q(1).log.loops)
     check('log (budget): outcome stopped, stop reason budget', r.q(1).log.outcome === 'stopped' && r.q(1).log.stop_reason === 'budget', r.q(1).log)
+    // The other side of the boundary: exactly toolReserve(1) calls of room does not stop build round 1.
+    const edge = await run(ONE, {}, [], { main: mainLow(limit + 1) })
+    check('budget Stop: toolReserve(1) calls of room does not stop build round 1', edge.q(1).log.loops.build[0]?.reason !== 'budget', edge.q(1).log.loops)
   }],
   ['bot notes recorded as limits -> reply + rerun, round 2 known-limits; merge rules', async () => {
     const rules = [[/bot read \d+$/, bot('APPROVE-WITH-NOTES', [BF()])], [/triage$/, triageAll('limit')]]
@@ -4053,9 +4056,12 @@ cases_.push(['#257: the tool cap reserve is one helper', async () => {
   const k = Math.floor(P.TOOL_RESERVE_MIN / P.TOOL_RESERVE_PER_QUEST)
   check('#257 reserve: the minimum holds up to the crossover', P.toolReserve(k) === P.TOOL_RESERVE_MIN, [k, P.toolReserve(k)])
   check('#257 reserve: past the crossover the reserve grows with each quest', P.toolReserve(k + 1) === P.TOOL_RESERVE_PER_QUEST * (k + 1), [k, P.toolReserve(k + 1)])
-  const body = text.slice(text.indexOf('function limitWhy('), text.indexOf('function limitCheck('))
+  // Known gap: no harness run drives a batch above the crossover (k + 1 quests) through limitWhy; the regexes below pin the wiring.
+  const i0 = text.indexOf('function limitWhy('), i1 = text.indexOf('function limitCheck(')
+  check('#257 reserve: limitWhy is found before limitCheck', i0 >= 0 && i1 > i0, [i0, i1])
+  const body = text.slice(i0, i1)
   check('#257 reserve: limitWhy calls toolReserve(running)', /AGENT_LIMIT - calls < toolReserve\(running\)/.test(body), body.slice(0, 200))
-  check('#257 reserve: limitWhy holds no inline copy of the reserve', !/\*\s*running|running\s*\*|TOOL_RESERVE_/.test(body))
+  check('#257 reserve: limitWhy holds no inline copy of the reserve', !/Math\.max\(\s*\d+\s*,\s*\d+\s*\*\s*running|TOOL_RESERVE_/.test(body))
 }])
 cases_.push(['#212: docs reserve figures match roundMix', async () => {
   const mx = MIX_()

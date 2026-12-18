@@ -108,7 +108,7 @@ const TRIAL_TAG = 'chaos-trial'
 // The Workflow tool aborts a run at 1,000 agents; the script stops first (limitWhy). The budget.* agent keys are capped at it (#183).
 // limitWhy keeps back toolReserve(running) agent calls under AGENT_LIMIT:
 // toolReserve(n) = max(TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST x n) (#257). docs/quest.md states both numbers;
-// the quest_harness '#212 docs' tool cap check fails if they differ.
+// scripts/ci/quest_harness.mjs builds the guide sentence from these constants and fails if the docs differ.
 const AGENT_LIMIT = 1000
 const TOOL_RESERVE_MIN = 40
 const TOOL_RESERVE_PER_QUEST = 6
@@ -1758,7 +1758,7 @@ function fallbackNotes(q) {
   return Object.keys(counts).map(a => `Reviewer ${a} fell back to general-purpose ${counts[a]}x`)
 }
 // #183: every run limit, in order: the Workflow tool cap, the quest limits, the run limits. The
-// Workflow tool cap keeps back toolReserve(running) calls (max(TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST x running)). The quest limits keep back the calls
+// Workflow tool cap keeps back toolReserve(running) calls. The quest limits keep back the calls
 // (and USD) of one round (mix). The run limits keep back one round for each running quest, at
 // least one. Returns null or { reason, detail }. A limit stops a quest only at a check point
 // (limitCheck), never inside an agent call; #165 can add its own branch here and reuse the check
