@@ -3531,15 +3531,21 @@ const lastCallToken = (joined, from, to) => {
 }
 // Returns the problems of source check 5 for one quest.js text: every builderOpts( call must start through runCodeAgent or runFixer.
 // Strings, template text, regex literals and comments are blank before the search (#261), so a call name in prompt text counts for nothing.
+// A division read as a regex could hide a call token: returns a problem when a regex body holds a call name, else null.
+const regexCallProblem = (masked, spans, src) => {
+  const lineAt = off => masked.slice(0, off).split('\n').length
+  for (const [a, b] of spans) {
+    if (new RegExp(`\\b(${[...CALL_TOKENS, 'builderOpts'].join('|')})\\(`).test(src.slice(a, b))) return `#261: a regex literal at line ${lineAt(a)} holds a call name; the check cannot tell code from text`
+  }
+  return null
+}
 const builderCallProblems = src => {
   const spans = []
   let masked
   try { masked = maskJs(src, spans) } catch (e) { return [`#261: the source could not be read as code (${e.message})`] }
   const lineAt = off => masked.slice(0, off).split('\n').length
-  // A division read as a regex could hide a call token: fail loudly when a regex body holds a call name.
-  for (const [a, b] of spans) {
-    if (new RegExp(`\\b(${[...CALL_TOKENS, 'builderOpts'].join('|')})\\(`).test(src.slice(a, b))) return [`#261: a regex literal at line ${lineAt(a)} holds a call name; the check cannot tell code from text`]
-  }
+  const rp = regexCallProblem(masked, spans, src)
+  if (rp) return [rp]
   const sites = [...masked.matchAll(/builderOpts\(/g)].map(m => m.index)
   const out = []
   const calls = sites.filter(o => masked.slice(Math.max(0, o - 9), o) !== 'function ')
@@ -3555,11 +3561,12 @@ const builderCallProblems = src => {
 }
 // Sync resolve passes a plain opts object, not builderOpts(, so it is found by its label.
 // hits: offsets of the label in code (a label in a comment, string or template text is dropped). token: the call token before the one hit, or null.
-const syncResolveToken = (src, masked) => {
+const syncResolveToken = (src, masked, spans = []) => {
   const hits = []
+  const problem = regexCallProblem(masked, spans, src)
   const label = "L(q, 'sync: resolve')"
   for (let at = src.indexOf(label); at >= 0; at = src.indexOf(label, at + 1)) if (masked.startsWith("L(q, '", at)) hits.push(at)
-  return { hits, token: hits.length === 1 ? lastCallToken(masked, 0, hits[0]) : null }
+  return { hits, problem, token: hits.length === 1 && !problem ? lastCallToken(masked, 0, hits[0]) : null }
 }
 // Do not remove this check in a merge. Two lexers in scripts/ci is the failure it stops (#261).
 // Returns the problem when scripts/ci/call_scan.mjs (#262) has its own lexer next to mask_js.mjs, else null.
@@ -3602,10 +3609,12 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   check('#199 source: runCodeAgent sets the flag (stashDueSet) before it starts the agent (timed)', site.includes('stashDueSet(STASH, q)') && site.indexOf('stashDueSet(') < site.indexOf('timed('), site)
   // Sync resolve passes a plain opts object, not builderOpts(, so check it by its label, found in code only (#261).
   let masked = null
-  try { masked = maskJs(text) } catch (e) { check(`#261: quest.js could not be read as code (${e.message})`, false) }
+  const realSpans = []
+  try { masked = maskJs(text, realSpans) } catch (e) { check(`#261: quest.js could not be read as code (${e.message})`, false) }
   if (masked !== null) {
     check('#261 self-test: in the masked quest.js code stays and prompt text is blank', masked.includes('function runCodeAgent(') && !masked.includes('You are the implementer for issue'))
-    const sr = syncResolveToken(text, masked)
+    const sr = syncResolveToken(text, masked, realSpans)
+    check(`#261 source: no regex literal in quest.js holds a call name (${sr.problem})`, sr.problem === null)
     check(`#199 source: the sync: resolve label is found exactly once in code (found ${sr.hits.length})`, sr.hits.length === 1)
     check('#199 source: sync: resolve starts through runCodeAgent, not timed', sr.token === 'runCodeAgent', sr.token)
   }
@@ -3631,8 +3640,9 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   check('#261 self-test: a false regex gives one span', sp5.length === 1, sp5)
   check('#261 self-test: a regex misread after ) can add a problem but not hide a clean result', syn('if (x) /timed(/.test(s); x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length <= 1 && syn('y = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
   // The sync resolve label, on synthetic text.
-  const syTry = src => { try { return syncResolveToken(src, maskJs(src)) } catch (e) { return { hits: [], token: null, error: e.message } } }
+  const syTry = src => { try { const sp = []; return syncResolveToken(src, maskJs(src, sp), sp) } catch (e) { return { hits: [], token: null, error: e.message } } }
   const sy = syTry
+  check('#261 self-test: a regex span that holds a call name stops the sync resolve check', sy("x = {} / 2; timed(q, p, { label: L(q, 'sync: resolve') }) / 3").problem !== null && sy("x = {} / 2; timed(q, p, { label: L(q, 'sync: resolve') }) / 3").token === null)
   check('#261 self-test: sync resolve after runCodeAgent( with timed( in a template gives runCodeAgent', sy("runCodeAgent(q, `do not call timed(q)`, { label: L(q, 'sync: resolve') })").token === 'runCodeAgent')
   check('#261 self-test: sync resolve after timed( with runCodeAgent( in a template gives timed', sy("timed(q, `then runCodeAgent(q)`, { label: L(q, 'sync: resolve') })").token === 'timed')
   const syc = sy(["// L(q, 'sync: resolve')", "p = `L(q, 'sync: resolve')`", "runCodeAgent(q, p, { label: L(q, 'sync: resolve') })"].join('\n'))

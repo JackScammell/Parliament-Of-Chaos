@@ -10,6 +10,8 @@
 // The delimiters (quotes, backticks, the regex slashes) stay, so the code shape is kept.
 // When regexSpans is an array, maskJs adds [start, end] of each regex body to it.
 // maskJs throws when it cannot read the text as code. A caller must fail closed on a throw.
+// Limit: a / after ')' is read as division, so in 'if (x) /re/.test(s)' the regex body stays unmasked.
+// call_scan.mjs (#262) will reuse this module: a caller must allow for that.
 // Do not add a second JavaScript lexer to scripts/ci: use this one.
 
 // A / after one of these words starts a regex (after any other word, ')' or ']' it is a division).
