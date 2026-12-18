@@ -1572,18 +1572,23 @@ function launchWarn(m) { warnings.push(m); log(m) }
 for (const k of ['max_usd', 'max_usd_per_quest']) {
   if (C.budget[k] !== null && !callUsd) launchWarn(`charter: budget.${k} is set, but no prices are known; the cost limit is off`)
 }
-// The checks reserve one round (the build check: the build start) for each running quest; budget.max_usd
-// uses the quests that can run at the same time.
+// The checks reserve one round (the build check: the build start) for each running quest.
+// The budget.max_usd launch warning counts every issue of the run, or one issue with --sequential,
+// so it can differ from a check, which counts only the quests that run at that time.
 if (callUsd) {
   const round = mixUsd(ROUND_MIX, callUsd)
   const build = mixUsd(BUILD_MIX, callUsd)
   const k = A.sequential ? 1 : Math.max(1, A.issues.length)
+  // Test --sequential before k === 1: a --sequential run of one issue also has k === 1, and the warning must name --sequential.
+  const per = A.sequential ? 'for one issue, because the run is --sequential'
+    : k === 1 ? 'for the one issue of the run'
+    : `for each of the ${k} issues of the run`
   const q = C.budget.max_usd_per_quest
   const r = C.budget.max_usd
   if (q !== null && q < round) launchWarn(`charter: budget.max_usd_per_quest $${q.toFixed(2)} is below one round of calls (about $${round.toFixed(2)}); the quest stops before its first round`)
   else if (q !== null && q < build) launchWarn(`charter: budget.max_usd_per_quest $${q.toFixed(2)} is below the build start (one round and the implementer, about $${build.toFixed(2)}); the quest stops after its plan`)
-  if (r !== null && r < round * k) launchWarn(`charter: budget.max_usd $${r.toFixed(2)} is below one round of calls for each issue that runs at the same time (about $${(round * k).toFixed(2)}); a quest may stop before its first round`)
-  else if (r !== null && r < build * k) launchWarn(`charter: budget.max_usd $${r.toFixed(2)} is below the build start for each issue that runs at the same time (one round and the implementer, about $${(build * k).toFixed(2)}); a quest may stop after its plan`)
+  if (r !== null && r < round * k) launchWarn(`charter: budget.max_usd $${r.toFixed(2)} is below one round of calls ${per} (about $${(round * k).toFixed(2)}); a quest may stop before its first round`)
+  else if (r !== null && r < build * k) launchWarn(`charter: budget.max_usd $${r.toFixed(2)} is below the build start ${per} (one round and the implementer, about $${(build * k).toFixed(2)}); a quest may stop after its plan`)
 }
 // #173: one stash state for the run. A warning holds only SHAs and issue numbers: no branch name,
 // no path and no stash message. noteStash never stops a quest.

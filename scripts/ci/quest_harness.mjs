@@ -3539,6 +3539,9 @@ cases_.push(['#201: a diff read that starts after the flag with a list clears it
 // ---------- #183: agent and cost limits ----------
 const BR_ = () => P.roundMix(3, 5)
 const R_ = () => P.mixCalls(BR_())
+// The round mix and the build-start mix, built from the contracts as quest.js does (the harness charter has no review.extra_angles).
+const MIX_ = () => P.roundMix(Math.max(CONTRACTS.review.council.plan.length, CONTRACTS.review.council.build.length), CONTRACTS.review.panel.max_in_loop)
+const BUILD_MIX_ = m => Object.assign({}, m, { builder: m.builder + 2, mechanics: m.mechanics + 1 })
 const PR183 = { builder: 2.00, review: 0.40, mechanics: 0.10, wait: 0.01, read: 0.40 }
 const CU183 = { builder: 1, review: 0.5, mechanics: 0.1, wait: 0.01, read: 0.5 }
 // The price group of a recorded call: the builder calls pass a tally, which the fake agent cannot see, so they go by label.
@@ -3682,12 +3685,27 @@ cases_.push(['#183 budget cost: no usable prices turn the limit off, with a warn
   }
   const low = await run(ONE, { budget: { max_usd_per_quest: 3 } }, [], { call_usd: CU183 })
   check('low limit: the warning names one round and is logged before the first call', at0(low, /budget\.max_usd_per_quest \$3\.00 is below one round of calls \(about \$\d+\.\d\d\); the quest stops before its first round/), low.log)
-  const round = P.mixUsd(BR_(), CU183)
+  const round = P.mixUsd(MIX_(), CU183)
+  const build = P.mixUsd(BUILD_MIX_(MIX_()), CU183)
   const mid = await run(ONE, { budget: { max_usd_per_quest: round + 0.5 } }, [], { call_usd: CU183 })
   check('build start: a quest limit between one round and the build start warns, and the quest stops after its plan', at0(mid, /budget\.max_usd_per_quest \$\d+\.\d\d is below the build start \(one round and the implementer, about \$\d+\.\d\d\); the quest stops after its plan/) && !mid.log.some(l => /below one round/.test(l)) && mid.has(/#1 plan: post$/) && !mid.has(/#1 worktree$/), [mid.log, mid.q(1).result])
-  const RUN_W = /budget\.max_usd \$\d+\.\d\d is below one round of calls for each issue that runs at the same time \(about \$\d+\.\d\d\); a quest may stop before its first round/
+  const RUN_W = new RegExp('budget\\.max_usd \\$\\d+\\.\\d\\d is ' + reEsc(`below one round of calls for each of the 2 issues of the run (about $${(2 * round).toFixed(2)}); a quest may stop before its first round`))
   const many = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183 })
   check('run limit: two issues and 1.5 rounds warn before the first call', at0(many, RUN_W), many.log)
+  check('run limit: no log line says the old "runs at the same time" text', !many.log.some(l => /runs at the same time/.test(l)), many.log)
+  const three = await run([{ n: 1 }, { n: 2 }, { n: 3 }], { budget: { max_usd: 3 * round + 0.5 } }, [], { call_usd: CU183 })
+  check('run limit: three issues below the build start name 3 issues and the amount', at0(three, new RegExp(reEsc(`budget.max_usd $`) + '\\d+\\.\\d\\d is ' + reEsc(`below the build start for each of the 3 issues of the run (one round and the implementer, about $${(3 * build).toFixed(2)}); a quest may stop after its plan`))) && !three.log.some(l => /below one round|runs at the same time/.test(l)), three.log)
+  const seqLow = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: 0.5 * round } }, [], { call_usd: CU183, sequential: true })
+  check('run limit: --sequential below one round says one issue and the exact amount', at0(seqLow, new RegExp(reEsc(`below one round of calls for one issue, because the run is --sequential (about $${round.toFixed(2)})`))) && !seqLow.log.some(l => /for each of the 2 issues|runs at the same time/.test(l)), seqLow.log)
+  const seqBuild = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: round + 0.5 } }, [], { call_usd: CU183, sequential: true })
+  check('run limit: --sequential below the build start says one issue and the exact amount', at0(seqBuild, new RegExp(reEsc(`below the build start for one issue, because the run is --sequential (one round and the implementer, about $${build.toFixed(2)})`))) && !seqBuild.log.some(l => /below one round|runs at the same time/.test(l)), seqBuild.log)
+  const oneLow = await run(ONE, { budget: { max_usd: 0.5 * round } }, [], { call_usd: CU183 })
+  check('run limit: one issue without --sequential says the one issue of the run', at0(oneLow, new RegExp(reEsc(`below one round of calls for the one issue of the run (about $${round.toFixed(2)})`))) && !oneLow.log.some(l => /issues of the run|--sequential|runs at the same time/.test(l)), oneLow.log)
+  const oneBuild = await run(ONE, { budget: { max_usd: round + 0.5 } }, [], { call_usd: CU183 })
+  check('run limit: one issue without --sequential below the build start says the one issue of the run', at0(oneBuild, new RegExp(reEsc(`below the build start for the one issue of the run (one round and the implementer, about $${build.toFixed(2)})`))) && !oneBuild.log.some(l => /below one round|issues of the run|--sequential/.test(l)), oneBuild.log)
+  const seqOne = await run(ONE, { budget: { max_usd: 0.5 * round } }, [], { call_usd: CU183, sequential: true })
+  check('run limit: --sequential with one issue names --sequential, not the one issue of the run', at0(seqOne, new RegExp(reEsc('for one issue, because the run is --sequential'))) && !seqOne.log.some(l => /the one issue of the run/.test(l)), seqOne.log)
+  check('run limit: res.warnings holds the same run-limit text as the log', many.res.warnings.some(w => RUN_W.test(w)) && !many.res.warnings.some(w => /runs at the same time/.test(w)), many.res.warnings)
   const solo = await run(ONE, { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183 })
   const seq = await run([{ n: 1 }, { n: 2 }], { budget: { max_usd: 1.5 * round } }, [], { call_usd: CU183, sequential: true })
   check('run limit: one issue, or two with --sequential, and 1.5 rounds give no budget.max_usd warning', ![solo, seq].some(x => x.log.some(l => /budget\.max_usd \$/.test(l))), [solo.log, seq.log])
@@ -3901,8 +3919,8 @@ cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async (
   check('trial: a reviewer error in a parallel round waits for the trial, then the quest ends with error and no fixer runs', boom.has(/trial 2: runner$/) && Number.isFinite(boom.endSeq(/trial 2: runner$/)) && boom.q(1).result === 'error' && !boom.has(/build fix r2$/), [boom.q(1).result, boom.calls.map(c => c.label)])
 }])
 cases_.push(['#212: docs reserve figures match roundMix', async () => {
-  const mx = P.roundMix(Math.max(CONTRACTS.review.council.plan.length, CONTRACTS.review.council.build.length), CONTRACTS.review.panel.max_in_loop)
-  const bm = Object.assign({}, mx, { builder: mx.builder + 2, mechanics: mx.mechanics + 1 })
+  const mx = MIX_()
+  const bm = BUILD_MIX_(mx)
   const ru = P.mixUsd(mx, PR183), bu = P.mixUsd(bm, PR183)
   const flat = docsRaw.replace(/\s+/g, ' ')
   check('#212 docs: docs/quest.md names the default round size', flat.includes(`one round is ${P.mixCalls(mx)} calls`), P.mixCalls(mx))
