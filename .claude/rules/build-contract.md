@@ -105,8 +105,8 @@ from code. Known limit 9 in docs/trial.md says the same for the guard.
   `limit_kinds` in the machine block. *(in code)*
 - Kind `follow-up`: a valid note that you do not fix now and that is worth a later issue. The
   quest posts the follow-ups as one PR comment with a box to tick for each. *(in code)*
-- A note from the security or personal-data reviewer that you do not fix blocks the automatic
-  merge, whatever kind you give it. *(in code)*
+- A finding (a note or a REJECT finding) from the security or personal-data reviewer that you
+  do not fix blocks the automatic merge, whatever kind you give it. *(in code)*
 - Never record a critical finding as a Known limit. *(in code)*
 - In `/chaos:quest`, when the charter trial runs, run the trial guard before any check. A
   failed trial is a `high` finding like any other. *(in code)*

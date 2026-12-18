@@ -91,9 +91,10 @@ request. Do not apply the PR round table to a loop round.
   triggers it, even when all its findings are Low.
 - From loop round 2, a reviewer re-checks only the fixes and its own earlier findings. From loop
   round 2 (`rerun_from_round`), only a reviewer with an open High or Critical finding, a `REJECT`,
-  or no usable result runs again, plus the floor. The floor re-checks the fixes of the round. A reviewer that does not run again is recorded
-  as `CLOSED`, never as an approval. From loop round 3, a
-  reviewer asks for a change only when the text as written does the wrong thing, and it gives
+  or no usable result runs again, plus the floor. The floor re-checks the fixes of the round.
+  The security reviewer and the personal-data reviewer also run again for their own Medium
+  note. A reviewer that does not run again is recorded as `CLOSED`, never as an approval.
+  From loop round 3, a reviewer asks for a change only when the text as written does the wrong thing, and it gives
   the exact replacement text.
 - `/chaos:quest` build and bot-fix loops only: after a fix round for Low findings only, an
   approving floor reviewer may skip the next round, and only that one round, when the trial passed
@@ -121,8 +122,9 @@ request. Do not apply the PR round table to a loop round.
 - **Follow-ups:** the quest posts the `follow-up` Known limits as one PR comment between the
   `chaos:quest follow-ups` markers, one box to tick for each. The Known limits list keeps its
   own copy. The quest never waits for a tick. A later quest run on the same open PR raises one
-  issue for each ticked box, once. A note from `grumpy-security-nag` or the personal-data
-  reviewer that the fixer does not fix blocks the auto-merge, whatever kind the fixer gives it.
+  issue for each ticked box, once. A finding (a note or a `REJECT` finding) from
+  `grumpy-security-nag` or the personal-data reviewer that the fixer does not fix blocks the
+  auto-merge, whatever kind the fixer gives it.
 - **Caps:** plan and build 6 loop rounds, bot-fix 2, bot 4. A quest charter can change them
   (`loops.*`, `bot.max_rounds`). A panel with more reviewers than `max_in_loop` has a cap of 3
   loop rounds (`max_rounds_wide_panel`): summon-council `implement`, implement-task-list and

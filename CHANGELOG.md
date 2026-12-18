@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **/chaos:quest: a reviewer that approves with notes is done after one round (#180).** Before, that reviewer ran again when a note was Medium. Now the fixer sorts each note into fixed now or follow-up (the new limit kind `follow-up`), and the reviewer is `CLOSED`; the floor still re-checks the fixes of the round. A High note under that verdict still re-runs the reviewer. The quest posts one PR comment that lists the follow-ups with a box to tick for each; a later quest run on the open PR raises one issue for each ticked box. A note from the security or personal-data reviewer that the fixer does not fix blocks the auto-merge, whatever its kind. The quest log field `reviewer_runs` shows the saving: fewer reviewer starts, with the same number of rounds. The old rule read "open medium or higher finding".
+- **/chaos:quest: a reviewer that approves with notes is done after one round (#180).** Before, that reviewer ran again when a note was Medium. Now the fixer sorts each note into fixed now or follow-up (the new limit kind `follow-up`), and the reviewer is `CLOSED`; the floor still re-checks the fixes of the round. A High note under that verdict still re-runs the reviewer. The quest posts one PR comment that lists the follow-ups with a box to tick for each; a later quest run on the open PR raises one issue for each ticked box. A finding (a note or a REJECT finding) from the security or personal-data reviewer that the fixer does not fix blocks the auto-merge, whatever its kind. The quest log field `reviewer_runs` shows the saving: fewer reviewer starts, with the same number of rounds.
 
 ## [1.43.0] - 2026-12-18
 
