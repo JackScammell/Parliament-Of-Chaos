@@ -3768,8 +3768,8 @@ const bodyAt = (joined, open) => {
 const controlsNext = before => {
   const t = before.replace(/\s+$/, '')
   if (/(?:\b(?:else|do)|=>)$/.test(t)) return true
-  // A trailing operator, comma, open bracket or bare return/throw/etc. means the call continues an expression or is unreachable. x++ and x-- end a statement.
-  if (!/(?:\+\+|--)$/.test(t) && /(?:[&|?:,=+\-*/%<>!^~([]|\b(?:return|throw|yield|await|void|typeof|new|delete|in|of|case))$/.test(t)) return true
+  // A trailing operator, comma, open bracket, member dot (obj., x?.), spread (...), instanceof or bare return/throw/etc. means the call continues an expression or is unreachable. x++ and x-- end a statement.
+  if (!/(?:\+\+|--)$/.test(t) && /(?:[&|?:,=+\-*/%<>!^~([.]|\b(?:return|throw|yield|await|void|typeof|instanceof|new|delete|in|of|case))$/.test(t)) return true
   if (!t.endsWith(')')) return false
   let depth = 0
   for (let i = t.length - 1; i >= 0; i--) {
@@ -3964,6 +3964,13 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   flagged('a ternary on the line before', agentSyn(H, '  const r = x ?', '    stashDueSet(STASH, q) : 0', '  return timed(q, p, o, x)', '}'), /own statement/)
   flagged('a comma on the line before', agentSyn(H, '  a(b,', '    stashDueSet(STASH, q))', '  return timed(q, p, o, x)', '}'), /own statement/)
   flagged('a bare return on the line before', agentSyn(H, '  return', '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a member dot on the line before', agentSyn(H, '  obj.', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('an optional member dot on the line before', agentSyn(H, '  x?.', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a member dot with a comment on the line before', agentSyn(H, '  obj. // note', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('a spread on the line before', agentSyn(H, '  f(...', '    stashDueSet(STASH, q))', '  return timed(q, p, o, x)', '}'), /own statement/)
+  flagged('an instanceof on the line before', agentSyn(H, '  x instanceof', '    stashDueSet(STASH, q)', '  return timed(q, p, o, x)', '}'), /own statement/)
+  check('#299 self-test: controlsNext treats a member dot as a continuation', controlsNext('  obj.') === true)
+  check('#299 self-test: controlsNext treats an optional member dot as a continuation', controlsNext('  x?.') === true)
   check('#199 self-test: controlsNext fails closed on an unbalanced paren', controlsNext('  x = 1)') === true)
   flagged('a short-circuit call', agentSyn('function runCodeAgent(q, p, o, x) { x && stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
   // The call count is not comment-aware inside the body: it fails closed, on purpose.

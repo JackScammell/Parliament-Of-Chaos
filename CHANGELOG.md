@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest test: the stash flag source check fails on a call split after a member dot, a spread or `instanceof` (#299).** Before, a line that ended in `obj.`, `x?.`, `...` or `instanceof` let the next-line `stashDueSet(` call pass as its own statement. New self-tests pin each case. Only the test harness changes; the quest code is the same.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed
