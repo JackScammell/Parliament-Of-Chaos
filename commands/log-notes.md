@@ -35,9 +35,13 @@ Run this command in the main session. No fork.
    2. `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/reviews`.
    3. One paginated GraphQL read of the review threads of the PR, with the path, line, first
       comment body and the author and text of each reply. When this read fails, use `threads: null`.
-   4. The follow-ups comment (between the `chaos:quest follow-ups` markers, only when its author
-      is the current gh user): each line gives `id`, `severity`, `what`, `where`, `ticked` (true
-      when the line starts with `- [x]`), the `raised #` number if any, and the matching `kl` entry in the PR body gives `source` and the reason.
+   4. The follow-ups comment (between the `chaos:quest follow-ups` markers). Use it only when its
+      author is the current gh user. Each line gives these keys:
+      - `id`, `severity` and `what`.
+      - `where`: an object with `file` and `line`, or a `path:line` string.
+      - `ticked`: true when the line starts with `- [x]`.
+      - `raised`: the `raised #` number, if any.
+      - The matching `kl` entry in the PR body gives `source` and the reason.
    5. `gh issue list --state all --search '"chaos:notes pr=<pr>" in:body' --json number,body,author`.
       `existing` is the issue whose body starts with the line `<!-- chaos:notes pr=<pr> -->` and whose
       `author.login` is the current gh user, else null. Write `author` as that login string.
@@ -56,8 +60,8 @@ Run this command in the main session. No fork.
      Add `--label tier-4-low-priority` only when `gh label list` shows that label.
    - `update`: write `body` to a file. Run `gh issue edit <number> --body-file <file>`.
    - `none`: post nothing.
-6. Print one line: the issue number, the item count, the possible count, the skip count, and the
-   count of earlier-round rows that were not listed.
+6. Print one line: the issue number, the item count, the possible count, the skip count, the
+   overflow count (new notes that did not fit), and the count of earlier-round rows that were not listed.
 
 ## Rules
 

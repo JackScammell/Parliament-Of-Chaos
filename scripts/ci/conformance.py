@@ -135,6 +135,10 @@ Checks (see --list-checks):
                              FORK_ORCHESTRATOR_RE; README.md and
                              parliament-optimize.md do not tell reviewers to
                              set background: true
+ 17. log-notes-route       — (#229) review-contract.md names /chaos:log-notes
+                             for a request to log review notes, and the
+                             commands/log-notes.md description holds the
+                             phrase "log the review notes as issues"
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -2923,7 +2927,7 @@ def log_notes_route_errors(rule_text: str, command_text: str) -> list:
 
 
 def check_log_notes_route(root: Path, rep: Report) -> None:
-    """#229: the router line and the command description exist."""
+    """#229 (check 17): the router line and the command description exist."""
     texts = []
     for relpath in (LOG_NOTES_RULE, LOG_NOTES_COMMAND):
         try:
@@ -2938,7 +2942,7 @@ def check_log_notes_route(root: Path, rep: Report) -> None:
 
 
 def _replay_log_notes_probes(rep: Report) -> None:
-    """Check 16's detector: both present gives no error; the rule line missing and the
+    """Check 17's detector: both present gives no error; the rule line missing and the
     description phrase missing give one error each."""
     rule = "A request runs /chaos:log-notes <pr>.\n"
     cmd = '---\ndescription: Log notes - use for "log the review notes as issues"\n---\nbody\n'
@@ -2950,7 +2954,7 @@ def _replay_log_notes_probes(rep: Report) -> None:
     for name, r_text, c_text, want in cases:
         got = len(log_notes_route_errors(r_text, c_text))
         if got != want:
-            rep.error("check 16 probe", f"log-notes-route drift on {name}: expected {want} error(s), got {got}")
+            rep.error("check 17 probe", f"log-notes-route drift on {name}: expected {want} error(s), got {got}")
 
 
 def _replay_contract_probes(root: Path, rep: Report) -> None:

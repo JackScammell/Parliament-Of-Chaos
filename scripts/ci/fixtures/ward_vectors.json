@@ -97,6 +97,22 @@
   {
    "input": "/tmp/x y",
    "expected": "path y"
+  },
+  {
+   "input": "/Users/bob/x y",
+   "expected": "pathx y"
+  },
+  {
+   "input": "/home/bob/x y",
+   "expected": "pathx y"
+  },
+  {
+   "input": "C:\\Users\\bob\\x y",
+   "expected": "pathx y"
+  },
+  {
+   "input": "/var/folders/ab/x y",
+   "expected": "path y"
   }
  ],
  "redact_keep_assign": [

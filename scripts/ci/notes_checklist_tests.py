@@ -240,6 +240,8 @@ o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note")])
 check("overflow-none: a full body gives none and no overflow line", o["action"] == "none" and o["overflow"] == 1 and "did not fit" not in o["body"], o["action"])
 o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note")])], existing={"number": 3, "author": "alice", "body": big + "\n1 more notes did not fit in this issue. Run the command again after you tick the boxes."}))
 check("overflow-none: no second overflow line", o["action"] == "none" and o["body"].count("did not fit") == 1, o["action"])
+o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note"), row("Low", "src/a.py:2", "Two more note")])], existing={"number": 3, "author": "alice", "body": big + "\n1 more notes did not fit in this issue. Run the command again after you tick the boxes."}))
+check("overflow-stale: a full body with an old overflow line gets the new count", o["action"] == "update" and o["overflow"] == 2 and o["body"].count("did not fit") == 1 and "\n2 more notes did not fit" in o["body"], o["body"][-120:])
 mid = "<!-- chaos:notes pr=9 -->\nIntro\n" + "x" * 1000 + "\n3 more notes did not fit in this issue. Run the command again after you tick the boxes."
 o = N.build(base(reviews=[review(1, [row("Low", "src/a.py:1", "One more note")])], existing={"number": 3, "author": "alice", "body": mid}))
 check("overflow-replaced: the old overflow line is removed on update", o["action"] == "update" and o["body"].count("did not fit") == 0, o["body"][-200:])

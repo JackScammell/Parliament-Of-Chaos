@@ -359,7 +359,14 @@ def build(inp):
         size += len(it) + 1
     over = len(items) - len(kept)
     if not kept:
-        out.update(action="none", body=(inp["existing"]["body"] if valid else ""), items=[], overflow=over)
+        old_body = inp["existing"]["body"] if valid else ""
+        if valid and over and "more notes did not fit in this issue." in old_body:
+            # The body is full and has an old overflow line: give it the new count.
+            body = head + "\n%d more notes did not fit in this issue. Run the command again after you tick the boxes." % over
+            if body != old_body:
+                out.update(action="update", body=body, items=[], overflow=over)
+                return out
+        out.update(action="none", body=old_body, items=[], overflow=over)
         return out
     body = head + "\n" + "\n".join(kept)
     if over:
