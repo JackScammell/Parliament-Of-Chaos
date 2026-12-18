@@ -145,6 +145,14 @@ o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is 
 run down tb >/dev/null
 rm -rf "$LOCK" "$LOCK.reap"
 
+# 12d: an owner whose app still runs keeps the lock past max_minutes (age counts only with no process to watch)
+o="$(run up ta)"; is "live owner: up passes" "TRIAL up pass ready" "$(last "$o")"
+touch -t 202001010000 "$LOCK" "$LOCK/app"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "live owner past max_minutes: another wait-lock does not take the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+is "live owner past max_minutes: the owner is unchanged" "$WORK/ta" "$(owner)"
+run down ta >/dev/null
+[ ! -e "$LOCK" ] && ok || bad "live owner: the lock is still there after the owner's down"
+
 # 13: the age rule: no app recorded, another owner
 mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"
 o="$(run up tb)"; is "age rule: a new lock without an app is busy" "TRIAL up error lock-busy" "$(last "$o")"
