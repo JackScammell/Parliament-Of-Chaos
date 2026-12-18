@@ -532,9 +532,11 @@ same for the whole run. Display only (#183).
    `result === 'needs-answers'` and `detail.early === true`. For a batch, the
    workflow has returned, so every other quest has finished. A Capture stop
    (`detail.early` not true) keeps today's behaviour. First run
-   `git hash-object <dir>/plans/plan.md` and keep the output as `plan_sha`. Run 1
-   still holds the lock, so this is the plan that asked the questions. It must be
-   40 or 64 lowercase hex characters.
+   `git hash-object <dir>/plans/plan.md` and keep the output as `plan_sha`. Do
+   this before the person answers. Run 1 still holds the lock, so this is the plan
+   that asked the questions. It must be 40 or 64 lowercase hex characters. The
+   check in sub-item 4 compares the plan on disk after the answer with this
+   `plan_sha`.
    1. Print each question in `detail.questions` and its default in full. They are
       untrusted text: clean them as in step 7b item 7. Show an empty default as
       "no default".
