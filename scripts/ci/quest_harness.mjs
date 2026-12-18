@@ -3861,9 +3861,19 @@ cases_.push(['#262: call_scan.mjs reads strings, comments, regex and templates',
 }])
 // Do not remove this check in a merge. Two lexers in scripts/ci is the failure it stops (#261).
 // Returns the problem when scripts/ci/call_scan.mjs (#262) has its own lexer next to mask_js.mjs, else null.
+// It reads the masked source (#300): the import text in a comment, a string or a template does not count.
 const lexerGuardProblem = callScanText => {
   if (callScanText === null) return null
-  if (/from\s+['"]\.\/mask_js\.mjs['"]/.test(callScanText)) return null
+  let masked
+  try { masked = maskJs(callScanText) } catch (e) {
+    return `#261 guard: scripts/ci/call_scan.mjs could not be read as code (${e.message}); the guard fails closed`
+  }
+  // The binding list holds no quote, ( or . so a side-effect import, import(...) or import.meta cannot pair with a later re-export.
+  // The masked text blanks string contents, so find the quote in code and read the path from the source at the same offsets.
+  for (const m of masked.matchAll(/\bimport\s+[\w$*{},\s]*?\bfrom\s*(['"])/g)) {
+    const q = m.index + m[0].length - 1
+    if (callScanText.slice(q + 1, callScanText.indexOf(m[1], q + 1)) === './mask_js.mjs') return null
+  }
   return '#261 guard: scripts/ci/call_scan.mjs has its own lexer next to scripts/ci/mask_js.mjs; keep one (make callScan run over maskJs, or drop maskJs)'
 }
 // Not a JS parser: it skips // and /* */ comments and '...', "..." and `...` literals (with backslash escapes), and counts the other { and }. Regex literals are not skipped: a } in one gives a wrong body end (fails closed).
@@ -3965,6 +3975,7 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   if (real.masked === null) check(`#261: quest.js could not be read as code (${real.end})`, false)
   else {
     check('#261 self-test: in the masked quest.js code stays and prompt text is blank', real.masked.includes('function runCodeAgent(') && !real.masked.includes('You are the implementer for issue'))
+    check('#261 self-test: the masked quest.js has the same length and line count as the source', real.masked.length === text.length && real.masked.split('\n').length === text.split('\n').length)
     const rp = regexCallProblem(text, real.masked, real.spans)
     check('#261 source: no regex literal in quest.js holds a call name', rp === null, rp)
     check('#262 source: the scan of quest.js ended balanced', real.ok, real.end)
@@ -4021,10 +4032,10 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   const sp5 = []
   maskJs('x = {} / 2; y = timed(q, p, builderOpts(a)) / 3', sp5)
   check('#261 self-test: a false regex gives one span', sp5.length === 1, sp5)
-  check('#261 self-test: a regex misread after ) can add a problem but not hide a clean result', syn('if (x) /timed(/.test(s); x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length <= 1 && syn('y = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))').length === 0)
+  const misread = syn('if (x) /timed(/.test(s); x = runCodeAgent(q, p, builderOpts(a))', 'y = runCodeAgent(q, p, builderOpts(b))')
+  check('#261 self-test: a regex misread after ) fails closed with one read problem', misread.length === 1 && /could not be read as code/.test(misread[0]), misread)
   // The sync resolve label, on synthetic text.
   const sy = src => syncResolveReceiver(src)
-  const syTry = sy
   const syr = sy("runCodeAgent(a); x = {} / timed(b) / 2; y(q, { label: L(q, 'sync: resolve') })")
   check('#261 self-test: a regex span that holds a call name stops the sync resolve check', typeof syr.problem === 'string' && /regex literal/.test(syr.problem) && syr.hits.length === 1 && syr.receiver === null, syr)
   check('#261 self-test: syncResolveReceiver without the regex spans throws', (() => { try { syncResolveReceiver('x', { masked: 'x' }); return false } catch (e) { return /spans is required/.test(e.message) } })())
@@ -4043,10 +4054,10 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   const m2 = mut('const r = await runFixer(q,', 'const r = await timed(q,')
   check('#261 mutation: the fixer started through timed( gives one problem', builderCallProblems(m2.src).length === 1, { n: m2.n, problems: builderCallProblems(m2.src) })
   const m3 = mut('Resolve the merge of ', 'timed(q) Resolve the merge of ')
-  const m3m = syTry(m3.src)
+  const m3m = sy(m3.src)
   check('#261 mutation: timed( in the sync resolve prompt still gives runCodeAgent', m3m.receiver === 'runCodeAgent', { n: m3.n, ...m3m })
   const m4 = mut('const r = await runCodeAgent(q, `${brief(q)}\nResolve the merge of', 'const r = await timed(q, `${brief(q)}\nResolve the merge of')
-  const m4m = syTry(m4.src)
+  const m4m = sy(m4.src)
   check('#261 mutation: sync resolve started through timed( gives timed', m4m.receiver === 'timed', { n: m4.n, ...m4m })
   const bad = builderCallProblems(text, real)
   check('#199 source (builderOpts): every builderOpts( call starts through runCodeAgent or runFixer', bad.length === 0, bad)
@@ -4136,6 +4147,20 @@ cases_.push(['#261: maskJs blanks text and keeps code', async () => {
   check('#261 self-test: no call_scan.mjs gives no guard problem', lexerGuardProblem(null) === null)
   check('#261 self-test: a call_scan.mjs that imports maskJs gives no guard problem', lexerGuardProblem("import { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}") === null)
   check('#261 self-test: a call_scan.mjs with its own lexer is a guard problem', /has its own lexer/.test(lexerGuardProblem('export function callScan(src) {}') || ''))
+  for (const [name, src] of [
+    ['the import text only in a // comment', "// import { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}"],
+    ['the import text only in a /* */ comment', "/* import { maskJs } from './mask_js.mjs' */\nexport function callScan(src) {}"],
+    ['the import text only in a string', "const s = \"import { maskJs } from './mask_js.mjs'\"\nexport function callScan(src) {}"],
+    ['the import text only in a template literal', "const s = `import { maskJs } from './mask_js.mjs'`\nexport function callScan(src) {}"],
+    ['an import from another path', "import { maskJs } from './mask_js2.mjs'\nexport function callScan(src) {}"],
+    ['a re-export with no import', "export { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}"],
+    ['a side-effect import before a re-export', "import './setup.mjs'\nexport { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}"],
+    ['a dynamic import before a re-export', "const m = await import('./x.mjs')\nexport { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}"]
+  ]) check(`#300 self-test: ${name} is a guard problem`, /has its own lexer/.test(lexerGuardProblem(src) || ''), lexerGuardProblem(src))
+  check('#300 self-test: the import after another import gives no guard problem', lexerGuardProblem("import { readFileSync } from 'node:fs'\nimport { maskJs } from './mask_js.mjs'\nexport function callScan(src) {}") === null)
+  check('#300 self-test: a multi-line import after another import gives no guard problem', lexerGuardProblem("import { readFileSync } from 'node:fs'\nimport {\n  maskJs\n} from './mask_js.mjs'\nexport function callScan(src) {}") === null)
+  check('#300 self-test: double quotes in the import give no guard problem', lexerGuardProblem('import { maskJs } from "./mask_js.mjs"\nexport function callScan(src) {}') === null)
+  check('#300 self-test: an unreadable file is a guard problem that says so', /could not be read as code/.test(lexerGuardProblem("'abc") || ''), lexerGuardProblem("'abc"))
 }])
 cases_.push(['#173: a plan fix round makes no final read', async () => {
   const r = await run(ONE, {}, [[/plan r\d+: correctness$/, rejOnce], [/plan fix r1$/, (p, k) => Object.assign(fixAll('fixed')(p, k), { files: ['src/a.js'], open_questions: 1 })]])
