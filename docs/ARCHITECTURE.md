@@ -47,13 +47,14 @@ agents/                # 33 agent definitions (Markdown + YAML frontmatter)
   <16 specialists>             # Domain experts (backend-goblin, data-warlock, …) — implement
   <12 grumpy reviewers>        # Read-only quality gates (grumpy-security-nag, …) — critique only
   <3 planning agents>          # project-oracle, scope-weaver, task-executor
-commands/              # 74 slash-command definitions + manifest.yaml (the registry)
+commands/              # 75 slash-command definitions + manifest.yaml (the registry)
   manifest.yaml        # Source-of-truth registry; reconciled by /parliament-doctor
 src/hooks/             # Bash hook scripts (log_event.sh, notify_teams.sh, _common.sh, …)
 src/trial/             # /trial scripts (trial.sh guard + app, pictures.sh) and the scribe and tester instructions
 src/findings/          # /scry, /moot: the shared report format (TEMPLATE.md) and findings.py
 src/notes/             # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 src/moot/              # /moot: moot.py (quest log numbers and plugin lists)
+src/dungeon/           # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch)
 src/lore/              # /legend-lore, /reckoning: lore.py (session record reader, redaction, corrections, marker, report check)
 src/workflows/         # Workflow scripts started by commands (quest.js for /quest; quest_log.py posts the quest log; quest_cleanup.sh removes finished quests)
 .claude/rules/         # Governance loaded via the InstructionsLoaded hook

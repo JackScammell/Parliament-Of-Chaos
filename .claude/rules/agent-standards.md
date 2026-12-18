@@ -54,7 +54,7 @@ Effort levels control reasoning depth and token cost. Assign based on agent role
 | Role | disallowedTools | Rationale |
 |------|----------------|-----------|
 | Grumpy reviewers | `[Edit, Write, NotebookEdit, Bash, Task, Agent, SendMessage]` | Read-only: critique only, never modify code, never spawn or laterally message |
-| system-architect | `[Edit, Write, NotebookEdit, Bash, Task, Agent, SendMessage]` | Advisory: designs architecture, does not implement, does not spawn or message |
+| system-architect | `[Edit, Write, NotebookEdit, Bash, Task, Agent, SendMessage, WebFetch, WebSearch]` + explicit `tools:` whitelist (`Read, Grep, Glob`) | Advisory: designs architecture, does not implement, does not spawn or message. No web: `/dungeon-master` gives it untrusted issue text (#125) |
 | All other specialists & planning agents | `[Task, Agent, SendMessage]` | Full tool access for implementation work, but only orchestrators spawn or coordinate |
 | task-executor | `[Task, Agent, SendMessage]` + explicit `tools:` whitelist (`Read, Write, Edit`, native task tools) | Utility under senior-council; whitelist plus denial is belt-and-braces |
 | Orchestrators (senior-council, deliberation-conductor) | None (whitelist via `tools:`) | The only agents permitted to spawn — enforced structurally, not just by `governance.md` prose |
