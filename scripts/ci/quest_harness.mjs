@@ -3771,7 +3771,7 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   const m = text.match(/function noteUse\(.*\n(?:[\s\S]*?\n)?}\n/)
   check('#213 noteUse: found in quest.js', !!m)
   if (!m) return
-  check('#213 noteUse: the text counts the run and does not read o.label', m[0].includes('runUse.calls++') && !m[0].includes('o.label'), m[0])
+  // #258: no source-text checks here. Cases a-e below prove the label rule from behaviour, so a harmless o.label use (for example in a log line) must not fail this case.
   // One failure line for each problem; null means the case stops.
   const live = async (extra = {}, report = check) => {
     let seam = null
@@ -3822,7 +3822,7 @@ cases_.push(['#213 noteUse: the owner is opts.quest only', async () => {
   // Regression check of the existing behaviour.
   // Remove the stage first, so the call must make and store a new one.
   delete s0.quests().find(x => x.n === 2).use.stages[a.key]
-  const b = step(s0, Object.assign({ quest: 2 }, L))
+  const b = step(s0, { quest: 2, label: '#1 build: implement' })
   if (!b) return
   check('#213 noteUse: with no stage yet, opts.quest owns the call and makes the stage', !b.had && b.stageMade && b.q2.calls === 1 && b.st.calls === 1 && b.q1.calls === 0 && b.run.calls === 1, b)
   check('#213 noteUse: with no prices usd stays null (quest call)', b.usdNull, b)
