@@ -457,6 +457,13 @@ commands:
     effort: medium
     category: operations
     notes: Aggregates activity.jsonl into per-agent invocation counts.
+  - name: log-notes
+    status: experimental
+    owner: senior-council
+    skill_surface: true
+    effort: low
+    category: operations
+    notes: Logs the review notes of one pull request as one checklist issue and leaves out Known limits (#229).
 
   # --- Observability & Cost additions (Tier 3 — v1.12.0) ---
   - name: telemetry-query

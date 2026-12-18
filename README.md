@@ -20,7 +20,7 @@ Parliament of Chaos transforms Claude Code into a multi-agent development team. 
 
 - **33 Agents** including specialists, planners, reviewers, and orchestrators
 - **12 Grumpy Reviewers** who find flaws others miss (security, quality, privacy, i18n, cost, and more)
-- **73 Slash Commands** across 15 categories: project planning, code review, deliberation, developer workflow, hygiene, quality, release, observability, decisions, lifecycle, and operations
+- **74 Slash Commands** across 15 categories: project planning, code review, deliberation, developer workflow, hygiene, quality, release, observability, decisions, lifecycle, and operations
 - **`commands/manifest.yaml`** — declarative registry that acts as the source of truth for every command, reconciled by `/parliament-doctor`
 
 The result: thoroughly planned projects, battle-tested code, and solutions that have survived scrutiny from multiple perspectives.
@@ -38,7 +38,7 @@ claude plugin install chaos@chaos
 
 ### Start With These Five
 
-There are 73 commands. You do not need most of them on day one. These five cover the common cases and are safe to try on any repository.
+There are 74 commands. You do not need most of them on day one. These five cover the common cases and are safe to try on any repository.
 
 | Command | Use it when | What you get |
 |---------|-------------|--------------|
@@ -64,7 +64,7 @@ Try them in that order. Once they feel familiar, `/list-commands` shows the rest
 
 ## Commands
 
-All 73 commands are declared in [`commands/manifest.yaml`](commands/manifest.yaml), which acts as the source of truth for command name, status, owner agent, effort tier, and category. Run `/parliament-doctor` to reconcile the manifest against the filesystem and skill registry.
+All 74 commands are declared in [`commands/manifest.yaml`](commands/manifest.yaml), which acts as the source of truth for command name, status, owner agent, effort tier, and category. Run `/parliament-doctor` to reconcile the manifest against the filesystem and skill registry.
 
 > **Not the same as Claude Code's built-in `/code-review`.** Parliament's review commands (`/summon-grumpy-reviewer`, `/parliament-review`) run the plugin's grumpy-reviewer fleet against your working changes and are invoked directly. Claude Code also ships a separate built-in `/code-review` that is unrelated to Parliament and applies its own review model — it runs at selectable effort levels, and `/code-review ultra` dispatches a multi-agent cloud review of the current branch (the older `/ultrareview` is now a deprecated alias for it). When you want the Parliament governance flow, use the `/chaos:` review commands; the bare `/code-review` is the upstream feature.
 
@@ -181,6 +181,7 @@ Ward issues: when one kind of review finding repeats on 2 or more different pull
 | `/infra-review` | Dockerfile, Kubernetes, docker-compose, and CI/CD config audit |
 | `/retro` | Structured retrospective from git history — hotspots, churn, revert patterns |
 | `/agent-usage-stats` | Per-agent invocation counts, grouped by agent name |
+| `/log-notes <pr> [--severity low\|medium] [--dry-run]` | *(experimental)* Log the review notes of a pull request as one checklist issue, and leave out Known limits |
 
 ### Hygiene
 

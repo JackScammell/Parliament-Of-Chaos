@@ -142,6 +142,7 @@ check("bad rows are skipped, good rows kept", c == 0 and [o["key"] for o in out]
 vec = json.load(open(os.path.join(root, "scripts", "ci", "fixtures", "ward_vectors.json")))
 for v in vec["redact"]: check("redact %r" % v["input"], ward.redact(v["input"]) == v["expected"], ward.redact(v["input"]))
 for v in vec["limit_key"]: check("limit_key %r" % v["input"], ward.limit_key(v["input"]) == v["expected"], ward.limit_key(v["input"]))
+for v in vec["redact_keep_assign"]: check("redact keep_assign %r" % v["input"], ward.redact(v["input"], keep_assign=True) == v["expected"], ward.redact(v["input"], keep_assign=True))
 d = fresh()
 act(d, "pr:1", [row(summary="Leaks ghp_abcdefghij1234567890 to bob@example.invalid at /Users/bob/x")]); act(d, "pr:2", [row(file="b.py")])
 code, body, _ = W(d, "body", "--key", "missing-check")
