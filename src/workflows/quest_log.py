@@ -6,6 +6,8 @@ Usage:
                       --quest-version V --cc-version V [--expect-stop CODE]
                       [--flagged LABEL ...]
   quest_log.py extract --output FILE --n N --out FILE
+  quest_log.py recover --dir DIR --stamp ID --started T --stop CODE --pr N|none|unknown
+                       --unpushed yes|no|unknown --out FILE
 
 render prints the comment that quest posts on an issue when a run stops: the
 marker line, a short table and one fenced json block. The parse() function reads
@@ -16,6 +18,11 @@ extract (#154) reads the log of quest N from the task output (the wrapped form
 quests[i].log, or a bare {version, quests}) and writes it, mode 0600, to --out. With no
 such quest, no log, or bad JSON it exits 2 with one line and writes no file. render
 --expect-stop exits 2 when the expected code matches neither the log's stop_reason nor its outcome.
+
+recover (#296) builds the log of a stopped run from file names and the run log in
+--dir, and never runs git or gh. It counts only files modified at or after --started.
+It lists each value it cannot read in unknown, writes --out with mode 0600, and exits 2
+with one line on a bad argument.
 
 The log holds numbers, ISO times, version strings and fixed codes only. Every
 value is checked again here with the rules (log_code, log_token, log_key,
@@ -30,7 +37,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 MARKER = "<!-- chaos:quest-log v1 -->"
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -45,6 +52,20 @@ FLAGGED_MAX = 20
 STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 BLOCK = re.compile(r"```json\r?\n(.*?)\r?\n```", re.S)
+STAGES = ("plan", "build", "ship", "bot", "after")
+# The values a stopped run may not be able to read (#296): name -> table row (None: no row).
+UNKNOWABLE = {
+    "pr": "PR", "unpushed_fixes": "Unpushed local commits", "last_stage": "Last stage",
+    "loops_plan": "Rounds: plan", "loops_build": "Rounds: build", "loops_bot_fix": "Rounds: bot-fix",
+    "bot_rounds": "Bot rounds", "fallbacks": "Fallbacks", "crashes": "Crashes",
+    "known_limits": "Known limits", "flaky_checks": "Flaky checks", "reviewer_runs": "Reviewer runs",
+    "flagged_results": "Flagged results",
+    "stage_seconds": "Time per stage", "trial_seconds": "Trial times", "files_seconds": "Files times",
+    "round_seconds": "Round times", "verdicts": None, "bot_verdicts": None, "low_limits": None,
+}
+
+# The names recover reads from the run folder. Every other name stays unknown.
+RECOVERABLE = {"pr", "unpushed_fixes", "last_stage", "loops_plan", "loops_build", "bot_rounds"}
 
 
 def log_code(text):
@@ -189,6 +210,8 @@ def clean_log(raw):
         "files_seconds": _int_list(raw.get("files_seconds")),
         "round_seconds": [r for r in (_round_row(e) for e in _list(raw.get("round_seconds"))) if r is not None][-40:],
         "stage_seconds": seconds,
+        "last_stage": raw.get("last_stage") if raw.get("last_stage") in STAGES else None,
+        "unknown": sorted(set(k for k in _list(raw.get("unknown")) if isinstance(k, str) and k in UNKNOWABLE)),
     }
 
 
@@ -237,7 +260,8 @@ def table(o):
 
     def rounds(stage):
         e = loops[stage]
-        return ", ".join("{} ({})".format(x["rounds"], x["reason"]) for x in e) or "none"
+        # A recovered loop has no reviewer count: the number is the highest round found in the files, not a final count.
+        return ", ".join("{}{} ({})".format("at least " if x["reviewers"] is None and x["reason"] == "stopped" else "", x["rounds"], x["reason"]) for x in e) or "none"
 
     run = "unknown" if o["run_seconds"] is None else _minutes(o["run_seconds"])
     stages = ", ".join("{} {}".format(k, _minutes(v)) for k, v in o["stage_seconds"].items()) or "none"
@@ -265,6 +289,10 @@ def table(o):
         ("Files times", _secs_list(o["files_seconds"])),
         ("Round times", _round_list(o["round_seconds"])),
     ]
+    unk = set(o["unknown"])
+    if o["last_stage"] is not None or "last_stage" in unk:
+        rows.insert(3, ("Last stage", o["last_stage"] or "unknown"))
+    rows = [(k, "unknown" if any(UNKNOWABLE[n] == k for n in unk) else v) for k, v in rows]
     return "\n".join(["| Item | Value |", "|---|---|"] + ["| {} | {} |".format(k, v) for k, v in rows])
 
 
@@ -322,6 +350,104 @@ def parse(comments):
     return best, valid, bad
 
 
+def stop_log(code):
+    """The raw log of a stop with no log file: every readable value is listed as unknown."""
+    return {"outcome": "stopped" if code == "stopped-by-person" else "error", "stop_reason": code,
+            "unknown": list(UNKNOWABLE)}
+
+
+FILE_SEQ = re.compile(r"(plan|build)-r([0-9]{1,4})-[a-z][a-z0-9-]{0,60}\.md")
+FILE_PAR = re.compile(r"(plan|build)-r([0-9]{1,4})-parliament\.json")
+FILE_DIFF = re.compile(r"build-r([0-9]{1,4})\.diff")
+FILE_BOT = re.compile(r"round-([0-9]{1,4})\.md")
+RUN_LOG = "run-{}.log"
+STAMP_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def _files(folder, since):
+    """(name, ...) of the plain files in folder with a mtime at or after since."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        path = os.path.join(folder, n)
+        try:
+            if os.path.isfile(path) and not os.path.islink(path) and os.path.getmtime(path) >= since:
+                out.append(n)
+        except OSError:
+            pass
+    return out
+
+
+def recover(folder, stamp, started, code, pr, unpushed):
+    """The raw log of a stopped run from the files it left in folder, or (None, one-line reason)."""
+    if not os.path.isdir(folder):
+        return None, "recover: --dir is not a folder"
+    if STAMP_ID.fullmatch(stamp or "") is None:
+        return None, "recover: bad --stamp"
+    if _text(STAMP, started) is None:
+        return None, "recover: bad --started"
+    try:
+        since = datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None, "recover: bad --started"
+    if CODE.fullmatch(code or "") is None:
+        return None, "recover: bad --stop"
+    if not (pr in ("none", "unknown") or re.fullmatch(r"[0-9]{1,9}", pr or "")):
+        return None, "recover: bad --pr"
+    if unpushed not in ("yes", "no", "unknown"):
+        return None, "recover: bad --unpushed"
+    raw = stop_log(code)
+    unknown = set(raw["unknown"]) - RECOVERABLE
+    last = None
+    seen = set()
+    try:
+        with open(os.path.join(folder, RUN_LOG.format(stamp)), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.strip() in STAGES:
+                    last = line.strip()
+                    seen.add(last)
+    except OSError:
+        pass
+    raw["last_stage"] = last
+    if last is None:
+        unknown.add("last_stage")
+    top = {"plan": 0, "build": 0}
+    for n in _files(os.path.join(folder, "reviews"), since):
+        for rx in (FILE_SEQ, FILE_PAR):
+            m = rx.fullmatch(n)
+            if m:
+                top[m.group(1)] = max(top[m.group(1)], int(m.group(2)))
+        m = FILE_DIFF.fullmatch(n)
+        if m:
+            top["build"] = max(top["build"], int(m.group(1)))
+    for st in ("plan", "build"):
+        # "none" only when the run log was read, the stage is not in it and reviews/ is readable.
+        if not top[st] and (last is None or st in seen or not os.path.isdir(os.path.join(folder, "reviews"))):
+            unknown.add("loops_" + st)
+    raw["loops"] = {st: ([{"bot_round": 0, "rounds": top[st], "reason": "stopped", "reviewers": None}] if top[st] else [])
+                    for st in ("plan", "build")}
+    bots = [int(m.group(1)) for m in (FILE_BOT.fullmatch(n) for n in _files(os.path.join(folder, "bot"), since)) if m]
+    if bots:
+        raw["bot_rounds"] = max(bots)
+    elif last in ("plan", "build", "ship"):
+        raw["bot_rounds"] = 0
+    else:
+        unknown.add("bot_rounds")
+    if pr == "unknown":
+        unknown.add("pr")
+    else:
+        raw["pr"] = None if pr == "none" else int(pr)
+    if unpushed == "unknown":
+        unknown.add("unpushed_fixes")
+    else:
+        raw["unpushed_fixes"] = unpushed == "yes"
+    raw["unknown"] = sorted(unknown)
+    return raw, None
+
+
 def extract(output, n):
     """The log of quest n from a task output file: the wrapped form (quests[i].log) or a bare {version, quests}.
 
@@ -377,7 +503,21 @@ def main(argv=None):
     x.add_argument("--out", required=True)
     for f in ("started", "stopped", "quest-version", "cc-version"):
         r.add_argument("--" + f, default=None)
+    c = sub.add_parser("recover")
+    for f in ("dir", "stamp", "started", "stop", "pr", "unpushed", "out"):
+        c.add_argument("--" + f, required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "recover":
+        raw, why = recover(a.dir, a.stamp, a.started, a.stop, a.pr, a.unpushed)
+        if raw is None:
+            print(why, file=sys.stderr)
+            return 2
+        try:
+            _write_private(a.out, raw)
+        except OSError as e:
+            print("recover cannot write --out: {}".format(type(e).__name__), file=sys.stderr)
+            return 2
+        return 0
     if a.cmd == "extract":
         log, why = extract(a.output, a.n)
         if log is None:
@@ -405,10 +545,12 @@ def main(argv=None):
                 print("render: the log does not match the expected stop {}".format(log_code(a.expect_stop)), file=sys.stderr)
                 return 2
         else:
-            raw = {"outcome": "error", "stop_reason": a.stop}
+            raw = stop_log(a.stop)
         if a.flagged:
             raw = dict(_dict(raw))
             raw["flagged_results"] = _list(raw.get("flagged_results")) + list(a.flagged)
+            # a label was read, so the value is known also in a stopped run (#296)
+            raw["unknown"] = [k for k in _list(raw.get("unknown")) if k != "flagged_results"]
         sys.stdout.write(render(raw, a.started, a.stopped, a.quest_version, a.cc_version))
     return 0
 

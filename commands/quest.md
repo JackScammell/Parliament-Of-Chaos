@@ -615,7 +615,7 @@ same for the whole run. Display only (#183).
       `extract` reads the `log` object of quest `<n>` (`result.quests[i].log`)
       and writes only that object. Never write the whole Workflow result to a
       file: it holds worktree paths. When `extract` exits 2, do not read any old
-      file: go to sub-item 5 for this issue and run `render --stop workflow-error`.
+      file: go to sub-item 5 for this issue.
    2. Read the quest version from `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`
       and the Claude Code version with `claude --version | awk '{print $1}'`.
    3. Run:
@@ -644,13 +644,44 @@ same for the whole run. Display only (#183).
       what each agent did. When the quest outcome is `merged`, the body says
       that the PR merged before the check. A failed post prints one line and
       does not stop the command.
-   5. When the Workflow call fails or returns `error`, run `render` with
-      `--stop workflow-error` and no `--log` for each issue that went into
-      `issues`. Add the same `--flagged '<step label>'` options from sub-item 0, so
-      that an error log still shows the flags. That log holds the versions,
-      the times, `outcome: "error"`, `stop_reason: "workflow-error"` and the
-      flagged step labels only. Then post this log as in sub-item 4, and do
-      sub-item 4a when the issue has flagged steps and a known PR.
+   5. Do the steps below for these issues only. When the Workflow call fails, is
+      stopped or returns `error`: each issue that went into `issues`. Otherwise:
+      only each issue whose `extract` or `render` (items 2.1 to 2.3) exited 2.
+      Never post a second log for an issue that already got one in this run:
+      1. `<code>` is `stopped-by-person` when the person stopped the Workflow
+         task (the task notification says it was stopped, or the person stopped
+         it in this session). Else `<code>` is `workflow-error`.
+      2. PR: `branch` is `git -C <dir>/wt symbolic-ref --short HEAD`. When
+         `<branch>` does not match `^[A-Za-z0-9._/-]+$`, run no command with it
+         and use `--pr unknown` and `--unpushed unknown`. Put `<branch>` in double
+         quotes in every command. Run
+         `gh pr list --repo <repo> --head "<branch>" --state all --json number,isCrossRepository --jq '.[] | select(.isCrossRepository | not) | .number'`.
+         One number: `--pr <n>`. No line: `--pr none`. Any failure, no worktree,
+         or two or more numbers: `--pr unknown`. Use an existing PR from step 4
+         when the worktree is missing.
+      3. Unpushed: run `git -C <dir>/wt ls-remote --exit-code --heads origin "<branch>"`.
+         Exit 0: run `git -C <dir>/wt fetch origin "<branch>"`, then
+         `git -C <dir>/wt rev-list --count origin/<branch>..HEAD`. Exit 2 (the
+         branch is not on origin): run `git -C <dir>/wt fetch origin <base>` and
+         count against `origin/<base>`. More than 0: `yes`. 0: `no`. Any other
+         exit, any failure of a later command, or no worktree: `unknown`.
+      4. Run `rm -f <dir>/quest-log.json`, then:
+         ```bash
+         python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_log.py" recover \
+           --dir <dir> --stamp <run_stamp> --started <started_at> --stop <code> \
+           --pr <n|none|unknown> --unpushed <yes|no|unknown> --out <dir>/quest-log.json
+         ```
+         Use the stamp and `started_at` of this run. A relaunched run passes
+         those of its second run. Then run the `render --log ... --expect-stop <code>`
+         of item 2.3 and post it as item 2.4. Add the same
+         `--flagged '<step label>'` options from sub-item 0, then do sub-item 4a
+         when the issue has flagged steps and a known PR. `recover` reads only file names
+         and the run log in `<dir>`; it never runs git or gh.
+      5. When `recover` exits 2, run `render --stop <code>` with no `--log`
+         (`--stop stopped-by-person` or `--stop workflow-error`), with the same
+         `--flagged` options. That log holds the versions, the times, the outcome
+         (`stopped` for a person stop, else `error`), the stop reason and the
+         flagged step labels only. Every other value shows as `unknown`.
 
    A resumed run posts a new log. `/chaos:moot` reads the newest one. See
    "Quest log" in `docs/quest.md`.

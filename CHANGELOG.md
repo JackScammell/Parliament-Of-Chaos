@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **/chaos:quest: auto-mode flags show in the quest log, the quest line and a PR comment (#298).** The script cannot see the flag while it runs, so command step 9 reads the flag lines from the run output when the run returns. The quest log has a new `flagged_results` field (fixed step labels only, at most 20), `render` takes `--flagged`, the quest line shows `; flagged by auto mode: <k> (<labels>)`, and step 9 posts a PR comment that asks a person to check each flagged step. A quest can merge before step 9 reads the flag. The docs name this limit.
 
+### Fixed
+
+- **/chaos:quest: a stopped run posts a full and correct quest log (#296).** Before, a run that a person stopped posted an empty log with the wrong values (`PR none`, `Unpushed local commits no`, `none` for fallbacks and times) and the outcome `error`. The quest now reads the PR from GitHub, the unpushed commits from the worktree and the last stage and the rounds from the files of the run (new `quest_log.py recover`). A person stop has the outcome `stopped` and the reason `stopped-by-person`. A value the log cannot read shows as `unknown`. The moot ignores person stops and `unknown` values.
+
 ## [1.45.0] - 2026-12-18
 
 ### Fixed
