@@ -237,7 +237,7 @@ and in the Known limits block (on a "Reviewer crashes:" line, not the fallbacks
 line), "Reviewer <agent> crashed, retried 1x", and its own `crashes` count in the
 quest log. When an agent or cost limit leaves less than one round of calls
 ([Agent, cost and time limits](#agent-cost-and-time-limits)), quest does not retry, but it records the
-crash: "Reviewer <agent> crashed, not retried (budget)". A reviewer with no result in a round shows as `NONE` in the verdicts of the
+crash: "Reviewer <agent> crashed, not retried (budget)", or "not retried (time limit)" at a time limit. A reviewer with no result in a round shows as `NONE` in the verdicts of the
 quest log, and the round cannot pass.
 
 **Unpushed local commits (#154).** A stop (or an error) can leave fix commits that
@@ -774,7 +774,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `worktree-moved` | Git shows another branch in the worktree, or a HEAD that does not follow the last pushed commit. Nothing was pushed and the worktree was not changed. A pushed commit that is not a full SHA skips this check and gives a run warning (see "In the loop"). Check the worktree, then run `/chaos:quest` again. |
 | `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
 | `budget` | The quest or the run reached an agent or cost limit, or the Workflow tool cap of 1,000 agents. The line names the limit. |
-| `time` | The quest or the run reached a time limit (`budget.max_minutes_per_quest` or `budget.max_minutes`). The line names the limit. In the build stage a reviewed head opens a draft pull request; run the command again to continue. |
+| `time` | The quest or the run reached a time limit (`budget.max_minutes_per_quest` or `budget.max_minutes`). The line names the limit. In the build stage a reviewed head opens a draft pull request, unless a push is refused; run the command again to continue. |
 | `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |
 | `trial-guard-error` | The trial guard stopped with an error (for example, a bad `trial.args` line). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. Read the last guard line (for a runner or tester stop, `detail.status_line` in the quest output), fix the cause, then run the command again. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
@@ -832,6 +832,8 @@ When the build review loop stops at the round limit (`build-not-converged`),
 the quest pushes the branch and opens a draft pull request (#164). Before #164
 the work stayed only in the local worktree. The round limit of the build loop
 runs no fix, so the last round's findings never got a fix attempt.
+
+A time limit in the build stage opens the same draft (#165). The note uses the same markers but starts with `Stopped at the time limit`, the stop reason is `time`, and a later hand-over still says `stopped at the build round limit: needs a person`. At a time limit the quest also opens no draft when any floor reviewer (also correctness) gave no result, or when a floor reviewer skipped the last round after a Low-only fix. See [Agent, cost and time limits](#agent-cost-and-time-limits).
 
 The draft pull request has:
 
@@ -1088,7 +1090,7 @@ Each limit counts one run of the command. A local `--charter` file can change th
 - **The time limits (#165).** The script has no clock. The time comes only from the `started_at`
   and `at` stamps that the stage agents return (the plan loop clock moves only when another agent
   returns a stamp; reviewers return none). The run clock starts at the run stamp, or at the first
-  stamp when that is earlier. The clock of one issue starts at the first agent of that issue: the
+  stamp when that is earlier. In a workflow of a batch it starts at the first stamp of that workflow, because the time left was measured at launch; the lines still show the minutes of the run. When the run stamp is not valid and a time limit is set, the run gives one warning and the run clock starts at the first stamp. A stamp that ends before it starts, or that is more than a day from the clock, is ignored with one warning. `quest_batch.mjs next` stops with exit 2 when `budget.max_minutes` is set and `--started-at` or `--now` is not a time. The clock of one issue starts at the first agent of that issue: the
   time that an issue waits behind another issue does not count for `budget.max_minutes_per_quest`,
   but it does count for `budget.max_minutes`. With one workflow for each issue, the command gives
   each workflow the run time that is left (`budget_share.minutes`) and the minutes that the issue
@@ -1098,16 +1100,16 @@ Each limit counts one run of the command. A local `--charter` file can change th
   past the limit. The worst case is one implementer or fixer call plus one diff, trial and
   review round: in run `wf_1962fe68-f30` that was about 65 plus 10 minutes. The status line shows the overshoot.
 - **The last review round.** When the time is up in the build stage and no pull request exists,
-  the reviewers read the head once more and nobody fixes it. A pass ships as usual, except that a
+  the reviewers read the head once more and nobody fixes it. A pass ships as usual (the pull request opens, then the quest stops with `time` at the bot stage), except that a
   pass after a fix that changed files no full council round read gives a draft, because the late
-  check does not run at the time limit. Otherwise the quest opens a draft pull request with the
+  check does not run at the time limit. A floor reviewer that skipped a round after a Low-only fix reads the fix in the last round. Otherwise the quest opens a draft pull request with the
   round-limit note (`Stopped at the time limit`), the open findings as Known limits
   and the unread files. It opens no draft when a critical finding, a high security or
   personal-data finding, or a silent floor reviewer is open. A time stop in the plan
   stage or the bot stage posts nothing, and a pull request that is already open stays as it is.
 - **The bot wait.** A wait for the review bot never runs past the time that is left. A wait that the
-  time limit ended with no review stops with `time`, not `bot-timeout`.
-- **A stop in the build stage** (an agent or cost stop, or a time stop with no reviewed head)
+  time limit ended with no review stops with `time`, not `bot-timeout`. A wait that ends early for a bot reason (every bot run ended with no review, or no run started) stays `bot-timeout`.
+- **A stop in the build stage** (an agent or cost stop, or a time stop that opened no draft: no reviewed head, a refused draft or a failed draft step)
   keeps the work on the local branch; nothing is pushed and
   the line says so. The next run builds the issue again. A stop after the pull request
   opens leaves the pull request open, and the next run continues from it.

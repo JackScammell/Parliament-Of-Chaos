@@ -147,6 +147,9 @@ for needle in ("quest_log.py\" merge", "quest_batch.mjs\" next", "stop_after", "
 # the command passes the time left and the carried minutes into each workflow (#165)
 for needle in ("--started-at", "--now", "budget_share.minutes", "used.quest.minutes", "use.minutes"):
     check("quest.md names %s (#165)" % needle, needle in qm)
+# the relaunch after early questions sets the minutes again and passes a null use.minutes as 0 (#165)
+for needle in ("Set `budget_share.minutes` again for the relaunch", "Pass a null `use.minutes` as 0"):
+    check("quest.md relaunch: %s (#165)" % needle, needle in qm)
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
                "quest_log.py\" extract", "quest_log.py\" recover", "--stop stopped-by-person", "--expect-stop", "--flagged", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
     check("quest.md names %s" % needle, needle in qm)

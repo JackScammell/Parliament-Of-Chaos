@@ -194,6 +194,7 @@ export function nextStep(state) {
   // that earlier workflows used (use.minutes of each result, null counts as 0) are carried in used.quest.minutes.
   const maxMinutes = budget.max_minutes === undefined ? null : budget.max_minutes
   const gone = maxMinutes === null ? null : minutesBetween(state.started_at, state.now)
+  if (maxMinutes !== null && gone === null) throw new Error('next needs valid --started-at and --now when budget.max_minutes is set')
   const leftMinutes = maxMinutes === null || gone === null ? null : Math.max(0, maxMinutes - gone)
   const parts = Math.max(1, issues.length)
   const equal = { usd: maxUsd === null ? null : maxUsd / parts, agents: Math.floor(maxAgents / parts) }

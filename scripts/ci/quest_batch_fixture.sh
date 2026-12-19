@@ -252,6 +252,17 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const cli = spawnSync('node', [path, 'next', '--state', JSON.stringify(st(one, [], { budget: { max_usd: null, max_agents: 500, max_minutes: 100 } })), '--started-at', '2026-01-01T09:00:00Z', '--now', '2026-01-01T09:40:00Z'], { encoding: 'utf8' })
   check('#165 next CLI: --started-at and --now give budget_share.minutes 60', cli.status === 0 && JSON.parse(cli.stdout).start[0].budget_share.minutes === 60, cli)
 }
+{
+  // #165: a run time limit with no valid times never turns off silently: next stops with exit 2
+  const one = [{ n: 1, start: 'plan' }]
+  const stt = JSON.stringify(st(one, [], { budget: { max_usd: null, max_agents: 500, max_minutes: 100 } }))
+  const miss = spawnSync('node', [path, 'next', '--state', stt, '--started-at', '2026-01-01T09:00:00Z'], { encoding: 'utf8' })
+  check('#165 next CLI: max_minutes set and --now missing -> exit 2', miss.status === 2, miss)
+  const badNow = spawnSync('node', [path, 'next', '--state', stt, '--started-at', '2026-01-01T09:00:00Z', '--now', 'bad'], { encoding: 'utf8' })
+  check('#165 next CLI: max_minutes set and --now bad -> exit 2', badNow.status === 2, badNow)
+  const noLimit = spawnSync('node', [path, 'next', '--state', JSON.stringify(st(one, [], {})), '--started-at', 'bad'], { encoding: 'utf8' })
+  check('#165 next CLI: no max_minutes and a bad --started-at -> exit 0', noLimit.status === 0, noLimit)
+}
 console.log(`quest batch fixture: ${n - fails}/${n} checks passed`)
 process.exit(fails ? 1 : 0)
 JS

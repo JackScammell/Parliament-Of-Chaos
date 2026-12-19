@@ -415,7 +415,7 @@ says. Then print one more line:
 and `budget.max_agents` of the resolved charter (defaults 250 and 500). <c> is `no limit` when
 both `budget.max_usd` keys are null, `off (no prices)` when a key is set and `call_usd` is null,
 and else `$<x> a quest, $<y> a run` (`none` for a key that is null). On the next line, print
-the launch warnings that the run also prints (`docs/quest.md` "Agent and cost limits"): a cost
+the launch warnings that the run also prints (`docs/quest.md` "Agent, cost and time limits"): a cost
 limit with no prices, or a cost limit below one round of calls or below the build start
 (for `budget.max_usd`: one round, or the build start, for each issue of the run, or for one issue with `--sequential`).
 `<t>` is `no limit` when both `budget.max_minutes` keys are null, else `<x> min a quest, <y> min a run` (`none` for a key that is null; #165).
@@ -896,9 +896,11 @@ same for the whole run. Display only (#183).
       `detail` and item 0 above. Do not show the step 7a cost line again. Print one line,
       "Relaunch #<n>: defaults accepted" or "Relaunch #<n>: posting the plan for
       answers". `budget.max_agents_per_quest` counts the whole issue: pass `used.quest` = the
-      `use` of the first run, so the relaunch goes on with that count (#171).
+      `use` of the first run, so the relaunch goes on with that count (#171). Pass a null `use.minutes` as 0 (#165).
    7a. In a batch, the relaunch `budget_share` is the `share` of the first flow of the issue minus the `use` of its result
-      (agents and USD, never below 0; USD stays null when it is null). Record it as the `share` of the new flow.
+      (agents and USD, never below 0; USD stays null when it is null). Set `budget_share.minutes` again for the relaunch:
+      `budget.max_minutes` minus the whole minutes from the start time of the batch in Step 5 (not the new one) to now, never
+      below 0, and null when `budget.max_minutes` is null (#165). Record it as the `share` of the new flow.
       Keep the `stop_after` of the first workflow (`'plan'`, or null with `--parallel`). The new `run_stamp` and
       start time belong to this issue only: pass the stamp to each later workflow of the issue, and use both for its
       quest log (item 2). The lock keeps the run-1 stamp.
