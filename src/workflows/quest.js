@@ -1879,8 +1879,10 @@ function mark(q, r) {
   const a = secs(r.started_at)
   const b = secs(r.at)
   // A stamp that ends before it starts, or that is more than a day from the clock, is shown but never moves the clock (one bad agent stamp must not stop every quest).
-  const ref = clock.now !== null ? clock.now : clock.start
-  const bad = a !== null && b !== null && (b < a || (ref !== null && (Math.abs(a - ref) > MINUTES_CEILING * 60 || Math.abs(b - ref) > MINUTES_CEILING * 60)))
+  // The first stamp of a batch workflow has no clock yet: the run stamp is its reference. A long batch can launch a workflow days later, so that check allows a week.
+  const ref = clock.now !== null ? clock.now : clock.start !== null ? clock.start : stampSecs
+  const far = clock.now === null && clock.start === null ? FIRST_STAMP_RANGE : MINUTES_CEILING * 60
+  const bad = a !== null && b !== null && (b < a || (ref !== null && (Math.abs(a - ref) > far || Math.abs(b - ref) > far)))
   if (bad && !clock.badWarned) { clock.badWarned = true; launchWarn('a time stamp from an agent is out of range; the time limits ignore it') }
   if (a !== null && b !== null && !bad) {
     clock.now = clock.now === null ? Math.max(a, b) : Math.max(clock.now, a, b)
@@ -1925,14 +1927,18 @@ function questUse(q) {
 // The script has no clock. Time comes only from the started_at / at stamps of the stage-level agents (mark).
 // clock.start: the first stamp of the run (the run_stamp before a workflow of a batch; the first started_at with budget_share).
 const clock = { start: null, now: null }
+// The run stamp in seconds (UTC, set by the command), or null when it is not a time.
+const stampSecs = (() => {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})$/.exec(runStamp)
+  return m ? secs(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00Z`) : null
+})()
+const FIRST_STAMP_RANGE = 7 * 86400
 const runMinutesMax = A.budget_share ? (A.budget_share.minutes === undefined ? null : A.budget_share.minutes) : C.budget.max_minutes
 const timeLimitsSet = runMinutesMax !== null || C.budget.max_minutes_per_quest !== null
 // Before a batch of workflows (#171) the run clock starts at the run stamp (UTC, set by the command).
 if (!A.budget_share && timeLimitsSet) {
-  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})$/.exec(runStamp)
-  const c = m ? secs(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00Z`) : null
-  if (c === null) launchWarn('charter: a time limit is set, but args.run_stamp is not a stamp; the run time limit starts at the first agent time')
-  else clock.start = c
+  if (stampSecs === null) launchWarn('charter: a time limit is set, but args.run_stamp is not a stamp; the run time limit starts at the first agent time')
+  else clock.start = stampSecs
 }
 function usedQuestMinutes() { return A.used && A.used.quest && Number.isFinite(A.used.quest.minutes) ? A.used.quest.minutes : 0 }
 // The minutes of quest q on its own clock: the carried minutes plus the stamps of this workflow. null clock = 0 elapsed.

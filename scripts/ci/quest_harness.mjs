@@ -6015,6 +6015,14 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
     const r = await run(ONE, MIN30, [[/build: implement$/, { ok: true, head_sha: H1, started_at: '2099-01-01T00:00:00Z', at: '2099-01-01T00:10:00Z' }]])
     check('#165 clock: the quest is not stopped by a 2099 stamp, and the run warns once', r.q(1).result === 'handed-over' && r.res.warnings.filter(w => /out of range/.test(w)).length === 1, [r.q(1).result, r.res.warnings])
   }])
+  cases_.push(['#165 clock: a wrong first stamp of a batch workflow does not switch the limits off', async () => {
+    const share = { budget_share: { usd: null, agents: 1000, minutes: 30 } }
+    const bad = { started_at: '2099-01-01T00:00:00Z', at: '2099-01-01T00:10:00Z' }
+    const r = await run(ONE, { budget: { max_minutes: 240 } }, [[/worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false, stash: [], ...bad }], IMPL('09:00', '09:40')], share)
+    check('#165 clock: after a 2099 first stamp, a batch workflow still stops at its limit and warns once', r.q(1).result === 'time' && r.res.warnings.filter(w => /out of range/.test(w)).length === 1, [r.q(1).result, r.res.warnings])
+    const late = await run(ONE, { budget: { max_minutes: 240 } }, [[/build: implement$/, { ok: true, head_sha: H1, started_at: '2026-01-04T09:00:00Z', at: '2026-01-04T09:40:00Z' }]], share)
+    check('#165 clock: a batch workflow that starts 3 days after the run stamp keeps its time limit', late.q(1).result === 'time' && !late.res.warnings.some(w => /out of range/.test(w)), [late.q(1).result, late.res.warnings])
+  }])
   cases_.push(['#165 result use.minutes: a finished quest does not count later quests', async () => {
     const two = [{ n: 1 }, { n: 2 }]
     const r = await run(two, {}, [[/#1 build: implement$/, Object.assign({ ok: true, head_sha: H1 }, TS('09:00', '09:20'))], [/#2 build: implement$/, Object.assign({ ok: true, head_sha: H1 }, TS('11:00', '12:30'))]], { sequential: true })
