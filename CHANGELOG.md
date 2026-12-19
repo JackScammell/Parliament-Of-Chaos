@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.46.0] - 2026-12-19
+
 ### Added
 
 - **/chaos:quest: time limits for one issue and for the whole run (#165).** The charter has two new keys, `budget.max_minutes` and `budget.max_minutes_per_quest` (both `null` = off, at most 1440). The quest checks the time at the check points of the agent and cost limits and stops with the reason `time`. In the build stage, when no pull request exists, the reviewers read the head one more time with no fix, and the quest opens a draft pull request with the open findings (or ships as usual on a pass). A wait for the review bot never runs past the time that is left. The status line after each stage shows the minutes of the issue and of the run. `quest_batch.mjs next` takes `--started-at` and `--now` and passes `budget_share.minutes` and `used.quest.minutes` to each workflow.
@@ -1802,6 +1804,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.46.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.45.0...v1.46.0
 [1.45.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.44.0...v1.45.0
 [1.44.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.43.0...v1.44.0
 [1.43.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.42.0...v1.43.0
