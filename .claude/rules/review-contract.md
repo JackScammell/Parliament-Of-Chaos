@@ -212,7 +212,7 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    builder = the builders and code fixers, wait = the Haiku calls, read = the Opus bot reads,
    mechanics = the Sonnet calls at effort low, review = every other call (the session model).
    The run uses these prices for its cost limits (`budget.*` in the charter, `docs/quest.md`
-   "Agent and cost limits").
+   "Agent, cost and time limits").
 
 ## Machine block
 

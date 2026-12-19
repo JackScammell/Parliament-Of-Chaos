@@ -411,13 +411,14 @@ an upper bound when `Explore` runs on a smaller model. The estimate is advisory 
 
 Compute `call_usd` for the `args` object as `review-contract.md` "Cost estimate" step 6
 says. Then print one more line:
-`Limits: <a> agents a quest, <b> a run; cost <c>.` <a> and <b> are `budget.max_agents_per_quest`
+`Limits: <a> agents a quest, <b> a run; cost <c>; time <t>.` <a> and <b> are `budget.max_agents_per_quest`
 and `budget.max_agents` of the resolved charter (defaults 250 and 500). <c> is `no limit` when
 both `budget.max_usd` keys are null, `off (no prices)` when a key is set and `call_usd` is null,
 and else `$<x> a quest, $<y> a run` (`none` for a key that is null). On the next line, print
-the launch warnings that the run also prints (`docs/quest.md` "Agent and cost limits"): a cost
+the launch warnings that the run also prints (`docs/quest.md` "Agent, cost and time limits"): a cost
 limit with no prices, or a cost limit below one round of calls or below the build start
 (for `budget.max_usd`: one round, or the build start, for each issue of the run, or for one issue with `--sequential`).
+`<t>` is `no limit` when both `budget.max_minutes` keys are null, else `<x> min a quest, <y> min a run` (`none` for a key that is null; #165).
 
 With `--sync-only`, estimate one sync for each issue (the worktree, the merge, the trial or the checks, and the push; the worst case adds one resolve call), and no plan, build or bot calls.
 
@@ -709,8 +710,8 @@ starts no agent:
   }],
   // Optional keys of one workflow of a batch (#171). Step 8 sets them; a plain run leaves them out.
   stop_after: null,                  // 'plan' (end after the plan), 'ship' (end after the PR is open) or null (the whole quest); one issue only
-  used: { quest: { calls: 0, usd: null }, run: { calls: 0, usd: null } },  // the use of the earlier workflows of this issue / of the run
-  budget_share: { usd: null, agents: 500 },  // this workflow's part of budget.max_usd and budget.max_agents
+  used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null } },  // the use of the earlier workflows of this issue / of the run
+  budget_share: { usd: null, agents: 500, minutes: null },  // this workflow's part of budget.max_usd and budget.max_agents; minutes = the run time left (budget.max_minutes), not split (#165)
   trial_in: null,                    // { status, skipped, head, skip_reason, flaky, line_ok } from the build workflow of this issue
   sweep: true,                       // false for every workflow of a batch but the first
   batch_branches: [],                // the branches of the other issues of the batch
@@ -752,8 +753,8 @@ stage file, and the `PostToolUse` hook shows it in the tab title
 **One workflow for each issue** (#171). A batch of more than one issue (not counting skipped and parked issues) runs as
 separate workflows, so each issue has its own limit of about 6 agents at a time. The
 command (the main session) schedules them. Run
-`node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" next --state <state file>` after each
-workflow returns. When `node` is missing, the helper exits 2, or the helper prints nothing or text that is not JSON, print one line
+`node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" next --state <state file> --started-at <started_at> --now <now>` after each
+workflow returns. `<started_at>` is the `started_at` of Step 5, and `<now>` is the output of `date -u +%Y-%m-%dT%H:%M:%SZ`, which you run just before each `next` call (#165). When `node` is missing, the helper exits 2, or the helper prints nothing or text that is not JSON, print one line
 ("quest_batch.mjs cannot run: the batch runs as one workflow") and use the old call below. The same call
 runs a batch of one issue, `--sequential` and `--sync-only` (nothing to plan or build, so nothing to schedule; each
 issue still carries its `base` and `stack_on`).
@@ -766,7 +767,7 @@ Call the **Workflow** tool with:
 For a batch of more than one issue, without `--sequential` and `--sync-only`:
 
 1. **Plan wave.** Write the state file `<work_dir>/batch-<run_stamp>.json` (with `umask 077`) (`mode`, `append_only` from the charter `batch.append_only`,
-   `budget` = `{ max_usd, max_agents }` from the charter, `issues` with each start stage of step 7b, and
+   `budget` = `{ max_usd, max_agents, max_minutes }` from the charter, `issues` with each start stage of step 7b, and
    `flows` = the workflows so far, each with `n`, `kind`, `status`, `result` and its `share`).
    Call `quest_batch.mjs next`. Start every workflow in its `start` list at the same time, in the
    background, one Workflow call for each, with `issues` = that one issue, the `stop_after`, `used`,
@@ -797,6 +798,9 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`:
    below a child that did not start gets a `waits` line too, and `next` returns `done` when nothing runs. Print
    `waits` lines from `next` in the final summary.
 4. **Limits.** `next` computes `budget_share` and `used`. The sum of the shares never goes above the charter limit.
+   The time is not split: `budget_share.minutes` is `budget.max_minutes` minus the whole minutes from `--started-at` to `--now`
+   (null with no limit), and each workflow of the run gets that whole time left. `used.quest.minutes` is the sum of the
+   `use.minutes` of the earlier workflows of the same issue (a null counts as 0). Pass both keys on to the workflow (#165).
 5. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack.
 
 Quest never merges a stacked pull request into the parent branch, and never auto-merges it while the parent pull
@@ -825,6 +829,9 @@ A `planned` result is final when its line is in `waits`: do items 1 to 7 for it 
 Each quest also has `timings`: `{ stages: [{ stage, start, end, minutes }] }` for the stages that
 reported times (plan, build, ship, bot, after), or null when the times could not be read.
 Display only.
+
+Each quest also has `use: { calls, usd, minutes }`: `minutes` is the whole quest-clock minutes of this workflow only
+(null when no agent returned a time), never the minutes carried in `used.quest.minutes` (#165).
 
 Each quest also has `agents`: `{ calls, usd, stages: { <stage>: { calls, usd } } }`, the agent
 calls of the quest and their estimated USD (null with no `call_usd`). `usd_estimate` is the
@@ -889,9 +896,11 @@ same for the whole run. Display only (#183).
       `detail` and item 0 above. Do not show the step 7a cost line again. Print one line,
       "Relaunch #<n>: defaults accepted" or "Relaunch #<n>: posting the plan for
       answers". `budget.max_agents_per_quest` counts the whole issue: pass `used.quest` = the
-      `use` of the first run, so the relaunch goes on with that count (#171).
+      `use` of the first run, so the relaunch goes on with that count (#171). Pass a null `use.minutes` as 0 (#165).
    7a. In a batch, the relaunch `budget_share` is the `share` of the first flow of the issue minus the `use` of its result
-      (agents and USD, never below 0; USD stays null when it is null). Record it as the `share` of the new flow.
+      (agents and USD, never below 0; USD stays null when it is null). Set `budget_share.minutes` again for the relaunch:
+      `budget.max_minutes` minus the whole minutes from the start time of the batch in Step 5 (not the new one) to now, never
+      below 0, and null when `budget.max_minutes` is null (#165). Record it as the `share` of the new flow.
       Keep the `stop_after` of the first workflow (`'plan'`, or null with `--parallel`). The new `run_stamp` and
       start time belong to this issue only: pass the stamp to each later workflow of the issue, and use both for its
       quest log (item 2). The lock keeps the run-1 stamp.
@@ -1173,7 +1182,8 @@ same for the whole run. Display only (#183).
    and print its lines. The script checks the PR state itself: it does not trust
    the workflow result. A non-zero exit prints one line ("The cleanup failed:
    <stderr>") and the command goes on.
-8. Print `agent_calls`, `usd_estimate` (as `about $<x>`; leave it out when it is null) and
+8. Print `agent_calls`, `usd_estimate` (as `about $<x>`; leave it out when it is null), the run
+   minutes (`date -u +%Y-%m-%dT%H:%M:%SZ` now minus `started_at`, as `<m> min`) and
    the run id on one line.
 9. Say: "Details for each quest (worktree, issue folder, plan comment links,
    Known limits ids, and the builder with its model and call count) are in the

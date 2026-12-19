@@ -57,6 +57,12 @@ positive-int charter batch:\n  max_issues: true
 positive-int charter merge:\n  max_bot_rounds: 0
 positive-int charter loops:\n  max_fix_rounds: 2.5\nreview:\n  max_mutations: 0
 mutations-ceiling charter review:\n  max_mutations: 16
+# #165: the time limits are null or a positive whole number of minutes, at most 1440.
+CLEAN charter budget:\n  max_minutes: null\n  max_minutes_per_quest: 90
+positive-int charter budget:\n  max_minutes: 0
+positive-int charter budget:\n  max_minutes_per_quest: "60"
+positive-int charter budget:\n  max_minutes: true
+minutes-ceiling charter budget:\n  max_minutes: 2000
 # Values from the ENUM_KEYS literal of quest.js.
 CLEAN charter merge:\n  method: rebase\nplan:\n  open_questions: build_on_defaults
 enum charter merge:\n  method: squish

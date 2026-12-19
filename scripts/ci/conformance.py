@@ -2423,12 +2423,15 @@ CHARTER_POSITIVE_INT = (
 CHARTER_TEMPLATE_TRIAL = {"trial.mode": "checks", "trial.screenshots": "release"}
 CHARTER_TRIAL_HOST_LISTS = ("trial.allow_hosts", "trial.outside_hosts", "trial.deny_hosts")
 CHARTER_MAX_MUTATIONS = 15
+# #165: the time limits are null or a positive whole number of minutes, at most one day.
+CHARTER_MINUTE_KEYS = ("budget.max_minutes", "budget.max_minutes_per_quest")
+CHARTER_MAX_MINUTES = 1440
 CHARTER_MERGE_WHEN = ("plain_approve", "known_limits")
 # Every code charter_errors() can report; the probe corpus names them.
 CHARTER_ERROR_CODES = frozenset({
     "yaml", "not-mapping", "version", "unknown-key", "removed-key",
     "allowed-type", "template-allowed", "merge-when", "positive-int",
-    "mutations-ceiling", "enum", "trial-enum", "template-trial",
+    "mutations-ceiling", "minutes-ceiling", "enum", "trial-enum", "template-trial",
 })
 _ENUM_KEYS_RE = re.compile(r"\bconst\s+ENUM_KEYS\s*=\s*\{([^{}]*)\}")
 _ENUM_ENTRY_RE = re.compile(r"'([\w.]+)'\s*:\s*\[([^\]]*)\]")
@@ -2552,16 +2555,18 @@ def charter_errors(
         for key in CHARTER_TRIAL_HOST_LISTS:
             if values.get(key) not in (None, []):
                 out.append(("template-trial", f"{key} must be an empty list in the setup-charter template: it ships no host names"))
-    for key in CHARTER_POSITIVE_INT + ("merge.max_bot_rounds",):
+    for key in CHARTER_POSITIVE_INT + ("merge.max_bot_rounds",) + CHARTER_MINUTE_KEYS:
         if key not in values:
             continue
         v = values[key]
-        if key == "merge.max_bot_rounds" and v is None:
+        if (key == "merge.max_bot_rounds" or key in CHARTER_MINUTE_KEYS) and v is None:
             continue
         if isinstance(v, bool) or not isinstance(v, int) or v <= 0:
             out.append(("positive-int", f"{key} must be a positive whole number, found {v!r}"))
         elif key == "review.max_mutations" and v > CHARTER_MAX_MUTATIONS:
             out.append(("mutations-ceiling", f"review.max_mutations {v} is above the ceiling of {CHARTER_MAX_MUTATIONS}"))
+        elif key in CHARTER_MINUTE_KEYS and v > CHARTER_MAX_MINUTES:
+            out.append(("minutes-ceiling", f"{key} {v} is above the ceiling of {CHARTER_MAX_MINUTES} minutes"))
     return out
 
 
