@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Tests for src/changelog/changelog.py (#323). Run by changelog_fixture.sh.
+Made-up data in temporary git repositories; no network. Prints FAIL lines; exit 1 on a failure."""
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = sys.argv[1]
+TOOL = ROOT + "/src/changelog/changelog.py"
+MARK = "<!-- chaos:changelog-entries v1 -->\n"
+BASE = ("# Changelog\n\n## [Unreleased]\n\n## [1.1.0] - 2026-01-01\n\n### Fixed\n\n- old fix\n\n"
+        "[1.1.0]: https://example.test/r/compare/v1.0.0...v1.1.0\n[1.0.0]: https://example.test/r/releases/tag/v1.0.0\n")
+ENV = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+           GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.test", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.test")
+fails = 0
+
+
+def bad(name, why):
+    global fails
+    fails += 1
+    print("FAIL changelog.py: %s: %s" % (name, why))
+
+
+def ok(cond, name, why=""):
+    if not cond:
+        bad(name, why)
+
+
+def put(root, rel, data):
+    p = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "wb") as fh:
+        fh.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+
+
+def repo(cl=BASE, entries=None, readme=MARK + "# x\n"):
+    d = tempfile.mkdtemp(prefix="cltest-")
+    put(d, "CHANGELOG.md", cl)
+    if readme is not None:
+        put(d, "changelog.d/README.md", readme)
+    for n, t in (entries or {}).items():
+        put(d, "changelog.d/" + n, t)
+    return d
+
+
+def snap(d):
+    out = {}
+    for base, _, files in os.walk(d):
+        if ".git" in base.split(os.sep):
+            continue
+        for f in files:
+            p = os.path.join(base, f)
+            out[os.path.relpath(p, d)] = b"<link>" if os.path.islink(p) else open(p, "rb").read()
+    return out
+
+
+def run(d, *args):
+    p = subprocess.run(["python3", TOOL] + list(args) + ["--root", d], capture_output=True, text=True)
+    return p.returncode, p.stdout, p.stderr
+
+
+def join(d, v="1.2.0", date="2026-02-02", *extra):
+    return run(d, "join", "--version", v, "--date", date, *extra)
+
+
+def cl(d):
+    return open(d + "/CHANGELOG.md", encoding="utf-8").read()
+
+
+def git(d, *a):
+    return subprocess.run(["git", "-C", d] + list(a), capture_output=True, text=True, env=ENV)
+
+
+def sec(text, v):
+    s = text.index("## [%s]" % v)
+    e = text.find("\n## [", s + 1)
+    return text[s:e if e > 0 else len(text)]
+
+
+tmp = []
+def R(*a, **k):
+    d = repo(*a, **k)
+    tmp.append(d)
+    return d
+
+
+# 1. merge case, and the old way as a control
+def two_branches(files):
+    d = R(); git(d, "init", "-q", "-b", "main"); git(d, "add", "-A"); git(d, "commit", "-qm", "base")
+    for b, (rel, fn) in zip("ab", files):
+        git(d, "checkout", "-q", "-b", b, "main")
+        fn(d, rel)
+        git(d, "add", "-A"); git(d, "commit", "-qm", b)
+    git(d, "checkout", "-q", "main")
+    return d
+
+new_file = lambda d, rel: put(d, rel, "- entry %s\n" % rel)
+old_way = lambda d, rel: put(d, "CHANGELOG.md", BASE.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Fixed\n\n- %s\n" % rel))
+d = two_branches([("changelog.d/1.fixed.md", new_file), ("changelog.d/2.fixed.md", new_file)])
+ok(git(d, "merge", "-q", "a", "-m", "ma").returncode == 0 and git(d, "merge", "-q", "b", "-m", "mb").returncode == 0, "merge case", "two entry files conflict")
+d = two_branches([("x", old_way), ("y", old_way)])
+git(d, "merge", "-q", "a", "-m", "ma")
+ok(git(d, "merge", "-q", "b", "-m", "mb").returncode != 0, "merge control", "the old way did not conflict")
+
+# 2. a release while a PR is open
+d = R(entries={"1.fixed.md": "- one\n"}); git(d, "init", "-q", "-b", "main"); git(d, "add", "-A"); git(d, "commit", "-qm", "base")
+git(d, "checkout", "-q", "-b", "a"); put(d, "changelog.d/2.added.md", "- two\n"); git(d, "add", "-A"); git(d, "commit", "-qm", "a")
+git(d, "checkout", "-q", "main"); ok(join(d)[0] == 0, "release with open PR", "join failed"); git(d, "add", "-A"); git(d, "commit", "-qm", "rel")
+ok(git(d, "merge", "-q", "a", "-m", "m").returncode == 0, "release with open PR", "merge conflicts")
+ok(os.path.exists(d + "/changelog.d/2.added.md") and not os.path.exists(d + "/changelog.d/1.fixed.md"), "release with open PR", "wrong files left")
+
+# 3. release case: headings, order, multi-line items, no last newline, link, files, version sync
+multi = "- **Multi (#9).** Line one\n  line two\n\n  paragraph\n- second item\n"
+d = R(entries={"10.fixed.md": "- ten", "9.fixed.md": multi, "5.security.md": "- sec\n", "7.added.md": "- add\n", "slug-b.changed.md": "- chg\n"})
+c, o, e = join(d)
+t = cl(d)
+ok(c == 0, "release", e)
+s = sec(t, "1.2.0")
+heads = [l for l in s.splitlines() if l.startswith("### ")]
+ok(heads == ["### Added", "### Changed", "### Fixed", "### Security"], "release", "headings %r" % heads)
+ok("- **Multi (#9).** Line one\n  line two\n\n  paragraph\n- second item\n- ten\n" in s, "release", "item text or order")
+ok(t.index("## [1.2.0]") < t.index("## [1.1.0]") and t.index("## [Unreleased]") < t.index("## [1.2.0]"), "release", "section order")
+ok("[1.2.0]: https://example.test/r/compare/v1.1.0...v1.2.0\n[1.1.0]:" in t, "release", "link")
+ok(sorted(snap(d)) == ["CHANGELOG.md", "changelog.d/README.md"], "release", "files left: %s" % sorted(snap(d)))
+spec = importlib.util.spec_from_file_location("conformance", ROOT + "/scripts/ci/conformance.py")
+conf = importlib.util.module_from_spec(spec); sys.modules["conformance"] = conf; spec.loader.exec_module(conf)
+import json
+put(d, ".claude-plugin/plugin.json", json.dumps({"version": "1.2.0"}))
+put(d, ".claude-plugin/marketplace.json", json.dumps({"metadata": {"version": "1.2.0"}, "plugins": [{"name": conf.PRIMARY_PLUGIN_NAME, "version": "1.2.0"}]}))
+rep = conf.Report(); conf.check_version_sync(__import__("pathlib").Path(d), rep)
+ok(not rep.rows, "release", "version sync: %r" % rep.rows)
+
+# 4. no loss and second runs
+d = R(cl=BASE.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Added\n\n- from unreleased\n"), entries={"1.added.md": "- from file\n"})
+join(d); s = sec(cl(d), "1.2.0")
+ok("- from unreleased\n- from file\n" in s and "from unreleased" not in cl(d).split("## [1.2.0]")[0], "unreleased moves", s)
+put(d, "changelog.d/2.fixed.md", "- later\n")
+c, _, e = join(d, "1.2.0", "2026-03-03"); t = cl(d)
+ok(c == 0 and t.count("## [1.2.0]") == 1 and "## [1.2.0] - 2026-03-03" in t and t.count("[1.2.0]:") == 1 and "- later" in sec(t, "1.2.0"), "second join adds", e)
+before = snap(d); c, o, _ = join(d, "1.2.0", "2026-03-03")
+ok(c == 0 and snap(d) == before, "second join, nothing, same date", "bytes changed")
+c, _, _ = join(d, "1.2.0", "2026-04-04")
+ok(c == 0 and "## [1.2.0] - 2026-04-04" in cl(d), "second join, nothing, new date")
+# a stop between write and delete
+d = R(entries={"1.fixed.md": "- once\n"}); keep = snap(d)
+join(d); put(d, "changelog.d/1.fixed.md", "- once\n"); c, _, _ = join(d)
+ok(c == 0 and cl(d).count("- once") == 1 and not os.path.exists(d + "/changelog.d/1.fixed.md"), "stop between write and delete")
+# prefix and other heading
+d = R(entries={"1.fixed.md": "- old fix extended\n", "2.added.md": "- old fix\n"}); join(d, "1.1.0", "2026-01-01")
+s = sec(cl(d), "1.1.0")
+ok("- old fix\n- old fix extended\n" in s and "### Added\n\n- old fix\n" in s, "prefix and heading", s)
+# same item twice; item in an older section
+d = R(entries={"1.fixed.md": "- same\n", "2.fixed.md": "- same\n", "3.fixed.md": "- old fix\n"})
+c, _, e = join(d); s = sec(cl(d), "1.2.0")
+ok(c == 0 and s.count("- same") == 1 and "1.fixed.md" in e and "2.fixed.md" in e and "older section [1.1.0]" in e and "- old fix" in s, "duplicates", e)
+# no link to copy
+d = R(cl="# C\n\n## [Unreleased]\n", entries={"1.fixed.md": "- x\n"}); c, _, e = join(d)
+ok(c == 0 and e.count("warning:") == 1 and "## [1.2.0] - 2026-02-02" in cl(d), "no compare link", e)
+
+# 5. refusals: exit 1 and no byte changes
+cases = [
+    ("bad name", {"Bad.fixed.md": "- x\n"}), ("bad type", {"1.oops.md": "- x\n"}), ("empty", {"1.fixed.md": ""}),
+    ("not utf-8", {"1.fixed.md": b"- \xff\n"}), ("bom", {"1.fixed.md": b"\xef\xbb\xbf- x\n"}), ("crlf", {"1.fixed.md": "- x\r\n"}),
+    ("heading line", {"1.fixed.md": "- x\n### H\n"}), ("first line", {"1.fixed.md": "x\n"}), ("other file", {"notes.txt": "x"}),
+    ("subfolder", {"sub/1.fixed.md": "- x\n"}),
+]
+for name, ent in cases + [("good entry, bad version", {"1.fixed.md": "- x\n"}), ("good entry, bad date", {"1.fixed.md": "- x\n"})]:
+    d = R(entries=ent); b = snap(d)
+    args = {"good entry, bad version": ("1.2", "2026-02-02"), "good entry, bad date": ("1.2.0", "2026-02-30")}.get(name, ("1.2.0", "2026-02-02"))
+    c, _, _ = join(d, *args)
+    ok(c == 1 and snap(d) == b, "refusal: " + name, "exit %s or files changed" % c)
+    if name in dict(cases):
+        c2, _, e2 = run(d, "check"); ok(c2 == 1 and "error:" in e2, "check: " + name, "check passed")
+d = R(); b = snap(d); ok(join(d)[0] == 1 and snap(d) == b, "refusal: no entries")
+d = R(cl=BASE.replace("\n[1.1.0]:", "## [1.0.0] - 2025-01-01\n\n### Added\n\n- first\n\n[1.1.0]:", 1), entries={"1.fixed.md": "- x\n"}); b = snap(d); ok(join(d, "1.0.0")[0] == 1 and snap(d) == b, "refusal: older version")
+d = R(cl=BASE.replace("## [Unreleased]\n", "## [Unreleased]\n\nstray line\n"), entries={"1.fixed.md": "- x\n"}); b = snap(d)
+ok(join(d)[0] == 1 and snap(d) == b, "refusal: stray line")
+d = R(readme="# no marker\n", entries={"1.fixed.md": "- x\n"}); b = snap(d); ok(join(d)[0] == 1 and snap(d) == b, "refusal: no marker")
+d = R(entries={"1.fixed.md": "- x\n"}); out = tempfile.mkdtemp(prefix="cltest-"); tmp.append(out)
+put(out, "1.fixed.md", "- x\n"); shutil.rmtree(d + "/changelog.d"); os.symlink(out, d + "/changelog.d"); b = snap(d); bo = snap(out)
+ok(join(d)[0] == 1 and snap(d) == b and snap(out) == bo, "refusal: symlinked folder")
+d = R(entries={"1.fixed.md": "- x\n"}); os.symlink("/dev/null", d + "/changelog.d/2.fixed.md"); ok(run(d, "check")[0] == 1, "refusal: symlinked entry")
+d = R(entries={"1.fixed.md": "- x\n"}); b = snap(d); c, o, _ = join(d, "1.2.0", "2026-02-02", "--dry-run")
+ok(c == 0 and snap(d) == b and "1.fixed.md" in o and "## [1.2.0]" in o, "dry run", o)
+
+for d in tmp:
+    shutil.rmtree(d, ignore_errors=True)
+sys.exit(1 if fails else 0)

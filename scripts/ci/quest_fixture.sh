@@ -162,4 +162,5 @@ bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1
 bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1
 bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1
 bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1
+bash "$SCRIPT_DIR/changelog_fixture.sh" || FAIL=1
 exit "$FAIL"
