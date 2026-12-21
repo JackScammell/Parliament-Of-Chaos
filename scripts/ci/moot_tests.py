@@ -376,7 +376,8 @@ def summarise(name, logs, extra_issues=(), pages=False, total=None):
     for n in extra_issues:
         json.dump([[]], open(os.path.join(d, "comments-%d.json" % n), "w"))
     for n, raw in logs.items():
-        cs = [comment(raw)] if raw is not None else []
+        # A list of (created_at, log) pairs gives several logs; a created_at of None gives no time, a log of None an unreadable log.
+        cs = [comment(lg, at=at, body=junk if lg is None else None) if at is not None else dict(comment(lg), created_at=None) for at, lg in raw] if isinstance(raw, list) else [comment(raw)] if raw is not None else []
         json.dump([cs[:1], cs[1:]] if pages else [cs], open(os.path.join(d, "comments-%d.json" % n), "w"))
     r = subprocess.run([sys.executable, os.path.join(root, "src", "moot", "moot.py"), "summarise", "--issues", os.path.join(d, "issues.json"),
                         "--comments-dir", d, "--since", "2026-01-01", "--until", "2026-01-08"], capture_output=True, text=True, cwd=work)
@@ -385,16 +386,16 @@ def summarise(name, logs, extra_issues=(), pages=False, total=None):
 s, codes = summarise("a", {1: L(1), 2: L(2, fallbacks={"grumpy-a": 1}), 3: L(3, "stopped", "workflow-error"), 4: L(4, "error", "workflow-error"),
                           5: L(5, loops=LP("plan", 1, "all-approve")), 6: L(6, loops=LP("build", 2, "all-approve")), 7: L(7, loops=LP("build", 1, "needs-answers")),
                           8: L(8, "handed-over", "bot-cap", loops=LP("bot_fix", 6, "not-converged")), 9: None, 10: L(10, "handed-over", "no-bot")}, extra_issues=(11,), pages=True)
-check("summarise: reviewer_runs has no value for logs without the key", s["reviewer_runs"] == {"quests": 0, "total": 0, "median": None, "mean": None}, s["reviewer_runs"])
+check("summarise: reviewer_runs has no value for logs without the key", s["reviewer_runs"] == {"runs": 0, "total": 0, "median": None, "mean": None}, s["reviewer_runs"])
 sr, _ = summarise("rr", {1: L(1, runs=10), 2: L(2, runs=5), 3: L(3, runs=2), 4: L(4)})
-check("summarise: reviewer_runs counts only logs with a value", sr["reviewer_runs"] == {"quests": 3, "total": 17, "median": 5, "mean": 5.7}, sr["reviewer_runs"])
+check("summarise: reviewer_runs counts only logs with a value", sr["reviewer_runs"] == {"runs": 3, "total": 17, "median": 5, "mean": 5.7}, sr["reviewer_runs"])
 sz, _ = summarise("rr0", {1: L(1, runs=0), 2: L(2, runs=1), 3: L(3)})
 check("summarise: a log with reviewer_runs 0 is left out, like a log without the key",
-      sz["reviewer_runs"] == {"quests": 1, "total": 1, "median": 1, "mean": 1.0} and sz["quests"] == 3, sz)
+      sz["reviewer_runs"] == {"runs": 1, "total": 1, "median": 1, "mean": 1.0} and sz["quests"] == 3, sz)
 sz2, _ = summarise("rrz", {1: L(1, runs=10), 2: L(2, runs=5), 3: L(3, runs=2), 4: L(4, runs=0), 5: L(5, runs=0)})
 check("summarise: reviewer_runs 0 logs do not change the median or the mean", sz2["reviewer_runs"] == sr["reviewer_runs"], sz2["reviewer_runs"])
 sz0, _ = summarise("rrz0", {1: L(1, runs=0)})
-check("summarise: only reviewer_runs 0 logs give no value", sz0["reviewer_runs"] == {"quests": 0, "total": 0, "median": None, "mean": None}, sz0["reviewer_runs"])
+check("summarise: only reviewer_runs 0 logs give no value", sz0["reviewer_runs"] == {"runs": 0, "total": 0, "median": None, "mean": None}, sz0["reviewer_runs"])
 sv, _ = summarise("rrev", {1: L(1, runs=7), 2: L(2, runs=8)})
 check("summarise: an even count gives the float median", sv["reviewer_runs"]["median"] == 7.5, sv["reviewer_runs"])
 check("summarise: quests and by_hand", s["quests"] == 9 and s["by_hand"] == [9, 11], s)
@@ -470,13 +471,54 @@ d = os.path.join(work, "hid"); os.makedirs(d)
 json.dump([{"number": 1, "stateReason": "COMPLETED"}], open(os.path.join(d, "issues.json"), "w"))
 json.dump([[comment(ok, at="2026-01-03T00:00:00Z"), comment(None, body=junk, at="2026-01-04T00:00:00Z")]], open(os.path.join(d, "comments-1.json"), "w"))
 hid = moot.summarise(os.path.join(d, "issues.json"), d, "2026-01-01", "2026-01-08")
-check("unreadable-log: a newer unreadable log puts the issue by hand and counts once", hid["by_hand"] == [1] and hid["unreadable"] == 1 and hid["quests"] == 0 and [p["code"] for p in hid["problems"]] == ["unreadable-log"], hid)
+check("unreadable-log: a newer unreadable log puts the issue by hand and counts once", hid["by_hand"] == [1] and hid["unreadable"] == 1 and hid["quests"] == 0 and [p["code"] for p in hid["problems"]] == ["slow-stage", "unreadable-log"] and hid["runs"]["total"] == 1 and hid["runs"]["issues"] == 1, hid)
 # an older unreadable log under a newer valid one: the quest counts, not by hand
 d = os.path.join(work, "newok"); os.makedirs(d)
 json.dump([{"number": 1, "stateReason": "COMPLETED"}], open(os.path.join(d, "issues.json"), "w"))
 json.dump([[comment(None, body=junk, at="2026-01-03T00:00:00Z"), comment(ok, at="2026-01-04T00:00:00Z")]], open(os.path.join(d, "comments-1.json"), "w"))
 nk = moot.summarise(os.path.join(d, "issues.json"), d, "2026-01-01", "2026-01-08")
 check("unreadable-log: an older unreadable log under a newer valid one counts the quest", nk["by_hand"] == [] and nk["quests"] == 1 and nk["unreadable"] == 1, nk)
+
+# #324: every readable log in the window counts as a run; the outcome of an issue comes from its newest log
+W = lambda day, h="00:00:00": "2026-01-%sT%sZ" % (day, h)
+B4 = "2025-12-31T23:59:59Z"
+s, codes = summarise("many", {
+    1: [(W("02"), L(1, "handed-over", "bot-cap", loops=LP("bot_fix", 6, "not-converged"), fallbacks={"grumpy-a": 1}, stages={"build": 600}, runs=4)),
+        (W("03"), L(1, "handed-over", "sync-cap", stages={"build": 1200}, runs=2)),
+        (W("04"), L(1, stages={"build": 1800}, runs=1))],
+    2: [(W("02"), L(2)), (W("03"), L(2))]}, pages=True)
+check("runs: outcomes and quests use the newest log of each issue", s["quests"] == 2 and s["outcomes"] == {"merged": 2} and s["clean_merges"] == 2 and s["known_limits"]["total"] == 0, s)
+check("runs: every log in the window is a run", s["runs"]["total"] == 5 and s["runs"]["issues"] == 2 and s["runs"]["outside_window"] == 0
+      and s["stop_reasons"] == {"bot-cap": 1, "sync-cap": 1, "approved": 3} and s["bot_cap"] == 1, s["runs"])
+check("runs: stages and reviewer_runs add every run", s["stages"]["build"] == {"count": 3, "median_minutes": 20.0, "max_minutes": 30.0}
+      and s["reviewer_runs"] == {"runs": 3, "total": 7, "median": 2, "mean": 2.3}, (s["stages"], s["reviewer_runs"]))
+check("runs: the loop of an earlier run counts", s["loops"]["bot_fix"]["not_converged"] == 1 and "loop-cap" in codes, s["loops"])
+check("runs: by_issue is most runs first, and repeat-runs names issue 1 only", s["runs"]["by_issue"] == [{"issue": 1, "runs": 3}, {"issue": 2, "runs": 2}]
+      and [p["detail"] for p in s["problems"] if p["code"] == "repeat-runs"] == [{"issues": [{"issue": 1, "runs": 3}]}], s["problems"])
+s, codes = summarise("win", {
+    1: [(B4, L(1, "handed-over", "bot-cap")), (W("01"), L(1, "handed-over", "sync-cap")), (W("08", "23:59:59"), L(1))],
+    2: [(B4, L(2, "handed-over", "bot-cap"))],
+    3: [(W("09"), L(3, "handed-over", "bot-cap")), (None, L(3, "handed-over", "bot-cap")), (W("05"), L(3, stages={"build": 60}, runs=3))],
+    4: [(W("02"), L(4)), (W("03"), L(4))],
+    5: [(B4, L(5)), (W("02"), L(5)), (W("03"), L(5))]})
+check("window: only the logs inside the window count, both ends included", s["runs"]["total"] == 7 and s["runs"]["outside_window"] == 5 and s["bot_cap"] == 0
+      and s["stop_reasons"] == {"sync-cap": 1, "approved": 6} and s["stages"]["build"]["count"] == 1 and s["reviewer_runs"]["runs"] == 1, s)
+check("window: an issue with only an old log has 0 runs but still counts once", {"issue": 2, "runs": 0} in s["runs"]["by_issue"] and s["runs"]["issues"] == 4
+      and s["quests"] == 5 and s["by_hand"] == [] and s["outcomes"] == {"handed-over": 2, "merged": 3}, s)
+check("window: equal runs sort by issue number, and 2 runs inside with 1 before do not fire repeat-runs",
+      [e["issue"] for e in s["runs"]["by_issue"][:3]] == [1, 4, 5] and [e["runs"] for e in s["runs"]["by_issue"]] == [2, 2, 2, 1, 0]
+      and "repeat-runs" not in codes, (s["runs"], codes))
+s, codes = summarise("fbrun", {1: [(W("02"), L(1, fallbacks={"grumpy-a": 1})), (W("03"), L(1, fallbacks={"grumpy-a": 1}))]})
+check("repeat-fallback: two runs of one issue do not fire it", s["fallbacks"] == {} and "repeat-fallback" not in codes, s["fallbacks"])
+s, codes = summarise("fbold", {1: [(W("02"), L(1, fallbacks={"grumpy-a": 1})), (W("03"), L(1))], 2: [(W("02"), L(2, fallbacks={"grumpy-a": 2})), (W("03"), L(2))]})
+check("repeat-fallback: a fallback only in an earlier run of 2 issues fires it", s["fallbacks"] == {"grumpy-a": 2} and "repeat-fallback" in codes, s["fallbacks"])
+s, codes = summarise("csrun", {1: [(W("02"), L(1, "handed-over", "bot-cap")), (W("03"), L(1, "handed-over", "bot-cap")), (W("04"), L(1))]})
+check("common-stop: two stopped runs of one issue fire it", [p["detail"] for p in s["problems"] if p["code"] == "common-stop"] == [{"reason": "bot-cap", "runs": 2}], s["problems"])
+NA = lambda n: L(n, "stopped", "needs-answers")
+s, codes = summarise("na1", {1: [(W("02"), NA(1)), (W("03"), L(1))], 2: [(W("02"), NA(2)), (W("03"), L(2))]})
+check("common-stop: needs-answers with a later log does not fire it, but stays in stop_reasons", "common-stop" not in codes and s["stop_reasons"]["needs-answers"] == 2, s)
+s, codes = summarise("na2", {1: [(W("02"), NA(1))], 2: [(W("02"), NA(2)), (W("03"), None)]})
+check("common-stop: needs-answers with no later readable log fires it", [p["detail"] for p in s["problems"] if p["code"] == "common-stop"] == [{"reason": "needs-answers", "runs": 2}], s["problems"])
 
 # discover
 def market(name, plugins, files=()):
