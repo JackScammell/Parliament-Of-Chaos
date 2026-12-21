@@ -90,7 +90,7 @@ The script runs these stages for each quest:
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
 | **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The builder and the fixers never use `git stash`. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. The build council does not run the checks that the trial runs. In build round 1 the trial ends before the reviewers start; from round 2 it runs beside them, and the trial-files step reads its result. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer has a written turn budget in its prompt: 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. The budget is advice, not a hard limit; `scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash` reports the turns and the check runs of each quest. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. With `plan.open_questions: build_on_defaults` and open questions, the body also has an "Open questions" section with each default. For a plan that has no defaults note, the agent posts one issue comment (#172). |
-| **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`) only when it pushed a new commit, or with `--force` when the bot gave no readable findings, when a fix round made no commit but left findings open, or for a resumed round-limit draft (see Resume). |
+| **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`) only when it pushed a new commit, or with `--force` when the bot gave no readable findings, when a fix round made no commit but left findings open, for a resumed round-limit draft (see Resume), or when it asks again after a failed bot run or after a `--force` comment that started no run. |
 | **After** | The script decides: merge when the charter allows it and the last trial passed on the pull request head, else hand over to a person (`after.request_review`). |
 
 **Models of the mechanical steps.** The log labels below show which steps run on which model
@@ -572,6 +572,10 @@ In the bot loop, after each bot review, in this order:
    - the pull request is merged or closed: the quest stops (`pr-merged` or
      `pr-closed`);
    - no matching run after 10 minutes: the re-run rule below;
+   - the newest matching run failed (its conclusion is `failure`, `timed_out` or
+     `startup_failure`, not `cancelled`) after the grace slice: the re-run rule
+     below. A person can cancel a run on purpose, and GitHub cancels a waiting
+     run when a newer comment on the same pull request starts a run;
    - every matching run has completed with no review, for the first time in
      this wait: one grace slice of 5 minutes, which does not return early for
      completed runs. When every matching run has completed again after the
@@ -585,13 +589,17 @@ In the bot loop, after each bot review, in this order:
      decides nothing from it and runs one more slice;
    - else: one more slice.
 
-   Without a rerun comment, a later slice counts issue_comment runs from the
-   start of the first slice, not from its own start. With a rerun comment,
-   only issue_comment runs created at or after the comment minus 60 seconds
-   count. Without one, a pull_request run for the PR head counts (after the
-   first bot round of this run, only a run created after the newest bot
-   review), or an issue_comment run created at or after the wait start minus
-   60 seconds. The bot wait (Haiku) only reports that a review is there, its id,
+   A run counts only when it is a run of this pull request (#327). A comment
+   run is a run of this pull request when its title starts with `#<pr>: `
+   (see the `run-name` line below), or equals the current title of the pull
+   request. The script prints one exact command for the count, so the wait
+   agent writes no filter of its own. Only comment runs count that were created
+   at or after the time bound minus 60 seconds. The time bound is the time of
+   the rerun comment, else the start of the step that was asked to post it, else
+   the start of the wait. Before the first request of a quest run, in bot
+   round 0, a pull_request run for the PR head counts too. The time of the
+   newest review is no bound. Runs of other pull requests never count.
+   The bot wait (Haiku) only reports that a review is there, its id,
    its commit, its time and the review count.
    Then the bot read (Opus) checks the review and returns the verdict, the findings and
    the PR file list.
@@ -617,15 +625,33 @@ In the bot loop, after each bot review, in this order:
    older review stops the quest with `bot-failed`. A read that refuses the
    review for another reason (head or author) still stops the quest at once.
 
-   If no bot run starts within 10 minutes, the script (not the wait agent)
-   decides on the rerun comment. It posts the comment at most once in each
-   quest run, and only when both the bot review count on GitHub and the quest's
-   own round count are below `bot.max_rounds`, and the quest did not already
-   post the comment for this head. A resumed quest counts the reviews on
-   GitHub. After the comment, the quest waits again. A stop at `bot-timeout`
-   after no bot run started writes one log line with the reason: no re-run was
-   allowed (no review count, round cap, same head or re-run already used), or
-   the re-run comment was not posted (or the re-run step gave no result).
+   If no bot run starts within 10 minutes, or the newest bot run failed, the
+   script (not the wait agent) decides on the rerun comment. It posts the
+   comment at most once for each reason (no run, failed run) in a quest run, so
+   at most twice. It posts only when both the bot review count on GitHub and the
+   quest's own round count are below `bot.max_rounds`. The rule that refused a
+   second comment for the same head is gone (#327). A comment after a failed run
+   always has `--force`, because the failed run can be a `--force` run. A comment
+   after no run has `--force` only when the first comment had it, so a late
+   first run and the repeat do not review the same head two times. A resumed
+   quest counts the reviews on GitHub. After the comment, the quest waits
+   again. A stop at `bot-timeout` after no run or a failed run writes one log
+   line with the reason: no re-run was allowed (no review count, round cap or
+   re-run already used), or the re-run comment was not posted (or the re-run
+   step gave no result). The line names the cause: `no bot run started` or
+   `the bot run failed (<conclusion>)`.
+
+   To make the count exact, add a `run-name` line to the workflow file of the
+   bot (`review-bot.yml` in this repository has it):
+
+   ```yaml
+   run-name: "#${{ github.event.pull_request.number || github.event.issue.number }}: ${{ github.event.pull_request.title || github.event.issue.title }}"
+   ```
+
+   A `run-name` that neither starts with `#<number>: ` nor equals the pull
+   request title makes every comment run invisible to the quest. With no
+   `run-name` line, the quest matches a run by the title of the pull request.
+   Two open pull requests with the same title are then counted together.
 2. Bot approve → `approved`. Go to After.
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
@@ -759,7 +785,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `critical-unfixed` | A fixer or the bot triage could not fix a critical finding. |
 | `fix-not-working` | A fixed bot finding returned a third time. |
 | `bot-cap` | The bot round limit was reached with open findings. |
-| `bot-timeout` | The bot wait ended with no review: `bot.wait_minutes` was used up, the slice cap was reached, every bot run ended with no review, a slice gave no result, or no bot run started and no re-run was allowed (see the bot wait above). The line names the reason: `no bot review on PR #<pr> (the wait ended: <reason>)`. |
+| `bot-timeout` | The bot wait ended with no review: `bot.wait_minutes` was used up, the slice cap was reached, every bot run ended with no review, a slice gave no result, or no bot run started, or the bot run failed, and no re-run was allowed (see the bot wait above). The line names the reason: `no bot review on PR #<pr> (the wait ended: <reason>)`. |
 | `pr-merged` | A person merged the pull request while the quest ran. The result is `already-merged`, not a failure. See [A pull request that a person merges or closes](#a-pull-request-that-a-person-merges-or-closes). |
 | `pr-closed` | A person closed the pull request while the quest ran. Reopen it and run `/chaos:quest` again, or leave it closed. |
 | `merge-conflict` | The base branch conflicts with the branch in a lock file or in a version file with no target version, the resolve agent could not resolve it, a path could not be read, or the resolved merge failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
@@ -1108,7 +1134,7 @@ Each limit counts one run of the command. A local `--charter` file can change th
   personal-data finding, or a silent floor reviewer is open. A time stop in the plan
   stage or the bot stage posts nothing, and a pull request that is already open stays as it is.
 - **The bot wait.** A wait for the review bot never runs past the time that is left. A wait that the
-  time limit ended with no review stops with `time`, not `bot-timeout`. A wait that ends early for a bot reason (every bot run ended with no review, or no run started) stays `bot-timeout`.
+  time limit ended with no review stops with `time`, not `bot-timeout`. A wait that ends early for a bot reason (every bot run ended with no review, the bot run failed, or no run started) stays `bot-timeout`.
 - **A stop in the build stage** (an agent or cost stop, or a time stop that opened no draft: no reviewed head, a refused draft or a failed draft step)
   keeps the work on the local branch; nothing is pushed and
   the line says so. The next run builds the issue again. A stop after the pull request
@@ -1436,14 +1462,14 @@ is reserved for a later command. The `trial` keys are in
 | `pr.labels` | `[]` | Labels to add. |
 | `issue.skill` | `""` | A skill that raises issues. The ward pass uses it to raise `ward` issues. |
 | `bot.enabled` | `true` | `false` skips the Bot stage (stop reason `no-bot`). |
-| `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
+| `bot.workflow` | `review-bot.yml` | The bot's workflow file. The run count is exact only when the file has the `run-name` line (see the bot wait above). Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
 | `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
 | `bot.round_regex` | `Review bot` | A bot review body matches this. |
 | `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. With `--charter` and no base charter, the default applies. |
 | `bot.approve_token` | `APPROVE` | The approve verdict. |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
-| `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head; the bot must accept that suffix. |
+| `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head, and after a failed bot run; the bot must accept that suffix. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
 | `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. |
@@ -1525,7 +1551,7 @@ that skips all permission checks.**
 | Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
-| Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
+| Bot waits and replies | `gh run list` (the run count command starts with variable values and a `gh pr view`, so in manual permission mode `Bash(gh run list:*)` does not cover it and the run can ask the person), `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py merge …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |

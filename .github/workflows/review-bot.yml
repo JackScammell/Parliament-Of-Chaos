@@ -1,6 +1,8 @@
 # Triggers: PR opened, reopened or marked ready (not drafts, not every push), and
 # /review or /council comments from owners, organisation members and collaborators.
 name: Review bot
+# The run shows its PR number, so /chaos:quest counts only the runs of its own PR (#327).
+run-name: "#${{ github.event.pull_request.number || github.event.issue.number }}: ${{ github.event.pull_request.title || github.event.issue.title }}"
 
 on:
   pull_request:
