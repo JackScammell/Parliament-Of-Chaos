@@ -3978,16 +3978,25 @@ def check_changelog_entries(root: Path, rep: Report) -> None:
         return
     for where, msg in changelog_entries_errors(tool, root):
         rep.error(where, msg)
-    # quest.js repeats the entry types in one regex; it must list the same types as the tool.
+    # quest.js repeats the entry name pattern in one regex; it must be the same as NAME_RE.
     try:
         js = (root / "src" / "workflows" / "quest.js").read_text(encoding="utf-8")
     except OSError:
         return
+    for where, msg in changelog_pattern_errors(tool, js):
+        rep.error(where, msg)
+
+
+def changelog_pattern_errors(tool, js: str) -> list:
+    """NAME_RE and the CHANGELOG_ENTRY line of quest.js must give the same name pattern (equality, not substring)."""
     stem = r"[a-z0-9][a-z0-9-]*\.(" + "|".join(tool.TYPES) + r")\.md"
-    if stem not in tool.NAME_RE.pattern.replace("([a-z0-9][a-z0-9-]*)", "[a-z0-9][a-z0-9-]*", 1):
-        rep.error(str(CHANGELOG_TOOL), "NAME_RE must be the name pattern of check 22: " + stem)
-    if stem + "$" not in js:
-        rep.error("src/workflows/quest.js", "CHANGELOG_ENTRY must use the same name pattern and types as changelog.py: " + stem)
+    errs = []
+    if tool.NAME_RE.pattern.replace("([a-z0-9][a-z0-9-]*)", "[a-z0-9][a-z0-9-]*", 1) != stem:
+        errs.append((str(CHANGELOG_TOOL), "NAME_RE must be the name pattern of check 22: " + stem))
+    want = "const CHANGELOG_ENTRY = /^changelog\\.d\\/" + stem + "$/"
+    if want not in [ln.strip() for ln in js.splitlines()]:
+        errs.append(("src/workflows/quest.js", "CHANGELOG_ENTRY must be this whole line: " + want))
+    return errs
 
 
 def _replay_changelog_probes(root: Path, rep: Report) -> None:
@@ -4015,6 +4024,16 @@ def _replay_changelog_probes(root: Path, rep: Report) -> None:
             got = len(changelog_entries_errors(tool, t))
             if got != want:
                 rep.error("check 22 probe", f"changelog-entries drift on {name}: expected {want} error(s), got {got}")
+    good = "const CHANGELOG_ENTRY = /^changelog\\.d\\/[a-z0-9][a-z0-9-]*\\.(" + "|".join(tool.TYPES) + r")\.md$/"
+    for name, js, want in (
+        ("a matching pattern", good, 0),
+        ("a changed name class", good.replace("[a-z0-9-]*", "[a-z0-9_-]*"), 1),
+        ("an added prefix", good.replace("^changelog", "^(x/)?changelog"), 1),
+        ("a comment only", "// " + good, 1),
+    ):
+        got = len(changelog_pattern_errors(tool, js))
+        if got != want:
+            rep.error("check 22 probe", f"name-pattern drift on {name}: expected {want} error(s), got {got}")
     floor = "- uses 2.1.128 or later\n"
     for fname, want in (("1.fixed.md", 0), ("README.md", 1)):
         with tempfile.TemporaryDirectory(prefix="conformance-c6-") as tmp:

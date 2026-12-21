@@ -11,7 +11,8 @@ then deletes the entry files. Entry-file mode is on only when the first line of
 changelog.d/README.md is the marker line.
 
 No network, no git, no shell. Standard library only; runs on Python 3.8 and later.
-Exit codes: 0 ok, 1 refused (nothing changed), 2 bad command line.
+Exit codes: 0 ok, 1 refused (nothing changed, unless the message says that CHANGELOG.md was updated),
+2 bad command line.
 """
 from __future__ import annotations
 
@@ -71,6 +72,9 @@ def entry_files(root):
             first = _read(readme, "changelog.d/README.md").decode("utf-8").split("\n", 1)[0]
         except UnicodeDecodeError:
             first = None
+        except Refused as exc:
+            errors.extend(exc.errors)
+            first = MARKER
         if first != MARKER:
             errors.append("changelog.d/README.md does not start with the marker line " + MARKER)
     for name in sorted(os.listdir(d)):
@@ -88,7 +92,11 @@ def entry_files(root):
         if not m:
             errors.append("%s: the name must be <name>.<type>.md with a type of %s" % (rel, ", ".join(TYPES)))
             continue
-        raw = _read(path, rel)
+        try:
+            raw = _read(path, rel)
+        except Refused as exc:
+            errors.extend(exc.errors)
+            continue
         if not raw.strip():
             errors.append("%s: the file is empty" % rel)
             continue
@@ -484,7 +492,7 @@ def do_join(root, version, date, dry):
         except OSError:
             left.append("changelog.d/%s.%s.md" % (n, t))
     if left:
-        raise Refused(["CHANGELOG.md was updated, but these entry files were not deleted: %s; delete them by hand" % ", ".join(left)])
+        raise Refused(["CHANGELOG.md was updated, but these entry files were not deleted: %s; correct the cause, then run the same join again (same version and date): it adds no item twice and deletes these files" % ", ".join(left)])
     if n_join or entries:
         out.append("added %d item(s) to [%s]; deleted %d entry file(s)" % (added, version, len(entries)))
     return out, warns

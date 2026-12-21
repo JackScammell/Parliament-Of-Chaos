@@ -246,8 +246,30 @@ if os.geteuid() != 0:
     os.chmod(d + "/changelog.d/1.fixed.md", 0o644)
     d = R(entries={"1.fixed.md": "- x\n"}); os.chmod(d + "/changelog.d", 0o555)
     c2, _, e2 = join(d); os.chmod(d + "/changelog.d", 0o755)
-    ok(c2 == 1 and "Traceback" not in e2 and "were not deleted" in e2 and "1.fixed.md" in e2, "partial delete: reported, no traceback", "exit %s, %r" % (c2, e2))
+    ok(c2 == 1 and "Traceback" not in e2 and "were not deleted" in e2 and "1.fixed.md" in e2 and "run the same join again" in e2 and "by hand" not in e2, "partial delete: reported, no traceback", "exit %s, %r" % (c2, e2))
     ok("## [1.2.0]" in cl(d) and os.path.exists(d + "/changelog.d/1.fixed.md") and not [f for f in os.listdir(d) if ".tmp-" in f], "partial delete: CHANGELOG updated, no temporary file", str(os.listdir(d)))
+    d = R(entries={"1.fixed.md": "- x\n"}); os.chmod(d + "/changelog.d", 0o555)
+    c2, _, e2 = join(d); os.chmod(d + "/changelog.d", 0o755)
+    c3, _, e3 = join(d)
+    ok(c3 == 0 and cl(d).count("- x") == 1 and not os.path.exists(d + "/changelog.d/1.fixed.md"), "partial delete: re-run is safe", "exit %s, %r" % (c3, e3))
+    d = R(entries={"1.fixed.md": "- a\n", "2.fixed.md": "- b\n", "3.fixed.md": "- c\n"}); real_unlink = tool.os.unlink
+    def flaky(p, *a, **k):
+        if p.endswith("2.fixed.md"):
+            raise OSError(13, "Permission denied")
+        return real_unlink(p, *a, **k)
+    tool.os.unlink = flaky
+    try:
+        tool.do_join(d, "1.2.0", "2026-02-02", False); msg = ""
+    except tool.Refused as exc:
+        msg = " ".join(exc.errors)
+    finally:
+        tool.os.unlink = real_unlink
+    ok("2.fixed.md" in msg and "1.fixed.md" not in msg and "3.fixed.md" not in msg and not os.path.exists(d + "/changelog.d/1.fixed.md") and not os.path.exists(d + "/changelog.d/3.fixed.md"), "partial delete: only the failed file is named", msg)
+    c3, _, e3 = join(d)
+    ok(c3 == 0 and all(cl(d).count("- " + x) == 1 for x in "abc") and not os.path.exists(d + "/changelog.d/2.fixed.md"), "partial delete: re-run after a forced failure", "exit %s, %r" % (c3, e3))
+    d = R(entries={"Bad.fixed.md": "- x\n", "1.fixed.md": "- x\n"}); os.chmod(d + "/changelog.d/1.fixed.md", 0)
+    c2, _, e2 = run(d, "check"); os.chmod(d + "/changelog.d/1.fixed.md", 0o644)
+    ok(c2 == 1 and "cannot read" in e2 and "Bad.fixed.md" in e2 and "Traceback" not in e2, "check: unreadable and badly named entry both reported", e2)
     d = R(entries={"1.fixed.md": "- x\n"}); os.chmod(d, 0o555)
     c2, _, e2 = join(d); os.chmod(d, 0o755)
     ok(c2 == 1 and "Traceback" not in e2 and "cannot write" in e2 and os.path.exists(d + "/changelog.d/1.fixed.md"), "failed write: refused, entries kept", "exit %s, %r" % (c2, e2))
