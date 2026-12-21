@@ -52,7 +52,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
 const P = new Function(`${above}
-return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, cleanMergeOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, botClass, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev }`)()
+return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, cleanMergeOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, botClass, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, botRunsCommand, botRunsFilter, RUN_FAILED, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -776,36 +776,90 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
 // ---------- botWaitRules ----------
 const HW = 'a'.repeat(40)
 const BOTD = RC({}).charter.bot
-const BW = (botRound, lastPost, head = HW) => P.botWaitRules({ repo: 'o/r', pr: 100, head, botRound, lastPost, bot: BOTD })
+const BW = (botRound, runPost, head = HW) => P.botWaitRules({ repo: 'o/r', pr: 100, head, botRound, runPost, bot: BOTD })
 const POLL = `gh api repos/o/r/pulls/100/reviews --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | [.id, .commit_id, .submitted_at] | @tsv'`
 // #222: one call is one slice; the agent reports the PR state and the run counts, the script ends the wait.
-const COMMON = ['Ignore runs whose conclusion is skipped', 'the matching runs are the runs above that are not skipped', 'default branch', 'issue_comment', '--limit 100', 'Never filter the run list by commit (-c)', 'the script decides when the wait ends', 'gh pr view 100 --json state --jq .state', 'When the PR state is MERGED or CLOSED, return found false and pr_state', 'a failed state read is no reason to return, poll on', 'or as soon as there is at least one matching run and every matching run has status completed', 'runs (the number of matching runs) and running (how many of them do not have status completed)', 'End the slice early for no other reason', 'Do not post anything', POLL]
+const COMMON = ['Do not post anything', 'default branch', 'issue_comment', '--limit 300', 'Never filter the run list by commit (-c)', 'the script decides when the wait ends', 'gh pr view 100 --json state --jq .state', 'When the PR state is MERGED or CLOSED, return found false and pr_state', 'a failed state read is no reason to return, poll on', 'or as soon as there is at least one matching run and every matching run has status completed', 'runs (the number of matching runs), running (how many of them do not have status completed) and last', 'End the slice early for no other reason', 'never return 0 for it', POLL]
 const LP = '2026-01-01T00:00:00Z'
 const hasAll = (t, a) => a.every(x => t.includes(x))
 const hasNone = (t, a) => a.every(x => !t.includes(x))
-const NEW_PR_RUN = `pull_request run with headSha ${HW} that was created after the submitted_at of the newest review by github-actions[bot] on this PR`
 const w1 = BW(0, null), w2 = BW(0, LP), w3 = BW(2, null), w4 = BW(2, LP), w5 = BW(2, 'x; rm -rf /'), w5b = BW(2, 'x; rm -rf / 2026-01-01T00:00:00Z'), w5c = BW(2, '2026-01-01T00:00:00Z; x')
-check('botWaitRules 1: first wait, no post', hasAll(w1, [`commit_id is ${HW}`, `pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w1, ['above 0', 'created at or after 20', 'an older run belongs to an earlier round)', 'submitted_at of the newest review']), w1)
-check('botWaitRules 2: first wait after a push (resumed run)', hasAll(w2, [`created at or after ${LP} minus 60 seconds`, ...COMMON]) && hasNone(w2, ['above 0', 'run for head', 'pull_request run with headSha']), w2)
-check('botWaitRules 3: round 2, no post: only runs from this wait count', hasNone(w3, ['created at or after 20']) && hasAll(w3, [NEW_PR_RUN, 'created at or after the time you started this wait minus 60 seconds', 'the number of reviews by github-actions[bot] on this PR is above 2', `pull_request run with headSha ${HW}`, ...COMMON]), w3)
+const SINCE_PH = 'S="<started_at>"'
+check('botWaitRules 1: first wait, no post: the pull_request run and the head count', hasAll(w1, [`commit_id is ${HW}`, `H="${HW}"`, SINCE_PH, 'Replace <started_at> with your started_at', '.event == "pull_request"', ...COMMON]) && hasNone(w1, ['above 0', '--event issue_comment', 'minus 60 seconds']), w1)
+check('botWaitRules 2: after a request with a time: only comment runs since that time', hasAll(w2, [`S="${LP}"`, '--event issue_comment', ...COMMON]) && hasNone(w2, ['above 0', 'H=', '.event == "pull_request"', 'Replace <started_at>']), w2)
+check('botWaitRules 3: round 2, no post: no pull_request run counts, the wait start is the bound', hasAll(w3, [SINCE_PH, '--event issue_comment', 'the number of reviews by github-actions[bot] on this PR is above 2', ...COMMON]) && hasNone(w3, ['.event == "pull_request"', 'H=']), w3)
 const w3b = BW(1, null)
-check('botWaitRules 3b: round 1, no post: the pull_request run is bounded by the last review', hasAll(w3b, [NEW_PR_RUN, ...COMMON]), w3b)
-check('botWaitRules 4: round 2, post time set', hasAll(w4, ['the number of reviews by github-actions[bot] on this PR is above 2', `created at or after ${LP} minus 60 seconds`, ...COMMON]) && hasNone(w4, ['pull_request run with headSha']), w4)
-check('botWaitRules 5: a bad post time is not printed', hasAll(w5, [`pull_request run with headSha ${HW}`, ...COMMON]) && hasNone(w5, ['created at or after 20', 'rm -rf']) && [w5b, w5c].every(w => hasNone(w, ['rm -rf', '; x', 'created at or after 20'])), [w5, w5b, w5c])
+check('botWaitRules 3b: round 1, no post: no pull_request run counts', hasAll(w3b, ['--event issue_comment', ...COMMON]) && hasNone(w3b, ['.event == "pull_request"']), w3b)
+check('botWaitRules 4: round 2, post time set', hasAll(w4, ['the number of reviews by github-actions[bot] on this PR is above 2', `S="${LP}"`, ...COMMON]) && hasNone(w4, ['.event == "pull_request"']), w4)
+check('botWaitRules 5: a bad post time is not printed', hasAll(w5, [SINCE_PH, ...COMMON]) && hasNone(w5, ['rm -rf']) && [w5b, w5c].every(w => hasNone(w, ['rm -rf', '; x', 'S="x'])), [w5, w5b, w5c])
 const w6 = BW(0, null, null)
-check('botWaitRules 6: no head falls back to the PR head', hasAll(w6, ['commit_id is the PR head', 'pull_request run with headSha the PR head', ...COMMON]) && hasNone(w6, ['undefined', 'null']), w6)
+check('botWaitRules 6: no head falls back to the PR head and a read of the head', hasAll(w6, ['commit_id is the PR head', 'H="$(gh pr view 100 --repo o/r --json headRefOid --jq .headRefOid)"', ...COMMON]) && hasNone(w6, ['undefined']), w6)
 const w7 = BW(0, '2026-01-01T00:00:00.123Z')
-check('botWaitRules 7: fractional seconds', hasAll(w7, ['created at or after 2026-01-01T00:00:00.123Z minus 60 seconds', ...COMMON]), w7)
+check('botWaitRules 7: fractional seconds', hasAll(w7, ['S="2026-01-01T00:00:00.123Z"', ...COMMON]), w7)
 let w8 = '', w8err = null
 try { w8 = BW(0, '2026-13-01T00:00:00Z') } catch (e) { w8err = e }
-check('botWaitRules 8: month 13 does not throw and takes the wait-start fallback', !w8err && hasAll(w8, ['created at or after the time you started this wait minus 60 seconds', ...COMMON]) && hasNone(w8, ['2026-13-01']), w8err || w8)
+check('botWaitRules 8: month 13 does not throw and takes the placeholder', !w8err && hasAll(w8, [SINCE_PH, ...COMMON]) && hasNone(w8, ['2026-13-01']), w8err || w8)
 const w5d = BW(2, '2026-01-01T00:00:00+00:00'), w5e = BW(2, '2026-01-01 00:00:00')
-check('botWaitRules 5b: an offset or space-separated time takes the wait-start fallback', [w5d, w5e].every(w => hasAll(w, ['created at or after the time you started this wait minus 60 seconds']) && hasNone(w, ['2026-01-01'])), [w5d, w5e])
-const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: LP, bot: { ...BOTD, wait_minutes: 17, max_rounds: 3, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
+check('botWaitRules 5b: an offset or space-separated time takes the placeholder', [w5d, w5e].every(w => hasAll(w, [SINCE_PH]) && hasNone(w, ['S="2026'])), [w5d, w5e])
+const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, runPost: LP, bot: { ...BOTD, wait_minutes: 17, max_rounds: 3, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
 check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for 10 minutes', 'Do not post anything']) && hasNone(wa, ['github-actions[bot]', '/council', 'for 60 minutes', 'for up to', 'no_run', 'below 4']), wa)
 
-const wb = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: null, bot: { ...BOTD, author: 'my-app[bot]' } })
-check('botWaitRules 9b: custom author in the pull_request clause', wb.includes('submitted_at of the newest review by my-app[bot] on this PR') && !wb.includes('github-actions[bot]'), wb)
+const wb = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, runPost: null, bot: { ...BOTD, author: 'my-app[bot]' } })
+check('botWaitRules 9b: custom author in the target text', wb.includes('reviews by my-app[bot] on this PR') && !wb.includes('github-actions[bot]'), wb)
+// #327: the head of the prompt is data from an agent: only a full SHA is printed.
+const wInj = BW(0, null, '$(id)')
+check('botWaitRules 10: a head that is not a SHA is read from GitHub, never printed in the command', !/H="[^"]*\$\(id\)/.test(wInj) && wInj.includes('--json headRefOid'), wInj)
+check('botWaitRules 11: the filter has no single quote and the upper-case head is lower-cased', !P.botRunsFilter(100, true).includes("'") && !P.botRunsFilter(100, false).includes("'") && BW(0, null, HW.toUpperCase()).includes(`H="${HW}"`))
+check('review-bot.yml: the run-name starts with the PR number, the prefix the run count uses (#327)', readFileSync(new URL('../../.github/workflows/review-bot.yml', import.meta.url), 'utf8').split('\n').some(l => l.startsWith('run-name: "#${{ github.event.pull_request.number || github.event.issue.number }}: ')))
+check('botWaitRules 12: RUN_FAILED', JSON.stringify(P.RUN_FAILED) === JSON.stringify(['failure', 'timed_out', 'startup_failure']))
+
+// #327: the whole run count command, run with sh and a stub gh. Fixture rows are not newest first.
+{
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const dir = mkdtempSync(`${tmpdir()}/qh-`)
+  writeFileSync(`${dir}/gh`, `#!/bin/sh
+if [ "$1 $2" = "pr view" ]; then
+  case "$*" in *headRefOid*) printf '%s\\n' "$STUB_HEAD";; *) printf '%s\\n' "$STUB_TITLE";; esac
+  exit 0
+fi
+ev=""; jqf=""; fields=""
+while [ $# -gt 0 ]; do case "$1" in --event) ev="$2"; shift;; --jq) jqf="$2"; shift;; --json) fields="$2"; shift;; esac; shift; done
+jq -c --arg ev "$ev" --arg f "$fields" "map(select(\\$ev == \\"\\" or .event == \\$ev)) | map(with_entries(select(.key as \\$k | (\\$f | split(\\",\\") | index(\\$k))))) | $jqf" "$STUB_RUNS"
+`)
+  chmodSync(`${dir}/gh`, 0o755)
+  const T0 = '2026-01-01T10:00:00Z'
+  const run = (id, createdAt, displayTitle, o = {}) => Object.assign({ databaseId: id, status: 'completed', conclusion: 'success', createdAt, displayTitle, event: 'issue_comment', headSha: 'd'.repeat(40) }, o)
+  const OWN = 'Fix the thing'
+  const count = (rows, o) => {
+    const cmd = P.botRunsCommand(Object.assign({ repo: 'o/r', pr: 100, workflow: 'review-bot.yml', since: T0, head: HW, pulls: false }, o.cmd || {}))
+    writeFileSync(`${dir}/runs.json`, JSON.stringify(rows))
+    try {
+      const out = execFileSync('sh', ['-c', cmd], { env: Object.assign({}, process.env, { PATH: `${dir}:${process.env.PATH}`, STUB_RUNS: `${dir}/runs.json`, STUB_TITLE: o.title === undefined ? OWN : o.title, STUB_HEAD: o.stubHead === undefined ? HW : o.stubHead }), encoding: 'utf8' })
+      return JSON.stringify(JSON.parse(out))
+    } catch (e) { return `error ${String(e.message).slice(0, 200)}` }
+  }
+  const exp = (runs, running, last) => JSON.stringify({ runs, running, last })
+  const rows = [
+    ['after a request: only own runs since the bound count (prefix and title)', [run(1, '2026-01-01T10:05:00Z', '#1000: x'), run(2, '2026-01-01T10:06:00Z', 'Other'), run(3, '2026-01-01T10:07:00Z', '#100: a', { conclusion: 'skipped' }), run(4, '2026-01-01T09:00:00Z', '#100: a'), run(5, '2026-01-01T09:59:30Z', '#100: a', { conclusion: 'failure' }), run(6, '2026-01-01T10:08:00Z', '#100: a'), run(7, '2026-01-01T10:09:00Z', OWN)], {}, exp(3, 0, 'success')],
+    ['the same with fractional seconds in S', [run(5, '2026-01-01T09:59:30Z', '#100: a', { conclusion: 'failure' }), run(6, '2026-01-01T10:08:00Z', '#100: a'), run(7, '2026-01-01T10:09:00Z', OWN), run(4, '2026-01-01T09:00:00Z', '#100: a')], { cmd: { since: '2026-01-01T10:00:00.123Z' } }, exp(3, 0, 'success')],
+    ['an old failed run, then a newer run in progress', [run(2, '2026-01-01T10:09:00Z', '#100: a', { status: 'in_progress', conclusion: '' }), run(1, '2026-01-01T10:02:00Z', '#100: a', { conclusion: 'failure' })], {}, exp(2, 1, '')],
+    ['a failed newest run gives last', [run(1, '2026-01-01T10:02:00Z', '#100: a'), run(2, '2026-01-01T10:09:00Z', OWN, { conclusion: 'failure' })], {}, exp(2, 0, 'failure')],
+    ['only runs of other pull requests: runs 0 (#308, #291)', [run(1, '2026-01-01T10:05:00Z', '#291: a'), run(2, '2026-01-01T10:05:00Z', 'Some other PR')], {}, exp(0, 0, '')],
+    ['only runs of other pull requests, before the request: runs 0', [run(1, '2026-01-01T10:05:00Z', '#291: a'), run(2, '2026-01-01T10:05:00Z', 'Some other PR')], { cmd: { pulls: true } }, exp(0, 0, '')],
+    ['before a request: a failed pull_request run on the head and own comment runs', [run(1, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: HW, conclusion: 'failure' }), run(2, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: 'e'.repeat(40) }), run(3, '2026-01-01T09:00:00Z', '#100: a'), run(4, '2026-01-01T10:00:00Z', '#100: a'), run(5, '2026-01-01T10:30:00Z', '#7: a')], { cmd: { pulls: true } }, exp(2, 0, 'success')],
+    ['before a request, the head is read from GitHub', [run(1, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: HW, conclusion: 'failure' })], { cmd: { pulls: true, head: '$(id)' } }, exp(1, 0, 'failure')],
+    ['before a request, GitHub gives no head: {}', [run(1, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: HW })], { cmd: { pulls: true, head: 'abc' }, stubHead: '' }, '{}'],
+    ['after a request (pulls false), an old failed pull_request run does not count', [run(1, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: HW, conclusion: 'failure' })], {}, exp(0, 0, '')],
+    ['an empty S: {}', [run(1, '2026-01-01T10:05:00Z', '#100: a')], { cmd: { since: '' } }, '{}'],
+    ['an empty title and no prefix match: {}', [run(1, '2026-01-01T10:05:00Z', OWN)], { title: '' }, '{}'],
+    ['an empty title and a prefix match: the counts', [run(1, '2026-01-01T10:05:00Z', '#100: a'), run(2, '2026-01-01T10:06:00Z', OWN)], { title: '' }, exp(1, 0, 'success')],
+    ['the placeholder not replaced: {}', [run(1, '2026-01-01T10:05:00Z', '#100: a')], { cmd: { since: '<started_at>' } }, '{}'],
+    ['a title with quotes, a command substitution, a backtick and a backslash', [run(1, '2026-01-01T10:05:00Z', 'a "q" $(id) `x` \\ b'), run(2, '2026-01-01T10:05:00Z', 'Other')], { title: 'a "q" $(id) `x` \\ b' }, exp(1, 0, 'success')],
+  ]
+  try { for (const [name, rs, o, want] of rows) { const got = count(rs, o); check(`botRunsCommand: ${name}`, got === want, { got, want }) } } finally { rmSync(dir, { recursive: true, force: true }) }
+}
 
 const ti = process.argv.indexOf('--template')
 if (ti > 0) {
@@ -1513,16 +1567,16 @@ const cases_ = [
   ['bot wait: a /council round is found by the review, not by the PR head', async () => {
     const r = await run(ONE, {}, ALL_FIX.concat([[/bot r1: push$/, { head: H3, pushed: true, posted_at: '2026-01-01T00:00:00Z' }]]))
     const w1 = r.find(/bot wait 1$/).prompt, w2 = r.find(/bot wait 2$/).prompt
-    check('council wait: wait 2 has no run-for-head, no -c head and no pull_request run', !/run for head/.test(w2) && !w2.includes(`-c ${H3}`) && !w2.includes('pull_request run with headSha'), w2)
+    check('council wait: wait 2 has no run-for-head, no -c head and no pull_request run', !/run for head/.test(w2) && !w2.includes(`-c ${H3}`) && !w2.includes('.event == "pull_request"') && !w2.includes('H="'), w2)
     check('council wait: wait 2 names the default branch and issue_comment', w2.includes('issue_comment') && w2.includes('default branch'))
-    check('council wait: wait 2 holds the head, the round floor and the time filter', w2.includes(`commit_id is ${H3}`) && w2.includes('the number of reviews by github-actions[bot] on this PR is above 1') && w2.includes('created at or after 2026-01-01T00:00:00Z minus 60 seconds'))
-    check('council wait: wait 2 holds the slice and skipped rules', w2.includes('the script decides when the wait ends') && w2.includes('Ignore runs whose conclusion is skipped') && w2.includes('the matching runs are the runs above that are not skipped'))
+    check('council wait: wait 2 holds the head, the round floor and the time filter', w2.includes(`commit_id is ${H3}`) && w2.includes('the number of reviews by github-actions[bot] on this PR is above 1') && w2.includes('S="2026-01-01T00:00:00Z"'))
+    check('council wait: wait 2 holds the slice and skipped rules', w2.includes('the script decides when the wait ends') && w2.includes('skipped runs are already left out'))
     check('council wait: the push prompt asks for posted_at in UTC ISO form', r.find(/bot r1: push$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
     check('council wait: a valid posted_at writes no log line', !r.log.some(l => l.includes('is not UTC ISO')))
     const rb = await run(ONE, {}, ALL_FIX.concat([[/bot r1: push$/, { head: H3, pushed: true, posted_at: 'x; rm -rf /' }]]))
     const bw2 = rb.find(/bot wait 2$/).prompt
-    check('council wait: a bad posted_at is logged and the prompt uses the wait start', rb.log.some(l => l.includes('is not UTC ISO; the wait uses its start time')) && bw2.includes('created at or after the time you started this wait minus 60 seconds') && !bw2.includes('rm -rf'), bw2)
-    check('council wait: wait 1 holds the head and the pull_request run, no round floor', w1.includes(`commit_id is ${H1}`) && w1.includes(`pull_request run with headSha ${H1}`) && !w1.includes('above 0') && !w1.includes('created at or after 20'), w1)
+    check('council wait: a bad posted_at is logged and the prompt uses the wait start', rb.log.some(l => l.includes('is not UTC ISO; the wait uses its start time')) && bw2.includes('S="<started_at>"') && !bw2.includes('rm -rf'), bw2)
+    check('council wait: wait 1 holds the head and the pull_request run, no round floor', w1.includes(`commit_id is ${H1}`) && w1.includes(`H="${H1}"`) && w1.includes('.event == "pull_request"') && !w1.includes('above 0') && !w1.includes('S="20'), w1)
   }],
   ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
     const behind = { merged: false, behind: true }
@@ -1538,7 +1592,7 @@ const cases_ = [
     check('behind once: bot round 2, then merged', once.q(1).result === 'merged' && once.count(/after: merge$/) === 2 && once.q(1).line === '#1 → PR #100 merged after 2 bot rounds', once.q(1))
     check('behind once: the merge check runs again before the second merge', once.count(/after: merge check$/) === 2 && once.calls.filter(c => /after: merge( check)?$/.test(c.label)).map(c => c.label.replace(/^.*after: /, '')).join(',') === 'merge check,merge,merge check,merge')
     check('behind once: the merge prompt changes nothing: it only reports behind', /change nothing and return behind true/.test(once.find(/after: merge$/).prompt) && !/push \(never --force\)/.test(once.find(/after: merge$/).prompt))
-    check('behind once: the sync pushed, and wait 2 looks after the rerun comment', once.count(/sync: push$/) === 1 && /created at or after 2026-01-01T01:00:00Z minus 60 seconds/.test(once.find(/bot wait 2$/).prompt))
+    check('behind once: the sync pushed, and wait 2 looks after the rerun comment', once.count(/sync: push$/) === 1 && /S="2026-01-01T01:00:00Z"/.test(once.find(/bot wait 2$/).prompt))
     const ow2 = once.find(/bot wait 2$/).prompt
     check('behind once: bot wait 2 has no run-for-head, looks for the merge head and holds the round floor', !/run for head/.test(ow2) && new RegExp(`commit_id is ${H5}`).test(ow2) && ow2.includes('the number of reviews by github-actions[bot] on this PR is above 1'))
     check('behind once: the second merge is pinned to the merge head', new RegExp(`--match-head-commit ${H5}`).test(once.calls.filter(c => /after: merge$/.test(c.label))[1].prompt))
@@ -1575,7 +1629,7 @@ const cases_ = [
     const rev = r.idx(/bot-fix r1: correctness$/)
     check('ahead: review of the local commits before the push', rev >= 0 && rev < r.idx(/bot: push unpushed$/) && r.idx(/bot: push unpushed$/) < r.idx(/bot wait 1$/), r.calls.map(c => c.label))
     const rw1 = r.find(/bot wait 1$/).prompt
-    check('ahead: bot wait 1 looks for the pushed head by review, after the post', rw1.includes(`commit_id is ${H3}`) && rw1.includes('created at or after 2026-01-01T00:00:00Z minus 60 seconds') && !/above 0|run for head|pull_request run with headSha/.test(rw1), rw1)
+    check('ahead: bot wait 1 looks for the pushed head by review, after the post', rw1.includes(`commit_id is ${H3}`) && rw1.includes('S="2026-01-01T00:00:00Z"') && !/above 0|run for head|H="|\.event == "pull_request"/.test(rw1), rw1)
     check('ahead: review diff is the local commits only', /diff origin\/issue-1-x\.\.HEAD/.test(r.find(/bot-fix r1: diff$/).prompt))
     check('ahead: push replaces the known-limits block', /chaos:quest known-limits/.test(r.find(/bot: push unpushed$/).prompt))
     check('ahead: the push prompt asks for posted_at in UTC ISO form', r.find(/bot: push unpushed$/).prompt.includes('posted_at (the created_at of the rerun comment as GitHub returns it, UTC, for example 2026-01-01T00:00:00Z)'))
@@ -1597,24 +1651,27 @@ const cases_ = [
   ['bot rerun: the script decides on one re-run comment; the read checks the review (#134)', async () => {
     const SENT = '/rerun-sentinel-134', NR = { found: false, runs: 0, running: 0, reviews: 0 }, PO = '2026-01-01T00:10:00Z'
     const C1 = { bot: { rerun_comment: SENT } }
-    const RA = o => P.rerunRefusal(Object.assign({ reviews: 0, botRound: 0, maxRounds: 4, head: H1, rerunFor: null, reruns: 0 }, o))
+    const RA = o => P.rerunRefusal(Object.assign({ reviews: 0, botRound: 0, maxRounds: 4, reruns: 0 }, o))
     check('rerunRefusal: one allowed row', RA({}) === '')
-    for (const [n, o, why] of [['reviews 1.5', { reviews: 1.5 }, 'no review count'], ['reviews -1', { reviews: -1 }, 'no review count'], ['reviews missing', { reviews: undefined }, 'no review count'], ['reviews at the cap', { reviews: 4 }, 'round cap'], ['low reviews, botRound at the cap', { reviews: 0, botRound: 4 }, 'round cap'], ['rerunFor is the head', { rerunFor: H1 }, 'same head'], ['reruns 1', { reruns: 1 }, 're-run already used']])
+    for (const [n, o, why] of [['reviews 1.5', { reviews: 1.5 }, 'no review count'], ['reviews -1', { reviews: -1 }, 'no review count'], ['reviews missing', { reviews: undefined }, 'no review count'], ['reviews at the cap', { reviews: 4 }, 'round cap'], ['low reviews, botRound at the cap', { reviews: 0, botRound: 4 }, 'round cap'], ['reruns 1', { reruns: 1 }, 're-run already used']])
       check(`rerunRefusal: ${n} -> ${why}`, RA(o) === why)
-    check('rerunRefusal: no head -> allowed (the reruns counter caps it)', RA({ head: null }) === '')
+    check('rerunRefusal: the head is no input any more (#327: no same-head rule)', RA({ head: H1, rerunFor: H1 }) === '')
     // #195: the draft re-run guard counts a post only when it has a time and is for the current head.
     {
       const T = '2026-01-01T00:05:00Z'
       const DR = o => P.draftRerunDue(Object.assign({ roundLimit: true, isDraft: true, reruns: 0, lastPost: null, lastPostHead: null, head: H5 }, o))
       for (const [n, o, want] of [['no post', {}, true], ['post for the head', { lastPost: T, lastPostHead: H5 }, false], ['short lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 7) }, false], ['short head', { lastPost: T, lastPostHead: H5, head: H5.slice(0, 7) }, false], ['6-character lastPostHead', { lastPost: T, lastPostHead: H5.slice(0, 6) }, true], ['upper-case lastPostHead', { lastPost: T, lastPostHead: H5.toUpperCase() }, false], ['post for another head', { lastPost: T, lastPostHead: H1 }, true], ['post with no head', { lastPost: T, lastPostHead: null }, true], ['head with no post time', { lastPost: null, lastPostHead: H5 }, true], ['unknown head', { lastPost: T, lastPostHead: H5, head: null }, true], ['roundLimit false', { roundLimit: false }, false], ['isDraft false', { isDraft: false }, false], ['reruns 1', { reruns: 1 }, false]])
         check(`#195 draftRerunDue: ${n} -> ${want}`, DR(o) === want)
-      const nq = { lastPost: null, lastPostHead: null, rerunFor: null }
+      const nq = { lastPost: null, lastPostHead: null, runPost: null, forced: false }
       P.notePost(nq, T, H1)
-      check('#195 notePost: a timed post sets all three', nq.lastPost === T && nq.lastPostHead === H1 && nq.rerunFor === H1, nq)
-      P.notePost(nq, undefined, H5)
-      check('#195 notePost: a post with no time moves only rerunFor', nq.lastPost === T && nq.lastPostHead === H1 && nq.rerunFor === H5, nq)
+      check('#195 notePost: a timed post sets lastPost, lastPostHead and runPost', nq.lastPost === T && nq.lastPostHead === H1 && nq.runPost === T && nq.forced === false, nq)
+      P.notePost(nq, undefined, H5, { startedAt: '2026-01-01T00:07:00Z', forced: true })
+      check('#327 notePost: a post with no time keeps lastPost; runPost is the started_at of the step; forced is set', nq.lastPost === T && nq.lastPostHead === H1 && nq.runPost === '2026-01-01T00:07:00Z' && nq.forced === true, nq)
+      P.notePost(nq, undefined, H5, { startedAt: 'x; rm' })
+      check('#327 notePost: no time and a bad started_at -> runPost is empty', nq.runPost === '' && nq.lastPost === T, nq)
       P.notePost(nq, '2026-01-01T00:06:00Z', undefined)
-      check('#195 notePost: a timed post with no head clears lastPostHead', nq.lastPost === '2026-01-01T00:06:00Z' && nq.lastPostHead === null && nq.rerunFor === H5, nq)
+      check('#195 notePost: a timed post with no head clears lastPostHead', nq.lastPost === '2026-01-01T00:06:00Z' && nq.lastPostHead === null && nq.runPost === '2026-01-01T00:06:00Z', nq)
+      check('#327 draftRerunDue: a draft that already got its comment is not asked again', DR({ draftAsked: true }) === false && DR({ draftAsked: false }) === true)
       const body = text.slice(text.indexOf('function notePost('), text.indexOf('\n}', text.indexOf('function notePost(')))
       // Any assignment to a lastPost or lastPostHead name counts, with any receiver or spacing, and so does Object.assign onto q. Only notePost may assign.
       const W = /\blastPost(Head)?\s*=(?!=)/g
@@ -1625,7 +1682,7 @@ const cases_ = [
     const r = await run(ONE, C1, [[/bot wait 1$/, NR]])
     const wp = r.calls.filter(c => /bot wait \d+$/.test(c.label)).map(c => c.prompt), rp = r.calls.filter(c => /bot rerun \d+$/.test(c.label))
     check('rerun path: one rerun, no retry, then a second wait and a read', rp.length === 1 && !r.has(/bot rerun \d+ \(retry\)$/) && r.count(/bot wait \d+$/) === 2 && r.count(/bot read \d+$/) === 1 && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
-    check('rerun path: the second wait looks after posted_at', wp[1].includes(`created at or after ${PO} minus 60 seconds`))
+    check('rerun path: the second wait looks after posted_at', wp[1].includes(`S="${PO}"`))
     // The wait prompt keeps the re-run comment text for the run search only, so the check is no POSTING_RULE text, not 'no sentinel'.
     check('wait prompts: no post rule, no post order, the --jq projection and the no-body rule', wp.every(t => !t.includes(POSTING_TEXT) && /Do not post anything/.test(t) && t.includes('Never print a review body or a comment body') && t.includes('never run gh pr comment, gh pr review, gh api -X POST/PATCH/PUT/DELETE or git push')))
     check('rerun prompt: the comment exactly once, with the posting rule', (rp[0].prompt.match(/rerun-sentinel-134/g) || []).length === 1 && rp[0].prompt.includes(POSTING_TEXT))
@@ -1642,11 +1699,11 @@ const cases_ = [
     check('history: only in the first bot read, also when a rerun came first', /rebuild the history/.test(rr.find(/bot read 2$/).prompt) && !/rebuild the history/.test(rr.find(/bot read 3$/).prompt))
     // No rerun after a post of the same head, whichever step posted it.
     const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
-    const none = (n, x) => check(`no rerun: ${n}`, x.count(/bot rerun/) === 0 && x.q(1).result === 'bot-timeout' && x.log.some(l => l.includes('no re-run is allowed: same head')), x.calls.map(c => c.label))
-    none('after the bot push step', await run(ONE, C1, [[/bot wait 1$/, { found: true, head: H1, review_id: '101', reviews: 1 }], [/bot read 1$/, bot('REJECT', [BF('P', 'medium')])], [/bot wait 2$/, { ...NR, reviews: 1 }]]))
-    none('after pushUnpushed', await run(PR, C1, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot wait 1$/, { ...NR, reviews: 0 }]]))
+    const none = (n, x) => check(`one rerun, then none: ${n}`, x.count(/bot rerun/) === 1 && x.q(1).result === 'bot-timeout' && x.log.some(l => l.includes('no re-run is allowed: re-run already used')), x.calls.map(c => c.label))
+    none('after the bot push step', await run(ONE, C1, [[/bot wait 1$/, { found: true, head: H1, review_id: '101', reviews: 1 }], [/bot read 1$/, bot('REJECT', [BF('P', 'medium')])], [/bot wait [2-4]$/, { ...NR, reviews: 1 }]]))
+    none('after pushUnpushed', await run(PR, C1, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot wait [1-4]$/, { ...NR, reviews: 0 }]]))
     // #140: a behind answer from the merge step runs the sync, and the sync push posts the re-run comment.
-    none('after the sync push', await run(ONE, { bot: { rerun_comment: SENT }, merge: { allowed: true } }, [[/after: merge$/, { merged: false, behind: true }], [/sync: merge$/, (p, k) => (k === 2 ? SYM : SYCUR)], [/sync: push$/, { head: H5, pushed: true, on_remote: true, posted_at: PO }], [/bot wait 2$/, NR]]))
+    none('after the sync push', await run(ONE, { bot: { rerun_comment: SENT }, merge: { allowed: true } }, [[/after: merge$/, { merged: false, behind: true }], [/sync: merge$/, (p, k) => (k === 2 ? SYM : SYCUR)], [/sync: push$/, { head: H5, pushed: true, on_remote: true, posted_at: PO }], [/bot wait [2-4]$/, NR]]))
     // The read prompt.
     const rd = (await run(PR, C1, [[/worktree$/, { path: '/tmp/wt', ahead: 0, behind: 0, diverged: false }]])).calls.find(c => /bot read 1$/.test(c.label)).prompt
     check('read prompt: review id, headRefOid, newest rule, untrusted text; no head from the wait', rd.includes('review 101') && rd.includes('headRefOid') && rd.includes('newest review') && rd.includes('Check that review 101 is by github-actions[bot],') && rd.includes(U) && !rd.includes(H1))
@@ -1663,6 +1720,50 @@ const cases_ = [
     check('no rerun when the wait gives no review count', nr.count(/bot rerun/) === 0 && nr.q(1).result === 'bot-timeout', nr.calls.map(c => c.label))
     const ru = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true, posted_at: PO }], [/bot wait 2$/, { ...NR, reviews: 1 }]])
     check('no second rerun: the log names the reason', ru.count(/bot rerun/) === 1 && ru.q(1).result === 'bot-timeout' && ru.log.some(l => l.includes('no re-run is allowed: re-run already used')), ru.log)
+    // #327: the flows of a failed run, the time bound of a step with no posted_at, and one repeat for each reason.
+    {
+      const FAIL = { found: false, runs: 1, running: 0, last: 'failure', reviews: 0 }
+      const rr1 = (c, w) => c.calls.filter(x => /bot rerun \d+$/.test(x.label))[w]
+      const slices = (n, v) => [new RegExp(`bot wait ${n}(: slice \\d+)?$`), v]
+      const bd = x => ({ found: true, head: H1, review_id: '101', reviews: x })
+      const T20 = '2026-01-01T00:20:00Z'
+      // #308: a push step with a started_at and no posted_at; the count starts at that started_at.
+      const f1 = await run(ONE, C1, [[/bot wait 1$/, bd(1)], [/bot read 1$/, bot('REJECT', [BF('P', 'medium')])], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true, started_at: T20, at: T20 }], [/bot wait [2-4]$/, { ...NR, reviews: 1 }]])
+      check('#327 #308 flow: S is the started_at of the push step, one plain repeat, a second wait', f1.find(/bot wait 2$/).prompt.includes(`S="${T20}"`) && f1.count(/bot rerun/) === 1 && !rr1(f1, 0).prompt.includes(`${SENT} --force`) && f1.has(/bot wait 3$/) && f1.log.some(l => l.includes('gave no time for the re-run comment') && l.includes(T20)), [f1.calls.map(c => c.label), f1.log.filter(l => /bot wait/.test(l))])
+      // The sync push (the step of the real #308 incident): S is its started_at.
+      const g1 = await run(ONE, { bot: { rerun_comment: SENT }, merge: { allowed: true } }, [[/after: merge$/, { merged: false, behind: true }], [/sync: merge$/, (p, k) => (k === 2 ? SYM : SYCUR)], [/sync: push$/, { head: H5, pushed: true, on_remote: true, started_at: T20, at: T20 }], [/bot wait [2-4]$/, NR]])
+      check('#327 #308 flow: S is the started_at of the sync push', g1.find(/bot wait 2$/).prompt.includes(`S="${T20}"`) && g1.count(/bot rerun/) === 1, g1.calls.map(c => c.label))
+      // The unpushed-push step and the repeat step: S is their started_at.
+      const g2 = await run(PR, C1, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H3, pushed: true, on_remote: true, started_at: T20, at: T20 }], [/bot wait [1-4]$/, NR]])
+      check('#327 the unpushed push step: S is its started_at', g2.find(/bot wait 1$/).prompt.includes(`S="${T20}"`), g2.calls.map(c => c.label))
+      const g3 = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true, started_at: T20, at: T20 }]])
+      check('#327 the repeat step: S is its started_at', g3.find(/bot wait 2$/).prompt.includes(`S="${T20}"`), g3.calls.map(c => c.label))
+      // A failed run, then a review: one repeat, with --force, then the read.
+      const f2 = await run(ONE, C1, [slices(1, FAIL)])
+      check('#327 failed run, then a review: one repeat with --force, then the read', f2.count(/bot rerun/) === 1 && rr1(f2, 0).prompt.includes(`${SENT} --force`) && f2.has(/bot read \d+$/) && f2.q(1).result === 'handed-over', f2.calls.map(c => c.label))
+      // A failed run two times: one repeat, then bot-timeout, and the line names the failed run.
+      const f3 = await run(ONE, C1, [slices(1, FAIL), slices(2, FAIL)])
+      check('#327 failed run two times: one repeat, bot-timeout, the log names the failed run', f3.count(/bot rerun/) === 1 && f3.q(1).result === 'bot-timeout' && f3.log.some(l => l.includes('the bot run failed (failure) and no re-run is allowed: re-run already used')), f3.log)
+      // One repeat for each reason, in both orders.
+      const f4 = await run(ONE, C1, [[/bot wait 1$/, NR], slices(2, FAIL)])
+      const f5 = await run(ONE, C1, [slices(1, FAIL), [/bot wait 2$/, NR]])
+      check('#327 no run, then a failed run: two repeats', f4.count(/bot rerun/) === 2 && f4.has(/bot read \d+$/), f4.calls.map(c => c.label))
+      check('#327 a failed run, then no run: two repeats, both with --force', f5.count(/bot rerun/) === 2 && rr1(f5, 1).prompt.includes(`${SENT} --force`) && f5.has(/bot read \d+$/), f5.calls.map(c => c.label))
+      // Other values of last are no failure; the cap holds for a failed run.
+      const f6 = await run(ONE, { bot: { rerun_comment: SENT, max_rounds: 2 } }, [slices(1, { ...FAIL, reviews: 2 })])
+      check('#327 a failed run at the round cap: no repeat, the log names the cap', f6.count(/bot rerun/) === 0 && f6.log.some(l => l.includes('the bot run failed (failure) and no re-run is allowed: round cap')), f6.log)
+      const f7 = await run(ONE, C1, [slices(1, { ...FAIL, last: 'cancelled' })])
+      check('#327 a cancelled run is a no-review, not a failure: no repeat', f7.count(/bot rerun/) === 0 && f7.q(1).result === 'bot-timeout', f7.calls.map(c => c.label))
+      // A failed pull_request run, then a repeat with no posted_at and no started_at: no pull_request part in wait 2.
+      const f8 = await run(ONE, C1, [slices(1, FAIL), [/bot rerun \d+$/, { posted: true }]])
+      check('#327 a failed pull_request run, then a repeat with no time: the second command has no pull_request part', f8.find(/bot wait 1$/).prompt.includes('.event == "pull_request"') && !f8.find(/bot wait 2$/).prompt.includes('.event == "pull_request"') && f8.find(/bot wait 2$/).prompt.includes('--event issue_comment'), f8.calls.map(c => c.label))
+      // A forced bot push on the same head, then no run: the repeat has --force.
+      const f9 = await run(ONE, C1, [[/bot wait 1$/, bd(1)], [/bot read 1$/, bot('REJECT', [BF('P', 'medium')])], [/bot r1: push$/, { head: H1, pushed: true, on_remote: true, posted_at: PO }], [/bot wait [2-4]$/, { ...NR, reviews: 1 }]])
+      check('#327 a forced push on the same head, then no run: the repeat has --force', f9.count(/bot rerun/) === 1 && rr1(f9, 0).prompt.includes(`${SENT} --force`), f9.calls.map(c => c.label))
+      // The round-limit draft comment, then no run: the draft is a first request, so one repeat follows, with --force.
+      const f10 = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x' }], C1, [[/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: true, is_draft: true }], [/bot rerun 0$/, { posted: true, posted_at: PO }], [/bot wait [1-4]$/, NR]])
+      check('#327 the round-limit draft, then no run: one repeat with --force', f10.count(/bot rerun/) === 2 && f10.calls.filter(x => /bot rerun 1$/.test(x.label)).length === 1 && f10.find(/bot rerun 1$/).prompt.includes(`${SENT} --force`), f10.calls.map(c => c.label))
+    }
     for (const [n, id] of [['injected text', 'r1; rm -rf /'], ['missing', undefined], ['letters', 'r1'], ['21 digits', '1'.repeat(21)]]) {
       const bad = await run(ONE, C1, [[/bot wait 1$/, { found: true, head: H1, review_id: id, reviews: 1 }]])
       check(`bad review id (${n}): bot-failed, no bot read`, bad.q(1).result === 'bot-failed' && bad.count(/bot read/) === 0, bad.calls.map(c => c.label))
@@ -1678,7 +1779,7 @@ const cases_ = [
     check('head from the read, not the wait: merged, pinned to the read head', hd.q(1).result === 'merged' && !hd.has(/bot wait 2$/) && hd.find(/after: merge$/).prompt.includes(`--match-head-commit ${H1}`), hd.q(1))
     // A re-run with no posted_at: the second wait falls back to the wait-start rule.
     const np = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true }]])
-    check('rerun without posted_at: the second wait uses the wait-start rule', np.find(/bot wait 2$/).prompt.includes('created at or after the time you started this wait minus 60 seconds'), np.calls.map(c => c.label))
+    check('rerun without posted_at: the second wait uses the wait-start rule', np.find(/bot wait 2$/).prompt.includes('S="<started_at>"'), np.calls.map(c => c.label))
     for (const [n, x] of [['found false', { found: false }], ['null', null]]) {
       const f = await run(ONE, {}, [[/bot read \d+( \(retry\))?$/, x]])
       check(`read ${n}: bot-failed, no triage`, f.q(1).result === 'bot-failed' && !f.has(/triage/), f.q(1))
@@ -5090,6 +5191,9 @@ cases_.push(['#222: waitNext decides when a bot wait ends', async () => {
   check('waitNext: still completed after the grace slice -> no-review', W(O({ running: 0 }), done1.t).end === 'no-review')
   const again = W(O({ runs: 2, running: 1 }), done1.t)
   check('waitNext: a new run after the grace -> a 10-minute slice, no second grace', again.next === 10 && again.t.grace === false && again.t.graced === true && again.t.used === 7, again)
+  for (const c of P.RUN_FAILED) check(`waitNext #327: last ${c} after the grace slice -> run-failed`, W(O({ running: 0, last: c }), done1.t).end === 'run-failed' && /the bot run failed/.test(W(O({ running: 0, last: c }), done1.t).why))
+  for (const c of ['success', 'cancelled', '', undefined, 'bad; rm -rf /', 'FAILURE']) check(`waitNext #327: last ${JSON.stringify(c)} after the grace slice -> no-review`, W(O({ running: 0, last: c }), done1.t).end === 'no-review')
+  check('waitNext #327: a failed run before the grace slice -> the grace slice, a failed run with running runs -> another slice', W(O({ running: 0, last: 'failure' })).next === 5 && W(O({ runs: 2, running: 1, last: 'failure' }), done1.t).next === 10)
   check('waitNext: completed again after the grace -> no-review at once', W(O({ runs: 2, running: 0 }), again.t).end === 'no-review')
   const cap = W(O({}), Object.assign({}, T0, { used: 50 }))
   check('waitNext: bot.wait_minutes reached -> timeout', cap.end === 'timeout' && /wait_minutes \(60\)/.test(cap.why), cap)
@@ -5200,11 +5304,11 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
   const r = await run(ONE, {}, [[/bot wait 1$/, ST('2026-01-01T00:30:00Z', SLOW)]])
   const s1 = r.find(/bot wait 1$/).prompt, s2 = r.find(/bot wait 1: slice 2$/).prompt
   check('slices: a running bot run -> a second slice of wait 1, then the read', r.count(/bot wait 1(: slice \d+)?$/) === 2 && r.idx(/bot wait 1: slice 2$/) < r.idx(/bot read 1$/) && r.q(1).result === 'handed-over', r.calls.map(c => c.label))
-  check('slices: slice 2 counts the runs since the started_at of slice 1', s2.includes('created at or after 2026-01-01T00:30:00Z minus 60 seconds') && s1.includes('created at or after the time you started this wait minus 60 seconds'), s2)
+  check('slices: slice 2 counts the runs since the started_at of slice 1', s2.includes('S="2026-01-01T00:30:00Z"') && s1.includes('S="<started_at>"'), s2)
   check('slices: slice 1 lasts 10 minutes and slice 2 the minutes left, on haiku', s1.includes('for 10 minutes') && s2.includes('for 10 minutes') && r.find(/bot wait 1: slice 2$/).opts.model === 'haiku', s2)
   // TT-5 (c): a later slice's own started_at does not move the time filter.
   const r3 = await run(ONE, {}, [[/bot wait 1$/, ST('2026-01-01T00:30:00Z', SLOW)], [/bot wait 1: slice 2$/, ST('2026-01-01T00:40:00Z', SLOW)]])
-  check('slices: slice 3 still names the start of slice 1', r3.find(/bot wait 1: slice 3$/).prompt.includes('created at or after 2026-01-01T00:30:00Z minus 60 seconds') && !r3.find(/bot wait 1: slice 3$/).prompt.includes('00:40:00Z'), r3.calls.map(c => c.label))
+  check('slices: slice 3 still names the start of slice 1', r3.find(/bot wait 1: slice 3$/).prompt.includes('S="2026-01-01T00:30:00Z"') && !r3.find(/bot wait 1: slice 3$/).prompt.includes('00:40:00Z'), r3.calls.map(c => c.label))
   // PERF-4: an early return for completed runs, then one grace slice that does not return early for them.
   const DONE = { found: false, pr_state: 'OPEN', runs: 1, running: 0, reviews: 0 }
   const d = await run(ONE, {}, [[/bot wait 1(: slice \d+)?$/, DONE]])
