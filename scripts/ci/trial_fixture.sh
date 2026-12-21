@@ -63,8 +63,8 @@ expect() {
   OUT="$(tr_run "$cmd" "$C/t" "$@")"; RC=$?
   if [ "$RC" -eq "$want" ]; then ok; else bad "$name" "exit $RC, want $want; $(printf '%s' "$OUT" | tail -n 3 | tr '\n' '|')"; fi
 }
-has() { if printf '%s' "$OUT" | grep -qF -- "$2"; then ok; else bad "$1" "output lacks '$2': $(printf '%s' "$OUT" | tail -n 2 | tr '\n' '|')"; fi; }
-lacks() { if printf '%s' "$OUT" | grep -qF -- "$2"; then bad "$1" "output holds a planted value"; else ok; fi; }
+has() { if [[ "$OUT" == *"$2"* ]]; then ok; else bad "$1" "output lacks '$2': $(printf '%s' "$OUT" | tail -n 2 | tr '\n' '|')"; fi; }
+lacks() { if [[ "$OUT" == *"$2"* ]]; then bad "$1" "output holds a planted value"; else ok; fi; }
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 # #185: a copy reserves its app port with a symlink in PORT_DIR named by the port; the link
 # target is the PID of the copy. ln -s is atomic, so only one copy can hold a port.
@@ -380,7 +380,7 @@ chmod 700 "$C/t"
 new_case; chmod 770 "$C/t"; expect "unsafe: a group-writable trial folder" 2 guard; chmod 700 "$C/t"
 new_case; chmod 777 "$C"; expect "unsafe: a world-writable parent" 2 guard; has "unsafe: parent reason" "unsafe-trial-dir"; chmod 700 "$C"
 new_case; ln -s "$C/t" "$C/link"; OUT="$(tr_run guard "$C/link")"; RC=$?
-if [ "$RC" -eq 2 ] && printf '%s' "$OUT" | grep -qF unsafe-trial-dir; then ok; else bad "unsafe: a symlinked trial folder" "exit $RC"; fi
+if [ "$RC" -eq 2 ] && [[ "$OUT" == *unsafe-trial-dir* ]]; then ok; else bad "unsafe: a symlinked trial folder" "exit $RC"; fi
 new_case; ln -s "$C/elsewhere" "$C/t/app.pid"; expect "unsafe: a symlinked app.pid" 2 down
 new_case; chmod 700 "$C/t"; expect "safe: a private trial folder" 0 guard
 
@@ -541,7 +541,7 @@ if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status fail che
 new_case; arg "check=test -f $C/flag || { sleep 2; false; }"
 expect "rerun: run 1 fails" 1 check 1; touch "$C/flag"; expect "rerun: a plain re-run is refused" 2 check 1; has "rerun: reason" "TRIAL check error check-1-ran"
 expect "rerun: status keeps the fail" 1 status
-if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:fail:[0-9]+'; then ok; else bad "rerun: status keeps 1:fail" "$OUT"; fi
+if grep -qxE 'TRIAL checks 1:fail:[0-9]+' <<<"$OUT"; then ok; else bad "rerun: status keeps 1:fail" "$OUT"; fi
 
 # ---------- again: one more run of a failed check (#163) ----------
 rows() { awk -F'\t' '{ printf "%s:%s:%s:%s,", $1, $2, NF, $4 }' "$C/t/runs/1/checks.tsv" 2>/dev/null; }
@@ -557,7 +557,7 @@ expect "again: status after a flaky check" 0 status
 # The checks line shows the seconds of the last row (the pass), and these are fewer than those of the first row
 # (the fail). The test compares the two rows, not a fixed number, so a slow runner cannot fail it (#236).
 S1="$(awk -F'\t' 'NR == 1 { print $3 }' "$C/t/runs/1/checks.tsv")"; S2="$(awk -F'\t' 'NR == 2 { print $3 }' "$C/t/runs/1/checks.tsv")"
-if [[ "$S1" =~ ^[0-9]+$ && "$S2" =~ ^[0-9]+$ ]] && [ "$S2" -lt "$S1" ] && printf '%s\n' "$OUT" | grep -qxF "TRIAL checks 1:flaky:$S2"; then ok
+if [[ "$S1" =~ ^[0-9]+$ && "$S2" =~ ^[0-9]+$ ]] && [ "$S2" -lt "$S1" ] && grep -qxF "TRIAL checks 1:flaky:$S2" <<<"$OUT"; then ok
 else bad "again: checks line 1:flaky with the last row seconds" "rows $S1 then $S2; $OUT"; fi
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status pass checks=1/1" ]; then ok; else bad "again: flaky counts as passed" "$OUT"; fi
 CF="$C"
@@ -640,7 +640,7 @@ new_case; arg check=true
 if [ ! -e "$C/t/runs/1" ]; then ok; else bad "check index: no run folder before the calls"; fi
 for I in 01 00 0; do
   expect "check index: $I is refused" 2 check "$I"; has "check index: $I reason" "TRIAL check error bad-check-index"
-  if printf '%s' "$OUT" | grep -q 'sed:'; then bad "check index: $I runs no sed"; else ok; fi
+  if [[ "$OUT" == *'sed:'* ]]; then bad "check index: $I runs no sed"; else ok; fi
 done
 expect "check index: 01 --again is refused" 2 check 01 --again; has "check index: 01 --again reason" "TRIAL check error bad-check-index"
 if [ ! -e "$C/t/runs/1" ]; then ok; else bad "check index: a refused call makes no run folder"; fi
@@ -668,7 +668,7 @@ if gone "$S"; then ok; else bad "again timeout: leaves nothing"; reap "$S"; fi
 new_case; arg "check=echo sql-shared-01 >/dev/null; false"
 expect "again guard: check 1 fails" 1 check 1; arg deny_hosts=sql-shared; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
 expect "again guard: refused" 3 check 1 --again
-if printf '%s\n' "$OUT" | tail -n 1 | grep -q '^TRIAL check refused '; then ok; else bad "again guard: last line TRIAL check refused" "$OUT"; fi
+if [[ "$(printf '%s\n' "$OUT" | tail -n 1)" == 'TRIAL check refused '* ]]; then ok; else bad "again guard: last line TRIAL check refused" "$OUT"; fi
 same_rows "again guard: a refusal writes no row"
 new_case; arg check=false
 expect "again usage: check 1 fails" 1 check 1
@@ -699,31 +699,31 @@ new_case; arg check=true; arg check=true
 expect "seconds: check 1" 0 check 1
 printf '1\tpass\t133\n2\tfail\t7\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: status" 1 status
-if printf '%s\n' "$OUT" | grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line.txt")"; then ok; else bad "seconds: exact values from checks.tsv (shared line scripts/ci/fixtures/trial_line.txt)" "$OUT"; fi
+if grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line.txt")" <<<"$OUT"; then ok; else bad "seconds: exact values from checks.tsv (shared line scripts/ci/fixtures/trial_line.txt)" "$OUT"; fi
 # A flaky check (#163): the last row counts and flaky counts as passed.
 new_case; arg check=true; arg check=true
 expect "seconds: flaky, check 1" 0 check 1
 printf '1\tpass\t133\n2\tfail\t7\n2\tflaky\t9\tagain\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: a flaky line" 0 status
-if printf '%s\n' "$OUT" | grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line_flaky.txt")"; then ok; else bad "seconds: the flaky line (shared line scripts/ci/fixtures/trial_line_flaky.txt)" "$OUT"; fi
+if grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line_flaky.txt")" <<<"$OUT"; then ok; else bad "seconds: the flaky line (shared line scripts/ci/fixtures/trial_line_flaky.txt)" "$OUT"; fi
 has "seconds: a flaky check counts as passed" "TRIAL status pass checks=2/2"
 # A non-numeric seconds column prints x, never 0.
 printf '1\tpass\t\n2\tfail\tabc\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: bad column status" 1 status
-if printf '%s\n' "$OUT" | grep -qx 'TRIAL checks 1:pass:x 2:fail:x'; then ok; else bad "seconds: non-numeric prints x" "$OUT"; fi
+if grep -qx 'TRIAL checks 1:pass:x 2:fail:x' <<<"$OUT"; then ok; else bad "seconds: non-numeric prints x" "$OUT"; fi
 # A gap in the check indexes: no phantom entry, order kept.
 new_case; arg check=true; arg check=true; arg check=true
 expect "gap: check 1" 0 check 1; expect "gap: check 3" 0 check 3
 expect "gap: status" 1 status
-if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+ 3:pass:[0-9]+'; then ok; else bad "gap: no entry for check 2" "$OUT"; fi
+if grep -qxE 'TRIAL checks 1:pass:[0-9]+ 3:pass:[0-9]+' <<<"$OUT"; then ok; else bad "gap: no entry for check 2" "$OUT"; fi
 # An empty run: the checks line is bare.
 new_case
 expect "status: empty run" 0 status
-if printf '%s\n' "$OUT" | grep -qx 'TRIAL checks'; then ok; else bad "status: bare checks line" "$OUT"; fi
+if grep -qx 'TRIAL checks' <<<"$OUT"; then ok; else bad "status: bare checks line" "$OUT"; fi
 new_case; arg check=true; arg prepare=false
 expect "prepare: fail" 1 prepare; expect "prepare fail: check 1 pass" 0 check 1
 expect "status: a failed prepare fails the status" 1 status; has "status: prepare fail counts" "TRIAL status fail checks=1/1"
-if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+'; then ok; else bad "status: prepare is left out of the checks line" "$OUT"; fi
+if grep -qxE 'TRIAL checks 1:pass:[0-9]+' <<<"$OUT"; then ok; else bad "status: prepare is left out of the checks line" "$OUT"; fi
 S="$(tname 34)"
 new_case; arg "prepare=$S & wait"; arg check_seconds=2
 expect "prepare: timeout" 1 prepare; has "prepare: reason" "prepare-timeout"
@@ -818,6 +818,41 @@ connection string, no secret|3|url: http://localhost/\nHost=db.example.test;Port
 db tool host flag|3|url: http://localhost/\npsql -h db.example.test -c x|||data-store|db.example.test
 db tool help flag|0|url: http://localhost/\npsql --help||||
 EOF
+# #316: a made-up value on line 2 of a long page (about 200 KB). A quiet grep that quits at the first
+# match must not turn a match into a miss. Made once, used again.
+awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "plain filler line number %d of the long page\n", i }' > "$WORK/long-plain.txt"
+awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "contact user%d@acme-example.co.uk today\n", i }' > "$WORK/long-mail.txt"
+long_scan() { # name category value [filler file]
+  new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"
+  { printf 'url: http://localhost/\n'; [ -n "$3" ] && printf '%s\n' "$3"; cat "${4:-$WORK/long-plain.txt}"; } > "$C/t/runs/1/shots/S1.txt"
+  if [ -n "$2" ]; then
+    expect "scan long: $1" 3 scan 1; has "scan long: $1: category" "held-$2"
+  else
+    expect "scan long: $1" 0 scan 1
+  fi
+}
+long_scan "token on line 2" token "$FAKE_GH"
+long_scan "url with credentials on line 2" url-credentials "see https://jo:hunter2@localhost/x"
+long_scan "data-store url on line 2" data-store "postgres://localhost/app"
+long_scan "connection string on line 2" connection-string "Host=db.example.test;Port=5432;"
+long_scan "db tool host flag on line 2" data-store "psql -h db.example.test -c x"
+long_scan "outside e-mail among many" email "" "$WORK/long-mail.txt"
+long_scan "a clean long page" "" ""
+# #316: has and lacks give the right answer when the match is on line 1 of a long text (at least 160 KB).
+NEEDLE="planned"
+OUT="$(printf '%s\n' "$NEEDLE line one"; cat "$WORK/long-plain.txt")"
+if ( PASS=0; has "has: a match at the start of a long text" "$NEEDLE" >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "has: a match at the start of a long text"; fi
+if ( FAIL=0; lacks "lacks: a match at the start of a long text" "$NEEDLE" >/dev/null; [ "$FAIL" -eq 1 ] ); then ok; else bad "lacks: a match at the start of a long text"; fi
+# Controls: an absent text, both ways.
+if ( PASS=0; lacks "lacks: an absent text" "absent-xyz" >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "lacks: an absent text"; fi
+if ( FAIL=0; has "has: an absent text" "absent-xyz" >/dev/null; [ "$FAIL" -eq 1 ] ); then ok; else bad "has: an absent text"; fi
+# Controls for the literal match: the text is not a pattern.
+OUT='abc'
+if ( PASS=0; lacks "lacks: a* is literal" 'a*c' >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "lacks: a* is literal"; fi
+if ( PASS=0; lacks "lacks: [a] is literal" '[a]bc' >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "lacks: [a] is literal"; fi
+OUT='x a*c [b] y'
+if ( PASS=0; has "has: a* is literal" 'a*c' >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "has: a* is literal"; fi
+if ( PASS=0; has "has: [b] is literal" '[b]' >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "has: [b] is literal"; fi
 new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\nclean text\n' > "$C/t/runs/1/shots/S1.txt"
 printf '#!/usr/bin/env bash\necho "token %s"\n' "$FAKE_SLACK" > "$STUB/tesseract"; chmod +x "$STUB/tesseract"
 expect "scan: OCR text" 3 scan 1; has "scan: OCR category" "held-token"; lacks "scan: no OCR match in output" "$FAKE_SLACK"

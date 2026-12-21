@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **/chaos:quest: a stacked pull request gets the same merge checks as a normal one (#319).** The parent merge is pinned to a fixed commit, and the script checks the report of a clean merge and of a resolved merge. A failed check undoes the local merge and stops. A lock file conflict stops for a person. The block for a resolved conflict in protected files now also holds in a later workflow and in a later run, and the quest checks that the note about it, and the line `Stacked on #<n>`, reached GitHub.
+- **/chaos:trial: the screenshot scan and the release-event check no longer miss a match in long text (#316).** A quiet `grep` that stops at the first match could make `printf` fail with SIGPIPE, and `pipefail` then read the match as a miss. A page of about 160 KB with a made-up token near the start passed the scan. `src/trial/trial.sh` and `src/trial/pictures.sh` now use one `text_has` helper that returns the status of `grep` alone. If you published trial screenshots of long pages from a public repository with an earlier version, check them, run `pictures.sh delete <pr>` for each picture that holds a secret or personal data, and rotate the secret.
+- **Test scripts: they no longer fail or pass by mistake (#316).** The scripts in `scripts/ci/` use a here-string, `[[ ]]` or a command that reads all its input, in place of a pipe into a quiet `grep`.
 
 ## [1.46.0] - 2026-12-19
 

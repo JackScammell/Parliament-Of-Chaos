@@ -201,7 +201,7 @@ bad_case() {
   printf '%s\n' "$3" >> "$W/$1/$2"
   local out rc
   out="$(guard "$W/$1")"; rc=$?
-  if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qF "$4"; then ok; else bad "drift guard: $1 must fail and name $4: $out"; fi
+  if [ "$rc" -ne 0 ] && grep -qF "$4" <<<"$out"; then ok; else bad "drift guard: $1 must fail and name $4: $out"; fi
 }
 
 # 2. A $CI read (plain and in braces) of a file that no pattern covers fails.
@@ -217,13 +217,13 @@ mkcopy relative
 mkdir -p "$W/relative/src/hooks" && echo x > "$W/relative/src/hooks/new.txt"
 printf '%s\n' 'cd "$ROOT" && cat src/hooks/new.txt' >> "$W/relative/scripts/ci/trial_fixture.sh"
 OUT="$(guard "$W/relative")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -qF src/hooks/new.txt; then ok; else bad "drift guard: a relative read of src/hooks/new.txt must fail and name it: $OUT"; fi
+if [ "$rc" -ne 0 ] && grep -qF src/hooks/new.txt <<<"$OUT"; then ok; else bad "drift guard: a relative read of src/hooks/new.txt must fail and name it: $OUT"; fi
 
 # 6. A scanned script with no learnable directory assignment fails.
 mkcopy nodir
 sed -i.bak '/^SCRIPT_DIR=/d' "$W/nodir/scripts/ci/trial_parallel_fixture.sh" && rm -f "$W/nodir/scripts/ci/trial_parallel_fixture.sh.bak"
 OUT="$(guard "$W/nodir")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -qF "sets no directory variable" && printf '%s' "$OUT" | grep -qF "accepted shapes"; then ok; else bad "drift guard: a removed directory assignment must fail: $OUT"; fi
+if [ "$rc" -ne 0 ] && grep -qF "sets no directory variable" <<<"$OUT" && grep -qF "accepted shapes" <<<"$OUT"; then ok; else bad "drift guard: a removed directory assignment must fail: $OUT"; fi
 
 if [ "$FAILS" -eq 0 ]; then echo "trial_needed_fixture: $RAN cases passed"; exit 0; fi
 echo "trial_needed_fixture: $FAILS failed, $RAN passed"; exit 1
