@@ -1257,13 +1257,13 @@ skipped issues, or when the Workflow tool is missing.
 `/chaos:moot [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--tools]` reads the quest
 logs of the issues closed in the last 7 days, or in the date range given. Only
 logs from `OWNER`, `MEMBER` and `COLLABORATOR` comments count. Closed issues with
-no readable newest log show as "done by hand". Its older readable logs in the window still count as runs, so such an issue can be in both lists. Each unreadable log adds 1 to
+no readable newest log show as "done by hand". The older readable logs of such an issue still count as runs when they are in the window, so the issue can be in "Done by hand" and in "Runs for each issue". Each unreadable log adds 1 to
 `unreadable-log`, newest or not. A comments file that is missing or is not a JSON
 list adds 1 to `unreadable-log` and does not count as "done by hand".
 A recovered loop (reason `stopped`) is left out of the loop figures, because its round
 count is partial.
 
-An issue can have several logs: each run posts one (#324). A quest with early questions posts 2 logs, so it counts as 2 runs. The moot reads two sets of logs. The outcome of an issue comes from its newest readable log, at any date. A run figure counts each readable log with a `created_at` date from `--since` to `--until`, both ends included (UTC). A log with no time is outside the window. Some figures count issues and some count runs:
+An issue can have several logs: each run posts one (#324). A quest with early questions posts 2 logs, so it counts as 2 runs. The moot reads two sets of logs. The outcome of an issue comes from its newest log, at any date. When that log is unreadable, the issue has no outcome and is in `by_hand`. A run figure counts each readable log with a `created_at` date from `--since` to `--until`, both ends included (UTC). A log with no time is outside the window. Some figures count issues and some count runs:
 
 | Figure | Counts | Source |
 |---|---|---|

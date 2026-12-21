@@ -155,7 +155,7 @@ and its `## Data` rule. Write these sections, in this order:
    envelope with the stats under `stats`:
    `{"v": 1, "producer": "moot", "subject": "moot", "date": "<until>", "stats": {...}}`.
 
-When the report shows a stage time, write this note: Stage times include the time that a run waited for the usage limit.
+When the report shows a stage time, write this note one time, below the first stage time and never after `## Data`: Stage times include the time that a run waited for the usage limit.
 
 After the write, run `python3 "${CLAUDE_PLUGIN_ROOT}/src/findings/findings.py" check <file>`.
 When it fails, print its one line and go on: the moot run does not stop.

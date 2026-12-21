@@ -350,20 +350,25 @@ def read_logs(comments):
     return logs, bad
 
 
-def parse(comments):
-    """(newest log when it is valid, else None; count of valid logs; count of unreadable logs).
+def newest(logs, bad):
+    """The newest log of read_logs, or None when it is unreadable or there is none.
 
     When the newest log comment is unreadable, the result is None: an older valid log
     is not shown as current. On a time tie the valid log wins.
     """
-    logs, bad = read_logs(comments)
     best, best_at = None, ""
     for at, log in logs:
         if best is None or at >= best_at:
             best, best_at = log, at
     if bad and max(bad) > best_at:
         best = None
-    return best, len(logs), len(bad)
+    return best
+
+
+def parse(comments):
+    """(newest log when it is valid, else None; count of valid logs; count of unreadable logs)."""
+    logs, bad = read_logs(comments)
+    return newest(logs, bad), len(logs), len(bad)
 
 
 def stop_log(code):

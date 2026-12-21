@@ -25,7 +25,7 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "workflows"))
-from quest_log import TRUSTED, has_marker, parse, read_logs  # noqa: E402
+from quest_log import TRUSTED, has_marker, newest, read_logs  # noqa: E402
 
 SLOW_STAGE_MINUTES = 30
 MANY_LIMITS = 3
@@ -70,15 +70,15 @@ def _in_window(created_at, since, until):
     return bool(created_at) and since <= created_at[:10] <= until
 
 
-def _run_stats(logs_by_issue, since, until):
+def _run_stats(readable_by_issue, window_runs):
     """The runs object: counts of readable logs in the window, and for each issue (#324)."""
-    by_issue, total, outside = [], 0, 0
-    for n, logs in logs_by_issue.items():
-        inside = sum(1 for at, _log in logs if _in_window(at, since, until))
-        outside += len(logs) - inside
-        total += inside
-        by_issue.append({"issue": n, "runs": inside})
+    per_issue = {n: 0 for n in readable_by_issue}
+    for n, _at, _log in window_runs:
+        per_issue[n] += 1
+    by_issue = [{"issue": n, "runs": c} for n, c in per_issue.items()]
     by_issue.sort(key=lambda e: (-e["runs"], e["issue"]))
+    total = len(window_runs)
+    outside = sum(len(v) for v in readable_by_issue.values()) - total
     return {"total": total, "issues": sum(1 for e in by_issue if e["runs"] > 0),
             "outside_window": outside, "by_issue": by_issue}
 
@@ -86,8 +86,8 @@ def _run_stats(logs_by_issue, since, until):
 def summarise(issues_path, comments_dir, since, until):
     raw = _load(issues_path)
     raw = raw if isinstance(raw, list) else []
-    logs, by_hand, unreadable = {}, [], 0
-    all_logs = {}
+    newest_by_issue, by_hand, unreadable = {}, [], 0
+    readable_by_issue = {}
     for issue in raw:
         n = issue.get("number") if isinstance(issue, dict) else None
         if isinstance(n, bool) or not isinstance(n, int) or issue.get("stateReason") in SKIPPED_STATES:
@@ -97,26 +97,27 @@ def summarise(issues_path, comments_dir, since, until):
             unreadable += 1
             continue
         comments = _pages(loaded)
-        log, _valid, bad = parse(comments)
-        unreadable += bad
-        readable, _bad_at = read_logs(comments)
+        readable, bad_at = read_logs(comments)
+        log = newest(readable, bad_at)
+        unreadable += len(bad_at)
         if readable:
-            all_logs[n] = readable
+            readable_by_issue[n] = readable
         if log is None:
             by_hand.append(n)
         else:
-            logs[n] = log
-    # qs: the newest readable log of each issue, at any date. It gives the figures that count issues.
-    # every_run: each readable log in the window, with its issue and time. It gives the figures that count runs.
-    qs = list(logs.values())
-    every_run = [(n, at, log) for n, ls in all_logs.items() for at, log in ls if _in_window(at, since, until)]
-    rq = [log for _n, _at, log in every_run]
-    run_stats = _run_stats(all_logs, since, until)
+            newest_by_issue[n] = log
+    # newest_logs: the newest log of each issue, at any date, when it is readable. It gives the figures that count issues.
+    # window_runs: each readable log in the window, with its issue and time. It gives the figures that count runs.
+    # window_logs: the same logs without the issue and time.
+    newest_logs = list(newest_by_issue.values())
+    window_runs = [(n, at, log) for n, ls in readable_by_issue.items() for at, log in ls if _in_window(at, since, until)]
+    window_logs = [log for _n, _at, log in window_runs]
+    run_stats = _run_stats(readable_by_issue, window_runs)
     outcomes = {}
-    for q in qs:
+    for q in newest_logs:
         outcomes[q["outcome"]] = outcomes.get(q["outcome"], 0) + 1
     per_stage = {}
-    for q in rq:
+    for q in window_logs:
         for k, v in q["stage_seconds"].items():
             per_stage.setdefault(k, []).append(v)
     stages = {k: {"count": len(v), "median_minutes": _round(statistics.median(v) / 60),
@@ -124,7 +125,7 @@ def summarise(issues_path, comments_dir, since, until):
     loops, not_converged = {}, 0
     for stage in ("plan", "build", "bot_fix"):
         # A recovered loop (reason "stopped") has a partial round count: leave it out.
-        entries = [e for q in rq for e in q["loops"][stage] if e["reason"] != "stopped"]
+        entries = [e for q in window_logs for e in q["loops"][stage] if e["reason"] != "stopped"]
         nc = sum(1 for e in entries if e["reason"] == "not-converged")
         not_converged += nc
         loops[stage] = {
@@ -134,22 +135,22 @@ def summarise(issues_path, comments_dir, since, until):
             "not_converged": nc,
         }
     agent_issues = {}
-    for n, _at, q in every_run:
+    for n, _at, q in window_runs:
         for a, c in q["fallbacks"].items():
             if c > 0:
                 agent_issues.setdefault(a, set()).add(n)
     agents = {a: len(v) for a, v in agent_issues.items()}
     fallbacks = {a: c for a, c in agents.items() if c >= 2}
     stops = {}
-    for q in rq:
+    for q in window_logs:
         if q["stop_reason"] is not None:
             stops[q["stop_reason"]] = stops.get(q["stop_reason"], 0) + 1
     # The automatic Low limits (auto_low) do not count toward many-limits.
-    limits = [q["known_limits"] - min(q["low_limits"], q["known_limits"]) for q in qs
+    limits = [q["known_limits"] - min(q["low_limits"], q["known_limits"]) for q in newest_logs
               if "known_limits" not in q["unknown"]]
     limit_median = statistics.median(limits) if limits else 0
     # #217: None (an old log with no count) and 0 (a quest that started no reviewers) are both left out.
-    reviewer_counts = [q["reviewer_runs"] for q in rq if q["reviewer_runs"] is not None and q["reviewer_runs"] > 0]
+    reviewer_counts = [q["reviewer_runs"] for q in window_logs if q["reviewer_runs"] is not None and q["reviewer_runs"] > 0]
     problems = []
     for stage, s in stages.items():
         if statistics.median(per_stage[stage]) >= SLOW_STAGE_MINUTES * 60:
@@ -157,12 +158,12 @@ def summarise(issues_path, comments_dir, since, until):
     if not_converged:
         problems.append({"code": "loop-cap", "detail": {"loops": not_converged}})
     for a, c in sorted(fallbacks.items()):
-        problems.append({"code": "repeat-fallback", "detail": {"agent": a, "quests": c}})
+        problems.append({"code": "repeat-fallback", "detail": {"agent": a, "issues": c}})
     for reason in sorted(stops):
         # A needs-answers stop is a normal step when the issue has a later readable log (#324).
-        count = sum(1 for n, at, q in every_run
+        count = sum(1 for n, at, q in window_runs
                     if q["stop_reason"] == reason and q["outcome"] in ("stopped", "handed-over", "error")
-                    and not (reason == "needs-answers" and any(a2 > at for a2, _l in all_logs[n])))
+                    and not (reason == "needs-answers" and any(a2 > at for a2, _l in readable_by_issue[n])))
         if reason not in NORMAL_STOPS and count >= 2:
             problems.append({"code": "common-stop", "detail": {"reason": reason, "runs": count}})
     repeat = [e for e in run_stats["by_issue"] if e["runs"] >= REPEAT_RUNS]
@@ -176,16 +177,16 @@ def summarise(issues_path, comments_dir, since, until):
         problems.append({"code": "window-truncated", "detail": {"issues": len(raw)}})
     return {
         "window": {"since": since, "until": until},
-        "quests": len(qs),
+        "quests": len(newest_logs),
         "by_hand": sorted(by_hand),
         "outcomes": outcomes,
-        "clean_merges": sum(1 for q in qs if q["outcome"] == "merged" and not q["fallbacks"]),
+        "clean_merges": sum(1 for q in newest_logs if q["outcome"] == "merged" and not q["fallbacks"]),
         "stages": stages,
         "loops": loops,
-        "bot_cap": sum(1 for q in rq if q["stop_reason"] == "bot-cap"),
+        "bot_cap": sum(1 for q in window_logs if q["stop_reason"] == "bot-cap"),
         "fallbacks": fallbacks,
         "stop_reasons": stops,
-        "known_limits": {"total": sum(q["known_limits"] for q in qs), "median": limit_median},
+        "known_limits": {"total": sum(q["known_limits"] for q in newest_logs), "median": limit_median},
         "runs": run_stats,
         "reviewer_runs": {"runs": len(reviewer_counts), "total": sum(reviewer_counts),
                           "median": statistics.median(reviewer_counts) if reviewer_counts else None,
