@@ -1030,6 +1030,12 @@ const cases_ = [
     check('plan base: council reviewer names the folder', want(r.find(/plan r1: correctness$/).prompt), r.find(/plan r1: correctness$/).prompt)
     check('plan base: parliament reviewer names the folder', want(r.find(/plan r1: grumpy-code-reviewer$/).prompt))
     check('plan base: planner names the folder', want(r.find(/plan: planner$/).prompt))
+    // #323: the planner and the implementer each hold the changelog entry rule once, with the marker line.
+    const MARKER = '<!-- chaos:changelog-entries v1 -->'
+    for (const lab of [/plan: planner$/, /build: implement$/]) {
+      const pr = r.find(lab).prompt
+      check(`#323 changelog rule: ${lab} holds the rule once, with the marker line`, pr.split('Changelog: when the change needs an entry').length === 2 && pr.includes(MARKER), pr.length)
+    }
     check('plan base: plan fixer names the folder', want(r.find(/plan fix r1$/).prompt))
     check('plan base: build reviewer does not', !r.find(/build r1: tests$/).prompt.includes(PB))
     {
@@ -4886,14 +4892,19 @@ cases_.push(['#160: roundMix and questStats rows', async () => {
 const P225 = new Function(`${above}\nreturn { docsOnly, codeChange }`)()
 cases_.push(['#225: a docs-only change after a passed trial skips the trial', async () => {
   const D = P225.docsOnly
-  check('#225 docsOnly: CHANGELOG.md, README*.md and text or image files under docs/', D(['CHANGELOG.md', 'README.md', 'docs/quest.md', './docs/x.md', 'docs/a/b.rst', 'docs/img/a.PNG', 'docs/a.adoc']))
+  check('#225 docsOnly: CHANGELOG.md, README*.md and text or image files under docs/', D(['CHANGELOG.md', 'README.md', 'docs/quest.md', './docs/x.md', 'docs/a/b.rst', 'docs/img/a.PNG', 'docs/a.adoc', 'changelog.d/323.fixed.md']))
   for (const f of ['src/a.js', 'tests/a.test.js', 'scripts/ci/quest_harness.mjs', 'scripts/ci/x_fixture.sh', 'scripts/ci/fixtures/a.json', 'docs/CODEOWNERS', '../docs/x.md', 'docs/../src/a.js', 'commands/quest.md',
-    'docs/conf.py', 'docs/conftest.py', 'docs/test_x.py', 'docs/package.json', 'docs/app.js', 'docs/Makefile', 'docs/page.mdx', 'docs/a.svg', 'docs/examples/charter/a.yml', 'docs/examples/a.md', 'docs/schemas/x.md', 'docs/tests/a.md', 'docs/fixtures/a.md', 'docs/requirements.txt', 'docs/source/requirements.txt', 'docs/notes.txt']) {
+    'docs/conf.py', 'docs/conftest.py', 'docs/test_x.py', 'docs/package.json', 'docs/app.js', 'docs/Makefile', 'docs/page.mdx', 'docs/a.svg', 'docs/examples/charter/a.yml', 'docs/examples/a.md', 'docs/schemas/x.md', 'docs/tests/a.md', 'docs/fixtures/a.md', 'docs/requirements.txt', 'docs/source/requirements.txt', 'docs/notes.txt',
+    'changelog.d/README.md', 'changelog.d/x.md', 'changelog.d/x.py', 'changelog.d/a/b.md', 'src/changelog.d/323.fixed.md']) {
     check(`#225 docsOnly: ${f} is not docs for the carry`, !D([f]) && !D(['docs/x.md', f]))
   }
   check('#225 docsOnly: an empty or missing list is not docs only', !D([]) && !D(null))
+  // #323: the root entry files are docs; the README, other names and other folders are code for the council gate.
+  for (const f of ['changelog.d/README.md', 'changelog.d/x.md', 'changelog.d/x.py', 'changelog.d/a/b.md', 'src/changelog.d/323.fixed.md']) {
+    check(`#323 codeChange: ${f} counts as code`, P225.codeChange([f]) === true)
+  }
   // ARCH-6: a file the trial may skip must also be non-code for the council gate.
-  for (const f of ['CHANGELOG.md', 'README.md', 'docs/quest.md', 'docs/a.png', 'docs/a.rst', 'docs/a.adoc', 'docs/a/b.markdown']) {
+  for (const f of ['CHANGELOG.md', 'README.md', 'docs/quest.md', 'docs/a.png', 'docs/a.rst', 'docs/a.adoc', 'docs/a/b.markdown', 'changelog.d/323.fixed.md']) {
     check(`#225 docsOnly: ${f} is docs for the carry and not code for the council gate`, D([f]) && P225.codeChange([f]) === false)
   }
   const CH = Object.assign(CHK(['npm test']), MERGE)
