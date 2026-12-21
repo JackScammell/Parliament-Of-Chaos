@@ -140,7 +140,8 @@ repository, so no charter key changes it. In short:
 - No result: one fresh re-dispatch (for a grumpy reviewer, a fallback: see
   below). Still no result counts as changes. Silence is never a pass.
 - The bot's verdicts map the same way: `bot.approve_token` is approve, a
-  verdict in `bot.notes_tokens` is notes, and any other verdict is changes.
+  verdict in `bot.notes_tokens` is notes, `NO-FINDINGS` with an empty findings
+  list is approve (#321), and any other verdict is changes.
 - **A loop passes** when every reviewer approves (`all-approve`), or when every
   finding left repeats a Known limits entry from an **earlier** round
   (`known-limits-only`). A `REJECT` with no findings, or no result, never
@@ -429,14 +430,30 @@ At most `SYNC_MAX` (3) counted syncs run in one run. After the third, a check-on
 current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
 resolved conflict in a protected file blocks a merge.
 
+The block has two sources (#319), and neither one clears the other:
+
+- **The script result.** `sync_resolved` of the quest result carries the protected paths from one workflow of a
+  batch to the next (the `bot` workflow gets them as `issues[].sync_resolved`). It does not depend on an agent.
+- **The pull request text.** The note "Quest resolved a conflict in protected files ..." in the body or in a
+  comment covers a separate later run, where no script result exists. The merge check reads it (`protected_conflict`).
+  A missing value blocks the merge. The read only blocks a merge: it never allows one, so a comment of another person
+  can do no more than ask for a manual merge. A person merges the pull request by hand.
+
+The ship step and each push read the note back from GitHub (`prot_note`). When the note is not there:
+
+- The quest keeps the note pending for the next push.
+- The quest adds this run warning and does not stop: `#<n>: PR #<pr> may not have the note about the conflict in protected files <files>: a person must check and merge it`. When the ship step returned no pull request, the warning says `a PR of branch <branch>` in place of `PR #<pr>`.
+- A later push that confirms the note removes the warning. The warnings are matched on the fixed text `may not have the note about the conflict in protected files`.
+- The pending note ends with the workflow. If the run ends with this warning, add the note to the pull request by hand, or merge by hand. A separate later run finds the block only through the note.
+
 A sync that another pull request of the same run caused does not count toward `SYNC_MAX`. The
 script counts the merges of the run. When a quest syncs after a sibling of the run merged, the
 sync is uncounted, with a limit of 2 such syncs for each quest. A pull request that a person or
 another run merged still counts toward the limit of 3. This needs `merge.allowed: true`, because
 with merges off no quest merges and the after stage does not sync. **Known limit (#171):** the script
 counts the merges of its own workflow only. In a batch, each issue runs in its own workflow, so a
-sibling merge is not seen and each sync counts toward the limit of 3. The allowance works only when one
-workflow holds the batch (`--sequential`, or the single-workflow fallback). The result line of a stopped quest
+sibling merge is not seen and each sync counts toward the limit of 3. The allowance applies only in the
+single-workflow fallback. With `--sequential`, no other quest merges while a quest runs, so a quest has no sibling syncs and each sync counts (#320). The result line of a stopped quest
 notes both parts: `merged main into the branch (syncs: 4, after sibling merges: 1)`. The result of
 every quest has the fields `syncs` and `sibling_syncs`.
 
@@ -455,8 +472,8 @@ A failed check stops with `sync-checks-failed` and pushes nothing. It does not w
 - An issue with no open pull request by you is skipped with `no-open-pr`.
 - A stacked pull request whose parent pull request is open takes the new commits of the parent branch, not of
   the base branch (see [Stacked branches](#stacked-branches-171)). When the parent merged, it takes the base branch.
-  All issues run in one workflow with no fixed order, so when the parent and the child are in one run, the child can
-  miss the sync of the parent: run the command again for the child.
+  Without `--sequential`, all issues run in one workflow with no fixed order, so when the parent and the child are in one run, the child can
+  miss the sync of the parent: run the command again for the child. With `--sequential`, the syncs run one after the other in the order given, so a person can give the parent before the child.
 - A pull request that is current gives `#<n> → PR #<p> is up to date with <base>`.
 - At the end of every run, the summary lists each pull request of the run that is in conflict
   with the base branch, with the `--sync-only` command to fix them. The command leaves out a pull
@@ -654,7 +671,9 @@ In the bot loop, after each bot review, in this order:
    request title makes every comment run invisible to the quest. With no
    `run-name` line, the quest matches a run by the title of the pull request.
    Two open pull requests with the same title are then counted together.
-2. Bot approve → `approved`. Go to After.
+2. Bot approve, or `NO-FINDINGS` with no findings → `approved`. Go to After. A
+   `NO-FINDINGS` answer that lists findings, or gives no readable list, is handled as
+   a change request (#321).
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
    here. Every finding that triage or the fix step records as a Known limit,
@@ -672,10 +691,15 @@ In the bot loop, after each bot review, in this order:
 - the pull request was not built on default answers (no `chaos:quest defaults` marker in the body; under `build_on_defaults` a marker that cannot be read also blocks the merge) (#172);
 - the stop reason is `approved` (and `plain_approve` is in `merge.when`), or it
   is `known-limits`, `known_limits` is in `merge.when`, and the last bot verdict
-  is approve or a notes verdict. A bot `REJECT` never leads to a merge;
+  is approve or a notes verdict. The stop reason `approved` includes a
+  `NO-FINDINGS` verdict with an empty findings list. A last bot verdict of
+  `REJECT`, or of `NO-FINDINGS` with findings or with no readable list, never leads
+  to a merge. A charter that lists `NO-FINDINGS` in `bot.notes_tokens` or as
+  `bot.approve_token` uses the rule of that token;
 - the bot round is at most `merge.max_bot_rounds`, when that is set;
 - the pull request does not touch `.github/charter.yml`, `.github/workflows/**`,
   a `CODEOWNERS` file, `.claude-plugin/**` or `LEXICON.md`;
+- no merge of the quest resolved a conflict in a protected file: `sync_resolved` holds no path, and the merge check reads that the pull request body and comments do not hold the note "Quest resolved a conflict in protected files" (#319). A check that gives no answer blocks the merge;
 - no Known limits entry is `high` or `critical`, and no entry blocks the merge (a deferred
   finding from the security or personal-data reviewer that the fixer does not fix, whatever
   its kind);
@@ -718,7 +742,7 @@ for a reason, the result line gives that reason:
 |---|---|
 | `high known limit <id>: needs a person` | A Known limits entry is `high` or `critical`. |
 | `blocking known limit <id> from <source>: needs a person` | A Known limits entry from the security or personal-data reviewer that the fixer did not fix. |
-| `touches protected files: needs a person` | The file list from the bot read or the merge check, or the files that the build changed, has a protected path. |
+| `touches protected files: needs a person` | The file list from the bot read or the merge check, or the files that the build changed, has a protected path, or a merge of this run or of an earlier workflow of the batch resolved a conflict in a protected path (`sync_resolved`, #319). |
 | `bot <verdict>: needs a person` | The stop was `known-limits`, but the last bot verdict asks for changes. |
 | `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
 | `built on default answers: needs a person` | The PR body has the `chaos:quest defaults` marker (#172). |
@@ -732,6 +756,8 @@ for a reason, the result line gives that reason:
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
 | `the PR body lost its closing line: needs a person` | The pull request body does not hold `pr.closing_line` as a whole line just before the merge (#295). This also applies to a resumed pull request that uses other words, for example "Fixes #<n>". Put the line back in the body and run `/chaos:quest <n>` again, or merge by hand. |
 | `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above (or it said the pull request was behind and the sync step found it current). |
+| `a merge resolved a conflict in protected files: needs a person` | The pull request body or a comment holds the note about a resolved conflict in protected files (#319). The block also holds in a later run. |
+| `protected-conflict note unread: needs a person` | The merge check gave no value for that note (#319). |
 | `resolved a conflict in protected files <files>: check them` | The sync step resolved a conflict in a protected file. The merge is blocked, and a PR comment names the files. |
 
 Sync notes in the result line (these are notes, not hand-over reasons):
@@ -970,7 +996,12 @@ collaborator) and run the command again. The capture stage reads the answers.
 - Quests run in parallel, one workflow for each issue. After every plan is ready, a quest that shares a
   planned file with exactly one earlier quest is stacked on it, and a quest that shares files with two or
   more unrelated earlier quests waits for them to end (see "Stacked branches"). Files that are append-only
-  do not count (see below). `--sequential` runs every quest in order in one workflow.
+  do not count (see below). `--sequential` runs every quest in order in one workflow (#320): issues with an open
+  pull request or a branch are in the same line as new issues. A quest starts after the quest before it has ended,
+  merged or not. The plans of new issues still run first, all together, and an open pull request waits for them.
+  A `--sequential` run takes the sum of the quest times, bot waits included. `budget.max_minutes` can stop the later
+  quests. All issues are locked at the start, and a lock older than 12 hours counts as stale. Do not start another
+  run on the same issues while a long line runs. Split a very long list, or set `budget.max_minutes` below 720.
 - Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
   append-only by default, because the sync step joins two changelog edits safely.
   A repository can name more exact paths in the charter key `batch.append_only`.
@@ -980,7 +1011,8 @@ collaborator) and run the command again. The capture stage reads the answers.
 - With `--sequential` (and the single-workflow fallback), quests run in order. The run logs the files that
   caused the order before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
   The result also lists them in `order_reasons`, each with a `line` that holds this text. The order log,
-  `order_reasons` and `batch_warnings` belong to that single batch workflow only.
+  `order_reasons` and `batch_warnings` belong to that single batch workflow only. With `--sequential` the order is the
+  order given: a quest with no file list does not move to the end.
 - `--parallel` builds every quest at the same time, even when plans share files.
   Merge the pull requests one at a time. With merges on, `--parallel` can
   auto-merge code conflict resolutions that no person read. Use it with merges off,
@@ -988,11 +1020,14 @@ collaborator) and run the command again. The capture stage reads the answers.
   Under `--parallel` each quest is its own workflow, so a quest gets no `overlaps` hint and no
   `batch_warnings` check: the person compares the files of the pull requests before merging.
 - Speed: with merges on, each later quest can need one sync and one more bot round
-  for each sibling that merges first. With `--sequential` or the single-workflow fallback, up to 2 such syncs
-  for each quest do not count toward the limit of 3 syncs; with one workflow for each issue, all count. A batch of 3 does not finish 3 times faster.
+  for each sibling that merges first. In the single-workflow fallback, up to 2 such syncs
+  for each quest do not count toward the limit of 3 syncs; with one workflow for each issue, all count. With `--sequential`
+  no other quest merges while a quest runs, so each pull request needs at most one sync for the merges before it. A batch of 3 does not finish 3 times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
-  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. This holds for a quest
+  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. With `--sequential`, a new issue gets
+  this hint when the quest directly before it did not merge, also when they share no file. A quest that
+  already has a pull request or a branch gets no hint. This holds for a quest
   that waited for two or more unrelated earlier quests, and for a quest with no file list. In the default mode, a quest that shares a path with exactly one earlier
   quest is stacked (see "Stacked branches" below), and a quest that shares paths with two or
   more unrelated earlier quests waits for them to end, as before. After you merge one
@@ -1047,6 +1082,13 @@ a fast plan can wait for the slowest plan. After that:
 - Before each push, quest merges new commits of the parent branch into the stacked branch. When the parent
   merged first, the stacked quest takes its updates from the base branch. A conflict in a protected file blocks
   the auto-merge and is named in the pull request.
+- The parent merge gets the same checks as the normal sync (#319): it is pinned to a fixed commit, and the
+  script checks the report of a clean merge and of a resolved merge. A report check that fails undoes the local merge and stops
+  with `sync-failed` or `merge-conflict`. A trial or repository check that fails on the merge commit undoes it and stops with
+  `sync-checks-failed`. Nothing is pushed. A lock file conflict stops with `merge-conflict`, as in a normal
+  sync. The block for a protected file also holds in a later workflow and, through the note, in a later run (see "Behind or in conflict
+  with the base branch"). The ship step reads the line `Stacked on #<parent PR>` back from the body, and adds it once
+  when it is missing. When it is still missing, the run gets a warning.
 - Limits: `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue (the command
   carries the use of the earlier workflows). `budget.max_agents` and `budget.max_usd` are shared out: each new
   workflow gets an equal part of what is left and not held by running workflows, so the total never goes above the limit.
@@ -1467,15 +1509,15 @@ is reserved for a later command. The `trial` keys are in
 | `bot.workflow` | `review-bot.yml` | The bot's workflow file. The run count is exact only when the file has the `run-name` line (see the bot wait above). Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
 | `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
 | `bot.round_regex` | `Review bot` | A bot review body matches this. |
-| `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. With `--charter` and no base charter, the default applies. |
-| `bot.approve_token` | `APPROVE` | The approve verdict. |
+| `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. A built-in rule counts `NO-FINDINGS` with an empty findings list as approve; a charter token wins over it (#321). With `--charter` and no base charter, the default applies. |
+| `bot.approve_token` | `APPROVE` | The approve verdict. `NO-FINDINGS` with an empty findings list is also approve, unless the charter names `NO-FINDINGS` as a token (#321). |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
 | `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head, and after a failed bot run; the bot must accept that suffix. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
 | `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. |
-| `merge.when` | `[plain_approve]` | `plain_approve` and/or `known_limits`. |
+| `merge.when` | `[plain_approve]` | `plain_approve` and/or `known_limits`. `plain_approve` includes a `NO-FINDINGS` verdict with an empty findings list. |
 | `merge.max_bot_rounds` | `null` | No merge after this bot round. `null` = no limit. |
 | `merge.method` | `merge` | `merge`, `squash` or `rebase`. |
 | `after.request_review` | `[]` | Logins to request when the quest hands over. |

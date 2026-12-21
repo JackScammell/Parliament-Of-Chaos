@@ -84,6 +84,13 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const f2 = flows.concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1) }, { n: 2, kind: 'build', status: 'running' }])
   const g = nextStep(st(issues3, f2))
   check('next: the child starts on a shipped, green parent, with the parent branch and the parent again from bot', kinds(g) === '["3:build:null","1:bot:null"]' && g.start[0].base === 'b1' && g.start[0].stack_on.pr === 101 && g.start[0].stack_on.shared[0] === 'a.js' && g.start[1].pr === 101 && g.start[1].trial_in.status === 'skipped', g.start)
+  // #319: the bot workflow of a shipped parent carries the protected files that its build resolved, at both start places.
+  const GATE = '.github/workflows/gate.yml'
+  const gs = nextStep(st(issues3, f2.slice(0, 3).concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1, { sync_resolved: [GATE] }) }, { n: 2, kind: 'build', status: 'running' }])))
+  check('next: the parent bot workflow of a stacked child carries sync_resolved; an older result gives []', JSON.stringify(gs.start[1].sync_resolved) === JSON.stringify([GATE]) && JSON.stringify(g.start[1].sync_resolved) === '[]' && JSON.stringify(g.start[0].sync_resolved) === '[]', [gs.start, g.start])
+  const one = nextStep(st([{ n: 1, start: 'plan' }], [{ n: 1, kind: 'plan', status: 'done', result: planned(1, ['a.js']) }, { n: 1, kind: 'build', status: 'done', result: shipped(1, { sync_resolved: [GATE] }) }]))
+  const old = nextStep(st([{ n: 1, start: 'plan' }], [{ n: 1, kind: 'plan', status: 'done', result: planned(1, ['a.js']) }, { n: 1, kind: 'build', status: 'done', result: shipped(1) }]))
+  check('next: a shipped issue that no child needs goes to bot with its sync_resolved, or []', kinds(one) === '["1:bot:null"]' && JSON.stringify(one.start[0].sync_resolved) === JSON.stringify([GATE]) && JSON.stringify(old.start[0].sync_resolved) === '[]', [one.start, old.start])
   // a parent that stopped
   const stopped = f2.slice(0, 3).concat([{ n: 1, kind: 'build', status: 'done', result: { n: 1, result: 'build-failed', use: { calls: 5, usd: 1 } } }, { n: 2, kind: 'build', status: 'running' }])
   const w = nextStep(st(issues3, stopped))
