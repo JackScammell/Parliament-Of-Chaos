@@ -18,9 +18,9 @@
 #                       check-<i>-no-again, check-<i>-not-allowed, check-<i>-again-cap, usage
 #   wait-lock           (mode full) wait for the lock of the full trial of this repository (see docs/trial.md);
 #                       ends pass lock-taken | pass no-lock | fail lock-wait-timeout | error lock-path.
-#                       A busy gate folder counts as a lock that is not free: wait-lock tries again at the next poll.
+#                       A busy gate file counts as a lock that is not free: wait-lock tries again at the next poll.
 #   up                  seed, start and wait for ready (with a watchdog); in mode full it takes the lock, down frees it
-#                       ends error lock-busy when another folder holds the lock, or when the gate folder stays busy for about 10 seconds
+#                       ends error lock-busy when another folder holds the lock, or when the gate file stays busy for about 10 seconds
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
 #   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that
 #                       is uploaded) before an upload
@@ -28,7 +28,7 @@
 #                       TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
 #                       (<sha>: the workdir HEAD, 40 hex, or `unknown`; flaky counts in <p>)
 #   down                stop the app this folder started (safe twice).
-#                       prints "lock not freed" and still ends pass down when the gate folder stays busy; run down again
+#                       prints "lock not freed" and still ends pass down when the gate file stays busy; run down again
 #                       down skips the trial.args line, key and again checks (#197).
 #
 # Input: <trial-dir>/trial.args, `key=value` lines (a list repeats its key).
@@ -577,7 +577,7 @@ do_down() {
 # owner (the absolute trial folder of the quest that holds it) and, once the app runs, app (its process group and start
 # time). Only the app path of mode full takes it: prepare, check, run, scan and status take none, and neither does a runner
 # in mode checks. wait-lock takes the lock, and up accepts a lock that its own folder owns. The holder changes only inside the
-# gate folder (see lock_gate), so one waiter wins.
+# gate file (see lock_gate), so one waiter wins.
 # Only down frees it, and only when the owner is this folder; finish() never frees it.
 LOCK=""
 LOCK_WAIT="${TRIAL_LOCK_WAIT_SECONDS:-540}"   # inside the 600 s Bash limit; the fixture sets a short value
@@ -607,14 +607,15 @@ lock_stale() {
   fi
   [ -n "$(find "$LOCK" -maxdepth 0 -mmin "+$MAX_MINUTES" 2>/dev/null)" ]
 }
-# Every change of who holds the lock (take, take over, renew, free) runs inside the gate folder $LOCK.gate. mkdir is atomic,
-# so one process at a time is inside. A gate folder that a crash left behind is removed by the next process that finds it older than two minutes.
+# Every change of who holds the lock (take, take over, renew, free) runs while this process holds the gate file $LOCK.gate.
+# The shell makes the file with noclobber (O_EXCL), so one process at a time holds it. Do not use mkdir here: the mkdir of
+# uutils coreutils (Ubuntu 26.04) can report success to two processes for one folder (#335). A gate file that a crash left behind is removed by the next process that finds it older than two minutes.
 lock_gate() { # <tries>, one second apart: 0 when this process holds the gate
   local n=0
-  while ! mkdir "$LOCK.gate" 2>/dev/null; do
-    # Known race: find and rmdir are two steps, so a second process can remove a new gate as the old one (see the limits of the gate rule in docs/trial.md).
-    # The mkdir comes one try (or one poll) later, which makes this rare.
-    [ -n "$(find "$LOCK.gate" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$LOCK.gate" 2>/dev/null
+  while ! (set -C; : > "$LOCK.gate") 2>/dev/null; do
+    # Known race: find and rm are two steps, so a second process can remove a new gate as the old one (see the limits of the gate rule in docs/trial.md).
+    # The new gate comes one try (or one poll) later, which makes this rare.
+    [ -n "$(find "$LOCK.gate" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rm -f "$LOCK.gate" 2>/dev/null
     n=$((n + 1)); [ "$n" -ge "$1" ] && return 1
     sleep 1
   done
@@ -634,16 +635,16 @@ take_lock() { # <gate tries> [renew]: 0 when this folder holds the lock, 1 when 
     rm -rf "$LOCK"
     mkdir "$LOCK" 2>/dev/null && printf '%s\n' "$TDIR" > "$LOCK/owner" && rc=0
   fi
-  rmdir "$LOCK.gate" 2>/dev/null
+  rm -f "$LOCK.gate" 2>/dev/null
   return "$rc"
 }
 free_lock() {
   lock_enabled || return 0
   LOCK="$(lock_path)" || return 0
   [ "$(lock_owner)" = "$TDIR" ] || return 0
-  lock_gate 10 || { echo "  lock not freed: the gate folder $(basename "$LOCK").gate is busy"; return 0; }
+  lock_gate 10 || { echo "  lock not freed: the gate file $(basename "$LOCK").gate is busy"; return 0; }
   [ "$(lock_owner)" = "$TDIR" ] && rm -rf "$LOCK"
-  rmdir "$LOCK.gate" 2>/dev/null
+  rm -f "$LOCK.gate" 2>/dev/null
   return 0
 }
 up_fail() { # reason
