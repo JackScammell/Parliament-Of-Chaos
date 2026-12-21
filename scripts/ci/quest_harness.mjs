@@ -2432,6 +2432,7 @@ const cases_ = [
       ['clean merge: changed_vs_base outside the PR files', [onceSync(Object.assign({}, SYM, { changed_vs_base: ['src/q.js'] }))], 'sync-failed', true, null],
       ['clean merge: changed_vs_base holds a base-only file', [onceSync(Object.assign({}, SYM, { changed_vs_base: ['docs/x.md'] }))], 'sync-failed', true, null],
       ['clean merge: no changed_vs_base', [onceSync(Object.assign({}, SYM, { changed_vs_base: undefined }))], 'sync-failed', true, null],
+      ['clean merge: a conflicted file in the report', [onceSync(Object.assign({}, SYM, { files: ['src/a.js'] }))], 'sync-failed', true, null],
       ['resolve returns conflict, clean false', [onceSync(SYC), [/sync: resolve$/, Object.assign({}, SYR, { state: 'conflict', files: ['CHANGELOG.md'], clean: false })]], 'merge-conflict', false, 'mid-merge'],
       ['resolve with an empty version diff', R({ version_diff: [{ path: SYPJ, lines: [] }] }), 'merge-conflict', true, null],
       ['resolve deletes the version line only', R({ version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.2",'] }] }), 'merge-conflict', true, null],
