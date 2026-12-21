@@ -1384,7 +1384,8 @@ function groupQuests(ready, { sequential = false, parallel = false, appendOnly =
   const overlapWith = {}
   const noList = ready.some(q => !hasFiles(q))
   if (sequential || (noList && !parallel)) {
-    const g = ready.filter(hasFiles).concat(ready.filter(q => !hasFiles(q)))
+    // #320: --sequential keeps the given order; without it, a quest with no file list goes last.
+    const g = sequential ? ready.slice() : ready.filter(hasFiles).concat(ready.filter(q => !hasFiles(q)))
     if (sequential) g.slice(1).forEach((q, i) => reasons.push({ n: q.n, after: g[i].n, reason: 'sequential' }))
     else g.forEach(q => { if (!hasFiles(q)) reasons.push({ n: q.n, reason: 'no file list' }) })
     return { groups: g.length ? [g] : [], reasons, overlapWith }
@@ -4540,8 +4541,10 @@ for (const q of quests) {
 
 if (quests.some(q => !q.outcome)) await sweepStage()
 
-// Resumed quests (open PR, or a branch with no PR) start at once; they make no new plan.
-const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start === 'review')).map(q => guard(q, async () => {
+// Resumed quests (open PR, or a branch with no PR) make no new plan. Without --sequential they start at once.
+// #320: with --sequential they join the one line of the build loop below and start in the given order.
+const isResumed = q => q.start === 'bot' || q.start === 'review'
+async function resumeQuest(q) {
   // #183: the limits first, so a quest at a limit starts no rebuild, worktree or push.
   limitCheck(q)
   if (SYNC_ONLY) {
@@ -4569,7 +4572,8 @@ const resumed = quests.filter(q => !q.outcome && (q.start === 'bot' || q.start =
     await syncFor(q)
   }
   await botAndAfter(q)
-}))
+}
+const resumed = A.sequential ? [] : quests.filter(q => !q.outcome && isResumed(q)).map(q => guard(q, () => resumeQuest(q)))
 
 phase('Plan')
 const planning = quests.filter(q => !SYNC_ONLY && !q.outcome && (q.start === 'plan' || q.start === 'capture'))
@@ -4580,8 +4584,9 @@ if (A.stop_after === 'plan') for (const q of planning) if (!q.outcome) { q.outco
 
 // Group the quests that share a planned path (connected components), not counting append-only
 // paths such as CHANGELOG.md. A quest with no file list runs last in one group. --sequential makes
-// one group; --parallel builds every quest at once (#156).
-const ready = planning.filter(q => !q.outcome)
+// one group in the given order, resumed quests included, and the no-file-list rule does not apply (#320);
+// --parallel builds every quest at once (#156).
+const ready = (A.sequential ? quests : planning).filter(q => !q.outcome)
 // #171: the numeric ids of the plan comments (the posted urls end in #issuecomment-<id>), else the ids that came in.
 function planCommentIds(q) {
   const ids = (q.planUrls || []).map(u => /#issuecomment-(\d+)$/.exec(String(u))).filter(Boolean).map(m => Number(m[1]))
@@ -4599,8 +4604,12 @@ for (const r of orderReasons) if (r.reason !== 'sequential') log(reasonLine(r))
 phase('Build')
 await parallel(groups.map(g => async () => {
   let prev = null
+  let merged = false
   for (const q of g) {
-    const fetchBase = !!(prev && !notMerged(prev)) || q.fetchBase
+    // #320: stays true after any earlier merge in the group, also when a quest between stopped.
+    if (prev && !notMerged(prev)) merged = true
+    if (isResumed(q)) { await guard(q, () => resumeQuest(q)); prev = q; continue }
+    const fetchBase = merged || q.fetchBase
     if (prev && notMerged(prev)) q.overlaps = prev.n
     await guard(q, async () => {
       // #165: the time that this quest waited behind another quest does not count for the quest limit (it counts for the run limit).
