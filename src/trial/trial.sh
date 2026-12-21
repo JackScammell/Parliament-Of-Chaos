@@ -19,8 +19,9 @@
 #   wait-lock           (mode full) wait for the lock of the full trial of this repository (see docs/trial.md)
 #   up                  seed, start and wait for ready (with a watchdog); in mode full it takes the lock, down frees it
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
-#   scan <id> [<png>]   secret scan of shots/S<id>.png (<id> may be 1 or S1) (or of the copy <png> that
-#                       is uploaded) before an upload
+#   scan <id> [<png>]   secret scan of shots/S<n>.png (or of the copy <png> that is uploaded) before
+#                       an upload; with no <png>, <id> is <n> or S<n>, for example 1 or S1;
+#                       with <png>, <id> is <n>
 #   step <id> <pass|fail|blocked>
 #                       record the result of one scroll step (a row in <run-dir>/steps.tsv); no guard, no lock.
 #                       Errors (exit 2): bad-step-id, bad-step-result, no-run, usage (no row); step-write (no row); report-write (the row is written, the old report.json cannot be removed).
@@ -708,8 +709,9 @@ do_up() {
 do_scan() {
   local id="$1" png txt res host url_line text
   case "$id" in ''|*[!A-Za-z0-9_-]*) finish error bad-step-id ;; esac
-  # The step id form S1 and the number 1 name the same files shots/S1.png and shots/S1.txt (#328).
-  case "$id" in S?*) id="${id#S}" ;; esac
+  # With no file argument, the step id form S1 and the number 1 name the same files shots/S1.png
+  # and shots/S1.txt (#328). With a file argument, pictures.sh has already removed the first S.
+  [ -n "${2:-}" ] || case "$id" in S?*) id="${id#S}" ;; esac
   # With a second argument, scan that file (the copy that pictures.sh uploads),
   # so the scanned bytes are the uploaded bytes.
   png="${2:-$RUN_DIR/shots/S$id.png}"; txt="$RUN_DIR/shots/S$id.txt"; res="$RUN_DIR/shots/S$id.scan"

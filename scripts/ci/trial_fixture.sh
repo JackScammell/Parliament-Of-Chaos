@@ -878,6 +878,16 @@ new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf '
 printf '\377\330\377\340JFIF' > "$C/copy.png"
 expect "scan: the file argument is scanned" 3 scan 1 "$C/copy.png"; has "scan: file argument not-png" "held-not-png"
 expect "scan: with no file argument, shots/S1.png" 0 scan 1
+# The id forms 1 and S1 name the same files; with a file argument the id is used as given (#328).
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
+expect "scan: the id S1 names the same files" 0 scan S1; expect "scan: the id 1 names the same files" 0 scan 1
+[ -f "$C/t/runs/1/shots/S1.scan" ] && [ ! -e "$C/t/runs/1/shots/SS1.scan" ] && ok || bad "scan: both id forms write S1.scan"
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/SSO.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/SSO.txt"; cp "$C/t/runs/1/shots/SSO.png" "$C/copy.png"
+expect "scan: an upload of SSO passes the bare id SO" 0 scan SO "$C/copy.png"
+[ -f "$C/t/runs/1/shots/SSO.scan" ] && [ ! -e "$C/t/runs/1/shots/SO.scan" ] && ok || bad "scan: SSO writes SSO.scan"
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/SS1.png"; cp "$C/t/runs/1/shots/SS1.png" "$C/copy.png"
+printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"; printf 'url: http://localhost/\ntoken %s\n' "$FAKE_SLACK" > "$C/t/runs/1/shots/SS1.txt"
+expect "scan: the text of SS1 is scanned, not the text of S1" 3 scan S1 "$C/copy.png"; has "scan: SS1 token" "held-token"
 
 # ---------- trial.args: a copied wrapper is skipped (#135) ----------
 # The sentence comes from quest.js, so a change in one file and not the other turns this red.
@@ -949,6 +959,13 @@ new_case; expect "ev: guard" 0 guard --new-run; expect "ev: S1 pass" 0 step S1 p
 echo x > "$C/outside.txt"; ln -s "$C/outside.txt" "$(R1)/out/S2.txt"; expect "ev: status" 0 status
 pj "ev: no files gives empty evidence, a symlink is not evidence" '[(x["id"], x["result"], x["evidence"]) for x in d["steps"]] == [("S1", "pass", []), ("S2", "pass", [])]'
 new_case; expect "sw: guard" 0 guard --new-run; mkdir "$(R1)/steps.tsv"; expect "sw: steps.tsv is a folder" 2 step S1 pass; has "sw: step-write" "TRIAL step error step-write"
+# 9c: the id S1 on both sides, and a hand-edited steps.tsv
+new_case; expect "ids: guard" 0 guard --new-run; expect "ids: step" 0 step S1 pass
+png "$(R1)/shots/S1.png"; printf 'url: http://localhost/\n' > "$(R1)/shots/S1.txt"
+expect "ids: scan S1" 0 scan S1; expect "ids: status" 0 status
+pj "ids: the scanned picture is evidence" 'd["steps"][0]["evidence"] == ["shots/S1.png", "shots/S1.txt"]'
+new_case; expect "hand: guard" 0 guard --new-run; printf 'S1 S9\tpass\n*\tpass\nS2\tpass\n' > "$(R1)/steps.tsv"; expect "hand: status" 0 status
+pj "hand: a bad id gives no row and is not split" '[x["id"] for x in d["steps"]] == ["S2"]'
 # 10: a late step removes the old file
 new_case; arg check=true; expect "late: check" 0 check 1; expect "late: status" 0 status
 [ -f "$(R1)/report.json" ] && ok || bad "late: the file exists after status"
