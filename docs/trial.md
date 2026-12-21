@@ -397,7 +397,7 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
   watchdog and `trial.max_minutes` do not count it. After the fourth timeout the result is `fail lock-wait-timeout`.
 - `up` takes the lock first. A lock that its own trial folder owns counts as taken. Another owner gives
   `error lock-busy`, and so does a gate folder that stays busy for about 10 seconds (also when its own folder owns the lock). A work folder that is not a git folder gives `error lock-path`.
-- Only `down` frees the lock, and only when the owner is its own trial folder. `down` tries the gate for about 10 seconds. If the gate stays busy, it leaves the lock and prints `lock not freed`. `finish()` never frees it, and the first stop of
+- Only `down` frees the lock, and only when the owner is its own trial folder. `down` tries the gate for about 10 seconds. If the gate stays busy, it leaves the lock and prints `lock not freed`. The last line is still `pass down`. Run `down` again to free the lock; a gate folder that a crash left is removed after about 2 minutes. `finish()` never frees it, and the first stop of
   the app inside `up` keeps it.
 - A lock is stale when its recorded process group is gone (the start time no longer matches), or when no app was recorded and
   it is older than `max_minutes`. A lock whose recorded process group still runs (same start time) is never stale, however old it is:
@@ -408,9 +408,10 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
   (`mkdir` is atomic, so one process at a time is inside), and the lock and its owner are tested again inside it. A new
   `up` or `wait-lock` removes a stale lock this way, and `wait-lock` renews its own stale lock. A gate folder older than 2 minutes is removed.
 - Limits of the gate rule: a process paused inside the gate for more than 2 minutes can lose it. After a crash inside the gate,
-  several trials can remove the old gate at the same moment, and one of them can remove a new gate. After a crash inside the gate,
-  an `up` or `down` can end with `lock-busy` or leave the lock for up to 2 minutes. A lock with a `detached` marker or no app record is then
-  free only after `max_minutes`. An old plugin version does not respect the gate.
+  several trials can remove the old gate at the same moment, and one of them can remove a new gate. In these two rare cases,
+  two trials can both take the lock. For up to about 2 minutes after such a crash, `up` can end `lock-busy` and `down` can leave
+  the lock. If `down` left a lock with a `detached` marker or no app record, and it does not run again, the lock is free only
+  after `max_minutes`. An old plugin version does not respect the gate.
 
 ## A left-over app
 

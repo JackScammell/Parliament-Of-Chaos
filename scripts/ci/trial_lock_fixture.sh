@@ -58,6 +58,8 @@ is "lock taken by up: B did not change the owner" "$WORK/ta" "$(owner)"
 o="$(run up ta)"; is "lock kept through up: second up of A" "TRIAL up pass ready" "$(last "$o")"
 is "lock kept through up: still A" "$WORK/ta" "$(owner)"
 [ -f "$LOCK/app" ] && ok || bad "lock kept through up: no app record in the lock"
+o="$(run wait-lock ta)"; is "own live lock: wait-lock passes" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+[ -f "$LOCK/app" ] && ok || bad "own live lock: wait-lock removed the app record"
 # the app record is moved into place whole: no part file stays, and no line of trial.sh writes it directly
 [ ! -e "$LOCK/app.new" ] && ok || bad "app record: the part file is left in the lock"
 grep -qE '(>|cp [^;]*) *"\$LOCK/app"' "$TRIAL" && bad "app record: trial.sh writes it in place" || ok
@@ -257,6 +259,17 @@ o="$(run wait-lock ta)"; is "own stale lock: wait-lock passes" "TRIAL wait-lock 
 o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "own stale lock: another waiter does not take it" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
 is "own stale lock: the owner is unchanged" "$WORK/ta" "$(owner)"
 run down ta >/dev/null; run down tb >/dev/null
+
+# 15f: no lock exists and C is inside the gate, about to remove what it saw as no lock. B does not take a fresh lock past the gate.
+rm -rf "$LOCK" "$LOCK.reap"
+( held h5 wait-lock tc TRIAL_LOCK_WAIT_SECONDS=20 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/h5c.out" ) & PIDS="$PIDS $!"; HC=$!
+at_rm h5
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=3 TRIAL_LOCK_POLL_SECONDS=1)"
+: > "$WORK/h5/go"; wait "$HC"
+is "forced order, free lock: B does not take the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+is "forced order, free lock: C takes the lock" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$WORK/h5c.out")")"
+is "forced order, free lock: the owner is C" "$WORK/tc" "$(owner)"
+run down tc >/dev/null
 
 # 9b: a work folder that is not a git folder ends lock-path
 mkdir -p "$WORK/plain" "$WORK/td"; printf '%s\n' "workdir=$WORK/plain" "mode=full" "start=sleep 600" "ready=true" > "$WORK/td/trial.args"
