@@ -33,14 +33,15 @@ plugin_list_block() {
     on { print }'
 }
 
+# awk reads all of stdin. A quiet grep stops at the first match, and under pipefail the SIGPIPE to the caller's writer turns a match into a miss (#316).
 plugin_block_enabled() {
-  grep -qi 'enabled'
+  awk 'tolower($0) ~ /enabled/ { f = 1 } END { exit !f }'
 }
 
 # The "Read from:" path line (2.1.334+) is excluded: a path that contains
 # "fail" is not a failure marker.
 plugin_block_has_failure() {
-  grep -vi '^[[:space:]]*Read from:' | grep -qi 'fail'
+  awk '{ l = tolower($0) } l ~ /^[[:space:]]*read from:/ { next } l ~ /fail/ { f = 1 } END { exit !f }'
 }
 
 # EXACT value of the "Version:" field (key case-insensitive, value trimmed). A
