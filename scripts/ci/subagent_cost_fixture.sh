@@ -255,6 +255,9 @@ if [ "$(json_get "$WORK/gp-bash.json" check_runs)" = "5" ]; then pass count-bash
 python3 -I "$TOOL" "${GP[@]}" --label-regex --count-bash 'node scripts/ci/quest_harness' >"$WORK/gp-bash2.json" 2>/dev/null
 if [ "$(json_get "$WORK/gp-bash2.json" check_runs)" = "1" ]; then pass count-bash-regex; else fail count-bash-regex "check_runs=$(json_get "$WORK/gp-bash2.json" check_runs) (want 1)"; fi
 
+# #322: CHECK_RUN_RE counts a trial_if_needed.sh call and not a read of the script.
+if python3 -I -c 'import re,sys; sys.path.insert(0, sys.argv[1]); import subagent_cost as m; r=re.compile(m.CHECK_RUN_RE); sys.exit(0 if r.search("bash scripts/ci/trial_if_needed.sh trial_fixture.sh") and not r.search("cat scripts/ci/trial_if_needed.sh") else 1)' "$(dirname "$TOOL")"; then pass count-bash-trial-if-needed; else fail count-bash-trial-if-needed "CHECK_RUN_RE does not match only a trial_if_needed.sh call"; fi
+
 # check_pattern is "default" only when --count-bash has no value.
 if [ "$(json_get "$WORK/gp-bash.json" check_pattern)" = "default" ] \
   && python3 -I -c 'import json,sys; sys.exit("check_pattern" in json.load(open(sys.argv[1])))' "$WORK/gp-bash2.json"; then pass check-pattern-key

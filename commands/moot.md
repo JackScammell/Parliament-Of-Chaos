@@ -98,15 +98,15 @@ python3 "${CLAUDE_PLUGIN_ROOT}/src/moot/moot.py" summarise \
 ```
 
 `summarise` counts only quest logs from `OWNER`, `MEMBER` or `COLLABORATOR`
-comments. An issue with no readable newest log counts under `by_hand`. Each
+comments. An issue with no readable newest log counts under `by_hand`. Its older readable logs in the window still count as runs, so it can be in both sections of the report. Each
 unreadable quest log on an issue adds 1 to `unreadable-log`, newest or not. A
 comments file that is missing or is not a JSON list adds 1 to `unreadable-log`
 and does not count under `by_hand`.
 
 It prints a stats JSON: `quests`, `by_hand` (issues with no readable newest log),
 `outcomes`, `clean_merges`, `stages`, `loops`, `bot_cap`, `fallbacks`, `stop_reasons`,
-`known_limits`, `reviewer_runs` (`quests`, `total`, `median` and `mean` of the logs with a count above 0; see docs/quest.md, "Reviewer count") and `problems`. A problem is `{ code, detail }`. The codes and
-thresholds are in `docs/quest.md`, "Moot". The limit for a slow stage is the
+`known_limits`, `runs` (`total`, `issues`, `outside_window` and `by_issue`), `reviewer_runs` (`runs`, `total`, `median` and `mean` of the logs with a count above 0; see docs/quest.md, "Reviewer count") and `problems`. A problem is `{ code, detail }`. The codes and
+thresholds are in `docs/quest.md`, "Moot". Some figures count issues and some count runs: see the figures table in `docs/quest.md`, "Moot". The limit for a slow stage is the
 constant `SLOW_STAGE_MINUTES` at the top of `moot.py`.
 
 ### Step 5 — Write the report from the stats only
@@ -136,16 +136,26 @@ and its `## Data` rule. Write these sections, in this order:
 2. `## What went well`: stages with a median under `SLOW_STAGE_MINUTES`, the
    `first_round` loop counts and `clean_merges`. When there is none, write
    "Nothing to note."
-3. `## Problems`: one sub-section for each problem code, with its count, the
-   proposed change and its owner tag. For `window-truncated`, write: "The window
+3. `## Runs for each issue`: one line, `<runs.total> runs in the window, from
+   <runs.issues> issues`. When `runs.outside_window` is above 0, add:
+   `<runs.outside_window> readable logs from outside the window, or with no time, are not in the run figures`.
+   Then a table with the columns "Runs", "Number of issues" and "Issues" (issue
+   numbers as links), one row for each number of runs, highest first. The 0 row
+   holds the issues whose readable logs are all outside the window or have no time.
+4. `## Problems`: one sub-section for each problem code, with its count, the
+   proposed change and its owner tag. For `repeat-runs`, name each issue with its
+   number of runs. For `window-truncated`, write: "The window
    may be cut at 200 issues: run again with --since/--until."
-4. `## Done by hand`: the issue numbers only, as links.
-5. `## Tools that could help` (next step). When `discover` returns
+5. `## Done by hand`: the issue numbers only, as links. Write "newest log unreadable"
+   after each issue that is also in `runs.by_issue`.
+6. `## Tools that could help` (next step). When `discover` returns
    `checked: false`, write only: "Not checked on this run: no marketplace files were found
    under `~/.claude/plugins`."
-6. `## Data`: a `<details>` block with one `json` code block. The JSON is the
+7. `## Data`: a `<details>` block with one `json` code block. The JSON is the
    envelope with the stats under `stats`:
    `{"v": 1, "producer": "moot", "subject": "moot", "date": "<until>", "stats": {...}}`.
+
+When the report shows a stage time, write this note one time, below the first stage time and never after `## Data`: Stage times include the time that a run waited for the usage limit.
 
 After the write, run `python3 "${CLAUDE_PLUGIN_ROOT}/src/findings/findings.py" check <file>`.
 When it fails, print its one line and go on: the moot run does not stop.

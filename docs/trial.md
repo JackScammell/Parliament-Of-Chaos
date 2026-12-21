@@ -21,6 +21,7 @@ it inside its build loop; `/chaos:trial` runs it on its own.
 - [The guard](#the-guard)
 - [The announced refusal](#the-announced-refusal)
 - [How a result counts](#how-a-result-counts)
+- [The report file](#the-report-file)
 - [A failed check runs once more](#a-failed-check-runs-once-more)
 - [The pull request block](#the-pull-request-block)
 - [Screenshots](#screenshots)
@@ -201,15 +202,36 @@ is not local, with the key name.
 | A step fails (after one retry) | Fail (`trial:<id>`) |
 | A step is blocked (`no-browser`, `not-isolated`, `external-redirect`, `sign-in`, `refused`, `tool-error`) | Fail (`trial:<id>`) |
 | The app is not ready | Fail (`trial:up`); its `app-down` steps add nothing |
-| The report does not match the checks, the scroll or the status line | Fail (`trial:report`) |
-| `report.json` differs from `checks.tsv` only in `seconds` or `first_error` | Not a finding (the times come from the `TRIAL checks` line). `checks.tsv` can hold two rows for a check; the last row counts |
-| The status line has no `head=` with a full SHA, or its head is not the report head | Fail (`trial:report`) |
+| The returned report does not match the checks, the scroll or the status line | Fail (`trial:report`) |
+| The returned report differs from `report.json` or `checks.tsv` only in `seconds` or `first_error` | Not a finding (the times come from the `TRIAL checks` line; `report.json` has no `first_error`). `checks.tsv` can hold two rows for a check; the last row counts |
+| `report.json` is missing or empty, or its `checks` list is empty when check commands exist | Fail (`trial:report`) |
+| A scroll step has no row in `steps`, and its screenshot or output file supports the result, or the returned report gives the step as fail or blocked | Low finding (the quest does not stop) |
+| A step that the returned report gives as pass has no row in `steps`, and it has no screenshot or output file, or the file contradicts the result | Fail (`trial:report`) |
+| `report.json` has `guard` `refused`, and the returned report has no blocked step | Fail (`trial:report`) |
+| The status line has no `head=` with a full SHA, or its head is not the returned report head | Fail (`trial:report`) |
 | Mode `checks` with no check commands | Skipped (`skipped: no-checks`); not a pass, and the merge rule allows it |
-| The trial report has no head | Fail (`trial:report`) |
+| The returned report has no head | Fail (`trial:report`) |
 | `/chaos:quest`: the change since the head of the last pass touches docs only (#225) | Pass, carried: no trial runs. The pull request block names the head the trial ran on. `docs/quest.md`, "A docs-only change", has the rules |
 | The trial ran on another head than the quest expected | Not a finding. The quest reads the head from git. Same head: the result stands. Moved head: one more run. Still different, or in sync or after: Blocked (check findings stay) |
 | The guard refused | Stop (`trial-refused`) |
 | The guard stops with an error (for example, a bad `trial.args` line) | Stop (`trial-guard-error`) |
+
+## The report file
+
+`trial.sh status` writes `<run-dir>/report.json`. The agent does not write it (#328). The file comes from the same values as the two lines that `status` prints, so it cannot differ from them.
+
+| Field | Source |
+|---|---|
+| `head` | The workdir HEAD that `status` reads (`unknown` when it cannot) |
+| `guard` | `pass`: `guard.tsv` exists and is empty. `refused`: it has rows. `error`: it is missing |
+| `guard_rows` | The rows of `guard.tsv` (`host`, `rule`, `source`) |
+| `status_line`, `checks_line` | The same two strings that `status` prints |
+| `checks` | One row for each entry of the `TRIAL checks` line: `i`, `command`, `status`, `seconds` (`null` when `x`). A check that did not run has no row |
+| `steps` | The last row for each id in `steps.tsv`, in first-seen order: `id`, `result`, `evidence` (only files that exist: `shots/<id>.png`, `shots/<id>.txt`, `out/<id>.txt`) |
+
+`trial.sh step <trial-dir> <id> <pass|fail|blocked>` adds one row to `<run-dir>/steps.tsv`. It runs no command, takes no guard run and no lock. The id must match `^S[A-Za-z0-9_-]+$`. The last line is `TRIAL step pass recorded-<id>`, also for a failed step. When `report.json` already exists, `step` removes it and the last line is `TRIAL step pass recorded-<id>-run-status-again`: run `status` again. The error codes are `bad-step-id`, `bad-step-result`, `no-run` and `usage` (exit 2, no row). `no-run` means that the run folder does not exist: run `guard --new-run` first. `step-write` (exit 2, no row) means that `steps.tsv` cannot be written. `report-write` (exit 2) means that the old `report.json` cannot be removed; the row is already written.
+
+When `status` cannot write the file, it ends `TRIAL status error report-write` (exit 2) and prints neither of the two lines. With no run folder it writes no file. A trial that stops at a guard refusal or a guard error has no `report.json`. When the guard refuses only one `trial.sh run` step, `status` still runs, and the file has `guard` `refused` and the rows.
 
 ## A failed check runs once more
 
@@ -389,23 +411,29 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
 `<git common folder>/chaos-trial.lock`, so every worktree and the main checkout name the same path. It holds
 `owner` (the absolute trial folder of the quest) and, once the app runs, `app` (its process group and start time).
 
-- `prepare`, `check`, `run`, `scan` and `status` take no lock. Mode `checks` takes none, and a runner that only runs
+- `prepare`, `check`, `run`, `scan`, `step` and `status` take no lock. Mode `checks` takes none, and a runner that only runs
   checks in a full-mode repository takes none.
 - `trial.sh wait-lock <trial-dir>` takes the lock, and polls for at most 540 seconds. It ends `pass lock-taken`
-  or `fail lock-wait-timeout`. `mkdir` makes it exact: of several waiters, one wins. The tester prompt runs it just before `up`,
+  or `fail lock-wait-timeout`. A gate file that another process holds is not an error for `wait-lock`: it tries again at the next poll (every 5 seconds). Of several waiters, one wins (see the gate rule below). The tester prompt runs it just before `up`,
   at most 4 times. One call waits up to 540 seconds, so the wait can take about 36 minutes. This time is before `up`, so the
   watchdog and `trial.max_minutes` do not count it. After the fourth timeout the result is `fail lock-wait-timeout`.
 - `up` takes the lock first. A lock that its own trial folder owns counts as taken. Another owner gives
-  `error lock-busy`. A work folder that is not a git folder gives `error lock-path`.
-- Only `down` frees the lock, and only when the owner is its own trial folder. `finish()` never frees it, and the first stop of
+  `error lock-busy`, and so does a gate file that stays busy for about 10 seconds (also when its own folder owns the lock). A work folder that is not a git folder gives `error lock-path`.
+- Only `down` frees the lock, and only when the owner is its own trial folder. `down` tries the gate for about 10 seconds. If the gate stays busy, it leaves the lock and prints `lock not freed`. The last line is still `pass down`. Run `down` again to free the lock; a gate file that a crash left is removed after about 2 minutes. `finish()` never frees it, and the first stop of
   the app inside `up` keeps it.
 - A lock is stale when its recorded process group is gone (the start time no longer matches), or when no app was recorded and
   it is older than `max_minutes`. A lock whose recorded process group still runs (same start time) is never stale, however old it is:
   `max_minutes` does not free it. The watchdog runs `down`, which stops the app and frees the lock. If the app ends without `down` (for example, a crash), the lock is stale. A start command that exits 0 with `trial.stop` set (a detached start, for example
   `docker compose up -d`) leaves a `detached` marker in `app` as soon as the start command runs (not when it exits): only the age rule (`max_minutes`) applies to it. A new `up`
   takes away the old `app` record at once, so the age rule covers the guard and the seed.
-- A new `up` or `wait-lock` removes a stale lock. The removal takes a second folder, `chaos-trial.lock.reap`, and tests
-  the lock and its owner again inside it, so two waiters never both take a stale lock.
+- The gate rule: taking, taking over, renewing and freeing the lock all happen while the process holds the gate file `chaos-trial.lock.gate`
+  (the shell makes it with `noclobber`, so one process at a time holds it; `mkdir` is not safe for this on Ubuntu 26.04), and the lock and its owner are tested again inside it. A new
+  `up` or `wait-lock` removes a stale lock this way, and `wait-lock` renews its own stale lock. A gate file older than 2 minutes is removed.
+- Limits of the gate rule: a process paused inside the gate for more than 2 minutes can lose it. After a crash inside the gate,
+  several trials can remove the old gate at the same moment, and one of them can remove a new gate. In these two rare cases,
+  two trials can both take the lock. For up to about 2 minutes after such a crash, `up` can end `lock-busy` and `down` can leave
+  the lock. If `down` left a lock with a `detached` marker or no app record, and it does not run again, the lock is free only
+  after `max_minutes`. An old plugin version does not respect the gate. Version 1.46.0 and earlier use a gate folder with another name (`chaos-trial.lock.reap`), so do not run full trials of an old and a new version at the same time.
 
 ## A left-over app
 
@@ -424,9 +452,10 @@ of the process), and it is safe to run twice.
 1. The guard sees only the places listed above. A host from another secret
    store, or a value built in code, is not caught. Use a local database in a
    container.
-2. The workflow script cannot read files. It checks the report shape and the
+2. The workflow script cannot read files. It checks the returned report shape and the
    status line (which carries the HEAD that `trial.sh` read), and a council
-   member compares the files. A tester that fakes both is not caught.
+   member compares the files. The script writes `report.json`; the agent copies only the returned report.
+   A tester that fakes both is not caught.
    The times come from the `TRIAL checks` line, which the agent copies. This
    line is not a guard: only the status line counts and head protect the result.
 3. The scribe is told not to read the code, but it can. In `/chaos:trial` it

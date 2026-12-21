@@ -63,8 +63,8 @@ expect() {
   OUT="$(tr_run "$cmd" "$C/t" "$@")"; RC=$?
   if [ "$RC" -eq "$want" ]; then ok; else bad "$name" "exit $RC, want $want; $(printf '%s' "$OUT" | tail -n 3 | tr '\n' '|')"; fi
 }
-has() { if printf '%s' "$OUT" | grep -qF -- "$2"; then ok; else bad "$1" "output lacks '$2': $(printf '%s' "$OUT" | tail -n 2 | tr '\n' '|')"; fi; }
-lacks() { if printf '%s' "$OUT" | grep -qF -- "$2"; then bad "$1" "output holds a planted value"; else ok; fi; }
+has() { if [[ "$OUT" == *"$2"* ]]; then ok; else bad "$1" "output lacks '$2': $(printf '%s' "$OUT" | tail -n 2 | tr '\n' '|')"; fi; }
+lacks() { if [[ "$OUT" == *"$2"* ]]; then bad "$1" "output holds a planted value"; else ok; fi; }
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 # #185: a copy reserves its app port with a symlink in PORT_DIR named by the port; the link
 # target is the PID of the copy. ln -s is atomic, so only one copy can hold a port.
@@ -104,6 +104,8 @@ alive() { kill -0 "$1" 2>/dev/null; }
 app_token() { curl -s --noproxy '*' --max-time "${2:-3}" "http://127.0.0.1:$1/copy.$TOK" 2>/dev/null; }
 # own_app <port>: the app on <port> serves copy.<token> with this copy's token (#185).
 own_app() { [ "$(app_token "$1")" = "$TOK" ]; }
+# pj <name> <python expression on d>: the expression is true for the parsed <run-dir>/report.json of case $C (#328).
+pj() { if python3 -c 'import json,sys; d = json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$C/t/runs/1/report.json" "$2" 2>/dev/null; then ok; else bad "$1" "$(head -c 400 "$C/t/runs/1/report.json" 2>/dev/null)"; fi; }
 # tname <secs>: the name of a test process of this copy ("sleep <secs>.<token>").
 # Every test sleep of 3 s or more must use tname; the self-check at the end fails on a fixed name.
 # A deliberate shared name carries the shared-name marker comment (see MARK at the end).
@@ -380,7 +382,7 @@ chmod 700 "$C/t"
 new_case; chmod 770 "$C/t"; expect "unsafe: a group-writable trial folder" 2 guard; chmod 700 "$C/t"
 new_case; chmod 777 "$C"; expect "unsafe: a world-writable parent" 2 guard; has "unsafe: parent reason" "unsafe-trial-dir"; chmod 700 "$C"
 new_case; ln -s "$C/t" "$C/link"; OUT="$(tr_run guard "$C/link")"; RC=$?
-if [ "$RC" -eq 2 ] && printf '%s' "$OUT" | grep -qF unsafe-trial-dir; then ok; else bad "unsafe: a symlinked trial folder" "exit $RC"; fi
+if [ "$RC" -eq 2 ] && [[ "$OUT" == *unsafe-trial-dir* ]]; then ok; else bad "unsafe: a symlinked trial folder" "exit $RC"; fi
 new_case; ln -s "$C/elsewhere" "$C/t/app.pid"; expect "unsafe: a symlinked app.pid" 2 down
 new_case; chmod 700 "$C/t"; expect "safe: a private trial folder" 0 guard
 
@@ -537,11 +539,12 @@ if gone "$S"; then ok; else bad "check: timeout leaves nothing"; reap "$S"; fi
 expect "status: after three checks" 1 status
 has "status: checks line pass" "TRIAL checks 1:pass:"; has "status: checks line fail" " 2:fail:"; has "status: checks line timeout" " 3:timeout:"
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status fail checks=1/3" ]; then ok; else bad "status: last line stays the status line" "$OUT"; fi
+pj "report.json: pass, fail and timeout rows; no git workdir gives head unknown" 'd["head"] == "unknown" and d["guard"] == "pass" and [(c["i"], c["status"]) for c in d["checks"]] == [(1, "pass"), (2, "fail"), (3, "timeout")] and d["checks_line"].startswith("TRIAL checks 1:pass:") and d["status_line"].startswith("TRIAL status fail checks=1/3")'
 # A plain re-run is refused (#163): a check runs once in a run, so a fail can never turn into a silent pass.
 new_case; arg "check=test -f $C/flag || { sleep 2; false; }"
 expect "rerun: run 1 fails" 1 check 1; touch "$C/flag"; expect "rerun: a plain re-run is refused" 2 check 1; has "rerun: reason" "TRIAL check error check-1-ran"
 expect "rerun: status keeps the fail" 1 status
-if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:fail:[0-9]+'; then ok; else bad "rerun: status keeps 1:fail" "$OUT"; fi
+if grep -qxE 'TRIAL checks 1:fail:[0-9]+' <<<"$OUT"; then ok; else bad "rerun: status keeps 1:fail" "$OUT"; fi
 
 # ---------- again: one more run of a failed check (#163) ----------
 rows() { awk -F'\t' '{ printf "%s:%s:%s:%s,", $1, $2, NF, $4 }' "$C/t/runs/1/checks.tsv" 2>/dev/null; }
@@ -557,7 +560,7 @@ expect "again: status after a flaky check" 0 status
 # The checks line shows the seconds of the last row (the pass), and these are fewer than those of the first row
 # (the fail). The test compares the two rows, not a fixed number, so a slow runner cannot fail it (#236).
 S1="$(awk -F'\t' 'NR == 1 { print $3 }' "$C/t/runs/1/checks.tsv")"; S2="$(awk -F'\t' 'NR == 2 { print $3 }' "$C/t/runs/1/checks.tsv")"
-if [[ "$S1" =~ ^[0-9]+$ && "$S2" =~ ^[0-9]+$ ]] && [ "$S2" -lt "$S1" ] && printf '%s\n' "$OUT" | grep -qxF "TRIAL checks 1:flaky:$S2"; then ok
+if [[ "$S1" =~ ^[0-9]+$ && "$S2" =~ ^[0-9]+$ ]] && [ "$S2" -lt "$S1" ] && grep -qxF "TRIAL checks 1:flaky:$S2" <<<"$OUT"; then ok
 else bad "again: checks line 1:flaky with the last row seconds" "rows $S1 then $S2; $OUT"; fi
 if [ "$(printf '%s\n' "$OUT" | tail -n 1 | cut -c1-28)" = "TRIAL status pass checks=1/1" ]; then ok; else bad "again: flaky counts as passed" "$OUT"; fi
 CF="$C"
@@ -640,7 +643,7 @@ new_case; arg check=true
 if [ ! -e "$C/t/runs/1" ]; then ok; else bad "check index: no run folder before the calls"; fi
 for I in 01 00 0; do
   expect "check index: $I is refused" 2 check "$I"; has "check index: $I reason" "TRIAL check error bad-check-index"
-  if printf '%s' "$OUT" | grep -q 'sed:'; then bad "check index: $I runs no sed"; else ok; fi
+  if [[ "$OUT" == *'sed:'* ]]; then bad "check index: $I runs no sed"; else ok; fi
 done
 expect "check index: 01 --again is refused" 2 check 01 --again; has "check index: 01 --again reason" "TRIAL check error bad-check-index"
 if [ ! -e "$C/t/runs/1" ]; then ok; else bad "check index: a refused call makes no run folder"; fi
@@ -668,7 +671,7 @@ if gone "$S"; then ok; else bad "again timeout: leaves nothing"; reap "$S"; fi
 new_case; arg "check=echo sql-shared-01 >/dev/null; false"
 expect "again guard: check 1 fails" 1 check 1; arg deny_hosts=sql-shared; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
 expect "again guard: refused" 3 check 1 --again
-if printf '%s\n' "$OUT" | tail -n 1 | grep -q '^TRIAL check refused '; then ok; else bad "again guard: last line TRIAL check refused" "$OUT"; fi
+if [[ "$(printf '%s\n' "$OUT" | tail -n 1)" == 'TRIAL check refused '* ]]; then ok; else bad "again guard: last line TRIAL check refused" "$OUT"; fi
 same_rows "again guard: a refusal writes no row"
 new_case; arg check=false
 expect "again usage: check 1 fails" 1 check 1
@@ -699,31 +702,31 @@ new_case; arg check=true; arg check=true
 expect "seconds: check 1" 0 check 1
 printf '1\tpass\t133\n2\tfail\t7\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: status" 1 status
-if printf '%s\n' "$OUT" | grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line.txt")"; then ok; else bad "seconds: exact values from checks.tsv (shared line scripts/ci/fixtures/trial_line.txt)" "$OUT"; fi
+if grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line.txt")" <<<"$OUT"; then ok; else bad "seconds: exact values from checks.tsv (shared line scripts/ci/fixtures/trial_line.txt)" "$OUT"; fi
 # A flaky check (#163): the last row counts and flaky counts as passed.
 new_case; arg check=true; arg check=true
 expect "seconds: flaky, check 1" 0 check 1
 printf '1\tpass\t133\n2\tfail\t7\n2\tflaky\t9\tagain\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: a flaky line" 0 status
-if printf '%s\n' "$OUT" | grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line_flaky.txt")"; then ok; else bad "seconds: the flaky line (shared line scripts/ci/fixtures/trial_line_flaky.txt)" "$OUT"; fi
+if grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line_flaky.txt")" <<<"$OUT"; then ok; else bad "seconds: the flaky line (shared line scripts/ci/fixtures/trial_line_flaky.txt)" "$OUT"; fi
 has "seconds: a flaky check counts as passed" "TRIAL status pass checks=2/2"
 # A non-numeric seconds column prints x, never 0.
 printf '1\tpass\t\n2\tfail\tabc\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: bad column status" 1 status
-if printf '%s\n' "$OUT" | grep -qx 'TRIAL checks 1:pass:x 2:fail:x'; then ok; else bad "seconds: non-numeric prints x" "$OUT"; fi
+if grep -qx 'TRIAL checks 1:pass:x 2:fail:x' <<<"$OUT"; then ok; else bad "seconds: non-numeric prints x" "$OUT"; fi
 # A gap in the check indexes: no phantom entry, order kept.
 new_case; arg check=true; arg check=true; arg check=true
 expect "gap: check 1" 0 check 1; expect "gap: check 3" 0 check 3
 expect "gap: status" 1 status
-if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+ 3:pass:[0-9]+'; then ok; else bad "gap: no entry for check 2" "$OUT"; fi
+if grep -qxE 'TRIAL checks 1:pass:[0-9]+ 3:pass:[0-9]+' <<<"$OUT"; then ok; else bad "gap: no entry for check 2" "$OUT"; fi
 # An empty run: the checks line is bare.
 new_case
 expect "status: empty run" 0 status
-if printf '%s\n' "$OUT" | grep -qx 'TRIAL checks'; then ok; else bad "status: bare checks line" "$OUT"; fi
+if grep -qx 'TRIAL checks' <<<"$OUT"; then ok; else bad "status: bare checks line" "$OUT"; fi
 new_case; arg check=true; arg prepare=false
 expect "prepare: fail" 1 prepare; expect "prepare fail: check 1 pass" 0 check 1
 expect "status: a failed prepare fails the status" 1 status; has "status: prepare fail counts" "TRIAL status fail checks=1/1"
-if printf '%s\n' "$OUT" | grep -qxE 'TRIAL checks 1:pass:[0-9]+'; then ok; else bad "status: prepare is left out of the checks line" "$OUT"; fi
+if grep -qxE 'TRIAL checks 1:pass:[0-9]+' <<<"$OUT"; then ok; else bad "status: prepare is left out of the checks line" "$OUT"; fi
 S="$(tname 34)"
 new_case; arg "prepare=$S & wait"; arg check_seconds=2
 expect "prepare: timeout" 1 prepare; has "prepare: reason" "prepare-timeout"
@@ -818,6 +821,41 @@ connection string, no secret|3|url: http://localhost/\nHost=db.example.test;Port
 db tool host flag|3|url: http://localhost/\npsql -h db.example.test -c x|||data-store|db.example.test
 db tool help flag|0|url: http://localhost/\npsql --help||||
 EOF
+# #316: a made-up value on line 2 of a long page (about 200 KB). A quiet grep that quits at the first
+# match must not turn a match into a miss. Made once, used again.
+awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "plain filler line number %d of the long page\n", i }' > "$WORK/long-plain.txt"
+awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "contact user%d@acme-example.co.uk today\n", i }' > "$WORK/long-mail.txt"
+long_scan() { # name category value [filler file]
+  new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"
+  { printf 'url: http://localhost/\n'; [ -n "$3" ] && printf '%s\n' "$3"; cat "${4:-$WORK/long-plain.txt}"; } > "$C/t/runs/1/shots/S1.txt"
+  if [ -n "$2" ]; then
+    expect "scan long: $1" 3 scan 1; has "scan long: $1: category" "held-$2"
+  else
+    expect "scan long: $1" 0 scan 1
+  fi
+}
+long_scan "token on line 2" token "$FAKE_GH"
+long_scan "url with credentials on line 2" url-credentials "see https://jo:hunter2@localhost/x"
+long_scan "data-store url on line 2" data-store "postgres://localhost/app"
+long_scan "connection string on line 2" connection-string "Host=db.example.test;Port=5432;"
+long_scan "db tool host flag on line 2" data-store "psql -h db.example.test -c x"
+long_scan "outside e-mail among many" email "" "$WORK/long-mail.txt"
+long_scan "a clean long page" "" ""
+# #316: has and lacks give the right answer when the match is on line 1 of a long text (at least 160 KB).
+NEEDLE="planned"
+OUT="$(printf '%s\n' "$NEEDLE line one"; cat "$WORK/long-plain.txt")"
+if ( PASS=0; has "has: a match at the start of a long text" "$NEEDLE" >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "has: a match at the start of a long text"; fi
+if ( FAIL=0; lacks "lacks: a match at the start of a long text" "$NEEDLE" >/dev/null; [ "$FAIL" -eq 1 ] ); then ok; else bad "lacks: a match at the start of a long text"; fi
+# Controls: an absent text, both ways.
+if ( PASS=0; lacks "lacks: an absent text" "absent-xyz" >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "lacks: an absent text"; fi
+if ( FAIL=0; has "has: an absent text" "absent-xyz" >/dev/null; [ "$FAIL" -eq 1 ] ); then ok; else bad "has: an absent text"; fi
+# Controls for the literal match: the text is not a pattern.
+OUT='abc'
+if ( PASS=0; lacks "lacks: a* is literal" 'a*c' >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "lacks: a* is literal"; fi
+if ( PASS=0; lacks "lacks: [a] is literal" '[a]bc' >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "lacks: [a] is literal"; fi
+OUT='x a*c [b] y'
+if ( PASS=0; has "has: a* is literal" 'a*c' >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "has: a* is literal"; fi
+if ( PASS=0; has "has: [b] is literal" '[b]' >/dev/null; [ "$PASS" -eq 1 ] ); then ok; else bad "has: [b] is literal"; fi
 new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\nclean text\n' > "$C/t/runs/1/shots/S1.txt"
 printf '#!/usr/bin/env bash\necho "token %s"\n' "$FAKE_SLACK" > "$STUB/tesseract"; chmod +x "$STUB/tesseract"
 expect "scan: OCR text" 3 scan 1; has "scan: OCR category" "held-token"; lacks "scan: no OCR match in output" "$FAKE_SLACK"
@@ -840,6 +878,16 @@ new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf '
 printf '\377\330\377\340JFIF' > "$C/copy.png"
 expect "scan: the file argument is scanned" 3 scan 1 "$C/copy.png"; has "scan: file argument not-png" "held-not-png"
 expect "scan: with no file argument, shots/S1.png" 0 scan 1
+# The id forms 1 and S1 name the same files; with a file argument the id is used as given (#328).
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"
+expect "scan: the id S1 names the same files" 0 scan S1; expect "scan: the id 1 names the same files" 0 scan 1
+[ -f "$C/t/runs/1/shots/S1.scan" ] && [ ! -e "$C/t/runs/1/shots/SS1.scan" ] && ok || bad "scan: both id forms write S1.scan"
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/SSO.png"; printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/SSO.txt"; cp "$C/t/runs/1/shots/SSO.png" "$C/copy.png"
+expect "scan: an upload of SSO passes the bare id SO" 0 scan SO "$C/copy.png"
+[ -f "$C/t/runs/1/shots/SSO.scan" ] && [ ! -e "$C/t/runs/1/shots/SO.scan" ] && ok || bad "scan: SSO writes SSO.scan"
+new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/SS1.png"; cp "$C/t/runs/1/shots/SS1.png" "$C/copy.png"
+printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"; printf 'url: http://localhost/\ntoken %s\n' "$FAKE_SLACK" > "$C/t/runs/1/shots/SS1.txt"
+expect "scan: the text of SS1 is scanned, not the text of S1" 3 scan S1 "$C/copy.png"; has "scan: SS1 token" "held-token"
 
 # ---------- trial.args: a copied wrapper is skipped (#135) ----------
 # The sentence comes from quest.js, so a change in one file and not the other turns this red.
@@ -861,6 +909,89 @@ new_case; arg '```trial-args extra'
 expect "args wrapper: a fence with two words stops" 2 guard; has "args wrapper: fence with words" "args-line-without-key"
 new_case; arg '``'
 expect "args wrapper: two backticks stop" 2 guard; has "args wrapper: two backticks" "args-line-without-key"
+
+# ---------- report.json is written by status (#328) ----------
+R1() { echo "$C/t/runs/1"; }
+# 1: a missing, an empty and a wrong file from the agent never matter: status writes the file.
+new_case; arg check=true; arg check=true; git -C "$C/wt" init -q && git -C "$C/wt" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m t
+expect "report: check 1" 0 check 1; expect "report: check 2" 0 check 2
+expect "report: status with no file from the agent" 0 status
+pj "report: missing file is made, 2 checks, guard pass, the HEAD" 'len(d["checks"]) == 2 and d["guard"] == "pass" and d["head"] == "'"$(git -C "$C/wt" rev-parse HEAD)"'"'
+pj "report: the file holds the two printed lines" 'd["checks_line"] == "'"$(printf '%s\n' "$OUT" | sed -n 1p)"'" and d["status_line"] == "'"$(printf '%s\n' "$OUT" | sed -n 2p)"'"'
+echo '{}' > "$(R1)/report.json"; expect "report: status over {}" 0 status; pj "report: {} is replaced" 'len(d["checks"]) == 2'
+echo '{"checks": []}' > "$(R1)/report.json"; expect "report: status over an empty list" 0 status; pj "report: an empty checks list is replaced" 'len(d["checks"]) == 2'
+echo '{"checks": [{"i": 1, "status": "pass"}]}' > "$(R1)/report.json"; expect "report: status over a wrong file" 0 status; pj "report: a wrong file is replaced" 'len(d["checks"]) == 2'
+new_case; arg check=false; arg check=true; expect "report: wrong, check 1" 1 check 1; expect "report: wrong, check 2" 0 check 2
+printf '{"checks": [{"i": 1, "status": "pass"}, {"i": 2, "status": "pass"}]}' > "$(R1)/report.json"; expect "report: wrong, status" 1 status
+pj "report: a pass for a failed check becomes fail" '[c["status"] for c in d["checks"]] == ["fail", "pass"]'
+# 5: flaky
+new_case; arg "check=test -f $C/flag || { sleep 1; false; }"
+expect "report: flaky, run 1" 1 check 1; touch "$C/flag"; expect "report: flaky, again" 0 check 1 --again; expect "report: flaky, status" 0 status
+pj "report: a flaky check has one row" '[c["status"] for c in d["checks"]] == ["flaky"]'
+# 6: a check that did not run has no row; seconds x become null
+new_case; arg check=true; arg check=true; expect "report: one of two ran" 0 check 2; expect "report: status" 1 status
+pj "report: a check that did not run has no row, status fail" '[c["i"] for c in d["checks"]] == [2] and d["status_line"].startswith("TRIAL status fail checks=1/2")'
+new_case; arg check=true; mkdir -p "$(R1)"; printf '1\tpass\tx\n' > "$(R1)/checks.tsv"; expect "report: x seconds" 0 status
+pj "report: seconds x become null" 'd["checks"][0]["seconds"] is None'
+# 7: awkward command text
+new_case; arg $'check=true # "q" \\ back\ttab é'; expect "report: awkward command" 0 check 1; expect "report: awkward status" 0 status
+pj "report: quotes, backslash, tab and a non-ASCII letter give valid JSON" 'd["checks"][0]["command"] == "true # \"q\" \\ back tab \u00e9" and d["guard"] == "pass"'
+# 8: guard
+new_case; arg check=true; mkdir -p "$(R1)"; expect "report: no guard.tsv" 1 status; pj "report: no guard.tsv gives error" 'd["guard"] == "error"'
+new_case; arg check=true; arg mode=checks; expect "report: guard --new-run" 0 guard --new-run
+expect "report: a refused run" 3 run S1 -- 'echo postgres://u:p@db.example.test/x'; expect "report: step S1 blocked" 0 step S1 blocked; expect "report: status after a refusal" 1 status
+pj "report: a guard row gives refused, the row and the S1 step" 'd["guard"] == "refused" and any(r["host"] == "db.example.test" and r["rule"] == "data-store" and r["source"] == "run:S1" for r in d["guard_rows"]) and d["steps"] == [{"id": "S1", "result": "blocked", "evidence": []}]'
+# 9: step: the last row counts, evidence lists only files that exist
+new_case; expect "report: guard for step" 0 guard --new-run
+expect "step: S1 fail" 0 step S1 fail; has "step: last line" "TRIAL step pass recorded-S1"
+expect "step: S2 pass" 0 step S2 pass; expect "step: S1 pass again" 0 step S1 pass
+echo x > "$(R1)/shots/S1.png"; echo x > "$(R1)/shots/S1.txt"; echo x > "$(R1)/out/S2.txt"
+expect "report: status with steps" 0 status
+pj "report: the last row counts, first-seen order, evidence only for files that exist" '[(x["id"], x["result"], x["evidence"]) for x in d["steps"]] == [("S1", "pass", ["shots/S1.png", "shots/S1.txt"]), ("S2", "pass", ["out/S2.txt"])]'
+for bad_args in "S1 maybe:bad-step-result" "x1 pass:bad-step-id" "S pass:bad-step-id" "S1.x pass:bad-step-id" "S1:usage" "S1 pass extra:usage"; do
+  set -- ${bad_args%%:*}; OUT="$(tr_run step "$C/t" "$@")"; RC=$?
+  [ "$RC" -eq 2 ] && [[ "$OUT" == *"TRIAL step error ${bad_args##*:}" ]] && ok || bad "step: bad arguments '${bad_args%%:*}'" "rc $RC $OUT"
+done
+[ "$(wc -l < "$(R1)/steps.tsv" | tr -d ' ')" -eq 3 ] && ok || bad "step: bad arguments add no row" "$(cat "$(R1)/steps.tsv")"
+new_case; expect "step: no run folder" 2 step S1 pass; has "step: no-run" "TRIAL step error no-run"
+# 9b: evidence ignores symlinks; a pass with no files has empty evidence; step-write error
+new_case; expect "ev: guard" 0 guard --new-run; expect "ev: S1 pass" 0 step S1 pass; expect "ev: S2 pass" 0 step S2 pass; expect "ev: S3 pass" 0 step S3 pass
+echo x > "$C/outside.txt"; ln -s "$C/outside.txt" "$(R1)/out/S2.txt"; ln -s "$C/outside.txt" "$(R1)/shots/S2.png"; ln -s "$C/outside.txt" "$(R1)/shots/S2.txt"
+echo x > "$(R1)/shots/S1.png"; ln -s "$C/outside.txt" "$(R1)/shots/S1.txt"; expect "ev: status" 0 status
+pj "ev: no files gives empty evidence, a symlink in out, shots png or shots txt is not evidence" '[(x["id"], x["result"], x["evidence"]) for x in d["steps"]] == [("S1", "pass", ["shots/S1.png"]), ("S2", "pass", []), ("S3", "pass", [])]'
+new_case; expect "sw: guard" 0 guard --new-run; mkdir "$(R1)/steps.tsv"; expect "sw: steps.tsv is a folder" 2 step S1 pass; has "sw: step-write" "TRIAL step error step-write"
+# 9c: the id S1 on both sides, and a hand-edited steps.tsv
+new_case; expect "ids: guard" 0 guard --new-run; expect "ids: step" 0 step S1 pass
+png "$(R1)/shots/S1.png"; printf 'url: http://localhost/\n' > "$(R1)/shots/S1.txt"
+expect "ids: scan S1" 0 scan S1; expect "ids: status" 0 status
+pj "ids: the scanned picture is evidence" 'd["steps"][0]["evidence"] == ["shots/S1.png", "shots/S1.txt"]'
+new_case; expect "hand: guard" 0 guard --new-run; printf 'S1 S9\tpass\n*\tpass\nS2\tpass\n' > "$(R1)/steps.tsv"; expect "hand: status" 0 status
+pj "hand: a bad id gives no row and is not split" '[x["id"] for x in d["steps"]] == ["S2"]'
+# 10: a late step removes the old file
+new_case; arg check=true; expect "late: check" 0 check 1; expect "late: status" 0 status
+[ -f "$(R1)/report.json" ] && ok || bad "late: the file exists after status"
+expect "late: step after status" 0 step S1 pass; has "late: run-status-again" "TRIAL step pass recorded-S1-run-status-again"
+[ ! -e "$(R1)/report.json" ] && ok || bad "late: the old file is removed"
+expect "late: status again" 0 status; pj "late: the new report has the row" '[x["id"] for x in d["steps"]] == ["S1"]'
+# 11: write failure (not for root)
+if [ "$(id -u)" -eq 0 ]; then echo "NOTE report-write: skipped for root"; SKIP=$((SKIP + 1)); else
+  new_case; arg check=true; expect "write: check" 0 check 1; expect "write: status" 0 status
+  chmod 500 "$(R1)"; expect "write: a read-only run folder" 2 status; chmod 700 "$(R1)"
+  [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "TRIAL status error report-write" ] && ok || bad "write: last line" "$OUT"
+  [[ "$OUT" == *"TRIAL status pass"* ]] && bad "write: no status pass line" || ok
+fi
+# 12: planted paths
+new_case; arg check=true; expect "plant: check" 0 check 1; echo keep > "$C/victim"; ln -s "$C/victim" "$(R1)/report.json.new"
+expect "plant: symlink at report.json.new" 0 status
+[ "$(cat "$C/victim")" = keep ] && ok || bad "plant: the symlink target is unchanged"
+pj "plant: the report is valid" 'len(d["checks"]) == 1'
+rm -f "$(R1)/report.json"; mkdir "$(R1)/report.json"; expect "plant: a folder at report.json" 2 status
+[ "$(printf '%s\n' "$OUT" | tail -n 1)" = "TRIAL status error report-write" ] && ok || bad "plant: a folder ends report-write" "$OUT"
+expect "plant: step with a folder at report.json" 2 step S1 pass; has "plant: step report-write" "TRIAL step error report-write"
+rmdir "$(R1)/report.json"
+# 13: no run folder
+new_case; expect "norun: status" 0 status; has "norun: lines" "TRIAL status pass checks=0/0"
+[ ! -e "$C/t/runs" ] && ok || bad "norun: status makes no folder"
 
 # Self-check (#174): every sleep of 3 s or more in this file must carry the run token (tname),
 # and no pkill or pgrep may return. A deliberate shared name carries the marker kept in MARK.

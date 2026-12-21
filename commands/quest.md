@@ -45,7 +45,11 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
 - `<issue links or numbers...>` (required): issue numbers (`118`), `#118`,
   `owner/repo#118` or issue URLs. All issues must be in the current repository.
 - `--sequential`: run the quests one after the other, in the order given. This keeps
-  the single batch workflow (#171); it is the old one-after-another mode.
+  the single batch workflow (#171); it is the old one-after-another mode. It also covers
+  issues that already have an open pull request or a branch (#320): each such quest starts
+  only after the quest before it has ended, merged or not. The plans of new issues still run
+  first, all together. With `--sync-only`, the syncs also run one after the other, in the order given.
+  The run takes the sum of the quest times, bot waits included. Keep it below the 12-hour lock age limit; see "Many issues in one run" in `docs/quest.md`.
 - `--parallel`: build every quest at the same time, even when plans share files.
   Each issue still has its own workflow. Quests do not stack: each builds from the
   base branch. Merge the pull requests one at a time; the sync step brings the others
@@ -707,6 +711,7 @@ starts no agent:
     plan_ready: null,                         // { files, kind, questions, plan_sha }; set only by the relaunch in step 9 item 0
     base: null, stack_on: null,               // step 8: the parent branch and { n, pr, branch, head, shared } of a stacked child
     overlaps: null, fetch_base: false,        // step 8: an earlier issue that did not merge / merged (#156 hint)
+    sync_resolved: [],                        // step 8: the protected files that a stack merge resolved in an earlier workflow (#319); a safe relative path each
   }],
   // Optional keys of one workflow of a batch (#171). Step 8 sets them; a plain run leaves them out.
   stop_after: null,                  // 'plan' (end after the plan), 'ship' (end after the PR is open) or null (the whole quest); one issue only
@@ -780,7 +785,7 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`:
    goes through step 9 item 0 first, when its plan workflow returns and before you call `next` again. The plan check of item 0 (#301) also runs then. A `plan-changed` quest ends there. The
    relaunch is a new `plan` flow of the issue (status `running`) that replaces the old plan result for the
    schedule, and the barrier holds until it returns. `next` reads the last `planned` plan flow of an issue.
-3. **Builds.** Copy `base`, `stack_on`, `overlaps`, `fetch_base`, `pr`, `branch` and `plan_comment_ids` of an entry
+3. **Builds.** Copy `base`, `stack_on`, `overlaps`, `fetch_base`, `sync_resolved`, `pr`, `branch` and `plan_comment_ids` of an entry
    into `issues[0]` of its workflow when they are set. Every workflow of an issue gets the same `answers`
    (step 7c, the Decisions comment, or step 9 item 0) and the same `run_stamp`. Set `plan_ready` only for the
    relaunch of step 9 item 0, and null for every build and bot workflow. After each return, add the result (a quest entry of the workflow result) to `flows` and call
@@ -791,7 +796,7 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`:
    parent builds with `stop_after: 'ship'`; the child starts when the parent shipped and is green, with
    `issues[0].base` = the parent branch and `stack_on = { n, pr, branch, head, shared }` (also write `{ n, pr, branch, head }`
    to `<dir>/stack.json` of the child, so a later run finds the link before the PR exists, step 4), together with the
-   parent again as a `bot` workflow (`pr` set, `trial_in` = the `trial` of the parent result; a parent that is itself stacked keeps its own `base` and
+   parent again as a `bot` workflow (`pr` set, `trial_in` = the `trial` of the parent result, `sync_resolved` = that of the parent result; a parent that is itself stacked keeps its own `base` and
    `stack_on` in its `bot` workflow). An issue that
    shares paths with two or more unrelated earlier issues is not stacked: it waits for them to end. A parent that
    is not green (any stop, `round_limit` true, or a trial that did not pass) does not start its child. An issue
@@ -821,7 +826,7 @@ The script returns
 `{ version, error, quests: [] }` when `args` is not valid. With one workflow for each issue (step 8),
 do items 1 to 7 for an issue when its **last** workflow has returned, and print the lines in the order
 the person gave. Add `agent_calls` and `usd_estimate` of all workflows for item 8. Each quest also
-has `files`, `head`, `round_limit`, `plan_comment_ids`, `use`, `trial` and `stack_on`: the result `planned` (the plan workflow) and
+has `files`, `head`, `round_limit`, `sync_resolved`, `plan_comment_ids`, `use`, `trial` and `stack_on`: the result `planned` (the plan workflow) and
 `shipped` (the build workflow of a parent) are not final when `next` starts another workflow for the issue.
 A `shipped` result with `round_limit` true is final: `next` starts no `bot` workflow for it, so do items 1 to 7 for it now.
 A `planned` result is final when its line is in `waits`: do items 1 to 7 for it when `next` returns `done`.
@@ -1057,7 +1062,7 @@ same for the whole run. Display only (#183).
          (`stopped` for a person stop, else `error`), the stop reason and the
          flagged step labels only. Every other value shows as `unknown`.
 
-   A resumed run posts a new log. `/chaos:moot` reads the newest one. See
+   A resumed run posts a new log. `/chaos:moot` takes the outcome from the newest one and counts each log in the window as one run. See
    "Quest log" in `docs/quest.md`.
 2a. **Ward pass** (#121). Run this only when `ward.enabled` (step 2 item 5) is
    true, and not with `--dry-run`. For each quest that ran, write its `ward` list to

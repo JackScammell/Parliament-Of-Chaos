@@ -16,15 +16,26 @@
 #                       An again=<i> value uses the same number rule; else error bad-again.
 #                       Refusals (exit 2, no row): check-<i>-ran, check-<i>-again-used,
 #                       check-<i>-no-again, check-<i>-not-allowed, check-<i>-again-cap, usage
-#   wait-lock           (mode full) wait for the lock of the full trial of this repository (see docs/trial.md)
+#   wait-lock           (mode full) wait for the lock of the full trial of this repository (see docs/trial.md);
+#                       ends pass lock-taken | pass no-lock | fail lock-wait-timeout | error lock-path.
+#                       A busy gate file counts as a lock that is not free: wait-lock tries again at the next poll.
 #   up                  seed, start and wait for ready (with a watchdog); in mode full it takes the lock, down frees it
+#                       ends error lock-busy when another folder holds the lock, or when the gate file stays busy for about 10 seconds
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
-#   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that
-#                       is uploaded) before an upload
+#   scan <id> [<png>]   secret scan of shots/S<n>.png (or of the copy <png> that is uploaded) before
+#                       an upload; with no <png>, <id> is <n> or S<n>, for example 1 or S1;
+#                       with <png>, <id> is <n>
+#   step <id> <pass|fail|blocked>
+#                       record the result of one scroll step (a row in <run-dir>/steps.tsv); no guard, no lock.
+#                       Errors (exit 2): bad-step-id, bad-step-result, no-run, usage (no row); step-write (no row); report-write (the row is written, the old report.json cannot be removed).
+#                       Last line: TRIAL step pass recorded-<id> (or ...-run-status-again when report.json existed: run status again)
 #   status              TRIAL checks <i>:<pass|fail|timeout|flaky>:<seconds> ...  (one line, then:)
 #                       TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
 #                       (<sha>: the workdir HEAD, 40 hex, or `unknown`; flaky counts in <p>)
+#                       It also writes <run-dir>/report.json from checks.tsv, guard.tsv and steps.tsv (#328).
+#                       When it cannot write the file: TRIAL status error report-write (exit 2, no other line).
 #   down                stop the app this folder started (safe twice).
+#                       prints "lock not freed" and still ends pass down when the gate file stays busy; run down again
 #                       down skips the trial.args line, key and again checks (#197).
 #
 # Input: <trial-dir>/trial.args, `key=value` lines (a list repeats its key).
@@ -52,8 +63,12 @@ finish() { # status reason [extra]; prints the last line and exits
 }
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
+# text_has <text> <grep options and pattern>: 0 when a line of the text matches. It returns the status of
+# grep alone: under pipefail, a SIGPIPE to printf would turn a match into a miss (#316).
+# Not a here-string: bash 3.2 writes it to a temporary file, and the text can hold a secret.
+text_has() { local t="$1"; shift; printf '%s\n' "$t" 2>/dev/null | grep -q "$@"; return "${PIPESTATUS[1]}"; }
 
-case "$CMD" in guard|prepare|check|up|wait-lock|run|scan|status|down) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
+case "$CMD" in guard|prepare|check|up|wait-lock|run|scan|step|status|down) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
 [ -n "$TDIR" ] && [ -d "$TDIR" ] || finish error no-trial-dir
 
 # The trial folder must be ours: not a symlink, owned by this user and not
@@ -193,13 +208,13 @@ scan_hit() { # text -> category of the first picture-scan.txt pattern it matches
     case "$cat" in ''|'#'*) continue ;; esac
     [ -n "$re" ] || continue
     if [ "$cat" = email ]; then
-      if printf '%s\n' "$text" | grep -oE -- "$re" | grep -viE '@([A-Za-z0-9-]+\.)*(example\.(com|org|net)|[A-Za-z0-9-]+\.(test|example|invalid|localhost))$' | grep -q .; then echo email; return; fi
-    elif printf '%s\n' "$text" | grep -qE -- "$re"; then echo "$cat"; return; fi
+      if [ -n "$(printf '%s\n' "$text" | grep -oE -- "$re" | grep -viE '@([A-Za-z0-9-]+\.)*(example\.(com|org|net)|[A-Za-z0-9-]+\.(test|example|invalid|localhost))$')" ]; then echo email; return; fi
+    elif text_has "$text" -E -- "$re"; then echo "$cat"; return; fi
   done < "$SCAN_PATTERNS"
 }
 printable() { # host -> the host, or <hidden>
   local h="$1"
-  if printf '%s' "$h" | grep -qE '^([A-Za-z0-9._-]{1,253}|\[[0-9A-Fa-f:.]+\])$' && [ -z "$(scan_hit "$h")" ]; then echo "$h"; else echo "<hidden>"; fi
+  if text_has "$h" -E '^([A-Za-z0-9._-]{1,253}|\[[0-9A-Fa-f:.]+\])$' && [ -z "$(scan_hit "$h")" ]; then echo "$h"; else echo "<hidden>"; fi
 }
 in_list() { # needle list
   local x
@@ -212,7 +227,7 @@ is_local() { # host (lower case)
   local h="${1%%\\*}"
   h="${h#[}"; h="${h%]}"
   case "$h" in localhost|::1|0:0:0:0:0:0:0:1|.|'(local)'|'(localdb)'|0.0.0.0) return 0 ;; esac
-  printf '%s' "$h" | grep -qE '^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' && return 0
+  text_has "$h" -E '^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' && return 0
   in_list "$h" "$ALLOW"
 }
 deny_hit() { # text -> the first deny entry it holds (substring, any case)
@@ -226,14 +241,14 @@ EOF
 DS_SCHEME_WORDS='postgres|postgresql|mysql|mariadb|sqlserver|mssql|mongodb|mongodb\+srv|redis|rediss|amqp|amqps'
 DB_TOOLS='psql|mysql|mariadb|sqlcmd|redis-cli|mongosh|pg_dump|pg_restore'
 DS_SCHEMES="(^|:)($DS_SCHEME_WORDS)\$"
-ds_name() { upper "$1" | grep -qE '(^|[^A-Z])DB|DB([^A-Z]|$)|DATABASE|SQL|MONGO|REDIS|(^|[^A-Z])PG'; }
+ds_name() { text_has "$(upper "$1")" -E '(^|[^A-Z])DB|DB([^A-Z]|$)|DATABASE|SQL|MONGO|REDIS|(^|[^A-Z])PG'; }
 
 classify() { # host ds(0|1) ctx(config|test) source
   local h="$1" ds="$2" ctx="$3" src="$4" lh
   [ -n "$h" ] || return
   lh="$(lower "$h")"
   case "$h" in *'${'*|*'$'*) add_row "<hidden>" placeholder "$src"; return ;; esac
-  if printf '%s' "$h" | grep -qE '%[^%]+%'; then add_row "<hidden>" placeholder "$src"; return; fi
+  if text_has "$h" -E '%[^%]+%'; then add_row "<hidden>" placeholder "$src"; return; fi
   deny_hit "$lh" >/dev/null && return  # the line's deny row is already there
   is_local "$lh" && return
   if in_list "$lh" "$OUTSIDE"; then
@@ -267,7 +282,7 @@ scan_line() { # line ctx source-base keyed(0|1)
     # The whole authority: a multi-host URL (host1:port,host2:port) names every host.
     h="${rest%%[/?#]*}"; case "$h" in *@*) h="${h##*@}" ;; esac
     found=1
-    if [ "$ds" = 1 ] || printf '%s' "$scheme" | grep -qE "$DS_SCHEMES|(^|:)jdbc:"; then d=1; else d=0; fi
+    if [ "$ds" = 1 ] || text_has "$scheme" -E "$DS_SCHEMES|(^|:)jdbc:"; then d=1; else d=0; fi
     while IFS= read -r piece; do
       case "$piece" in '') continue ;; '['*) piece="${piece%%]*}]" ;; *) piece="${piece%%:*}" ;; esac
       classify "$piece" "$d" "$ctx" "$src"
@@ -276,10 +291,10 @@ scan_line() { # line ctx source-base keyed(0|1)
   # Pattern 2: connection-string keys (Server=, Data Source=, Host=, ...). A libpq
   # keyword string ("host=db dbname=x") has no ';': a quoted host key, or a host key
   # on a database-tool line, also starts the scan.
-  if printf '%s' "$line" | grep -q ';' || printf '%s' "$line" | grep -qiE '(server|data source)[[:space:]]*=' \
-    || printf '%s' "$line" | grep -qiE '["'"'"'][[:space:]]*(host|hostaddr|address|addr|hostname)[[:space:]]*=' \
-    || { printf '%s' "$line" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)" \
-      && printf '%s' "$line" | grep -qiE '(^|[[:space:]"'"'"'])(host|hostaddr)[[:space:]]*='; }; then
+  if text_has "$line" ';' || text_has "$line" -iE '(server|data source)[[:space:]]*=' \
+    || text_has "$line" -iE '["'"'"'][[:space:]]*(host|hostaddr|address|addr|hostname)[[:space:]]*=' \
+    || { text_has "$line" -E "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)" \
+      && text_has "$line" -iE '(^|[[:space:]"'"'"'])(host|hostaddr)[[:space:]]*='; }; then
     while IFS= read -r tok; do
       [ -n "$tok" ] || continue
       h="${tok#*=}"; h="${h#"${h%%[![:space:]]*}"}"
@@ -298,7 +313,7 @@ scan_line() { # line ctx source-base keyed(0|1)
     done < <(printf '%s\n' "$line" | grep -oiE '(^|[;"'"'"'=[:space:]])(server|data source|hostaddr|host|address|addr|hostname)[[:space:]]*=[[:space:]]*[^;\\[:space:]"'"'"']+' | sed -E 's/^[;"'"'"'=[:space:]]//')
   fi
   # Pattern 4: host flags of database tools
-  if printf '%s' "$line" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)"; then
+  if text_has "$line" -E "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)"; then
     while IFS= read -r tok; do
       [ -n "$tok" ] || continue
       h="$(printf '%s' "$tok" | sed -E 's/^[[:space:]]*(-h|-S|--host)[=[:space:]]*//')"
@@ -426,7 +441,7 @@ guard_variables() {
   local n v
   while IFS= read -r n; do
     [ -n "$n" ] || continue
-    if in_list "$n" "$(arg_list pass_env)" || printf '%s' "$n" | grep -qiE 'URL|URI|HOST|SERVER|DSN|CONN|DATABASE|DB_|REDIS|MONGO|AMQP|SMTP|ENDPOINT'; then
+    if in_list "$n" "$(arg_list pass_env)" || text_has "$n" -iE 'URL|URI|HOST|SERVER|DSN|CONN|DATABASE|DB_|REDIS|MONGO|AMQP|SMTP|ENDPOINT'; then
       v="${!n}"
       case "$n" in PATH|HOME|USER|LOGNAME|LANG|LC_ALL|TMPDIR|TERM|SHELL) continue ;; esac
       scan_line "$n=$v" config "env:$n" 0
@@ -446,8 +461,8 @@ guard_allow() {
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     case "$h" in localhost|::1) continue ;; esac
-    if printf '%s' "$h" | grep -qE '^[0-9.]+$|:'; then
-      printf '%s' "$h" | grep -qE '^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$|^::1$' || add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"
+    if text_has "$h" -E '^[0-9.]+$|:'; then
+      text_has "$h" -E '^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$|^::1$' || add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"
       continue
     fi
     if command -v getent >/dev/null 2>&1; then ans="$(getent hosts "$h" 2>/dev/null | awk '{print $1}')"
@@ -455,7 +470,7 @@ guard_allow() {
     else add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"; continue; fi
     while IFS= read -r a; do
       [ -n "$a" ] || continue
-      printf '%s' "$a" | grep -qE '^127\.|^::1$' || { add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"; break; }
+      text_has "$a" -E '^127\.|^::1$' || { add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"; break; }
     done <<EOF
 $ans
 EOF
@@ -567,8 +582,9 @@ do_down() {
 # Two quests of one repository can run at the same time, and a full trial uses one fixed web address. The lock is a folder in
 # the git common folder of the repository, so every worktree and the main checkout name the same path. The folder holds
 # owner (the absolute trial folder of the quest that holds it) and, once the app runs, app (its process group and start
-# time). Only the app path of mode full takes it: prepare, check, run, scan and status take none, and neither does a runner
-# in mode checks. wait-lock takes the lock (mkdir is atomic: one waiter wins). up accepts a lock that its own folder owns.
+# time). Only the app path of mode full takes it: prepare, check, run, scan, step and status take none, and neither does a runner
+# in mode checks. wait-lock takes the lock, and up accepts a lock that its own folder owns. The holder changes only inside the
+# gate file (see lock_gate), so one waiter wins.
 # Only down frees it, and only when the owner is this folder; finish() never frees it.
 LOCK=""
 LOCK_WAIT="${TRIAL_LOCK_WAIT_SECONDS:-540}"   # inside the 600 s Bash limit; the fixture sets a short value
@@ -598,29 +614,44 @@ lock_stale() {
   fi
   [ -n "$(find "$LOCK" -maxdepth 0 -mmin "+$MAX_MINUTES" 2>/dev/null)" ]
 }
-take_lock() { # 0 when this folder holds the lock, 1 when another folder does
-  local own
-  if mkdir "$LOCK" 2>/dev/null; then printf '%s\n' "$TDIR" > "$LOCK/owner"; return 0; fi
-  own="$(cat "$LOCK/owner" 2>/dev/null)"
-  [ "$own" = "$TDIR" ] && return 0
-  if lock_stale; then
-    # The removal of a stale lock is serialised by a second atomic folder, and the test is repeated inside it, so two
-    # waiters never both remove and take the lock. A guard folder that a crash left behind ends after two minutes.
-    [ -n "$(find "$LOCK.reap" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$LOCK.reap" 2>/dev/null
-    mkdir "$LOCK.reap" 2>/dev/null || return 1
-    # The owner is read again too: a lock that changed hands since the first read is not the stale lock that was tested.
-    if [ "$(cat "$LOCK/owner" 2>/dev/null)" = "$own" ] && lock_stale; then
-      rm -rf "$LOCK"
-      if mkdir "$LOCK" 2>/dev/null; then printf '%s\n' "$TDIR" > "$LOCK/owner"; rmdir "$LOCK.reap" 2>/dev/null; return 0; fi
-    fi
-    rmdir "$LOCK.reap" 2>/dev/null
+# Every change of who holds the lock (take, take over, renew, free) runs while this process holds the gate file $LOCK.gate.
+# The shell makes the file with noclobber (O_EXCL), so one process at a time holds it. Do not use mkdir here: the mkdir of
+# uutils coreutils (Ubuntu 26.04) can report success to two processes for one folder (#335). A gate file that a crash left behind is removed by the next process that finds it older than two minutes.
+lock_gate() { # <tries>, one second apart: 0 when this process holds the gate
+  local n=0
+  while ! (set -C; : > "$LOCK.gate") 2>/dev/null; do
+    # Known race: find and rm are two steps, so a second process can remove a new gate as the old one (see the limits of the gate rule in docs/trial.md).
+    # The new gate comes one try (or one poll) later, which makes this rare.
+    [ -n "$(find "$LOCK.gate" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rm -f "$LOCK.gate" 2>/dev/null
+    n=$((n + 1)); [ "$n" -ge "$1" ] && return 1
+    sleep 1
+  done
+}
+lock_owner() { cat "$LOCK/owner" 2>/dev/null; }
+take_lock() { # <gate tries> [renew]: 0 when this folder holds the lock, 1 when another folder does or the gate is busy
+  local rc=1
+  # A first look outside the gate: a live lock of another folder is the usual case while a trial waits.
+  [ -d "$LOCK" ] && [ "$(lock_owner)" != "$TDIR" ] && ! lock_stale && return 1
+  lock_gate "$1" || return 1
+  # Decide again inside the gate: the first look can be old.
+  if [ "$(lock_owner)" = "$TDIR" ]; then
+    rc=0
+    # Forget an app record of an earlier up: the age rule covers the lock until the new app is recorded.
+    if [ "${2:-}" = renew ] || lock_stale; then rm -f "$LOCK/app"; touch "$LOCK" 2>/dev/null; fi
+  elif [ ! -d "$LOCK" ] || lock_stale; then
+    rm -rf "$LOCK"
+    mkdir "$LOCK" 2>/dev/null && printf '%s\n' "$TDIR" > "$LOCK/owner" && rc=0
   fi
-  return 1
+  rm -f "$LOCK.gate" 2>/dev/null
+  return "$rc"
 }
 free_lock() {
   lock_enabled || return 0
   LOCK="$(lock_path)" || return 0
-  [ "$(cat "$LOCK/owner" 2>/dev/null)" = "$TDIR" ] && rm -rf "$LOCK"
+  [ "$(lock_owner)" = "$TDIR" ] || return 0
+  lock_gate 10 || { echo "  lock not freed: the gate file $(basename "$LOCK").gate is busy"; return 0; }
+  [ "$(lock_owner)" = "$TDIR" ] && rm -rf "$LOCK"
+  rm -f "$LOCK.gate" 2>/dev/null
   return 0
 }
 up_fail() { # reason
@@ -634,9 +665,7 @@ do_up() {
   UP_START=$(date +%s)
   if lock_enabled; then
     LOCK="$(lock_path)" || finish error lock-path
-    take_lock || finish error lock-busy
-    # Forget an app record of an earlier up of this folder: the age rule covers the guard and the seed until the new app is recorded.
-    rm -f "$LOCK/app"; touch "$LOCK" 2>/dev/null
+    take_lock 10 renew || finish error lock-busy
   fi
   ensure_run_dir
   do_down   # a left-over app from this folder (this does not free the lock)
@@ -698,6 +727,9 @@ do_up() {
 do_scan() {
   local id="$1" png txt res host url_line text
   case "$id" in ''|*[!A-Za-z0-9_-]*) finish error bad-step-id ;; esac
+  # With no file argument, the step id form S1 and the number 1 name the same files shots/S1.png
+  # and shots/S1.txt (#328). With a file argument, pictures.sh has already removed the first S.
+  [ -n "${2:-}" ] || case "$id" in S?*) id="${id#S}" ;; esac
   # With a second argument, scan that file (the copy that pictures.sh uploads),
   # so the scanned bytes are the uploaded bytes.
   png="${2:-$RUN_DIR/shots/S$id.png}"; txt="$RUN_DIR/shots/S$id.txt"; res="$RUN_DIR/shots/S$id.scan"
@@ -717,12 +749,65 @@ $(tesseract "$png" stdout 2>/dev/null)"; fi
   local cat; cat="$(scan_hit "$text")"
   [ -n "$cat" ] && held "$cat"
   deny_hit "$text" >/dev/null && held deny
-  printf '%s\n' "$text" | grep -qE '[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]*@' && held url-credentials
-  printf '%s\n' "$text" | grep -qiE "($DS_SCHEME_WORDS|jdbc:[a-z]+)://" && held data-store
-  printf '%s\n' "$text" | grep -qiE '(^|[;"'"'"'=[:space:]])(server|data source)[[:space:]]*=[^;]+;|(^|[;"'"'"'[:space:]])(host|address|addr|hostname)[[:space:]]*=[^;]+;' && held connection-string
-  printf '%s\n' "$text" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]].*)?[[:space:]](-h|-S|--host)" && held data-store
+  text_has "$text" -E '[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]*@' && held url-credentials
+  text_has "$text" -iE "($DS_SCHEME_WORDS|jdbc:[a-z]+)://" && held data-store
+  text_has "$text" -iE '(^|[;"'"'"'=[:space:]])(server|data source)[[:space:]]*=[^;]+;|(^|[;"'"'"'[:space:]])(host|address|addr|hostname)[[:space:]]*=[^;]+;' && held connection-string
+  text_has "$text" -E "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]].*)?[[:space:]](-h|-S|--host)" && held data-store
   echo pass > "$res"
   finish pass clean
+}
+
+# ---------- report.json (#328) ----------
+# json_str <text>: a JSON string with quotes. Control characters become a space; bytes above 127 pass through.
+json_str() {
+  local t; t="$(printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' ' ' | LC_ALL=C sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+  printf '"%s"' "$t"
+}
+# report_body <head> <entries> <checks_line> <status_line>: prints the JSON text of report.json.
+report_body() {
+  local head="$1" entries="$2" cl="$3" sl="$4" guard h r src e i st sec cmd sep="" f id res evs s
+  if [ ! -f "$RUN_DIR/guard.tsv" ]; then guard=error; elif [ -s "$RUN_DIR/guard.tsv" ]; then guard=refused; else guard=pass; fi
+  printf '{\n  "head": %s,\n  "guard": %s,\n' "$(json_str "$head")" "$(json_str "$guard")"
+  printf '  "guard_rows": ['
+  if [ -s "$RUN_DIR/guard.tsv" ]; then
+    while IFS="$TAB" read -r h r src || [ -n "$h" ]; do
+      printf '%s{"host": %s, "rule": %s, "source": %s}' "$sep" "$(json_str "$h")" "$(json_str "$r")" "$(json_str "$src")"; sep=", "
+    done < "$RUN_DIR/guard.tsv"
+  fi
+  printf '],\n  "status_line": %s,\n  "checks_line": %s,\n  "checks": [' "$(json_str "$sl")" "$(json_str "$cl")"
+  sep=""
+  for e in $entries; do
+    i="${e%%:*}"; st="${e#*:}"; sec="${st#*:}"; st="${st%%:*}"
+    cmd="$(arg_list check | sed -n "${i}p")"
+    case "$sec" in ''|*[!0-9]*) sec=null ;; esac
+    printf '%s\n    {"i": %s, "command": %s, "status": %s, "seconds": %s}' "$sep" "$i" "$(json_str "$cmd")" "$(json_str "$st")" "$sec"; sep=","
+  done
+  printf '],\n  "steps": ['
+  sep=""
+  if [ -f "$RUN_DIR/steps.tsv" ]; then
+    # The last row of each id counts; ids keep the order in which they first appear.
+    while IFS= read -r id; do
+      case "$id" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
+      res="$(awk -F'\t' -v id="$id" '$1 == id { r = $2 } END { print r }' "$RUN_DIR/steps.tsv")"
+      evs=""; s=""
+      for f in "shots/$id.png" "shots/$id.txt" "out/$id.txt"; do
+        [ -f "$RUN_DIR/$f" ] && [ ! -L "$RUN_DIR/$f" ] && { evs="$evs$s$(json_str "$f")"; s=", "; }
+      done
+      printf '%s\n    {"id": %s, "result": %s, "evidence": [%s]}' "$sep" "$(json_str "$id")" "$(json_str "$res")" "$evs"; sep=","
+    done < <(awk -F'\t' '!($1 in seen) { seen[$1] = 1; print $1 }' "$RUN_DIR/steps.tsv")
+  fi
+  printf ']\n}\n'
+}
+# write_report <head> <entries> <checks_line> <status_line>: 0 when <run-dir>/report.json is a new plain file.
+# It removes old files first, writes with noclobber (never through a planted symlink), then moves the file.
+write_report() {
+  local f="$RUN_DIR/report.json" body
+  body="$(report_body "$@")" || return 1
+  rm -f "$f" "$f.new" 2>/dev/null || return 1
+  [ ! -e "$f" ] && [ ! -e "$f.new" ] && [ ! -L "$f.new" ] || return 1
+  ( set -C; printf '%s\n' "$body" > "$f.new" ) 2>/dev/null || return 1
+  mv -f "$f.new" "$f" 2>/dev/null || return 1
+  [ -f "$f" ] && [ ! -L "$f" ]
 }
 
 # ---------- commands ----------
@@ -768,7 +853,7 @@ case "$CMD" in
     LOCK="$(lock_path)" || finish error lock-path
     t0=$(date +%s)
     while :; do
-      take_lock && finish pass lock-taken
+      take_lock 1 && finish pass lock-taken
       [ $(( $(date +%s) - t0 )) -ge "$LOCK_WAIT" ] && finish fail lock-wait-timeout
       sleep "$LOCK_POLL"
     done ;;
@@ -818,8 +903,24 @@ EOF_STATUS
     # The quest reads numbers of 1 to 9 digits only; a longer number makes it treat the whole line as unreadable.
     # <seconds> is x when checks.tsv has no number; the quest then treats the whole
     # line as unreadable.
-    echo "TRIAL checks${entries:+ $entries}"
-    echo "TRIAL status $st checks=$passed/$total shots=$shots head=$head"
+    cl="TRIAL checks${entries:+ $entries}"
+    sl="TRIAL status $st checks=$passed/$total shots=$shots head=$head"
+    # The file comes from the same values as the two lines, so it cannot differ from them. No run folder: no file.
+    if [ -d "$RUN_DIR" ]; then write_report "$head" "$entries" "$cl" "$sl" || finish error report-write; fi
+    echo "$cl"
+    echo "$sl"
     [ "$st" = pass ] && exit 0 || exit 1 ;;
+  step)
+    [ $# -eq 4 ] || finish error usage
+    case "$3" in S*) ;; *) finish error bad-step-id ;; esac
+    case "$3" in *[!A-Za-z0-9_-]*|S) finish error bad-step-id ;; esac
+    case "$4" in pass|fail|blocked) ;; *) finish error bad-step-result ;; esac
+    [ -d "$RUN_DIR" ] || finish error no-run
+    printf '%s\t%s\n' "$3" "$4" >> "$RUN_DIR/steps.tsv" || finish error step-write
+    if [ -e "$RUN_DIR/report.json" ] || [ -L "$RUN_DIR/report.json" ]; then
+      rm -f "$RUN_DIR/report.json" 2>/dev/null || finish error report-write
+      finish pass "recorded-$3-run-status-again"
+    fi
+    finish pass "recorded-$3" ;;
   down) do_down; free_lock; finish pass down ;;
 esac

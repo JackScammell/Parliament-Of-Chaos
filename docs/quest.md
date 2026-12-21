@@ -90,7 +90,7 @@ The script runs these stages for each quest:
 | **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
 | **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The builder and the fixers never use `git stash`. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. The build council does not run the checks that the trial runs. In build round 1 the trial ends before the reviewers start; from round 2 it runs beside them, and the trial-files step reads its result. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer has a written turn budget in its prompt: 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. The budget is advice, not a hard limit; `scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash` reports the turns and the check runs of each quest. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. With `plan.open_questions: build_on_defaults` and open questions, the body also has an "Open questions" section with each default. For a plan that has no defaults note, the agent posts one issue comment (#172). |
-| **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`) only when it pushed a new commit, or with `--force` when the bot gave no readable findings, when a fix round made no commit but left findings open, or for a resumed round-limit draft (see Resume). |
+| **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`) only when it pushed a new commit, or with `--force` when the bot gave no readable findings, when a fix round made no commit but left findings open, for a resumed round-limit draft (see Resume), or when it asks again after a failed bot run or after a `--force` comment that started no run. |
 | **After** | The script decides: merge when the charter allows it and the last trial passed on the pull request head, else hand over to a person (`after.request_review`). |
 
 **Models of the mechanical steps.** The log labels below show which steps run on which model
@@ -140,7 +140,8 @@ repository, so no charter key changes it. In short:
 - No result: one fresh re-dispatch (for a grumpy reviewer, a fallback: see
   below). Still no result counts as changes. Silence is never a pass.
 - The bot's verdicts map the same way: `bot.approve_token` is approve, a
-  verdict in `bot.notes_tokens` is notes, and any other verdict is changes.
+  verdict in `bot.notes_tokens` is notes, `NO-FINDINGS` with an empty findings
+  list is approve (#321), and any other verdict is changes.
 - **A loop passes** when every reviewer approves (`all-approve`), or when every
   finding left repeats a Known limits entry from an **earlier** round
   (`known-limits-only`). A `REJECT` with no findings, or no result, never
@@ -311,7 +312,7 @@ screenshots.
   round the trial starts at the same time as the reviewers, and the round waits for the slower of the two
   (a Stop from the trial still ends the quest, and the results of the reviewers are not used). The round log line ends with `trial=<seconds>s` when a new trial ran. Reviewers
   are told that the trial runs the checks: they do not run them again and do not start the app (on a carried pass the correctness reviewer runs them once).
-  A short trial-files step compares `report.json` with `checks.tsv`, the logs and the shots. It runs on the
+  A short trial-files step compares the returned report with `report.json` and `checks.tsv`, the logs and the shots. It runs on the
   session model, as soon as a new trial ends, and its result is one more voice on the floor
   (`trial-files`, findings with `trial:report`). A silent step counts as a silent reviewer. In mode `full`,
   when a reviewer holds the charter address and the tester is refused with `port-in-use`, the tester runs
@@ -429,14 +430,30 @@ At most `SYNC_MAX` (3) counted syncs run in one run. After the third, a check-on
 current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
 resolved conflict in a protected file blocks a merge.
 
+The block has two sources (#319), and neither one clears the other:
+
+- **The script result.** `sync_resolved` of the quest result carries the protected paths from one workflow of a
+  batch to the next (the `bot` workflow gets them as `issues[].sync_resolved`). It does not depend on an agent.
+- **The pull request text.** The note "Quest resolved a conflict in protected files ..." in the body or in a
+  comment covers a separate later run, where no script result exists. The merge check reads it (`protected_conflict`).
+  A missing value blocks the merge. The read only blocks a merge: it never allows one, so a comment of another person
+  can do no more than ask for a manual merge. A person merges the pull request by hand.
+
+The ship step and each push read the note back from GitHub (`prot_note`). When the note is not there:
+
+- The quest keeps the note pending for the next push.
+- The quest adds this run warning and does not stop: `#<n>: PR #<pr> may not have the note about the conflict in protected files <files>: a person must check and merge it`. When the ship step returned no pull request, the warning says `a PR of branch <branch>` in place of `PR #<pr>`.
+- A later push that confirms the note removes the warning. The warnings are matched on the fixed text `may not have the note about the conflict in protected files`.
+- The pending note ends with the workflow. If the run ends with this warning, add the note to the pull request by hand, or merge by hand. A separate later run finds the block only through the note.
+
 A sync that another pull request of the same run caused does not count toward `SYNC_MAX`. The
 script counts the merges of the run. When a quest syncs after a sibling of the run merged, the
 sync is uncounted, with a limit of 2 such syncs for each quest. A pull request that a person or
 another run merged still counts toward the limit of 3. This needs `merge.allowed: true`, because
 with merges off no quest merges and the after stage does not sync. **Known limit (#171):** the script
 counts the merges of its own workflow only. In a batch, each issue runs in its own workflow, so a
-sibling merge is not seen and each sync counts toward the limit of 3. The allowance works only when one
-workflow holds the batch (`--sequential`, or the single-workflow fallback). The result line of a stopped quest
+sibling merge is not seen and each sync counts toward the limit of 3. The allowance applies only in the
+single-workflow fallback. With `--sequential`, no other quest merges while a quest runs, so a quest has no sibling syncs and each sync counts (#320). The result line of a stopped quest
 notes both parts: `merged main into the branch (syncs: 4, after sibling merges: 1)`. The result of
 every quest has the fields `syncs` and `sibling_syncs`.
 
@@ -455,8 +472,8 @@ A failed check stops with `sync-checks-failed` and pushes nothing. It does not w
 - An issue with no open pull request by you is skipped with `no-open-pr`.
 - A stacked pull request whose parent pull request is open takes the new commits of the parent branch, not of
   the base branch (see [Stacked branches](#stacked-branches-171)). When the parent merged, it takes the base branch.
-  All issues run in one workflow with no fixed order, so when the parent and the child are in one run, the child can
-  miss the sync of the parent: run the command again for the child.
+  Without `--sequential`, all issues run in one workflow with no fixed order, so when the parent and the child are in one run, the child can
+  miss the sync of the parent: run the command again for the child. With `--sequential`, the syncs run one after the other in the order given, so a person can give the parent before the child.
 - A pull request that is current gives `#<n> → PR #<p> is up to date with <base>`.
 - At the end of every run, the summary lists each pull request of the run that is in conflict
   with the base branch, with the `--sync-only` command to fix them. The command leaves out a pull
@@ -559,8 +576,8 @@ In the bot loop, after each bot review, in this order:
    or when every matching bot run has completed. Before it returns for
    completed runs, it polls the reviews once more, so it does not miss a review
    posted at the end of the run. The grace slice does not return early for
-   completed runs. A slice reports the number of matching bot runs and how many
-   still run. The script charges each slice its real minutes (from the start
+   completed runs. A slice reports the number of matching bot runs, how many
+   still run, and the conclusion of the newest one. The script charges each slice its real minutes (from the start
    and end times that the agent reports), at most the length it gave. A slice
    with missing or bad times, or one under 30 seconds that did not return for
    completed runs and saw a run, is charged its full length. A slice under 30
@@ -572,6 +589,10 @@ In the bot loop, after each bot review, in this order:
    - the pull request is merged or closed: the quest stops (`pr-merged` or
      `pr-closed`);
    - no matching run after 10 minutes: the re-run rule below;
+   - the newest matching run failed (its conclusion is `failure`, `timed_out` or
+     `startup_failure`, not `cancelled`) after the grace slice: the re-run rule
+     below. A person can cancel a run on purpose, and GitHub cancels a waiting
+     run when a newer comment on the same pull request starts a run;
    - every matching run has completed with no review, for the first time in
      this wait: one grace slice of 5 minutes, which does not return early for
      completed runs. When every matching run has completed again after the
@@ -585,13 +606,17 @@ In the bot loop, after each bot review, in this order:
      decides nothing from it and runs one more slice;
    - else: one more slice.
 
-   Without a rerun comment, a later slice counts issue_comment runs from the
-   start of the first slice, not from its own start. With a rerun comment,
-   only issue_comment runs created at or after the comment minus 60 seconds
-   count. Without one, a pull_request run for the PR head counts (after the
-   first bot round of this run, only a run created after the newest bot
-   review), or an issue_comment run created at or after the wait start minus
-   60 seconds. The bot wait (Haiku) only reports that a review is there, its id,
+   A run counts only when it is a run of this pull request (#327). A comment
+   run is a run of this pull request when its title starts with `#<pr>: `
+   (see the `run-name` line below), or equals the current title of the pull
+   request. The script prints one exact command for the count, so the wait
+   agent writes no filter of its own. Only comment runs count that were created
+   at or after the time bound minus 60 seconds. The time bound is the time of
+   the rerun comment, else the start of the step that was asked to post it, else
+   the start of the wait. Before the first request of a quest run, in bot
+   round 0, a pull_request run for the PR head counts too. The time of the
+   newest review is no bound. Runs of other pull requests never count.
+   The bot wait (Haiku) only reports that a review is there, its id,
    its commit, its time and the review count.
    Then the bot read (Opus) checks the review and returns the verdict, the findings and
    the PR file list.
@@ -617,16 +642,38 @@ In the bot loop, after each bot review, in this order:
    older review stops the quest with `bot-failed`. A read that refuses the
    review for another reason (head or author) still stops the quest at once.
 
-   If no bot run starts within 10 minutes, the script (not the wait agent)
-   decides on the rerun comment. It posts the comment at most once in each
-   quest run, and only when both the bot review count on GitHub and the quest's
-   own round count are below `bot.max_rounds`, and the quest did not already
-   post the comment for this head. A resumed quest counts the reviews on
-   GitHub. After the comment, the quest waits again. A stop at `bot-timeout`
-   after no bot run started writes one log line with the reason: no re-run was
-   allowed (no review count, round cap, same head or re-run already used), or
-   the re-run comment was not posted (or the re-run step gave no result).
-2. Bot approve → `approved`. Go to After.
+   If no bot run starts within 10 minutes, or the newest bot run failed, the
+   script (not the wait agent) decides on the rerun comment. It posts the
+   comment at most once for each reason (no run, failed run) in a quest run, so
+   at most twice. The first comment on a round-limit draft is a request, not a
+   repeat, and does not count. It posts only when both the bot review count on GitHub and the
+   quest's own round count are below `bot.max_rounds`. The rule that refused a
+   second comment for the same head is gone (#327). A comment after a failed run
+   always has `--force`, because the failed run can be a `--force` run. A comment
+   after no run has `--force` only when the first comment had it. A plain repeat
+   does not review a head again that a late first run already reviewed. After a
+   `--force` comment, a late first run and the repeat can both review the head. A resumed
+   quest counts the reviews on GitHub. After the comment, the quest waits
+   again. A stop at `bot-timeout` after no run or a failed run writes one log
+   line with the reason: no re-run was allowed (no review count, round cap or
+   re-run already used), or the re-run comment was not posted (or the re-run
+   step gave no result). The line names the cause: `no bot run started` or
+   `the bot run failed (<conclusion>)`.
+
+   To make the count exact, add a `run-name` line to the workflow file of the
+   bot (`review-bot.yml` in this repository has it):
+
+   ```yaml
+   run-name: "#${{ github.event.pull_request.number || github.event.issue.number }}: ${{ github.event.pull_request.title || github.event.issue.title }}"
+   ```
+
+   A `run-name` that neither starts with `#<number>: ` nor equals the pull
+   request title makes every comment run invisible to the quest. With no
+   `run-name` line, the quest matches a run by the title of the pull request.
+   Two open pull requests with the same title are then counted together.
+2. Bot approve, or `NO-FINDINGS` with no findings → `approved`. Go to After. A
+   `NO-FINDINGS` answer that lists findings, or gives no readable list, is handled as
+   a change request (#321).
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
    here. Every finding that triage or the fix step records as a Known limit,
@@ -644,10 +691,15 @@ In the bot loop, after each bot review, in this order:
 - the pull request was not built on default answers (no `chaos:quest defaults` marker in the body; under `build_on_defaults` a marker that cannot be read also blocks the merge) (#172);
 - the stop reason is `approved` (and `plain_approve` is in `merge.when`), or it
   is `known-limits`, `known_limits` is in `merge.when`, and the last bot verdict
-  is approve or a notes verdict. A bot `REJECT` never leads to a merge;
+  is approve or a notes verdict. The stop reason `approved` includes a
+  `NO-FINDINGS` verdict with an empty findings list. A last bot verdict of
+  `REJECT`, or of `NO-FINDINGS` with findings or with no readable list, never leads
+  to a merge. A charter that lists `NO-FINDINGS` in `bot.notes_tokens` or as
+  `bot.approve_token` uses the rule of that token;
 - the bot round is at most `merge.max_bot_rounds`, when that is set;
 - the pull request does not touch `.github/charter.yml`, `.github/workflows/**`,
   a `CODEOWNERS` file, `.claude-plugin/**` or `LEXICON.md`;
+- no merge of the quest resolved a conflict in a protected file: `sync_resolved` holds no path, and the merge check reads that the pull request body and comments do not hold the note "Quest resolved a conflict in protected files" (#319). A check that gives no answer blocks the merge;
 - no Known limits entry is `high` or `critical`, and no entry blocks the merge (a deferred
   finding from the security or personal-data reviewer that the fixer does not fix, whatever
   its kind);
@@ -690,7 +742,7 @@ for a reason, the result line gives that reason:
 |---|---|
 | `high known limit <id>: needs a person` | A Known limits entry is `high` or `critical`. |
 | `blocking known limit <id> from <source>: needs a person` | A Known limits entry from the security or personal-data reviewer that the fixer did not fix. |
-| `touches protected files: needs a person` | The file list from the bot read or the merge check, or the files that the build changed, has a protected path. |
+| `touches protected files: needs a person` | The file list from the bot read or the merge check, or the files that the build changed, has a protected path, or a merge of this run or of an earlier workflow of the batch resolved a conflict in a protected path (`sync_resolved`, #319). |
 | `bot <verdict>: needs a person` | The stop was `known-limits`, but the last bot verdict asks for changes. |
 | `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
 | `built on default answers: needs a person` | The PR body has the `chaos:quest defaults` marker (#172). |
@@ -704,6 +756,8 @@ for a reason, the result line gives that reason:
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
 | `the PR body lost its closing line: needs a person` | The pull request body does not hold `pr.closing_line` as a whole line just before the merge (#295). This also applies to a resumed pull request that uses other words, for example "Fixes #<n>". Put the line back in the body and run `/chaos:quest <n>` again, or merge by hand. |
 | `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above (or it said the pull request was behind and the sync step found it current). |
+| `a merge resolved a conflict in protected files: needs a person` | The pull request body or a comment holds the note about a resolved conflict in protected files (#319). The block also holds in a later run. |
+| `protected-conflict note unread: needs a person` | The merge check gave no value for that note (#319). |
 | `resolved a conflict in protected files <files>: check them` | The sync step resolved a conflict in a protected file. The merge is blocked, and a PR comment names the files. |
 
 Sync notes in the result line (these are notes, not hand-over reasons):
@@ -759,7 +813,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `critical-unfixed` | A fixer or the bot triage could not fix a critical finding. |
 | `fix-not-working` | A fixed bot finding returned a third time. |
 | `bot-cap` | The bot round limit was reached with open findings. |
-| `bot-timeout` | The bot wait ended with no review: `bot.wait_minutes` was used up, the slice cap was reached, every bot run ended with no review, a slice gave no result, or no bot run started and no re-run was allowed (see the bot wait above). The line names the reason: `no bot review on PR #<pr> (the wait ended: <reason>)`. |
+| `bot-timeout` | The bot wait ended with no review: `bot.wait_minutes` was used up, the slice cap was reached, every bot run ended with no review, a slice gave no result, or no bot run started, or the bot run failed, and no re-run was allowed (see the bot wait above). The line names the reason: `no bot review on PR #<pr> (the wait ended: <reason>)`. |
 | `pr-merged` | A person merged the pull request while the quest ran. The result is `already-merged`, not a failure. See [A pull request that a person merges or closes](#a-pull-request-that-a-person-merges-or-closes). |
 | `pr-closed` | A person closed the pull request while the quest ran. Reopen it and run `/chaos:quest` again, or leave it closed. |
 | `merge-conflict` | The base branch conflicts with the branch in a lock file or in a version file with no target version, the resolve agent could not resolve it, a path could not be read, or the resolved merge failed the checks of the script. Nothing was pushed. Merge the base branch by hand, then run `/chaos:quest` again. |
@@ -942,7 +996,12 @@ collaborator) and run the command again. The capture stage reads the answers.
 - Quests run in parallel, one workflow for each issue. After every plan is ready, a quest that shares a
   planned file with exactly one earlier quest is stacked on it, and a quest that shares files with two or
   more unrelated earlier quests waits for them to end (see "Stacked branches"). Files that are append-only
-  do not count (see below). `--sequential` runs every quest in order in one workflow.
+  do not count (see below). `--sequential` runs every quest in order in one workflow (#320): issues with an open
+  pull request or a branch are in the same line as new issues. A quest starts after the quest before it has ended,
+  merged or not. The plans of new issues still run first, all together, and an open pull request waits for them.
+  A `--sequential` run takes the sum of the quest times, bot waits included. `budget.max_minutes` can stop the later
+  quests. All issues are locked at the start, and a lock older than 12 hours counts as stale. Do not start another
+  run on the same issues while a long line runs. Split a very long list, or set `budget.max_minutes` below 720.
 - Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
   append-only by default, because the sync step joins two changelog edits safely.
   A repository can avoid these edits: when the first line of `changelog.d/README.md` is
@@ -958,7 +1017,8 @@ collaborator) and run the command again. The capture stage reads the answers.
 - With `--sequential` (and the single-workflow fallback), quests run in order. The run logs the files that
   caused the order before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
   The result also lists them in `order_reasons`, each with a `line` that holds this text. The order log,
-  `order_reasons` and `batch_warnings` belong to that single batch workflow only.
+  `order_reasons` and `batch_warnings` belong to that single batch workflow only. With `--sequential` the order is the
+  order given: a quest with no file list does not move to the end.
 - `--parallel` builds every quest at the same time, even when plans share files.
   Merge the pull requests one at a time. With merges on, `--parallel` can
   auto-merge code conflict resolutions that no person read. Use it with merges off,
@@ -966,11 +1026,14 @@ collaborator) and run the command again. The capture stage reads the answers.
   Under `--parallel` each quest is its own workflow, so a quest gets no `overlaps` hint and no
   `batch_warnings` check: the person compares the files of the pull requests before merging.
 - Speed: with merges on, each later quest can need one sync and one more bot round
-  for each sibling that merges first. With `--sequential` or the single-workflow fallback, up to 2 such syncs
-  for each quest do not count toward the limit of 3 syncs; with one workflow for each issue, all count. A batch of 3 does not finish 3 times faster.
+  for each sibling that merges first. In the single-workflow fallback, up to 2 such syncs
+  for each quest do not count toward the limit of 3 syncs; with one workflow for each issue, all count. With `--sequential`
+  no other quest merges while a quest runs, so each pull request needs at most one sync for the merges before it. A batch of 3 does not finish 3 times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
-  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. This holds for a quest
+  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. With `--sequential`, a new issue gets
+  this hint when the quest directly before it did not merge, also when they share no file. A quest that
+  already has a pull request or a branch gets no hint. This holds for a quest
   that waited for two or more unrelated earlier quests, and for a quest with no file list. In the default mode, a quest that shares a path with exactly one earlier
   quest is stacked (see "Stacked branches" below), and a quest that shares paths with two or
   more unrelated earlier quests waits for them to end, as before. After you merge one
@@ -1025,6 +1088,13 @@ a fast plan can wait for the slowest plan. After that:
 - Before each push, quest merges new commits of the parent branch into the stacked branch. When the parent
   merged first, the stacked quest takes its updates from the base branch. A conflict in a protected file blocks
   the auto-merge and is named in the pull request.
+- The parent merge gets the same checks as the normal sync (#319): it is pinned to a fixed commit, and the
+  script checks the report of a clean merge and of a resolved merge. A report check that fails undoes the local merge and stops
+  with `sync-failed` or `merge-conflict`. A trial or repository check that fails on the merge commit undoes it and stops with
+  `sync-checks-failed`. Nothing is pushed. A lock file conflict stops with `merge-conflict`, as in a normal
+  sync. The block for a protected file also holds in a later workflow and, through the note, in a later run (see "Behind or in conflict
+  with the base branch"). The ship step reads the line `Stacked on #<parent PR>` back from the body, and adds it once
+  when it is missing. When it is still missing, the run gets a warning.
 - Limits: `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue (the command
   carries the use of the earlier workflows). `budget.max_agents` and `budget.max_usd` are shared out: each new
   workflow gets an equal part of what is left and not held by running workflows, so the total never goes above the limit.
@@ -1114,7 +1184,7 @@ Each limit counts one run of the command. A local `--charter` file can change th
   personal-data finding, or a silent floor reviewer is open. A time stop in the plan
   stage or the bot stage posts nothing, and a pull request that is already open stays as it is.
 - **The bot wait.** A wait for the review bot never runs past the time that is left. A wait that the
-  time limit ended with no review stops with `time`, not `bot-timeout`. A wait that ends early for a bot reason (every bot run ended with no review, or no run started) stays `bot-timeout`.
+  time limit ended with no review stops with `time`, not `bot-timeout`. A wait that ends early for a bot reason (every bot run ended with no review, the bot run failed, or no run started) stays `bot-timeout`.
 - **A stop in the build stage** (an agent or cost stop, or a time stop that opened no draft: no reviewed head, a refused draft or a failed draft step)
   keeps the work on the local branch; nothing is pushed and
   the line says so. The next run builds the issue again. A stop after the pull request
@@ -1255,7 +1325,7 @@ round with only parliament reviewers and no parliament findings can be missed.
 `bot_rounds` is the PR-wide count of bot reviews. In a recovered log it is the highest bot round file found, so it can be lower than the real count. The table shows recovered plan and build rounds as `at least <n> (stopped)`. When `recover` exits 2, the command
 runs `render --stop <code>` with no `--log`, which lists every value as `unknown`. Both
 renders get `--flagged` for each flagged step (#298); with no `--flagged`, the flagged results of a stopped run show as `unknown`. A resumed run posts a new log, and the
-moot uses the newest log of each issue. There is no log for `--dry-run`, for a `--sync-only` run, for
+moot takes the outcome of each issue from its newest log and counts each log in the window as one run. There is no log for `--dry-run`, for a `--sync-only` run, for
 skipped issues, or when the Workflow tool is missing.
 
 ## Moot
@@ -1263,19 +1333,34 @@ skipped issues, or when the Workflow tool is missing.
 `/chaos:moot [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--tools]` reads the quest
 logs of the issues closed in the last 7 days, or in the date range given. Only
 logs from `OWNER`, `MEMBER` and `COLLABORATOR` comments count. Closed issues with
-no readable newest log show as "done by hand". Each unreadable log adds 1 to
+no readable newest log show as "done by hand". The older readable logs of such an issue still count as runs when they are in the window, so the issue can be in "Done by hand" and in "Runs for each issue". Each unreadable log adds 1 to
 `unreadable-log`, newest or not. A comments file that is missing or is not a JSON
 list adds 1 to `unreadable-log` and does not count as "done by hand".
 A recovered loop (reason `stopped`) is left out of the loop figures, because its round
 count is partial.
 
-The stats key `reviewer_runs` gives `reviewer_runs.quests`, `total`, `median` and `mean` of the reviewer count for the newest log of each issue. A log with no count (an old log) is left out. A log with a count of 0 (a quest that started no reviewers, for example one that stopped before its first review) is also left out (#217). `reviewer_runs.quests` counts only the logs that are kept. The top-level stats key `quests` is a different count. It counts the newest readable log of each issue. It includes a log with a count of 0 and a log with no count.
+An issue can have several logs: each run posts one (#324). A quest with early questions posts 2 logs, so it counts as 2 runs. The moot reads two sets of logs. The outcome of an issue comes from its newest log, at any date. When that log is unreadable, the issue has no outcome and is in `by_hand`. A run figure counts each readable log with a `created_at` date from `--since` to `--until`, both ends included (UTC). A log with no time is outside the window. Some figures count issues and some count runs:
+
+| Figure | Counts | Source |
+|---|---|---|
+| `quests`, `outcomes`, `clean_merges`, `known_limits` and `many-limits` | issues | the newest log of each issue. An issue with several runs can be a clean merge |
+| `by_hand` | issues | the issues whose newest log is missing or unreadable |
+| `fallbacks` and `repeat-fallback` | issues with a fallback of that reviewer in one or more runs of the window | each run in the window, grouped by issue |
+| `runs`, `stop_reasons`, `stages`, `loops`, `bot_cap` and `reviewer_runs` | runs | each run in the window |
+| `slow-stage`, `loop-cap` and `common-stop` | runs | follow `stages`, `loops` and `stop_reasons` |
+| `repeat-runs` | issues with 3 or more runs in the window | `runs.by_issue` |
+| `unreadable` | unreadable logs at any date, and unreadable comments files | all |
+
+The key `runs` is `{total, issues, outside_window, by_issue}`. `total` is the number of runs in the window. `issues` is the number of issues with 1 or more runs in the window. `outside_window` is the number of readable logs from outside the window or with no time: the run figures leave them out. `by_issue` lists each issue with one or more readable logs at any date as `{issue, runs}`, most runs first, then by issue number. An issue with logs only outside the window has `runs: 0`. `known_limits` stays a count for each issue, because a later run can read the earlier limits again.
+
+The stage times include the time that a run waited for the usage limit, so a maximum can be very long.
+
+The stats key `reviewer_runs` gives `reviewer_runs.runs`, `total`, `median` and `mean` of the reviewer count for each run in the window. A log with no count (an old log) is left out. A log with a count of 0 (a quest that started no reviewers, for example one that stopped before its first review) is also left out (#217). `reviewer_runs.runs` counts only the logs that are kept. The top-level stats key `quests` is a different count. It counts the newest readable log of each issue. It includes a log with a count of 0 and a log with no count.
 
 Reviewer count: `reviewer_runs` counts the reviewer agents that started in this run only.
 It does not count a retry, a fallback agent, a fixer or a panel picker.
 The `crashes` and `fallbacks` keys record the retries and the fallbacks.
-The moot reads only the newest log of each issue.
-An earlier run of the same issue, for example the plan run, is not in the figure.
+Each readable log in the window is one run, so an earlier run of the same issue, for example the plan run, is in the figure (#324).
 The quest writes 0 when its own count is not a whole number of 0 or more. The moot leaves out a count of 0 (#217).
 The moot reads the value stored in the log.
 It reads a missing key as no count; only a log from before #182 has no key.
@@ -1292,8 +1377,9 @@ changes quest and never installs a plugin.
 |---|---|
 | `slow-stage` | the median of a stage is `SLOW_STAGE_MINUTES` (30, a constant in `src/moot/moot.py`) or more |
 | `loop-cap` | one or more review loops stopped `not-converged` |
-| `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
-| `common-stop` | a stop reason other than `approved`, `known-limits`, `no-bot` and `stopped-by-person` appears in 2 or more stopped, handed-over or error quests |
+| `repeat-fallback` | a reviewer fell back in 2 or more issues (the count is per issue, over every run in the window) |
+| `common-stop` | a stop reason other than `approved`, `known-limits`, `no-bot` and `stopped-by-person` appears in 2 or more runs that stopped, were handed over or failed. A `needs-answers` stop does not count when the issue has a later readable log |
+| `repeat-runs` | one or more issues have 3 or more readable logs in the window (`REPEAT_RUNS`, a constant in `src/moot/moot.py`) |
 | `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0. A log with `known_limits` in `unknown` is left out |
 | `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
 | `window-truncated` | the list of closed issues has 200 entries |
@@ -1426,18 +1512,18 @@ is reserved for a later command. The `trial` keys are in
 | `pr.labels` | `[]` | Labels to add. |
 | `issue.skill` | `""` | A skill that raises issues. The ward pass uses it to raise `ward` issues. |
 | `bot.enabled` | `true` | `false` skips the Bot stage (stop reason `no-bot`). |
-| `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
+| `bot.workflow` | `review-bot.yml` | The bot's workflow file. The run count is exact only when the file has the `run-name` line (see the bot wait above). Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
 | `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
 | `bot.round_regex` | `Review bot` | A bot review body matches this. |
-| `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. With `--charter` and no base charter, the default applies. |
-| `bot.approve_token` | `APPROVE` | The approve verdict. |
+| `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. A built-in rule counts `NO-FINDINGS` with an empty findings list as approve; a charter token wins over it (#321). With `--charter` and no base charter, the default applies. |
+| `bot.approve_token` | `APPROVE` | The approve verdict. `NO-FINDINGS` with an empty findings list is also approve, unless the charter names `NO-FINDINGS` as a token (#321). |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
-| `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head; the bot must accept that suffix. |
+| `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head, and after a failed bot run; the bot must accept that suffix. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
 | `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. |
-| `merge.when` | `[plain_approve]` | `plain_approve` and/or `known_limits`. |
+| `merge.when` | `[plain_approve]` | `plain_approve` and/or `known_limits`. `plain_approve` includes a `NO-FINDINGS` verdict with an empty findings list. |
 | `merge.max_bot_rounds` | `null` | No merge after this bot round. `null` = no limit. |
 | `merge.method` | `merge` | `merge`, `squash` or `rebase`. |
 | `after.request_review` | `[]` | Logins to request when the quest hands over. |
@@ -1515,7 +1601,7 @@ that skips all permission checks.**
 | Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
-| Bot waits and replies | `gh run list`, `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
+| Bot waits and replies | `gh run list` (the run count command starts with variable values and a `gh pr view`, so in manual permission mode `Bash(gh run list:*)` does not cover it and the run can ask the person), `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py merge …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
