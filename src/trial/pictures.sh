@@ -38,6 +38,10 @@ END='<!-- /chaos:trial evidence -->'
 
 finish() { echo "PICTURES ${CMD:-none} $1 $2"; [ "$1" = error ] && exit 1; exit 0; }
 need_pr() { case "$1" in ''|*[!0-9]*) finish error bad-pr ;; esac; }
+# text_has <text> <grep options and pattern>: 0 when a line of the text matches. It returns the status of
+# grep alone: under pipefail, a SIGPIPE to printf would turn a match into a miss (#316).
+# Not a here-string: bash 3.2 writes it to a temporary file, and the text can hold a secret.
+text_has() { local t="$1"; shift; printf '%s\n' "$t" 2>/dev/null | grep -q "$@"; return "${PIPESTATUS[1]}"; }
 # The same rule as safe_dir in trial.sh: the trial folder is ours (not a symlink,
 # not writable by others), and so is each folder above it up to a sticky folder.
 # A copy, so each script runs on its own; scripts/ci/pictures_fixture.sh fails
@@ -80,18 +84,19 @@ event_check() {
     case "$f" in *[!A-Za-z0-9._-]*) echo "release-events:$f"; return 1 ;; esac
     case "$f" in *.yml|*.yaml) ;; *) continue ;; esac
     text="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/.github/workflows/$f?ref=$DEFAULT" 2>/dev/null)" || { echo "release-events:$f"; return 1; }
-    if printf '%s\n' "$text" | grep -qE '^[[:space:]]*(release|create)[[:space:]]*:|^[[:space:]]*-[[:space:]]*(release|create)[[:space:]]*$|^on:[[:space:]]*(release|create)[[:space:]]*$|^on:[[:space:]]*\[.*\b(release|create)\b'; then echo "release-events:$f"; return 1; fi
-    if printf '%s\n' "$text" | grep -qE 'tags-ignore'; then echo "release-events:$f"; return 1; fi
-    if printf '%s\n' "$text" | grep -qE '^[[:space:]]*push[[:space:]]*:[[:space:]]*$|^on:[[:space:]]*push[[:space:]]*$|^on:[[:space:]]*\[.*\bpush\b|^[[:space:]]*-[[:space:]]*push[[:space:]]*$' \
-       && ! printf '%s\n' "$text" | grep -qE '^[[:space:]]*(branches|branches-ignore|tags)[[:space:]]*:'; then echo "release-events:$f"; return 1; fi
+    if text_has "$text" -E '^[[:space:]]*(release|create)[[:space:]]*:|^[[:space:]]*-[[:space:]]*(release|create)[[:space:]]*$|^on:[[:space:]]*(release|create)[[:space:]]*$|^on:[[:space:]]*\[.*\b(release|create)\b'; then echo "release-events:$f"; return 1; fi
+    if text_has "$text" -E 'tags-ignore'; then echo "release-events:$f"; return 1; fi
+    if text_has "$text" -E '^[[:space:]]*push[[:space:]]*:[[:space:]]*$|^on:[[:space:]]*push[[:space:]]*$|^on:[[:space:]]*\[.*\bpush\b|^[[:space:]]*-[[:space:]]*push[[:space:]]*$' \
+       && ! text_has "$text" -E '^[[:space:]]*(branches|branches-ignore|tags)[[:space:]]*:'; then echo "release-events:$f"; return 1; fi
     # Every tags pattern must start with a letter or digit other than c.
-    if printf '%s\n' "$text" | awk '
+    # A count, not text_has: $(...) drops empty lines at the end, and an empty tag must be refused (#316).
+    if [ "$(printf '%s\n' "$text" | awk '
         /^[[:space:]]*tags[[:space:]]*:/ { inl=$0; sub(/^[^:]*:[[:space:]]*/, "", inl)
           if (inl ~ /^\[/) { gsub(/[\[\]]/, "", inl); n=split(inl, a, ","); for (i=1;i<=n;i++) print a[i]; next }
           if (inl != "") { print inl; next }
           ind=match($0, /[^ ]/); on=1; next }
         on && /^[[:space:]]*-/ { s=$0; sub(/^[[:space:]]*-[[:space:]]*/, "", s); print s; next }
-        on { on=0 }' | sed -E "s/^[[:space:]]*['\"]?//" | grep -vqE '^[abd-zA-Z0-9]'; then echo "release-events:$f"; return 1; fi
+        on { on=0 }' | sed -E "s/^[[:space:]]*['\"]?//" | grep -cvE '^[abd-zA-Z0-9]')" -gt 0 ]; then echo "release-events:$f"; return 1; fi
   done < <(gh api "repos/$REPO/contents/.github/workflows?ref=$DEFAULT" --jq '.[] | select(.type == "file") | .name' 2>/dev/null)
   return 0
 }
@@ -165,7 +170,7 @@ publish() {
   # The right run: a clean guard and the PR head.
   [ -f "$rd/guard.tsv" ] && [ ! -s "$rd/guard.tsv" ] || finish error guard-rows
   [ -f "$rd/report.json" ] || finish error no-report
-  tr -d '\n' < "$rd/report.json" | grep -qE '"guard"[[:space:]]*:[[:space:]]*"pass"' || finish error guard-not-pass
+  text_has "$(tr -d '\n' < "$rd/report.json")" -E '"guard"[[:space:]]*:[[:space:]]*"pass"' || finish error guard-not-pass
   head="$(tr -d '\n' < "$rd/report.json" | grep -oE '"head"[[:space:]]*:[[:space:]]*"[0-9a-f]{7,40}"' | head -n 1 | sed -E 's/.*"([0-9a-f]+)"$/\1/')"
   [ -n "$head" ] && [ "$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null)" = "$head" ] || finish error head-mismatch
   head7="$(printf '%s' "$head" | cut -c1-7)"

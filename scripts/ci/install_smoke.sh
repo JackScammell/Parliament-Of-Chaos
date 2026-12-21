@@ -151,8 +151,8 @@ if [ "$SOURCE_IS_LOCAL" -eq 1 ]; then
   # and referencing it again double-registers the hooks and the plugin fails to
   # load (the v1.25.0 -> v1.25.1 hotfix).
   if jq -e 'has("hooks")' "$SOURCE/.claude-plugin/plugin.json" >/dev/null; then
-    if jq -r '.hooks | if type == "array" then .[] else . end' \
-         "$SOURCE/.claude-plugin/plugin.json" | grep -q 'hooks/hooks\.json'; then
+    if grep -q 'hooks/hooks\.json' <<<"$(jq -r '.hooks | if type == "array" then .[] else . end' \
+         "$SOURCE/.claude-plugin/plugin.json")"; then
       fail "plugin.json 'hooks' field references hooks/hooks.json (auto-loaded path) — duplicate registration, v1.25.0 incident class"
     else
       pass "plugin.json 'hooks' field present but does not duplicate hooks/hooks.json"
@@ -277,8 +277,7 @@ else
     installed_plugin_json="$(dirname "$manifest")/../.claude-plugin/plugin.json"
     if [ -f "$installed_plugin_json" ] \
        && jq -e 'has("hooks")' "$installed_plugin_json" >/dev/null 2>&1 \
-       && jq -r '.hooks | if type == "array" then .[] else . end' "$installed_plugin_json" \
-            | grep -q 'hooks/hooks\.json'; then
+       && grep -q 'hooks/hooks\.json' <<<"$(jq -r '.hooks | if type == "array" then .[] else . end' "$installed_plugin_json")"; then
       fail "installed plugin.json duplicates hooks/hooks.json: $installed_plugin_json"
     fi
   done <<< "$MANIFESTS"

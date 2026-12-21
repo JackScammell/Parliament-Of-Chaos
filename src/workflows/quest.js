@@ -3486,8 +3486,10 @@ function stackLine(q) {
 }
 // The start of the note about a conflict in protected files that a stack merge or a sync resolved. Read back from open PRs by
 // 'after: merge check' (contains). Do not change the text without also reading the old text.
-const addOnce = (list, items) => { for (const x of items) if (!list.includes(x)) list.push(x) }
 const PROT_NOTE = 'Quest resolved a conflict in protected files'
+// The fixed part of the run warning below. protNoteDone builds the warning from it and finds an earlier one by it: one constant, so the two cannot drift.
+const PROT_WARN = 'may not have the note about the conflict in protected files'
+const addOnce = (list, items) => { for (const x of items) if (!list.includes(x)) list.push(x) }
 // The line of a protected-file conflict that a resolved merge left: the PR body (before the PR) or a PR comment (after).
 function protNoteLine(q) { return q.protPending.length ? `${PROT_NOTE} ${q.protPending.join(', ')}: check them.` : '' }
 // The PR-comment step of a push after the PR exists, placed before the push and after the PR state check. It posts the note once (a retry adds no
@@ -3503,8 +3505,8 @@ const protNoteRet = q => (q.pr && q.protPending.length ? ' Also return prot_note
 function protNoteDone(q, r) {
   if (!q.protPending.length) return
   // Match on the fixed start, not the full text: the pending list may have grown since the earlier warning.
-  const head = `#${q.n}: ${q.pr ? `PR #${q.pr}` : `a PR of branch ${q.branchName}`} may not have the note about the conflict in protected files`
-  const old = x => x.startsWith(`#${q.n}: `) && x.includes(' may not have the note about the conflict in protected files')
+  const head = `#${q.n}: ${q.pr ? `PR #${q.pr}` : `a PR of branch ${q.branchName}`} ${PROT_WARN}`
+  const old = x => x.startsWith(`#${q.n}: `) && x.includes(` ${PROT_WARN}`)
   for (let k = warnings.length - 1; k >= 0; k--) if (old(warnings[k])) warnings.splice(k, 1)
   if (r && r.prot_note === true) { q.protPending = []; return }
   warnings.push(`${head} ${q.protPending.join(', ')}: a person must check and merge it`)

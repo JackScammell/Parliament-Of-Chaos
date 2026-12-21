@@ -151,6 +151,17 @@ expect path_at                    1      1       0       1.28.0
 expect load_failed                1      0       1       1.28.0
 expect lookalike                  0      0       0       -
 
+# #316: the marker is on the first line and a long indented text follows (at least 160 KB). A quiet
+# grep that quits at the first match must not turn a match into a miss.
+long_block() { # first line
+  printf '%s\n' "$1"
+  awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "    Detail line number %d of a long plugin block\n", i }'
+}
+CASES=$((CASES + 1))
+if long_block '    Status: ✔ enabled' | plugin_block_enabled; then echo "  ok: long block, enabled first -> enabled"; else echo "FAIL: long block, enabled first -> not enabled" >&2; FAILURES=$((FAILURES + 1)); fi
+CASES=$((CASES + 1))
+if long_block '    Status: ✘ failed to load' | plugin_block_has_failure; then echo "  ok: long block, failure first -> failure"; else echo "FAIL: long block, failure first -> no failure" >&2; FAILURES=$((FAILURES + 1)); fi
+
 # The helper refuses a direct run (exit 2), so it can never be run by mistake
 # in place of install_smoke.sh and report nothing.
 CASES=$((CASES + 1))

@@ -439,8 +439,12 @@ The block has two sources (#319), and neither one clears the other:
   A missing value blocks the merge. The read only blocks a merge: it never allows one, so a comment of another person
   can do no more than ask for a manual merge. A person merges the pull request by hand.
 
-The ship step and each push read the note back from GitHub (`prot_note`). When the note is not there, the quest
-keeps it pending for the next push and adds a run warning. It does not stop. The pending note ends with the workflow. If the run ends with this warning, add the note to the pull request by hand, or merge by hand: a separate later run finds the block only through the note.
+The ship step and each push read the note back from GitHub (`prot_note`). When the note is not there:
+
+- The quest keeps the note pending for the next push.
+- The quest adds this run warning and does not stop: `#<n>: PR #<pr> may not have the note about the conflict in protected files <files>: a person must check and merge it`. When the ship step returned no pull request, the warning says `a PR of branch <branch>` in place of `PR #<pr>`.
+- A later push that confirms the note removes the warning. The warnings are matched on the fixed text `may not have the note about the conflict in protected files`.
+- The pending note ends with the workflow. If the run ends with this warning, add the note to the pull request by hand, or merge by hand. A separate later run finds the block only through the note.
 
 A sync that another pull request of the same run caused does not count toward `SYNC_MAX`. The
 script counts the merges of the run. When a quest syncs after a sibling of the run merged, the
