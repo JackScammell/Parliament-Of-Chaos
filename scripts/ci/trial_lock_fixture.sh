@@ -141,7 +141,7 @@ o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is 
 is "slow detached start: the owner is unchanged" "$WORK/tslow" "$(owner)"
 run down tslow >/dev/null
 
-# 12c: the gate folder of the removal of a stale lock: a new one blocks, an old one (over 2 minutes) is removed
+# 12c: the gate folder of the lock: a new one blocks a take over, an old one (over 2 minutes) is removed
 mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"; touch -t 202001010000 "$LOCK"
 mkdir "$LOCK.gate"
 o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate folder: a new one blocks the removal" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"

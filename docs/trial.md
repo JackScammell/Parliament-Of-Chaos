@@ -411,7 +411,7 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
   several trials can remove the old gate at the same moment, and one of them can remove a new gate. In these two rare cases,
   two trials can both take the lock. For up to about 2 minutes after such a crash, `up` can end `lock-busy` and `down` can leave
   the lock. If `down` left a lock with a `detached` marker or no app record, and it does not run again, the lock is free only
-  after `max_minutes`. An old plugin version does not respect the gate.
+  after `max_minutes`. An old plugin version does not respect the gate. Version 1.46.0 and earlier use another gate folder name (`chaos-trial.lock.reap`), so do not run full trials of an old and a new version at the same time.
 
 ## A left-over app
 
