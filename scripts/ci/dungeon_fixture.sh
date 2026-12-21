@@ -204,7 +204,7 @@ fi
 # The agent that guesses files must not have the shell, the edit tools or the web.
 AGENT="$ROOT/agents/system-architect.md"
 for t in Bash Edit Write NotebookEdit Task Agent SendMessage WebFetch WebSearch; do
-  sed -n '/^disallowedTools:/,/^---$/p' "$AGENT" | grep -qx "  - $t" || { echo "FAIL agents/system-architect.md must disallow $t"; FAIL=1; }
+  grep -qx "  - $t" <<<"$(sed -n '/^disallowedTools:/,/^---$/p' "$AGENT")" || { echo "FAIL agents/system-architect.md must disallow $t"; FAIL=1; }
 done
 # the guess agent gets a read-only whitelist: exactly Read, Grep and Glob, so no other tool reaches it
 got="$(sed -n '/^tools:/,/^disallowedTools:/p' "$AGENT" | sed -n 's/^  - //p' | sort | tr '\n' ' ')"

@@ -38,10 +38,10 @@ OUT="$(run "$MAIN_SHA")"; rc=$?
 [ "$rc" -eq 0 ] && ok || bad "a commit on main must pass: $OUT"
 
 OUT="$(run "$SIDE_SHA")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then ok; else bad "a side-branch commit must fail with ::error:: (rc=$rc): $OUT"; fi
+if [ "$rc" -ne 0 ] && grep -q '^::error::' <<<"$OUT"; then ok; else bad "a side-branch commit must fail with ::error:: (rc=$rc): $OUT"; fi
 
 OUT="$(run 0123456789abcdef0123456789abcdef01234567)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then ok; else bad "an unknown commit must fail with ::error:: (rc=$rc): $OUT"; fi
+if [ "$rc" -ne 0 ] && grep -q '^::error::' <<<"$OUT"; then ok; else bad "an unknown commit must fail with ::error:: (rc=$rc): $OUT"; fi
 
 OUT="$(run)"; rc=$?
 [ "$rc" -ne 0 ] && ok || bad "no commit given must fail"
@@ -53,7 +53,7 @@ OUT="$(run "$MAIN_SHA" side)"; rc=$?
 [ "$rc" -eq 0 ] && ok || bad "main is an ancestor of side and must pass with an explicit ref (rc=$rc): $OUT"
 
 OUT="$(run "$SIDE_SHA" origin/main)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$OUT" | grep -q '^::error::'; then ok; else bad "a side-branch commit must fail with an explicit ref (rc=$rc): $OUT"; fi
+if [ "$rc" -ne 0 ] && grep -q '^::error::' <<<"$OUT"; then ok; else bad "a side-branch commit must fail with an explicit ref (rc=$rc): $OUT"; fi
 
 if [ "$FAILS" -eq 0 ]; then echo "tag_on_main_fixture: $RAN cases passed"; exit 0; fi
 echo "tag_on_main_fixture: $FAILS failed"; exit 1

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:trial: the screenshot scan and the release-event check no longer miss a match in long text (#316).** A quiet `grep` that stops at the first match could make `printf` fail with SIGPIPE, and `pipefail` then read the match as a miss. A page of about 160 KB with a made-up token near the start passed the scan. `src/trial/trial.sh` and `src/trial/pictures.sh` now use one `text_has` helper that returns the status of `grep` alone.
+- **Test scripts: they no longer fail or pass by mistake (#316).** The scripts in `scripts/ci/` use a here-string, `[[ ]]` or a command that reads all its input, in place of a pipe into a quiet `grep`.
+
 ## [1.46.0] - 2026-12-19
 
 ### Added
