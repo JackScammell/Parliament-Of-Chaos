@@ -209,7 +209,7 @@ dead_owner
 ( held h1 wait-lock tc TRIAL_LOCK_WAIT_SECONDS=20 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/h1c.out" ) & PIDS="$PIDS $!"; HC=$!
 at_rm h1
 ( run down ta > "$WORK/h1a.out" ) & PIDS="$PIDS $!"; HA=$!
-o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=3 TRIAL_LOCK_POLL_SECONDS=1)"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"
 : > "$WORK/h1/go"; wait "$HC" "$HA"
 is "forced order, take over: B does not take the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
 is "forced order, take over: C takes the lock" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$WORK/h1c.out")")"
@@ -219,12 +219,12 @@ is "forced order, take over: the owner is C" "$WORK/tc" "$(owner)"
 dead_owner
 ( held h2 down ta > "$WORK/h2a.out" ) & PIDS="$PIDS $!"; HA=$!
 at_rm h2
-o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=3 TRIAL_LOCK_POLL_SECONDS=1)"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"
 : > "$WORK/h2/go"; wait "$HA"
 [ ! -e "$LOCK" ] && ok || bad "forced order, free: A's down did not free the lock"
 is "forced order, free: A's down ends pass" "TRIAL down pass down" "$(last "$(cat "$WORK/h2a.out")")"
 is "forced order, free: B waits while A frees the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
-o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=3 TRIAL_LOCK_POLL_SECONDS=1)"; is "forced order, free: B takes the free lock" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "forced order, free: B takes the free lock" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
 is "forced order, free: the owner is B" "$WORK/tb" "$(owner)"
 
 # 15c: C is about to remove the lock of A, whose app ended; A runs up again. Only C has the lock.
@@ -264,7 +264,7 @@ run down ta >/dev/null; run down tb >/dev/null
 rm -rf "$LOCK" "$LOCK.reap"
 ( held h5 wait-lock tc TRIAL_LOCK_WAIT_SECONDS=20 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/h5c.out" ) & PIDS="$PIDS $!"; HC=$!
 at_rm h5
-o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=3 TRIAL_LOCK_POLL_SECONDS=1)"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"
 : > "$WORK/h5/go"; wait "$HC"
 is "forced order, free lock: B does not take the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
 is "forced order, free lock: C takes the lock" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$WORK/h5c.out")")"

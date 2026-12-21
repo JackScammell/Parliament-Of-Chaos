@@ -392,7 +392,7 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
 - `prepare`, `check`, `run`, `scan` and `status` take no lock. Mode `checks` takes none, and a runner that only runs
   checks in a full-mode repository takes none.
 - `trial.sh wait-lock <trial-dir>` takes the lock, and polls for at most 540 seconds. It ends `pass lock-taken`
-  or `fail lock-wait-timeout`. Of several waiters, one wins (see the gate rule below). The tester prompt runs it just before `up`,
+  or `fail lock-wait-timeout`. A gate folder that another process holds is not an error for `wait-lock`: it tries again at the next poll (every 5 seconds). Of several waiters, one wins (see the gate rule below). The tester prompt runs it just before `up`,
   at most 4 times. One call waits up to 540 seconds, so the wait can take about 36 minutes. This time is before `up`, so the
   watchdog and `trial.max_minutes` do not count it. After the fourth timeout the result is `fail lock-wait-timeout`.
 - `up` takes the lock first. A lock that its own trial folder owns counts as taken. Another owner gives

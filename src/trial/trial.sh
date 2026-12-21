@@ -16,7 +16,9 @@
 #                       An again=<i> value uses the same number rule; else error bad-again.
 #                       Refusals (exit 2, no row): check-<i>-ran, check-<i>-again-used,
 #                       check-<i>-no-again, check-<i>-not-allowed, check-<i>-again-cap, usage
-#   wait-lock           (mode full) wait for the lock of the full trial of this repository (see docs/trial.md)
+#   wait-lock           (mode full) wait for the lock of the full trial of this repository (see docs/trial.md);
+#                       ends pass lock-taken | pass no-lock | fail lock-wait-timeout | error lock-path.
+#                       A busy gate folder counts as a lock that is not free: wait-lock tries again at the next poll.
 #   up                  seed, start and wait for ready (with a watchdog); in mode full it takes the lock, down frees it
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
 #   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that
@@ -600,7 +602,7 @@ lock_stale() {
   [ -n "$(find "$LOCK" -maxdepth 0 -mmin "+$MAX_MINUTES" 2>/dev/null)" ]
 }
 # Every change of who holds the lock (take, take over, renew, free) runs inside the gate folder $LOCK.reap. mkdir is atomic,
-# so one process at a time is inside. A gate folder that a crash left behind ends after two minutes.
+# so one process at a time is inside. A gate folder that a crash left behind is removed by the next process that finds it older than two minutes.
 lock_gate() { # <tries>, one second apart: 0 when this process holds the gate
   local n=0
   while ! mkdir "$LOCK.reap" 2>/dev/null; do
