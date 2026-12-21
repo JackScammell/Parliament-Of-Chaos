@@ -956,8 +956,9 @@ done
 new_case; expect "step: no run folder" 2 step S1 pass; has "step: no-run" "TRIAL step error no-run"
 # 9b: evidence ignores symlinks; a pass with no files has empty evidence; step-write error
 new_case; expect "ev: guard" 0 guard --new-run; expect "ev: S1 pass" 0 step S1 pass; expect "ev: S2 pass" 0 step S2 pass
-echo x > "$C/outside.txt"; ln -s "$C/outside.txt" "$(R1)/out/S2.txt"; expect "ev: status" 0 status
-pj "ev: no files gives empty evidence, a symlink is not evidence" '[(x["id"], x["result"], x["evidence"]) for x in d["steps"]] == [("S1", "pass", []), ("S2", "pass", [])]'
+echo x > "$C/outside.txt"; ln -s "$C/outside.txt" "$(R1)/out/S2.txt"; ln -s "$C/outside.txt" "$(R1)/shots/S2.png"; ln -s "$C/outside.txt" "$(R1)/shots/S2.txt"
+echo x > "$(R1)/shots/S1.png"; ln -s "$C/outside.txt" "$(R1)/shots/S1.txt"; expect "ev: status" 0 status
+pj "ev: no files gives empty evidence, a symlink in out, shots png or shots txt is not evidence" '[(x["id"], x["result"], x["evidence"]) for x in d["steps"]] == [("S1", "pass", ["shots/S1.png"]), ("S2", "pass", [])]'
 new_case; expect "sw: guard" 0 guard --new-run; mkdir "$(R1)/steps.tsv"; expect "sw: steps.tsv is a folder" 2 step S1 pass; has "sw: step-write" "TRIAL step error step-write"
 # 9c: the id S1 on both sides, and a hand-edited steps.tsv
 new_case; expect "ids: guard" 0 guard --new-run; expect "ids: step" 0 step S1 pass
