@@ -1284,7 +1284,7 @@ round with only parliament reviewers and no parliament findings can be missed.
 `bot_rounds` is the PR-wide count of bot reviews. In a recovered log it is the highest bot round file found, so it can be lower than the real count. The table shows recovered plan and build rounds as `at least <n> (stopped)`. When `recover` exits 2, the command
 runs `render --stop <code>` with no `--log`, which lists every value as `unknown`. Both
 renders get `--flagged` for each flagged step (#298); with no `--flagged`, the flagged results of a stopped run show as `unknown`. A resumed run posts a new log, and the
-moot uses the newest log of each issue. There is no log for `--dry-run`, for a `--sync-only` run, for
+moot takes the outcome of each issue from its newest log and counts each log in the window as one run. There is no log for `--dry-run`, for a `--sync-only` run, for
 skipped issues, or when the Workflow tool is missing.
 
 ## Moot
@@ -1292,19 +1292,34 @@ skipped issues, or when the Workflow tool is missing.
 `/chaos:moot [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--tools]` reads the quest
 logs of the issues closed in the last 7 days, or in the date range given. Only
 logs from `OWNER`, `MEMBER` and `COLLABORATOR` comments count. Closed issues with
-no readable newest log show as "done by hand". Each unreadable log adds 1 to
+no readable newest log show as "done by hand". The older readable logs of such an issue still count as runs when they are in the window, so the issue can be in "Done by hand" and in "Runs for each issue". Each unreadable log adds 1 to
 `unreadable-log`, newest or not. A comments file that is missing or is not a JSON
 list adds 1 to `unreadable-log` and does not count as "done by hand".
 A recovered loop (reason `stopped`) is left out of the loop figures, because its round
 count is partial.
 
-The stats key `reviewer_runs` gives `reviewer_runs.quests`, `total`, `median` and `mean` of the reviewer count for the newest log of each issue. A log with no count (an old log) is left out. A log with a count of 0 (a quest that started no reviewers, for example one that stopped before its first review) is also left out (#217). `reviewer_runs.quests` counts only the logs that are kept. The top-level stats key `quests` is a different count. It counts the newest readable log of each issue. It includes a log with a count of 0 and a log with no count.
+An issue can have several logs: each run posts one (#324). A quest with early questions posts 2 logs, so it counts as 2 runs. The moot reads two sets of logs. The outcome of an issue comes from its newest log, at any date. When that log is unreadable, the issue has no outcome and is in `by_hand`. A run figure counts each readable log with a `created_at` date from `--since` to `--until`, both ends included (UTC). A log with no time is outside the window. Some figures count issues and some count runs:
+
+| Figure | Counts | Source |
+|---|---|---|
+| `quests`, `outcomes`, `clean_merges`, `known_limits` and `many-limits` | issues | the newest log of each issue. An issue with several runs can be a clean merge |
+| `by_hand` | issues | the issues whose newest log is missing or unreadable |
+| `fallbacks` and `repeat-fallback` | issues with a fallback of that reviewer in one or more runs of the window | each run in the window, grouped by issue |
+| `runs`, `stop_reasons`, `stages`, `loops`, `bot_cap` and `reviewer_runs` | runs | each run in the window |
+| `slow-stage`, `loop-cap` and `common-stop` | runs | follow `stages`, `loops` and `stop_reasons` |
+| `repeat-runs` | issues with 3 or more runs in the window | `runs.by_issue` |
+| `unreadable` | unreadable logs at any date, and unreadable comments files | all |
+
+The key `runs` is `{total, issues, outside_window, by_issue}`. `total` is the number of runs in the window. `issues` is the number of issues with 1 or more runs in the window. `outside_window` is the number of readable logs from outside the window or with no time: the run figures leave them out. `by_issue` lists each issue with one or more readable logs at any date as `{issue, runs}`, most runs first, then by issue number. An issue with logs only outside the window has `runs: 0`. `known_limits` stays a count for each issue, because a later run can read the earlier limits again.
+
+The stage times include the time that a run waited for the usage limit, so a maximum can be very long.
+
+The stats key `reviewer_runs` gives `reviewer_runs.runs`, `total`, `median` and `mean` of the reviewer count for each run in the window. A log with no count (an old log) is left out. A log with a count of 0 (a quest that started no reviewers, for example one that stopped before its first review) is also left out (#217). `reviewer_runs.runs` counts only the logs that are kept. The top-level stats key `quests` is a different count. It counts the newest readable log of each issue. It includes a log with a count of 0 and a log with no count.
 
 Reviewer count: `reviewer_runs` counts the reviewer agents that started in this run only.
 It does not count a retry, a fallback agent, a fixer or a panel picker.
 The `crashes` and `fallbacks` keys record the retries and the fallbacks.
-The moot reads only the newest log of each issue.
-An earlier run of the same issue, for example the plan run, is not in the figure.
+Each readable log in the window is one run, so an earlier run of the same issue, for example the plan run, is in the figure (#324).
 The quest writes 0 when its own count is not a whole number of 0 or more. The moot leaves out a count of 0 (#217).
 The moot reads the value stored in the log.
 It reads a missing key as no count; only a log from before #182 has no key.
@@ -1321,8 +1336,9 @@ changes quest and never installs a plugin.
 |---|---|
 | `slow-stage` | the median of a stage is `SLOW_STAGE_MINUTES` (30, a constant in `src/moot/moot.py`) or more |
 | `loop-cap` | one or more review loops stopped `not-converged` |
-| `repeat-fallback` | a reviewer fell back in 2 or more quests (the count is per quest) |
-| `common-stop` | a stop reason other than `approved`, `known-limits`, `no-bot` and `stopped-by-person` appears in 2 or more stopped, handed-over or error quests |
+| `repeat-fallback` | a reviewer fell back in 2 or more issues (the count is per issue, over every run in the window) |
+| `common-stop` | a stop reason other than `approved`, `known-limits`, `no-bot` and `stopped-by-person` appears in 2 or more runs that stopped, were handed over or failed. A `needs-answers` stop does not count when the issue has a later readable log |
+| `repeat-runs` | one or more issues have 3 or more readable logs in the window (`REPEAT_RUNS`, a constant in `src/moot/moot.py`) |
 | `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0. A log with `known_limits` in `unknown` is left out |
 | `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
 | `window-truncated` | the list of closed issues has 200 entries |
