@@ -45,7 +45,10 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
 - `<issue links or numbers...>` (required): issue numbers (`118`), `#118`,
   `owner/repo#118` or issue URLs. All issues must be in the current repository.
 - `--sequential`: run the quests one after the other, in the order given. This keeps
-  the single batch workflow (#171); it is the old one-after-another mode.
+  the single batch workflow (#171); it is the old one-after-another mode. It also covers
+  issues that already have an open pull request or a branch (#320): each such quest starts
+  only after the quest before it has ended, merged or not. The plans of new issues still run
+  first, all together. With `--sync-only`, the syncs also run one after the other, in the order given.
 - `--parallel`: build every quest at the same time, even when plans share files.
   Each issue still has its own workflow. Quests do not stack: each builds from the
   base branch. Merge the pull requests one at a time; the sync step brings the others
