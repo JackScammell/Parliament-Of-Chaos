@@ -84,6 +84,7 @@ Parliament-Of-Chaos/
 │   ├── findings/                      # /scry, /moot: shared report format (TEMPLATE.md) and findings.py
 │   ├── notes/                         # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 │   ├── dungeon/                       # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch)
+│   ├── changelog/                     # changelog.py: check the entry files in changelog.d/ and join them into CHANGELOG.md
 │   ├── moot/                          # /moot: moot.py (quest log numbers and plugin lists)
 │   ├── lore/                          # /legend-lore, /reckoning: lore.py (session record reader, redaction, corrections, marker, report check)
 │   └── workflows/                     # Workflow scripts started by commands (quest.js for /quest)
@@ -115,7 +116,7 @@ To test the lock locally, run `cli_lock_fixture.sh` and `cli_install_fixture.sh`
 
 Run the script-based checks locally before pushing: `REQUIRE_PLUGIN_VALIDATE=1 bash scripts/ci/install_smoke.sh && bash scripts/ci/agents_loaded_fixture.sh && bash scripts/ci/hook_fixture.sh && bash scripts/ci/smoke_manifest_fixture.sh && bash scripts/ci/plugin_list_fixture.sh && bash scripts/ci/mod_version_fixture.sh && bash scripts/ci/mod_engines_fixture.sh && bash scripts/ci/cli_lock_fixture.sh && bash scripts/ci/cli_install_fixture.sh && bash scripts/ci/subagent_cost_fixture.sh && bash scripts/ci/review_wakes_fixture.sh && bash scripts/ci/trial_needed_fixture.sh && bash scripts/ci/tag_on_main_fixture.sh && bash scripts/ci/quest_fixture.sh && bash scripts/ci/trial_lock_fixture.sh && bash scripts/ci/trial_parallel_stub_fixture.sh && bash scripts/ci/trial_parallel_fixture.sh && bash scripts/ci/pictures_fixture.sh && bash scripts/ci/lore_fixture.sh && python3 scripts/ci/conformance.py --strict`.
 This matches CI (strict validate) for every job except `mod-check`. For the mod, also run `claude plugin validate --strict mods/parliament-fanout` and `claude plugin test mods/parliament-fanout` on the mod's CLI pin (`CLAUDE_MOD_CLI_VERSION` in `gate.yml`). `install_smoke.sh` needs the `claude` CLI and `jq`;
-`smoke_manifest_fixture.sh` needs only `jq`; `mod_version_fixture.sh` needs only `git` and `jq`; `mod_engines_fixture.sh` needs only `jq`, `grep` and `sed`; `cli_lock_fixture.sh` and `cli_install_fixture.sh` need only `jq`; `plugin_list_fixture.sh` needs only bash, awk and grep; `review_wakes_fixture.sh` needs `python3`; `subagent_cost_fixture.sh` needs `python3`, and `mkfifo` for its FIFO case (the case is skipped when `mkfifo` is missing); `trial_lock_fixture.sh` needs bash and `git`; `trial_parallel_fixture.sh` needs what `trial_fixture.sh` needs (bash, `curl`, `python3` and `node`), plus `tail`; `trial_parallel_stub_fixture.sh` needs only bash, `grep`, `sed` and `tail`; `pictures_fixture.sh` needs bash and `python3`; `trial_needed_fixture.sh` needs bash, `git`, `grep`, `sed` and `awk`; `tag_on_main_fixture.sh` needs bash and `git`; `quest_fixture.sh` needs Node 18 or later, `python3` and PyYAML; `moot_fixture.sh` (run by `quest_fixture.sh`) needs `python3` and `git`; `lore_fixture.sh` needs `python3` and `git`; `dungeon_fixture.sh` (run by `quest_fixture.sh`) needs `python3` and `node`; `findings_fixture.sh` (run by `quest_fixture.sh`) needs `python3`; `notes_checklist_fixture.sh` (run by `quest_fixture.sh`) needs `python3`; `quest_cleanup_fixture.sh` (run by `quest_fixture.sh`) needs bash, `git` and `jq`. Strict validate alone needs Claude Code 2.1.289 or later.
+`changelog_fixture.sh` (run by `quest_fixture.sh`) needs `python3` and `git`; `smoke_manifest_fixture.sh` needs only `jq`; `mod_version_fixture.sh` needs only `git` and `jq`; `mod_engines_fixture.sh` needs only `jq`, `grep` and `sed`; `cli_lock_fixture.sh` and `cli_install_fixture.sh` need only `jq`; `plugin_list_fixture.sh` needs only bash, awk and grep; `review_wakes_fixture.sh` needs `python3`; `subagent_cost_fixture.sh` needs `python3`, and `mkfifo` for its FIFO case (the case is skipped when `mkfifo` is missing); `trial_lock_fixture.sh` needs bash and `git`; `trial_parallel_fixture.sh` needs what `trial_fixture.sh` needs (bash, `curl`, `python3` and `node`), plus `tail`; `trial_parallel_stub_fixture.sh` needs only bash, `grep`, `sed` and `tail`; `pictures_fixture.sh` needs bash and `python3`; `trial_needed_fixture.sh` needs bash, `git`, `grep`, `sed` and `awk`; `tag_on_main_fixture.sh` needs bash and `git`; `quest_fixture.sh` needs Node 18 or later, `python3` and PyYAML; `moot_fixture.sh` (run by `quest_fixture.sh`) needs `python3` and `git`; `lore_fixture.sh` needs `python3` and `git`; `dungeon_fixture.sh` (run by `quest_fixture.sh`) needs `python3` and `node`; `findings_fixture.sh` (run by `quest_fixture.sh`) needs `python3`; `notes_checklist_fixture.sh` (run by `quest_fixture.sh`) needs `python3`; `quest_cleanup_fixture.sh` (run by `quest_fixture.sh`) needs bash, `git` and `jq`. Strict validate alone needs Claude Code 2.1.289 or later.
 The full command needs Claude Code 2.1.326 or later (CI uses 2.1.340). With
 `REQUIRE_PLUGIN_VALIDATE=1`, the agent-load check exits 3 on a CLI whose `plugin validate --json`
 report has no agent list. Measured: 2.1.323 has no agent list and 2.1.326 has one. 2.1.324 and
@@ -136,7 +137,7 @@ the mod's README differs from `engines["claude-code"]` in its `plugin.json`. To 
 When adding or renaming commands/agents, several files must stay in sync. Use the helper commands to guarantee this:
 
 - `/parliament-doctor` — reconciles `commands/manifest.yaml` against `commands/*.md` and the skill registry
-- `/plugin-upgrade` — atomically bumps `plugin.json`, `marketplace.json` (both slots), and inserts a CHANGELOG stub
+- `/plugin-upgrade` — atomically bumps `plugin.json`, `marketplace.json` (both slots), and inserts a CHANGELOG stub (in entry-file mode it joins the entry files instead, see "Changelog entries")
 - `/env-doctor` — validates hook-script location, shebangs, and plugin data directory resolution
 
 ---
@@ -420,12 +421,19 @@ Commands live in 15 categories declared in `commands/manifest.yaml`: `agent-invo
 5. **Run** `/parliament-doctor` to confirm the command is not orphaned, ghost, hidden, or leaked.
 6. **Submit PR** with command definition, manifest entry, and documentation.
 
+### Changelog entries
+
+Do not edit the Unreleased section of `CHANGELOG.md`. Add a file `changelog.d/<issue>.<type>.md` for each change. The rules and an example are in [`changelog.d/README.md`](changelog.d/README.md). The release step (`/cut-release`) joins the files into `CHANGELOG.md` with `src/changelog/changelog.py`. That script needs Python 3.9 or later.
+
+Check 22 of `conformance.py` fails when an entry file is not valid or when Unreleased holds lines. If check 22 fails on `main`, a pull request that was green before #323 added its lines to Unreleased. Open one small pull request that moves these lines to an entry file.
+
 ### Release Hygiene
 
 When cutting a release that includes new commands or agents:
 
 - Use `/plugin-upgrade` to bump version atomically across `plugin.json`, `marketplace.json` (two slots), and CHANGELOG — the rule in [`user memory: feedback_release_process.md`](https://github.com/JackScammell/Parliament-Of-Chaos) was added precisely because these slots drifted in past releases.
-- Use `/release-notes-draft` to generate CHANGELOG entries from git log since the last tag.
+- Use `/release-notes-draft` to generate CHANGELOG entries from git log since the last tag. In entry-file mode it shows the output of `changelog.py join --dry-run` and the merged pull requests with no entry.
+- In entry-file mode, `changelog.py join` is the only step that writes the release section, and it deletes the entry files. Do not join or delete by hand.
 - Run `/parliament-doctor --strict` as the final pre-tag check.
 
 ---

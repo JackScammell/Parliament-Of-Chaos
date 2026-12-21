@@ -146,6 +146,7 @@ Parliament-Of-Chaos/
 │   ├── notes/                        # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 │   ├── moot/                         # /moot: moot.py (quest log numbers and plugin lists)
 │   ├── dungeon/                      # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch)
+│   ├── changelog/                    # changelog.py: check the entry files in changelog.d/ and join them into CHANGELOG.md
 │   ├── lore/                         # /legend-lore, /reckoning: lore.py (session record reader, redaction, corrections, marker, report check)
 │   └── workflows/                    # Workflow scripts started by commands (quest.js for /quest)
 │
@@ -167,6 +168,7 @@ Parliament-Of-Chaos/
 │
 ├── CONTRIBUTING.md                   # Contribution guidelines
 ├── CHANGELOG.md                      # Version history
+├── changelog.d/                      # One entry file for each change (joined into CHANGELOG.md at release)
 ├── README.md                         # Project overview
 └── .gitignore                        # Git ignore rules
 ```
@@ -177,7 +179,7 @@ Parliament-Of-Chaos/
 - **`commands/`**: 75 command definitions plus `manifest.yaml` (the source-of-truth registry)
 - **`.claude/rules/`**: Project rules (agent-standards, governance, output-standards) — loaded via the `InstructionsLoaded` hook
 - **`.claude-plugin/`**: Plugin manifest and marketplace metadata (version must stay in sync)
-- **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, `src/workflows/quest_log.py`, `src/workflows/quest_cleanup.sh` and `src/moot/moot.py`, `src/lore/lore.py` and `src/dungeon/dungeon.py`, the executable code the plugin ships
+- **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, `src/workflows/quest_log.py`, `src/workflows/quest_cleanup.sh` and `src/moot/moot.py`, `src/lore/lore.py`, `src/dungeon/dungeon.py` and `src/changelog/changelog.py`, the executable code the plugin ships
 - **`reference/`**: **Non-executing** Python reference implementation of the deliberation system, with its own tests and examples — see `reference/README.md`
 - **`docs/`**: User-facing documentation
 
@@ -469,6 +471,7 @@ Follow [Semantic Versioning](https://semver.org/):
 ### Creating a Release
 
 1. **Update CHANGELOG.md**:
+   - In entry-file mode (`changelog.d/README.md` starts with `<!-- chaos:changelog-entries v1 -->`), run `python3 src/changelog/changelog.py join --version 1.1.0 --date YYYY-MM-DD`. It does the three steps below and deletes the entry files
    - Move items from [Unreleased] to new version section
    - Add release date
    - Update comparison links
@@ -482,7 +485,7 @@ Follow [Semantic Versioning](https://semver.org/):
 
 3. **Commit changes**:
    ```bash
-   git add CHANGELOG.md .claude-plugin/marketplace.json
+   git add CHANGELOG.md changelog.d .claude-plugin/marketplace.json
    git commit -m "Release version 1.1.0"
    ```
 

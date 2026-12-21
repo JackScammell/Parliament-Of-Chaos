@@ -48,8 +48,8 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/track-debt` | Technical debt ledger | TODO/FIXME scan with trend tracking |
 | `/i18n-audit` | Internationalisation audit | Hardcoded strings, pluralisation, locale formatting |
 | `/cut-release` | Automated release | Version bump + tag + notes in one command |
-| `/release-notes-draft` | Draft CHANGELOG entry | From git log since last tag |
-| `/plugin-upgrade` | Version-sync helper | Keeps plugin.json + marketplace.json + CHANGELOG in sync |
+| `/release-notes-draft` | Draft CHANGELOG entry | From git log since last tag (in entry-file mode: the `changelog.py join --dry-run` output) |
+| `/plugin-upgrade` | Version-sync helper | Keeps plugin.json + marketplace.json + CHANGELOG in sync (in entry-file mode it runs `changelog.py join`) |
 
 `/quest` and `/setup-charter` are experimental. `/setup-charter` writes the repository charter, `.github/charter.yml`, and opens a pull request for it. `/quest` then takes one or more issues from plan to pull request and through the review bot, under that charter. Unlike `/commit-and-push`, `/quest` pushes and opens pull requests, and it merges only when the charter allows it. See [Quests](quest.md).
 

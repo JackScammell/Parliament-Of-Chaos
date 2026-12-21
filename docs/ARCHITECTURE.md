@@ -55,6 +55,7 @@ src/findings/          # /scry, /moot: the shared report format (TEMPLATE.md) an
 src/notes/             # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 src/moot/              # /moot: moot.py (quest log numbers and plugin lists)
 src/dungeon/           # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch)
+src/changelog/         # changelog.py: check the entry files in changelog.d/ and join them into CHANGELOG.md (/cut-release)
 src/lore/              # /legend-lore, /reckoning: lore.py (session record reader, redaction, corrections, marker, report check)
 src/workflows/         # Workflow scripts started by commands (quest.js for /quest; quest_log.py posts the quest log; quest_cleanup.sh removes finished quests)
 .claude/rules/         # Governance loaded via the InstructionsLoaded hook
