@@ -441,7 +441,7 @@ The block has two sources (#319), and neither one clears the other:
 The ship step and each push read the note back from GitHub (`prot_note`). When the note is not there:
 
 - The quest keeps the note pending for the next push.
-- The quest adds this run warning and does not stop: `#<n>: PR #<pr> may not have the note about the conflict in protected files <files>: a person must check and merge it`.
+- The quest adds this run warning and does not stop: `#<n>: PR #<pr> may not have the note about the conflict in protected files <files>: a person must check and merge it`. When the ship step returned no pull request, the warning says `a PR of branch <branch>` in place of `PR #<pr>`.
 - A later push that confirms the note removes the warning. The warnings are matched on the fixed text `may not have the note about the conflict in protected files`.
 - The pending note ends with the workflow. If the run ends with this warning, add the note to the pull request by hand, or merge by hand. A separate later run finds the block only through the note.
 
