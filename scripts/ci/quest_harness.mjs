@@ -5822,6 +5822,7 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
     const SR = (res, o) => [[/stack: merge$/, STC(['src/b.js'])], [/stack: resolve$/, STR(res, o)]]
     const cases = [
       ['clean merge: from_base outside the base files', [[/stack: merge$/, STM({ from_base: ['src/q.js'] })]], 'sync-failed', true, false],
+      ['clean merge: a conflicted file in the report', [[/stack: merge$/, STM({ files: ['.github/workflows/gate.yml'] })]], 'sync-failed', true, false],
       ['clean merge: a short base_sha', [[/stack: merge$/, STM({ base_sha: 'main' })]], 'sync-failed', true, false],
       ['conflict: base_sha is not a full SHA', [[/stack: merge$/, STC(['src/b.js'], { base_sha: 'origin/x; git push' })]], 'sync-failed', false, true],
       ['conflict: files [] and no rows', [[/stack: merge$/, STC([])]], 'sync-failed', false, true],
@@ -5848,6 +5849,8 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
     check('#319 stacked resolve: the prompt holds the target version', rp.includes('set each version value to 1.34.3'), rp)
     check('#319 stacked resolve: merges the pinned base_sha, no undo, the checks run before the ship, result shipped', rp.includes(`git -C /tmp/wt merge --no-ff --no-commit ${H9}`) && !ok.has(/sync: undo$/) && ok.idx(/trial 2: runner$/) > ok.idx(/stack: resolve$/) && ok.idx(/trial 2: runner$/) < ok.idx(/ ship$/) && ok.q(1).result === 'shipped', ok.calls.map(c => c.label))
     check('#319 stacked resolve: the resolve prompt does not run the checks, sync_resolved holds the protected file', !/Run the repository checks/.test(rp) && JSON.stringify(ok.q(1).sync_resolved) === JSON.stringify([SYPJ]), JSON.stringify(ok.q(1).sync_resolved))
+    const mp = ok.find(/stack: merge$/).prompt
+    check('#319 stacked merge: the prompt pins base_sha and asks for the full report', mp.includes('Record base_sha (git rev-parse origin/issue-2-parent)') && mp.includes('git merge --no-ff --no-commit <base_sha>') && ['versions', 'pr_files', 'base_files', 'from_base', 'changed_vs_base'].every(k => mp.includes(k)), mp)
     // Effort: a code conflict has none, a changelog-only conflict has low.
     const code = await run(STK, {}, [[/stack: merge$/, STC(['src/b.js'])], [/stack: resolve$/, STR(['src/b.js'])]], { stop_after: 'ship' })
     const log = await run(STK, {}, [[/stack: merge$/, STC(['CHANGELOG.md'])], [/stack: resolve$/, STR(['CHANGELOG.md'])]], { stop_after: 'ship' })
@@ -5921,6 +5924,43 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
     check('#319 after a ship: the next push asks for the note again after false, and not after true', (await again(false)).includes(NOTE) && !(await again(true)).includes(NOTE))
     const sps = sp.find(/sync: push$/).prompt
     check('#319 sync push: the note comes before the push, and a missing prot_note warns', sps.indexOf(NOTE) < sps.indexOf('Push with git push') && warnOf(sp).length === 1, warnOf(sp))
+
+    // The draft ship reads the note and the stacked line back, as the normal ship does.
+    const draftWith = o => run(STK, {}, conf.concat([[/build r\d+: correctness$/, { verdict: 'REJECT', findings: [F('new defect', 'src/a.js', 1, 'medium')] }], [/ship: draft$/, Object.assign({ pr: 100, url: 'https://example.invalid/pr/100', head: H1, is_draft: true }, o)]]), { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
+    const db = await draftWith({}), dg = await draftWith({ prot_note: true, stack_line: true })
+    const dpp = db.find(/ship: draft$/).prompt
+    // The note is pending only after a stack merge, and a draft ship comes before it: the draft asks for the stacked line only.
+    check('#319 draft ship: the prompt asks for the stacked line read-back', dpp.includes('Return stack_line: true'), dpp)
+    check('#319 draft ship: a missing stack_line warns, true gives none', db.has(/ship: draft$/) && warnOf(db).length === 1 && /Stacked on #50/.test(warnOf(db)[0]) && warnOf(dg).length === 0, [warnOf(db), warnOf(dg)])
+    // A ship that gives no result: the pending note is not lost without a warning (the PR may exist).
+    const ns0 = await run(STK, {}, conf.concat([[/ ship(?: \(retry\))?$/, null]]))
+    check('#319 a ship with no answer: ship-failed and one warning that names the protected file', ns0.q(1).result === 'ship-failed' && warnOf(ns0).length === 1 && /gate\.yml/.test(warnOf(ns0)[0]) && !/PR #null/.test(warnOf(ns0)[0]), [ns0.res.error, ns0.q(1), warnOf(ns0)])
+    // The push of unpushed fixes holds the note before the push.
+    const pu = await run(STKR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }]].concat(conf))
+    const pup = pu.find(/bot: push unpushed$/).prompt
+    check('#319 push unpushed: the note comes before the push', pup.includes(NOTE) && pup.indexOf(NOTE) < pup.indexOf('Push branch'), pup)
+    // A later push that confirms the note removes the earlier warning. A push with no answer warns once.
+    const PUSH = o => [/bot r1: push$/, Object.assign({ head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z' }, o)]
+    const shipF = [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1, stack_line: true, prot_note: false }]
+    const cf = await run(STKR, MERGE, botRules(conf.concat([shipF, PUSH({ prot_note: true })])))
+    const cm = await run(STKR, MERGE, botRules(conf.concat([PUSH({ prot_note: false })])))
+    check('#319 a push that confirms the note removes the earlier warning, a false answer leaves one', warnOf(cf).length === 0 && warnOf(cm).length === 1, [warnOf(cf), warnOf(cm)])
+    const pn = await run(STKR, MERGE, botRules(conf.concat([[/bot r1: push$/, null]])))
+    check('#319 a push with no answer: one warning about the note', warnOf(pn).length === 1 && /protected files/.test(warnOf(pn)[0]), [pn.q(1).result, warnOf(pn)])
+    // A rejected push after a protected sync conflict: the note is stale, the run says so.
+    const rj = await run(ONE, SYNC_ON, [onceSync(Object.assign({}, SYC, { files: [GATE], versions: [], base_files: [GATE] })), [/sync: resolve$/, STR([GATE], { changed_vs_base: [GATE] })], [/sync: push$/, { push_rejected: true, on_remote: false }]])
+    check('#319 sync: a rejected push after a protected conflict warns that the note is out of date', rj.q(1).result === 'push-failed' && rj.res.warnings.some(w => /push was rejected.*gate\.yml.*out of date/.test(w)), rj.res.warnings)
+    // The pending list stays across two bot rounds after a false read-back, and the later warning replaces the earlier one.
+    const two = (v1, v2) => run(STKR, MERGE, [[/bot read \d+$/, bot(k => (k <= 2 ? 'REJECT' : 'APPROVE'), k => (k <= 2 ? [BF(`Problem ${k}`, 'medium')] : []))], [/triage$/, triageAll('fix')],
+      [/stack: merge$/, (p, k) => (k === 1 ? STC([GATE]) : STC(['LEXICON.md']))], [/stack: resolve$/, (p, k) => (k === 1 ? STR([GATE]) : STR(['LEXICON.md']))],
+      [/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z', prot_note: v1 }],
+      [/bot r2: push$/, { head: H2, pushed: true, on_remote: true, posted_at: '2026-01-01T00:20:00Z', prot_note: v2 }]])
+    const t1 = await two(false, false), t2 = await two(false, true), t3 = await two(true, true)
+    const p2 = r_ => (r_.find(/bot r2: push$/) || { prompt: '' }).prompt
+    check('#319 two bot rounds: after false the next note holds both files, after true only the new one', p2(t1).includes(`${NOTE} ${GATE}, LEXICON.md`) && p2(t3).includes(`${NOTE} LEXICON.md`) && !p2(t3).includes(GATE), [p2(t1).slice(0, 0), p2(t3).includes(GATE)])
+    check('#319 two bot rounds: the warning of round 1 is replaced, not doubled; a true read-back removes it', warnOf(t1).length === 1 && /gate\.yml, LEXICON\.md/.test(warnOf(t1)[0]) && warnOf(t2).length === 0 && warnOf(t3).length === 0, [warnOf(t1), warnOf(t2), warnOf(t3)])
+    const tx = questRaw.replace(/\s+/g, ' ')
+    check('#319 command: step 8 copies sync_resolved of the parent result into the child entry', tx.includes('`fetch_base`, `sync_resolved`, `pr`, `branch` and `plan_comment_ids` of an entry') && tx.includes('`sync_resolved` = that of the parent result'))
   }])
   cases_.push(['#171 + #124: a LEXICON.md conflict in stackSync is a protected file', async () => {
     const r = await run([{ n: 1, base: 'issue-2-parent', stack_on: SO, plan_comment_ids: [5] }], {}, [[/stack: merge$/, STC(['LEXICON.md'])], [/stack: resolve$/, STR(['LEXICON.md'])]], { stop_after: 'ship' })

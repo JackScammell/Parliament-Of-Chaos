@@ -1284,6 +1284,8 @@ function resolveOk({ r, plan, rows, prFiles, baseFiles }) {
 // and the commit holds only the base branch changes: from_base within base_files, changed_vs_base within pr_files.
 function cleanMergeOk(s) {
   if (!s || !/^[0-9a-f]{40}$/.test(String(s.base_sha || ''))) return false
+  // A clean merge has no conflicted file: a report that names one was resolved by the agent itself.
+  if (Array.isArray(s.files) && s.files.length) return false
   const rows = Array.isArray(s.versions) ? s.versions : []
   if (rows.some(r => r.fork !== r.ours && r.fork !== r.theirs)) return false
   if (!Array.isArray(s.from_base) || !Array.isArray(s.changed_vs_base)) return false
@@ -3480,25 +3482,28 @@ function stackLine(q) {
 }
 // The start of the note about a conflict in protected files that a stack merge or a sync resolved. Read back from open PRs by
 // 'after: merge check' (contains). Do not change the text without also reading the old text.
+const addOnce = (list, items) => { for (const x of items) if (!list.includes(x)) list.push(x) }
 const PROT_NOTE = 'Quest resolved a conflict in protected files'
 // The line of a protected-file conflict that a resolved merge left: the PR body (before the PR) or a PR comment (after).
-function stackProtLine(q) { return q.stackProt.length ? `${PROT_NOTE} ${q.stackProt.join(', ')}: check them.` : '' }
+function protNoteLine(q) { return q.protPending.length ? `${PROT_NOTE} ${q.protPending.join(', ')}: check them.` : '' }
 // The PR-comment step of a push after the PR exists, placed before the push and after the PR state check. It posts the note once (a retry adds no
 // second comment) and reads the comments back (prot_note). '' when no note is due. protNoteDone clears the pending list only when prot_note is true.
-function stackNoteText(q) {
-  const line = q.pr ? stackProtLine(q) : ''
+function protNoteStep(q) {
+  const line = q.pr ? protNoteLine(q) : ''
   if (!line) return ''
   return `Post a PR comment on #${q.pr}: "${line}" Post it only when no comment of the PR starts with the same text, so a retry adds no second one. Then read the comments of the PR back and return prot_note: true when a comment holds this text, else false.\n`
 }
-const protNoteRet = q => (q.pr && q.stackProt.length ? ' Also return prot_note.' : '')
+const protNoteRet = q => (q.pr && q.protPending.length ? ' Also return prot_note.' : '')
 // After a ship or a push: the pending list is cleared only when the agent read the note back from GitHub. Else it stays for the next push and
-// the run gets one warning. A quest that has no pending note is not touched.
+// the run gets one warning (the pending note lives only in this workflow). A quest that has no pending note is not touched.
 function protNoteDone(q, r) {
-  if (!q.stackProt.length) return
-  const w = `#${q.n}: PR #${q.pr} may not have the note about the conflict in protected files ${q.stackProt.join(', ')}: a person must check and merge it`
-  const at = warnings.indexOf(w)
-  if (r && r.prot_note === true) { q.stackProt = []; if (at >= 0) warnings.splice(at, 1); return }
-  if (at < 0) warnings.push(w)
+  if (!q.protPending.length) return
+  // Match on the fixed start, not the full text: the pending list may have grown since the earlier warning.
+  const head = `#${q.n}: ${q.pr ? `PR #${q.pr}` : `a PR of branch ${q.branchName}`} may not have the note about the conflict in protected files`
+  const old = x => x.startsWith(`#${q.n}: `) && x.includes(' may not have the note about the conflict in protected files')
+  for (let k = warnings.length - 1; k >= 0; k--) if (old(warnings[k])) warnings.splice(k, 1)
+  if (r && r.prot_note === true) { q.protPending = []; return }
+  warnings.push(`${head} ${q.protPending.join(', ')}: a person must check and merge it`)
 }
 // #319: the stacked line is read back from the PR body after the ship (shipStage and shipDraft).
 function stackLineDone(q, r) {
@@ -3553,8 +3558,7 @@ ${NO_PUSH}`,
   if (s.clean !== true) throw new Stop('sync-failed', { note: MID_NOTE })
   if (!FULL_SHA.test(String(s.base_sha || ''))) throw new Stop('sync-failed')
   const p = planMerge(s)
-  const { plan, workPaths } = p
-  const files = s.files && s.files.length ? s.files : workPaths
+  const { plan, workPaths, files } = p
   const r = await runCodeAgent(q, `${brief(q)}
 Resolve the parent merge of origin/${b} into ${q.branchName} in ${q.wt}. The resolved files are exactly: ${JSON.stringify(resolveList(p))}. Change no other file.
 ${resolveSteps(q, s, p)}
@@ -3566,9 +3570,11 @@ ${NO_PUSH} ${stashGuard(q)}`,
   // The checks run on the merge commit (verifyMerge), as for the normal merge.
   await verifyMerge(q, oldHead, r.head, stackFiles(q, r.from_base), pathsOf(r.resolved), q.pr ? 'Bot' : 'Build')
   noteStackFrom(q, r.from_base)
-  // A resolved protected file blocks the auto-merge (q.syncResolved) and goes into the PR text once (q.stackProt).
+  // A resolved protected file blocks the auto-merge (q.syncResolved) and goes into the PR text once (q.protPending).
   // workPaths is the list that the script made; resolveOk proved that the report names the same set.
-  for (const f of workPaths.filter(isProtected)) { if (!q.syncResolved.includes(f)) q.syncResolved.push(f); if (!q.stackProt.includes(f)) q.stackProt.push(f) }
+  const protNow = workPaths.filter(isProtected)
+  addOnce(q.syncResolved, protNow)
+  addOnce(q.protPending, protNow)
 }
 // A protected file that came in with the merge is named in the hand-over note.
 function noteStackFrom(q, list) {
@@ -3603,7 +3609,7 @@ function shipPrompt(q, o) {
     : `Open the PR with gh pr create --base ${q.base} --head ${q.branchName} --body-file <file>. Use the repository PR template if one exists. Put the Known limits block below under a "## Risks" heading.${dm ? ' Put the Open questions block below in the body after the closing line, without changes (it has its own heading).' : ''}`
   // #171: a stacked PR says which PR it is stacked on, and that the person retargets it after the parent merges.
   const stk = isStacked(q) ? stackLine(q) : ''
-  const stkProt = stackProtLine(q)
+  const stkProt = protNoteLine(q)
   const stkText = stk ? ` Also add this line to the body, under the closing line: "${stk}".` : ''
   const stkProtText = stkProt ? ` Also add the line "${stkProt}" to the body.` : ''
   const body = d ? `The body starts with "${closing}", then the round-limit block below, without changes.${stkText}${stkProtText} Open it as a draft.`
@@ -3634,7 +3640,7 @@ async function shipStage(q) {
   const block = shipBlock(q)
   const r = await timed(q, shipPrompt(q, {}),
   { label: L(q, 'ship'), phase: 'Ship', schema: S.ship, agentType: 'general-purpose' })
-  if (!r || !r.pr) throw new Stop('ship-failed')
+  if (!r || !r.pr) { protNoteDone(q, null); throw new Stop('ship-failed') }
   q.pr = r.pr
   q.url = r.url || ''
   protNoteDone(q, r) // the PR body names them, once the read-back says so
@@ -3703,6 +3709,7 @@ async function shipDraft(q, stop) {
     r = await timed(q, shipPrompt(q, { draft: true, banner }), { label: L(q, 'ship: draft'), phase: 'Ship', schema: S.ship, agentType: 'general-purpose' })
   } catch (e) { r = null; cause = e instanceof Stop ? e.reason : (e && e.message) || String(e) }
   if (!r || !r.pr) {
+    protNoteDone(q, null)
     q.limits.length = n0
     q.nextKl = kl0
     dt.note = `draft PR not opened; the work is only on the local branch ${q.branchName}${cause ? ` (${scrubText(q, cause)})` : ''}`
@@ -3971,7 +3978,7 @@ ${fence(open.map(f => ({ id: f.id, severity: f.severity, what: f.what, where: f.
     const p = await timed(q, `${brief(q)}
 Bot round ${q.botRound} on PR #${q.pr}, branch ${q.branchName} in ${q.wt}.
 ${prStateStep(q, PUSH_STOP)}
-${stackNoteText(q)}1. ${toFix.length ? `Push with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop.` : 'There are no new commits; do not push.'}
+${protNoteStep(q)}1. ${toFix.length ? `Push with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop.` : 'There are no new commits; do not push.'}
 2. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). Only then reply on every bot thread of this round: "Fixed in <sha>: <what changed>" for fixed findings, "Known limit <id>: <reason>" for these: ${JSON.stringify(answered)}. No thanks. Resolve the answered threads (GraphQL resolveReviewThread).
 3. Replace the block between the chaos:quest known-limits markers in the PR body with the block below (gh pr edit ${q.pr} --body-file). Change the rest of the body only if the fix moved the described scope. ${BODY_RULE(q)} ${KEEP_NOTE}
 ${tb}${rerunStep}${fuBot ? `\n5. ${fuBot}` : ''}
@@ -4007,7 +4014,7 @@ async function pushUnpushed(q) {
   const fuBot = followUpsStep(q, true)
   const p = await timed(q, `${brief(q)}
 ${prStateStep(q, PUSH_STOP)}
-${stackNoteText(q)}Push branch ${q.branchName} from ${q.wt} with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). Then replace the block between the chaos:quest known-limits markers in the PR body with the block below (gh pr edit ${q.pr} --body-file). ${BODY_RULE(q)} ${KEEP_NOTE}
+${protNoteStep(q)}Push branch ${q.branchName} from ${q.wt} with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). Then replace the block between the chaos:quest known-limits markers in the PR body with the block below (gh pr edit ${q.pr} --body-file). ${BODY_RULE(q)} ${KEEP_NOTE}
 ${tb}Then post a PR comment on #${q.pr} with exactly "${C.bot.rerun_comment}". ${fuBot ? `Then ${fuBot} ` : ''}${POSTING_RULE}
 Known limits block:
 ${limitsMarkdown(q, true)}${followUpsTail(q)}
@@ -4111,7 +4118,8 @@ function planMerge(s) {
   if (plan.unsafe.length && checkPaths(plan.unsafe).files === null) throw new Stop('merge-conflict', { files: plan.unsafe })
   if (!plan.safe.length && !plan.unsafe.length) throw new Stop('sync-failed')
   const workPaths = plan.safe.map(x => x.path).concat(plan.unsafe)
-  return { plan, rows, prFiles, baseFiles, workPaths, codePaths: plan.unsafe.filter(x => !isChangelog(x)) }
+  const files = s.files && s.files.length ? s.files : workPaths
+  return { plan, rows, prFiles, baseFiles, workPaths, files, codePaths: plan.unsafe.filter(x => !isChangelog(x)) }
 }
 // The files of a resolve prompt: each file with its rule.
 function resolveList(p) { return p.plan.safe.concat(p.plan.unsafe.map(path => ({ path, rule: isChangelog(path) ? 'changelog' : 'code' }))) }
@@ -4182,8 +4190,8 @@ ${resolveSteps(q, s, p)}
 ${NO_PUSH} ${stashGuard(q)}`,
     { label: L(q, 'sync: resolve'), phase: ph, schema: S.sync, agentType: 'general-purpose', ...(plan.unsafe.length ? {} : { effort: 'low' }) }, { retry: false })
     if (!r) throw new Stop('sync-failed')
-    if (r.state === 'conflict') throw new Stop('merge-conflict', Object.assign({ files: Array.isArray(r.files) && r.files.length ? r.files : (s.files && s.files.length ? s.files : workPaths) }, r.clean === true ? {} : { note: MID_NOTE }))
-    if (!resolveOk({ r, plan, rows: p.rows, prFiles: p.prFiles, baseFiles: p.baseFiles })) { await undoSync(q, oldHead); throw new Stop('merge-conflict', { files: s.files && s.files.length ? s.files : workPaths }) }
+    if (r.state === 'conflict') throw new Stop('merge-conflict', Object.assign({ files: Array.isArray(r.files) && r.files.length ? r.files : p.files }, r.clean === true ? {} : { note: MID_NOTE }))
+    if (!resolveOk({ r, plan, rows: p.rows, prFiles: p.prFiles, baseFiles: p.baseFiles })) { await undoSync(q, oldHead); throw new Stop('merge-conflict', { files: p.files }) }
     mergeHead = r.head
     resolved = r.resolved
     fromBase = Array.isArray(r.from_base) ? r.from_base : []
@@ -4192,19 +4200,22 @@ ${NO_PUSH} ${stashGuard(q)}`,
   await verifyMerge(q, oldHead, mergeHead, q.prFiles.length ? q.prFiles : prFiles, resolved, ph)
   const prot = pathsOf(resolved).filter(isProtected)
   // The pending list is shared with stackSync: the note goes out in the push prompt, before the push.
-  for (const f of prot) if (!q.stackProt.includes(f)) q.stackProt.push(f)
+  addOnce(q.protPending, prot)
   const tb = trialBlockStep(q, 'Then replace')
   const p = await timed(q, `${brief(q)}
 Push the merge of ${q.base} for PR #${q.pr}, branch ${q.branchName}, from ${q.wt}. The expected head is ${mergeHead}.
 ${prStateStep(q, PUSH_STOP)}
-${stackNoteText(q)}Push with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). ${tb}${KEEP_NOTE} Then post a PR comment on #${q.pr} with exactly "${C.bot.rerun_comment}". ${POSTING_RULE}
+${protNoteStep(q)}Push with git push origin ${q.branchName} (never --force). If the push is rejected, return push_rejected true and stop. Check with git ls-remote origin ${q.branchName} that the head is on GitHub (on_remote). ${tb}${KEEP_NOTE} Then post a PR comment on #${q.pr} with exactly "${C.bot.rerun_comment}". ${POSTING_RULE}
 Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${POSTED_AT}.${protNoteRet(q)}`,
   { label: L(q, 'sync: push'), phase: ph, schema: S.push, agentType: 'general-purpose', ...MECHANICS_OPTS })
   if (!p) { protNoteDone(q, null); throw new Stop('push-failed', { note: UNPUSHED_NOTE }) }
   // #222: the local merge commit stays in the worktree; the note says so (not an unpushed fix).
   if (prGoneState(p) || prStateOdd(p)) { prGone(q, p, 'sync: push', { note: UNPUSHED_NOTE }); throw new Stop('push-failed', { note: UNPUSHED_NOTE }) }
   protNoteDone(q, p)
-  if (p.push_rejected || p.on_remote === false) { q.head = oldHead; await undoSync(q, oldHead); throw new Stop('push-failed') }
+  if (p.push_rejected || p.on_remote === false) {
+    if (prot.length) warnings.push(`#${q.n}: the push was rejected and the merge was undone; the note about the protected files ${prot.join(', ')} on PR #${q.pr} is out of date: delete it if no other merge resolved them`)
+    q.head = oldHead; await undoSync(q, oldHead); throw new Stop('push-failed')
+  }
   if (typeof p.head !== 'string' || !FULL_SHA.test(p.head) || !sameSha(p.head, mergeHead)) throw new Stop('push-failed', { note: 'the pushed head is not the merge commit: check the branch and the worktree: needs a person' })
   if (tb) { q.trialBlockHead = q.trial.head; await picturesStep(q) }
   // #270: no resolve call here: the FULL_SHA check above throws on a short head.
@@ -4219,7 +4230,7 @@ Return head (the full 40-character SHA), pushed, on_remote, push_rejected and ${
   q.syncNotes.unshift(q.siblingSyncs ? `merged ${q.base} into the branch (syncs: ${q.syncs + q.siblingSyncs}, after sibling merges: ${q.siblingSyncs})` : `merged ${q.base} into the branch (syncs: ${q.syncs})`)
   const res = pathsOf(resolved)
   if (res.length) add(`resolved conflicts in ${res.join(', ')}`)
-  if (prot.length) { add(`resolved a conflict in protected files ${prot.join(', ')}: check them`); for (const f of prot) if (!q.syncResolved.includes(f)) q.syncResolved.push(f) }
+  if (prot.length) { add(`resolved a conflict in protected files ${prot.join(', ')}: check them`); addOnce(q.syncResolved, prot) }
   const fb = pathsOf(fromBase).filter(isProtected)
   if (fb.length) add(`protected files updated from ${q.base}: ${fb.join(', ')}`)
   return 'synced'
@@ -4474,8 +4485,8 @@ const quests = A.issues.map(i => ({
   builder: null, syncs: 0, syncNotes: [], syncResolved: Array.isArray(i.sync_resolved) ? i.sync_resolved.slice() : [], seenSeq: 0, siblingSyncs: 0, syncOnly: null,
   use: Object.assign(newUse(), { stages: {} }), stageReported: '',
   // #171: the stack link (from the command), the use of the earlier workflows of this issue, the trial result of
-  // the parent workflow, and the protected files that a stack merge resolved and no PR text names yet.
-  stackOn: i.stack_on ? Object.assign({ shared: [] }, i.stack_on) : null, stackMerged: false, stackProt: [],
+  // the parent workflow, and the protected files that a stack merge or a sync resolved and no PR text names yet (protPending).
+  stackOn: i.stack_on ? Object.assign({ shared: [] }, i.stack_on) : null, stackMerged: false, protPending: [],
   clockStart: null, planEnd: null,
   usedBefore: A.used && A.used.quest ? { calls: A.used.quest.calls, usd: A.used.quest.usd === undefined ? null : A.used.quest.usd } : null,
   trialCarry: A.trial_in || null,

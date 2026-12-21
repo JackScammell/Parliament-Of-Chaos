@@ -439,7 +439,7 @@ The block has two sources (#319), and neither one clears the other:
   can do no more than ask for a manual merge. A person merges the pull request by hand.
 
 The ship step and each push read the note back from GitHub (`prot_note`). When the note is not there, the quest
-keeps it pending for the next push and adds a run warning. It does not stop.
+keeps it pending for the next push and adds a run warning. It does not stop. The pending note ends with the workflow. If the run ends with this warning, add the note to the pull request by hand, or merge by hand: a separate later run finds the block only through the note.
 
 A sync that another pull request of the same run caused does not count toward `SYNC_MAX`. The
 script counts the merges of the run. When a quest syncs after a sibling of the run merged, the
@@ -660,6 +660,7 @@ In the bot loop, after each bot review, in this order:
 - the bot round is at most `merge.max_bot_rounds`, when that is set;
 - the pull request does not touch `.github/charter.yml`, `.github/workflows/**`,
   a `CODEOWNERS` file, `.claude-plugin/**` or `LEXICON.md`;
+- no merge of the quest resolved a conflict in a protected file: `sync_resolved` holds no path, and the merge check reads that the pull request body and comments do not hold the note "Quest resolved a conflict in protected files" (#319). A check that gives no answer blocks the merge;
 - no Known limits entry is `high` or `critical`, and no entry blocks the merge (a deferred
   finding from the security or personal-data reviewer that the fixer does not fix, whatever
   its kind);
@@ -702,7 +703,7 @@ for a reason, the result line gives that reason:
 |---|---|
 | `high known limit <id>: needs a person` | A Known limits entry is `high` or `critical`. |
 | `blocking known limit <id> from <source>: needs a person` | A Known limits entry from the security or personal-data reviewer that the fixer did not fix. |
-| `touches protected files: needs a person` | The file list from the bot read or the merge check, or the files that the build changed, has a protected path. |
+| `touches protected files: needs a person` | The file list from the bot read or the merge check, or the files that the build changed, has a protected path, or a merge of this run or of an earlier workflow of the batch resolved a conflict in a protected path (`sync_resolved`, #319). |
 | `bot <verdict>: needs a person` | The stop was `known-limits`, but the last bot verdict asks for changes. |
 | `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
 | `built on default answers: needs a person` | The PR body has the `chaos:quest defaults` marker (#172). |
@@ -1034,9 +1035,10 @@ a fast plan can wait for the slowest plan. After that:
   merged first, the stacked quest takes its updates from the base branch. A conflict in a protected file blocks
   the auto-merge and is named in the pull request.
 - The parent merge gets the same checks as the normal sync (#319): it is pinned to a fixed commit, and the
-  script checks the report of a clean merge and of a resolved merge. A check that fails undoes the local merge and stops
-  with `sync-failed` or `merge-conflict`; nothing is pushed. A lock file conflict stops with `merge-conflict`, as in a normal
-  sync. The block for a protected file also holds in a later workflow and in a later run (see "Behind or in conflict
+  script checks the report of a clean merge and of a resolved merge. A report check that fails undoes the local merge and stops
+  with `sync-failed` or `merge-conflict`. A trial or repository check that fails on the merge commit undoes it and stops with
+  `sync-checks-failed`. Nothing is pushed. A lock file conflict stops with `merge-conflict`, as in a normal
+  sync. The block for a protected file also holds in a later workflow and, through the note, in a later run (see "Behind or in conflict
   with the base branch"). The ship step reads the line `Stacked on #<parent PR>` back from the body, and adds it once
   when it is missing. When it is still missing, the run gets a warning.
 - Limits: `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue (the command
