@@ -23,7 +23,7 @@
 #                       is uploaded) before an upload
 #   step <id> <pass|fail|blocked>
 #                       record the result of one scroll step (a row in <run-dir>/steps.tsv); no guard, no lock.
-#                       Errors (exit 2, no row): bad-step-id, bad-step-result, no-run, usage.
+#                       Errors (exit 2): bad-step-id, bad-step-result, no-run, usage (no row); step-write (no row); report-write (the row is written, the old report.json cannot be removed).
 #                       Last line: TRIAL step pass recorded-<id> (or ...-run-status-again when report.json existed: run status again)
 #   status              TRIAL checks <i>:<pass|fail|timeout|flaky>:<seconds> ...  (one line, then:)
 #                       TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
@@ -743,7 +743,7 @@ json_str() {
 }
 # report_body <head> <entries> <checks_line> <status_line>: prints the JSON text of report.json.
 report_body() {
-  local head="$1" entries="$2" cl="$3" sl="$4" guard rows="" e i st sec cmd sep="" f id res ev evs s
+  local head="$1" entries="$2" cl="$3" sl="$4" guard h r src e i st sec cmd sep="" f id res evs s
   if [ ! -f "$RUN_DIR/guard.tsv" ]; then guard=error; elif [ -s "$RUN_DIR/guard.tsv" ]; then guard=refused; else guard=pass; fi
   printf '{\n  "head": %s,\n  "guard": %s,\n' "$(json_str "$head")" "$(json_str "$guard")"
   printf '  "guard_rows": ['
@@ -773,7 +773,7 @@ report_body() {
       printf '%s\n    {"id": %s, "result": %s, "evidence": [%s]}' "$sep" "$(json_str "$id")" "$(json_str "$res")" "$evs"; sep=","
     done
   fi
-  printf '],\n  "report_version": 1\n}\n'
+  printf ']\n}\n'
 }
 # write_report <head> <entries> <checks_line> <status_line>: 0 when <run-dir>/report.json is a new plain file.
 # It removes old files first, writes with noclobber (never through a planted symlink), then moves the file.
@@ -893,9 +893,10 @@ EOF_STATUS
     case "$3" in *[!A-Za-z0-9_-]*|S) finish error bad-step-id ;; esac
     case "$4" in pass|fail|blocked) ;; *) finish error bad-step-result ;; esac
     [ -d "$RUN_DIR" ] || finish error no-run
-    printf '%s\t%s\n' "$3" "$4" >> "$RUN_DIR/steps.tsv" || finish error no-run
+    printf '%s\t%s\n' "$3" "$4" >> "$RUN_DIR/steps.tsv" || finish error step-write
     if [ -e "$RUN_DIR/report.json" ] || [ -L "$RUN_DIR/report.json" ]; then
-      rm -f "$RUN_DIR/report.json"; finish pass "recorded-$3-run-status-again"
+      rm -f "$RUN_DIR/report.json" 2>/dev/null || finish error report-write
+      finish pass "recorded-$3-run-status-again"
     fi
     finish pass "recorded-$3" ;;
   down) do_down; free_lock; finish pass down ;;

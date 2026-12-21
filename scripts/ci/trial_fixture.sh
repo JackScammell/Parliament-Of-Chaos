@@ -902,7 +902,7 @@ expect "args wrapper: two backticks stop" 2 guard; has "args wrapper: two backti
 
 # ---------- report.json is written by status (#328) ----------
 R1() { echo "$C/t/runs/1"; }
-# 1-3: a missing, an empty and a wrong file from the agent never matter: status writes the file.
+# 1: a missing, an empty and a wrong file from the agent never matter: status writes the file.
 new_case; arg check=true; arg check=true; git -C "$C/wt" init -q && git -C "$C/wt" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m t
 expect "report: check 1" 0 check 1; expect "report: check 2" 0 check 2
 expect "report: status with no file from the agent" 0 status
@@ -921,16 +921,16 @@ pj "report: a flaky check has one row" '[c["status"] for c in d["checks"]] == ["
 # 6: a check that did not run has no row; seconds x become null
 new_case; arg check=true; arg check=true; expect "report: one of two ran" 0 check 2; expect "report: status" 1 status
 pj "report: a check that did not run has no row, status fail" '[c["i"] for c in d["checks"]] == [2] and d["status_line"].startswith("TRIAL status fail checks=1/2")'
-new_case; arg check=true; ensure_rd() { mkdir -p "$(R1)"; }; ensure_rd; printf '1\tpass\tx\n' > "$(R1)/checks.tsv"; expect "report: x seconds" 0 status
-pj "report: seconds x become null" 'd["checks"][0]["seconds"] is None' 
+new_case; arg check=true; mkdir -p "$(R1)"; printf '1\tpass\tx\n' > "$(R1)/checks.tsv"; expect "report: x seconds" 0 status
+pj "report: seconds x become null" 'd["checks"][0]["seconds"] is None'
 # 7: awkward command text
 new_case; arg $'check=true # "q" \\ back\ttab é'; expect "report: awkward command" 0 check 1; expect "report: awkward status" 0 status
 pj "report: quotes, backslash, tab and a non-ASCII letter give valid JSON" 'd["checks"][0]["command"] == "true # \"q\" \\ back tab \u00e9" and d["guard"] == "pass"'
 # 8: guard
 new_case; arg check=true; mkdir -p "$(R1)"; expect "report: no guard.tsv" 1 status; pj "report: no guard.tsv gives error" 'd["guard"] == "error"'
 new_case; arg check=true; arg mode=checks; expect "report: guard --new-run" 0 guard --new-run
-printf 'db.example.test\tdata-store\tcheck=1\n' >> "$(R1)/guard.tsv"; expect "report: step S1 blocked" 0 step S1 blocked; expect "report: status after a refusal" 1 status
-pj "report: a guard row gives refused, the row and the S1 step" 'd["guard"] == "refused" and d["guard_rows"] == [{"host": "db.example.test", "rule": "data-store", "source": "check=1"}] and d["steps"] == [{"id": "S1", "result": "blocked", "evidence": []}]'
+expect "report: a refused run" 3 run S1 -- 'echo postgres://u:p@db.example.test/x'; expect "report: step S1 blocked" 0 step S1 blocked; expect "report: status after a refusal" 1 status
+pj "report: a guard row gives refused, the row and the S1 step" 'd["guard"] == "refused" and any(r["host"] == "db.example.test" and r["rule"] == "data-store" and r["source"] == "run:S1" for r in d["guard_rows"]) and d["steps"] == [{"id": "S1", "result": "blocked", "evidence": []}]'
 # 9: step: the last row counts, evidence lists only files that exist
 new_case; expect "report: guard for step" 0 guard --new-run
 expect "step: S1 fail" 0 step S1 fail; has "step: last line" "TRIAL step pass recorded-S1"
@@ -938,7 +938,6 @@ expect "step: S2 pass" 0 step S2 pass; expect "step: S1 pass again" 0 step S1 pa
 echo x > "$(R1)/shots/S1.png"; echo x > "$(R1)/shots/S1.txt"; echo x > "$(R1)/out/S2.txt"
 expect "report: status with steps" 0 status
 pj "report: the last row counts, first-seen order, evidence only for files that exist" '[(x["id"], x["result"], x["evidence"]) for x in d["steps"]] == [("S1", "pass", ["shots/S1.png", "shots/S1.txt"]), ("S2", "pass", ["out/S2.txt"])]'
-BADARGS=0; BADROWS=0
 for bad_args in "S1 maybe:bad-step-result" "x1 pass:bad-step-id" "S pass:bad-step-id" "S1.x pass:bad-step-id" "S1:usage" "S1 pass extra:usage"; do
   set -- ${bad_args%%:*}; OUT="$(tr_run step "$C/t" "$@")"; RC=$?
   [ "$RC" -eq 2 ] && [[ "$OUT" == *"TRIAL step error ${bad_args##*:}" ]] && ok || bad "step: bad arguments '${bad_args%%:*}'" "rc $RC $OUT"
@@ -965,6 +964,7 @@ expect "plant: symlink at report.json.new" 0 status
 pj "plant: the report is valid" 'len(d["checks"]) == 1'
 rm -f "$(R1)/report.json"; mkdir "$(R1)/report.json"; expect "plant: a folder at report.json" 2 status
 [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "TRIAL status error report-write" ] && ok || bad "plant: a folder ends report-write" "$OUT"
+expect "plant: step with a folder at report.json" 2 step S1 pass; has "plant: step report-write" "TRIAL step error report-write"
 rmdir "$(R1)/report.json"
 # 13: no run folder
 new_case; expect "norun: status" 0 status; has "norun: lines" "TRIAL status pass checks=0/0"

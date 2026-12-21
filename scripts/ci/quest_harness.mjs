@@ -2088,6 +2088,8 @@ const cases_ = [
     const scribe = r.find(/build: scribe$/)
     check('full: the scribe runs before the first trial and reads only the issue and plan', scribe && r.idx(/build: scribe$/) < r.idx(/trial 1: tester$/) && /issue-1\/issue\.json/.test(scribe.prompt) && /plans\/plan\.md/.test(scribe.prompt) && !/\/tmp\/wt/.test(scribe.prompt), r.calls.map(c => c.label))
     check('full: the tester gets the scroll and the tester file', /"id": "S1"/.test(r.find(/trial 1: tester$/).prompt) && /src\/trial\/tester\.md/.test(r.find(/trial 1: tester$/).prompt))
+    const tnp = r.find(/trial 1: tester$/).prompt
+    check('#328 full: the tester prompt records steps with trial.sh step, runs status again, and exit 3 from run blocks one step', !/Save the same object/.test(tnp) && /report\.json: do not write or change that file/.test(tnp) && /run bash \S*trial\.sh step \S+ <id> <pass\|fail\|blocked>/.test(tnp) && /ends with run-status-again, run status again/.test(tnp) && /run nothing else except trial\.sh step \(blocked, for each scroll step; [^)]*app-down\), status and down/.test(tnp) && /Exit 3 from a trial\.sh run call blocks only that step/.test(tnp) && /shots\/<id>\.png/.test(tnp) && !/shots\/S<id>\.png/.test(tnp))
     const tf = await run(ONE, Object.assign({}, FC, { checks: { commands: ['npm test', 'echo ```x```'] } }))
     const tfp = tf.find(/trial 1: tester$/).prompt
     const tfm = tfp.match(ARGS_BLOCK_RE)
