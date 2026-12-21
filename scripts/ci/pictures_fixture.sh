@@ -104,6 +104,20 @@ printf '%s\n' "$BODY_BEFORE" > "$G/body"; pics "$PICS" publish "$R" 12
 [ "$(log_count 'git/commits')" = 1 ] && [ "$(log_count '^release create')" = 1 ] && ok || bad "release: never made twice"
 grep -q contents/.github/workflows "$G/log" && bad "release: no event check on the orphan route" || ok
 
+# ---------- a report.json that the real trial.sh wrote (#328) ----------
+# This pins the format that trial.sh (status, step) and pictures.sh share.
+TRIAL_SH="$ROOT/src/trial/trial.sh"
+new_case; rm -f "$R/report.json"
+git -C "$C/wt" init -q && git -C "$C/wt" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m t
+HD="$(git -C "$C/wt" rev-parse HEAD)"; echo "$HD" > "$G/head"
+env -i HOME="$C" PATH="/usr/bin:/bin" bash "$TRIAL_SH" step "$T" S2 fail >/dev/null 2>&1
+env -i HOME="$C" PATH="/usr/bin:/bin" bash "$TRIAL_SH" step "$T" S1 pass >/dev/null 2>&1
+env -i HOME="$C" PATH="/usr/bin:/bin" bash "$TRIAL_SH" status "$T" >/dev/null 2>&1
+[ -f "$R/report.json" ] && ok || bad "real report: trial.sh status wrote the file"
+pics "$PICS" publish "$R" 12; last_is "real report: publish accepts the file" "PICTURES publish ok uploaded=1"
+grep -qxF "pr12-${HD:0:7}-S1.png" "$G/assets" && ok || bad "real report: the asset name has the short SHA of that HEAD"
+grep -qF '**S1** — pass' "$G/body" && ok || bad "real report: S1 shows pass (rows in another order)"
+
 # ---------- symlinks, the right run ----------
 new_case; rm "$R/shots/S1.png"; png "$C/elsewhere.png"; ln -s "$C/elsewhere.png" "$R/shots/S1.png"
 pics "$PICS" publish "$R" 12; last_is "symlink: ok, none uploaded" "PICTURES publish ok uploaded=0"

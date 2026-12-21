@@ -21,9 +21,15 @@
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
 #   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that
 #                       is uploaded) before an upload
+#   step <id> <pass|fail|blocked>
+#                       record the result of one scroll step (a row in <run-dir>/steps.tsv); no guard, no lock.
+#                       Errors (exit 2, no row): bad-step-id, bad-step-result, no-run, usage.
+#                       Last line: TRIAL step pass recorded-<id> (or ...-run-status-again when report.json existed: run status again)
 #   status              TRIAL checks <i>:<pass|fail|timeout|flaky>:<seconds> ...  (one line, then:)
 #                       TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
 #                       (<sha>: the workdir HEAD, 40 hex, or `unknown`; flaky counts in <p>)
+#                       It also writes <run-dir>/report.json from checks.tsv, guard.tsv and steps.tsv (#328).
+#                       When it cannot write the file: TRIAL status error report-write (exit 2, no other line).
 #   down                stop the app this folder started (safe twice).
 #                       down skips the trial.args line, key and again checks (#197).
 #
@@ -57,7 +63,7 @@ upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 # Not a here-string: bash 3.2 writes it to a temporary file, and the text can hold a secret.
 text_has() { local t="$1"; shift; printf '%s\n' "$t" 2>/dev/null | grep -q "$@"; return "${PIPESTATUS[1]}"; }
 
-case "$CMD" in guard|prepare|check|up|wait-lock|run|scan|status|down) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
+case "$CMD" in guard|prepare|check|up|wait-lock|run|scan|step|status|down) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
 [ -n "$TDIR" ] && [ -d "$TDIR" ] || finish error no-trial-dir
 
 # The trial folder must be ours: not a symlink, owned by this user and not
@@ -571,7 +577,7 @@ do_down() {
 # Two quests of one repository can run at the same time, and a full trial uses one fixed web address. The lock is a folder in
 # the git common folder of the repository, so every worktree and the main checkout name the same path. The folder holds
 # owner (the absolute trial folder of the quest that holds it) and, once the app runs, app (its process group and start
-# time). Only the app path of mode full takes it: prepare, check, run, scan and status take none, and neither does a runner
+# time). Only the app path of mode full takes it: prepare, check, run, scan, step and status take none, and neither does a runner
 # in mode checks. wait-lock takes the lock (mkdir is atomic: one waiter wins). up accepts a lock that its own folder owns.
 # Only down frees it, and only when the owner is this folder; finish() never frees it.
 LOCK=""
@@ -729,6 +735,58 @@ $(tesseract "$png" stdout 2>/dev/null)"; fi
   finish pass clean
 }
 
+# ---------- report.json (#328) ----------
+# json_str <text>: a JSON string with quotes. Control characters become a space; bytes above 127 pass through.
+json_str() {
+  local t; t="$(printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' ' ' | LC_ALL=C sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+  printf '"%s"' "$t"
+}
+# report_body <head> <entries> <checks_line> <status_line>: prints the JSON text of report.json.
+report_body() {
+  local head="$1" entries="$2" cl="$3" sl="$4" guard rows="" e i st sec cmd sep="" f id res ev evs s
+  if [ ! -f "$RUN_DIR/guard.tsv" ]; then guard=error; elif [ -s "$RUN_DIR/guard.tsv" ]; then guard=refused; else guard=pass; fi
+  printf '{\n  "head": %s,\n  "guard": %s,\n' "$(json_str "$head")" "$(json_str "$guard")"
+  printf '  "guard_rows": ['
+  if [ -s "$RUN_DIR/guard.tsv" ]; then
+    while IFS="$TAB" read -r h r src || [ -n "$h" ]; do
+      printf '%s{"host": %s, "rule": %s, "source": %s}' "$sep" "$(json_str "$h")" "$(json_str "$r")" "$(json_str "$src")"; sep=", "
+    done < "$RUN_DIR/guard.tsv"
+  fi
+  printf '],\n  "status_line": %s,\n  "checks_line": %s,\n  "checks": [' "$(json_str "$sl")" "$(json_str "$cl")"
+  sep=""
+  for e in $entries; do
+    i="${e%%:*}"; st="${e#*:}"; sec="${st#*:}"; st="${st%%:*}"
+    cmd="$(arg_list check | sed -n "${i}p")"
+    case "$sec" in ''|*[!0-9]*) sec=null ;; esac
+    printf '%s\n    {"i": %s, "command": %s, "status": %s, "seconds": %s}' "$sep" "$i" "$(json_str "$cmd")" "$(json_str "$st")" "$sec"; sep=","
+  done
+  printf '],\n  "steps": ['
+  sep=""
+  if [ -f "$RUN_DIR/steps.tsv" ]; then
+    # The last row of each id counts; ids keep the order in which they first appear.
+    for id in $(awk -F'\t' '!($1 in seen) { seen[$1] = 1; print $1 }' "$RUN_DIR/steps.tsv"); do
+      res="$(awk -F'\t' -v id="$id" '$1 == id { r = $2 } END { print r }' "$RUN_DIR/steps.tsv")"
+      evs=""; s=""
+      for f in "shots/$id.png" "shots/$id.txt" "out/$id.txt"; do
+        [ -f "$RUN_DIR/$f" ] && { evs="$evs$s$(json_str "$f")"; s=", "; }
+      done
+      printf '%s\n    {"id": %s, "result": %s, "evidence": [%s]}' "$sep" "$(json_str "$id")" "$(json_str "$res")" "$evs"; sep=","
+    done
+  fi
+  printf '],\n  "report_version": 1\n}\n'
+}
+# write_report <head> <entries> <checks_line> <status_line>: 0 when <run-dir>/report.json is a new plain file.
+# It removes old files first, writes with noclobber (never through a planted symlink), then moves the file.
+write_report() {
+  local f="$RUN_DIR/report.json" body
+  body="$(report_body "$@")" || return 1
+  rm -f "$f" "$f.new" 2>/dev/null || return 1
+  [ ! -e "$f" ] && [ ! -e "$f.new" ] && [ ! -L "$f.new" ] || return 1
+  ( set -C; printf '%s\n' "$body" > "$f.new" ) 2>/dev/null || return 1
+  mv -f "$f.new" "$f" 2>/dev/null || return 1
+  [ -f "$f" ] && [ ! -L "$f" ]
+}
+
 # ---------- commands ----------
 case "$CMD" in
   guard)
@@ -822,8 +880,23 @@ EOF_STATUS
     # The quest reads numbers of 1 to 9 digits only; a longer number makes it treat the whole line as unreadable.
     # <seconds> is x when checks.tsv has no number; the quest then treats the whole
     # line as unreadable.
-    echo "TRIAL checks${entries:+ $entries}"
-    echo "TRIAL status $st checks=$passed/$total shots=$shots head=$head"
+    cl="TRIAL checks${entries:+ $entries}"
+    sl="TRIAL status $st checks=$passed/$total shots=$shots head=$head"
+    # The file comes from the same values as the two lines, so it cannot differ from them. No run folder: no file.
+    if [ -d "$RUN_DIR" ]; then write_report "$head" "$entries" "$cl" "$sl" || finish error report-write; fi
+    echo "$cl"
+    echo "$sl"
     [ "$st" = pass ] && exit 0 || exit 1 ;;
+  step)
+    [ $# -eq 4 ] || finish error usage
+    case "$3" in S*) ;; *) finish error bad-step-id ;; esac
+    case "$3" in *[!A-Za-z0-9_-]*|S) finish error bad-step-id ;; esac
+    case "$4" in pass|fail|blocked) ;; *) finish error bad-step-result ;; esac
+    [ -d "$RUN_DIR" ] || finish error no-run
+    printf '%s\t%s\n' "$3" "$4" >> "$RUN_DIR/steps.tsv" || finish error no-run
+    if [ -e "$RUN_DIR/report.json" ] || [ -L "$RUN_DIR/report.json" ]; then
+      rm -f "$RUN_DIR/report.json"; finish pass "recorded-$3-run-status-again"
+    fi
+    finish pass "recorded-$3" ;;
   down) do_down; free_lock; finish pass down ;;
 esac
