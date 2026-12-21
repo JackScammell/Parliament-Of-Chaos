@@ -10,11 +10,11 @@
 # one of them reads through a directory variable (ROOT, CI, SCRIPT_DIR). Every
 # path that such a script reads must match a pattern of trial_needed.sh. If a
 # trial test starts to read a file that no pattern covers, this part fails.
-# Part 1 also covers the --worktree form (#322): committed, staged, unstaged and
+# Part 3: the --worktree form (#322): committed, staged, unstaged and
 # untracked changes, a moved base, bad refs, a call from a sub folder and quoted
 # non-ASCII paths; and the wrapper trial_if_needed.sh: skip, run, exit code,
 # missing base, a broken filter, the test name check and a call from another folder.
-# Test 16 of the wrapper checks its names against the scan set of the drift guard.
+# The last wrapper check compares each accepted name with the scan set of the drift guard.
 # Needs only bash, git, grep, sed and awk.
 # ============================================================================
 set -uo pipefail
@@ -109,7 +109,7 @@ norm() {
   printf '%s' "$res"
 }
 
-# guard <root>: prints "scan set: N" and one line per problem; exit 1 on a problem
+# guard <root>: prints one "seen: <path>" line per scanned script, "scan set: N" and one line per problem; exit 1 on a problem
 guard() {
   local root="$1" gate="$1/.github/workflows/gate.yml" problems=0
   local -a queue=() seen=()
@@ -231,8 +231,8 @@ sed -i.bak '/^SCRIPT_DIR=/d' "$W/nodir/scripts/ci/trial_parallel_fixture.sh" && 
 OUT="$(guard "$W/nodir")"; rc=$?
 if [ "$rc" -ne 0 ] && grep -qF "sets no directory variable" <<<"$OUT" && grep -qF "accepted shapes" <<<"$OUT"; then ok; else bad "drift guard: a removed directory assignment must fail: $OUT"; fi
 
-# ---- --worktree form (#322)
-# wt <name>: a repo with the two real scripts and stub tests, committed, with origin/main at that commit
+# ---- part 3: --worktree form (#322)
+# wtrepo <name>: a repo with the two real scripts and stub tests, committed, with origin/main at that commit
 wtrepo() {
   local r="$W/$1"
   mkrepo "$1"
@@ -265,6 +265,10 @@ for kind in unstaged staged untracked; do
   expect "worktree: $kind change" run "$(wdec "w-$kind")"; errhas "worktree: $kind change" "$want"
 done
 
+wtrepo wig; echo '*.log' > "$W/wig/.gitignore"; GIT "$W/wig" add -A; GIT "$W/wig" commit -q -m ignore; GIT "$W/wig" update-ref refs/remotes/origin/main HEAD
+echo x > "$W/wig/src/trial/x.log"
+expect "worktree: an ignored file" skip "$(wdec wig)"
+
 wtrepo wmv
 GIT "$W/wmv" mv src/trial/trial.sh docs/trial-moved.sh
 expect "worktree: an uncommitted move out of src/trial/" run "$(wdec wmv)"; errhas "worktree: a move" src/trial/trial.sh
@@ -279,10 +283,16 @@ expect "worktree: main moved ahead" skip "$(wdec wmb)"
 wtrepo wbad
 echo more >> "$W/wbad/docs/readme.md"; GIT "$W/wbad" commit -q -am docs
 ORPHAN="$(GIT "$W/wbad" commit-tree -m orphan "$(GIT "$W/wbad" rev-parse 'HEAD^{tree}')")"
-expect "worktree: an unknown ref" run "$(wdec wbad . refs/remotes/origin/nope)"
-expect "worktree: an empty ref" run "$(wdec wbad . '')"
-expect "worktree: a ref with no common commit" run "$(wdec wbad . "$ORPHAN")"
-expect "worktree: outside a repository" run "$(cd "$W" && mkdir -p nogit && cd nogit && GIT_CEILING_DIRECTORIES="$W" bash "$NEEDED" --worktree origin/main 2>/dev/null)"
+[ -n "$ORPHAN" ] || bad "setup: commit-tree gave no commit"
+wbadcase() { # wbadcase <label> <reason> <ref>
+  local out rc
+  out="$(wdec wbad . "$3")"; rc=$?
+  if [ "$out" = run ] && [ "$rc" -eq 0 ] && grep -qF "$2" "$W/err.txt"; then ok; else bad "worktree: $1: rc=$rc $out: $(cat "$W/err.txt")"; fi
+}
+wbadcase "an unknown ref" "git failed for --worktree" refs/remotes/origin/nope
+wbadcase "an empty ref" "no ref given" ""
+wbadcase "a ref with no common commit" "git failed for --worktree" "$ORPHAN"
+expect "worktree: outside a repository" $'run\nrc=0' "$(cd "$W" && mkdir -p nogit && cd nogit && GIT_CEILING_DIRECTORIES="$W" bash "$NEEDED" --worktree origin/main 2>/dev/null; echo "rc=$?")"
 
 wtrepo wsub
 echo new > "$W/wsub/src/trial/new.sh"
@@ -293,15 +303,16 @@ wtrepo wu
 GIT "$W/wu" config core.quotePath true
 printf 'x\n' > "$W/wu/src/trial/$(printf '\303\251').txt"
 GIT "$W/wu" add -A; GIT "$W/wu" commit -q -m unicode
-expect "non-ASCII: the two-commit form" run "$(cd "$W/wu" && bash "$NEEDED" HEAD^1 HEAD 2>/dev/null)"
-expect "non-ASCII: committed, worktree form" run "$(wdec wu)"
+Q='"src/trial/\303\251.txt"'
+expect "non-ASCII: the two-commit form" run "$(cd "$W/wu" && bash "$NEEDED" HEAD^1 HEAD 2>"$W/err.txt")"; errhas "non-ASCII: the two-commit form" "$Q"
+expect "non-ASCII: committed, worktree form" run "$(wdec wu)"; errhas "non-ASCII: committed, worktree form" "$Q"
 wtrepo wu2
 GIT "$W/wu2" config core.quotePath true
 printf 'x\n' > "$W/wu2/src/trial/$(printf '\303\251').txt"
-expect "non-ASCII: untracked, worktree form" run "$(wdec wu2)"
+expect "non-ASCII: untracked, worktree form" run "$(wdec wu2)"; errhas "non-ASCII: untracked, worktree form" "$Q"
 expect "a path that starts with a quote" run "$(bash "$NEEDED" --path '"docs/x.txt"')"
 
-# ---- wrapper trial_if_needed.sh (#322)
+# ---- part 4: wrapper trial_if_needed.sh (#322)
 WR="$W/wr"
 wtrepo wr
 echo more >> "$WR/docs/readme.md"; GIT "$WR" commit -q -am docs
@@ -322,7 +333,7 @@ rm -f "$WR/marker"; wrap wr pictures_fixture.sh
 if [ "$(marker wr)" = "stub pictures_fixture" ]; then ok; else bad "wrapper: the pictures argument must run the pictures stub: $(marker wr)"; fi
 GIT "$WR" checkout -q -- src/trial/trial.sh
 
-# From here the repo holds a docs-only change again: every case below must run the stub for its own reason.
+# From here the repo holds a docs-only change again: each runs_stub case below must run the stub for its own reason.
 runs_stub() { # runs_stub <name>
   if grep -qF "stub trial_fixture" <<<"$(marker wr)"; then ok; else bad "wrapper: $1 must run the stub: rc=$WRC $WOUT"; fi
 }
@@ -343,7 +354,7 @@ if [ "$WRC" -eq 2 ] && ! grep -qF SKIPPED <<<"$WOUT"; then ok; else bad "wrapper
 rm -f "$WR/marker"; wrap wr trial_fixture.sh docs
 if [ "$WRC" -eq 0 ] && grep -qF SKIPPED <<<"$WOUT"; then ok; else bad "wrapper: a call from docs/ must give the same result: rc=$WRC $WOUT"; fi
 
-# 16. Each name that the wrapper accepts is in the scan set of the drift guard.
+# Each name that the wrapper accepts is in the scan set of the drift guard.
 NAMES="$(grep -E '^[[:space:]]*[a-z_]+\.sh(\|[a-z_]+\.sh)*\)' "$SCRIPT_DIR/trial_if_needed.sh" | sed 's/^[[:space:]]*//; s/).*$//' | tr '|' '\n')"
 if [ -z "$NAMES" ]; then bad "wrapper: no accepted names found in the case line"; else
   GOUT="$(guard "$REPO")"

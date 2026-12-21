@@ -15,7 +15,7 @@
 # files that .gitignore does not hide. It runs from the top folder of the repository.
 # It prints `run` on any error (an empty or unknown ref, no common commit, no repository).
 # Third form: prints `run` when the path matches a pattern, else `skip`.
-# A path that git puts in quotes (a non-ASCII name) gives `run`: the script cannot read it.
+# A path that git puts in quotes (a non-ASCII name, or a name with a double quote, a backslash or a control character) gives `run`: the script cannot read it.
 #
 # --no-renames is required: with rename detection (the default since git 2.9),
 # --name-only lists only the new path, so a move out of src/trial/ would skip.
@@ -29,7 +29,7 @@ set -uo pipefail
 # One pattern per case branch. Keep this list and the fixture in step.
 is_trial_path() {
   case "$1" in
-    # git quotes a path with a non-ASCII name; no pattern can match it, so do not decide.
+    # git quotes a path with special characters (for example a non-ASCII name); no pattern can match it, so do not decide.
     \"*) return 0 ;;
     src/trial/*) return 0 ;;
     # The filter fixture runs in hook-fixture, not in trial-fixture, so it needs no trial run.

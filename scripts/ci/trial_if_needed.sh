@@ -8,7 +8,7 @@
 # skips the test. Empty output, other text or a non-zero exit runs it. On a run
 # the script uses exec, so the exit code, the output and the process group are
 # those of the test (trial.sh needs the process group for its time limit).
-# Exit 2 for an unknown or missing test name. Needs only bash and git.
+# Exit 2 for an unknown or missing test name; exit 1 if the repository folder cannot be opened. Needs only bash and git.
 # ============================================================================
 set -uo pipefail
 
@@ -22,9 +22,9 @@ case "$1" in
 esac
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SELF_DIR/../.." || usage
+cd "$SELF_DIR/../.." || { echo "trial_if_needed: cannot open the repository folder" >&2; exit 1; }
 
-DECISION="$(bash scripts/ci/trial_needed.sh --worktree origin/main 2>/dev/null)" || DECISION=""
+DECISION="$(bash scripts/ci/trial_needed.sh --worktree origin/main)" || DECISION=""
 if [ "$DECISION" = "skip" ]; then
   echo "SKIPPED scripts/ci/$TEST: no file that the trial tests read changed since the merge base with origin/main. To run it anyway: bash scripts/ci/$TEST"
   exit 0
