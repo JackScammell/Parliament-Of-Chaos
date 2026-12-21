@@ -447,8 +447,8 @@ sync is uncounted, with a limit of 2 such syncs for each quest. A pull request t
 another run merged still counts toward the limit of 3. This needs `merge.allowed: true`, because
 with merges off no quest merges and the after stage does not sync. **Known limit (#171):** the script
 counts the merges of its own workflow only. In a batch, each issue runs in its own workflow, so a
-sibling merge is not seen and each sync counts toward the limit of 3. The allowance works only when one
-workflow holds the batch (`--sequential`, or the single-workflow fallback). The result line of a stopped quest
+sibling merge is not seen and each sync counts toward the limit of 3. The allowance applies only in the
+single-workflow fallback. With `--sequential`, no other quest merges while a quest runs, so a quest has no sibling syncs and each sync counts (#320). The result line of a stopped quest
 notes both parts: `merged main into the branch (syncs: 4, after sibling merges: 1)`. The result of
 every quest has the fields `syncs` and `sibling_syncs`.
 
@@ -985,9 +985,10 @@ collaborator) and run the command again. The capture stage reads the answers.
   for each quest do not count toward the limit of 3 syncs; with one workflow for each issue, all count. With `--sequential`
   no other quest merges while a quest runs, so each pull request needs at most one sync for the merges before it. A batch of 3 does not finish 3 times faster.
 - A later quest that shares files with an earlier one that did not merge starts
-  from the base branch (with `--sequential`, a new issue gets this hint when the quest directly before it did not
-  merge, also when they share no file; a quest that already has a pull request or a branch gets no hint), and its result line says
-  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. This holds for a quest
+  from the base branch, and its result line says
+  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. With `--sequential`, a new issue gets
+  this hint when the quest directly before it did not merge, also when they share no file. A quest that
+  already has a pull request or a branch gets no hint. This holds for a quest
   that waited for two or more unrelated earlier quests, and for a quest with no file list. In the default mode, a quest that shares a path with exactly one earlier
   quest is stacked (see "Stacked branches" below), and a quest that shares paths with two or
   more unrelated earlier quests waits for them to end, as before. After you merge one

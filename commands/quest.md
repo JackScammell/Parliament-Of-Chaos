@@ -49,6 +49,7 @@ command (`.claude/rules/agent-standards.md`, the rule about pushes).
   issues that already have an open pull request or a branch (#320): each such quest starts
   only after the quest before it has ended, merged or not. The plans of new issues still run
   first, all together. With `--sync-only`, the syncs also run one after the other, in the order given.
+  The run takes the sum of the quest times, bot waits included. Keep it below the 12-hour lock age limit; see "Many issues in one run" in `docs/quest.md`.
 - `--parallel`: build every quest at the same time, even when plans share files.
   Each issue still has its own workflow. Quests do not stack: each builds from the
   base branch. Merge the pull requests one at a time; the sync step brings the others

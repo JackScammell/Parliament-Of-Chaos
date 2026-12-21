@@ -964,8 +964,10 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   try {
     const res = await (extra.main || main)(args, agent, parallel, pipeline, m => { logs.push(String(m)); logAt.push(calls.length) }, () => {}, { total: null }, null)
     // #320: the first start and the last end of the calls of quest n, plan calls left out.
-    const own = n => calls.filter(c => c.label.startsWith(`#${n} `) && !/ plan/.test(c.label))
-    return { res, calls, log: logs, logAt, firstSeq: n => Math.min(...own(n).map(c => c.seq)), lastSeq: n => Math.max(...ends.filter(e => own(n).some(c => c.label === e.label)).map(e => e.seq)), q: n => res.quests.find(x => x.n === n), startSeq: re => { const c = calls.find(x => re.test(x.label)); return c ? c.seq : NaN }, endSeq: re => { const e = ends.find(x => re.test(x.label)); return e ? e.seq : NaN }, has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
+    const ownLabel = (n, l) => l.startsWith(`#${n} `) && !/ plan/.test(l)
+    const firstSeq = n => Math.min(...calls.filter(c => ownLabel(n, c.label)).map(c => c.seq))
+    const lastSeq = n => Math.max(...ends.filter(e => ownLabel(n, e.label)).map(e => e.seq))
+    return { res, calls, log: logs, logAt, firstSeq, lastSeq, q: n => res.quests.find(x => x.n === n), startSeq: re => { const c = calls.find(x => re.test(x.label)); return c ? c.seq : NaN }, endSeq: re => { const e = ends.find(x => re.test(x.label)); return e ? e.seq : NaN }, has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
   } finally { globalThis.Date = RealDate; Math.random = realRandom }
 }
 
@@ -5554,7 +5556,7 @@ const base320 = () => {
     [/#(\d) after: merge$/, (p, k, m) => { if (merges > (seen[m[1]] || 0)) return { merged: false, behind: true }; merges++; return { merged: true } }],
     [/after: merge check$/, p => Object.assign({}, DEFAULT.find(d => String(d[0]) === String(/after: merge check$/))[1], { head: (p.match(/([0-9a-f]{40})/) || [])[1] || H1 })]]
 }
-const inOrder320 = (r, ns) => ns.every((n, i) => i === 0 || r.firstSeq(n) > r.lastSeq(ns[i - 1]))
+const inOrder320 = (r, ns) => ns.every((n, i) => Number.isFinite(r.firstSeq(n)) && Number.isFinite(r.lastSeq(n)) && (i === 0 || r.firstSeq(n) > r.lastSeq(ns[i - 1])))
 cases_.push(['#320: --sequential waits for each quest with a PR or a branch', async () => {
   const gl = (files, o) => P.groupQuests(files.map((f, i) => ({ n: i + 1, files: f })), o)
   check('group: sequential keeps the given order when some quests have no file list', JSON.stringify(gl([null, ['a.js'], null], { sequential: true }).groups.map(g => g.map(q => q.n))) === '[[1,2,3]]')
@@ -5563,10 +5565,11 @@ cases_.push(['#320: --sequential waits for each quest with a PR or a branch', as
   check('sequential PRs: syncs 0, 1, 1 with no sibling syncs, in the given order', [3, 1, 2].map(n => r.q(n).syncs).join() === '0,1,1' && [1, 2, 3].every(n => r.q(n).sibling_syncs === 0) && r.res.order_reasons.map(o => o.line).join() === '#1 runs after #3 (--sequential),#2 runs after #1 (--sequential)', [r.res.order_reasons, r.res.quests.map(q => q.syncs)])
   // A stop or an error does not stop the line. A later new issue fetches the base after an earlier merge and names the quest before it.
   const mix = await run([OPEN320(1), OPEN320(2), { n: 3, branch: 'issue-3-x' }, { n: 4 }], MERGE, [PL297,
-    [/#(2|3) worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 1, diverged: true, stash: [] }]], { sequential: true })
+    [/#2 worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 1, diverged: true, stash: [] }],
+    [/#3 after: merge check$/, MCK({ head: H1, changed: 2, files: ['src/a.js', '.github/workflows/gate.yml'] })]], { sequential: true })
   const wt4 = mix.find(/#4 worktree$/).prompt
-  check('sequential mix: the order and the results', inOrder320(mix, [1, 2, 3, 4]) && mix.q(1).result === 'merged' && mix.q(2).result === 'diverged' && mix.q(3).result === 'diverged' && mix.q(4).result === 'merged', mix.res.quests.map(q => q.result))
-  check('sequential mix: a resumed quest gets no overlaps; the new issue fetches the base and names quest 3', !mix.q(2).overlaps && !mix.q(3).overlaps && /fetch origin main/.test(wt4) && mix.q(4).overlaps === 3, [mix.q(4).overlaps, wt4])
+  check('sequential mix: the order and the results', inOrder320(mix, [1, 2, 3, 4]) && mix.startSeq(/#1 worktree$/) > mix.endSeq(/#4 plan: planner$/) && mix.q(1).result === 'merged' && mix.q(2).result === 'diverged' && mix.q(3).result === 'handed-over' && mix.q(4).result === 'merged', mix.res.quests.map(q => q.result))
+  check('sequential mix: a resumed quest gets no overlaps; the new issue fetches the base and names quest 3 (a branch-only quest ends handed-over)', !mix.q(2).overlaps && !mix.q(3).overlaps && /fetch origin main/.test(wt4) && mix.q(4).overlaps === 3, [mix.q(4).overlaps, wt4])
   const err = await run([OPEN320(1), { n: 2 }], MERGE, [PL297, [/#1 worktree$/, () => { throw new Error('boom') }]], { sequential: true })
   check('sequential error: a plain error does not stop the line; no merge, so no base fetch and overlaps names quest 1', err.q(1).result === 'error' && err.q(2).result === 'merged' && !/fetch origin main/.test(err.find(/#2 worktree$/).prompt) && err.q(2).overlaps === 1, [err.q(1).result, err.q(2).result, err.q(2).overlaps])
   // No flag: the third quest fetches the base after the first merge, and its first sync counts as a normal sync.
@@ -5574,7 +5577,7 @@ cases_.push(['#320: --sequential waits for each quest with a PR or a branch', as
   const nf = await run([{ n: 1 }, { n: 2 }, { n: 3 }], MERGE, sh.concat([[/#2 worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 1, diverged: true, stash: [] }]], base320()))
   check('no flag: the third quest fetches the base after an earlier merge and syncs once as a normal sync', /fetch origin main/.test(nf.find(/#3 worktree$/).prompt) && nf.q(3).syncs === 1 && nf.q(3).sibling_syncs === 0 && nf.q(2).result === 'diverged', [nf.q(3).syncs, nf.q(3).sibling_syncs, nf.q(2).result])
   const so = await run([OPEN320(2), OPEN320(1)], {}, [onceSync(SYM)], { sequential: true, sync_only: true })
-  check('sync-only with --sequential: the syncs run in the given order', inOrder320(so, [2, 1]) && so.q(1).result === 'handed-over', so.calls.map(c => c.label))
+  check('sync-only with --sequential: the syncs run in the given order', inOrder320(so, [2, 1]) && [1, 2].every(n => so.q(n).result === 'handed-over'), so.calls.map(c => c.label))
   const free = await run([OPEN320(1), OPEN320(2)], {}, [], {})
   check('control: without the flag two open PRs start at once', free.firstSeq(2) < free.lastSeq(1), free.calls.map(c => c.label))
 }])
