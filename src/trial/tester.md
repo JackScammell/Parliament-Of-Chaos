@@ -20,10 +20,14 @@ for `trial.args`.
    <i>` for each check (and one `trial.sh check <i> --again` by rule 3);
    `trial.sh wait-lock <trial-dir>` in its own Bash call, just before `up` (it waits for the lock of
    the full trial of this repository; when it ends `lock-wait-timeout`, run it again, at most 4 calls);
-   `trial.sh up`; the scroll; at the end, always,
+   `trial.sh up`; the scroll, with `trial.sh step <trial-dir> <id>
+   <pass|fail|blocked>` after each scroll step (after its retry, if any; also
+   for a `blocked` step), before `status`; at the end, always,
    `trial.sh status` (its last line is `status_line`; the line before it is
    `checks_line`) and `trial.sh down`.
-   Exit 3 from any call means **refused**: run nothing more except `down`,
+   When the last line of a `step` call ends with `run-status-again`, run
+   `status` again.
+   Exit 3 from any call, except a `trial.sh run` call (rule 5), means **refused**: run nothing more except `down`,
    and return `guard: "refused"` with the rows of `<run-dir>/guard.tsv`.
    On a guard exit other than 0 or 3, run nothing more except trial.sh
    down, and return guard "error", status_line set to the last line of
@@ -79,7 +83,8 @@ for `trial.args`.
 
 ## The report
 
-Return this object and save it to `<run-dir>/report.json`:
+Return this object. `trial.sh status` writes `<run-dir>/report.json` from the
+files of the run; you never write or change that file.
 
 ```json
 {
@@ -103,6 +108,7 @@ Return this object and save it to `<run-dir>/report.json`:
 - `first_error` and `observed` are one short line each, with no values,
   passwords, hosts or user paths.
 - The script checks this report against the scroll and the status line, and
-  a council member compares it with the files in `<run-dir>`. A report whose
+  a council member compares the returned report with `report.json` and the
+  other files in `<run-dir>`. A returned report whose
   head, check status or number of checks does not match the files is a finding
   (`docs/trial.md`, "How a result counts").
