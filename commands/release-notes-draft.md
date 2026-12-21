@@ -47,6 +47,17 @@ Draft a CHANGELOG entry from git history and merged PRs since the last release. 
 7. **Render** in the requested style and print.
 8. **`--apply`** — insert between the top-of-file header and the current most-recent release, showing a diff first.
 
+## Entry-file mode
+
+Entry-file mode is on when the first line of `changelog.d/README.md` is `<!-- chaos:changelog-entries v1 -->`. Without that line, the steps above stay as they are.
+
+1. The version must be valid semver, and the tag `vX.Y.Z` must not exist. Quote each argument.
+2. The draft is the output of `python3 "${CLAUDE_PLUGIN_ROOT}/src/changelog/changelog.py" join --version "X.Y.Z" --date "YYYY-MM-DD" --dry-run`, plus the list of merged pull requests with no entry.
+3. A pull request has an entry when its merge added an entry file or changed `CHANGELOG.md`. Read this from git history since the last tag (`git log --first-parent -m --name-status`), not from the number in a file name. The list is then also correct after a `join`.
+4. Show the list before the `join --dry-run` output. If `join` exits 1 (for example "no entries to release"), show its output after the list and stop.
+5. `--apply` shows the `join --dry-run` output with the files to delete, and asks for the present confirmation. The real `join` runs only after the confirmation.
+6. Never join by hand and never delete an entry file by hand.
+
 ## Output
 
 ```markdown

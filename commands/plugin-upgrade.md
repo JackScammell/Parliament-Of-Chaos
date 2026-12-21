@@ -51,6 +51,14 @@ The command maintains the authoritative list in `${CLAUDE_PLUGIN_DATA}/version-s
 
 1. **Detect current version** — read `plugin.json`. Cross-check `marketplace.json` (both places) and the top CHANGELOG entry. Any mismatch is a **pre-existing drift** and surfaced before proceeding.
 2. **Validate target** — must parse as semver; must be strictly greater than current; no skipping majors without `--allow-major-skip` (reserved).
+   **Entry-file mode** (the first line of `changelog.d/README.md` is `<!-- chaos:changelog-entries v1 -->`) changes steps 3, 4, 5 and 8 as follows. Without that line, the steps stay word for word.
+   - Step 3 runs `python3 "${CLAUDE_PLUGIN_ROOT}/src/changelog/changelog.py" join --version "<next-version>" --date "YYYY-MM-DD" --dry-run` in place of the `CHANGELOG.md` stub. Quote each argument. The tag `v<next-version>` must not exist.
+   - Step 4 shows the output of that `join --dry-run`.
+   - Step 5 runs the real `join` first, only after the confirmation (the yes), then writes the version files. The real `join` runs only after the confirmation.
+   - `--check` never runs the real `join`. `--no-changelog` runs neither `join` command.
+   - If the script exits 1, stop and show its output. Never join by hand and never delete an entry file by hand.
+   - Step 8 suggests `git commit` with the deleted entry files, not `/release-notes-draft --apply`.
+
 3. **Compute edits**:
    - `plugin.json`: replace `"version":` value
    - `marketplace.json`: replace both `"version":` values
@@ -103,6 +111,8 @@ No pre-existing drift.
 Apply these edits? [y/N]
 ```
 
+In entry-file mode, the `CHANGELOG.md` part of this output is the section that `join --dry-run` printed, followed by the list of entry files that the real `join` deletes after the yes.
+
 ## Post-upgrade verification
 
 After applying, the command runs a mini version of `/parliament-doctor` focused on version-sync:
@@ -114,7 +124,7 @@ OK — CHANGELOG.md has an entry for 1.14.0
 OK — No version downgrade or skip detected
 
 Next:
-- /release-notes-draft --apply --version 1.14.0     (if CHANGELOG was left as stub)
+- /release-notes-draft --apply --version 1.14.0     (if CHANGELOG was left as stub; in entry-file mode the join has already run)
 - git commit -am "v1.14.0: ..."
 - git tag v1.14.0                                   (skip if --tag was used)
 - git push && git push --tags
