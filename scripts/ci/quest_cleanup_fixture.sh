@@ -110,10 +110,10 @@ runclean() {
   CODE=$?
 }
 # line <n> <text>: the output line for issue-<n> holds the text.
-line() { printf '%s\n' "$OUT" | grep -F -- "issue-$1:" | grep -qF -- "$2" || fail "$3: issue-$1 line lacks '$2' (got: $(printf '%s\n' "$OUT" | grep -F -- "issue-$1:"))"; }
+line() { grep -qF -- "$2" <<<"$(grep -F -- "issue-$1:" <<<"$OUT")" || fail "$3: issue-$1 line lacks '$2' (got: $(printf '%s\n' "$OUT" | grep -F -- "issue-$1:"))"; }
 gone() { [ ! -e "$1" ] || fail "$2: $1 still exists"; }
 there() { [ -e "$1" ] || fail "$2: $1 is gone"; }
-wt_listed() { G -C "$REPO" worktree list --porcelain | grep -qF -- "$1"; }
+wt_listed() { grep -qF -- "$1" <<<"$(G -C "$REPO" worktree list --porcelain)"; }
 branch_exists() { G -C "$REPO" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
 
 # ---------- Run A ----------
@@ -180,7 +180,7 @@ line 18 "kept issue-18: lock taken by another run" "case 18"; there "$WD/issue-1
 line 40 "kept issue-40: not a private folder" "case 40 (not a directory)"
 line 41 "kept issue-41: no worktree" "case 41 (wt is a link)"; there "$WORK/other41" "case 41"; wt_listed "other41" || fail "case 41: target record is gone"
 gone "$WD/issue-41/lock" "case 41"
-printf '%s\n' "$OUT" | grep -qE 'issue-abc|notes' && fail "case 42: names that are not issue-<n> were not ignored"
+grep -qE 'issue-abc|notes' <<<"$OUT" && fail "case 42: names that are not issue-<n> were not ignored"
 there "$WD/issue-abc" "case 42"; there "$WD/notes" "case 42"
 line 24 "removed issue-24: worktree, branch b24, folder (PR #124 merged)" "case 24 (merged before closed)"
 line 25 "kept issue-25: PR #225 is open" "case 25 (open first)"; there "$WD/issue-25/wt" "case 25"
@@ -207,7 +207,7 @@ runclean --work-dir "$WD" --only 32
 [ "$CODE" = 0 ] && [ ! -s "$WORK/err" ] || fail "run B only 32: exit $CODE or stderr"
 line 32 "removed issue-32: worktree, branch b32, folder (PR #132 merged)" "run B only 32"
 gone "$WD/issue-32" "run B only 32"
-printf '%s\n' "$OUT" | grep -qF "issue-31:" && fail "run B only 32: issue-31 was not ignored"
+grep -qF "issue-31:" <<<"$OUT" && fail "run B only 32: issue-31 was not ignored"
 there "$WD/issue-31/wt" "run B only 32"
 
 # One pass: a skipped folder and a finished folder together.
@@ -249,7 +249,7 @@ if [ ! -e "$WORK/gh/termseen-issue-27" ]; then fail "case 27: script never reach
 elif [ ! -e "$WORK/gh/termsent-issue-27" ]; then fail "case 27: fake git found no quest_cleanup.sh process to signal (ps or process-tree depth)"
 fi
 [ "$CODE" = 130 ] || fail "case 27: exit $CODE, expected 130"
-printf '%s\n' "$OUT" | grep -q '^kept issue-27: interrupted$' || fail "case 27: no interrupted line"
+grep -q '^kept issue-27: interrupted$' <<<"$OUT" || fail "case 27: no interrupted line"
 there "$WD/issue-27" "case 27"; gone "$WD/issue-27/lock" "case 27"
 rm -f "$WORK/gh/term-issue-27" "$WORK/gh/termsent-issue-27" "$WORK/gh/termseen-issue-27"
 WD="$WD_B"

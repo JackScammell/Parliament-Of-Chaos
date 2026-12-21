@@ -56,6 +56,10 @@ finish() { # status reason [extra]; prints the last line and exits
 }
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
+# text_has <text> <grep options and pattern>: 0 when a line of the text matches. It returns the status of
+# grep alone: under pipefail, a SIGPIPE to printf would turn a match into a miss (#316).
+# Not a here-string: bash 3.2 writes it to a temporary file, and the text can hold a secret.
+text_has() { local t="$1"; shift; printf '%s\n' "$t" 2>/dev/null | grep -q "$@"; return "${PIPESTATUS[1]}"; }
 
 case "$CMD" in guard|prepare|check|up|wait-lock|run|scan|status|down) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
 [ -n "$TDIR" ] && [ -d "$TDIR" ] || finish error no-trial-dir
@@ -197,13 +201,13 @@ scan_hit() { # text -> category of the first picture-scan.txt pattern it matches
     case "$cat" in ''|'#'*) continue ;; esac
     [ -n "$re" ] || continue
     if [ "$cat" = email ]; then
-      if printf '%s\n' "$text" | grep -oE -- "$re" | grep -viE '@([A-Za-z0-9-]+\.)*(example\.(com|org|net)|[A-Za-z0-9-]+\.(test|example|invalid|localhost))$' | grep -q .; then echo email; return; fi
-    elif printf '%s\n' "$text" | grep -qE -- "$re"; then echo "$cat"; return; fi
+      if [ -n "$(printf '%s\n' "$text" | grep -oE -- "$re" | grep -viE '@([A-Za-z0-9-]+\.)*(example\.(com|org|net)|[A-Za-z0-9-]+\.(test|example|invalid|localhost))$')" ]; then echo email; return; fi
+    elif text_has "$text" -E -- "$re"; then echo "$cat"; return; fi
   done < "$SCAN_PATTERNS"
 }
 printable() { # host -> the host, or <hidden>
   local h="$1"
-  if printf '%s' "$h" | grep -qE '^([A-Za-z0-9._-]{1,253}|\[[0-9A-Fa-f:.]+\])$' && [ -z "$(scan_hit "$h")" ]; then echo "$h"; else echo "<hidden>"; fi
+  if text_has "$h" -E '^([A-Za-z0-9._-]{1,253}|\[[0-9A-Fa-f:.]+\])$' && [ -z "$(scan_hit "$h")" ]; then echo "$h"; else echo "<hidden>"; fi
 }
 in_list() { # needle list
   local x
@@ -216,7 +220,7 @@ is_local() { # host (lower case)
   local h="${1%%\\*}"
   h="${h#[}"; h="${h%]}"
   case "$h" in localhost|::1|0:0:0:0:0:0:0:1|.|'(local)'|'(localdb)'|0.0.0.0) return 0 ;; esac
-  printf '%s' "$h" | grep -qE '^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' && return 0
+  text_has "$h" -E '^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' && return 0
   in_list "$h" "$ALLOW"
 }
 deny_hit() { # text -> the first deny entry it holds (substring, any case)
@@ -230,14 +234,14 @@ EOF
 DS_SCHEME_WORDS='postgres|postgresql|mysql|mariadb|sqlserver|mssql|mongodb|mongodb\+srv|redis|rediss|amqp|amqps'
 DB_TOOLS='psql|mysql|mariadb|sqlcmd|redis-cli|mongosh|pg_dump|pg_restore'
 DS_SCHEMES="(^|:)($DS_SCHEME_WORDS)\$"
-ds_name() { upper "$1" | grep -qE '(^|[^A-Z])DB|DB([^A-Z]|$)|DATABASE|SQL|MONGO|REDIS|(^|[^A-Z])PG'; }
+ds_name() { text_has "$(upper "$1")" -E '(^|[^A-Z])DB|DB([^A-Z]|$)|DATABASE|SQL|MONGO|REDIS|(^|[^A-Z])PG'; }
 
 classify() { # host ds(0|1) ctx(config|test) source
   local h="$1" ds="$2" ctx="$3" src="$4" lh
   [ -n "$h" ] || return
   lh="$(lower "$h")"
   case "$h" in *'${'*|*'$'*) add_row "<hidden>" placeholder "$src"; return ;; esac
-  if printf '%s' "$h" | grep -qE '%[^%]+%'; then add_row "<hidden>" placeholder "$src"; return; fi
+  if text_has "$h" -E '%[^%]+%'; then add_row "<hidden>" placeholder "$src"; return; fi
   deny_hit "$lh" >/dev/null && return  # the line's deny row is already there
   is_local "$lh" && return
   if in_list "$lh" "$OUTSIDE"; then
@@ -271,7 +275,7 @@ scan_line() { # line ctx source-base keyed(0|1)
     # The whole authority: a multi-host URL (host1:port,host2:port) names every host.
     h="${rest%%[/?#]*}"; case "$h" in *@*) h="${h##*@}" ;; esac
     found=1
-    if [ "$ds" = 1 ] || printf '%s' "$scheme" | grep -qE "$DS_SCHEMES|(^|:)jdbc:"; then d=1; else d=0; fi
+    if [ "$ds" = 1 ] || text_has "$scheme" -E "$DS_SCHEMES|(^|:)jdbc:"; then d=1; else d=0; fi
     while IFS= read -r piece; do
       case "$piece" in '') continue ;; '['*) piece="${piece%%]*}]" ;; *) piece="${piece%%:*}" ;; esac
       classify "$piece" "$d" "$ctx" "$src"
@@ -280,10 +284,10 @@ scan_line() { # line ctx source-base keyed(0|1)
   # Pattern 2: connection-string keys (Server=, Data Source=, Host=, ...). A libpq
   # keyword string ("host=db dbname=x") has no ';': a quoted host key, or a host key
   # on a database-tool line, also starts the scan.
-  if printf '%s' "$line" | grep -q ';' || printf '%s' "$line" | grep -qiE '(server|data source)[[:space:]]*=' \
-    || printf '%s' "$line" | grep -qiE '["'"'"'][[:space:]]*(host|hostaddr|address|addr|hostname)[[:space:]]*=' \
-    || { printf '%s' "$line" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)" \
-      && printf '%s' "$line" | grep -qiE '(^|[[:space:]"'"'"'])(host|hostaddr)[[:space:]]*='; }; then
+  if text_has "$line" ';' || text_has "$line" -iE '(server|data source)[[:space:]]*=' \
+    || text_has "$line" -iE '["'"'"'][[:space:]]*(host|hostaddr|address|addr|hostname)[[:space:]]*=' \
+    || { text_has "$line" -E "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)" \
+      && text_has "$line" -iE '(^|[[:space:]"'"'"'])(host|hostaddr)[[:space:]]*='; }; then
     while IFS= read -r tok; do
       [ -n "$tok" ] || continue
       h="${tok#*=}"; h="${h#"${h%%[![:space:]]*}"}"
@@ -302,7 +306,7 @@ scan_line() { # line ctx source-base keyed(0|1)
     done < <(printf '%s\n' "$line" | grep -oiE '(^|[;"'"'"'=[:space:]])(server|data source|hostaddr|host|address|addr|hostname)[[:space:]]*=[[:space:]]*[^;\\[:space:]"'"'"']+' | sed -E 's/^[;"'"'"'=[:space:]]//')
   fi
   # Pattern 4: host flags of database tools
-  if printf '%s' "$line" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)"; then
+  if text_has "$line" -E "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]]|\$)"; then
     while IFS= read -r tok; do
       [ -n "$tok" ] || continue
       h="$(printf '%s' "$tok" | sed -E 's/^[[:space:]]*(-h|-S|--host)[=[:space:]]*//')"
@@ -430,7 +434,7 @@ guard_variables() {
   local n v
   while IFS= read -r n; do
     [ -n "$n" ] || continue
-    if in_list "$n" "$(arg_list pass_env)" || printf '%s' "$n" | grep -qiE 'URL|URI|HOST|SERVER|DSN|CONN|DATABASE|DB_|REDIS|MONGO|AMQP|SMTP|ENDPOINT'; then
+    if in_list "$n" "$(arg_list pass_env)" || text_has "$n" -iE 'URL|URI|HOST|SERVER|DSN|CONN|DATABASE|DB_|REDIS|MONGO|AMQP|SMTP|ENDPOINT'; then
       v="${!n}"
       case "$n" in PATH|HOME|USER|LOGNAME|LANG|LC_ALL|TMPDIR|TERM|SHELL) continue ;; esac
       scan_line "$n=$v" config "env:$n" 0
@@ -450,8 +454,8 @@ guard_allow() {
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     case "$h" in localhost|::1) continue ;; esac
-    if printf '%s' "$h" | grep -qE '^[0-9.]+$|:'; then
-      printf '%s' "$h" | grep -qE '^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$|^::1$' || add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"
+    if text_has "$h" -E '^[0-9.]+$|:'; then
+      text_has "$h" -E '^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$|^::1$' || add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"
       continue
     fi
     if command -v getent >/dev/null 2>&1; then ans="$(getent hosts "$h" 2>/dev/null | awk '{print $1}')"
@@ -459,7 +463,7 @@ guard_allow() {
     else add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"; continue; fi
     while IFS= read -r a; do
       [ -n "$a" ] || continue
-      printf '%s' "$a" | grep -qE '^127\.|^::1$' || { add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"; break; }
+      text_has "$a" -E '^127\.|^::1$' || { add_row "$(printable "$h")" allow-not-local "charter:trial.allow_hosts"; break; }
     done <<EOF
 $ans
 EOF
@@ -734,10 +738,10 @@ $(tesseract "$png" stdout 2>/dev/null)"; fi
   local cat; cat="$(scan_hit "$text")"
   [ -n "$cat" ] && held "$cat"
   deny_hit "$text" >/dev/null && held deny
-  printf '%s\n' "$text" | grep -qE '[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]*@' && held url-credentials
-  printf '%s\n' "$text" | grep -qiE "($DS_SCHEME_WORDS|jdbc:[a-z]+)://" && held data-store
-  printf '%s\n' "$text" | grep -qiE '(^|[;"'"'"'=[:space:]])(server|data source)[[:space:]]*=[^;]+;|(^|[;"'"'"'[:space:]])(host|address|addr|hostname)[[:space:]]*=[^;]+;' && held connection-string
-  printf '%s\n' "$text" | grep -qE "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]].*)?[[:space:]](-h|-S|--host)" && held data-store
+  text_has "$text" -E '[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]*@' && held url-credentials
+  text_has "$text" -iE "($DS_SCHEME_WORDS|jdbc:[a-z]+)://" && held data-store
+  text_has "$text" -iE '(^|[;"'"'"'=[:space:]])(server|data source)[[:space:]]*=[^;]+;|(^|[;"'"'"'[:space:]])(host|address|addr|hostname)[[:space:]]*=[^;]+;' && held connection-string
+  text_has "$text" -E "(^|[^A-Za-z0-9_-])($DB_TOOLS)([[:space:]].*)?[[:space:]](-h|-S|--host)" && held data-store
   echo pass > "$res"
   finish pass clean
 }

@@ -157,6 +157,8 @@ done
 # pictures.sh keeps its own copy of safe_dir (each script runs on its own); the copies must match.
 body_of() { sed -n '/^safe_dir() {/,/^}/p' "$1" | sed '1s/ *#.*$//'; }
 if [ -n "$(body_of "$PICS")" ] && [ "$(body_of "$PICS")" = "$(body_of "$ROOT/src/trial/trial.sh")" ]; then ok; else bad "safe_dir: the pictures.sh copy matches trial.sh"; fi
+# text_has is a copy in each script too (#316); the one-line copies must be equal.
+if [ "$(grep -c '^text_has() {' "$PICS")" = 1 ] && [ "$(grep -c '^text_has() {' "$ROOT/src/trial/trial.sh")" = 1 ] && [ "$(grep '^text_has() {' "$PICS")" = "$(grep '^text_has() {' "$ROOT/src/trial/trial.sh")" ]; then ok; else bad "text_has: the pictures.sh copy matches trial.sh"; fi
 new_case; chmod 777 "$T"; pics "$PICS" publish "$R" 12; last_is "unsafe: a world-writable trial folder" "PICTURES publish error unsafe-trial-dir"; chmod 700 "$T"
 [ "$(cat "$G/body")" = "$BODY_BEFORE" ] && ok || bad "unsafe: the body is unchanged"
 
@@ -186,8 +188,26 @@ push with no filter|on:\n  push:\n  pull_request:|PICTURES publish local release
 star tags|on:\n  push:\n    tags: ['*']|PICTURES publish local release-events:ci.yml
 c tags|on:\n  push:\n    tags:\n      - 'c*'|PICTURES publish local release-events:ci.yml
 v tags (worktree-only trigger ignored)|on:\n  push:\n    branches: [main]\n    tags: ['v*']|PICTURES publish ok uploaded=1
+short tag list, trailing empty item|on:\n  push:\n    tags: ['v1', ]|PICTURES publish local release-events:ci.yml
+short tag list, one blank item|on:\n  push:\n    tags: [ ]|PICTURES publish local release-events:ci.yml
+block tag list, empty last item|on:\n  push:\n    tags:\n      - 'v1'\n      -|PICTURES publish local release-events:ci.yml
+empty tag list|on:\n  push:\n    tags: []|PICTURES publish ok uploaded=1
 EOF
 grep -qE '^release create chaos-trial --target main ' "$G/log" && ok || bad "fallback: tags the default branch"
+# #316: a long workflow file (at least 160 KB). A quiet grep that quits at the first match must not
+# turn a match into a miss. The long files are made once, outside the table above.
+awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "# comment line number %d of a long workflow file\n", i }' > "$WORK/long-comments.txt"
+awk 'BEGIN { for (i = 1; i <= 10000; i++) printf "      - '"'"'v1.%d'"'"'\n", i }' > "$WORK/long-tags.txt"
+long_wf() { # name head-text filler-file want
+  new_case; touch "$G/fail-commit"; { printf '%b\n' "$2"; cat "$3"; } > "$G/wf/ci.yml"
+  mkdir -p "$C/wt/.github/workflows"; printf 'on: release\n' > "$C/wt/.github/workflows/local-only.yml"
+  pics "$PICS" publish "$R" 12; last_is "fallback long: $1" "$4"
+}
+long_wf "on release, then comments" 'on: release' "$WORK/long-comments.txt" "PICTURES publish local release-events:ci.yml"
+long_wf "tags-ignore, then comments" 'on:\n  push:\n    branches: [main]\n    tags-ignore: ['"'"'v*'"'"']' "$WORK/long-comments.txt" "PICTURES publish local release-events:ci.yml"
+long_wf "push with no filter, then comments" 'on:\n  push:\n  pull_request:' "$WORK/long-comments.txt" "PICTURES publish local release-events:ci.yml"
+long_wf "c tags first, then many v tags" 'on:\n  push:\n    tags:\n      - '"'"'c*'"'"'' "$WORK/long-tags.txt" "PICTURES publish local release-events:ci.yml"
+long_wf "control: push with branches, then comments" 'on:\n  push:\n    branches: [main]' "$WORK/long-comments.txt" "PICTURES publish ok uploaded=1"
 # A name with a space is read whole, never split into another (clean) file name.
 new_case; touch "$G/fail-commit"; printf 'on:\n  push:\n    branches: [main]\n' > "$G/wf/ci.yml"; printf 'on: release\n' > "$G/wf/x ci.yml"
 pics "$PICS" publish "$R" 12; last_is "fallback: name with a space" "PICTURES publish local release-events:x ci.yml"
