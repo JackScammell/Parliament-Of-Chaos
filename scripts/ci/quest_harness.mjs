@@ -52,7 +52,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
 const P = new Function(`${above}
-return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, cleanMergeOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev }`)()
+return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, cleanMergeOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, botClass, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -693,6 +693,19 @@ const MD = (allowed, trial) => P.mergeDecision({ charter: Object.assign(RC({ mer
 check('mergeDecision trial: merge.allowed false and an old trial -> empty reason', JSON.stringify(MD(false, { status: 'pass', head: 'b'.repeat(40) })) === JSON.stringify({ merge: false, why: '' }))
 const mdLim = blocks_merge => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true, when: ['plain_approve', 'known_limits'] } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [{ id: 'KL-1', severity: 'medium', kind: 'out-of-scope', blocks_merge }], trial: { status: 'pass', head: 'a'.repeat(40) }, head: 'a'.repeat(40) })
 check('mergeDecision: a Medium limit with blocks_merge needs a person, one without does not (#157)', !mdLim(true).merge && /needs a person/.test(mdLim(true).why) && mdLim(false).merge)
+// #321: a clean NO-FINDINGS answer is an approval; one that lists findings, or gives no list, is not.
+{
+  const B = RC({}).charter.bot
+  const one = [{ severity: 'medium', what: 'x' }]
+  check('botClass #321: NO-FINDINGS with an empty list -> approve', P.botClass('NO-FINDINGS', B, []) === 'approve')
+  check('botClass #321: NO-FINDINGS with one finding -> changes', P.botClass('NO-FINDINGS', B, one) === 'changes')
+  check('botClass #321: NO-FINDINGS with a missing list -> changes', P.botClass('NO-FINDINGS', B) === 'changes' && P.botClass('NO-FINDINGS', B, undefined) === 'changes')
+  check('botClass #321: NO-FINDINGS with a null list -> changes', P.botClass('NO-FINDINGS', B, null) === 'changes')
+  check('botClass #321: NO-FINDINGS in notes_tokens -> notes (charter first)', P.botClass('NO-FINDINGS', Object.assign({}, B, { notes_tokens: ['NO-FINDINGS'] }), []) === 'notes')
+  check('botClass #321: NO-FINDINGS as approve_token -> approve with findings (charter first)', P.botClass('NO-FINDINGS', Object.assign({}, B, { approve_token: 'NO-FINDINGS' }), one) === 'approve')
+  const mdNf = P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true, when: ['plain_approve', 'known_limits'] } }).charter, { trial: { mode: 'checks' } }), reason: 'known-limits', verdict: 'NO-FINDINGS', botRound: 1, files: ['src/a.js'], limits: [], trial: { status: 'pass', head: 'a'.repeat(40) }, head: 'a'.repeat(40) })
+  check('mergeDecision #321: known-limits with NO-FINDINGS -> no merge, needs a person', !mdNf.merge && mdNf.why === 'bot NO-FINDINGS: needs a person', mdNf)
+}
 
 // ---------- #162: headCheck, the only place that judges a head ----------
 {
@@ -1682,6 +1695,19 @@ const cases_ = [
     const c = await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('REJECT', [])]])
     check('changes empty: runs to bot-cap', c.q(1).stop_reason === 'bot-cap' && c.has(/bot wait 2$/), c.q(1))
     check('changes empty: the push prompt posts "/council --force"', c.find(/bot r1: push$/).prompt.includes('"/council --force"'), c.find(/bot r1: push$/).prompt)
+  }],
+  // #321: a clean NO-FINDINGS answer is an approval. A NO-FINDINGS answer with findings, or with no list, is not.
+  ['bot: NO-FINDINGS with an empty list -> approved; with findings or no list -> not an approval', async () => {
+    const a = await run(ONE, MERGE, [[/bot read \d+$/, bot('NO-FINDINGS', [])]])
+    check('NO-FINDINGS empty: merged in round 1, no triage, push or second wait', a.q(1).result === 'merged' && !a.has(/triage|: push|bot wait 2$/), a.q(1))
+    const ap = a.find(/bot read 1$/).prompt
+    check('NO-FINDINGS empty: the read prompt asks for an empty list only after a full read', ap.includes('an empty list only when you read the whole review body and all its inline comments and they hold no finding'), ap)
+    check('NO-FINDINGS empty: the read prompt lets the agent leave findings out', ap.includes('leave findings out'), ap)
+    const b = await run(ONE, MERGE, [[/bot read \d+$/, bot('NO-FINDINGS', k => (k === 1 ? [BF('Problem one', 'medium')] : []))]])
+    check('NO-FINDINGS with a finding: triage and a second wait run, then approved', b.has(/triage$/) && b.has(/bot wait 2$/) && b.q(1).result === 'merged', b.calls.map(c => c.label))
+    const c = await run(ONE, MERGE, [[/bot read \d+$/, bot('NO-FINDINGS', undefined)]])
+    check('NO-FINDINGS with no list: no approval, no merge', c.q(1).stop_reason === 'bot-cap' && !c.has(/after: merge$/), c.q(1))
+    check('NO-FINDINGS with no list: the push prompt posts "/council --force"', c.find(/bot r1: push$/).prompt.includes('"/council --force"'), c.calls.map(x => x.label))
   }],
   ['merge.max_bot_rounds 2, APPROVE in round 2 -> merged', async () => {
     const r = await run(ONE, { merge: { allowed: true, max_bot_rounds: 2 } }, [[/bot read \d+$/, bot('APPROVE', [], 2)]])
