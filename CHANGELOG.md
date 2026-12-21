@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest: the local check skips the slow trial tests when no file that they read changed (#322).** The charter now calls `scripts/ci/trial_if_needed.sh` for `trial_fixture.sh` and `pictures_fixture.sh`. It asks `trial_needed.sh --worktree origin/main`, which also sees changes that are not committed yet. It runs the test when the rule cannot decide. A path that git puts in quotes now gives `run`. This changes the charter, so a person merges it. After the merge, run `/chaos:quest <n> --sync-only` on each open quest pull request before any other quest step on it (sync a stacked parent first). A branch without the wrapper fails these two checks with exit 127.
+
 ### Fixed
 
 - **/chaos:quest: a clean review bot answer counts as an approval (#321).** A bot verdict of `NO-FINDINGS` with an empty findings list now ends the bot stage as `approved`, with no extra bot rounds, and can merge under `merge.when: [plain_approve]`. A `NO-FINDINGS` answer that lists findings, or gives no readable list, is still handled as a change request. A charter that names `NO-FINDINGS` as a token keeps the rule of that token. The bot read prompt now asks for an empty list only after the whole review was read.
