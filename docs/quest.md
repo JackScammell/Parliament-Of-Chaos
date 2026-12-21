@@ -140,7 +140,8 @@ repository, so no charter key changes it. In short:
 - No result: one fresh re-dispatch (for a grumpy reviewer, a fallback: see
   below). Still no result counts as changes. Silence is never a pass.
 - The bot's verdicts map the same way: `bot.approve_token` is approve, a
-  verdict in `bot.notes_tokens` is notes, and any other verdict is changes.
+  verdict in `bot.notes_tokens` is notes, `NO-FINDINGS` with an empty findings
+  list is approve (#321), and any other verdict is changes.
 - **A loop passes** when every reviewer approves (`all-approve`), or when every
   finding left repeats a Known limits entry from an **earlier** round
   (`known-limits-only`). A `REJECT` with no findings, or no result, never
@@ -642,7 +643,9 @@ In the bot loop, after each bot review, in this order:
    after no bot run started writes one log line with the reason: no re-run was
    allowed (no review count, round cap, same head or re-run already used), or
    the re-run comment was not posted (or the re-run step gave no result).
-2. Bot approve → `approved`. Go to After.
+2. Bot approve, or `NO-FINDINGS` with no findings → `approved`. Go to After. A
+   `NO-FINDINGS` answer that lists findings, or gives no readable list, is handled as
+   a change request (#321).
 3. Every bot finding repeats an earlier Known limits entry → reply on each
    thread, then `known-limits`. A notes verdict with no findings also stops
    here. Every finding that triage or the fix step records as a Known limit,
@@ -660,7 +663,11 @@ In the bot loop, after each bot review, in this order:
 - the pull request was not built on default answers (no `chaos:quest defaults` marker in the body; under `build_on_defaults` a marker that cannot be read also blocks the merge) (#172);
 - the stop reason is `approved` (and `plain_approve` is in `merge.when`), or it
   is `known-limits`, `known_limits` is in `merge.when`, and the last bot verdict
-  is approve or a notes verdict. A bot `REJECT` never leads to a merge;
+  is approve or a notes verdict. The stop reason `approved` includes a
+  `NO-FINDINGS` verdict with an empty findings list. A last bot verdict of
+  `REJECT`, or of `NO-FINDINGS` with findings or with no readable list, never leads
+  to a merge. A charter that lists `NO-FINDINGS` in `bot.notes_tokens` or as
+  `bot.approve_token` uses the rule of that token;
 - the bot round is at most `merge.max_bot_rounds`, when that is set;
 - the pull request does not touch `.github/charter.yml`, `.github/workflows/**`,
   a `CODEOWNERS` file, `.claude-plugin/**` or `LEXICON.md`;
@@ -1474,15 +1481,15 @@ is reserved for a later command. The `trial` keys are in
 | `bot.workflow` | `review-bot.yml` | The bot's workflow file. Letters, digits, `.`, `_`, `/` and `-` only. It must not start with `.`, `/` or `-` and must not hold `..`. Any other value gives a warning and the default. |
 | `bot.author` | `github-actions[bot]` | The login that posts the bot reviews. A GitHub login: letters, digits and single hyphens between them (not at the start or end), with an optional `[bot]` ending. Any other value gives a warning and the default. |
 | `bot.round_regex` | `Review bot` | A bot review body matches this. |
-| `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. With `--charter` and no base charter, the default applies. |
-| `bot.approve_token` | `APPROVE` | The approve verdict. |
+| `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. A built-in rule counts `NO-FINDINGS` with an empty findings list as approve; a charter token wins over it (#321). With `--charter` and no base charter, the default applies. |
+| `bot.approve_token` | `APPROVE` | The approve verdict. `NO-FINDINGS` with an empty findings list is also approve, unless the charter names `NO-FINDINGS` as a token (#321). |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
 | `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
 | `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head; the bot must accept that suffix. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
 | `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. |
-| `merge.when` | `[plain_approve]` | `plain_approve` and/or `known_limits`. |
+| `merge.when` | `[plain_approve]` | `plain_approve` and/or `known_limits`. `plain_approve` includes a `NO-FINDINGS` verdict with an empty findings list. |
 | `merge.max_bot_rounds` | `null` | No merge after this bot round. `null` = no limit. |
 | `merge.method` | `merge` | `merge`, `squash` or `rebase`. |
 | `after.request_review` | `[]` | Logins to request when the quest hands over. |
