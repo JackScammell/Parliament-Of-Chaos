@@ -1057,7 +1057,7 @@ same for the whole run. Display only (#183).
          (`stopped` for a person stop, else `error`), the stop reason and the
          flagged step labels only. Every other value shows as `unknown`.
 
-   A resumed run posts a new log. `/chaos:moot` reads the newest one. See
+   A resumed run posts a new log. `/chaos:moot` takes the outcome from the newest one and counts each log in the window as one run. See
    "Quest log" in `docs/quest.md`.
 2a. **Ward pass** (#121). Run this only when `ward.enabled` (step 2 item 5) is
    true, and not with `--dry-run`. For each quest that ran, write its `ward` list to
