@@ -327,8 +327,9 @@ check('versionDiffOk: target equal to theirs needs an empty diff', P.versionDiff
   const good = { base_sha: H, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md'], from_base: ['docs/x.md'], changed_vs_base: ['src/a.js'] }
   const co = o => P.cleanMergeOk(Object.assign({}, good, o))
   check('cleanMergeOk: a good report passes', co({}) && P.cleanMergeOk(Object.assign({}, good, { versions: [{ path: PJ_, fork: '1.0.0', ours: '1.0.1', theirs: '1.0.0' }] })))
-  for (const [name, o] of [['a short base_sha', { base_sha: 'main' }], ['from_base outside base_files', { from_base: ['src/q.js'] }], ['changed_vs_base outside pr_files', { changed_vs_base: ['src/q.js'] }], ['a missing from_base', { from_base: undefined }], ['a missing changed_vs_base', { changed_vs_base: undefined }], ['a version row that both sides changed', { versions: [{ path: PJ_, fork: '1.0.0', ours: '1.0.1', theirs: '1.0.2' }] }]])
+  for (const [name, o] of [['a short base_sha', { base_sha: 'main' }], ['from_base outside base_files', { from_base: ['src/q.js'] }], ['changed_vs_base outside pr_files', { changed_vs_base: ['src/q.js'] }], ['a missing from_base', { from_base: undefined }], ['a missing changed_vs_base', { changed_vs_base: undefined }], ['a clean report that names a conflicted file', { files: ['src/a.js'] }], ['a version row that both sides changed', { versions: [{ path: PJ_, fork: '1.0.0', ours: '1.0.1', theirs: '1.0.2' }] }]])
     check(`cleanMergeOk: ${name} fails`, !co(o))
+  check('cleanMergeOk: an empty files list passes', co({ files: [] }))
   check('cleanMergeOk: null fails', !P.cleanMergeOk(null))
 }
 check('versionDiffOk: toml and VERSION files', P.versionDiffOk('pyproject.toml', ['-version = "1.0.0"', '+version = "1.1.0"'], '1.0.0', '1.1.0') && !P.versionDiffOk('pyproject.toml', ['+requests = "2.0.0"'], '1.0.0', '2.0.0') && P.versionDiffOk('VERSION', ['-1.0.0', '+1.1.0'], '1.0.0', '1.1.0'))
@@ -2435,6 +2436,7 @@ const cases_ = [
       ['clean merge: changed_vs_base outside the PR files', [onceSync(Object.assign({}, SYM, { changed_vs_base: ['src/q.js'] }))], 'sync-failed', true, null],
       ['clean merge: changed_vs_base holds a base-only file', [onceSync(Object.assign({}, SYM, { changed_vs_base: ['docs/x.md'] }))], 'sync-failed', true, null],
       ['clean merge: no changed_vs_base', [onceSync(Object.assign({}, SYM, { changed_vs_base: undefined }))], 'sync-failed', true, null],
+      ['clean merge: a conflicted file in the report', [onceSync(Object.assign({}, SYM, { files: ['src/a.js'] }))], 'sync-failed', true, null],
       ['resolve returns conflict, clean false', [onceSync(SYC), [/sync: resolve$/, Object.assign({}, SYR, { state: 'conflict', files: ['CHANGELOG.md'], clean: false })]], 'merge-conflict', false, 'mid-merge'],
       ['resolve with an empty version diff', R({ version_diff: [{ path: SYPJ, lines: [] }] }), 'merge-conflict', true, null],
       ['resolve deletes the version line only', R({ version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.2",'] }] }), 'merge-conflict', true, null],
