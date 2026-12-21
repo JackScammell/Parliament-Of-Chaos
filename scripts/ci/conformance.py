@@ -46,7 +46,7 @@ Checks (see --list-checks):
                              blocking-eligibility caps summary; and (#227) a
                              turn plan that matches the reviewer maxTurns
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
-                             10, 11, 12, 13, 15, 16, 18, 19 and 20 are replayed against the
+                             10, 11, 12, 13, 15, 16, 18, 19, 20 and 22 are replayed against the
                              committed probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
@@ -115,9 +115,10 @@ Checks (see --list-checks):
                              bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1 and
-                             bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1,
+                             bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1 and
+                             bash "$SCRIPT_DIR/changelog_fixture.sh" || FAIL=1,
                              each before the final exit "$FAIL" line, so CI runs
-                             the moot, ward, findings, notes and dungeon tests
+                             the moot, ward, findings, notes, dungeon and changelog tests
  15. command-agents        — (#228) every commands/*.md `agent:` line is
                              `chaos:<name>` and agents/<name>.md exists, so a
                              forked command loads its named agent; a command
@@ -172,6 +173,10 @@ Checks (see --list-checks):
                              names mergeable, CONFLICTING, UNKNOWN,
                              already-merged and --sync-only, and prints
                              nothing when no PR is CONFLICTING
+ 22. changelog-entries     — (#323) changelog.d/ passes `changelog.py check`
+                             (marker line, entry names, types, text), and the
+                             Unreleased section of CHANGELOG.md holds no lines:
+                             a new entry goes in changelog.d/<issue>.<type>.md
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -509,6 +514,8 @@ BOM_SCAN_GLOBS = (
     "scripts/ci/**/*.py",
     "scripts/ci/**/*.sh",
     "src/dungeon/**/*.py",
+    "src/changelog/*.py",
+    "changelog.d/*.md",
     "scripts/ci/fixtures/dungeon_*.json",
     "scripts/ci/fixtures/*.txt",
     "scripts/measure/**/*.py",
@@ -1349,6 +1356,8 @@ def check_single_source(root: Path, rep: Report) -> None:
             continue
         if relpath == SINGLE_SOURCE or relpath in HISTORICAL_OK:
             continue
+        if relpath.parts[0] == "changelog.d" and relpath.name != "README.md":
+            continue  # #323: an entry file is history, like CHANGELOG.md
         if path.resolve() == self_path or relpath == Path("scripts/ci/conformance.py"):
             continue  # this linter names its own patterns
         try:
@@ -1892,6 +1901,7 @@ def _replay_fixture_chain_probes(rep: Report) -> None:
         "findings": 'bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1',
         "notes": 'bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1',
         "dungeon": 'bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1',
+        "changelog": 'bash "$SCRIPT_DIR/changelog_fixture.sh" || FAIL=1',
     }
     end = 'exit "$FAIL"'
 
@@ -1947,6 +1957,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_gate_trial_split_probes(rep)
     _replay_log_notes_probes(rep)
     _replay_quest_flag_step_probes(rep)
+    _replay_changelog_probes(root, rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -3000,13 +3011,14 @@ CHAIN_CALLS = (
     ("findings", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
     ("notes_checklist", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/notes_checklist_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
     ("dungeon", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/dungeon_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("changelog", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/changelog_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
 )
 CHAIN_EXIT = re.compile(r'^[ \t]*exit[ \t]+"\$FAIL"[ \t]*$', re.MULTILINE)
 
 
 def check_fixture_chain(root: Path, rep: Report) -> None:
     """#131, #121, #122, #229, #125: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh,
-    findings_fixture.sh, notes_checklist_fixture.sh and dungeon_fixture.sh, each live and
+    findings_fixture.sh, notes_checklist_fixture.sh, dungeon_fixture.sh and changelog_fixture.sh, each live and
     before the final exit line, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
@@ -3930,6 +3942,82 @@ def check_quest_sync_only(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 22 — changelog-entries (#323)
+# --------------------------------------------------------------------------
+CHANGELOG_TOOL = Path("src") / "changelog" / "changelog.py"
+
+
+def load_changelog_tool(root: Path):
+    """changelog.py, loaded by path, as load_quest_contracts loads its module. Returns (module, error)."""
+    import importlib.util
+    try:
+        spec = importlib.util.spec_from_file_location("changelog_tool", root / CHANGELOG_TOOL)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except (OSError, ImportError, SyntaxError, AttributeError) as exc:
+        return None, f"{CHANGELOG_TOOL} cannot be loaded: {exc}"
+    return mod, ""
+
+
+def changelog_entries_errors(tool, root: Path) -> list:
+    """The entry files must pass `check`, and Unreleased must hold no lines (Q1 of #323)."""
+    errs = [(str(Path("changelog.d")), e) for e in tool.check_errors(root)]
+    try:
+        if tool.unreleased_has_content(root):
+            errs.append(("CHANGELOG.md", "the Unreleased section has content: move these lines from Unreleased to changelog.d/<issue>.<type>.md"))
+    except tool.Refused as exc:
+        errs += [("CHANGELOG.md", e) for e in exc.errors]
+    return errs
+
+
+def check_changelog_entries(root: Path, rep: Report) -> None:
+    """#323 (check 22): see the header."""
+    tool, err = load_changelog_tool(root)
+    if tool is None:
+        rep.error(str(CHANGELOG_TOOL), err)
+        return
+    for where, msg in changelog_entries_errors(tool, root):
+        rep.error(where, msg)
+
+
+def _replay_changelog_probes(root: Path, rep: Report) -> None:
+    """Check 22's detector, and the history rule of check 6 for an entry file."""
+    tool, err = load_changelog_tool(root)
+    if tool is None:
+        rep.error("check 22 probe", err)
+        return
+    marker = tool.MARKER
+    clean = "# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-01-01\n"
+    cases = (
+        ("a good folder", clean, marker, {"1.fixed.md": "- x\n"}, 0),
+        ("no marker line", clean, "# no marker\n", {"1.fixed.md": "- x\n"}, 1),
+        ("a bad entry name", clean, marker, {"Bad.fixed.md": "- x\n"}, 1),
+        ("lines under Unreleased", clean.replace("[Unreleased]\n", "[Unreleased]\n\n### Fixed\n\n- y\n"), marker, {}, 1),
+    )
+    for name, cl, readme, files, want in cases:
+        with tempfile.TemporaryDirectory(prefix="conformance-c22-") as tmp:
+            t = Path(tmp)
+            (t / "changelog.d").mkdir()
+            (t / "CHANGELOG.md").write_text(cl, encoding="utf-8")
+            (t / "changelog.d" / "README.md").write_text(readme, encoding="utf-8")
+            for fname, text in files.items():
+                (t / "changelog.d" / fname).write_text(text, encoding="utf-8")
+            got = len(changelog_entries_errors(tool, t))
+            if got != want:
+                rep.error("check 22 probe", f"changelog-entries drift on {name}: expected {want} error(s), got {got}")
+    floor = "- uses v2.1.128 or later\n"
+    for fname, want in (("1.fixed.md", 0), ("README.md", 1)):
+        with tempfile.TemporaryDirectory(prefix="conformance-c6-") as tmp:
+            t = Path(tmp)
+            (t / "changelog.d").mkdir()
+            (t / "changelog.d" / fname).write_text(floor.replace("v2.1.128", "2.1.128"), encoding="utf-8")
+            sub = Report()
+            check_single_source(t, sub)
+            if sub.count("WARN") != want:
+                rep.error("check 22 probe", f"single-source drift on changelog.d/{fname}: expected {want} warning(s), got {sub.count('WARN')}")
+
+
+# --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
 
@@ -3946,13 +4034,13 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19 and 20 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19, 20 and 22 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon) before the final exit line", check_fixture_chain),
+    ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon, changelog) before the final exit line", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
     ("quest-early-questions", "the quest command asks early questions, keeps the lock, checks the plan before a relaunch and sends answers with ids", check_quest_early_questions),
@@ -3960,6 +4048,7 @@ CHECKS = [
     ("log-notes-route", "review-contract.md routes log-the-notes requests to /chaos:log-notes, and the command description holds the phrase", check_log_notes_route),
     ("quest-flag-step", "quest step 9 passes --flagged, posts with gh pr comment --body-file, never copies the reason; the Quest log row lists Bash(gh pr comment:*)", check_quest_flag_step),
     ("quest-sync-only", "the quest command documents --sync-only and prints the PRs in conflict at the end of a run", check_quest_sync_only),
+    ("changelog-entries", "changelog.d/ passes changelog.py check and CHANGELOG.md has nothing under Unreleased", check_changelog_entries),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 
