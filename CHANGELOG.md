@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **/chaos:quest: the local check skips the slow trial tests when no file that they read changed (#322).** The charter now calls `scripts/ci/trial_if_needed.sh` for `trial_fixture.sh` and `pictures_fixture.sh`. It asks `trial_needed.sh --worktree origin/main`, which also sees changes that are not committed yet. It runs the test when the rule cannot decide. A path that git puts in quotes now gives `run`. This changes the charter, so a person merges it; sync open quest branches first with `/chaos:quest <n> --sync-only`.
+
 ### Fixed
 
 - **/chaos:trial: the screenshot scan and the release-event check no longer miss a match in long text (#316).** A quiet `grep` that stops at the first match could make `printf` fail with SIGPIPE, and `pipefail` then read the match as a miss. A page of about 160 KB with a made-up token near the start passed the scan. `src/trial/trial.sh` and `src/trial/pictures.sh` now use one `text_has` helper that returns the status of `grep` alone. If you published trial screenshots of long pages from a public repository with an earlier version, check them, run `pictures.sh delete <pr>` for each picture that holds a secret or personal data, and rotate the secret.
