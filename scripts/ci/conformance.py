@@ -3983,8 +3983,11 @@ def check_changelog_entries(root: Path, rep: Report) -> None:
         js = (root / "src" / "workflows" / "quest.js").read_text(encoding="utf-8")
     except OSError:
         return
-    if "(" + "|".join(tool.TYPES) + ")" not in js:
-        rep.error("src/workflows/quest.js", "CHANGELOG_ENTRY must list the types of changelog.py in the same order: " + "|".join(tool.TYPES))
+    stem = r"[a-z0-9][a-z0-9-]*\.(" + "|".join(tool.TYPES) + r")\.md"
+    if stem not in tool.NAME_RE.pattern.replace("([a-z0-9][a-z0-9-]*)", "[a-z0-9][a-z0-9-]*", 1):
+        rep.error(str(CHANGELOG_TOOL), "NAME_RE must be the name pattern of check 22: " + stem)
+    if stem + "$" not in js:
+        rep.error("src/workflows/quest.js", "CHANGELOG_ENTRY must use the same name pattern and types as changelog.py: " + stem)
 
 
 def _replay_changelog_probes(root: Path, rep: Report) -> None:

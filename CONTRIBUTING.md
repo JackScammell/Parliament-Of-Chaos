@@ -423,7 +423,7 @@ Commands live in 15 categories declared in `commands/manifest.yaml`: `agent-invo
 
 ### Changelog entries
 
-Do not edit the Unreleased section of `CHANGELOG.md`. Add a file `changelog.d/<issue>.<type>.md` for each change. The rules and an example are in [`changelog.d/README.md`](changelog.d/README.md). The release step (`/cut-release`) joins the files into `CHANGELOG.md` with `src/changelog/changelog.py`. That script needs Python 3.9 or later.
+Do not edit the Unreleased section of `CHANGELOG.md`. Add a file `changelog.d/<issue>.<type>.md` for each change. The rules and an example are in [`changelog.d/README.md`](changelog.d/README.md). The release step (`/cut-release`) joins the files into `CHANGELOG.md` with `src/changelog/changelog.py`. That script needs Python 3.8 or later.
 
 Check 22 of `conformance.py` fails when an entry file is not valid or when Unreleased holds lines. If check 22 fails on `main`, a pull request that was green before #323 added its lines to Unreleased. Open one small pull request that moves these lines to an entry file.
 

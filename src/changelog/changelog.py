@@ -10,7 +10,7 @@ files (and any lines under Unreleased) into one release section of CHANGELOG.md,
 then deletes the entry files. Entry-file mode is on only when the first line of
 changelog.d/README.md is the marker line.
 
-No network, no git, no shell. Standard library only; runs on Python 3.9 and later.
+No network, no git, no shell. Standard library only; runs on Python 3.8 and later.
 Exit codes: 0 ok, 1 refused (nothing changed), 2 bad command line.
 """
 from __future__ import annotations
@@ -45,6 +45,15 @@ def _is_link(path):
     return os.path.islink(path)
 
 
+def _read(path, rel):
+    """Read a file and close it. A read error is a refusal, not a traceback."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError as exc:
+        raise Refused(["%s: cannot read the file: %s" % (rel, exc.strerror or exc)])
+
+
 def entry_files(root):
     """Return (entries, errors). An entry is (name, type, path, items)."""
     errors, entries = [], []
@@ -59,7 +68,7 @@ def entry_files(root):
         errors.append("changelog.d/README.md is missing or is a symlink")
     else:
         try:
-            first = open(readme, "rb").read().decode("utf-8").split("\n", 1)[0]
+            first = _read(readme, "changelog.d/README.md").decode("utf-8").split("\n", 1)[0]
         except UnicodeDecodeError:
             first = None
         if first != MARKER:
@@ -79,7 +88,7 @@ def entry_files(root):
         if not m:
             errors.append("%s: the name must be <name>.<type>.md with a type of %s" % (rel, ", ".join(TYPES)))
             continue
-        raw = open(path, "rb").read()
+        raw = _read(path, rel)
         if not raw.strip():
             errors.append("%s: the file is empty" % rel)
             continue
@@ -192,7 +201,7 @@ def read_changelog(root):
     path = os.path.join(root, "CHANGELOG.md")
     if _is_link(path) or not os.path.isfile(path):
         raise Refused(["CHANGELOG.md is missing or is a symlink"])
-    raw = open(path, "rb").read()
+    raw = _read(path, "CHANGELOG.md")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -456,11 +465,26 @@ def do_join(root, version, date, dry):
             fh = open(tmp, "xb")
         except FileExistsError:
             raise Refused(["the temporary file already exists: " + tmp])
-        with fh:
-            fh.write("\n".join(new).encode("utf-8"))
-        os.replace(tmp, path)
-    for _, _, p, _ in entries:
-        os.unlink(p)
+        except OSError as exc:
+            raise Refused(["cannot write the temporary file %s: %s" % (tmp, exc.strerror or exc)])
+        try:
+            with fh:
+                fh.write("\n".join(new).encode("utf-8"))
+            os.replace(tmp, path)
+        except OSError as exc:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise Refused(["cannot write CHANGELOG.md, nothing changed: %s" % (exc.strerror or exc)])
+    left = []
+    for n, t, p, _ in entries:
+        try:
+            os.unlink(p)
+        except OSError:
+            left.append("changelog.d/%s.%s.md" % (n, t))
+    if left:
+        raise Refused(["CHANGELOG.md was updated, but these entry files were not deleted: %s; delete them by hand" % ", ".join(left)])
     if n_join or entries:
         out.append("added %d item(s) to [%s]; deleted %d entry file(s)" % (added, version, len(entries)))
     return out, warns

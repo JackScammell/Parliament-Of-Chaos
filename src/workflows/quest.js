@@ -290,7 +290,7 @@ function fixScope(result, files) {
 // commands/, agents/ and .claude/rules/ files are behaviour in this repository.
 // #225: every file that docsOnly() accepts (DOCS_TEXT below) must stay non-code here too; the harness checks it.
 // #323: a changelog entry file in the root changelog.d/ counts like the root CHANGELOG.md; changelog.d/README.md stays code.
-// CHANGELOG_ENTRY must match NAME_RE in src/changelog/changelog.py (conformance check 22 compares the types).
+// CHANGELOG_ENTRY must match NAME_RE in src/changelog/changelog.py (conformance check 22 compares the name pattern and the types).
 const CHANGELOG_ENTRY = /^changelog\.d\/[a-z0-9][a-z0-9-]*\.(added|changed|deprecated|removed|fixed|security)\.md$/
 const NON_CODE = [
   /^CHANGELOG\.md$/, CHANGELOG_ENTRY, /^README[^/]*\.md$/, /^docs\//,

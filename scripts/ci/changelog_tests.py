@@ -183,13 +183,13 @@ tool.os.replace = boom
 try:
     tool.do_join(d, "1.2.0", "2026-02-02", False)
     failed = False
-except OSError:
+except tool.Refused:
     failed = True
 finally:
     tool.os.replace = real
 left = [n for n in snap(d) if ".tmp-" in n]
 for n in left: os.unlink(os.path.join(d, n))
-ok(failed and os.path.exists(d + "/changelog.d/1.fixed.md") and cl(d) == BASE, "write before delete", "entry lost or bytes changed")
+ok(failed and not left and os.path.exists(d + "/changelog.d/1.fixed.md") and cl(d) == BASE, "write before delete", "entry lost or bytes changed")
 # the temporary file must not be followed
 d = R(entries={"1.fixed.md": "- t\n"}); out = tempfile.mkdtemp(prefix="cltest-"); tmp.append(out); put(out, "victim", "keep\n")
 os.symlink(out + "/victim", d + "/CHANGELOG.md.tmp-%d" % os.getpid()); b = snap(d)
@@ -233,6 +233,24 @@ c2, _, e2 = run(d, "check"); ok(c2 == 1 and "is a symlink" in e2, "check: symlin
 refused(d, "symlinked entry", "is a symlink")
 d = R(entries={"1.fixed.md": "- x\n"}); b = snap(d); c, o, _ = join(d, "1.2.0", "2026-02-02", "--dry-run")
 ok(c == 0 and snap(d) == b and "1.fixed.md" in o and "## [1.2.0]" in o, "dry run", o)
+
+d = R(entries={"1.fixed.md": "- x\n"}); c, o, e = run(d, "check")
+ok(c == 0 and "ok" in o and not e, "check: clean folder", "exit %s, %r, %r" % (c, o, e))
+p2 = subprocess.run(["python3", TOOL, "join", "--version", "1.2.0"], capture_output=True, text=True)
+ok(p2.returncode == 2 and "Traceback" not in p2.stderr, "bad command line: join without a date", "exit %s" % p2.returncode)
+p2 = subprocess.run(["python3", TOOL, "bogus"], capture_output=True, text=True)
+ok(p2.returncode == 2 and "Traceback" not in p2.stderr, "bad command line: unknown command", "exit %s" % p2.returncode)
+if os.geteuid() != 0:
+    d = R(entries={"1.fixed.md": "- x\n"}); os.chmod(d + "/changelog.d/1.fixed.md", 0)
+    c2, _, e2 = run(d, "check"); ok(c2 == 1 and "cannot read" in e2 and "Traceback" not in e2, "check: unreadable entry", e2)
+    os.chmod(d + "/changelog.d/1.fixed.md", 0o644)
+    d = R(entries={"1.fixed.md": "- x\n"}); os.chmod(d + "/changelog.d", 0o555)
+    c2, _, e2 = join(d); os.chmod(d + "/changelog.d", 0o755)
+    ok(c2 == 1 and "Traceback" not in e2 and "were not deleted" in e2 and "1.fixed.md" in e2, "partial delete: reported, no traceback", "exit %s, %r" % (c2, e2))
+    ok("## [1.2.0]" in cl(d) and os.path.exists(d + "/changelog.d/1.fixed.md") and not [f for f in os.listdir(d) if ".tmp-" in f], "partial delete: CHANGELOG updated, no temporary file", str(os.listdir(d)))
+    d = R(entries={"1.fixed.md": "- x\n"}); os.chmod(d, 0o555)
+    c2, _, e2 = join(d); os.chmod(d, 0o755)
+    ok(c2 == 1 and "Traceback" not in e2 and "cannot write" in e2 and os.path.exists(d + "/changelog.d/1.fixed.md"), "failed write: refused, entries kept", "exit %s, %r" % (c2, e2))
 
 for d in tmp:
     shutil.rmtree(d, ignore_errors=True)
