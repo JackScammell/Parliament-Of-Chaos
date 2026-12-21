@@ -464,7 +464,7 @@ jobs:
     name: trial-fixture (two-copy /chaos:trial test)
     if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:

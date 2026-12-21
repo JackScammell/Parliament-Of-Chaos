@@ -20,6 +20,7 @@
 #                       ends pass lock-taken | pass no-lock | fail lock-wait-timeout | error lock-path.
 #                       A busy gate folder counts as a lock that is not free: wait-lock tries again at the next poll.
 #   up                  seed, start and wait for ready (with a watchdog); in mode full it takes the lock, down frees it
+#                       ends error lock-busy when another folder holds the lock, or when the gate folder stays busy for about 10 seconds
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
 #   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that
 #                       is uploaded) before an upload
@@ -27,6 +28,7 @@
 #                       TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
 #                       (<sha>: the workdir HEAD, 40 hex, or `unknown`; flaky counts in <p>)
 #   down                stop the app this folder started (safe twice).
+#                       prints "lock not freed" and still ends pass down when the gate folder stays busy; run down again
 #                       down skips the trial.args line, key and again checks (#197).
 #
 # Input: <trial-dir>/trial.args, `key=value` lines (a list repeats its key).
@@ -606,7 +608,8 @@ lock_stale() {
 lock_gate() { # <tries>, one second apart: 0 when this process holds the gate
   local n=0
   while ! mkdir "$LOCK.reap" 2>/dev/null; do
-    # The mkdir comes one try (or one poll) later, which makes it unlikely that a second process removes a new gate as the old one.
+    # Known race: find and rmdir are two steps, so a second process can remove a new gate as the old one (see the limits of the gate rule in docs/trial.md).
+    # The mkdir comes one try (or one poll) later, which makes this rare.
     [ -n "$(find "$LOCK.reap" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$LOCK.reap" 2>/dev/null
     n=$((n + 1)); [ "$n" -ge "$1" ] && return 1
     sleep 1
