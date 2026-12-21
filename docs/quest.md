@@ -451,8 +451,8 @@ sync is uncounted, with a limit of 2 such syncs for each quest. A pull request t
 another run merged still counts toward the limit of 3. This needs `merge.allowed: true`, because
 with merges off no quest merges and the after stage does not sync. **Known limit (#171):** the script
 counts the merges of its own workflow only. In a batch, each issue runs in its own workflow, so a
-sibling merge is not seen and each sync counts toward the limit of 3. The allowance works only when one
-workflow holds the batch (`--sequential`, or the single-workflow fallback). The result line of a stopped quest
+sibling merge is not seen and each sync counts toward the limit of 3. The allowance applies only in the
+single-workflow fallback. With `--sequential`, no other quest merges while a quest runs, so a quest has no sibling syncs and each sync counts (#320). The result line of a stopped quest
 notes both parts: `merged main into the branch (syncs: 4, after sibling merges: 1)`. The result of
 every quest has the fields `syncs` and `sibling_syncs`.
 
@@ -471,8 +471,8 @@ A failed check stops with `sync-checks-failed` and pushes nothing. It does not w
 - An issue with no open pull request by you is skipped with `no-open-pr`.
 - A stacked pull request whose parent pull request is open takes the new commits of the parent branch, not of
   the base branch (see [Stacked branches](#stacked-branches-171)). When the parent merged, it takes the base branch.
-  All issues run in one workflow with no fixed order, so when the parent and the child are in one run, the child can
-  miss the sync of the parent: run the command again for the child.
+  Without `--sequential`, all issues run in one workflow with no fixed order, so when the parent and the child are in one run, the child can
+  miss the sync of the parent: run the command again for the child. With `--sequential`, the syncs run one after the other in the order given, so a person can give the parent before the child.
 - A pull request that is current gives `#<n> → PR #<p> is up to date with <base>`.
 - At the end of every run, the summary lists each pull request of the run that is in conflict
   with the base branch, with the `--sync-only` command to fix them. The command leaves out a pull
@@ -961,7 +961,12 @@ collaborator) and run the command again. The capture stage reads the answers.
 - Quests run in parallel, one workflow for each issue. After every plan is ready, a quest that shares a
   planned file with exactly one earlier quest is stacked on it, and a quest that shares files with two or
   more unrelated earlier quests waits for them to end (see "Stacked branches"). Files that are append-only
-  do not count (see below). `--sequential` runs every quest in order in one workflow.
+  do not count (see below). `--sequential` runs every quest in order in one workflow (#320): issues with an open
+  pull request or a branch are in the same line as new issues. A quest starts after the quest before it has ended,
+  merged or not. The plans of new issues still run first, all together, and an open pull request waits for them.
+  A `--sequential` run takes the sum of the quest times, bot waits included. `budget.max_minutes` can stop the later
+  quests. All issues are locked at the start, and a lock older than 12 hours counts as stale. Do not start another
+  run on the same issues while a long line runs. Split a very long list, or set `budget.max_minutes` below 720.
 - Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
   append-only by default, because the sync step joins two changelog edits safely.
   A repository can name more exact paths in the charter key `batch.append_only`.
@@ -971,7 +976,8 @@ collaborator) and run the command again. The capture stage reads the answers.
 - With `--sequential` (and the single-workflow fallback), quests run in order. The run logs the files that
   caused the order before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
   The result also lists them in `order_reasons`, each with a `line` that holds this text. The order log,
-  `order_reasons` and `batch_warnings` belong to that single batch workflow only.
+  `order_reasons` and `batch_warnings` belong to that single batch workflow only. With `--sequential` the order is the
+  order given: a quest with no file list does not move to the end.
 - `--parallel` builds every quest at the same time, even when plans share files.
   Merge the pull requests one at a time. With merges on, `--parallel` can
   auto-merge code conflict resolutions that no person read. Use it with merges off,
@@ -979,11 +985,14 @@ collaborator) and run the command again. The capture stage reads the answers.
   Under `--parallel` each quest is its own workflow, so a quest gets no `overlaps` hint and no
   `batch_warnings` check: the person compares the files of the pull requests before merging.
 - Speed: with merges on, each later quest can need one sync and one more bot round
-  for each sibling that merges first. With `--sequential` or the single-workflow fallback, up to 2 such syncs
-  for each quest do not count toward the limit of 3 syncs; with one workflow for each issue, all count. A batch of 3 does not finish 3 times faster.
+  for each sibling that merges first. In the single-workflow fallback, up to 2 such syncs
+  for each quest do not count toward the limit of 3 syncs; with one workflow for each issue, all count. With `--sequential`
+  no other quest merges while a quest runs, so each pull request needs at most one sync for the merges before it. A batch of 3 does not finish 3 times faster.
 - A later quest that shares files with an earlier one that did not merge starts
   from the base branch, and its result line says
-  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. This holds for a quest
+  `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. With `--sequential`, a new issue gets
+  this hint when the quest directly before it did not merge, also when they share no file. A quest that
+  already has a pull request or a branch gets no hint. This holds for a quest
   that waited for two or more unrelated earlier quests, and for a quest with no file list. In the default mode, a quest that shares a path with exactly one earlier
   quest is stacked (see "Stacked branches" below), and a quest that shares paths with two or
   more unrelated earlier quests waits for them to end, as before. After you merge one
