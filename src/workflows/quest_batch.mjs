@@ -93,7 +93,7 @@ export function parentGreen(res) {
 //        share = the budget_share { usd, agents } that the workflow got at its start; a running workflow with no share (or a field that is
 //                not a number) counts as one equal part of the limit (max / number of issues)
 // }
-// Returns { single, start: [{ n, kind, stop_after, base, stack_on, trial_in, used, budget_share, sweep }], waits: [{ n, line }], done }.
+// Returns { single, start: [{ n, kind, stop_after, base, stack_on, trial_in, sync_resolved, used, budget_share, sweep }], waits: [{ n, line }], done }.
 // With --sequential, single is true and nothing else is set: the command runs the one batch workflow.
 export function nextStep(state) {
   const flows = state.flows || []
@@ -103,7 +103,7 @@ export function nextStep(state) {
   const start = []
   const waits = []
   const budget = state.budget || { max_usd: null, max_agents: 500 }
-  const add = (n, kind, stop_after, extra) => start.push(Object.assign({ n, kind, stop_after, base: null, stack_on: null, trial_in: null }, extra || {}))
+  const add = (n, kind, stop_after, extra) => start.push(Object.assign({ n, kind, stop_after, base: null, stack_on: null, trial_in: null, sync_resolved: [] }, extra || {}))
 
   for (const i of issues) {
     if (flows.some(f => f.n === i.n)) continue
@@ -138,6 +138,8 @@ export function nextStep(state) {
       const r = pf.result
       return { base: r.branch, stack_on: { n: me.stack_on, pr: r.pr, branch: r.branch, head: r.head, shared: sharedList(planned, me, state.append_only) } }
     }
+    // The bot workflow of a shipped issue: the PR, the trial result and the protected files that a stack merge resolved (#319).
+    const addBot = (n, res) => add(n, 'bot', null, Object.assign({ pr: res.pr, branch: res.branch, trial_in: res.trial || null, sync_resolved: res.sync_resolved || [] }, stackFor(n)))
     for (const o of ord) {
       const planRes = plans.filter(f => f.n === o.n && f.result && f.result.result === 'planned').pop().result
       if (started(flows, o.n, 'build')) continue
@@ -166,7 +168,7 @@ export function nextStep(state) {
         launch({ base: res.branch, stack_on: stack })
         // The parent goes on to its bot stage at once, with the trial result of its build workflow.
         if (!started(flows, o.stack_on, 'bot') && !start.some(s => s.n === o.stack_on && s.kind === 'bot')) {
-          add(o.stack_on, 'bot', null, Object.assign({ pr: res.pr, branch: res.branch, trial_in: res.trial || null }, stackFor(o.stack_on)))
+          addBot(o.stack_on, res)
         }
       } else {
         launch({})
@@ -176,7 +178,7 @@ export function nextStep(state) {
     for (const f of flows) {
       if (f.kind === 'build' && f.status === 'done' && f.result && f.result.result === 'shipped' && f.result.round_limit !== true &&
         !started(flows, f.n, 'bot') && !start.some(s => s.n === f.n && s.kind === 'bot')) {
-        add(f.n, 'bot', null, Object.assign({ pr: f.result.pr, branch: f.result.branch, trial_in: f.result.trial || null }, stackFor(f.n)))
+        addBot(f.n, f.result)
       }
     }
   }

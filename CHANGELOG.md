@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:quest: a stacked pull request gets the same merge checks as a normal one (#319).** The parent merge is pinned to a fixed commit, and the script checks the report of a clean merge and of a resolved merge. A failed check undoes the local merge and stops. A lock file conflict stops for a person. The block for a resolved conflict in protected files now also holds in a later workflow and in a later run, and the quest checks that the note about it, and the line `Stacked on #<n>`, reached GitHub.
+
 ## [1.46.0] - 2026-12-19
 
 ### Added

@@ -429,6 +429,18 @@ At most `SYNC_MAX` (3) counted syncs run in one run. After the third, a check-on
 current branch is handed over, and a base branch that moved again stops with `sync-cap`. A
 resolved conflict in a protected file blocks a merge.
 
+The block has two sources (#319), and neither one clears the other:
+
+- **The script result.** `sync_resolved` of the quest result carries the protected paths from one workflow of a
+  batch to the next (the `bot` workflow gets them as `issues[].sync_resolved`). It does not depend on an agent.
+- **The pull request text.** The note "Quest resolved a conflict in protected files ..." in the body or in a
+  comment covers a separate later run, where no script result exists. The merge check reads it (`protected_conflict`).
+  A missing value blocks the merge. The read only blocks a merge: it never allows one, so a comment of another person
+  can do no more than ask for a manual merge. A person merges the pull request by hand.
+
+The ship step and each push read the note back from GitHub (`prot_note`). When the note is not there, the quest
+keeps it pending for the next push and adds a run warning. It does not stop.
+
 A sync that another pull request of the same run caused does not count toward `SYNC_MAX`. The
 script counts the merges of the run. When a quest syncs after a sibling of the run merged, the
 sync is uncounted, with a limit of 2 such syncs for each quest. A pull request that a person or
@@ -704,6 +716,8 @@ for a reason, the result line gives that reason:
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
 | `the PR body lost its closing line: needs a person` | The pull request body does not hold `pr.closing_line` as a whole line just before the merge (#295). This also applies to a resumed pull request that uses other words, for example "Fixes #<n>". Put the line back in the body and run `/chaos:quest <n>` again, or merge by hand. |
 | `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above (or it said the pull request was behind and the sync step found it current). |
+| `a merge resolved a conflict in protected files: needs a person` | The pull request body or a comment holds the note about a resolved conflict in protected files (#319). The block also holds in a later run. |
+| `protected-conflict note unread: needs a person` | The merge check gave no value for that note (#319). |
 | `resolved a conflict in protected files <files>: check them` | The sync step resolved a conflict in a protected file. The merge is blocked, and a PR comment names the files. |
 
 Sync notes in the result line (these are notes, not hand-over reasons):
@@ -1019,6 +1033,12 @@ a fast plan can wait for the slowest plan. After that:
 - Before each push, quest merges new commits of the parent branch into the stacked branch. When the parent
   merged first, the stacked quest takes its updates from the base branch. A conflict in a protected file blocks
   the auto-merge and is named in the pull request.
+- The parent merge gets the same checks as the normal sync (#319): it is pinned to a fixed commit, and the
+  script checks the report of a clean merge and of a resolved merge. A check that fails undoes the local merge and stops
+  with `sync-failed` or `merge-conflict`; nothing is pushed. A lock file conflict stops with `merge-conflict`, as in a normal
+  sync. The block for a protected file also holds in a later workflow and in a later run (see "Behind or in conflict
+  with the base branch"). The ship step reads the line `Stacked on #<parent PR>` back from the body, and adds it once
+  when it is missing. When it is still missing, the run gets a warning.
 - Limits: `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue (the command
   carries the use of the earlier workflows). `budget.max_agents` and `budget.max_usd` are shared out: each new
   workflow gets an equal part of what is left and not held by running workflows, so the total never goes above the limit.
