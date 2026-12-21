@@ -3978,6 +3978,13 @@ def check_changelog_entries(root: Path, rep: Report) -> None:
         return
     for where, msg in changelog_entries_errors(tool, root):
         rep.error(where, msg)
+    # quest.js repeats the entry types in one regex; it must list the same types as the tool.
+    try:
+        js = (root / "src" / "workflows" / "quest.js").read_text(encoding="utf-8")
+    except OSError:
+        return
+    if "(" + "|".join(tool.TYPES) + ")" not in js:
+        rep.error("src/workflows/quest.js", "CHANGELOG_ENTRY must list the types of changelog.py in the same order: " + "|".join(tool.TYPES))
 
 
 def _replay_changelog_probes(root: Path, rep: Report) -> None:
@@ -4005,12 +4012,12 @@ def _replay_changelog_probes(root: Path, rep: Report) -> None:
             got = len(changelog_entries_errors(tool, t))
             if got != want:
                 rep.error("check 22 probe", f"changelog-entries drift on {name}: expected {want} error(s), got {got}")
-    floor = "- uses v2.1.128 or later\n"
+    floor = "- uses 2.1.128 or later\n"
     for fname, want in (("1.fixed.md", 0), ("README.md", 1)):
         with tempfile.TemporaryDirectory(prefix="conformance-c6-") as tmp:
             t = Path(tmp)
             (t / "changelog.d").mkdir()
-            (t / "changelog.d" / fname).write_text(floor.replace("v2.1.128", "2.1.128"), encoding="utf-8")
+            (t / "changelog.d" / fname).write_text(floor, encoding="utf-8")
             sub = Report()
             check_single_source(t, sub)
             if sub.count("WARN") != want:

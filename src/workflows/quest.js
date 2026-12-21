@@ -290,8 +290,10 @@ function fixScope(result, files) {
 // commands/, agents/ and .claude/rules/ files are behaviour in this repository.
 // #225: every file that docsOnly() accepts (DOCS_TEXT below) must stay non-code here too; the harness checks it.
 // #323: a changelog entry file in the root changelog.d/ counts like the root CHANGELOG.md; changelog.d/README.md stays code.
+// CHANGELOG_ENTRY must match NAME_RE in src/changelog/changelog.py (conformance check 22 compares the types).
+const CHANGELOG_ENTRY = /^changelog\.d\/[a-z0-9][a-z0-9-]*\.(added|changed|deprecated|removed|fixed|security)\.md$/
 const NON_CODE = [
-  /^CHANGELOG\.md$/, /^changelog\.d\/[a-z0-9][a-z0-9-]*\.(added|changed|deprecated|removed|fixed|security)\.md$/, /^README[^/]*\.md$/, /^docs\//,
+  /^CHANGELOG\.md$/, CHANGELOG_ENTRY, /^README[^/]*\.md$/, /^docs\//,
   /(^|\/)(tests?|__tests__|spec)\//, /\.(test|spec)\.[cm]?[jt]sx?$/, /(^|\/)test_[^/]+\.py$/, /_test\.(py|go)$/,
   /^scripts\/ci\/fixtures\//, /^scripts\/ci\/[^/]*_harness\.mjs$/, /^scripts\/ci\/[^/]*_fixture\.sh$/,
 ]
@@ -301,11 +303,11 @@ function codeChange(files) {
   const norm = f => normPath(String(f).replace(/^\.\//, ''))
   return list.some(f => isProtected(f) || !NON_CODE.some(re => re.test(norm(f))))
 }
-// #225: the docs a trial may skip: CHANGELOG.md, README*.md, and Markdown, rst, AsciiDoc or image files under docs/
+// #225: the docs a trial may skip: CHANGELOG.md, changelog.d/<name>.<type>.md (#323), README*.md, and Markdown, rst, AsciiDoc or image files under docs/
 // (no .txt: docs/requirements.txt is a dependency list). Much narrower than
 // NON_CODE (the council gate): tests, harness files, fixtures, examples and schemas are what the charter checks run or
 // read, and a docs/ file can be code (docs/conf.py, docs/app.js, MDX). DOCS_NOT wins over DOCS_TEXT.
-const DOCS_TEXT = [/^CHANGELOG\.md$/, /^changelog\.d\/[a-z0-9][a-z0-9-]*\.(added|changed|deprecated|removed|fixed|security)\.md$/, /^README[^/]*\.md$/, /^docs\/.+\.(md|markdown|rst|adoc|png|jpe?g|gif|webp)$/i]
+const DOCS_TEXT = [/^CHANGELOG\.md$/, CHANGELOG_ENTRY, /^README[^/]*\.md$/, /^docs\/.+\.(md|markdown|rst|adoc|png|jpe?g|gif|webp)$/i]
 const DOCS_NOT = [/^docs\/(examples|schemas)\//, /(^|\/)(tests?|__tests__|spec|fixtures?)\//]
 // True when every file is such a docs file and none is protected; an empty list is false (fail safe).
 function docsOnly(files) {

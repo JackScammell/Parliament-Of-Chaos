@@ -948,6 +948,9 @@ collaborator) and run the command again. The capture stage reads the answers.
   A repository can avoid these edits: when the first line of `changelog.d/README.md` is
   `<!-- chaos:changelog-entries v1 -->`, each quest adds its own entry file in `changelog.d/`
   and does not edit `CHANGELOG.md` (the planner and the implementer prompts say so).
+  To turn this on, copy `changelog.d/README.md` of this plugin into your repository, change its check
+  command to the path of `src/changelog/changelog.py` in the installed plugin, and keep a
+  `## [Unreleased]` heading in `CHANGELOG.md`.
   A repository can name more exact paths in the charter key `batch.append_only`.
   `README.md` is not on the default list: its lines are edited, not only added.
   List only files that quests add to, never files that quests edit. Two edits to the

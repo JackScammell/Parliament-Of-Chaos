@@ -174,7 +174,7 @@ def _trim(lines):
 
 
 def locate(lines):
-    """Return (unreleased_index, [(index, name)] of H2 headings, link_start, ends)."""
+    """Return (h2, ends): h2 is [(index, name)] of the H2 headings; ends maps each heading index to the index after its section (the link block ends the last one)."""
     h2 = [(i, H2_RE.match(ln).group(1)) for i, ln in enumerate(lines) if H2_RE.match(ln)]
     last = h2[-1][0] if h2 else 0
     link_start = len(lines)
@@ -246,6 +246,145 @@ def subsequence(old, new):
     return all(any(o == n for n in it) for o in old)
 
 
+def _key(e):
+    m = re.match(r"[0-9]+", e[0])
+    return (int(m.group()) if m else float("inf"), e[0], e[1])
+
+
+def collect_items(un, entries):
+    """Merge Unreleased and the entry files, in order. Return (merged, warnings)."""
+    src = {h: [] for h in HEADINGS}
+    for h, items in un.items():
+        for it in items:
+            src[h].append((it, "CHANGELOG.md (Unreleased)"))
+    for name, typ, _p, items in sorted(entries, key=_key):
+        for it in items:
+            src[typ.capitalize()].append((it, "changelog.d/%s.%s.md" % (name, typ)))
+    merged, warns = {}, []
+    for h in HEADINGS:
+        seen = {}
+        for it, s in src[h]:
+            if it in seen:
+                warns.append("the same item under ### %s is in %s and in %s: written once" % (h, seen[it], s))
+            else:
+                seen[it] = s
+                merged.setdefault(h, []).append(it)
+    return merged, warns
+
+
+def warn_older(lines, h2, ends, merged, skip, have):
+    """Warn about items that already exist in an older section (not in `skip`)."""
+    warns = []
+    for i, n in h2:
+        if n in skip:
+            continue
+        old, _ = parse_body(lines[i + 1:ends[i]], False)
+        for h in HEADINGS:
+            for it in merged.get(h, []):
+                if it in old.get(h, []) and it not in have.get(h, []):
+                    warns.append("the item under ### %s is also in the older section [%s]: added again" % (h, n))
+    return warns
+
+
+def new_section(version, date, merged):
+    sec = ["## [%s] - %s" % (version, date), ""]
+    for h in HEADINGS:
+        if merged.get(h):
+            sec += ["### " + h, ""] + [l for it in merged[h] for l in it.split("\n")] + [""]
+    return sec
+
+
+def extend_section(sec_lines, merged, have):
+    """Add the items that are not yet in a section. Return (rebuilt lines, number added)."""
+    pre, blocks, cur = [], [], None  # blocks: [heading line, body lines]
+    for ln in sec_lines:
+        if H3_RE.match(ln):
+            cur = [ln, []]
+            blocks.append(cur)
+        elif cur is None:
+            pre.append(ln)
+        else:
+            cur[1].append(ln)
+    added = 0
+    for h in HEADINGS:
+        add = [it for it in merged.get(h, []) if it not in have.get(h, [])]
+        if not add:
+            continue
+        added += len(add)
+        ls = [l for it in add for l in it.split("\n")]
+        same = [b for b in blocks if H3_RE.match(b[0]).group(1) == h]
+        if same:
+            body = same[0][1]
+            end = len(body)
+            while end and body[end - 1] == "":
+                end -= 1
+            same[0][1] = [""] + ls + [""] if end == 0 else body[:end] + ls + body[end:]
+            continue
+        new_block = ["### " + h, [""] + ls + [""]]
+        idx = HEADINGS.index(h)
+        pos = None
+        for k, b in enumerate(blocks):
+            bh = H3_RE.match(b[0]).group(1)
+            if bh in HEADINGS and HEADINGS.index(bh) > idx:
+                pos = k
+                break
+        if pos is not None:
+            blocks.insert(pos, new_block)
+        elif blocks:
+            last = blocks[-1][1]
+            tail = 0
+            while tail < len(last) and last[len(last) - 1 - tail] == "":
+                tail += 1
+            blocks[-1][1] = last[:len(last) - tail] + [""]
+            new_block[1] = [""] + ls + [""] * max(tail, 1)
+            blocks.append(new_block)
+        else:
+            pre = _trim(pre) + [""] if any(pre) else []
+            blocks.append(new_block)
+    if not blocks:
+        return list(sec_lines), added
+    rebuilt = list(pre)
+    for b in blocks:
+        rebuilt += [b[0]] + b[1]
+    return rebuilt, added
+
+
+def add_link(new, version):
+    """Insert the compare link. Return (lines, warning or None)."""
+    link, w = compare_link(new, version)
+    if not link:
+        return new, w
+    h2n, _ = locate(new)
+    li = None
+    for i in range(h2n[-1][0] + 1 if h2n else 0, len(new)):
+        m = LINK_RE.match(new[i])
+        if m and m.group(1) != "Unreleased":
+            li = i
+            break
+    if li is None:
+        return (new + [link] if new and new[-1] != "" else new[:-1] + [link, ""]), None
+    new = list(new)
+    new.insert(li, link)
+    return new, None
+
+
+def verify(lines, new, merged, version, ui, uend, date_line):
+    """Internal checks before the write. Return the new section's lines."""
+    h2n, endn = locate(new)
+    ti = [i for i, n in h2n if n == version]
+    if not ti:
+        raise Refused(["internal check failed: the new section is missing"])
+    got, _ = parse_body(new[ti[0] + 1:endn[ti[0]]], False)
+    for h, items in merged.items():
+        for it in items:
+            if it not in got.get(h, []):
+                raise Refused(["internal check failed: an item under ### %s is not whole in the new section" % h])
+    old_rest = [l for l in lines[:ui + 1] + lines[uend:] if l != "" and l != date_line]
+    if not subsequence(old_rest, [l for l in new if l != ""]):
+        raise Refused(["internal check failed: an old line changed"])
+    return new[ti[0]:endn[ti[0]]]
+
+
 def do_join(root, version, date, dry):
     out, warns = [], []
     if not VERSION_RE.fullmatch(version):
@@ -261,183 +400,69 @@ def do_join(root, version, date, dry):
         raise Refused(errs)
     path, lines = read_changelog(root)
     h2, ends = locate(lines)
-    names = [n for _, n in h2]
-    if "Unreleased" not in names:
+    if "Unreleased" not in [n for _, n in h2]:
         raise Refused(["CHANGELOG.md has no '## [Unreleased]' heading"])
     ui = [i for i, n in h2 if n == "Unreleased"][0]
     uend = ends[ui]
     un, errs = parse_body(lines[ui + 1:uend], True)
     if errs:
         raise Refused(errs)
-    # sources per heading, in order: Unreleased first, then the files by number and name
-    def key(e):
-        m = re.match(r"[0-9]+", e[0])
-        return (int(m.group()) if m else float("inf"), e[0], e[1])
-
-    src = {h: [] for h in HEADINGS}
-    for h, items in un.items():
-        for it in items:
-            src[h].append((it, "CHANGELOG.md (Unreleased)"))
-    for name, typ, p, items in sorted(entries, key=key):
-        for it in items:
-            src[typ.capitalize()].append((it, "changelog.d/%s.%s.md" % (name, typ)))
-    merged = {}
-    for h in HEADINGS:
-        seen = {}
-        for it, s in src[h]:
-            if it in seen:
-                warns.append("the same item under ### %s is in %s and in %s: written once" % (h, seen[it], s))
-            else:
-                seen[it] = s
-                merged.setdefault(h, []).append(it)
+    merged, warns = collect_items(un, entries)
     n_join = sum(len(v) for v in merged.values())
     cur_i = [i for i, n in h2 if n == version]
     newest = [i for i, n in h2 if n != "Unreleased"]
     if cur_i and cur_i[0] != newest[0]:
         raise Refused(["[%s] is an older section, not the newest: refused" % version])
-    new = list(lines)
+    if cur_i and cur_i[0] != uend:
+        raise Refused(["[%s] does not follow Unreleased: refused" % version])
     date_line = None
     if not cur_i:
         if not n_join:
             raise Refused(["no entries to release"])
-        sec = ["## [%s] - %s" % (version, date), ""]
-        for h in HEADINGS:
-            if merged.get(h):
-                sec += ["### " + h, ""] + [l for it in merged[h] for l in it.split("\n")] + [""]
-        # warn about items that already exist in an older section
-        for i, n in h2:
-            if n == "Unreleased":
-                continue
-            old, _ = parse_body(lines[i + 1:ends[i]], False)
-            for h in HEADINGS:
-                for it in merged.get(h, []):
-                    if it in old.get(h, []):
-                        warns.append("the item under ### %s is also in the older section [%s]: added again" % (h, n))
-        new = lines[:ui + 1] + [""] + sec + lines[uend:]
-        # keep one blank line before the next heading
+        warns += warn_older(lines, h2, ends, merged, ("Unreleased",), {})
+        new = lines[:ui + 1] + [""] + new_section(version, date, merged) + lines[uend:]
+        added = n_join
     else:
         si = cur_i[0]
         send = ends[si]
         head = lines[si]
-        want = "## [%s] - %s" % (version, date)
-        newhead = re.sub(r"- [0-9]{4}-[0-9]{2}-[0-9]{2}", "- " + date, head, count=1) if re.search(r"- [0-9]{4}-[0-9]{2}-[0-9]{2}", head) else want
+        stamp = re.search(r"- [0-9]{4}-[0-9]{2}-[0-9]{2}", head)
+        newhead = re.sub(r"- [0-9]{4}-[0-9]{2}-[0-9]{2}", "- " + date, head, count=1) if stamp else "## [%s] - %s" % (version, date)
         if newhead != head:
             date_line = head
         sec_lines = lines[si + 1:send]
-        pre, blocks, cur = [], [], None
-        for ln in sec_lines:
-            if H3_RE.match(ln):
-                cur = [ln, []]
-                blocks.append(cur)
-            elif cur is None:
-                pre.append(ln)
-            else:
-                cur[1].append(ln)
         have, _ = parse_body(sec_lines, False)
-        for i, n in h2:
-            if n in ("Unreleased", version):
-                continue
-            old, _ = parse_body(lines[i + 1:ends[i]], False)
-            for h in HEADINGS:
-                for it in merged.get(h, []):
-                    if it in old.get(h, []) and it not in have.get(h, []):
-                        warns.append("the item under ### %s is also in the older section [%s]: added again" % (h, n))
-        for h in HEADINGS:
-            add = [it for it in merged.get(h, []) if it not in have.get(h, [])]
-            if not add:
-                continue
-            ls = [l for it in add for l in it.split("\n")]
-            blk = [b for b in blocks if H3_RE.match(b[0]).group(1) == h]
-            if blk:
-                body = blk[0][1]
-                end = len(body)
-                while end and body[end - 1] == "":
-                    end -= 1
-                if end == 0:
-                    blk[0][1] = [""] + ls + [""]
-                else:
-                    blk[0][1] = body[:end] + ls + body[end:]
-                continue
-            nb = [("### " + h), ["" ] + ls + [""]]
-            idx = HEADINGS.index(h)
-            pos = None
-            for k, b in enumerate(blocks):
-                bh = H3_RE.match(b[0]).group(1)
-                if bh in HEADINGS and HEADINGS.index(bh) > idx:
-                    pos = k
-                    break
-            if pos is None:
-                if blocks:
-                    last = blocks[-1][1]
-                    tail = 0
-                    while tail < len(last) and last[len(last) - 1 - tail] == "":
-                        tail += 1
-                    core = last[:len(last) - tail]
-                    blocks[-1][1] = core + [""]
-                    nb[1] = [""] + ls + [""] * max(tail, 1)
-                    blocks.append([nb[0], nb[1]])
-                else:
-                    pre = _trim(pre) + [""] if any(pre) else []
-                    blocks.append([nb[0], nb[1]])
-            else:
-                blocks.insert(pos, [nb[0], nb[1]])
-        rebuilt = list(pre)
-        for b in blocks:
-            rebuilt += [b[0]] + b[1]
-        if not blocks:
-            rebuilt = list(sec_lines)
-        if si != uend:
-            raise Refused(["[%s] does not follow Unreleased: refused" % version])
+        warns += warn_older(lines, h2, ends, merged, ("Unreleased", version), have)
+        rebuilt, added = extend_section(sec_lines, merged, have)
         new = lines[:ui + 1] + [""] + [newhead] + rebuilt + lines[send:]
         if newhead == head and not n_join:
             out.append("nothing to join; the section [%s] is unchanged" % version)
         elif not n_join:
             out.append("nothing to join; only the date of [%s] changes to %s" % (version, date))
-    # compare link
-    link, w = compare_link(new, version)
-    if link:
-        h2n, _ = locate(new)
-        li = None
-        for i in range(h2n[-1][0] + 1 if h2n else 0, len(new)):
-            m = LINK_RE.match(new[i])
-            if m and m.group(1) != "Unreleased":
-                li = i
-                break
-        if li is None:
-            new = new + [link] if new and new[-1] != "" else new[:-1] + [link, ""]
-        else:
-            new.insert(li, link)
-    elif w and (n_join or not cur_i):
+    new, w = add_link(new, version)
+    if w and (n_join or not cur_i):
         warns.append(w)
-    # verify before the write
-    h2n, endn = locate(new)
-    ti = [i for i, n in h2n if n == version]
-    if not ti:
-        raise Refused(["internal check failed: the new section is missing"])
-    got, _ = parse_body(new[ti[0] + 1:endn[ti[0]]], False)
-    for h, items in merged.items():
-        for it in items:
-            if it not in got.get(h, []):
-                raise Refused(["internal check failed: an item under ### %s is not whole in the new section" % h])
-    old_rest = [l for l in lines[:ui + 1] + lines[uend:] if l != "" and l != date_line]
-    if not subsequence(old_rest, [l for l in new if l != ""]):
-        raise Refused(["internal check failed: an old line changed"])
-    sec_out = new[ti[0]:endn[ti[0]]]
+    sec_out = verify(lines, new, merged, version, ui, uend, date_line)
     if dry:
         out.append("dry run: nothing changed")
         out.append("--- new section")
         out += _trim(sec_out)
         out.append("--- files that join would delete")
-        out += ["changelog.d/%s.%s.md" % (n, t) for n, t, _, _ in sorted(entries, key=key)]
+        out += ["changelog.d/%s.%s.md" % (n, t) for n, t, _, _ in sorted(entries, key=_key)]
         return out, warns
     if new != lines:
         tmp = "%s.tmp-%d" % (path, os.getpid())
-        with open(tmp, "wb") as fh:
+        try:
+            fh = open(tmp, "xb")
+        except FileExistsError:
+            raise Refused(["the temporary file already exists: " + tmp])
+        with fh:
             fh.write("\n".join(new).encode("utf-8"))
         os.replace(tmp, path)
     for _, _, p, _ in entries:
         os.unlink(p)
-    out.append("joined %d item(s) into [%s]; deleted %d entry file(s)" % (n_join, version, len(entries)))
+    if n_join or entries:
+        out.append("added %d item(s) to [%s]; deleted %d entry file(s)" % (added, version, len(entries)))
     return out, warns
 
 

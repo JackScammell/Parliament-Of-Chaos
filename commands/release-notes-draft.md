@@ -27,7 +27,7 @@ Draft a CHANGELOG entry from git history and merged PRs since the last release. 
 - `--since <tag>`: Git tag to start from. Defaults to the most recent tag matching `v*`.
 - `--version <next>`: Next version number. Defaults to a semver bump inferred from change classification (feat → minor, fix → patch, BREAKING → major).
 - `--style <format>`: `keepachangelog` (default, matches Parliament's CHANGELOG format) or `simple` (bulleted list).
-- `--apply`: Insert the drafted entry at the top of `CHANGELOG.md` after showing a diff preview.
+- `--apply`: Insert the drafted entry at the top of `CHANGELOG.md` after showing a diff preview (in entry-file mode it runs `changelog.py join`, which also deletes the entry files).
 
 ## Process
 
@@ -55,8 +55,9 @@ Entry-file mode is on when the first line of `changelog.d/README.md` is `<!-- ch
 2. The draft is the output of `python3 "${CLAUDE_PLUGIN_ROOT}/src/changelog/changelog.py" join --version "X.Y.Z" --date "YYYY-MM-DD" --dry-run`, plus the list of merged pull requests with no entry.
 3. A pull request has an entry when its merge added an entry file or changed `CHANGELOG.md`. Read this from git history since the last tag (`git log --first-parent -m --name-status`), not from the number in a file name. The list is then also correct after a `join`.
 4. Show the list before the `join --dry-run` output. If `join` exits 1 (for example "no entries to release"), show its output after the list and stop.
-5. `--apply` shows the `join --dry-run` output with the files to delete, and asks for the present confirmation. The real `join` runs only after the confirmation.
-6. Never join by hand and never delete an entry file by hand.
+5. `--apply` shows the `join --dry-run` output with the files to delete, and asks for the same yes/no confirmation as step 8 of the Process. The real `join` runs only after the confirmation.
+6. `--style` has no effect in this mode. `--since <tag>` sets the start of the list in step 3; the default is the last tag.
+7. Never join by hand and never delete an entry file by hand.
 
 ## Output
 
