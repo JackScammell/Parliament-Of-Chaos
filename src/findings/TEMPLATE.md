@@ -24,7 +24,7 @@ Producer sections:
 
 - scry and reckoning: `## Patterns` (one `###` for each pattern, highest count
   first, ties by key), `## Single findings`, `## Not checked`, `## Next step`.
-- moot: `## What went well`, `## Problems`, `## Done by hand`,
+- moot: `## What went well`, `## Runs for each issue`, `## Problems`, `## Done by hand`,
   `## Tools that could help`.
 
 ## Data JSON

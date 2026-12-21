@@ -12,8 +12,8 @@ Usage:
 
 render prints the comment that quest posts on an issue when a run stops: the
 marker line, a short table and one fenced json block. The parse() function reads
-a flat JSON list of issue comments and returns the newest valid log; moot.py
-imports it.
+a flat JSON list of issue comments and returns the newest valid log; read_logs()
+returns every readable log (#324); moot.py imports both.
 
 extract (#154) reads the log of quest N from the task output (the wrapped form
 quests[i].log, or a bare {version, quests}) and writes it, mode 0600, to --out. With no
@@ -329,13 +329,12 @@ def parse_log(body):
     return build(raw, raw.get("started_at"), raw.get("stopped_at"), raw.get("quest_version"), raw.get("cc_version"))
 
 
-def parse(comments):
-    """(newest log when it is valid, else None; count of valid logs; count of unreadable logs).
+def read_logs(comments):
+    """([(created_at, log), ...] of every readable log, [created_at, ...] of every unreadable log).
 
-    When the newest log comment is unreadable, the result is None: an older valid log
-    is not shown as current. On a time tie the valid log wins.
+    A comment counts when its author is trusted and line 1 holds the marker. A missing time is "".
     """
-    best, best_at, valid, bad, bad_at = None, "", 0, 0, None
+    logs, bad = [], []
     for c in _list(comments):
         if not isinstance(c, dict) or c.get("author_association") not in TRUSTED:
             continue
@@ -345,16 +344,31 @@ def parse(comments):
         log = parse_log(body)
         at = c.get("created_at") if isinstance(c.get("created_at"), str) else ""
         if log is None:
-            bad += 1
-            if bad_at is None or at >= bad_at:
-                bad_at = at
-            continue
-        valid += 1
+            bad.append(at)
+        else:
+            logs.append((at, log))
+    return logs, bad
+
+
+def newest(logs, bad):
+    """The newest log of read_logs, or None when it is unreadable or there is none.
+
+    When the newest log comment is unreadable, the result is None: an older valid log
+    is not shown as current. On a time tie the valid log wins.
+    """
+    best, best_at = None, ""
+    for at, log in logs:
         if best is None or at >= best_at:
             best, best_at = log, at
-    if bad_at is not None and bad_at > best_at:
+    if bad and max(bad) > best_at:
         best = None
-    return best, valid, bad
+    return best
+
+
+def parse(comments):
+    """(newest log when it is valid, else None; count of valid logs; count of unreadable logs)."""
+    logs, bad = read_logs(comments)
+    return newest(logs, bad), len(logs), len(bad)
 
 
 def stop_log(code):

@@ -21,6 +21,15 @@ command -v git >/dev/null 2>&1 || { echo "ERROR: git not found; the moot tests n
 for text in 'chaos plugin: ' 'Owner tag' '`repo`' '`plugin`' 'on your own computer each Wednesday' 'Not checked: remote source, review before install' 'Not checked on this run: no marketplace files were found'; do
   grep -qF -- "$text" "$ROOT/commands/moot.md" || { echo "FAIL commands/moot.md: missing text: $text"; FAIL=1; }
 done
+for text in '## Runs for each issue' 'repeat-runs' 'Stage times include the time that a run waited for the usage limit'; do
+  grep -qF -- "$text" "$ROOT/commands/moot.md" || { echo "FAIL commands/moot.md: missing text: $text"; FAIL=1; }
+done
+for text in 'repeat-runs' 'outside_window'; do
+  grep -qF -- "$text" "$ROOT/docs/quest.md" || { echo "FAIL docs/quest.md: missing text: $text"; FAIL=1; }
+done
+if grep -qF 'The moot reads only the newest log of each issue' "$ROOT/docs/quest.md"; then
+  echo "FAIL docs/quest.md: the old newest-log-only rule is back"; FAIL=1
+fi
 if grep -qF 'open a draft pull request' "$ROOT/commands/moot.md"; then
   echo "FAIL commands/moot.md: the cloud schedule prompt is back"; FAIL=1
 fi

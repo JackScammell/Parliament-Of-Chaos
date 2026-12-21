@@ -118,7 +118,7 @@ and `plan.md` into it.
    Agent tool. The tester prompt: "Read `<plugin_root>/src/trial/tester.md`
    first and follow it", the trial folder, the `trial.args` text and the
    scroll steps. In mode `full` the tester runs `trial.sh wait-lock` before `up`. The
-   result `lock-busy` or `lock-wait-timeout` means that another full trial of this repository is running. A runner does only `guard --new-run`, `prepare`, each
+   result `lock-busy` or `lock-wait-timeout` means that another full trial of this repository is running. `lock-busy` can also mean that the gate folder of the lock stayed busy (see `docs/trial.md`, "The lock"). A runner does only `guard --new-run`, `prepare`, each
    `check <i>`, a `check <i> --again` by the rule below, `status` and `down`,
    and returns `up: "skipped"` and
    `steps: []`. The runner and the tester also return `checks_line`, the
