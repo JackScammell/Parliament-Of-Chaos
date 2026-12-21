@@ -143,12 +143,12 @@ run down tslow >/dev/null
 
 # 12c: the gate folder of the removal of a stale lock: a new one blocks, an old one (over 2 minutes) is removed
 mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"; touch -t 202001010000 "$LOCK"
-mkdir "$LOCK.reap"
+mkdir "$LOCK.gate"
 o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate folder: a new one blocks the removal" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
-touch -t 202001010000 "$LOCK.reap"
+touch -t 202001010000 "$LOCK.gate"
 o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate folder: an old one is removed" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
 run down tb >/dev/null
-rm -rf "$LOCK" "$LOCK.reap"
+rm -rf "$LOCK" "$LOCK.gate"
 
 # 12d: an owner whose app still runs keeps the lock past max_minutes (age counts only with no process to watch)
 o="$(run up ta)"; is "live owner: up passes" "TRIAL up pass ready" "$(last "$o")"
@@ -172,7 +172,7 @@ mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"; touch -t 202001010
 wait "$SB" "$SC"
 n=0; grep -q "wait-lock pass lock-taken" "$WORK/sb.out" && n=$((n + 1)); grep -q "wait-lock pass lock-taken" "$WORK/sc.out" && n=$((n + 1))
 is "stale lock, two waiters: exactly one takes it" "1" "$n"
-[ ! -d "$LOCK.reap" ] && ok || bad "stale lock, two waiters: the gate folder is left"
+[ ! -d "$LOCK.gate" ] && ok || bad "stale lock, two waiters: the gate folder is left"
 rm -rf "$LOCK"
 
 # 14b: the owner runs up again and again (each up removes and rewrites the app record) while another folder waits:
@@ -202,7 +202,7 @@ STUB
 chmod +x "$WORK/stub/rm"
 held() { local h="$1"; shift; mkdir -p "$WORK/$h"; run "$@" "HOLD=$WORK/$h" "PATH=$WORK/stub:/usr/bin:/bin:/usr/sbin:/usr/local/bin:$(dirname "$(command -v git)")"; }
 at_rm() { local i=0; while [ ! -e "$WORK/$1/at-rm" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$WORK/$1/at-rm" ] && ok || bad "$1: the stub rm was not reached"; }
-dead_owner() { rm -rf "$LOCK" "$LOCK.reap"; mkdir "$LOCK"; printf '%s\n' "$WORK/ta" > "$LOCK/owner"; printf '99999999\tgone\n' > "$LOCK/app"; }
+dead_owner() { rm -rf "$LOCK" "$LOCK.gate"; mkdir "$LOCK"; printf '%s\n' "$WORK/ta" > "$LOCK/owner"; printf '99999999\tgone\n' > "$LOCK/app"; }
 
 # 15a: C is about to remove the lock of A; A ends and B waits. Only C takes the lock, and A's down does not remove it.
 dead_owner
@@ -238,18 +238,18 @@ is "forced order, up again: C takes the lock" "TRIAL wait-lock pass lock-taken" 
 is "forced order, up again: A is busy" "TRIAL up error lock-busy" "$(last "$(cat "$WORK/h3a.out")")"
 is "forced order, up again: the owner is C" "$WORK/tc" "$(owner)"
 run down ta >/dev/null; run down tc >/dev/null
-[ ! -e "$LOCK" ] && [ ! -e "$LOCK.reap" ] && ok || bad "forced order: a lock or gate folder is left"
+[ ! -e "$LOCK" ] && [ ! -e "$LOCK.gate" ] && ok || bad "forced order: a lock or gate folder is left"
 
 # 15d: the gate folder stays busy: up ends lock-busy for its own lock too, and down leaves the lock and says so. The next down frees it.
-dead_owner; mkdir "$LOCK.reap"
+dead_owner; mkdir "$LOCK.gate"
 ( run down ta > "$WORK/h4d.out" ) & PIDS="$PIDS $!"; HA=$!
 o="$(run up ta)"; wait "$HA"
 is "busy gate: up ends lock-busy" "TRIAL up error lock-busy" "$(last "$o")"
 is "busy gate: down ends pass" "TRIAL down pass down" "$(last "$(cat "$WORK/h4d.out")")"
 grep -q "lock not freed" "$WORK/h4d.out" && ok || bad "busy gate: down does not say that the lock stays"
 is "busy gate: the owner is unchanged" "$WORK/ta" "$(owner)"
-[ -d "$LOCK.reap" ] && ok || bad "busy gate: the gate folder of another process was removed"
-rmdir "$LOCK.reap" 2>/dev/null; run down ta >/dev/null
+[ -d "$LOCK.gate" ] && ok || bad "busy gate: the gate folder of another process was removed"
+rmdir "$LOCK.gate" 2>/dev/null; run down ta >/dev/null
 [ ! -e "$LOCK" ] && ok || bad "busy gate: the next down did not free the lock"
 
 # 15e: wait-lock renews its own stale lock, so another waiter does not take it before up
@@ -261,7 +261,7 @@ is "own stale lock: the owner is unchanged" "$WORK/ta" "$(owner)"
 run down ta >/dev/null; run down tb >/dev/null
 
 # 15f: no lock exists and C is inside the gate, about to remove what it saw as no lock. B does not take a fresh lock past the gate.
-rm -rf "$LOCK" "$LOCK.reap"
+rm -rf "$LOCK" "$LOCK.gate"
 ( held h5 wait-lock tc TRIAL_LOCK_WAIT_SECONDS=20 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/h5c.out" ) & PIDS="$PIDS $!"; HC=$!
 at_rm h5
 o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"

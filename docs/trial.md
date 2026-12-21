@@ -404,7 +404,7 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
   `max_minutes` does not free it. The watchdog runs `down`, which stops the app and frees the lock. If the app ends without `down` (for example, a crash), the lock is stale. A start command that exits 0 with `trial.stop` set (a detached start, for example
   `docker compose up -d`) leaves a `detached` marker in `app` as soon as the start command runs (not when it exits): only the age rule (`max_minutes`) applies to it. A new `up`
   takes away the old `app` record at once, so the age rule covers the guard and the seed.
-- The gate rule: taking, taking over, renewing and freeing the lock all happen inside the gate folder `chaos-trial.lock.reap`
+- The gate rule: taking, taking over, renewing and freeing the lock all happen inside the gate folder `chaos-trial.lock.gate`
   (`mkdir` is atomic, so one process at a time is inside), and the lock and its owner are tested again inside it. A new
   `up` or `wait-lock` removes a stale lock this way, and `wait-lock` renews its own stale lock. A gate folder older than 2 minutes is removed.
 - Limits of the gate rule: a process paused inside the gate for more than 2 minutes can lose it. After a crash inside the gate,

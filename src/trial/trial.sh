@@ -603,14 +603,14 @@ lock_stale() {
   fi
   [ -n "$(find "$LOCK" -maxdepth 0 -mmin "+$MAX_MINUTES" 2>/dev/null)" ]
 }
-# Every change of who holds the lock (take, take over, renew, free) runs inside the gate folder $LOCK.reap. mkdir is atomic,
+# Every change of who holds the lock (take, take over, renew, free) runs inside the gate folder $LOCK.gate. mkdir is atomic,
 # so one process at a time is inside. A gate folder that a crash left behind is removed by the next process that finds it older than two minutes.
 lock_gate() { # <tries>, one second apart: 0 when this process holds the gate
   local n=0
-  while ! mkdir "$LOCK.reap" 2>/dev/null; do
+  while ! mkdir "$LOCK.gate" 2>/dev/null; do
     # Known race: find and rmdir are two steps, so a second process can remove a new gate as the old one (see the limits of the gate rule in docs/trial.md).
     # The mkdir comes one try (or one poll) later, which makes this rare.
-    [ -n "$(find "$LOCK.reap" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$LOCK.reap" 2>/dev/null
+    [ -n "$(find "$LOCK.gate" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$LOCK.gate" 2>/dev/null
     n=$((n + 1)); [ "$n" -ge "$1" ] && return 1
     sleep 1
   done
@@ -630,16 +630,16 @@ take_lock() { # <gate tries> [renew]: 0 when this folder holds the lock, 1 when 
     rm -rf "$LOCK"
     mkdir "$LOCK" 2>/dev/null && printf '%s\n' "$TDIR" > "$LOCK/owner" && rc=0
   fi
-  rmdir "$LOCK.reap" 2>/dev/null
+  rmdir "$LOCK.gate" 2>/dev/null
   return "$rc"
 }
 free_lock() {
   lock_enabled || return 0
   LOCK="$(lock_path)" || return 0
   [ "$(lock_owner)" = "$TDIR" ] || return 0
-  lock_gate 10 || { echo "  lock not freed: the gate folder $(basename "$LOCK").reap is busy"; return 0; }
+  lock_gate 10 || { echo "  lock not freed: the gate folder $(basename "$LOCK").gate is busy"; return 0; }
   [ "$(lock_owner)" = "$TDIR" ] && rm -rf "$LOCK"
-  rmdir "$LOCK.reap" 2>/dev/null
+  rmdir "$LOCK.gate" 2>/dev/null
   return 0
 }
 up_fail() { # reason
