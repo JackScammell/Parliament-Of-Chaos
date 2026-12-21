@@ -311,7 +311,7 @@ screenshots.
   round the trial starts at the same time as the reviewers, and the round waits for the slower of the two
   (a Stop from the trial still ends the quest, and the results of the reviewers are not used). The round log line ends with `trial=<seconds>s` when a new trial ran. Reviewers
   are told that the trial runs the checks: they do not run them again and do not start the app (on a carried pass the correctness reviewer runs them once).
-  A short trial-files step compares `report.json` with `checks.tsv`, the logs and the shots. It runs on the
+  A short trial-files step compares the returned report with `report.json` and `checks.tsv`, the logs and the shots. It runs on the
   session model, as soon as a new trial ends, and its result is one more voice on the floor
   (`trial-files`, findings with `trial:report`). A silent step counts as a silent reviewer. In mode `full`,
   when a reviewer holds the charter address and the tester is refused with `port-in-use`, the tester runs

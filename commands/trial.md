@@ -122,7 +122,10 @@ and `plan.md` into it.
    `check <i>`, a `check <i> --again` by the rule below, `status` and `down`,
    and returns `up: "skipped"` and
    `steps: []`. The runner and the tester also return `checks_line`, the
-   `TRIAL checks` line that `status` prints before its last line. The runner
+   `TRIAL checks` line that `status` prints before its last line. `status`
+   writes `<run-dir>/report.json` from `checks.tsv`, `guard.tsv` and
+   `steps.tsv`; the agent returns the report and does not write that file. The tester records each scroll step
+   with `trial.sh step <trial-dir> <id> <pass|fail|blocked>`. The runner
    prompt also says:
    "On a guard exit other than 0 or 3,
    run nothing more except trial.sh down, and return guard "error",
@@ -194,11 +197,15 @@ a check, `prepare` or `seed` that fails or times out (a check that fails and
 then passes on its one more run is `flaky`: it passes, is not a finding, and
 the result line names it, for example `checks 3/3 pass (1 flaky: check 2)`); a scroll with no steps
 and no reason; a step that fails or is blocked; an app that is not ready; or a
-report that does not match the checks, the scroll or the status line is a
+returned report that does not match the checks, the scroll or the status line is a
 failure. Steps blocked with `app-down` count once, as "app not ready". Mode
 `checks` with no check commands is skipped (`no-checks`), not a pass. A
-difference only in `seconds` or `first_error` between `report.json` and
-`checks.tsv` is not a finding (`docs/trial.md`, "How a result counts").
+difference only in `seconds` or `first_error` between the returned report and
+`report.json` or `checks.tsv` is not a finding. A missing `report.json`, or an
+empty `checks` list when check commands exist, is a failure (`trial:report`).
+A scroll step with no row in `steps` is a Low finding when its screenshot or
+output file supports the result. A passed step with no row and no such file is
+a failure (`trial:report`). See `docs/trial.md`, "How a result counts".
 
 With `--post` and a PR:
 
