@@ -19,7 +19,7 @@
 #   wait-lock           (mode full) wait for the lock of the full trial of this repository (see docs/trial.md)
 #   up                  seed, start and wait for ready (with a watchdog); in mode full it takes the lock, down frees it
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
-#   scan <id> [<png>]   secret scan of shots/S<id>.png (or of the copy <png> that
+#   scan <id> [<png>]   secret scan of shots/S<id>.png (<id> may be 1 or S1) (or of the copy <png> that
 #                       is uploaded) before an upload
 #   step <id> <pass|fail|blocked>
 #                       record the result of one scroll step (a row in <run-dir>/steps.tsv); no guard, no lock.
@@ -708,6 +708,8 @@ do_up() {
 do_scan() {
   local id="$1" png txt res host url_line text
   case "$id" in ''|*[!A-Za-z0-9_-]*) finish error bad-step-id ;; esac
+  # The step id form S1 and the number 1 name the same files shots/S1.png and shots/S1.txt (#328).
+  case "$id" in S?*) id="${id#S}" ;; esac
   # With a second argument, scan that file (the copy that pictures.sh uploads),
   # so the scanned bytes are the uploaded bytes.
   png="${2:-$RUN_DIR/shots/S$id.png}"; txt="$RUN_DIR/shots/S$id.txt"; res="$RUN_DIR/shots/S$id.scan"
@@ -764,14 +766,15 @@ report_body() {
   sep=""
   if [ -f "$RUN_DIR/steps.tsv" ]; then
     # The last row of each id counts; ids keep the order in which they first appear.
-    for id in $(awk -F'\t' '!($1 in seen) { seen[$1] = 1; print $1 }' "$RUN_DIR/steps.tsv"); do
+    while IFS= read -r id; do
+      case "$id" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
       res="$(awk -F'\t' -v id="$id" '$1 == id { r = $2 } END { print r }' "$RUN_DIR/steps.tsv")"
       evs=""; s=""
       for f in "shots/$id.png" "shots/$id.txt" "out/$id.txt"; do
-        [ -f "$RUN_DIR/$f" ] && { evs="$evs$s$(json_str "$f")"; s=", "; }
+        [ -f "$RUN_DIR/$f" ] && [ ! -L "$RUN_DIR/$f" ] && { evs="$evs$s$(json_str "$f")"; s=", "; }
       done
       printf '%s\n    {"id": %s, "result": %s, "evidence": [%s]}' "$sep" "$(json_str "$id")" "$(json_str "$res")" "$evs"; sep=","
-    done
+    done < <(awk -F'\t' '!($1 in seen) { seen[$1] = 1; print $1 }' "$RUN_DIR/steps.tsv")
   fi
   printf ']\n}\n'
 }

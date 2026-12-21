@@ -944,6 +944,11 @@ for bad_args in "S1 maybe:bad-step-result" "x1 pass:bad-step-id" "S pass:bad-ste
 done
 [ "$(wc -l < "$(R1)/steps.tsv" | tr -d ' ')" -eq 3 ] && ok || bad "step: bad arguments add no row" "$(cat "$(R1)/steps.tsv")"
 new_case; expect "step: no run folder" 2 step S1 pass; has "step: no-run" "TRIAL step error no-run"
+# 9b: evidence ignores symlinks; a pass with no files has empty evidence; step-write error
+new_case; expect "ev: guard" 0 guard --new-run; expect "ev: S1 pass" 0 step S1 pass; expect "ev: S2 pass" 0 step S2 pass
+echo x > "$C/outside.txt"; ln -s "$C/outside.txt" "$(R1)/out/S2.txt"; expect "ev: status" 0 status
+pj "ev: no files gives empty evidence, a symlink is not evidence" '[(x["id"], x["result"], x["evidence"]) for x in d["steps"]] == [("S1", "pass", []), ("S2", "pass", [])]'
+new_case; expect "sw: guard" 0 guard --new-run; mkdir "$(R1)/steps.tsv"; expect "sw: steps.tsv is a folder" 2 step S1 pass; has "sw: step-write" "TRIAL step error step-write"
 # 10: a late step removes the old file
 new_case; arg check=true; expect "late: check" 0 check 1; expect "late: status" 0 status
 [ -f "$(R1)/report.json" ] && ok || bad "late: the file exists after status"
