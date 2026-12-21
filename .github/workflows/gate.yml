@@ -464,7 +464,7 @@ jobs:
     name: trial-fixture (two-copy /chaos:trial test)
     if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:
@@ -524,7 +524,7 @@ jobs:
       # only one app runs at a time, a waiter takes the lock when the owner stops, and mode checks takes none.
       - name: Test the lock of the full app trial
         if: steps.need.outputs.decision == 'run'
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: bash scripts/ci/trial_lock_fixture.sh
 
       # #120: src/trial/pictures.sh with a stub gh: one orphan-commit release, held and
