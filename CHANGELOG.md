@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **/chaos:trial: two waiting full trials can no longer both take the trial lock (#335).** Taking, taking over, renewing and freeing the lock now all run inside one gate folder, so a take over, a free and an `up` again cannot overlap. New forced-order cases in the lock fixture cover each path.
+
 ## [1.46.0] - 2026-12-19
 
 ### Added

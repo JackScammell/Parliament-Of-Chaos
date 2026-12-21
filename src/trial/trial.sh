@@ -568,7 +568,8 @@ do_down() {
 # the git common folder of the repository, so every worktree and the main checkout name the same path. The folder holds
 # owner (the absolute trial folder of the quest that holds it) and, once the app runs, app (its process group and start
 # time). Only the app path of mode full takes it: prepare, check, run, scan and status take none, and neither does a runner
-# in mode checks. wait-lock takes the lock (mkdir is atomic: one waiter wins). up accepts a lock that its own folder owns.
+# in mode checks. wait-lock takes the lock, and up accepts a lock that its own folder owns. The holder changes only inside the
+# gate folder (see lock_gate), so one waiter wins.
 # Only down frees it, and only when the owner is this folder; finish() never frees it.
 LOCK=""
 LOCK_WAIT="${TRIAL_LOCK_WAIT_SECONDS:-540}"   # inside the 600 s Bash limit; the fixture sets a short value
@@ -598,29 +599,42 @@ lock_stale() {
   fi
   [ -n "$(find "$LOCK" -maxdepth 0 -mmin "+$MAX_MINUTES" 2>/dev/null)" ]
 }
-take_lock() { # 0 when this folder holds the lock, 1 when another folder does
-  local own
-  if mkdir "$LOCK" 2>/dev/null; then printf '%s\n' "$TDIR" > "$LOCK/owner"; return 0; fi
-  own="$(cat "$LOCK/owner" 2>/dev/null)"
-  [ "$own" = "$TDIR" ] && return 0
-  if lock_stale; then
-    # The removal of a stale lock is serialised by a second atomic folder, and the test is repeated inside it, so two
-    # waiters never both remove and take the lock. A guard folder that a crash left behind ends after two minutes.
+# Every change of who holds the lock (take, take over, renew, free) runs inside the gate folder $LOCK.reap. mkdir is atomic,
+# so one process at a time is inside. A gate folder that a crash left behind ends after two minutes.
+lock_gate() { # <tries>, one second apart: 0 when this process holds the gate
+  local n=0
+  while ! mkdir "$LOCK.reap" 2>/dev/null; do
+    # The mkdir comes one try (or one poll) later, which makes it unlikely that a second process removes a new gate as the old one.
     [ -n "$(find "$LOCK.reap" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$LOCK.reap" 2>/dev/null
-    mkdir "$LOCK.reap" 2>/dev/null || return 1
-    # The owner is read again too: a lock that changed hands since the first read is not the stale lock that was tested.
-    if [ "$(cat "$LOCK/owner" 2>/dev/null)" = "$own" ] && lock_stale; then
-      rm -rf "$LOCK"
-      if mkdir "$LOCK" 2>/dev/null; then printf '%s\n' "$TDIR" > "$LOCK/owner"; rmdir "$LOCK.reap" 2>/dev/null; return 0; fi
-    fi
-    rmdir "$LOCK.reap" 2>/dev/null
+    n=$((n + 1)); [ "$n" -ge "$1" ] && return 1
+    sleep 1
+  done
+}
+lock_owner() { cat "$LOCK/owner" 2>/dev/null; }
+take_lock() { # <gate tries> [renew]: 0 when this folder holds the lock, 1 when another folder does or the gate is busy
+  local rc=1
+  # A first look outside the gate: a live lock of another folder is the usual case while a trial waits.
+  [ -d "$LOCK" ] && [ "$(lock_owner)" != "$TDIR" ] && ! lock_stale && return 1
+  lock_gate "$1" || return 1
+  # Decide again inside the gate: the first look can be old.
+  if [ "$(lock_owner)" = "$TDIR" ]; then
+    rc=0
+    # Forget an app record of an earlier up: the age rule covers the lock until the new app is recorded.
+    if [ "${2:-}" = renew ] || lock_stale; then rm -f "$LOCK/app"; touch "$LOCK" 2>/dev/null; fi
+  elif [ ! -d "$LOCK" ] || lock_stale; then
+    rm -rf "$LOCK"
+    mkdir "$LOCK" 2>/dev/null && printf '%s\n' "$TDIR" > "$LOCK/owner" && rc=0
   fi
-  return 1
+  rmdir "$LOCK.reap" 2>/dev/null
+  return "$rc"
 }
 free_lock() {
   lock_enabled || return 0
   LOCK="$(lock_path)" || return 0
-  [ "$(cat "$LOCK/owner" 2>/dev/null)" = "$TDIR" ] && rm -rf "$LOCK"
+  [ "$(lock_owner)" = "$TDIR" ] || return 0
+  lock_gate 10 || { echo "  lock not freed: the gate folder $(basename "$LOCK").reap is busy"; return 0; }
+  [ "$(lock_owner)" = "$TDIR" ] && rm -rf "$LOCK"
+  rmdir "$LOCK.reap" 2>/dev/null
   return 0
 }
 up_fail() { # reason
@@ -634,9 +648,7 @@ do_up() {
   UP_START=$(date +%s)
   if lock_enabled; then
     LOCK="$(lock_path)" || finish error lock-path
-    take_lock || finish error lock-busy
-    # Forget an app record of an earlier up of this folder: the age rule covers the guard and the seed until the new app is recorded.
-    rm -f "$LOCK/app"; touch "$LOCK" 2>/dev/null
+    take_lock 10 renew || finish error lock-busy
   fi
   ensure_run_dir
   do_down   # a left-over app from this folder (this does not free the lock)
@@ -768,7 +780,7 @@ case "$CMD" in
     LOCK="$(lock_path)" || finish error lock-path
     t0=$(date +%s)
     while :; do
-      take_lock && finish pass lock-taken
+      take_lock 1 && finish pass lock-taken
       [ $(( $(date +%s) - t0 )) -ge "$LOCK_WAIT" ] && finish fail lock-wait-timeout
       sleep "$LOCK_POLL"
     done ;;
