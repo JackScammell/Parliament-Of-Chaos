@@ -45,8 +45,9 @@ Quest reviewers (#220) are `general-purpose` workflow agents. Three options find
                       `#<n>` at the start of the description; `#?` when there is none).
   --count-bash [RE]   count the Bash tool calls whose command matches RE (default: the
                       charter checks of Parliament-Of-Chaos: scripts/ci/*_fixture.sh,
-                      quest_harness.mjs, conformance.py; pass RE for other repositories) and has no `/mut-r` in it
-                      (a mutation worktree). Counts only.
+                      quest_harness.mjs, conformance.py; a trial_if_needed.sh call counts as one call,
+                      also when it skips the test; pass RE for other repositories) and has no
+                      `/mut-r` in it (a mutation worktree). Counts only.
 
 Reviewer slots (#227) are measured with three more options:
 
@@ -101,8 +102,10 @@ CHARS_PER_TOKEN = 4
 COUNCIL_LABEL_RE = r"^#\d+ (plan|build|bot-fix) r\d+: (correctness|risk|scope|tests|standards)( \(retry\))?$"
 # #220: a charter check of this repository (.github/charter.yml) run by a Bash call: an interpreter word, then the
 # script path. A read of the same file (grep, sed, cat, wc) does not match.
+# A `trial_if_needed.sh` call counts as one check call, also when it skips the test.
+# The count is of calls, not of full test runs.
 CHECK_RUN_RE = (
-    r"(?:^|[\s;&|(])(?:time\s+)?(?:(?:bash|sh)\s+\S*scripts/ci/\w+_fixture\.sh"
+    r"(?:^|[\s;&|(])(?:time\s+)?(?:(?:bash|sh)\s+\S*scripts/ci/(?:\w+_fixture|trial_if_needed)\.sh"
     r"|node\s+\S*scripts/ci/quest_harness\.mjs|python3?\s+\S*scripts/ci/conformance\.py)\b"
 )
 MUTATION_DIR = "/mut-r"

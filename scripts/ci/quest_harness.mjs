@@ -52,7 +52,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
 const P = new Function(`${above}
-return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev }`)()
+return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, cleanMergeOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, botClass, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -318,6 +318,19 @@ check('versionDiffOk: target equal to theirs needs an empty diff', P.versionDiff
   for (const [name, o] of [['wrong resolved set', { resolved: [PJ_] }], ['bad version diff', { version_diff: [{ path: PJ_, lines: [] }] }], ['removed changelog line', { changelog_removed: ['- x'] }], ['a file outside the plan (ours)', { changed_vs_ours: ['src/z.js'] }], ['a file outside the plan (base)', { changed_vs_base: ['src/z.js'] }], ['not merged', { state: 'conflict' }], ['head not a SHA', { head: 'HEAD' }]])
     check(`resolveOk: ${name} fails`, !ro(o))
   check('resolveOk: null result fails', !P.resolveOk({ r: null, plan, rows, prFiles: [], baseFiles: [] }))
+  // #319: a repeated path in resolved has the right length but not the right set.
+  check('resolveOk: a repeated path in resolved fails', !ro({ resolved: ['src/a.js', 'src/a.js'] }))
+}
+// cleanMergeOk (#319): the verdict on a clean merge, for the normal and the stacked merge.
+{
+  const H = 'a'.repeat(40)
+  const good = { base_sha: H, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md'], from_base: ['docs/x.md'], changed_vs_base: ['src/a.js'] }
+  const co = o => P.cleanMergeOk(Object.assign({}, good, o))
+  check('cleanMergeOk: a good report passes', co({}) && P.cleanMergeOk(Object.assign({}, good, { versions: [{ path: PJ_, fork: '1.0.0', ours: '1.0.1', theirs: '1.0.0' }] })))
+  for (const [name, o] of [['a short base_sha', { base_sha: 'main' }], ['from_base outside base_files', { from_base: ['src/q.js'] }], ['changed_vs_base outside pr_files', { changed_vs_base: ['src/q.js'] }], ['a missing from_base', { from_base: undefined }], ['a missing changed_vs_base', { changed_vs_base: undefined }], ['a clean report that names a conflicted file', { files: ['src/a.js'] }], ['a version row that both sides changed', { versions: [{ path: PJ_, fork: '1.0.0', ours: '1.0.1', theirs: '1.0.2' }] }]])
+    check(`cleanMergeOk: ${name} fails`, !co(o))
+  check('cleanMergeOk: an empty files list passes', co({ files: [] }))
+  check('cleanMergeOk: null fails', !P.cleanMergeOk(null))
 }
 check('versionDiffOk: toml and VERSION files', P.versionDiffOk('pyproject.toml', ['-version = "1.0.0"', '+version = "1.1.0"'], '1.0.0', '1.1.0') && !P.versionDiffOk('pyproject.toml', ['+requests = "2.0.0"'], '1.0.0', '2.0.0') && P.versionDiffOk('VERSION', ['-1.0.0', '+1.1.0'], '1.0.0', '1.1.0'))
 
@@ -680,6 +693,19 @@ const MD = (allowed, trial) => P.mergeDecision({ charter: Object.assign(RC({ mer
 check('mergeDecision trial: merge.allowed false and an old trial -> empty reason', JSON.stringify(MD(false, { status: 'pass', head: 'b'.repeat(40) })) === JSON.stringify({ merge: false, why: '' }))
 const mdLim = blocks_merge => P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true, when: ['plain_approve', 'known_limits'] } }).charter, { trial: { mode: 'checks' } }), reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [{ id: 'KL-1', severity: 'medium', kind: 'out-of-scope', blocks_merge }], trial: { status: 'pass', head: 'a'.repeat(40) }, head: 'a'.repeat(40) })
 check('mergeDecision: a Medium limit with blocks_merge needs a person, one without does not (#157)', !mdLim(true).merge && /needs a person/.test(mdLim(true).why) && mdLim(false).merge)
+// #321: a clean NO-FINDINGS answer is an approval; one that lists findings, or gives no list, is not.
+{
+  const B = RC({}).charter.bot
+  const one = [{ severity: 'medium', what: 'x' }]
+  check('botClass #321: NO-FINDINGS with an empty list -> approve', P.botClass('NO-FINDINGS', B, []) === 'approve')
+  check('botClass #321: NO-FINDINGS with one finding -> changes', P.botClass('NO-FINDINGS', B, one) === 'changes')
+  check('botClass #321: NO-FINDINGS with a missing list -> changes', P.botClass('NO-FINDINGS', B) === 'changes' && P.botClass('NO-FINDINGS', B, undefined) === 'changes')
+  check('botClass #321: NO-FINDINGS with a null list -> changes', P.botClass('NO-FINDINGS', B, null) === 'changes')
+  check('botClass #321: NO-FINDINGS in notes_tokens -> notes (charter first)', P.botClass('NO-FINDINGS', Object.assign({}, B, { notes_tokens: ['NO-FINDINGS'] }), []) === 'notes')
+  check('botClass #321: NO-FINDINGS as approve_token -> approve with findings (charter first)', P.botClass('NO-FINDINGS', Object.assign({}, B, { approve_token: 'NO-FINDINGS' }), one) === 'approve')
+  const mdNf = P.mergeDecision({ charter: Object.assign(RC({ merge: { allowed: true, when: ['plain_approve', 'known_limits'] } }).charter, { trial: { mode: 'checks' } }), reason: 'known-limits', verdict: 'NO-FINDINGS', botRound: 1, files: ['src/a.js'], limits: [], trial: { status: 'pass', head: 'a'.repeat(40) }, head: 'a'.repeat(40) })
+  check('mergeDecision #321: known-limits with NO-FINDINGS -> no merge, needs a person', !mdNf.merge && mdNf.why === 'bot NO-FINDINGS: needs a person', mdNf)
+}
 
 // ---------- #162: headCheck, the only place that judges a head ----------
 {
@@ -877,7 +903,7 @@ const DEFAULT = [
   [/sync: push$/, p => ({ head: (p.match(/The expected head is ([0-9a-f]{40})\./) || [])[1], pushed: true, on_remote: true, posted_at: '2026-01-01T01:00:00Z' })],
   [/: push/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
   [/(: reply|hand over)$/, ok],
-  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', closing: true }],
+  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', closing: true, protected_conflict: false }],
   [/after: merge$/, { merged: true }],
   [/build: scribe$/, { surface: 'web', preconditions: [], steps: [{ id: 'S1', from: 'issue: Done looks like 1', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }],
   [/trial \d+: (runner|tester)$/, p => passReport(p)],
@@ -900,7 +926,7 @@ function passReport(p, over = {}) {
 }
 
 // #164: a merge-check answer with no round-limit note; a case that leaves round_limit out tests the fail-closed rule.
-const MCK = o => (o && typeof o === 'object' ? { round_limit: false, base_ref: 'main', closing: true, ...o } : o)
+const MCK = o => (o && typeof o === 'object' ? { round_limit: false, base_ref: 'main', closing: true, protected_conflict: false, ...o } : o)
 const PBS = 'abcdef0123456789abcdef0123456789abcdef01'
 const PB = '/tmp/cq/plan-base-abcdef012345'
 
@@ -951,7 +977,11 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   Math.random = () => { throw new Error('Math.random() in the script') }
   try {
     const res = await (extra.main || main)(args, agent, parallel, pipeline, m => { logs.push(String(m)); logAt.push(calls.length) }, () => {}, { total: null }, null)
-    return { res, calls, log: logs, logAt, q: n => res.quests.find(x => x.n === n), startSeq: re => { const c = calls.find(x => re.test(x.label)); return c ? c.seq : NaN }, endSeq: re => { const e = ends.find(x => re.test(x.label)); return e ? e.seq : NaN }, has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
+    // #320: the first start and the last end of the calls of quest n, plan calls left out.
+    const ownLabel = (n, l) => l.startsWith(`#${n} `) && !/ plan/.test(l)
+    const firstSeq = n => Math.min(...calls.filter(c => ownLabel(n, c.label)).map(c => c.seq))
+    const lastSeq = n => Math.max(...ends.filter(e => ownLabel(n, e.label)).map(e => e.seq))
+    return { res, calls, log: logs, logAt, firstSeq, lastSeq, q: n => res.quests.find(x => x.n === n), startSeq: re => { const c = calls.find(x => re.test(x.label)); return c ? c.seq : NaN }, endSeq: re => { const e = ends.find(x => re.test(x.label)); return e ? e.seq : NaN }, has: re => calls.some(c => re.test(c.label)), count: re => calls.filter(c => re.test(c.label)).length, find: re => calls.find(c => re.test(c.label)), idx: re => calls.findIndex(c => re.test(c.label)) }
   } finally { globalThis.Date = RealDate; Math.random = realRandom }
 }
 
@@ -981,6 +1011,10 @@ const SYROW = { path: SYPJ, fork: '1.34.1', ours: '1.34.2', theirs: '1.34.2', on
 const SYCUR = { state: 'current', head: H1 }
 const SYM = { state: 'merged', head: H5, old_head: H1, base_sha: H9, versions: [], pr_files: ['src/a.js'], base_files: ['docs/x.md', SYPJ], from_base: [], changed_vs_base: ['src/a.js'] }
 const SYC = { state: 'conflict', old_head: H1, base_sha: H9, files: ['CHANGELOG.md', SYPJ], versions: [SYROW, { path: 'CHANGELOG.md', fork: '1.34.1', ours: '1.34.2', theirs: '1.34.2' }], pr_files: ['src/a.js'], base_files: [SYPJ, 'CHANGELOG.md'], clean: true }
+// The stacked merge reports (#319): the same full reports as the normal merge, with src/z.js and docs/z.md as parent-only files.
+const STM = o => Object.assign({}, SYM, { base_files: ['docs/x.md', SYPJ, 'src/z.js', 'docs/z.md'] }, o)
+const STC = (files, o) => Object.assign({ state: 'conflict', old_head: H1, base_sha: H9, files, versions: [], pr_files: ['src/a.js'], base_files: files.concat('src/z.js'), clean: true }, o)
+const STR = (resolved, o) => Object.assign({ state: 'merged', head: H5, resolved, from_base: resolved, version_diff: [], changelog_removed: [], changed_vs_ours: resolved, changed_vs_base: resolved }, o)
 const SYR = { state: 'merged', head: H5, resolved: ['CHANGELOG.md', SYPJ], from_base: [], version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.2",', '+  "version": "1.34.3",'] }], changelog_removed: [], changed_vs_ours: ['CHANGELOG.md', SYPJ], changed_vs_base: ['CHANGELOG.md', SYPJ] }
 // The first sync: merge answers o; every later one finds the branch current.
 const onceSync = o => [/sync: merge$/, (p, k) => (k === 1 ? o : SYCUR)]
@@ -1661,6 +1695,19 @@ const cases_ = [
     const c = await run(ONE, MERGE_KL, [[/bot read \d+$/, bot('REJECT', [])]])
     check('changes empty: runs to bot-cap', c.q(1).stop_reason === 'bot-cap' && c.has(/bot wait 2$/), c.q(1))
     check('changes empty: the push prompt posts "/council --force"', c.find(/bot r1: push$/).prompt.includes('"/council --force"'), c.find(/bot r1: push$/).prompt)
+  }],
+  // #321: a clean NO-FINDINGS answer is an approval. A NO-FINDINGS answer with findings, or with no list, is not.
+  ['bot: NO-FINDINGS with an empty list -> approved; with findings or no list -> not an approval', async () => {
+    const a = await run(ONE, MERGE, [[/bot read \d+$/, bot('NO-FINDINGS', [])]])
+    check('NO-FINDINGS empty: merged in round 1, no triage, push or second wait', a.q(1).result === 'merged' && !a.has(/triage|: push|bot wait 2$/), a.q(1))
+    const ap = a.find(/bot read 1$/).prompt
+    check('NO-FINDINGS empty: the read prompt asks for an empty list only after a full read', ap.includes('an empty list only when you read the whole review body and all its inline comments and they hold no finding'), ap)
+    check('NO-FINDINGS empty: the read prompt lets the agent leave findings out', ap.includes('leave findings out'), ap)
+    const b = await run(ONE, MERGE, [[/bot read \d+$/, bot('NO-FINDINGS', k => (k === 1 ? [BF('Problem one', 'medium')] : []))]])
+    check('NO-FINDINGS with a finding: triage and a second wait run, then approved', b.has(/triage$/) && b.has(/bot wait 2$/) && b.q(1).result === 'merged', b.calls.map(c => c.label))
+    const c = await run(ONE, MERGE, [[/bot read \d+$/, bot('NO-FINDINGS', undefined)]])
+    check('NO-FINDINGS with no list: no approval, no merge', c.q(1).stop_reason === 'bot-cap' && !c.has(/after: merge$/), c.q(1))
+    check('NO-FINDINGS with no list: the push prompt posts "/council --force"', c.find(/bot r1: push$/).prompt.includes('"/council --force"'), c.calls.map(x => x.label))
   }],
   ['merge.max_bot_rounds 2, APPROVE in round 2 -> merged', async () => {
     const r = await run(ONE, { merge: { allowed: true, max_bot_rounds: 2 } }, [[/bot read \d+$/, bot('APPROVE', [], 2)]])
@@ -2423,6 +2470,7 @@ const cases_ = [
       ['clean merge: changed_vs_base outside the PR files', [onceSync(Object.assign({}, SYM, { changed_vs_base: ['src/q.js'] }))], 'sync-failed', true, null],
       ['clean merge: changed_vs_base holds a base-only file', [onceSync(Object.assign({}, SYM, { changed_vs_base: ['docs/x.md'] }))], 'sync-failed', true, null],
       ['clean merge: no changed_vs_base', [onceSync(Object.assign({}, SYM, { changed_vs_base: undefined }))], 'sync-failed', true, null],
+      ['clean merge: a conflicted file in the report', [onceSync(Object.assign({}, SYM, { files: ['src/a.js'] }))], 'sync-failed', true, null],
       ['resolve returns conflict, clean false', [onceSync(SYC), [/sync: resolve$/, Object.assign({}, SYR, { state: 'conflict', files: ['CHANGELOG.md'], clean: false })]], 'merge-conflict', false, 'mid-merge'],
       ['resolve with an empty version diff', R({ version_diff: [{ path: SYPJ, lines: [] }] }), 'merge-conflict', true, null],
       ['resolve deletes the version line only', R({ version_diff: [{ path: SYPJ, lines: ['-  "version": "1.34.2",'] }] }), 'merge-conflict', true, null],
@@ -5286,12 +5334,12 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
     check('#171 stack_on with the run base: no stacked body line (a retargeted child)', !nonStk.find(/ ship$/).prompt.includes('Stacked on #'), 1)
   }])
   cases_.push(['#171 stacked: stackSync merges the parent before the ship push, a conflict stops', async () => {
-    const mv = await run(STK, {}, [[/stack: merge$/, { state: 'merged', head: H5, old_head: H1, from_base: ['src/z.js'] }]], { stop_after: 'ship' })
+    const mv = await run(STK, {}, [[/stack: merge$/, STM({ from_base: ['src/z.js'] })]], { stop_after: 'ship' })
     check('#171 stackSync: parent read, merge before the ship push', mv.has(/stack: parent$/) && mv.idx(/stack: parent$/) < mv.idx(/stack: merge$/) && mv.idx(/stack: merge$/) < mv.idx(/ ship$/), mv.calls.map(c => c.label))
     check('#171 stackSync: never a rebase, no push', /Never rebase/.test(mv.find(/stack: merge$/).prompt) && mv.find(/stack: merge$/).prompt.includes('Do not push.'), mv.find(/stack: merge$/).prompt)
-    const cf = await run(STK, {}, [[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['src/b.js'], clean: true }], [/stack: resolve$/, { state: 'conflict', files: ['src/b.js'], clean: true }]], { stop_after: 'ship' })
+    const cf = await run(STK, {}, [[/stack: merge$/, STC(['src/b.js'])], [/stack: resolve$/, { state: 'conflict', files: ['src/b.js'], clean: true }]], { stop_after: 'ship' })
     check('#171 stackSync: an unresolved conflict -> merge-conflict, no ship', cf.q(1).result === 'merge-conflict' && !cf.has(/ ship$/), cf.q(1))
-    const rs = await run(STK, {}, [[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['src/b.js'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, resolved: ['src/b.js'], from_base: ['src/b.js'] }]], { stop_after: 'ship' })
+    const rs = await run(STK, {}, [[/stack: merge$/, STC(['src/b.js'])], [/stack: resolve$/, STR(['src/b.js'])]], { stop_after: 'ship' })
     check('#171 stackSync: a resolved conflict goes on to ship', rs.q(1).result === 'shipped' && rs.has(/stack: resolve$/) && /Resolve the parent merge of origin\/issue-2-parent/.test(rs.find(/stack: resolve$/).prompt), rs.q(1))
     const gone = await run(STK, {}, [[/stack: parent$/, { pr_state: 'MERGED', branch_exists: false }]], { stop_after: 'ship' })
     check('#171 stacked, parent merged and branch deleted: the run base is merged, no fetch of the parent branch', /fetch origin main/.test(gone.find(/stack: merge$/).prompt) && !/fetch origin issue-2-parent/.test(gone.find(/stack: merge$/).prompt) && !gone.q(1).line.includes('sync-failed') && gone.q(1).stack_on.merged === true, gone.q(1))
@@ -5299,25 +5347,25 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
   cases_.push(['#171 stacked: bot-fix push runs stackSync first; protected conflict blocks the merge', async () => {
     const r = await run(STKR, MERGE, botRules([]))
     check('#171 stacked: bot fix push runs stackSync first', r.has(/stack: merge$/) && r.idx(/stack: merge$/) < r.idx(/bot r1: push$/), r.calls.map(c => c.label))
-    const prot = await run(STKR, MERGE, botRules([[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['x.js'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, resolved: ['.github/workflows/gate.yml'], from_base: [] }]]))
+    const prot = await run(STKR, MERGE, botRules([[/stack: merge$/, STC(['.github/workflows/gate.yml'])], [/stack: resolve$/, STR(['.github/workflows/gate.yml'])]]))
     check('#171 stackSync protected file: the push prompt posts the "check them" comment', /Quest resolved a conflict in protected files \.github\/workflows\/gate\.yml: check them\./.test(prot.find(/bot r1: push$/).prompt), prot.find(/bot r1: push$/).prompt)
     // The stack rule cannot block here: the parent is merged and the child is on the run base. Only the protected file blocks.
-    const protOnly = await run(STKR, MERGE, botRules([[/stack: parent$/, { pr_state: 'MERGED', branch_exists: true }], [/stack: merge$/, { state: 'conflict', old_head: H1, files: ['x.js'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, resolved: ['.github/workflows/gate.yml'], from_base: [] }], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'], base_ref: 'main', parent_state: 'MERGED' })]]))
+    const protOnly = await run(STKR, MERGE, botRules([[/stack: parent$/, { pr_state: 'MERGED', branch_exists: true }], [/stack: merge$/, STC(['.github/workflows/gate.yml'])], [/stack: resolve$/, STR(['.github/workflows/gate.yml'])], [/after: merge check$/, MCK({ head: H5, changed: 1, files: ['src/a.js'], base_ref: 'main', parent_state: 'MERGED' })]]))
     check('#171 stackSync protected file: no merge, the hand-over says it touches protected files', !protOnly.has(/after: merge$/) && /touches protected files/.test(JSON.stringify(protOnly.calls.filter(c => /hand over/.test(c.label)).map(c => c.prompt))), protOnly.calls.map(c => c.label))
-    // The resolver leaves resolved out: the conflict list that the script read still marks the protected file.
-    const noRep = await run(STKR, MERGE, botRules([[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['.github/workflows/gate.yml'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, from_base: [] }]]))
-    check('#171 stackSync protected conflict with no resolved list: the push still posts the check-them comment', /Quest resolved a conflict in protected files \.github\/workflows\/gate\.yml: check them\./.test(noRep.find(/bot r1: push$/).prompt), noRep.calls.map(c => c.label))
+    // The resolver leaves resolved out: resolveOk fails, the merge is undone and nothing is pushed (#319).
+    const noRep = await run(STKR, MERGE, botRules([[/stack: merge$/, STC(['.github/workflows/gate.yml'])], [/stack: resolve$/, STR(['.github/workflows/gate.yml'], { resolved: undefined })]]))
+    check('#171 stackSync protected conflict with no resolved list: undo, merge-conflict, no push', noRep.has(/sync: undo$/) && noRep.q(1).result === 'merge-conflict' && !noRep.has(/bot r1: push$/), noRep.calls.map(c => c.label))
   }])
   cases_.push(['#171 stackSync: checks on the merge commit, unpushed commits, fetch_base', async () => {
     const CHK = { trial: { mode: 'off' }, checks: { commands: ['bash scripts/ci/x.sh'] } }
-    const mrg = [/stack: merge$/, { state: 'merged', head: H5, old_head: H1, from_base: ['src/z.js'] }]
+    const mrg = [/stack: merge$/, STM({ from_base: ['src/z.js'] })]
     const ok = await run(STK, CHK, [mrg], { stop_after: 'ship' })
     const tri = await run(STK, { checks: { commands: ['bash scripts/ci/x.sh'] } }, [mrg], { stop_after: 'ship' })
     check('#171 stackSync clean merge with the trial on: a second trial runs on the merge commit before the ship', tri.idx(/stack: merge$/) < tri.idx(/trial 2: runner$/) && tri.idx(/trial 2: runner$/) < tri.idx(/ ship$/), tri.calls.map(c => c.label))
     check('#171 stackSync clean merge: the checks run on the merge commit before the ship', ok.idx(/stack: merge$/) < ok.idx(/sync: checks$/) && ok.idx(/sync: checks$/) < ok.idx(/ ship$/) && ok.q(1).result === 'shipped', ok.calls.map(c => c.label))
     const bad = await run(STK, CHK, [mrg, [/sync: checks$/, { failed: ['bash scripts/ci/x.sh'] }]], { stop_after: 'ship' })
     check('#171 stackSync clean merge, a check fails: merge undone, stop sync-checks-failed, no ship', bad.q(1).result === 'sync-checks-failed' && bad.has(/sync: undo$/) && !bad.has(/ ship$/), bad.q(1))
-    const rsv = await run(STK, CHK, [[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['src/b.js'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, resolved: ['src/b.js'], from_base: ['src/b.js'] }], [/sync: checks$/, { failed: ['bash scripts/ci/x.sh'] }]], { stop_after: 'ship' })
+    const rsv = await run(STK, CHK, [[/stack: merge$/, STC(['src/b.js'])], [/stack: resolve$/, STR(['src/b.js'])], [/sync: checks$/, { failed: ['bash scripts/ci/x.sh'] }]], { stop_after: 'ship' })
     check('#171 stackSync resolved merge, a check fails: undone, stop sync-checks-failed', rsv.q(1).result === 'sync-checks-failed' && rsv.has(/sync: undo$/), rsv.q(1))
     const un = await run(STKR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], mrg])
     check('#171 stacked resume with an unpushed commit: the parent merge comes before the push', un.has(/stack: merge$/) && un.idx(/stack: merge$/) < un.idx(/bot: push unpushed$/), un.calls.map(c => c.label))
@@ -5346,7 +5394,7 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
     check('#171 stacked, live base is the run base, parent PR merged -> not blocked, merged', done.q(1).result === 'merged', done.q(1))
     const nostate = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x', stack_on: SO }], MERGE, [[/stack: parent$/, { pr_state: 'MERGED', branch_exists: true }], fresh({ base_ref: 'main' })])
     check('#171 stacked, parent_state missing in the fresh read -> no merge', !nostate.has(/after: merge$/), nostate.calls.map(c => c.label))
-    const nobase = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false }]])
+    const nobase = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, protected_conflict: false }]])
     check('#171 fresh read with no base_ref -> no merge, PR base unknown, also for an unstacked quest', !nobase.has(/after: merge$/) && nobase.q(1).line.includes('PR base unknown'), nobase.q(1).line)
     const empty = await run(ONE, MERGE, [fresh({ base_ref: '' })])
     check('#171 fresh read with an empty base_ref -> no merge', !empty.has(/after: merge$/), 1)
@@ -5382,12 +5430,12 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
   }])
   cases_.push(['#171 stackSync: trial files, closed parent, bad base, no PR number in the line', async () => {
     const FT = { checks: { commands: ['npm test'] }, trial: Object.assign({}, FULL_T, { user_paths: ['src'] }) }
-    const mrg = [/stack: merge$/, { state: 'merged', head: H5, old_head: H1, from_base: ['docs/z.md'] }]
+    const mrg = [/stack: merge$/, STM({ from_base: ['docs/z.md'] })]
     const t = await run(STK, FT, [mrg], { stop_after: 'ship' })
     check('#171 stackSync full mode: the files of the quest count, so the trial after the merge is the tester', t.has(/trial 2: tester$/) && !t.has(/trial 2: runner$/) && t.idx(/trial 2: tester$/) < t.idx(/ ship$/), t.calls.map(c => c.label))
     const cl = await run(STK, {}, [[/stack: parent$/, { pr_state: 'CLOSED', branch_exists: false }]], { stop_after: 'ship' })
     check('#171 parent closed without a merge and its branch gone: stop, no merge, no ship', cl.q(1).result === 'merge-conflict' && !cl.has(/ ship$/) && !cl.has(/stack: merge$/), cl.q(1))
-    const bf = await run(STK, CHK, [[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['src/b.js'], clean: true }], [/stack: resolve$/, { state: 'conflict', files: ['src/b.js'], clean: true }]], { stop_after: 'ship' })
+    const bf = await run(STK, CHK, [[/stack: merge$/, STC(['src/b.js'])], [/stack: resolve$/, { state: 'conflict', files: ['src/b.js'], clean: true }]], { stop_after: 'ship' })
     check('#171 a stop before the PR exists: the line has no PR #null', !/null/.test(bf.q(1).line) && !/PR #/.test(bf.q(1).line), bf.q(1).line)
     for (const [name, issue, re] of [
       ['unsafe issue base', { n: 1, base: 'a b;rm', stack_on: SO }, /base must be a branch name/],
@@ -5533,6 +5581,45 @@ cases_.push(['#297: --sync-only', async () => {
   check('sync-only: a batch with one open PR syncs it and the run ends', mixed.q(1).result === 'no-open-pr' && mixed.q(2).line === '#2 → PR #8 synced with main; bot re-run posted', mixed.res.quests.map(q => q.line))
 }])
 
+// ---------- #320: --sequential starts the quests that have a PR or a branch one after the other ----------
+const OPEN320 = n => ({ n, pr: n + 10, pr_state: 'OPEN', branch: `issue-${n}-x` })
+// Base model: a counter of merges. A sync or an after-merge step that sees a newer count than its last sync is behind.
+const base320 = () => {
+  let merges = 0
+  const seen = {}
+  return [
+    [/#(\d) sync: merge$/, (p, k, m) => { const r = merges > (seen[m[1]] || 0) ? SYM : SYCUR; seen[m[1]] = merges; return r }],
+    [/#(\d) after: merge$/, (p, k, m) => { if (merges > (seen[m[1]] || 0)) return { merged: false, behind: true }; merges++; return { merged: true } }],
+    [/after: merge check$/, p => Object.assign({}, DEFAULT.find(d => String(d[0]) === String(/after: merge check$/))[1], { head: (p.match(/([0-9a-f]{40})/) || [])[1] || H1 })]]
+}
+const inOrder320 = (r, ns) => ns.every((n, i) => Number.isFinite(r.firstSeq(n)) && Number.isFinite(r.lastSeq(n)) && (i === 0 || r.firstSeq(n) > r.lastSeq(ns[i - 1])))
+cases_.push(['#320: --sequential waits for each quest with a PR or a branch', async () => {
+  const gl = (files, o) => P.groupQuests(files.map((f, i) => ({ n: i + 1, files: f })), o)
+  check('group: sequential keeps the given order when some quests have no file list', JSON.stringify(gl([null, ['a.js'], null], { sequential: true }).groups.map(g => g.map(q => q.n))) === '[[1,2,3]]')
+  const r = await run([OPEN320(3), OPEN320(1), OPEN320(2)], MERGE, base320(), { sequential: true })
+  check('sequential PRs: each quest starts after the one before it ended, and all merge', inOrder320(r, [3, 1, 2]) && [1, 2, 3].every(n => r.q(n).result === 'merged'), r.calls.map(c => c.label))
+  check('sequential PRs: syncs 0, 1, 1 with no sibling syncs, in the given order', [3, 1, 2].map(n => r.q(n).syncs).join() === '0,1,1' && [1, 2, 3].every(n => r.q(n).sibling_syncs === 0) && r.res.order_reasons.map(o => o.line).join() === '#1 runs after #3 (--sequential),#2 runs after #1 (--sequential)', [r.res.order_reasons, r.res.quests.map(q => q.syncs)])
+  // A stop or an error does not stop the line. A later new issue fetches the base after an earlier merge and names the quest before it.
+  const mix = await run([OPEN320(1), OPEN320(2), { n: 3, branch: 'issue-3-x' }, { n: 4 }], MERGE, [PL297,
+    [/#2 worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 1, diverged: true, stash: [] }],
+    [/#3 after: merge check$/, MCK({ head: H1, changed: 2, files: ['src/a.js', '.github/workflows/gate.yml'] })]], { sequential: true })
+  const wt4 = mix.find(/#4 worktree$/).prompt
+  check('sequential mix: the order and the results', inOrder320(mix, [1, 2, 3, 4]) && mix.startSeq(/#1 worktree$/) > mix.endSeq(/#4 plan: planner$/) && mix.q(1).result === 'merged' && mix.q(2).result === 'diverged' && mix.q(3).result === 'handed-over' && mix.q(4).result === 'merged', mix.res.quests.map(q => q.result))
+  check('sequential mix: a resumed quest gets no overlaps; the new issue fetches the base and names quest 3 (a branch-only quest ends handed-over)', !mix.q(2).overlaps && !mix.q(3).overlaps && /fetch origin main/.test(wt4) && mix.q(4).overlaps === 3, [mix.q(4).overlaps, wt4])
+  const err = await run([OPEN320(1), { n: 2 }], MERGE, [PL297, [/#1 worktree$/, () => { throw new Error('boom') }]], { sequential: true })
+  check('sequential error: a plain error does not stop the line; no merge, so no base fetch and overlaps names quest 1', err.q(1).result === 'error' && err.q(2).result === 'merged' && !/fetch origin main/.test(err.find(/#2 worktree$/).prompt) && err.q(2).overlaps === 1, [err.q(1).result, err.q(2).result, err.q(2).overlaps])
+  const late = await run([OPEN320(1), OPEN320(2), { n: 3 }], MERGE, [PL297, [/#1 sync: merge$/, () => { throw new Error('boom late') }]], { sequential: true })
+  check('sequential error: a thrown error in a resumed quest\'s later stage ends it as error and the line goes on in order', late.q(1).result === 'error' && inOrder320(late, [1, 2, 3]) && late.q(2).result === 'merged' && late.q(3).result === 'merged' && /fetch origin main/.test(late.find(/#3 worktree$/).prompt) && !late.q(3).overlaps, [late.q(1).result, late.q(2).result, late.q(3).result, late.q(3).overlaps])
+  // No flag: the third quest fetches the base after the first merge, and its first sync counts as a normal sync.
+  const sh = ['1', '2', '3'].map(n => [new RegExp(`#${n} plan: planner$`), { files: ['same.js'], open_questions: 0 }])
+  const nf = await run([{ n: 1 }, { n: 2 }, { n: 3 }], MERGE, sh.concat([[/#2 worktree$/, { path: '/tmp/wt', head: H1, ahead: 0, behind: 1, diverged: true, stash: [] }]], base320()))
+  check('no flag: the third quest fetches the base after an earlier merge and syncs once as a normal sync', /fetch origin main/.test(nf.find(/#3 worktree$/).prompt) && nf.q(3).syncs === 1 && nf.q(3).sibling_syncs === 0 && nf.q(2).result === 'diverged', [nf.q(3).syncs, nf.q(3).sibling_syncs, nf.q(2).result])
+  const so = await run([OPEN320(2), OPEN320(1)], {}, [onceSync(SYM)], { sequential: true, sync_only: true })
+  check('sync-only with --sequential: the syncs run in the given order', inOrder320(so, [2, 1]) && [1, 2].every(n => so.q(n).result === 'handed-over'), so.calls.map(c => c.label))
+  const free = await run([OPEN320(1), OPEN320(2)], {}, [], {})
+  check('control: without the flag two open PRs start at once', free.firstSeq(2) < free.lastSeq(1), free.calls.map(c => c.label))
+}])
+
 cases_.push(['#297: review gaps', async () => {
   const g = gate160(), h = gate160()
   const a = await run([{ n: 1 }, { n: 2 }], MERGE, [PL297,
@@ -5630,7 +5717,7 @@ cases_.push(['#295: one step, temp folder and closing line', async () => {
     check(`temp files: every prompt of quest ${n} names its own folder`, mine.length > 0 && mine.every(c => c.prompt.includes(`inside /tmp/cq/issue-${n}`) && !c.prompt.includes(`/tmp/cq/issue-${m}`)), mine.filter(c => !c.prompt.includes(`inside /tmp/cq/issue-${n}`) || c.prompt.includes(`/tmp/cq/issue-${m}`)).map(c => c.label))
   }
   // closing line
-  const noC = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main' }]])
+  const noC = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', protected_conflict: false }]])
   check('closing: a missing closing value hands over, no merge', noC.q(1).result === 'handed-over' && /lost its closing line/.test(noC.q(1).line) && !noC.has(/after: merge$/) && noC.has(/hand over$/), noC.q(1).line)
   const lost = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], closing: false })]])
   check('closing: closing false hands over with a warning, no merge', lost.q(1).result === 'handed-over' && !lost.has(/after: merge$/) && lost.has(/hand over$/) && JSON.stringify(lost.res).includes('lost its closing line before the merge'), lost.q(1).line)
@@ -5742,7 +5829,7 @@ cases_.push(['#172: no automatic merge for a PR built on defaults', async () => 
   const MD = defaults => P.mergeDecision({ charter: RC({ merge: { allowed: true } }).charter, reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial: { status: 'skipped', skip_reason: 'no-checks', head: 'a'.repeat(40) }, head: 'a'.repeat(40), defaults })
   check('#172 mergeDecision: used, unread, null', !MD('used').merge && /default answers/.test(MD('used').why) && !MD('unread').merge && /defaults marker unread/.test(MD('unread').why) && MD(null).merge, [MD('used'), MD('unread'), MD(null)])
   const bot = v => [/bot: rebuild$/, Object.assign({ limits: [], dropped: [], max_id: 0, round_limit: false }, v)]
-  const chk = v => [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', closing: true }, v)]
+  const chk = v => [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', closing: true, protected_conflict: false }, v)]
   const a = await run(PR172, BODM, [bot({})])
   check('#172 (a) fail closed: no merge, unread reason, unknown', !a.has(/after: merge$/) && /defaults marker unread/.test(a.q(1).line) && /built on defaults: unknown/.test(a.q(1).line) && a.q(1).built_on_defaults === null && a.q(1).defaults_block === true, a.q(1).line)
   const b = await run(PR172, BODM, [bot({ built_on_defaults: false }), chk({ built_on_defaults: false })])
@@ -5796,7 +5883,7 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
     check('#171 + #172 ship: the stacked line and the defaults block are both in the prompt', b.q(1).result === 'shipped' && p.includes('Stacked on #50.') && p.includes(DEF_OPEN + '2 -->') && hasBoth(p) && p.includes('If the chaos:quest defaults markers are missing') && /do not fix it/.test(p), p.slice(0, 1500))
     check('#171 + #172 line: stacked and built on defaults', /stacked on #2/.test(b.q(1).line) && /built on defaults: 2/.test(b.q(1).line), b.q(1).line)
     const PM = [/stack: parent$/, { pr_state: 'MERGED', branch_exists: true }]
-    const go = async (reb, fresh) => run([CHILD], BODM, [PM, [/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false, built_on_defaults: reb }], [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false, closing: true }, fresh)]])
+    const go = async (reb, fresh) => run([CHILD], BODM, [PM, [/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false, built_on_defaults: reb }], [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false, closing: true, protected_conflict: false }, fresh)]])
     const used = await go(false, { base_ref: 'main', parent_state: 'MERGED', built_on_defaults: true })
     check('#171 + #172 bot workflow: the fresh marker blocks a merge that the stack allows', used.has(/after: merge check$/) && !used.has(/after: merge$/) && /built on default answers/.test(used.q(1).line), used.q(1).line)
     const open = await go(false, { base_ref: 'main', parent_state: 'OPEN', built_on_defaults: false })
@@ -5806,8 +5893,156 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
     const mc = ok.find(/after: merge check$/).prompt
     check('#171 + #172 the fresh read asks for the marker, the base and the parent state', /built_on_defaults/.test(mc) && /base_ref/.test(mc) && /parent_state/.test(mc))
   }])
+  const STK = [{ n: 1, base: 'issue-2-parent', stack_on: SO, plan_comment_ids: [5] }]
+  const STKR = [{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x', base: 'issue-2-parent', stack_on: SO }]
+  const CHK = { trial: { mode: 'checks' }, checks: { commands: ['npm test'] } }
+  // ---- #319: the stacked merge gets the checks of the normal merge; the protected-file block and the notes ----
+  cases_.push(['#319 stackSync: bad reports stop, undo or not, no ship', async () => {
+    const SR = (res, o) => [[/stack: merge$/, STC(['src/b.js'])], [/stack: resolve$/, STR(res, o)]]
+    const cases = [
+      ['clean merge: from_base outside the base files', [[/stack: merge$/, STM({ from_base: ['src/q.js'] })]], 'sync-failed', true, false],
+      ['clean merge: a conflicted file in the report', [[/stack: merge$/, STM({ files: ['.github/workflows/gate.yml'] })]], 'sync-failed', true, false],
+      ['clean merge: a short base_sha', [[/stack: merge$/, STM({ base_sha: 'main' })]], 'sync-failed', true, false],
+      ['conflict: base_sha is not a full SHA', [[/stack: merge$/, STC(['src/b.js'], { base_sha: 'origin/x; git push' })]], 'sync-failed', false, true],
+      ['conflict: files [] and no rows', [[/stack: merge$/, STC([])]], 'sync-failed', false, true],
+      ['conflict: a lock file', [[/stack: merge$/, STC(['package-lock.json', 'src/b.js'])]], 'merge-conflict', false, true],
+      ['resolve: another resolved set', SR(['src/z.js']), 'merge-conflict', true, false],
+      ['resolve: no resolved list', SR(['src/b.js'], { resolved: undefined }), 'merge-conflict', true, false],
+      ['resolve: changed_vs_ours outside the plan', SR(['src/b.js'], { changed_vs_ours: ['src/x.js'] }), 'merge-conflict', true, false],
+      ['resolve: changed_vs_base outside the plan', SR(['src/b.js'], { changed_vs_base: ['src/y.js'] }), 'merge-conflict', true, false],
+      ['undo returns another head', SR(['src/z.js']).concat([[/sync: undo$/, { head: H9, clean: true }]]), 'sync-failed', true, false, 'unpushed merge commit'],
+      ['undo returns clean false', SR(['src/z.js']).concat([[/sync: undo$/, { head: H1, clean: false }]]), 'sync-failed', true, false, 'unpushed merge commit'],
+    ]
+    for (const [name, rules, reason, undo, noResolve, text] of cases) {
+      const r = await run(STK, CHK, rules, { stop_after: 'ship' })
+      check(`#319 stacked bad report (${name}): ${reason}, undo ${undo}, no ship, no checks`, r.q(1).result === reason && r.has(/sync: undo$/) === undo && !r.has(/ ship$/) && !r.has(/trial 2|sync: checks$/) && (!noResolve || !r.has(/stack: resolve$/)) && (!text || r.q(1).line.includes(text)), r.q(1).line)
+    }
+    // The bot-fix path: a bad clean merge and a bad resolved merge push nothing.
+    for (const [name, rules] of [['clean', [[/stack: merge$/, STM({ from_base: ['src/q.js'] })]]], ['resolved', SR(['src/z.js'])]]) {
+      const r = await run(STKR, MERGE, botRules(rules))
+      check(`#319 stacked bot-fix path, bad ${name} merge: undo, no push`, r.has(/sync: undo$/) && !r.has(/bot r1: push$/), r.calls.map(c => c.label))
+    }
+    // A resolved conflict that names the protected file: the success path with the full reports of the normal merge.
+    const ok = await run(STK, CHK, [[/stack: merge$/, SYC], [/stack: resolve$/, SYR]], { stop_after: 'ship' })
+    const rp = ok.find(/stack: resolve$/).prompt
+    check('#319 stacked resolve: the prompt holds the target version', rp.includes('set each version value to 1.34.3'), rp)
+    check('#319 stacked resolve: merges the pinned base_sha, no undo, the checks run before the ship, result shipped', rp.includes(`git -C /tmp/wt merge --no-ff --no-commit ${H9}`) && !ok.has(/sync: undo$/) && ok.idx(/trial 2: runner$/) > ok.idx(/stack: resolve$/) && ok.idx(/trial 2: runner$/) < ok.idx(/ ship$/) && ok.q(1).result === 'shipped', ok.calls.map(c => c.label))
+    check('#319 stacked resolve: the resolve prompt does not run the checks, sync_resolved holds the protected file', !/Run the repository checks/.test(rp) && JSON.stringify(ok.q(1).sync_resolved) === JSON.stringify([SYPJ]), JSON.stringify(ok.q(1).sync_resolved))
+    const mp = ok.find(/stack: merge$/).prompt
+    check('#319 stacked merge: the prompt pins base_sha and asks for the full report', mp.includes('Record base_sha (git rev-parse origin/issue-2-parent)') && mp.includes('git merge --no-ff --no-commit <base_sha>') && ['versions', 'pr_files', 'base_files', 'from_base', 'changed_vs_base'].every(k => mp.includes(k)), mp)
+    // Effort: a code conflict has none, a changelog-only conflict has low.
+    const code = await run(STK, {}, [[/stack: merge$/, STC(['src/b.js'])], [/stack: resolve$/, STR(['src/b.js'])]], { stop_after: 'ship' })
+    const log = await run(STK, {}, [[/stack: merge$/, STC(['CHANGELOG.md'])], [/stack: resolve$/, STR(['CHANGELOG.md'])]], { stop_after: 'ship' })
+    check('#319 stacked resolve effort: a code conflict drops low effort, a changelog-only conflict keeps it', code.find(/stack: resolve$/).opts.effort !== 'low' && log.find(/stack: resolve$/).opts.effort === 'low', JSON.stringify([code.find(/stack: resolve$/).opts, log.find(/stack: resolve$/).opts]))
+  }])
+  cases_.push(['#319 the protected-file block holds across workflows and runs', async () => {
+    const GATE = '.github/workflows/gate.yml'
+    const PM = [/stack: parent$/, { pr_state: 'MERGED', branch_exists: true }]
+    const fresh = o => [/after: merge check$/, MCK(Object.assign({ head: H1, changed: 1, files: ['src/a.js'], base_ref: 'main', parent_state: 'MERGED' }, o))]
+    const hoText = r_ => JSON.stringify(r_.calls.filter(c => /hand over/.test(c.label)).map(c => c.prompt))
+    // A stacked build that stops after the ship returns the paths.
+    const build = await run(STK, {}, [[/stack: merge$/, STC([GATE])], [/stack: resolve$/, STR([GATE])]], { stop_after: 'ship' })
+    check('#319 a stacked build with a protected conflict returns sync_resolved', JSON.stringify(build.q(1).sync_resolved) === JSON.stringify([GATE]), build.q(1).sync_resolved)
+    const plain = await run(STK, {}, [[/stack: merge$/, STM({ from_base: ['src/z.js'] })]], { stop_after: 'ship' })
+    check('#319 a build with no protected conflict returns an empty sync_resolved', JSON.stringify(plain.q(1).sync_resolved) === '[]')
+    // The second run gets the value; the live file list has no protected file. Only the carried value blocks.
+    const child = sr => [{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x', stack_on: SO, sync_resolved: sr }]
+    const blocked = await run(child(build.q(1).sync_resolved), MERGE, [PM, fresh()])
+    check('#319 the carried sync_resolved blocks the merge: touches protected files, no merge', !blocked.has(/after: merge$/) && /touches protected files/.test(hoText(blocked)), hoText(blocked))
+    const free = await run(child([]), MERGE, [PM, fresh()])
+    check('#319 control: the same run with sync_resolved [] merges', free.q(1).result === 'merged', free.q(1))
+    // A later run with no carried value: the note in the PR text blocks, stacked and not stacked.
+    for (const [name, iss, rules] of [['stacked', child([]), [PM]], ['not stacked', ONE, []]]) {
+      const t = await run(iss, MERGE, rules.concat([fresh({ protected_conflict: true })]))
+      check(`#319 later run (${name}): the note in the PR text blocks the merge`, !t.has(/after: merge$/) && /a merge resolved a conflict in protected files: needs a person/.test(hoText(t)), hoText(t))
+      const m = await run(iss, MERGE, rules.concat([fresh({ protected_conflict: undefined })]))
+      check(`#319 later run (${name}): a missing protected_conflict does not merge`, !m.has(/after: merge$/) && /protected-conflict note unread/.test(hoText(m)), hoText(m))
+    }
+    const md = v => P.mergeDecision({ charter: RC({ merge: { allowed: true } }).charter, reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial: { status: 'skipped', skip_reason: 'no-checks', head: H1 }, head: H1, protectedConflict: v })
+    check('#319 mergeDecision: protectedConflict true and null block, false and undefined do not', !md(true).merge && !md(null).merge && md(false).merge && md(undefined).merge)
+    // A bad sync_resolved is an args error with no agent call.
+    for (const [name, v] of [['not a list', 'x'], ['a path with ..', ['../x']], ['an absolute path', ['/etc/x']]]) {
+      const o = await run([{ n: 1, sync_resolved: v }], {}, [], { issues: [Object.assign({ n: 1, title: 't', url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, { sync_resolved: v })] })
+      check(`#319 sync_resolved ${name} -> error result, no agent call`, /sync_resolved must be a list/.test(o.res.error || '') && o.calls.length === 0, o.res.error)
+    }
+  }])
+  cases_.push(['#319 the note and the stacked line: writer and reader agree, confirmed at each write', async () => {
+    const GATE = '.github/workflows/gate.yml'
+    const NOTE = 'Quest resolved a conflict in protected files'
+    const conf = [[/stack: merge$/, STC([GATE])], [/stack: resolve$/, STR([GATE])]]
+    const mc = (await run(ONE, MERGE)).find(/after: merge check$/).prompt
+    const lit = (/body,comments --jq '[^']*contains\("([^"]*)"\)/.exec(mc) || [])[1]
+    check('#319 the reader of the note holds the literal and no quote or backslash', lit === NOTE && !/["'\\]/.test(lit), lit)
+    const sh = await run(STK, {}, conf, { stop_after: 'ship' })
+    const bp = await run(STKR, MERGE, botRules(conf))
+    const sp = await run(ONE, SYNC_ON, [onceSync(Object.assign({}, SYC, { files: [GATE], versions: [], base_files: [GATE] })), [/sync: resolve$/, STR([GATE], { changed_vs_base: [GATE] })]])
+    check('#319 the ship prompt, the bot push prompt and the sync push prompt hold the note text', [sh.find(/ ship$/), bp.find(/bot r1: push$/), sp.find(/sync: push$/)].every(c => c && c.prompt.includes(NOTE)), sp.calls.map(c => c.label))
+    // Ship: step 1 and step 5 both ask for the check; prot_note false or missing warns, true does not.
+    const shp = sh.find(/ ship$/).prompt
+    check('#319 ship: step 1 and step 5 ask for the note check and the stacked line check', /\(run the stacked line check and the protected-file note check of step 5 first\)/.test(shp) && shp.includes('Return prot_note: true') && shp.includes('Return stack_line: true') && /Also return stack_line and prot_note\./.test(shp), shp)
+    const shipWith = o => run(STK, {}, conf.concat([[/ ship$/, Object.assign({ pr: 100, url: 'https://example.invalid/pr/100', head: H1 }, o)]]), { stop_after: 'ship' })
+    const warnOf = r_ => r_.res.warnings.filter(w => /may not have the (note|line)/.test(w))
+    const wf = await shipWith({ prot_note: false, stack_line: true }), wm = await shipWith({ stack_line: true }), wt = await shipWith({ prot_note: true, stack_line: true })
+    check('#319 ship: prot_note false or missing gives the warning, true gives none', warnOf(wf).length === 1 && /protected files \.github\/workflows\/gate\.yml/.test(warnOf(wf)[0]) && warnOf(wm).length === 1 && warnOf(wt).length === 0, [warnOf(wf), warnOf(wm), warnOf(wt)])
+    // Q1: the stacked line is read back. A false or missing stack_line warns and the result stays shipped. A quest that is not stacked has neither.
+    const lf = await run(STK, {}, [[/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1, stack_line: false }]], { stop_after: 'ship' })
+    const lm = await run(STK, {}, [], { stop_after: 'ship' })
+    const lt = await run(STK, {}, [[/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1, stack_line: true }]], { stop_after: 'ship' })
+    check('#319 ship: stack_line false or missing warns, true does not, the result stays shipped', lf.q(1).result === 'shipped' && lm.q(1).result === 'shipped' && warnOf(lf).length === 1 && /Stacked on #50/.test(warnOf(lf)[0]) && warnOf(lm).length === 1 && warnOf(lt).length === 0, [warnOf(lf), warnOf(lm), warnOf(lt)])
+    const ns = (await run(ONE, {}, [], { stop_after: 'ship' })).find(/ ship$/).prompt
+    check('#319 a quest that is not stacked has no stack_line or prot_note step', !/stack_line|prot_note/.test(ns))
+    // The push: a pending note is asked again after a false read-back, and not after a true one.
+    const dr = await run(STKR, MERGE, botRules(conf.concat([[/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z', prot_note: false }]])))
+    check('#319 bot push: prot_note false warns and keeps the note pending, the push goes on', warnOf(dr).length === 1 && /bot r1: push/.test(dr.calls.map(c => c.label).join()), warnOf(dr))
+    const dt = await run(STKR, MERGE, botRules(conf.concat([[/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z', prot_note: true }]])))
+    check('#319 bot push: prot_note true gives no warning', warnOf(dt).length === 0, warnOf(dt))
+    const pp = bp.find(/bot r1: push$/).prompt
+    check('#319 bot push: the note comes before the push and asks for the read-back, only once', pp.indexOf(NOTE) < pp.indexOf('Push with git push') && /no comment of the PR starts with the same text/.test(pp) && /Also return prot_note\./.test(pp), pp)
+    // A ship with prot_note false keeps the note pending, so the next push asks again; with true it does not.
+    const again = async v => (await run(STK, MERGE, botRules([[/stack: merge$/, (p, k) => (k === 1 ? STC([GATE]) : { state: 'current', head: H1 })], conf[1], [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1, stack_line: true, prot_note: v }]]))).find(/bot r1: push$/).prompt
+    check('#319 after a ship: the next push asks for the note again after false, and not after true', (await again(false)).includes(NOTE) && !(await again(true)).includes(NOTE))
+    const sps = sp.find(/sync: push$/).prompt
+    check('#319 sync push: the note comes before the push, and a missing prot_note warns', sps.indexOf(NOTE) < sps.indexOf('Push with git push') && warnOf(sp).length === 1, warnOf(sp))
+
+    // The draft ship reads the note and the stacked line back, as the normal ship does.
+    const draftWith = o => run(STK, {}, conf.concat([[/build r\d+: correctness$/, { verdict: 'REJECT', findings: [F('new defect', 'src/a.js', 1, 'medium')] }], [/ship: draft$/, Object.assign({ pr: 100, url: 'https://example.invalid/pr/100', head: H1, is_draft: true }, o)]]), { contracts: CC(c => { c.review.loop.max_rounds = 2 }) })
+    const db = await draftWith({}), dg = await draftWith({ prot_note: true, stack_line: true })
+    const dpp = db.find(/ship: draft$/).prompt
+    // The note is pending only after a stack merge, and a draft ship comes before it: the draft asks for the stacked line only.
+    check('#319 draft ship: the prompt asks for the stacked line read-back', dpp.includes('Return stack_line: true'), dpp)
+    check('#319 draft ship: a missing stack_line warns, true gives none', db.has(/ship: draft$/) && warnOf(db).length === 1 && /Stacked on #50/.test(warnOf(db)[0]) && warnOf(dg).length === 0, [warnOf(db), warnOf(dg)])
+    // A ship that gives no result: the pending note is not lost without a warning (the PR may exist).
+    const ns0 = await run(STK, {}, conf.concat([[/ ship(?: \(retry\))?$/, null]]))
+    check('#319 a ship with no answer: ship-failed and one warning that names the protected file', ns0.q(1).result === 'ship-failed' && warnOf(ns0).length === 1 && /gate\.yml/.test(warnOf(ns0)[0]) && !/PR #null/.test(warnOf(ns0)[0]), [ns0.res.error, ns0.q(1), warnOf(ns0)])
+    // The push of unpushed fixes holds the note before the push.
+    const pu = await run(STKR, {}, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }]].concat(conf))
+    const pup = pu.find(/bot: push unpushed$/).prompt
+    check('#319 push unpushed: the note comes before the push', pup.includes(NOTE) && pup.indexOf(NOTE) < pup.indexOf('Push branch'), pup)
+    // A later push that confirms the note removes the earlier warning. A push with no answer warns once.
+    const PUSH = o => [/bot r1: push$/, Object.assign({ head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z' }, o)]
+    const shipF = [/ ship$/, { pr: 100, url: 'https://example.invalid/pr/100', head: H1, stack_line: true, prot_note: false }]
+    const cf = await run(STKR, MERGE, botRules(conf.concat([shipF, PUSH({ prot_note: true })])))
+    const cm = await run(STKR, MERGE, botRules(conf.concat([PUSH({ prot_note: false })])))
+    check('#319 a push that confirms the note removes the earlier warning, a false answer leaves one', warnOf(cf).length === 0 && warnOf(cm).length === 1, [warnOf(cf), warnOf(cm)])
+    const pn = await run(STKR, MERGE, botRules(conf.concat([[/bot r1: push$/, null]])))
+    check('#319 a push with no answer: one warning about the note', warnOf(pn).length === 1 && /protected files/.test(warnOf(pn)[0]), [pn.q(1).result, warnOf(pn)])
+    // A rejected push after a protected sync conflict: the note is stale, the run says so.
+    const rj = await run(ONE, SYNC_ON, [onceSync(Object.assign({}, SYC, { files: [GATE], versions: [], base_files: [GATE] })), [/sync: resolve$/, STR([GATE], { changed_vs_base: [GATE] })], [/sync: push$/, { push_rejected: true, on_remote: false }]])
+    check('#319 sync: a rejected push after a protected conflict warns that the note is out of date', rj.q(1).result === 'push-failed' && rj.res.warnings.some(w => /push was rejected.*gate\.yml.*out of date/.test(w)), rj.res.warnings)
+    // The pending list stays across two bot rounds after a false read-back, and the later warning replaces the earlier one.
+    const two = (v1, v2) => run(STKR, MERGE, [[/bot read \d+$/, bot(k => (k <= 2 ? 'REJECT' : 'APPROVE'), k => (k <= 2 ? [BF(`Problem ${k}`, 'medium')] : []))], [/triage$/, triageAll('fix')],
+      [/stack: merge$/, (p, k) => (k === 1 ? STC([GATE]) : STC(['LEXICON.md']))], [/stack: resolve$/, (p, k) => (k === 1 ? STR([GATE]) : STR(['LEXICON.md']))],
+      [/bot r1: push$/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:10:00Z', prot_note: v1 }],
+      [/bot r2: push$/, { head: H2, pushed: true, on_remote: true, posted_at: '2026-01-01T00:20:00Z', prot_note: v2 }]])
+    const t1 = await two(false, false), t2 = await two(false, true), t3 = await two(true, true)
+    const p2 = r_ => (r_.find(/bot r2: push$/) || { prompt: '' }).prompt
+    check('#319 two bot rounds: after false the next note holds both files, after true only the new one', p2(t1).includes(`${NOTE} ${GATE}, LEXICON.md`) && p2(t3).includes(`${NOTE} LEXICON.md`) && !p2(t3).includes(GATE), [p2(t1).slice(0, 0), p2(t3).includes(GATE)])
+    check('#319 two bot rounds: the warning of round 1 is replaced, not doubled; a true read-back removes it', warnOf(t1).length === 1 && /gate\.yml, LEXICON\.md/.test(warnOf(t1)[0]) && warnOf(t2).length === 0 && warnOf(t3).length === 0, [warnOf(t1), warnOf(t2), warnOf(t3)])
+    const tx = questRaw.replace(/\s+/g, ' ')
+    check('#319 command: step 8 copies sync_resolved of the parent result into the child entry', tx.includes('`fetch_base`, `sync_resolved`, `pr`, `branch` and `plan_comment_ids` of an entry') && tx.includes('`sync_resolved` = that of the parent result'))
+  }])
   cases_.push(['#171 + #124: a LEXICON.md conflict in stackSync is a protected file', async () => {
-    const r = await run([{ n: 1, base: 'issue-2-parent', stack_on: SO, plan_comment_ids: [5] }], {}, [[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['LEXICON.md'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, from_base: [] }]], { stop_after: 'ship' })
+    const r = await run([{ n: 1, base: 'issue-2-parent', stack_on: SO, plan_comment_ids: [5] }], {}, [[/stack: merge$/, STC(['LEXICON.md'])], [/stack: resolve$/, STR(['LEXICON.md'])]], { stop_after: 'ship' })
     check('#171 + #124 stackSync: the PR body names LEXICON.md', r.find(/ ship$/).prompt.includes('Quest resolved a conflict in protected files LEXICON.md: check them.'), r.q(1).line)
   }])
   cases_.push(['#171 + #297: --sync-only of a stacked child', async () => {
@@ -5834,7 +6069,7 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
     const go = closing => run([CHILD], MERGE, [PM, [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], parent_state: 'MERGED', closing })]])
     const ok = await go(true), lost = await go(false)
     check('#171 + #295 stacked, parent merged: the closing line decides the merge', ok.q(1).result === 'merged' && !lost.has(/after: merge$/) && /lost its closing line/.test(lost.q(1).line), [ok.q(1).line, lost.q(1).line])
-    const r = await run([{ n: 1, base: 'issue-2-parent', stack_on: SO, plan_comment_ids: [5] }], { checks: { commands: ['npm test'] }, trial: { mode: 'off' } }, [[/stack: merge$/, { state: 'conflict', old_head: H1, files: ['x.js'], clean: true }], [/stack: resolve$/, { state: 'merged', head: H5, resolved: ['x.js'], from_base: [] }]], { stop_after: 'ship' })
+    const r = await run([{ n: 1, base: 'issue-2-parent', stack_on: SO, plan_comment_ids: [5] }], { checks: { commands: ['npm test'] }, trial: { mode: 'off' } }, [[/stack: merge$/, STC(['x.js'])], [/stack: resolve$/, STR(['x.js'])]], { stop_after: 'ship' })
     check('#171 + #295 every prompt of a stacked build holds the one-step rule', [/stack: parent$/, /stack: merge$/, /stack: resolve$/, /sync: checks$/].every(l => r.has(l)) && r.calls.every(c => c.prompt.includes(ONE_STEP_T)), r.calls.filter(c => !c.prompt.includes(ONE_STEP_T)).map(c => c.label))
     const p = r.find(/ ship$/).prompt
     check('#171 + #295 ship: the closing line is the first line and the stacked line comes under it', p.includes('The body starts with "Closes #1".') && p.includes('under the closing line: "Stacked on #50.') && p.includes('Keep the line "Closes #1" as the first line.'), p)

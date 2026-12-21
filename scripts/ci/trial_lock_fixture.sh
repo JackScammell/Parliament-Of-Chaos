@@ -5,7 +5,7 @@
 # Two worktrees of one repository (one is the main checkout) run src/trial/trial.sh in mode full at
 # the same time. The test covers each lock rule: no lock at prepare, the lock taken by up, kept through
 # up, freed only by the owner's down, a stale lock, wait-lock (timeout, two waiters, up after wait-lock),
-# the lock path, mode checks, and a checks-only runner in a full-mode repository.
+# the lock path, mode checks, a checks-only runner in a full-mode repository, and forced orders of steps (#335).
 # Uses only a local sleep process as the "app". Needs bash and git (2.31 or later).
 # ============================================================================
 set -uo pipefail
@@ -58,6 +58,8 @@ is "lock taken by up: B did not change the owner" "$WORK/ta" "$(owner)"
 o="$(run up ta)"; is "lock kept through up: second up of A" "TRIAL up pass ready" "$(last "$o")"
 is "lock kept through up: still A" "$WORK/ta" "$(owner)"
 [ -f "$LOCK/app" ] && ok || bad "lock kept through up: no app record in the lock"
+o="$(run wait-lock ta)"; is "own live lock: wait-lock passes" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+[ -f "$LOCK/app" ] && ok || bad "own live lock: wait-lock removed the app record"
 # the app record is moved into place whole: no part file stays, and no line of trial.sh writes it directly
 [ ! -e "$LOCK/app.new" ] && ok || bad "app record: the part file is left in the lock"
 grep -qE '(>|cp [^;]*) *"\$LOCK/app"' "$TRIAL" && bad "app record: trial.sh writes it in place" || ok
@@ -139,14 +141,18 @@ o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is 
 is "slow detached start: the owner is unchanged" "$WORK/tslow" "$(owner)"
 run down tslow >/dev/null
 
-# 12c: the guard folder of the removal of a stale lock: a new one blocks, an old one (over 2 minutes) is removed
+# 12c: the gate file of the lock: a new one blocks a take over, an old one (over 2 minutes) is removed
 mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"; touch -t 202001010000 "$LOCK"
-mkdir "$LOCK.reap"
-o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "guard folder: a new one blocks the removal" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
-touch -t 202001010000 "$LOCK.reap"
-o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is "guard folder: an old one is removed" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+: > "$LOCK.gate"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate file: a new one blocks the removal" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+# The same with a mkdir that also succeeds when the path exists, as the mkdir of uutils coreutils can do in a race (#335).
+mkdir -p "$WORK/bin"; printf '%s\n' '#!/bin/bash' '/bin/mkdir "$@" 2>/dev/null || [ -e "${@: -1}" ]' > "$WORK/bin/mkdir"; chmod +x "$WORK/bin/mkdir"
+o="$(run wait-lock tb "PATH=$WORK/bin:/usr/bin:/bin:/usr/sbin:/usr/local/bin:$(dirname "$(command -v git)")" TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"
+is "gate file: it holds when mkdir reports a false success" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+touch -t 202001010000 "$LOCK.gate"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate file: an old one is removed" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
 run down tb >/dev/null
-rm -rf "$LOCK" "$LOCK.reap"
+rm -rf "$LOCK" "$LOCK.gate"
 
 # 12d: an owner whose app still runs keeps the lock past max_minutes (age counts only with no process to watch)
 o="$(run up ta)"; is "live owner: up passes" "TRIAL up pass ready" "$(last "$o")"
@@ -170,7 +176,7 @@ mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"; touch -t 202001010
 wait "$SB" "$SC"
 n=0; grep -q "wait-lock pass lock-taken" "$WORK/sb.out" && n=$((n + 1)); grep -q "wait-lock pass lock-taken" "$WORK/sc.out" && n=$((n + 1))
 is "stale lock, two waiters: exactly one takes it" "1" "$n"
-[ ! -d "$LOCK.reap" ] && ok || bad "stale lock, two waiters: the guard folder is left"
+[ ! -e "$LOCK.gate" ] && ok || bad "stale lock, two waiters: the gate file is left"
 rm -rf "$LOCK"
 
 # 14b: the owner runs up again and again (each up removes and rewrites the app record) while another folder waits:
@@ -184,6 +190,90 @@ run down ta >/dev/null
 wait "$SW"; is "busy owner: the waiter takes the lock after down" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$WORK/sw.out")")"
 is "busy owner: the waiter is the owner" "$WORK/tb" "$(owner)"
 run down tb >/dev/null
+
+# 15: the order of the steps is forced. A stub rm stops just before it removes the lock folder, until the test lets it go on.
+mkdir -p "$WORK/stub"
+cat > "$WORK/stub/rm" <<'STUB'
+#!/bin/sh
+for a in "$@"; do last="$a"; done
+case "$last" in */chaos-trial.lock) hit=1 ;; *) hit=0 ;; esac
+if [ "$hit" = 1 ] && [ ! -e "$HOLD/go" ]; then
+  : > "$HOLD/at-rm"; i=0
+  while [ ! -e "$HOLD/go" ] && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
+fi
+exec /bin/rm "$@"
+STUB
+chmod +x "$WORK/stub/rm"
+held() { local h="$1"; shift; mkdir -p "$WORK/$h"; run "$@" "HOLD=$WORK/$h" "PATH=$WORK/stub:/usr/bin:/bin:/usr/sbin:/usr/local/bin:$(dirname "$(command -v git)")"; }
+at_rm() { local i=0; while [ ! -e "$WORK/$1/at-rm" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$WORK/$1/at-rm" ] && ok || bad "$1: the stub rm was not reached"; }
+dead_owner() { rm -rf "$LOCK" "$LOCK.gate"; mkdir "$LOCK"; printf '%s\n' "$WORK/ta" > "$LOCK/owner"; printf '99999999\tgone\n' > "$LOCK/app"; }
+
+# 15a: C is about to remove the lock of A; A ends and B waits. Only C takes the lock, and A's down does not remove it.
+dead_owner
+( held h1 wait-lock tc TRIAL_LOCK_WAIT_SECONDS=20 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/h1c.out" ) & PIDS="$PIDS $!"; HC=$!
+at_rm h1
+( run down ta > "$WORK/h1a.out" ) & PIDS="$PIDS $!"; HA=$!
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"
+: > "$WORK/h1/go"; wait "$HC" "$HA"
+is "forced order, take over: B does not take the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+is "forced order, take over: C takes the lock" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$WORK/h1c.out")")"
+is "forced order, take over: the owner is C" "$WORK/tc" "$(owner)"
+
+# 15b: A's down is about to remove its lock; B waits. The down never removes a lock that B took.
+dead_owner
+( held h2 down ta > "$WORK/h2a.out" ) & PIDS="$PIDS $!"; HA=$!
+at_rm h2
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"
+: > "$WORK/h2/go"; wait "$HA"
+[ ! -e "$LOCK" ] && ok || bad "forced order, free: A's down did not free the lock"
+is "forced order, free: A's down ends pass" "TRIAL down pass down" "$(last "$(cat "$WORK/h2a.out")")"
+is "forced order, free: B waits while A frees the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "forced order, free: B takes the free lock" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+is "forced order, free: the owner is B" "$WORK/tb" "$(owner)"
+
+# 15c: C is about to remove the lock of A, whose app ended; A runs up again. Only C has the lock.
+dead_owner
+( held h3 wait-lock tc TRIAL_LOCK_WAIT_SECONDS=20 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/h3c.out" ) & PIDS="$PIDS $!"; HC=$!
+at_rm h3
+( run up ta > "$WORK/h3a.out" ) & PIDS="$PIDS $!"; HA=$!
+sleep 2
+: > "$WORK/h3/go"; wait "$HC" "$HA"
+is "forced order, up again: C takes the lock" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$WORK/h3c.out")")"
+is "forced order, up again: A is busy" "TRIAL up error lock-busy" "$(last "$(cat "$WORK/h3a.out")")"
+is "forced order, up again: the owner is C" "$WORK/tc" "$(owner)"
+run down ta >/dev/null; run down tc >/dev/null
+[ ! -e "$LOCK" ] && [ ! -e "$LOCK.gate" ] && ok || bad "forced order: a lock or gate file is left"
+
+# 15d: the gate file stays busy: up ends lock-busy for its own lock too, and down leaves the lock and says so. The next down frees it.
+dead_owner; : > "$LOCK.gate"
+( run down ta > "$WORK/h4d.out" ) & PIDS="$PIDS $!"; HA=$!
+o="$(run up ta)"; wait "$HA"
+is "busy gate: up ends lock-busy" "TRIAL up error lock-busy" "$(last "$o")"
+is "busy gate: down ends pass" "TRIAL down pass down" "$(last "$(cat "$WORK/h4d.out")")"
+grep -q "lock not freed" "$WORK/h4d.out" && ok || bad "busy gate: down does not say that the lock stays"
+is "busy gate: the owner is unchanged" "$WORK/ta" "$(owner)"
+[ -f "$LOCK.gate" ] && ok || bad "busy gate: the gate file of another process was removed"
+rm -f "$LOCK.gate"; run down ta >/dev/null
+[ ! -e "$LOCK" ] && ok || bad "busy gate: the next down did not free the lock"
+
+# 15e: wait-lock renews its own stale lock, so another waiter does not take it before up
+dead_owner
+o="$(run wait-lock ta)"; is "own stale lock: wait-lock passes" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+[ ! -e "$LOCK/app" ] && ok || bad "own stale lock: the old app record is still there"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "own stale lock: another waiter does not take it" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+is "own stale lock: the owner is unchanged" "$WORK/ta" "$(owner)"
+run down ta >/dev/null; run down tb >/dev/null
+
+# 15f: no lock exists and C is inside the gate, about to remove what it saw as no lock. B does not take a fresh lock past the gate.
+rm -rf "$LOCK" "$LOCK.gate"
+( held h5 wait-lock tc TRIAL_LOCK_WAIT_SECONDS=20 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/h5c.out" ) & PIDS="$PIDS $!"; HC=$!
+at_rm h5
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"
+: > "$WORK/h5/go"; wait "$HC"
+is "forced order, free lock: B does not take the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+is "forced order, free lock: C takes the lock" "TRIAL wait-lock pass lock-taken" "$(last "$(cat "$WORK/h5c.out")")"
+is "forced order, free lock: the owner is C" "$WORK/tc" "$(owner)"
+run down tc >/dev/null
 
 # 9b: a work folder that is not a git folder ends lock-path
 mkdir -p "$WORK/plain" "$WORK/td"; printf '%s\n' "workdir=$WORK/plain" "mode=full" "start=sleep 600" "ready=true" > "$WORK/td/trial.args"

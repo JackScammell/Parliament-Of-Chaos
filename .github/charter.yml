@@ -24,11 +24,11 @@ plan:
 #   extra_angles: []                   # extra council angles: { key, role, angle, stage: plan|build, floor }
 
 checks:
-  commands:                            # the gate's own checks (#120); conformance needs PyYAML (default [])
+  commands:                            # the gate's own checks (#120); conformance needs PyYAML (default []); the last two skip when no file that they read changed (#322)
     - "python3 scripts/ci/conformance.py --strict"
     - "bash scripts/ci/quest_fixture.sh"
-    - "bash scripts/ci/trial_fixture.sh"
-    - "bash scripts/ci/pictures_fixture.sh"
+    - "bash scripts/ci/trial_if_needed.sh trial_fixture.sh"
+    - "bash scripts/ci/trial_if_needed.sh pictures_fixture.sh"
 
 # commit:
 #   trailer: ""                        # a trailer for each commit
