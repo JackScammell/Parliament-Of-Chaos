@@ -33,6 +33,7 @@ plugin_list_block() {
     on { print }'
 }
 
+# awk reads all of stdin. A quiet grep stops at the first match, and under pipefail the SIGPIPE to the caller's writer turns a match into a miss (#316).
 plugin_block_enabled() {
   awk 'tolower($0) ~ /enabled/ { f = 1 } END { exit !f }'
 }
