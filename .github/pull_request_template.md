@@ -15,4 +15,4 @@
 
 - [ ] README, CONTRIBUTING, or docs updated where the change is user-visible
 - [ ] `commands/manifest.yaml` updated if a command was added, renamed, or removed
-- [ ] CHANGELOG entry added if this will ship in the next release
+- [ ] Changelog entry added as a new file in `changelog.d/` (not in `CHANGELOG.md`) if this will ship in the next release

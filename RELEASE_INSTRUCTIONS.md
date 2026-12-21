@@ -8,8 +8,8 @@ All three of these files must show the **same** version string. If any one is ou
 
 - [ ] `.claude-plugin/plugin.json` — `"version": "X.Y.Z"`
 - [ ] `.claude-plugin/marketplace.json` — `metadata.version` **and** the `version` of the plugin entry named `"chaos"` (found by name, not position; the `parliament-fanout` entry carries the mod's own, independent version)
-- [ ] `CHANGELOG.md` — new `## [X.Y.Z] - YYYY-MM-DD` section at top, plus `[X.Y.Z]:` compare link at bottom
-- [ ] `CHANGELOG.md` — set the date in the `## [X.Y.Z] - YYYY-MM-DD` heading to the tag date (a date written when the work started is a placeholder); if that day changes, update the date in the PR before you merge it.
+- [ ] `CHANGELOG.md` — new `## [X.Y.Z] - YYYY-MM-DD` section at top, plus `[X.Y.Z]:` compare link at bottom. Run `python3 src/changelog/changelog.py join --version X.Y.Z --date YYYY-MM-DD` in place of writing the section by hand: it joins the files of `changelog.d/` under the correct headings, adds the link and deletes the entry files. Commit the deleted entry files with `CHANGELOG.md`.
+- [ ] `CHANGELOG.md` — set the date in the `## [X.Y.Z] - YYYY-MM-DD` heading to the tag date (a date written when the work started is a placeholder); if that day changes, update the date in the PR before you merge it. Just before the release merges, sync `main` and run `join` again with the same version and the tag date. This also sets the heading date.
 
 **Verify with:**
 ```bash

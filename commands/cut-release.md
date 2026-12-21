@@ -41,6 +41,15 @@ Orchestrate the full release ceremony: determine next version, generate changelo
    - `fix:`, `perf:`, `refactor:` = patch bump
 
 3. **Generate Changelog**
+   - **Entry-file mode** (the first line of `changelog.d/README.md` is `<!-- chaos:changelog-entries v1 -->`):
+     1. Check that the version is valid semver and that the tag `vX.Y.Z` does not exist, so a released section never changes.
+     2. Use the list step of `/release-notes-draft` (no `--apply`) to show the merged pull requests with no entry.
+     3. The person decides, and adds an entry file for each one that needs it.
+     4. Run `python3 "${CLAUDE_PLUGIN_ROOT}/src/changelog/changelog.py" join --version "X.Y.Z" --date "YYYY-MM-DD"` (with `--dry-run` in a dry run). Quote each argument.
+     5. If the script exits 1, stop and show its output. Never join by hand and never delete an entry file by hand.
+
+     In entry-file mode, `src/changelog/changelog.py` is the single owner of the join; the commands only call it. `/release-notes-draft` stays the owner of the git-log draft.
+   - **Without the marker line**, use the steps below word for word:
    - Delegate to `/release-notes-draft` (the single owner of changelog-generation
      logic — do not reimplement its git-log parsing/grouping here): parse
      `git log` since last tag, group by type (Added, Changed, Fixed, Removed),

@@ -59,7 +59,7 @@ Scan the project for documentation files in priority order:
 
 **Tier 1 — Always scan** (high-value, frequently stale):
 - `README.md` and `**/README.md`
-- `CHANGELOG.md`
+- `CHANGELOG.md` (in entry-file mode, where the first line of `changelog.d/README.md` is `<!-- chaos:changelog-entries v1 -->`, add an entry file there instead)
 - API reference docs (`docs/api*`, OpenAPI specs)
 - Configuration docs (files referencing env vars, settings)
 - Inline docstrings/JSDoc on changed functions

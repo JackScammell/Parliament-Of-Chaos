@@ -342,7 +342,7 @@ screenshots.
   files changed since that head (`git diff --name-only <pass head> HEAD`, a tree diff,
   so a merge from the base branch counts) and checks that the pass head is an ancestor
   of `HEAD`. When every one of those files is docs, no trial runs: the pass carries to
-  the new head. Docs here means `CHANGELOG.md`, `README*.md`, and Markdown, rst, AsciiDoc or
+  the new head. Docs here means `CHANGELOG.md`, an entry file `changelog.d/<name>.<type>.md` in the root folder (not `changelog.d/README.md`), `README*.md`, and Markdown, rst, AsciiDoc or
   image files under `docs/` (`.md`, `.markdown`, `.rst`, `.adoc`, `.png`, `.jpg`,
   `.jpeg`, `.gif`, `.webp`; not `.txt`, which can be a dependency list such as
   `docs/requirements.txt`), but nothing under `docs/examples/` or
@@ -1004,6 +1004,12 @@ collaborator) and run the command again. The capture stage reads the answers.
   run on the same issues while a long line runs. Split a very long list, or set `budget.max_minutes` below 720.
 - Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
   append-only by default, because the sync step joins two changelog edits safely.
+  A repository can avoid these edits: when the first line of `changelog.d/README.md` is
+  `<!-- chaos:changelog-entries v1 -->`, each quest adds its own entry file in `changelog.d/`
+  and does not edit `CHANGELOG.md` (the planner and the implementer prompts say so).
+  To turn this on, copy `changelog.d/README.md` of this plugin into your repository, change its check
+  command to the path of `src/changelog/changelog.py` in the installed plugin, and keep a
+  `## [Unreleased]` heading in `CHANGELOG.md`.
   A repository can name more exact paths in the charter key `batch.append_only`.
   `README.md` is not on the default list: its lines are edited, not only added.
   List only files that quests add to, never files that quests edit. Two edits to the
