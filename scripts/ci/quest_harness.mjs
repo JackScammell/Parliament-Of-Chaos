@@ -750,7 +750,7 @@ check('mergeDecision: a Medium limit with blocks_merge needs a person, one witho
 // ---------- botWaitRules ----------
 const HW = 'a'.repeat(40)
 const BOTD = RC({}).charter.bot
-const BW = (botRound, lastPost, head = HW) => P.botWaitRules({ repo: 'o/r', pr: 100, head, botRound, lastPost, bot: BOTD })
+const BW = (botRound, runPost, head = HW) => P.botWaitRules({ repo: 'o/r', pr: 100, head, botRound, runPost, bot: BOTD })
 const POLL = `gh api repos/o/r/pulls/100/reviews --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | [.id, .commit_id, .submitted_at] | @tsv'`
 // #222: one call is one slice; the agent reports the PR state and the run counts, the script ends the wait.
 const COMMON = ['Do not post anything', 'default branch', 'issue_comment', '--limit 300', 'Never filter the run list by commit (-c)', 'the script decides when the wait ends', 'gh pr view 100 --json state --jq .state', 'When the PR state is MERGED or CLOSED, return found false and pr_state', 'a failed state read is no reason to return, poll on', 'or as soon as there is at least one matching run and every matching run has status completed', 'runs (the number of matching runs), running (how many of them do not have status completed) and last', 'End the slice early for no other reason', 'never return 0 for it', POLL]
@@ -775,10 +775,10 @@ try { w8 = BW(0, '2026-13-01T00:00:00Z') } catch (e) { w8err = e }
 check('botWaitRules 8: month 13 does not throw and takes the placeholder', !w8err && hasAll(w8, [SINCE_PH, ...COMMON]) && hasNone(w8, ['2026-13-01']), w8err || w8)
 const w5d = BW(2, '2026-01-01T00:00:00+00:00'), w5e = BW(2, '2026-01-01 00:00:00')
 check('botWaitRules 5b: an offset or space-separated time takes the placeholder', [w5d, w5e].every(w => hasAll(w, [SINCE_PH]) && hasNone(w, ['S="2026'])), [w5d, w5e])
-const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: LP, bot: { ...BOTD, wait_minutes: 17, max_rounds: 3, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
+const wa = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, runPost: LP, bot: { ...BOTD, wait_minutes: 17, max_rounds: 3, author: 'my-app[bot]', workflow: 'rb.yml', rerun_comment: '/review' } })
 check('botWaitRules 9: custom bot author, workflow and rerun comment', hasAll(wa, ['select(.user.login == "my-app[bot]")', 'reviews by my-app[bot] on this PR is above 2', 'gh run list -w rb.yml', '"/review"']) && hasAll(wa, ['for 10 minutes', 'Do not post anything']) && hasNone(wa, ['github-actions[bot]', '/council', 'for 60 minutes', 'for up to', 'no_run', 'below 4']), wa)
 
-const wb = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, lastPost: null, bot: { ...BOTD, author: 'my-app[bot]' } })
+const wb = P.botWaitRules({ repo: 'o/r', pr: 100, head: HW, botRound: 2, runPost: null, bot: { ...BOTD, author: 'my-app[bot]' } })
 check('botWaitRules 9b: custom author in the target text', wb.includes('reviews by my-app[bot] on this PR') && !wb.includes('github-actions[bot]'), wb)
 // #327: the head of the prompt is data from an agent: only a full SHA is printed.
 const wInj = BW(0, null, '$(id)')
@@ -790,7 +790,7 @@ check('botWaitRules 12: RUN_FAILED', JSON.stringify(P.RUN_FAILED) === JSON.strin
 // #327: the whole run count command, run with sh and a stub gh. Fixture rows are not newest first.
 {
   const { execFileSync } = await import('node:child_process')
-  const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs')
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const dir = mkdtempSync(`${tmpdir()}/qh-`)
   writeFileSync(`${dir}/gh`, `#!/bin/sh
@@ -803,7 +803,6 @@ while [ $# -gt 0 ]; do case "$1" in --event) ev="$2"; shift;; --jq) jqf="$2"; sh
 jq -c --arg ev "$ev" --arg f "$fields" "map(select(\\$ev == \\"\\" or .event == \\$ev)) | map(with_entries(select(.key as \\$k | (\\$f | split(\\",\\") | index(\\$k))))) | $jqf" "$STUB_RUNS"
 `)
   chmodSync(`${dir}/gh`, 0o755)
-  writeFileSync(`${dir}/none`, '')
   const T0 = '2026-01-01T10:00:00Z'
   const run = (id, createdAt, displayTitle, o = {}) => Object.assign({ databaseId: id, status: 'completed', conclusion: 'success', createdAt, displayTitle, event: 'issue_comment', headSha: 'd'.repeat(40) }, o)
   const OWN = 'Fix the thing'
@@ -826,13 +825,14 @@ jq -c --arg ev "$ev" --arg f "$fields" "map(select(\\$ev == \\"\\" or .event == 
     ['before a request: a failed pull_request run on the head and own comment runs', [run(1, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: HW, conclusion: 'failure' }), run(2, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: 'e'.repeat(40) }), run(3, '2026-01-01T09:00:00Z', '#100: a'), run(4, '2026-01-01T10:00:00Z', '#100: a'), run(5, '2026-01-01T10:30:00Z', '#7: a')], { cmd: { pulls: true } }, exp(2, 0, 'success')],
     ['before a request, the head is read from GitHub', [run(1, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: HW, conclusion: 'failure' })], { cmd: { pulls: true, head: '$(id)' } }, exp(1, 0, 'failure')],
     ['before a request, GitHub gives no head: {}', [run(1, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: HW })], { cmd: { pulls: true, head: 'abc' }, stubHead: '' }, '{}'],
-    ['after a request with no time at all, an old failed pull_request run does not count', [run(1, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: HW, conclusion: 'failure' })], { cmd: { since: '' } }, '{}'],
+    ['after a request (pulls false), an old failed pull_request run does not count', [run(1, '2026-01-01T09:00:00Z', 'x', { event: 'pull_request', headSha: HW, conclusion: 'failure' })], {}, exp(0, 0, '')],
+    ['an empty S: {}', [run(1, '2026-01-01T10:05:00Z', '#100: a')], { cmd: { since: '' } }, '{}'],
     ['an empty title and no prefix match: {}', [run(1, '2026-01-01T10:05:00Z', OWN)], { title: '' }, '{}'],
     ['an empty title and a prefix match: the counts', [run(1, '2026-01-01T10:05:00Z', '#100: a'), run(2, '2026-01-01T10:06:00Z', OWN)], { title: '' }, exp(1, 0, 'success')],
     ['the placeholder not replaced: {}', [run(1, '2026-01-01T10:05:00Z', '#100: a')], { cmd: { since: '<started_at>' } }, '{}'],
     ['a title with quotes, a command substitution, a backtick and a backslash', [run(1, '2026-01-01T10:05:00Z', 'a "q" $(id) `x` \\ b'), run(2, '2026-01-01T10:05:00Z', 'Other')], { title: 'a "q" $(id) `x` \\ b' }, exp(1, 0, 'success')],
   ]
-  for (const [name, rs, o, want] of rows) { const got = count(rs, o); check(`botRunsCommand: ${name}`, got === want, { got, want }) }
+  try { for (const [name, rs, o, want] of rows) { const got = count(rs, o); check(`botRunsCommand: ${name}`, got === want, { got, want }) } } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
 const ti = process.argv.indexOf('--template')
@@ -1533,7 +1533,7 @@ const cases_ = [
   ['bot wait: a /council round is found by the review, not by the PR head', async () => {
     const r = await run(ONE, {}, ALL_FIX.concat([[/bot r1: push$/, { head: H3, pushed: true, posted_at: '2026-01-01T00:00:00Z' }]]))
     const w1 = r.find(/bot wait 1$/).prompt, w2 = r.find(/bot wait 2$/).prompt
-    check('council wait: wait 2 has no run-for-head, no -c head and no pull_request run', !/run for head/.test(w2) && !w2.includes(`-c ${H3}`) && !w2.includes('pull_request run with headSha'), w2)
+    check('council wait: wait 2 has no run-for-head, no -c head and no pull_request run', !/run for head/.test(w2) && !w2.includes(`-c ${H3}`) && !w2.includes('.event == "pull_request"') && !w2.includes('H="'), w2)
     check('council wait: wait 2 names the default branch and issue_comment', w2.includes('issue_comment') && w2.includes('default branch'))
     check('council wait: wait 2 holds the head, the round floor and the time filter', w2.includes(`commit_id is ${H3}`) && w2.includes('the number of reviews by github-actions[bot] on this PR is above 1') && w2.includes('S="2026-01-01T00:00:00Z"'))
     check('council wait: wait 2 holds the slice and skipped rules', w2.includes('the script decides when the wait ends') && w2.includes('skipped runs are already left out'))
@@ -1696,6 +1696,14 @@ const cases_ = [
       // #308: a push step with a started_at and no posted_at; the count starts at that started_at.
       const f1 = await run(ONE, C1, [[/bot wait 1$/, bd(1)], [/bot read 1$/, bot('REJECT', [BF('P', 'medium')])], [/bot r1: push$/, { head: H3, pushed: true, on_remote: true, started_at: T20, at: T20 }], [/bot wait [2-4]$/, { ...NR, reviews: 1 }]])
       check('#327 #308 flow: S is the started_at of the push step, one plain repeat, a second wait', f1.find(/bot wait 2$/).prompt.includes(`S="${T20}"`) && f1.count(/bot rerun/) === 1 && !rr1(f1, 0).prompt.includes(`${SENT} --force`) && f1.has(/bot wait 3$/) && f1.log.some(l => l.includes('gave no time for the re-run comment') && l.includes(T20)), [f1.calls.map(c => c.label), f1.log.filter(l => /bot wait/.test(l))])
+      // The sync push (the step of the real #308 incident): S is its started_at.
+      const g1 = await run(ONE, { bot: { rerun_comment: SENT }, merge: { allowed: true } }, [[/after: merge$/, { merged: false, behind: true }], [/sync: merge$/, (p, k) => (k === 2 ? SYM : SYCUR)], [/sync: push$/, { head: H5, pushed: true, on_remote: true, started_at: T20, at: T20 }], [/bot wait [2-4]$/, NR]])
+      check('#327 #308 flow: S is the started_at of the sync push', g1.find(/bot wait 2$/).prompt.includes(`S="${T20}"`) && g1.count(/bot rerun/) === 1, g1.calls.map(c => c.label))
+      // The unpushed-push step and the repeat step: S is their started_at.
+      const g2 = await run(PR, C1, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 1, behind: 0, diverged: false }], [/bot: push unpushed$/, { head: H3, pushed: true, on_remote: true, started_at: T20, at: T20 }], [/bot wait [1-4]$/, NR]])
+      check('#327 the unpushed push step: S is its started_at', g2.find(/bot wait 1$/).prompt.includes(`S="${T20}"`), g2.calls.map(c => c.label))
+      const g3 = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, { posted: true, started_at: T20, at: T20 }]])
+      check('#327 the repeat step: S is its started_at', g3.find(/bot wait 2$/).prompt.includes(`S="${T20}"`), g3.calls.map(c => c.label))
       // A failed run, then a review: one repeat, with --force, then the read.
       const f2 = await run(ONE, C1, [slices(1, FAIL)])
       check('#327 failed run, then a review: one repeat with --force, then the read', f2.count(/bot rerun/) === 1 && rr1(f2, 0).prompt.includes(`${SENT} --force`) && f2.has(/bot read \d+$/) && f2.q(1).result === 'handed-over', f2.calls.map(c => c.label))
@@ -1706,7 +1714,7 @@ const cases_ = [
       const f4 = await run(ONE, C1, [[/bot wait 1$/, NR], slices(2, FAIL)])
       const f5 = await run(ONE, C1, [slices(1, FAIL), [/bot wait 2$/, NR]])
       check('#327 no run, then a failed run: two repeats', f4.count(/bot rerun/) === 2 && f4.has(/bot read \d+$/), f4.calls.map(c => c.label))
-      check('#327 a failed run, then no run: two repeats', f5.count(/bot rerun/) === 2 && f5.has(/bot read \d+$/), f5.calls.map(c => c.label))
+      check('#327 a failed run, then no run: two repeats, both with --force', f5.count(/bot rerun/) === 2 && rr1(f5, 1).prompt.includes(`${SENT} --force`) && f5.has(/bot read \d+$/), f5.calls.map(c => c.label))
       // Other values of last are no failure; the cap holds for a failed run.
       const f6 = await run(ONE, { bot: { rerun_comment: SENT, max_rounds: 2 } }, [slices(1, { ...FAIL, reviews: 2 })])
       check('#327 a failed run at the round cap: no repeat, the log names the cap', f6.count(/bot rerun/) === 0 && f6.log.some(l => l.includes('the bot run failed (failure) and no re-run is allowed: round cap')), f6.log)

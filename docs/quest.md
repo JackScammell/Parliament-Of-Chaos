@@ -559,8 +559,8 @@ In the bot loop, after each bot review, in this order:
    or when every matching bot run has completed. Before it returns for
    completed runs, it polls the reviews once more, so it does not miss a review
    posted at the end of the run. The grace slice does not return early for
-   completed runs. A slice reports the number of matching bot runs and how many
-   still run. The script charges each slice its real minutes (from the start
+   completed runs. A slice reports the number of matching bot runs, how many
+   still run, and the conclusion of the newest one. The script charges each slice its real minutes (from the start
    and end times that the agent reports), at most the length it gave. A slice
    with missing or bad times, or one under 30 seconds that did not return for
    completed runs and saw a run, is charged its full length. A slice under 30
@@ -628,12 +628,14 @@ In the bot loop, after each bot review, in this order:
    If no bot run starts within 10 minutes, or the newest bot run failed, the
    script (not the wait agent) decides on the rerun comment. It posts the
    comment at most once for each reason (no run, failed run) in a quest run, so
-   at most twice. It posts only when both the bot review count on GitHub and the
+   at most twice. The first comment on a round-limit draft is a request, not a
+   repeat, and does not count. It posts only when both the bot review count on GitHub and the
    quest's own round count are below `bot.max_rounds`. The rule that refused a
    second comment for the same head is gone (#327). A comment after a failed run
    always has `--force`, because the failed run can be a `--force` run. A comment
-   after no run has `--force` only when the first comment had it, so a late
-   first run and the repeat do not review the same head two times. A resumed
+   after no run has `--force` only when the first comment had it. A plain repeat
+   does not review a head again that a late first run already reviewed. After a
+   `--force` comment, a late first run and the repeat can both review the head. A resumed
    quest counts the reviews on GitHub. After the comment, the quest waits
    again. A stop at `bot-timeout` after no run or a failed run writes one log
    line with the reason: no re-run was allowed (no review count, round cap or
