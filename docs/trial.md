@@ -392,26 +392,26 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
 - `prepare`, `check`, `run`, `scan` and `status` take no lock. Mode `checks` takes none, and a runner that only runs
   checks in a full-mode repository takes none.
 - `trial.sh wait-lock <trial-dir>` takes the lock, and polls for at most 540 seconds. It ends `pass lock-taken`
-  or `fail lock-wait-timeout`. A gate folder that another process holds is not an error for `wait-lock`: it tries again at the next poll (every 5 seconds). Of several waiters, one wins (see the gate rule below). The tester prompt runs it just before `up`,
+  or `fail lock-wait-timeout`. A gate file that another process holds is not an error for `wait-lock`: it tries again at the next poll (every 5 seconds). Of several waiters, one wins (see the gate rule below). The tester prompt runs it just before `up`,
   at most 4 times. One call waits up to 540 seconds, so the wait can take about 36 minutes. This time is before `up`, so the
   watchdog and `trial.max_minutes` do not count it. After the fourth timeout the result is `fail lock-wait-timeout`.
 - `up` takes the lock first. A lock that its own trial folder owns counts as taken. Another owner gives
-  `error lock-busy`, and so does a gate folder that stays busy for about 10 seconds (also when its own folder owns the lock). A work folder that is not a git folder gives `error lock-path`.
-- Only `down` frees the lock, and only when the owner is its own trial folder. `down` tries the gate for about 10 seconds. If the gate stays busy, it leaves the lock and prints `lock not freed`. The last line is still `pass down`. Run `down` again to free the lock; a gate folder that a crash left is removed after about 2 minutes. `finish()` never frees it, and the first stop of
+  `error lock-busy`, and so does a gate file that stays busy for about 10 seconds (also when its own folder owns the lock). A work folder that is not a git folder gives `error lock-path`.
+- Only `down` frees the lock, and only when the owner is its own trial folder. `down` tries the gate for about 10 seconds. If the gate stays busy, it leaves the lock and prints `lock not freed`. The last line is still `pass down`. Run `down` again to free the lock; a gate file that a crash left is removed after about 2 minutes. `finish()` never frees it, and the first stop of
   the app inside `up` keeps it.
 - A lock is stale when its recorded process group is gone (the start time no longer matches), or when no app was recorded and
   it is older than `max_minutes`. A lock whose recorded process group still runs (same start time) is never stale, however old it is:
   `max_minutes` does not free it. The watchdog runs `down`, which stops the app and frees the lock. If the app ends without `down` (for example, a crash), the lock is stale. A start command that exits 0 with `trial.stop` set (a detached start, for example
   `docker compose up -d`) leaves a `detached` marker in `app` as soon as the start command runs (not when it exits): only the age rule (`max_minutes`) applies to it. A new `up`
   takes away the old `app` record at once, so the age rule covers the guard and the seed.
-- The gate rule: taking, taking over, renewing and freeing the lock all happen inside the gate folder `chaos-trial.lock.gate`
-  (`mkdir` is atomic, so one process at a time is inside), and the lock and its owner are tested again inside it. A new
-  `up` or `wait-lock` removes a stale lock this way, and `wait-lock` renews its own stale lock. A gate folder older than 2 minutes is removed.
+- The gate rule: taking, taking over, renewing and freeing the lock all happen while the process holds the gate file `chaos-trial.lock.gate`
+  (the shell makes it with `noclobber`, so one process at a time holds it; `mkdir` is not safe for this on Ubuntu 26.04), and the lock and its owner are tested again inside it. A new
+  `up` or `wait-lock` removes a stale lock this way, and `wait-lock` renews its own stale lock. A gate file older than 2 minutes is removed.
 - Limits of the gate rule: a process paused inside the gate for more than 2 minutes can lose it. After a crash inside the gate,
   several trials can remove the old gate at the same moment, and one of them can remove a new gate. In these two rare cases,
   two trials can both take the lock. For up to about 2 minutes after such a crash, `up` can end `lock-busy` and `down` can leave
   the lock. If `down` left a lock with a `detached` marker or no app record, and it does not run again, the lock is free only
-  after `max_minutes`. An old plugin version does not respect the gate. Version 1.46.0 and earlier use another gate folder name (`chaos-trial.lock.reap`), so do not run full trials of an old and a new version at the same time.
+  after `max_minutes`. An old plugin version does not respect the gate. Version 1.46.0 and earlier use a gate folder with another name (`chaos-trial.lock.reap`), so do not run full trials of an old and a new version at the same time.
 
 ## A left-over app
 

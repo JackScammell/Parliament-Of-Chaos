@@ -141,12 +141,16 @@ o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is 
 is "slow detached start: the owner is unchanged" "$WORK/tslow" "$(owner)"
 run down tslow >/dev/null
 
-# 12c: the gate folder of the lock: a new one blocks a take over, an old one (over 2 minutes) is removed
+# 12c: the gate file of the lock: a new one blocks a take over, an old one (over 2 minutes) is removed
 mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"; touch -t 202001010000 "$LOCK"
-mkdir "$LOCK.gate"
-o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate folder: a new one blocks the removal" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+: > "$LOCK.gate"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate file: a new one blocks the removal" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+# The same with a mkdir that also succeeds when the path exists, as the mkdir of uutils coreutils can do in a race (#335).
+mkdir -p "$WORK/bin"; printf '%s\n' '#!/bin/bash' '/bin/mkdir "$@" 2>/dev/null || [ -e "${@: -1}" ]' > "$WORK/bin/mkdir"; chmod +x "$WORK/bin/mkdir"
+o="$(run wait-lock tb "PATH=$WORK/bin:/usr/bin:/bin:/usr/sbin:/usr/local/bin:$(dirname "$(command -v git)")" TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"
+is "gate file: it holds when mkdir reports a false success" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
 touch -t 202001010000 "$LOCK.gate"
-o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate folder: an old one is removed" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate file: an old one is removed" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
 run down tb >/dev/null
 rm -rf "$LOCK" "$LOCK.gate"
 
@@ -172,7 +176,7 @@ mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"; touch -t 202001010
 wait "$SB" "$SC"
 n=0; grep -q "wait-lock pass lock-taken" "$WORK/sb.out" && n=$((n + 1)); grep -q "wait-lock pass lock-taken" "$WORK/sc.out" && n=$((n + 1))
 is "stale lock, two waiters: exactly one takes it" "1" "$n"
-[ ! -d "$LOCK.gate" ] && ok || bad "stale lock, two waiters: the gate folder is left"
+[ ! -e "$LOCK.gate" ] && ok || bad "stale lock, two waiters: the gate file is left"
 rm -rf "$LOCK"
 
 # 14b: the owner runs up again and again (each up removes and rewrites the app record) while another folder waits:
@@ -238,18 +242,18 @@ is "forced order, up again: C takes the lock" "TRIAL wait-lock pass lock-taken" 
 is "forced order, up again: A is busy" "TRIAL up error lock-busy" "$(last "$(cat "$WORK/h3a.out")")"
 is "forced order, up again: the owner is C" "$WORK/tc" "$(owner)"
 run down ta >/dev/null; run down tc >/dev/null
-[ ! -e "$LOCK" ] && [ ! -e "$LOCK.gate" ] && ok || bad "forced order: a lock or gate folder is left"
+[ ! -e "$LOCK" ] && [ ! -e "$LOCK.gate" ] && ok || bad "forced order: a lock or gate file is left"
 
-# 15d: the gate folder stays busy: up ends lock-busy for its own lock too, and down leaves the lock and says so. The next down frees it.
-dead_owner; mkdir "$LOCK.gate"
+# 15d: the gate file stays busy: up ends lock-busy for its own lock too, and down leaves the lock and says so. The next down frees it.
+dead_owner; : > "$LOCK.gate"
 ( run down ta > "$WORK/h4d.out" ) & PIDS="$PIDS $!"; HA=$!
 o="$(run up ta)"; wait "$HA"
 is "busy gate: up ends lock-busy" "TRIAL up error lock-busy" "$(last "$o")"
 is "busy gate: down ends pass" "TRIAL down pass down" "$(last "$(cat "$WORK/h4d.out")")"
 grep -q "lock not freed" "$WORK/h4d.out" && ok || bad "busy gate: down does not say that the lock stays"
 is "busy gate: the owner is unchanged" "$WORK/ta" "$(owner)"
-[ -d "$LOCK.gate" ] && ok || bad "busy gate: the gate folder of another process was removed"
-rmdir "$LOCK.gate" 2>/dev/null; run down ta >/dev/null
+[ -f "$LOCK.gate" ] && ok || bad "busy gate: the gate file of another process was removed"
+rm -f "$LOCK.gate"; run down ta >/dev/null
 [ ! -e "$LOCK" ] && ok || bad "busy gate: the next down did not free the lock"
 
 # 15e: wait-lock renews its own stale lock, so another waiter does not take it before up
