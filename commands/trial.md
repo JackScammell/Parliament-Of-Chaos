@@ -199,9 +199,9 @@ end, also after an error. Then print one line:
 Decide the result with the rules of `docs/trial.md` ("How a result counts"):
 a check, `prepare` or `seed` that fails or times out, or a check that a signal
 killed and that did not pass on a second run (the result line names it, for
-example `checks 2/3 pass (check 3 killed)`); (a check that fails or is killed
+example `checks 2/3 pass (check 3 killed)`); a check that fails or is killed
 and then passes on its one more run is `flaky`: it passes, is not a finding, and
-the result line names it, for example `checks 3/3 pass (1 flaky: check 2)`); a scroll with no steps
+the result line names it, for example `checks 3/3 pass (1 flaky: check 2)`; a scroll with no steps
 and no reason; a step that fails or is blocked; an app that is not ready; or a
 returned report that does not match the checks, the scroll or the status line is a
 failure. Steps blocked with `app-down` count once, as "app not ready". Mode
