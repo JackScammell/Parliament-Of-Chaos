@@ -133,10 +133,12 @@ Add the test command with no question only when that file itself sets all three 
 1. `DB_CONNECTION` is `sqlite`.
 2. `DB_DATABASE` is `:memory:`.
 `DATABASE_URL`; `DB_URL` when there is no such file) is present and empty.
-sets a `DB_*` or `DATABASE_URL` variable, or passes `--env`, the three values do not count: ask the question.
+When the test command is a composer script, read its body and each script that it calls.
+If a body names another PHPUnit file (`-c`, `--configuration`), sets a `DB_*` or `DATABASE_URL` variable, or passes `--env`, the three values do not count: ask the question.
 A line inside an XML comment does not count. `.env.testing` is never enough
 Recommended: no, until `phpunit.xml` sets the three values.
 Never use a composer `setup` script here.
+When the command runs a composer or npm script, read the body of that script on `origin/<default>`, and of each script that it calls.
 If the command or a body holds `migrate:fresh`, `migrate:refresh`, `migrate:reset` or `db:wipe`, ask before you add it
 RULES
 

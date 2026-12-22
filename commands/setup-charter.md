@@ -356,7 +356,8 @@ no question for a key that this option adds.
    `yaml` error, then run it again. Show any warning that is left. When `node`
    is missing, or the last line is `CHARTER error no-yaml-reader` or
    `CHARTER error no-marker`, print "The charter was not checked: <reason>" and
-   continue.
+   continue. On `CHARTER error load`, the plugin is broken: print the error
+   line and stop. Do not open a pull request.
 8. Show the whole file. With `--all-settings`, say that each line keeps its
    value when a later plugin version changes the default. Ask: "Open a pull
    request with this charter?" With `--dry-run`, show the file and stop here.
