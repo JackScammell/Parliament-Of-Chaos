@@ -1333,14 +1333,18 @@ work.
 - **Nothing found.** The message says why: the ready label does not exist, or
   open issues carry it but have no assignee (with their numbers). Otherwise it
   says that no unassigned open issue carries it.
-- **Flow.** It shows batch 1 with, for each issue, why it is in that place, which
-  issues share files with it and which issues are related. It asks one question.
-  You answer yes, no, or a new list of issue numbers in order. Nothing starts
-  without your yes. After yes it starts `/chaos:quest` with only batch 1, in the
-  approved order. Run the command again for the next batch. A typed list that
-  names an issue outside the ready list gets a warning. So does a listed issue
-  that needs a ready issue that is not in the list. After a warning, the command
-  asks again, and a yes starts the checked list that you typed, not batch 1.
+- **Flow.** It shows batch 1 with, for each issue, why it is in that place, which issues
+  share files with it and which issues are related. It shows each later batch as one line,
+  with the reason for each issue that needs another issue. It asks one question. You
+  answer yes, no, or a new list of issue numbers in order. Nothing starts without your
+  yes. After yes it starts `/chaos:quest` with only batch 1, in the approved order. Run
+  the command again for the next batch. Merge all the pull requests of this batch first: a
+  later issue can change the same files. An issue that needs an issue of this batch stays
+  held until that issue is closed. A typed list that names an issue outside the ready list
+  gets a warning. So does a listed issue that needs a ready issue that is not in the list.
+  A list with an issue and the issue that it needs also gets a warning when no shared
+  planned file is known. After a warning, the command asks again, and a yes starts the
+  checked list that you typed, not batch 1.
 - **Arguments.** `--dry-run` shows the proposal and stops. `--max <k>` looks at
   no more than `k` issues (a whole number, at most 30; the default is
   `min(30, 3 × batch.max_issues)`).
@@ -1350,16 +1354,18 @@ work.
   - external (the author is not an owner, member or collaborator): run
     `/chaos:quest <n> --allow-external <n>` yourself;
   - "not looked at" (beyond `--max`).
-- **Order.** An issue goes after the issues that it depends on (`depends on #n`,
-  `blocked by #n`). Issues that name the same file form a group; a group stays in
-  one batch, in the given order. Append-only files (`CHANGELOG.md` and the paths in
-  `batch.append_only`) do not count, as in the quest; `dungeon.py` applies this
-  from the `append_only` list of its input. The quest orders or stacks only issues that
-  share files. When two issues in one batch have no shared file and one needs the
-  other, the proposal says so and the quest builds them at the same time: run the
-  first issue alone if the second needs its code. A group larger than `batch.max_issues` is cut into
-  consecutive batches in order, and each cut says "after #n". A mention only
-  shows a relation. This grouping is advice only: the quest groups again from
+- **Order.** An issue goes in a later batch than each issue that it depends on (`depends
+  on #n`, `blocked by #n`), also when they share a file. Issues that are ready can move
+  ahead of issues that must wait, lowest number first. A batch closes when the next ready
+  group does not fit. Issues that name the same file form a group; a group stays in one
+  batch, in the given order, unless a dependency moves one of its issues to a later batch.
+  Append-only files (`CHANGELOG.md` and the paths in `batch.append_only`) do not count, as
+  in the quest; `dungeon.py` applies this from the `append_only` list of its input. The
+  quest orders or stacks only issues that share files. The quest itself does not read
+  dependencies. For a list typed directly to `/chaos:quest`, run the needed issue first.
+  When the issues of a group that can go in the same batch are more than
+  `batch.max_issues`, they are cut into batches in order, and each cut says "after #n". A
+  mention only shows a relation. This grouping is advice only: the quest groups again from
   its real plan files, and its grouping wins.
 - **Stacked pull requests.** The command itself stacks nothing. The quest decides from the
   real plan files: an issue that shares a file with one earlier issue is stacked on it
