@@ -243,17 +243,6 @@ def reachable(graph: dict, start) -> set:
     return seen
 
 
-def topo(items, deps: dict, key) -> list:
-    """Order items so every item follows what it depends on. Ties go to the lowest key."""
-    left, out = set(items), []
-    while left:
-        ready = [i for i in left if not (deps.get(i, set()) & left)]
-        pick = min(ready, key=key)
-        out.append(pick)
-        left.discard(pick)
-    return out
-
-
 def plan(data: dict, max_batch: int) -> dict:
     validate_plan(data)
     cands = {c["n"]: c for c in data["candidates"]}
@@ -295,7 +284,7 @@ def plan(data: dict, max_batch: int) -> dict:
             if common:
                 shares.append({"a": a, "b": b, "files": common})
                 parent[find(b)] = find(a)
-    file_group = {n: find(n) for n in live}  # shared-files groups, before dependency cycles join nodes
+    file_group = {n: find(n) for n in live}  # shared-files groups
     related = []
     for i, a in enumerate(live):
         for b in live[i + 1:]:
@@ -309,61 +298,49 @@ def plan(data: dict, max_batch: int) -> dict:
                     why = "both depend on #%d" % both[0]
             if why:
                 related.append({"a": a, "b": b, "why": why})
-    # Nodes: a shared-files group, or a single issue. Cycles between nodes join into one node.
-    for _ in range(len(live) + 1):
-        node_of = {n: find(n) for n in live}
-        edges = {}
+    # An issue never shares a batch with an issue that it depends on: the quest builds issues with no shared
+    # file at the same time. A unit is the part of a shared-files group with the same dependency depth.
+    # Both loops end because every loop and every issue that waits for a held issue is already held: graph[n]
+    # of a live issue has only live issues and no cycle.
+    depth = {}
+    while len(depth) < len(live):
         for n in live:
-            for d in graph[n]:
-                if d in node_of and node_of[d] != node_of[n]:
-                    edges.setdefault(node_of[n], set()).add(node_of[d])
-        merged = False
-        for x in sorted(edges):
-            for y in sorted(reachable(edges, x)):
-                if y != x and x in reachable(edges, y) and find(x) != find(y):
-                    parent[find(y)] = find(x)
-                    merged = True
-        if not merged:
-            break
-    node_of = {n: find(n) for n in live}
-    members = {}
+            if n not in depth and graph[n] <= depth.keys():
+                depth[n] = 1 + max((depth[d] for d in graph[n]), default=-1)
+    units = {}
     for n in live:
-        members.setdefault(node_of[n], []).append(n)
-    node_deps = {k: {node_of[d] for n in v for d in graph[n] if d in node_of and node_of[d] != k} for k, v in members.items()}
-    node_order = topo(list(members), node_deps, key=lambda k: min(members[k]))
-    batches, current, reasons = [], [], {}
-    for k in node_order:
-        group = members[k]
-        inner = {n: {d for d in graph[n] if d in group} for n in group}
-        ordered = topo(group, inner, key=lambda n: n)
-        if len(ordered) > max_batch:
-            if current:
-                batches.append(current)
-            parts = [ordered[s:s + max_batch] for s in range(0, len(ordered), max_batch)]
-            for i, part in enumerate(parts[1:], 1):
-                reasons[part[0]] = "after #%d" % parts[i - 1][-1]
-            batches.extend(parts[:-1])
-            current = parts[-1]
-            continue
-        if len(current) + len(ordered) > max_batch:
-            batches.append(current)
+        units.setdefault((file_group[n], depth[n]), []).append(n)
+    batches, current, reasons, closed = [], [], {}, set()
+    left = sorted(units.values())  # lists of sorted numbers: the lowest issue number goes first
+
+    def close(batch):
+        batches.append(batch)
+        closed.update(batch)
+
+    while left:
+        unit = next((u for u in left if all(graph[n] <= closed for n in u)), None)
+        if current and (unit is None or len(current) + len(unit) > max_batch):
+            close(current)
             current = []
-        current = current + ordered
+            continue
+        left.remove(unit)
+        parts = [unit[s:s + max_batch] for s in range(0, len(unit), max_batch)]
+        for before, part in zip(parts, parts[1:]):
+            close(before)
+            reasons[part[0]] = "after #%d" % before[-1]
+        current = current + parts[-1]
     if current:
         batches.append(current)
     order_reasons = {}
     for n in live:
-        parts = ["needs #%d first" % d for d in sorted(graph[n]) if d in node_of]
+        parts = ["needs #%d first" % d for d in sorted(graph[n])]
         group = sorted(m for m in live if m != n and file_group[m] == file_group[n])
         sharing = sorted({s["b"] if s["a"] == n else s["a"] for s in shares if n in (s["a"], s["b"])})
         indirect = [m for m in group if m not in sharing]
-        joined = sorted(m for m in members[node_of[n]] if m != n and m not in group)
         if sharing and sources[n] != "none":
             parts.append("shares files with " + ", ".join("#%d" % m for m in sharing))
         if indirect and sources[n] != "none":
             parts.append("same file group as " + ", ".join("#%d" % m for m in indirect))
-        if joined:
-            parts.append("joined by dependencies with " + ", ".join("#%d" % m for m in joined))
         if n in reasons:
             parts.append(reasons[n])
         order_reasons[n] = "; ".join(parts) or "no ordering constraint"
@@ -414,10 +391,14 @@ def check(data: dict, answer, max_batch: int) -> dict:
         elif n not in cands:
             warnings.append("#%d is not in the ready list: /chaos:quest checks it again" % n)
     pos = {n: i for i, n in enumerate(order)}
+    sharing = {(s["a"], s["b"]) for s in result["shares"]}  # a < b
     for n in order:
         for d in sorted(cands.get(n, {}).get("body_refs", {}).get("depends", [])):
             if d in pos and pos[d] > pos[n]:
                 warnings.append("#%d depends on #%d, which comes later" % (n, d))
+            elif d != n and d in pos and d in cands and n not in held and d not in held and (min(n, d), max(n, d)) not in sharing:
+                warnings.append("#%d needs #%d, but no shared planned file is known: the quest can build them at the "
+                                "same time, so run #%d first" % (n, d, d))
             elif d in cands and d not in held and d not in pos:
                 warnings.append("#%d depends on #%d, which is not in the list" % (n, d))
     rank = {n: i for i, n in enumerate(m for b in result["batches"] for m in b)}  # the planned order
