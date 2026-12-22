@@ -501,11 +501,22 @@ function secretName(n) {
 const SECRET_CAPS = /^(?![A-Z0-9]*(?:MONKEY|HOTKEY|TURKEY|DONKEY|JOCKEY|HOCKEY|WHISKEY|LOCKEY)S?$)[A-Z0-9]*(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|KEY)S?$/
 // Narrower than SECRET_WORD on purpose: key: and auth: occur in normal prose. It has no word boundary, so it also cuts glued names such as GITHUBTOKEN=x that secretName() misses.
 const SECRET_COLON = '(?:password|pwd|secret|token|api[_-]?key)'
+// The match of a name stops before its value, so a name inside a value (--env=DB_PASS=x) is tested too.
+function hideSecretAssigns(t) {
+  let out = '', pos = 0
+  for (const m of t.matchAll(/\b([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?=\S)/g)) {
+    if (m.index < pos || !secretName(m[1])) continue
+    const end = m.index + m[0].length
+    out += `${t.slice(pos, m.index)}${m[1]}=…`
+    pos = end + t.slice(end).match(/^\S+/)[0].length
+  }
+  return out + t.slice(pos)
+}
 function redact(s, keepAssign) {
   const t = String(s || '')
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '<secret>')
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
-  return scrubPaths(keepAssign ? t.replace(/\b([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*\S+/g, (m, n) => secretName(n) ? `${n}=…` : m) : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
+  return scrubPaths(keepAssign ? hideSecretAssigns(t) : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<e-mail>')
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '<secret>')
     .replace(new RegExp(`${SECRET_COLON}\\s*[:=]\\s*\\S+`, 'gi'), (m) => m.replace(/\s*[:=][\s\S]*$/, '=…'))

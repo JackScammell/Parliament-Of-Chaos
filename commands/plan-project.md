@@ -50,9 +50,6 @@ Guide the user from an initial idea through a structured Q&A process to create a
      create, stop and print the issues that exist. A second run continues,
      because it skips an item that has an issue.
    - Post no plan comment.
-   - Then print: "These issues have no ready label. Run
-     `/chaos:roadmap-item-scope <item>` to add a plan, or plan them with
-     `/chaos:quest`."
 
 5. **Provide next steps**:
    - Explain that roadmap items can be scoped with `/roadmap-item-scope <item>`

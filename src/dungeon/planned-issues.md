@@ -52,6 +52,9 @@ The first line is `<!-- chaos:roadmap item=<item-name> -->`. Then What, Why and 
 each dependency, exactly `Depends on #<n>`: no bold, no colon, one number on each line. A dependency that has
 no issue is written as `Needs <item> (no issue yet)`.
 
+The item name must match `^[a-z][a-z0-9-]*[a-z0-9]$` (the rule of `/chaos:roadmap-add-item`). For any other
+name, print one line and raise no issue for that item.
+
 Example:
 
 ```markdown
@@ -70,10 +73,13 @@ Needs user-auth (no issue yet)
 
 - Comment 1: the first line is `<!-- chaos:quest plan rev=<k> parts=<m> -->`. The second line is
   `**Plan for #<n> — rev <k>** (from /chaos:roadmap-item-scope; not reviewed)`. Then `## In short`,
-  `## Open questions` (ids `**Q1.**`, each with a default) and `## Estimate`. `<m>` is the number of
-  Technical detail comments.
-- Comment 2: `## Technical detail (part 1 of <m>)` with the exact repository paths, the design, the tasks and
-  the tests. When the scrubbed text is longer than 60,000 characters, split it at a heading into more parts.
+  `## Open questions` (ids `**Q1.**`, each with a default) and `## Estimate`. Then one `Depends on #<n>` line
+  for each dependency. `<m>` is the number of Technical detail comments.
+- The last line of comment 1 is `<!-- chaos:quest files ["<path>", ...] -->`: each file that the plan changes
+  or makes, at most 50. Each path matches `^[A-Za-z0-9._@+/-]+$`, with no leading `/` and no `..` part.
+  `/chaos:dungeon-master` reads this line.
+- Comment 2: `## Technical detail (part 1 of <m>)`, then a `### Files` section with one exact repository path
+  on each line, then the design, the tasks and the tests. When the scrubbed text is longer than 60,000 characters, split it at a heading into more parts.
 
 Example of comment 1:
 
@@ -94,13 +100,25 @@ Example of comment 1:
 3 story points.
 
 Depends on #12
+<!-- chaos:quest files ["src/a.js"] -->
+```
+
+Example of comment 2:
+
+```markdown
+## Technical detail (part 1 of 1)
+
+### Files
+
+- src/a.js
+
+### Design
+
+Add the page and its test.
 ```
 
 The marker line is used and not only the heading, because a charter can change `plan.detect`. The marker also
 lets the capture stage check that every part is there.
-
-The item name must match `^[a-z][a-z0-9-]*[a-z0-9]$` (the rule of `/chaos:roadmap-add-item`). For any other
-name, print one line and raise no issue for that item.
 
 ### Safe posting
 
@@ -134,18 +152,24 @@ Do these steps in this order:
 
 Do this before each create:
 
+Read the login with `gh api user --jq .login`. Stop with one line when it does not match `^[A-Za-z0-9-]+$`.
+Then run:
+
 ```bash
-gh issue list --state all --limit 500 --json number,state,author,body
+gh issue list --state all --limit 500 --json number,state,author,body --jq '[.[] | select(.author.login == "<login>" and (.body | startswith("<!-- chaos:roadmap item="))) | {number, state, marker: (.body | split("\n")[0] | rtrimstr("\r")), needs: [.body | split("\n")[] | select(test("^Needs [a-z][a-z0-9-]*[a-z0-9] \\(no issue yet\\)\r?$"))]}]'
 ```
 
-Keep only an entry whose body starts with the marker of the item and whose author is the current `gh` user.
-This does not use the search index, which can be late. When more than one issue matches, use the open one with
-the highest number. When only closed issues match, the caller decides.
+The filter runs in the command, so the text of other authors never reaches the session. Keep only an entry
+whose `marker` is the marker of the item. This does not use the search index, which can be late. When more than
+one issue matches, use the open one with the highest number. When only closed issues match, the caller decides.
 
 ### Replace a `Needs` line
 
-When a run raises or finds the issue `#<m>` of an item, look in the same list for open issues of the current
-user that start with the roadmap marker and hold the exact line `Needs <item> (no issue yet)`. Show each
-change in the same question. After the yes, read the body to a file, replace only that line with
+When a run raises or finds the issue `#<m>` of an item, look in the same result for open issues whose `needs`
+holds the line `Needs <item> (no issue yet)`. Show each change in the same question. After the yes, run
+`gh issue view <n> --json body --jq .body > <file>`, replace only that line with
 `Depends on #<m>`, and run `gh issue edit <n> --body-file <file>`. Do not scrub this body again: it holds the
 marker.
+
+The replacement does not mark the issue as ready. After the edit, when no `Needs` line is left, print
+`#<n> no longer waits for an item with no issue. When it has a plan, add the ready label yourself.`

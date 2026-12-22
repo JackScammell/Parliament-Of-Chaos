@@ -33,13 +33,25 @@ def secret_name(n):
     return any(SECRET_WORD.fullmatch(w) for w in words) or bool(SECRET_GLUED.search(n)) or bool(SECRET_CAPS.match(n))
 
 
+def hide_secret_assigns(s):
+    """name=value becomes name=... for a secret name. The match of a name stops before its value, so a name inside
+    a value (--env=DB_PASS=x) is tested too. A loop, not recursion: a long chain of = must not overflow."""
+    out, pos = [], 0
+    for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_-]*)[%s]*=[%s]*(?=[^%s])" % (WS, WS, WS), s, flags=re.A):
+        if m.start() < pos or not secret_name(m.group(1)):
+            continue
+        out.append(s[pos:m.start()] + m.group(1) + "=\u2026")
+        pos = re.compile(r"[^%s]+" % WS).match(s, m.end()).end()
+    return "".join(out) + s[pos:]
+
+
 def redact(s, keep_assign=False):
     """Port of redact() in src/workflows/quest.js. Shared vectors: scripts/ci/fixtures/ward_vectors.json."""
     s = "" if s is None else str(s)
     s = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)", "<secret>", s)
     s = re.sub(r"[a-z][a-z0-9+.-]*://[^%s]+" % WS, "<address>", s, flags=re.I | re.A)
     if keep_assign:
-        s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_-]*)[%s]*=[%s]*[^%s]+" % (WS, WS, WS), lambda m: m.group(1) + "=\u2026" if secret_name(m.group(1)) else m.group(0), s, flags=re.A)
+        s = hide_secret_assigns(s)
     else:
         s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^%s]+" % WS, r"\1=…", s, flags=re.A)
     s = scrub_paths(s)

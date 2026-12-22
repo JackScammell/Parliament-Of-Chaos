@@ -1239,6 +1239,7 @@ same for the whole run. Display only (#183).
    3. Skip a quest with a pull request.
    4. Do this only when the run was for plans only and no build follows: the run had `--plan-only`, or a session started every workflow by hand with `stop_after: 'plan'`.
    5. Skip the item with `--dry-run` and `--sync-only`.
+   6. Skip a quest whose answers comment was not posted: its answers are not recorded.
 
    Then follow the section "Mark as ready" of
    `${CLAUDE_PLUGIN_ROOT}/src/dungeon/planned-issues.md`, with the issue folder

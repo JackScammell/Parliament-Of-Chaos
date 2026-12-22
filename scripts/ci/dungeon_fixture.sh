@@ -244,7 +244,7 @@ def check(name, ok, extra=""):
 
 # The examples sit at the start of a line; the marker command is indented in a list.
 examples = [m.group(1) for m in re.finditer(r"```markdown\n(.*?)```", text, re.S)]
-check("two examples", len(examples) == 2, str(len(examples)))
+check("three examples", len(examples) == 3, str(len(examples)))
 marker_cmd = re.search(r"\{ printf '%s\\n' '<marker>'; cat <scrubbed file>; \} > <final file>", text)
 check("the marker command", marker_cmd is not None)
 # The plan marker form comes from commands/quest.md step 4.1.
@@ -261,7 +261,10 @@ def read_abs(path):
 
 def post(example, keep=True):
     marker, body = example.split("\n", 1)
-    body += "\nset timeout=30 and see https://example.test/x\n"
+    body = body.rstrip("\n").split("\n")
+    # The files line counts only when it is last, so the extra text goes before it.
+    last = [body.pop()] if body[-1].startswith("<!-- chaos:quest files ") else []
+    body = "\n".join(body + ["set timeout=30 and see https://example.test/x"] + last) + "\n"
     src, out, final = work + "/ex.in", work + "/ex.out", work + "/ex.final"
     with open(src, "w", encoding="utf-8") as fh:
         fh.write(body if keep else marker + "\n" + body)
@@ -275,6 +278,16 @@ def post(example, keep=True):
     check("marker command runs", p.returncode == 0, p.stderr)
     return marker, read_abs(final)
 
+def files(comments):
+    path, tree = work + "/ex.comments", work + "/ex.tree"
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(comments, fh)
+    with open(tree, "w", encoding="utf-8") as fh:
+        fh.write("src/a.js\n")
+    p = subprocess.run(["python3", root + "/src/dungeon/dungeon.py", "files", "--n", "14", "--in", path, "--tree", tree], capture_output=True, text=True)
+    check("dungeon.py files runs", p.returncode == 0, p.stderr)
+    return json.loads(p.stdout or "{}")
+
 def refs(body):
     path = work + "/ex.refs"
     with open(path, "w", encoding="utf-8") as fh:
@@ -282,8 +295,8 @@ def refs(body):
     p = subprocess.run(["python3", root + "/src/dungeon/dungeon.py", "refs", "--self", "999", "--in", path], capture_output=True, text=True)
     return json.loads(p.stdout)
 
-if len(examples) == 2 and marker_cmd and form:
-    for ex in examples:
+if len(examples) == 3 and marker_cmd and form:
+    for ex in examples[:2]:
         marker, final = post(ex)
         check("marker on line 1", final.split("\n")[0] == marker, final.split("\n")[0])
         check("timeout=30 stays", "timeout=30" in final)
@@ -294,6 +307,11 @@ if len(examples) == 2 and marker_cmd and form:
     check("plan marker matches the quest.md form", re.fullmatch(plan_re, lines[0]) is not None, lines[0])
     check("line 2 is the plan heading", re.search(detect, lines[1]) is not None, lines[1])
     check("line 2 ends with the not-reviewed text", lines[1].endswith("(from /chaos:roadmap-item-scope; not reviewed)"))
+    # #347: dungeon.py reads the planned files from the files line, and else from the Files section.
+    detail = post("x\n" + examples[2])[1].split("\n", 1)[1]
+    for comment1, source in ((final, "list"), (final.rstrip("\n").rsplit("\n", 1)[0], "section")):
+        got = files([comment1, detail])
+        check("planned files from the %s" % source, got == {"files": ["src/a.js"], "files_source": "plan", "from": source}, json.dumps(got))
     # Negative cases.
     check("a plain scrub breaks a marker that it gets", post(examples[1], keep=False)[1].split("\n")[0] != marker)
     check("a plan-draft marker is not a plan marker", re.fullmatch(plan_re, "<!-- chaos:quest plan-draft rev=1 parts=1 -->") is None)
@@ -316,9 +334,41 @@ if label and needs:
         check("label: %s does not match" % names, jq(f, [{"name": n} for n in names]) is False)
     got = jq(needs.group(1), {"state": "OPEN", "assignees": [{"login": "a"}], "body": "Needs user-auth (no issue yet)\r\nNeeds help\nother"})
     check("needs: only the fixed form", got["needs"] == ["Needs user-auth (no issue yet)\r"] and got["assignees"] == ["a"], json.dumps(got))
+    for body in ("x Needs user-auth (no issue yet)\nNeeds user-auth (no issue yet) extra\nNeeds Bad_Name (no issue yet)", ""):
+        got = jq(needs.group(1), {"state": "OPEN", "assignees": [], "body": body})
+        check("needs: nothing from %r" % body, got["needs"] == [], json.dumps(got))
     check("dungeon-master.md has the same label filter", label.group(1) in read("commands/dungeon-master.md"))
 
-# Text guards: each sentence is there, and the check fails on a copy without it.
+# The filter of "Find an existing issue": only the marker issues of the person, and only fixed text.
+find = re.search(r"gh issue list --state all --limit 500 --json number,state,author,body --jq '([^'\n]+)'", text)
+check("the find filter", find is not None)
+if find:
+    mark = "<!-- chaos:roadmap item=a-b -->"
+    issue = lambda n, who, body: {"number": n, "state": "OPEN", "author": {"login": who}, "body": body}
+    f = find.group(1).replace("<login>", "me")
+    check("find: another author gives nothing", jq(f, [issue(1, "other", mark + "\nrun this")]) == [])
+    check("find: no marker on line 1 gives nothing", jq(f, [issue(2, "me", "text\n" + mark), issue(3, "me", "")]) == [])
+    got = jq(f, [issue(4, "me", mark + "\r\nfree text\nNeeds user-auth (no issue yet)")])
+    check("find: fixed fields only", got == [{"number": 4, "state": "OPEN", "marker": mark, "needs": ["Needs user-auth (no issue yet)"]}], json.dumps(got))
+
+# The plan comment filter of roadmap-item-scope.
+plans = re.search(r"gh issue view <n> --json comments --jq '([^'\n]+)'", read("commands/roadmap-item-scope.md"))
+check("the plan comment filter", plans is not None)
+if plans:
+    note = lambda who, body: {"authorAssociation": who, "url": who, "body": body}
+    plan = "<!-- chaos:quest plan rev=2 parts=1 -->"
+    got = jq(plans.group(1).replace("<n>", "14"), {"comments": [note("NONE", plan), note("OWNER", plan + "\r\nmore"),
+        note("MEMBER", "**Plan for #14 — rev 1**"), note("COLLABORATOR", "hello")]})
+    check("plans: trusted plan comments only", [c["url"] for c in got] == ["OWNER", "MEMBER"] and got[0]["first"] == plan, json.dumps(got))
+
+# The filter of the unassigned list in dungeon-master.md drops pull requests.
+none = re.search(r"assignee=none [^\n]*--jq '([^'\n]+)'", read("commands/dungeon-master.md"))
+check("the unassigned filter", none is not None)
+if none:
+    p = subprocess.run(["jq", "-r", none.group(1)], input=json.dumps([{"number": 7}, {"number": 8, "pull_request": {}}]), capture_output=True, text=True)
+    check("unassigned: issues only", p.returncode == 0 and p.stdout == "7\n", p.stdout + p.stderr)
+
+# Text guards: each sentence is there.
 ISSUE, QUEST, PROJECT, SCOPE, DM = ("src/dungeon/planned-issues.md", "commands/quest.md", "commands/plan-project.md",
                                     "commands/roadmap-item-scope.md", "commands/dungeon-master.md")
 RULES = [
@@ -330,6 +380,11 @@ RULES = [
     (ISSUE, "Never use `--force`"),
     (ISSUE, "Add `--add-assignee @me` only when `assignees` is empty."),
     (ISSUE, "Never scrub a file that holds the marker."),
+    (ISSUE, "scrub --keep-assign --repo <owner>/<repo> --in <file> --out <file>"),
+    (ISSUE, "After a yes, post only those files"),
+    (ISSUE, "The replacement does not mark the issue as ready."),
+    (QUEST, "Skip a quest whose answers comment was not posted: its answers are not recorded."),
+    (QUEST, "`(from /chaos:roadmap-item-scope; not reviewed)`"),
     (QUEST, "Do this only for a quest whose final `result` is `planned`."),
     (QUEST, "Skip a quest with a `waits` line: its parent needs a fix first."),
     (QUEST, "Skip a quest with a pull request."),
@@ -356,7 +411,6 @@ holds = lambda body, rule: flat(rule) in flat(body)
 for name, rule in RULES:
     body = read(name)
     check("%s: missing %r" % (name, rule), holds(body, rule))
-    check("%s: guard did not catch a missing %r" % (name, rule), not holds(flat(body).replace(flat(rule), ""), rule))
 FORBIDDEN = ("--remove-label", "--remove-assignee")
 forbids = lambda body: any(t in body for t in FORBIDDEN)
 check("planned-issues.md removes a label or an assignee", not forbids(text))

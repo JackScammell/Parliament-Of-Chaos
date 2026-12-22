@@ -151,6 +151,18 @@
   {
    "input": "DB_PASSWORD = x",
    "expected": "DB_PASSWORD=…"
+  },
+  {
+   "input": "docker run --env=DB_PASS=hunter2 app",
+   "expected": "docker run --env=DB_PASS=… app"
+  },
+  {
+   "input": "x = DB_PASS = hunter2",
+   "expected": "x = DB_PASS=…"
+  },
+  {
+   "input": "a=b=timeout=30",
+   "expected": "a=b=timeout=30"
   }
  ]
 }
