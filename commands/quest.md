@@ -187,7 +187,9 @@ read both here:
 python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_contracts.py" "${CLAUDE_PLUGIN_ROOT}"
 ```
 
-Keep its output (JSON) as `contracts`. It holds the build contract, with the
+Keep its output (JSON) as `contracts`. When the person gave more than one issue,
+send the output to `/dev/null` instead: step 5 item 8a writes it to a file
+(#346). It holds the build contract, with the
 `model` and `effort` of each builder from its agent file, and the review
 contract. If the script exits non-zero, stop with its message ("The <name>
 contract is missing or does not parse: <error>.") and start nothing.
@@ -323,8 +325,9 @@ For each issue that is not skipped:
    `mkdir -p` accepts a folder that another user made first, for example on a
    shared `/tmp`. So check the folder: run `[ -O <dir> ] && [ ! -L <dir> ]`
    and check that `find <dir> -maxdepth 0 \( -perm -020 -o -perm -002 \) -print`
-   prints nothing. Item 8 and `src/workflows/quest_cleanup.sh` use the same check.
-   Change all three together. If a check fails,
+   prints nothing. Item 8, item 8a, `src/workflows/quest_cleanup.sh`,
+   `src/workflows/quest_batch.mjs` and `src/workflows/quest_issue.mjs` use the same check.
+   Change them all together. If a check fails,
    skip the issue with `#<n> → stopped: folder-not-private (the issue folder <dir> is not private). Needs a person.`
 4. **Lock.** If `<dir>/lock` exists and is younger than the lock age limit,
    skip the issue with `#<n> → skipped: already-running (another quest run holds <dir>/lock).`
@@ -334,8 +337,13 @@ For each issue that is not skipped:
    do not write the lock. The lock age limit is 12 hours (`LOCK_MAX_MINUTES=720`
    in `src/workflows/quest_cleanup.sh`). The item 8 sweep uses the same limit.
    Change all three together.
-5. Write `<dir>/issue.json`: the issue object from step 3 with only the
-   trusted comments, plus `"author_association"` and `"dropped_comments": <count>`.
+5. Write `<dir>/issue.json` with the helper, never by hand (#346):
+   `set -o pipefail; gh issue view <n> --json number,title,body,author,comments,url,state | node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_issue.mjs" --association <A> --dir <dir>`.
+   `<A>` is the author association of step 3 item 2. The helper keeps only the
+   trusted comments and adds `"author_association"` and `"dropped_comments"`. The
+   text of the other comments never goes to disk. When `node` is missing or the
+   helper exits non-zero, write the file with the Write tool: the issue object of
+   step 3 with only the trusted comments, plus those two keys.
 6. Write `<dir>/brief.md`: the repository, the base branch, `repo_path`, the
    charter source (base branch or local file), the charter as JSON, and the
    writing rules (`writing.rules`) as a list. Do not name the plan-base folder
@@ -385,6 +393,19 @@ For each issue that is not skipped:
    7. If any of 8.1-8.5 fails, print one line and send no `plan_base_sha`. The
       workflow then reads the local checkout and warns. A sweep failure
       (8.6) does not stop `plan_base_sha`.
+8a. **Batch files** (#346). Run this once, after item 7 of the last issue, when the
+   person gave more than one issue, or with `--plan-only`. Skip it with `--dry-run`
+   and when every issue was skipped. A batch that becomes one workflow (one issue left,
+   `--sequential`, `--sync-only` or the fallback) takes `contracts` from this file.
+   1. Run the Step 5 item 3 privacy check on `<work_dir>`. Do this before you write the
+      contracts, the charter or the state file. If it fails, write nothing there, remove
+      the locks and stop with: "The work folder <work_dir> is not private. Check who
+      made it. If it is yours, run `chmod 700` on it."
+   2. With `umask 077`, write `charter_raw` (after all changes of step 2) to
+      `<work_dir>/charter-<run_stamp>.json` with the Write tool, then run `chmod 600` on it.
+      Then run `python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_contracts.py" "${CLAUDE_PLUGIN_ROOT}" > <work_dir>/contracts-<run_stamp>.json`
+      with `umask 077`. On a non-zero exit, remove both files and the locks, and stop
+      with the message of step 2a.
 
 ### Step 5a — Clean up finished quests
 
@@ -715,7 +736,8 @@ When Step 7c asked the person anything, set `started_at` again
 (`date -u +%Y-%m-%dT%H:%M:%SZ`), so the quest log does not count the wait for the
 person. Keep `run_stamp`: the run log of step 5 item 7 and the lock use it.
 
-Build the version-2 `args` object. Its shape is the contract for later
+Build the version-2 `args` object. In a batch with a state file, the helper
+`quest_batch.mjs` builds this object (#346): do not write it by hand. Its shape is the contract for later
 commands, so do not rename keys. Optional keys may be absent (the workflow then falls back and warns). Version 2 added `contracts` (#127). A
 stale copy of this command that sends version 1 gets an `error` result and
 starts no agent:
@@ -729,7 +751,7 @@ starts no agent:
   plan_base_sha: '<40 hex>',         // optional; step 5 item 8
   plugin_root: '<CLAUDE_PLUGIN_ROOT>',
   charter_raw: { /* step 2, as parsed */ },
-  contracts: { build: { /* ... */ }, review: { /* ... */ } },  // step 2a: paste the output exactly, with no edits
+  contracts: { build: { /* ... */ }, review: { /* ... */ } },  // one issue given: paste the step 2a output exactly, with no edits; more: the exact content of the step 5 item 8a file
   ask_early: false,                  // true only in an interactive session (step 8): the plan stage stops at once to ask its open questions
   sequential: false,                 // true with --sequential
   parallel: false,                   // true with --parallel
@@ -782,7 +804,7 @@ and print `#<n>: defaults not accepted (external issue).`
 **Plan only** (`--plan-only`, #345).
 - With `--accept-defaults`, send `ask_early: false`. With `--plan-only` alone, `ask_early` follows the rule below.
 - Use the schedule with one workflow for each issue, also for one issue. The state file has `mode: 'plan'`.
-  Add `--plan-only` to every `quest_batch.mjs next` call, and call `next` until it returns `done`.
+  Add `--plan-only` to every `quest_batch.mjs start` call, and call `start` until it returns `done`.
 - Start only an entry with `kind` `plan` and `stop_after` `'plan'`. On any other entry, start nothing and stop with:
   "`--plan-only` got a build entry: nothing more started." Wait for the workflows that already run, and do step 9 for them.
 - When `quest_batch.mjs` cannot run, do **not** use the single-workflow call, because it would build. Remove the locks
@@ -821,69 +843,98 @@ stage file, and the `PostToolUse` hook shows it in the tab title
 
 **One workflow for each issue** (#171). A batch of more than one issue (not counting skipped and parked issues) runs as
 separate workflows, so each issue has its own limit of about 6 agents at a time. The
-command (the main session) schedules them. Run
-`node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" next --state <state file> --started-at <started_at> --now <now>` after each
-workflow returns. `<started_at>` is the `started_at` of Step 5, and `<now>` is the output of `date -u +%Y-%m-%dT%H:%M:%SZ`, which you run just before each `next` call (#165). When `node` is missing, the helper exits 2, or the helper prints nothing or text that is not JSON, print one line
-("quest_batch.mjs cannot run: the batch runs as one workflow") and use the old call below, except with `--plan-only`. The same call
+command (the main session) schedules them with `quest_batch.mjs`, which builds the args of each workflow from the
+state file (#346). Run
+`node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" start --state <state file> --launch-dir <launch dir> --started-at <started_at> --now <now>` at the
+start and after each workflow returns. `<started_at>` is the `started_at` of Step 5, and `<now>` is the output of `date -u +%Y-%m-%dT%H:%M:%SZ`, which you run just before each `start` call (#165).
+(`quest_batch.mjs next` is a read-only preview of the schedule. It starts nothing.) When `node` is missing, or the first `start`
+exits 2, prints nothing or prints text that is not JSON, print one line
+("quest_batch.mjs cannot run: the batch runs as one workflow") and use the old call below, except with `--plan-only`. After the
+first start, exit 2 prints the error line and stops new starts until the cause is corrected; the running workflows go on. Do not
+change to one workflow then: it would run an issue two times. The old call also
 runs a batch of one issue (except with `--plan-only`), `--sequential` and `--sync-only` (nothing to plan or build, so nothing to schedule; each
 issue still carries its `base` and `stack_on`).
 
-Call the **Workflow** tool with:
+The old call: call the **Workflow** tool with:
 - `scriptPath`: `${CLAUDE_PLUGIN_ROOT}/src/workflows/quest.js` (the expanded
   absolute path);
 - `args`: the object above.
 
+**Launch folder** (#346). `<launch dir>` is `<session scratchpad>/quest` when the session names a scratchpad folder, else
+`<work_dir>/launch`. Make it with `mkdir -m 700 -p <launch dir>`, then run the privacy check of step 5 item 3 on it. If the
+check fails, use the old call for the whole batch (with `--plan-only`, stop as above).
+
 For a batch of more than one issue, without `--sequential` and `--sync-only`, and for every `--plan-only` run:
 
-1. **Plan wave.** Write the state file `<work_dir>/batch-<run_stamp>.json` (with `umask 077`) (`mode`, `append_only` from the charter `batch.append_only`,
-   `budget` = `{ max_usd, max_agents, max_minutes }` from the charter, `issues` with each start stage of step 7b, and
-   `flows` = the workflows so far, each with `n`, `kind`, `status`, `result` and its `share`).
-   Call `quest_batch.mjs next`. Start every workflow in its `start` list at the same time, in the
-   background, one Workflow call for each, with `issues` = that one issue, the `stop_after`, `used`,
-   `budget_share`, `sweep` and `trial_in` of its entry, and `batch_branches` = the branches of the other
-   issues (leave out each branch name that does not match the `safeRef` rule). Issues at `plan` or `capture` get `stop_after: 'plan'`. Issues at `review` or `bot` start at
-   once with `stop_after: null`, outside the barrier and the order. Add each started workflow to `flows`
-   with its `budget_share` as `share`.
-2. **Barrier.** No build starts until every plan workflow has returned. A plan that stopped (for example
+1. **State file.** Write
+   `<work_dir>/batch-<run_stamp>.json` one time (with `umask 077`, then `chmod 600`):
+   - `run`: `{ repo, repo_path, base, work_dir, run_stamp, started_at, plan_base_sha, ask_early, accept_defaults, call_usd, charter_file, contracts_file }`
+     (the two files of step 5 item 8a, as absolute paths).
+   - `mode`, `append_only` from the charter `batch.append_only`, `budget` = `{ max_usd, max_agents, max_minutes }` from the charter.
+   - `issues`: one entry for each issue with its start stage of step 7b (`start`) and its args: `n`, `title`, `url`,
+     `plan_comment_ids`, `plan_rev`, `plan_parts`, `branch`, `pr`, `pr_state`, `answers`, `base`, `stack_on`, `external`,
+     `accepted_defaults`.
+   - `flows`: `[]`.
+2. **The loop.**
+   1. Run `start` (above). It prints `{ single, start, waits, done }`, writes one launcher for each entry of `start`, adds
+      the flows with status `running` to the state file and writes `stack.json` for a stacked child.
+   2. Before you make the call of a `build` entry, run the step 5 item 5 helper again, so that the plan comments that
+      the plan workflow posted are in `<dir>/issue.json`.
+   3. Make one Workflow call for each entry, in the background: `scriptPath` = its `launcher`, and no `args`. Print the
+      run id that each call returns.
+   4. When a workflow returns, run
+      `node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" record --state <state file> --n <n> --output <the task output file>`,
+      then step 9 item 0 for an early stop, then `start` again.
+   - Run `start`, `record` and `relaunch` one at a time, never two in one turn. Two writers at the same time can lose a result.
+   - The output file is not readable: write the result text of the tool to `<dir>/result-<flow index>.json` with the Write
+     tool, and pass that file to `--output`. The flow index is the last number in the launcher name.
+   - `record` exits 2: print its line, correct the file or the issue number, and run it again.
+   - The refresh of `issue.json` fails: do not make the Workflow call for that launcher, because the build would read a stale
+     issue file. The flow stays `running`. Run the refresh one more time. When it works, make the call with the same launcher.
+     When it fails again, print the error line, run `record --state <state file> --n <n> --error` for that issue and go on
+     with the other issues.
+   - A Workflow call returned an error and no run id: the flow stays `running`. Make the call again with the same launcher
+     (the rules below give the inline form). Do not use `record` or `start` for it. Use `record --error` only for a workflow
+     that ran and failed, for a refresh that failed two times, or when the quest stops.
+3. **Barrier.** No build starts until every plan workflow has returned. A plan that stopped (for example
    `needs-answers`) ends there; no other issue waits for it. An early `needs-answers` stop (`detail.early`)
-   goes through step 9 item 0 first, when its plan workflow returns and before you call `next` again. The plan check of item 0 (#301) also runs then. A `plan-changed` quest ends there. The
-   relaunch is a new `plan` flow of the issue (status `running`) that replaces the old plan result for the
-   schedule, and the barrier holds until it returns. `next` reads the last `planned` plan flow of an issue.
-3. **Builds.** Copy `base`, `stack_on`, `overlaps`, `fetch_base`, `sync_resolved`, `pr`, `branch`, `defaults_unconfirmed` and `plan_comment_ids` of an entry
-   into `issues[0]` of its workflow when they are set. Every workflow of an issue gets the same `answers`
-   (step 7c, the Decisions comment, or step 9 item 0) and the same `run_stamp`. Set `plan_ready` only for the
-   relaunch of step 9 item 0, and null for every build and bot workflow. After each return, add the result (a quest entry of the workflow result) to `flows` and call
-   `next` again. Before you start a `build` workflow, re-read the issue (step 3 items 1, 2 and 4, with the
-   trust filter) and rewrite `<dir>/issue.json`, so that the plan comments that the plan workflow posted are in it
-   (step 5 item 5), and pass `plan_comment_ids` of the entry as `issues[].plan_comment_ids`. The build then
-   starts at the capture stage. An issue that shares a path with exactly one earlier issue stacks on it: the
+   goes through step 9 item 0 first, when its plan workflow returns and before you call `start` again (`start` exits 2
+   until you do). The plan check of item 0 (#301) also runs then. A `plan-changed` quest ends there. The
+   relaunch is a new `plan` flow of the issue that replaces the old plan result for the schedule, and the barrier holds
+   until it returns.
+4. **Builds.** The helper decides these rules and puts them in the args. A build starts from the capture stage with the plan
+   comment ids of the plan workflow. An issue that shares a path with exactly one earlier issue stacks on it: the
    parent builds with `stop_after: 'ship'`; the child starts when the parent shipped and is green, with
-   `issues[0].base` = the parent branch and `stack_on = { n, pr, branch, head, shared }` (also write `{ n, pr, branch, head }`
-   to `<dir>/stack.json` of the child, so a later run finds the link before the PR exists, step 4), together with the
-   parent again as a `bot` workflow (`pr` set, `trial_in` = the `trial` of the parent result, `sync_resolved` = that of the parent result; a parent that is itself stacked keeps its own `base` and
-   `stack_on` in its `bot` workflow). An issue that
-   shares paths with two or more unrelated earlier issues is not stacked: it waits for them to end. A parent that
-   is not green (any stop, `round_limit` true, or a trial that did not pass) does not start its child. An issue
-   below a child that did not start gets a `waits` line too, and `next` returns `done` when nothing runs. Print
-   `waits` lines from `next` in the final summary.
-4. **Limits.** `next` computes `budget_share` and `used`. The sum of the shares never goes above the charter limit.
+   `base` = the parent branch and `stack_on = { n, pr, branch, head, shared }` (also written to `<dir>/stack.json` of the
+   child, so a later run finds the link before the PR exists, step 4), together with the parent again as a `bot` workflow
+   (`pr` set, `trial_in` = the `trial` of the parent result, `sync_resolved` = that of the parent result; a parent that is
+   itself stacked keeps its own `base` and `stack_on` in its `bot` workflow). Every workflow of an issue gets the same `answers`
+   (step 7c, the Decisions comment, or step 9 item 0) and the same `run_stamp`. `plan_ready` is set only for the relaunch of
+   step 9 item 0. An issue that shares paths with two or more unrelated earlier issues is not stacked: it waits for them to
+   end. A parent that is not green (any stop, `round_limit` true, or a trial that did not pass) does not start its child. An
+   issue below a child that did not start gets a `waits` line too, and `start` returns `done` when nothing runs. Print
+   `waits` lines from `start` in the final summary.
+5. **Limits.** `start` computes `budget_share` and `used`. The sum of the shares never goes above the charter limit.
    The time is not split: `budget_share.minutes` is `budget.max_minutes` minus the whole minutes from `--started-at` to `--now`
    (null with no limit), and each workflow of the run gets that whole time left. `used.quest.minutes` is the sum of the
-   `use.minutes` of the earlier workflows of the same issue (a null counts as 0). Pass both keys on to the workflow (#165).
-5. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack.
+   `use.minutes` of the earlier workflows of the same issue (a null counts as 0).
+6. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack.
 
-With `--plan-only`, item 3 (Builds) and item 5 (`--parallel`) do not apply, and no issue starts at `review` or `bot`
-(step 4 item 5 skips it). Two rules of item 3 still apply: every workflow of an issue gets the same `answers` and
-`run_stamp`, and after each return you add the result to `flows` (status `done`) and call `next` again.
+With `--plan-only`, item 4 (Builds) and item 6 (`--parallel`) do not apply, and no issue starts at `review` or `bot`
+(step 4 item 5 skips it). Two rules still apply: every workflow of an issue gets the same `answers` and
+`run_stamp`, and after each return you run `record` and call `start` again.
 
 Quest never merges a stacked pull request into the parent branch, and never auto-merges it while the parent pull
 request is open. The pull request body says which pull request it is stacked on. After the parent merges, the
 person changes the target of the stacked pull request to the base branch. A later `/chaos:quest` run finds the stack
 again from the pull request target (step 4 item 3).
 
-If the Workflow tool refuses the path (for example a read-permission error),
-copy the script with `cp "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest.js" <work_dir>/quest.js`
-and call the Workflow tool again with `scriptPath: <work_dir>/quest.js`.
+**When the Workflow tool refuses a script** (#346). Do not copy a script to another folder.
+1. The tool refuses a launcher path: read the launcher file and pass its exact text as the `script` input, with no
+   `scriptPath`.
+2. The tool refuses the plugin path of a run with one workflow, or a launcher fails because it cannot read `quest.js`: in
+   a batch, run `record --error` for the flow. Remove the locks and stop with: "The Workflow tool cannot read the plugin
+   folder. Run `/add-dir <CLAUDE_PLUGIN_ROOT>/src/workflows`, then run the quest again."
 
 Print the run id that each Workflow call returns.
 
@@ -895,10 +946,12 @@ The script returns
 do items 1 to 7 for an issue when its **last** workflow has returned, and print the lines in the order
 the person gave. Add `agent_calls` and `usd_estimate` of all workflows for item 8. Each quest also
 has `files`, `head`, `round_limit`, `sync_resolved`, `plan_comment_ids`, `use`, `trial` and `stack_on`: the result `planned` (the plan workflow) and
-`shipped` (the build workflow of a parent) are not final when `next` starts another workflow for the issue.
-A quest has `defaults_unconfirmed: true` only when the script could not confirm the "built on defaults" marker (#314); `next` copies it to the bot workflow.
-A `shipped` result with `round_limit` true is final: `next` starts no `bot` workflow for it, so do items 1 to 7 for it now.
-A `planned` result is final when its line is in `waits`: do items 1 to 7 for it when `next` returns `done`.
+`shipped` (the build workflow of a parent) are not final when `start` starts another workflow for the issue.
+A quest has `defaults_unconfirmed: true` only when the script could not confirm the "built on defaults" marker (#314); `start` copies it to the bot workflow.
+A `shipped` result with `round_limit` true is final: `start` starts no `bot` workflow for it, so do items 1 to 7 for it now.
+A `planned` result is final when its line is in `waits`: do items 1 to 7 for it when `start` returns `done`.
+In a batch, the state file keeps only part of each result. Read the other keys (`log`, `ward`, `fallbacks`, ...) from the
+`output` file that the flow names.
 With `--plan-only`, a `planned` result is also final when no relaunch follows.
 Each quest also has `answers_body`: the text of the answers comment for the defaults that `--accept-defaults`
 accepted, or null. It can be set on a `planned` result and on a `needs-answers` result with `detail.early`
@@ -917,7 +970,7 @@ same for the whole run. Display only (#183).
 
 0. **Early questions** (#226). Do this before item 1, for each quest with
    `result === 'needs-answers'` and `detail.early === true`. In a batch
-   (step 8), do this when a plan workflow returns `needs-answers` with `detail.early` true, before you call `next`
+   (step 8), do this when a plan workflow returns `needs-answers` with `detail.early` true, before you call `start`
    again. A Capture stop
    (`detail.early` not true) keeps today's behaviour. First run
    `git hash-object <dir>/plans/plan.md` and keep the output as `plan_sha`. Do
@@ -950,6 +1003,7 @@ same for the whole run. Display only (#183).
       Then:
       1. Do not post the answers comment. Do not relaunch this quest. Skip
          sub-items 5 to 7 for it on every path, including the no-default stop path.
+         In a batch with a state file, run `record --state <state file> --n <n> --closed`.
       2. Lock: run `rm -f <dir>/lock` only when `cat <dir>/lock` equals the run-1
          stamp. Otherwise leave the lock: it belongs to another run.
       3. Do not post the quest log again: sub-item 3 has already posted the run-1
@@ -975,11 +1029,18 @@ same for the whole run. Display only (#183).
       "Relaunch #<n>: defaults accepted" or "Relaunch #<n>: posting the plan for
       answers". `budget.max_agents_per_quest` counts the whole issue: pass `used.quest` = the
       `use` of the first run, so the relaunch goes on with that count (#171). Pass a null `use.minutes` as 0 (#165).
-   7a. In a batch, the relaunch `budget_share` is the `share` of the first flow of the issue minus the `use` of its result
+   7a. **A batch with a state file** (#346). Do sub-items 5 to 7 with the helper, not by hand. Post the answers comment
+      of sub-item 5 on accept. Then make the new stamp and start time of sub-item 7, touch the run log, run the session-name
+      command and run
+      `node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" relaunch --state <state file> --n <n> --run-stamp <new stamp> --started-at <new start time> --now <now> --plan-sha <hash of this item> --answers defaults --launch-dir <launch dir>`
+      (`--answers none` on stop). Call the Workflow tool with `scriptPath` = the `launcher` that it prints, and no `args`.
+      Print the "Relaunch" line of sub-item 7. A run with one workflow (one issue, `--sequential` or the fallback) has no
+      state file: change the same `args` object as sub-items 5 to 7 say.
+      `relaunch` does this work. The relaunch `budget_share` is the `share` of the first flow of the issue minus the `use` of its result
       (agents and USD, never below 0; USD stays null when it is null). Set `budget_share.minutes` again for the relaunch:
       `budget.max_minutes` minus the whole minutes from the start time of the batch in Step 5 (not the new one) to now, never
-      below 0, and null when `budget.max_minutes` is null (#165). Record it as the `share` of the new flow.
-      Keep the `stop_after` of the first workflow (`'plan'`, or null with `--parallel`). The new `run_stamp` and
+      below 0, and null when `budget.max_minutes` is null (#165). It is the `share` of the new flow.
+      It keeps the `stop_after` of the first workflow (`'plan'`, or null with `--parallel`). The new `run_stamp` and
       start time belong to this issue only: pass the stamp to each later workflow of the issue, and use both for its
       quest log (item 2). The lock keeps the run-1 stamp.
    8. With two or more early quests in a batch, run `git hash-object` for each one when its workflow returns. Then
@@ -1035,7 +1096,8 @@ same for the whole run. Display only (#183).
       Auto mode can flag the result of a quest agent. Claude Code then writes
       one line to the `logs` list of the Workflow task output file. The script
       cannot read this flag while it runs. `quest_log.py flags` reads the lines
-      and checks every label. Do not read the lines yourself.
+      and checks every label. Do not read the lines yourself. A line from a launcher starts with `[quest] `: `flags` removes one such
+      prefix from the start of a `logs` entry before it reads the entry (#346).
       Never copy the reason text of a flag line into any file, log or comment.
       When an issue ends, run it with each workflow output of that issue (in a
       batch (#171): plan, relaunch, build and bot; run 1 and run 2 of an early
@@ -1109,8 +1171,8 @@ same for the whole run. Display only (#183).
    5. Do the steps below for these issues only. When the Workflow call fails, is
       stopped or returns `error`: each issue that went into `issues`. Otherwise:
       only each issue whose `extract`, `merge` or `render` (items 2.1 to 2.3) exited 2.
-      In a batch (#171), a Workflow call that fails or is stopped ends only its own issue. Add its flow
-      to the state with `status: 'done'` and `result: { result: 'error' }`, and go on with `next` for the other issues.
+      In a batch (#171), a Workflow call that fails or is stopped ends only its own issue. Run
+      `record --state <state file> --n <n> --error` for its flow (step 8), and go on with `start` for the other issues.
       Never post a second log for an issue that already got one in this run:
       1. `<code>` is `stopped-by-person` when the person stopped the Workflow
          task (the task notification says it was stopped, or the person stopped
