@@ -1,8 +1,9 @@
-// Parliament of Chaos: the one loader of the pure part of quest.js (#349).
+// Parliament of Chaos: the loader of the pure part of quest.js (#349).
 //
 // quest.js is a workflow script, so no module can import it. loadPure reads the quest.js beside
 // this file, takes the text above the "quest main" marker line, and returns the names asked for.
-// quest_batch.mjs and charter_check.mjs use it, so neither keeps a copy of a rule.
+// quest_batch.mjs, charter_check.mjs and scripts/ci/quest_harness.mjs use it, so none keeps a copy
+// of a rule. scripts/ci/trial_fixture.sh has its own short copy of the load code: change both.
 import { readFileSync } from 'node:fs'
 
 const SCRIPT = new URL('./quest.js', import.meta.url)

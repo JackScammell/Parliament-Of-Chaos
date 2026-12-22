@@ -114,6 +114,11 @@ Read each file from `origin/<default>`, as above.
        empty. A URL in the developer's own `.env` wins over the first two
        values.
 
+    When the test command is a composer script, read its body and each script
+    that it calls. If a body names another PHPUnit file (`-c`,
+    `--configuration`), sets a `DB_*` or `DATABASE_URL` variable, or passes
+    `--env`, the three values do not count: ask the question.
+
     A line inside an XML comment does not count. `.env.testing` is never enough,
     because the PHPUnit file wins over it.
 
@@ -275,9 +280,10 @@ recommendation.
     Recommended: no. yes → `trial.outside_hosts`; deny → `trial.deny_hosts`.
     On a public repository, ask the public-host question first. Never offer a `data-store` row; say
     "point `<source>` at a local database" instead. Never offer to add a
-    `<hidden>` host; say "change the value at `<source>`". Do not ask about a
-    row whose host is `true`, `false`, `null` or a plain number: say that it is
-    not a server, and that #344 corrects the guard.
+    `<hidden>` host; say "change the value at `<source>`". For a row whose
+    host is `true`, `false`, `null` or a plain number, do not offer to add it;
+    say "change the value at `<source>`" (a long number can be an IPv4
+    address).
 17. Full: "Which paths hold user-facing code? A change outside them gets
     checks only." → `trial.user_paths`
 18. Full: "Does the tester need a note, for example how to sign in with a test

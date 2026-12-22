@@ -57,7 +57,10 @@ function main(argv) {
   let input
   try { input = readFileSync(rest[0]) } catch { return end('CHARTER error no-file', 2) }
   let pure
-  try { pure = loadPure(['resolveCharter', 'CHARTER_KEYS']) } catch { return end('CHARTER error no-marker', 2) }
+  try { pure = loadPure(['resolveCharter', 'CHARTER_KEYS']) } catch (e) {
+    console.error(`charter_check: ${clean(e.message)}`)
+    return end('CHARTER error no-marker', 2)
+  }
   const { raw, error } = parse(input)
   if (error) return end(`CHARTER error ${error}`, 2)
 

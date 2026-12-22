@@ -1721,9 +1721,12 @@ run also reads `.env.example` where there is no `.env`, so a refusal shows at
 set-up.
 
 **The test database.** Laravel tests can empty a database. The command adds the
-test command with no question only when `phpunit.xml` itself sets
-`DB_CONNECTION` to `sqlite`, `DB_DATABASE` to `:memory:` and an empty `DB_URL`
-(or `DATABASE_URL`). Else it asks you first. The guard does not scan
+test command with no question only when `phpunit.xml` (or `phpunit.xml.dist`
+when there is no `phpunit.xml`) itself sets `DB_CONNECTION` to `sqlite`,
+`DB_DATABASE` to `:memory:` and an empty `DB_URL` (or `DATABASE_URL`). Else it
+asks you first. It also asks when a composer test script names another PHPUnit
+file, sets a database variable or passes `--env`. Values in `.env.testing` do
+not count. The guard does not scan
 `phpunit.xml` or the scripts in `composer.json`: see
 [known limit 18 of the trial guide](trial.md#known-limits).
 
@@ -1733,7 +1736,9 @@ trial still stops each check after `trial.check_seconds` (default 540, at most
 580). Split a longer suite into more than one check command.
 
 **`--all-settings`** writes every setting, each with its default. A written value
-stays when a later plugin version changes the default.
+stays when a later plugin version changes the default. It does not write
+`scry.confluence_space`, which only `/chaos:scry` reads. `--check` does not count
+that key.
 
 **`--check [<path>]`** checks a charter file with the rules of a quest. With no
 path, it reads the charter on the default branch. It changes nothing. The output

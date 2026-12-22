@@ -38,8 +38,11 @@ lacks() { [[ "$OUT" != *"$2"* ]] || bad "$1: output holds '$2': $OUT"; }
 
 printf 'version: 1\nchecks:\n  commands: [npm test]\n' > "$WORK/short.yml"
 : > "$WORK/empty.yml"
-run "short file" 0 "CHARTER ok" "$WORK/short.yml"; lacks "short file" "missing:"; SHORT="$OUT"
+run "short file" 0 "CHARTER ok" "$WORK/short.yml"; lacks "short file" "missing:"; has "short file" "settings: 2 of "; SHORT="$OUT"
 run "short file --all" 1 - "$WORK/short.yml" --all; has "short file --all" "missing: merge.allowed"
+printf 'version: 1\nmerge:\n  method: squash\n' > "$WORK/part.yml"
+run "partly set mapping" 1 - "$WORK/part.yml" --all; has "partly set mapping" "missing: merge.allowed"
+lacks "partly set mapping" "missing: merge.method"; has "partly set mapping" "settings: 2 of "
 run "empty file" 0 "CHARTER ok" "$WORK/empty.yml"
 
 printf '"bad\\ekey": 1\n' > "$WORK/unknown.yml"
@@ -91,9 +94,14 @@ printf 'open(%s, "w").close()\n' "'$WORK/planted'" > "$WORK/cwd/yaml.py"
 
 if command -v ruby >/dev/null 2>&1; then
   stub "$WORK/ruby-path" python3 "touch \"$WORK/py-called\"; exit 1"
-  CPATH="$WORK/ruby-path:$PATH"; run "ruby reader" 0 "CHARTER ok" "$WORK/short.yml"; CPATH="$PATH"
+  CPATH="$WORK/ruby-path:$PATH"; run "ruby reader" 0 "CHARTER ok" "$WORK/short.yml"
   [ "$OUT" = "$SHORT" ] || bad "ruby reader: the result differs from the python3 result: $OUT"
   [ -e "$WORK/py-called" ] || bad "ruby reader: the python3 stub was not called"
+  printf 'a: !ruby/object:Object {}\n' > "$WORK/ruby-unsafe.yml"
+  run "ruby unsafe tag" 2 "CHARTER error yaml" "$WORK/ruby-unsafe.yml"
+  printf 'a: [1\n' > "$WORK/broken.yml"
+  run "ruby broken file" 2 "CHARTER error yaml" "$WORK/broken.yml"
+  CPATH="$PATH"
 elif [ -n "${GITHUB_ACTIONS:-}" ]; then bad "ruby reader: ruby is missing in CI"
 else echo "NOTE charter: ruby not found; ruby reader case skipped"; fi
 

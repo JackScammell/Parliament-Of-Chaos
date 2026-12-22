@@ -120,7 +120,7 @@ Checks (see --list-checks):
                              bash "$SCRIPT_DIR/charter_fixture.sh" || FAIL=1 and
                              node "$SCRIPT_DIR/source_scan_tests.mjs" || FAIL=1,
                              each before the final exit "$FAIL" line, so CI runs
-                             the moot, ward, findings, notes, dungeon, changelog and source scan tests
+                             the moot, ward, findings, notes, dungeon, changelog, charter and source scan tests
  15. command-agents        — (#228) every commands/*.md `agent:` line is
                              `chaos:<name>` and agents/<name>.md exists, so a
                              forked command loads its named agent; a command
