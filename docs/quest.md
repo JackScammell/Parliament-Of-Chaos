@@ -336,11 +336,15 @@ screenshots.
   does not match the run is a `high` finding with `source: trial` and a fixed
   section (`trial:check:<i>`, `trial:prepare`, `trial:<step id>`, `trial:up`,
   `trial:scroll`, `trial:report`). The fixer gets it like any finding. A finding that cannot be fixed becomes a Known
-  limit that blocks the merge. A failed check runs exactly once more, right
-  after its fail (#163). A check that then passes is `flaky`: it is not a
-  finding, but it stops the automatic merge. A check that failed in the last
-  trial of the quest gets no second run. `docs/trial.md`, "A failed check runs
-  once more", has the rules.
+  limit that blocks the merge. A check that a signal killed, with no finished
+  second run, is a `medium` finding (#353). A High Known limit from the trial
+  blocks the merge; a Medium one does not, once a later trial passes on the pull
+  request head. A failed check runs exactly once more (#163). A plain fail gets
+  its second run only right after its own fail; a killed check gets it also after
+  other checks. A check that then passes is `flaky`: it is not a
+  finding, but it stops the automatic merge. A check that did not pass in the
+  last trial of the quest gets no second run for a plain fail; a killed run
+  still may. `docs/trial.md`, "A failed check runs once more", has the rules.
   When the stored pushed commit is not a full SHA, the quest skips the check that
   HEAD follows it, and the run warnings say `#<n>: pushed head <sha> is not a full SHA; ancestry check skipped`.
   A full SHA is 40 lower-case hex characters. An upper-case full SHA, or one with spaces around it, is stored in lower case and gives no warning (#194, #270).
@@ -1510,6 +1514,8 @@ codes, so it holds no transcript text and no personal data:
   run left unpushed local commits (`unpushed_fixes`, a true or false value), the
   count of known limits, the count of automatic Low limits (`low_limits`), the
   count of flaky trial checks (`flaky_checks`, only of the trials the quest kept),
+  the count of checks that did not pass (`failed_checks`: each `fail`, `timeout` or
+  `killed` check in each trial the quest kept, also one that a later fix repaired),
   the seconds of each trial (`trial_seconds`) and each trial-files step (`files_seconds`), and one row for each
   round that ran a fix (`round_seconds`: `stage`, `bot_round`, `round`, `seconds` from the end of the diff step to
   the start of the fix step, `trials`, `trial_seconds`, `files_seconds` and `serial`, true for build round 1;
@@ -1531,7 +1537,7 @@ codes, so it holds no transcript text and no personal data:
   `quest.js`) and `unknown`: the names of the values a stopped run could not read.
   The table shows `unknown` for each of them, never `none` or `no`. The names are `pr`,
   `unpushed_fixes`, `last_stage`, `loops_plan`, `loops_build`, `loops_bot_fix`,
-  `bot_rounds`, `fallbacks`, `crashes`, `known_limits`, `flaky_checks`, `reviewer_runs`,
+  `bot_rounds`, `fallbacks`, `crashes`, `known_limits`, `flaky_checks`, `failed_checks`, `reviewer_runs`,
   `flagged_results`, `stage_seconds`, `trial_seconds`, `files_seconds`, `round_seconds`, `verdicts`,
   `bot_verdicts` and `low_limits`. A log without the key reads as an empty list.
 
