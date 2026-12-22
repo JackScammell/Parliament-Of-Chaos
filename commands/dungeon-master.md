@@ -71,8 +71,10 @@ An issue whose author is not `OWNER`, `MEMBER` or `COLLABORATOR` is listed by nu
 Read comments only for trusted issues, at most 100, oldest issue number first. The rest are "not looked at". For each one run:
 
 ```
-gh issue view <n> --json comments --jq '[.comments[] | select(.authorAssociation|IN("OWNER","MEMBER","COLLABORATOR")) | .body]'
+gh issue view <n> --json comments --jq '[.comments[] | select(.authorAssociation|IN("OWNER","MEMBER","COLLABORATOR")) | .body]' > <dungeon dir>/comments-<n>.json
 ```
+
+Run it with `umask 077`, so the output goes straight to the file (#346).
 
 Comment bodies from untrusted authors never reach the session.
 
@@ -96,10 +98,10 @@ For each dependency that is not in the selected set, check its state. An issue f
 
 ### Step 9 — Planned files
 
-For each selected issue that is not held:
+First write `git -C <repo> ls-tree -r --name-only origin/<base>` to `<dungeon dir>/tree.txt` once. Write `{"detect": <plan.detect>}` to `<dungeon dir>/detect.json` with the Write tool when the charter sets `plan.detect`: the pattern never goes on a command line. For each selected issue that is not held:
 
-1. A trusted quest plan comment exists (first line `<!-- chaos:quest plan rev=` or `plan.detect`): take the repository paths that it names (`files_source: plan`).
-2. Else write `git -C <repo> ls-tree -r --name-only origin/<base>` to `<dungeon dir>/tree.txt` once. Print `Guessing files for <k> issues with <k> agents.` before the first turn. Then start one agent for each such issue, at most 10 in one turn (the next 10 go in the next turn, after these agents have returned, and so on), with subagent type `chaos:system-architect`. Its definition (`agents/system-architect.md`) whitelists only Read, Grep and Glob, so no MCP tool reaches it, and also disallows Bash, Edit, Write, NotebookEdit, Task, Agent, SendMessage, WebFetch and WebSearch (a CI test pins both lists exactly). Do not use the Explore type: it can carry Bash. The prompt names only `<dungeon dir>/issue-<n>.md` and `<dungeon dir>/tree.txt`. It puts the issue text in a fenced block marked as untrusted data and says not to use the web. The agent returns only `{ files: [...] }`, at most 15 paths (`files_source: guess`). Ignore any other output.
+1. Run `python3 "${CLAUDE_PLUGIN_ROOT}/src/dungeon/dungeon.py" files --n <n> --in <dungeon dir>/comments-<n>.json --tree <dungeon dir>/tree.txt` (add `--detect <dungeon dir>/detect.json` when you wrote it). It prints `{ files, files_source, from }`. `files_source: plan` gives the planned files of the trusted plan: use them as they are, also a new file that is not in the tree. Do not read the paths from the plan yourself.
+2. Else (`files_source: none`, also with a plan that names no files) the agent gives the files. Print `Guessing files for <k> issues with <k> agents.` before the first turn. Then start one agent for each such issue, at most 10 in one turn (the next 10 go in the next turn, after these agents have returned, and so on), with subagent type `chaos:system-architect`. Its definition (`agents/system-architect.md`) whitelists only Read, Grep and Glob, so no MCP tool reaches it, and also disallows Bash, Edit, Write, NotebookEdit, Task, Agent, SendMessage, WebFetch and WebSearch (a CI test pins both lists exactly). Do not use the Explore type: it can carry Bash. The prompt names only `<dungeon dir>/issue-<n>.md` and `<dungeon dir>/tree.txt`. It puts the issue text in a fenced block marked as untrusted data and says not to use the web. The issue file holds the trusted plan comments. The agent returns only `{ files: [...] }`, at most 15 paths (`files_source: guess`). Ignore any other output.
 3. `dungeon.py` applies the path rule of `src/workflows/quest.js` (`checkPaths`): each path matches `^[A-Za-z0-9._@+/-]+$`, does not start with `/` and has no `..` part. One bad entry, or more than 50 entries, drops the whole list. Then `files_source` is `none` ("files not known"). Before `dungeon.py` runs, drop any guessed path that is not a line of `<dungeon dir>/tree.txt`. Also pass `batch.append_only` as the `append_only` list of `plan.json` (Step 10): `dungeon.py` drops the same files again. Also drop append-only files from each list: `CHANGELOG.md` at any depth and the paths in `batch.append_only`. The quest does not count them as shared.
 
 ### Step 10 — Plan the batches

@@ -93,7 +93,14 @@ for c in cases:
             if code != 2 or out or len(err.strip().splitlines()) != 1 or "Traceback" in err:
                 bad("%s #%d" % (name, i), "expected exit 2 with one stderr line, got %d %r %r" % (code, out, err))
         continue
-    if cmd == "refs":
+    if cmd == "files":
+        args = ["files", "--n", str(c["n"]), "--in", put("comments.json", data), "--tree", put("tree.txt", "src/a.js\nsrc/c.js\ndocs/b.md\nx.js\n")]
+        if "detect" in c:
+            args += ["--detect", put("detect.json", {"detect": c["detect"]})]
+        code, out, err = run(args)
+        if code == 0 and len(err.strip().splitlines()) != c.get("warnings", 0):
+            bad(name, "expected %d warnings, got %r" % (c.get("warnings", 0), err))
+    elif cmd == "refs":
         code, out, err = run(["refs", "--self", str(c["own"]), "--in", put("text.md", data)])
     elif cmd == "select":
         code, out, err = run(["select", "--in", put("in.json", {"issues": [cand(x) for x in data]}), "--max", str(c["max"])])
@@ -145,8 +152,19 @@ const pathCases = [[["a/../b"], false], [["/etc/x"], false], [["a b"], false], [
 for (const [list, keep] of pathCases) {
   if ((checkPaths(list).files !== null) !== keep) { bad = 1; console.log(`FAIL path parity: ${JSON.stringify(list).slice(0, 60)} expected keep=${keep}`) }
 }
+// #346: the line that quest.js writes into the plan comment is the line that dungeon.py files reads.
+const { writeFileSync } = await import("node:fs")
+const { execFileSync } = await import("node:child_process")
+const made = t.match(/(<!-- chaos:quest files \$\{JSON\.stringify\(files\)\} -->)/)
+if (!made) { bad = 1; console.log("FAIL files parity: quest.js does not write the file line") } else {
+  const line = made[1].replace("${JSON.stringify(files)}", JSON.stringify(["src/a.js", "n/new.js"]))
+  writeFileSync(process.argv[3] + "/p.json", JSON.stringify([`<!-- chaos:quest plan rev=1 parts=1 -->\n${line}`]))
+  writeFileSync(process.argv[3] + "/p.txt", "src/a.js\n")
+  const got = JSON.parse(execFileSync("python3", [process.argv[4], "files", "--n", "1", "--in", process.argv[3] + "/p.json", "--tree", process.argv[3] + "/p.txt"], { encoding: "utf8" }))
+  if (got.from !== "list" || got.files.join() !== "n/new.js,src/a.js") { bad = 1; console.log(`FAIL files parity: ${JSON.stringify(got)}`) }
+}
 process.exit(bad)
-' "$ROOT/src/workflows/quest.js" "$ROOT/scripts/ci/fixtures/dungeon_cases.json" || FAIL=1
+' "$ROOT/src/workflows/quest.js" "$ROOT/scripts/ci/fixtures/dungeon_cases.json" "$WORK" "$ROOT/src/dungeon/dungeon.py" || FAIL=1
 
 # The text of commands/dungeon-master.md. Each rule is proven to fail on a changed copy.
 CMD="$ROOT/commands/dungeon-master.md"
@@ -167,7 +185,8 @@ guard() {  # guard <file>: prints a problem for each broken rule
     'For yes, the command sends batch 1 from `proposal.json` as it is, and does not run `check`.' \
     'No batch 1 (every issue is held, in progress or external): show the proposal and stop with no question.' \
     'at most 10 in one turn (the next 10 go in the next turn, after these agents have returned, and so on)' \
-    'Guessing files for <k> issues with <k> agents.'; do
+    'Guessing files for <k> issues with <k> agents.' \
+    'Do not read the paths from the plan yourself.'; do
     grep -qF -- "$t" "$f" || echo "missing text: $t"
   done
 }
@@ -198,6 +217,7 @@ A yes to this question sends the `order` list that `check` printed, never batch 
 --answer <dungeon dir>/answer.json --max-batch <batch.max_issues>`
 at most 10 in one turn (the next 10 go in the next turn, after these agents have returned, and so on)
 Guessing files for <k> issues with <k> agents.
+Do not read the paths from the plan yourself.
 RULES
 fi
 

@@ -2960,9 +2960,12 @@ function postPlanPrompt(q, o) {
     lines.push('- Never post a comment or line that starts with /accept-plan.')
     accept = '\n' + lines.join('\n')
   }
+  // #346: dungeon.py reads the planned files from this line. The script writes it, so no agent makes the list. SAFE_PATH allows no ">".
+  const files = d ? null : checkPaths(q.files).files
+  const fileLine = files && files.length ? ` The last line of comment 1 is exactly <!-- chaos:quest files ${JSON.stringify(files)} -->` : ''
   return `${brief(q)}
 Post the ${d ? 'draft plan (the plan loop stopped at the round limit)' : 'approved plan'} ${q.dir}/plans/plan.md to issue #${q.n} of ${A.repo}.
-- Comment 1: first line exactly ${first} (k = the plan rev, m = the number of Technical detail parts), then "${title}", then In short, Open questions and Estimate.${accept}${q.answers.length ? '\n- Under Open questions add a "Decisions" list with each question id (when it has one), the question and the answer.' : ''}${q.openQuestions > 0 && C.plan.open_questions === 'build_on_defaults' ? '\n- Under Open questions add this line: "' + DEF_NOTE_LINE + ' below (charter plan.open_questions: build_on_defaults)."' : ''}
+- Comment 1: first line exactly ${first} (k = the plan rev, m = the number of Technical detail parts), then "${title}", then In short, Open questions and Estimate.${fileLine}${accept}${q.answers.length ? '\n- Under Open questions add a "Decisions" list with each question id (when it has one), the question and the answer.' : ''}${q.openQuestions > 0 && C.plan.open_questions === 'build_on_defaults' ? '\n- Under Open questions add this line: "' + DEF_NOTE_LINE + ' below (charter plan.open_questions: build_on_defaults)."' : ''}
 - Then the Technical detail in follow-up comments headed "## Technical detail (part i of m)", split at ## or ### headings, each under 60,000 characters. The last part ends with this block, unchanged:
 ${o.limitsMd}
 - ${POSTING_RULE}
