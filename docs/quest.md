@@ -500,6 +500,9 @@ summary, the cost line, the prices and the quest logs. Do not use it with `--seq
   question. It leaves out the inquisition. The quest prints the accepted answers and posts one
   answers comment on each issue that has them. It accepts no lexicon term. It does not accept
   defaults for an external issue (`--allow-external`), and it never accepts a draft plan.
+- The posted answers have no live links. A bare URL becomes `[link]`, and a markdown link keeps
+  only its text. Control characters and hidden characters are removed. The full text stays in the
+  plan comment.
 - The result line gives numbers. With charter `plan.open_questions: build_on_defaults`, an example
   is `plan ready; open questions: 3; used the default: 2; no answer: 1`. With `stop` (the default),
   a question with no answer gives `needs answers: plan posted with 1 open question; used the
@@ -915,7 +918,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 
 The command itself skips an issue before the script starts, with `closed`,
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `plan-draft-waiting`,
-`folder-not-private`, `already-running`, `no-open-pr` (with `--sync-only`) or `past-plan` (with `--plan-only`). Each result line ends with the next step for a person. The
+`folder-not-private`, `issue-file-refused`, `already-running`, `no-open-pr` (with `--sync-only`) or `past-plan` (with `--plan-only`). Each result line ends with the next step for a person. The
 quest summary at the start of the run lists these skips too.
 
 The command also makes one stop after run 1, not before the script starts: `plan-changed`. The plan

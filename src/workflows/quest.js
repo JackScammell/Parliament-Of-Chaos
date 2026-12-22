@@ -2406,7 +2406,7 @@ const DEF_READ = '<!-- chaos:quest defaults'
 const fuSafe = t => String(t).replace(/@/g, '@\u200b').replace(/`/g, "'")
 const noteOne = t => one(fuSafe(t))
 // Planner text with no control or format characters (bidi, zero width) and no link. A markdown link or image keeps its
-// text, a bare URL becomes [link], and an HTML tag is not live. It runs before scrubText, so a hidden character cannot
+// text, a bare URL becomes [link], and an HTML tag or character reference is not live. It runs before scrubText, so a hidden character cannot
 // split a secret.
 const plainText = t => String(t || '')
   .replace(/(?![\t\n\v\f\r])\p{Cc}|\p{Cf}/gu, '')
@@ -2414,6 +2414,7 @@ const plainText = t => String(t || '')
   .replace(/<?(?<![a-z])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]+>?/gi, '[link]')
   .replace(/\]\(/g, '] (')
   .replace(/<(?=[a-z\/])/gi, '<\u200b')
+  .replace(/&(?=#|[a-z][a-z0-9]*;)/gi, '&\u200b')
 // Text from the planner came from untrusted issue text: no live mention, no closing reference, no local path or secret.
 const defaultOne = (q, t) => noteOne(scrubText(q, plainText(t))).replace(/#(?=\d)/g, '#\u200b')
 // #345: an answers comment that --accept-defaults wrote holds this marker on its second line.

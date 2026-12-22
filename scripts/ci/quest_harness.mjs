@@ -655,7 +655,7 @@ const docsPara = docsRaw.slice(docsRaw.indexOf('The command itself skips an issu
 const docsTokens = new Set([...docsPara.slice(0, docsPara.indexOf('Each result line')).matchAll(new RegExp('`(' + SKIP_TOKEN + ')`', 'g'))].map(m => m[1]))
 const same = (x, y) => x.size === y.size && [...x].every(t => y.has(t))
 const diff = (x, y) => [...x].filter(t => !y.has(t))
-check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 9 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 9) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
+check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 10 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 10) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
 // Step 4.1 runs in the main session, so the harness reads its text.
 const quest1 = questRaw.slice(questRaw.indexOf('### Step 4'), questRaw.indexOf('### Step 5'))
 check('quest.md step 4.1: draft plan rules name the flag, the exact marker, the reply, the skip token and --dry-run', ['--accept-plan', P.PLAN_DRAFT_MARK, '/accept-plan', 'plan-draft-waiting', 'Skip this post with `--dry-run`'].every(t => quest1.includes(t)))
@@ -6706,6 +6706,14 @@ cases_.push(['#345: the answers body is clean, and a draft plan accepts nothing'
   const u = await run(EXT345, {}, [PL345([{ id: 'Q1', question: unsafe, default: unsafe }]), POST345], PLAN345)
   const clean = u.q(1).answers_body || ''
   check('#345 body: no link, control or bidi character', clean.includes('Answer: see docs i ') && clean.includes('abcdef') && clean.includes('[link]') && !/\]\(|www\.|https?:|github\.com\/|<a |<\/a|[\u001B\u0007\u202E\u2066]/.test(clean) && !clean.includes('ghp_' + 'abcdefghijklmnop'), clean)
+  const more = [{ id: 'Q1', question: 'Refs &#x202E; &#64;someone &commat;someone R&D?', default: 'use https://e.example/x and keep this text' }, { id: 'Q2', question: 'Which page?', default: 'https://e.example/only' }, { id: 'Q3', question: 'Which pair?', default: 'use https://e.example/x, not (https://e.example/y) here' }]
+  const v = await run(EXT345, {}, [PL345(more), POST345], PLAN345)
+  const out = v.q(1).answers_body || ''
+  check('#345 body: a character reference is not live', out.includes('R&D?') && !/&(#|commat;)/.test(out), out)
+  check('#345 body: the text after a URL and a space stays', out.includes('Answer: use [link] and keep this text ('), out)
+  // KL-5: the match runs to the next space, so the comma and the bracket go with the URL.
+  check('#345 body: punctuation joined to a URL goes with it (KL-5)', out.includes('Answer: use [link] not ([link] here ('), out)
+  check('#345 body: a link-only answer is [link]', out.includes('Answer: [link] ('), out)
   const nid = await run(EXT345, {}, [PL345(Q226)], PLAN345)
   check('#345 post with no comment id: nothing accepted', nid.q(1).result === 'needs-answers' && nid.q(1).answers_body === null && !nid.q(1).line.includes('used the default'), nid.q(1).line)
 }])
