@@ -296,6 +296,7 @@ def build(raw, started, stopped, quest_version, cc_version):
 
 
 def _minutes(sec):
+    # A copy of wholeMinutes in quest.js (#354); quest_harness.mjs fails when the two differ.
     return "{}m".format((sec + 30) // 60)
 
 

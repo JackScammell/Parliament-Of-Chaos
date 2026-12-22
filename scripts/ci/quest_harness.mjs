@@ -6920,6 +6920,10 @@ cases_.push(['#345: the command text', async () => {
   cases_.push(['#354 wholeMinutes: the nearest minute', async () => {
     const got = [389, 390, 400].map(s => P.wholeMinutes(s / 60))
     check('#354 wholeMinutes: 389, 390 and 400 seconds give 6, 7 and 7', got.join() === '6,7,7', got)
+    // quest_log.py holds a copy of the rule: compare the two for each second of three hours
+    const py = spawnSync('python3', ['-B', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import quest_log as q; print(" ".join(q._minutes(s) for s in range(10801)))', fileURLToPath(new URL('../../src/workflows', import.meta.url))], { encoding: 'utf8' })
+    const want = Array.from({ length: 10801 }, (_, s) => `${P.wholeMinutes(s / 60)}m`).join(' ')
+    check('#354 quest_log.py _minutes rounds as wholeMinutes does', py.status === 0 && py.stdout.trim() === want, py.stderr)
   }])
   cases_.push(['#354 one plan stage shows one number', async () => {
     const r = await run(ONE, {}, [timed(/plan: planner$/, '#1 plan: planner', '09:00:00', '09:06:40')], { stop_after: 'plan' })

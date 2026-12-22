@@ -1722,6 +1722,7 @@ function schedArgsError(a) {
 function stackName(so) { return so ? (so.n ? `#${so.n}` : `PR #${so.pr}`) : 'the parent' }
 
 // #354: the one rounding rule for every shown number of minutes. A limit check uses the exact time.
+// _minutes in quest_log.py is a copy; quest_harness.mjs fails when the two differ.
 function wholeMinutes(minutes) { return Math.max(0, Math.round(minutes)) }
 
 // ---- quest main ----
