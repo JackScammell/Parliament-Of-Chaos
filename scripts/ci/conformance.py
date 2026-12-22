@@ -110,13 +110,14 @@ Checks (see --list-checks):
                              non-floor reviewers or builders); and the build
                              contract prose agrees with its machine block (the
                              Builders table, the work and fixer rules)
- 14. fixture-chain         — (#131, #121, #125, #329) scripts/ci/quest_fixture.sh keeps the live
+ 14. fixture-chain         — (#131, #121, #125, #329, #349) scripts/ci/quest_fixture.sh keeps the live
                              call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
                              bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/changelog_fixture.sh" || FAIL=1 and
+                             bash "$SCRIPT_DIR/charter_fixture.sh" || FAIL=1 and
                              node "$SCRIPT_DIR/source_scan_tests.mjs" || FAIL=1,
                              each before the final exit "$FAIL" line, so CI runs
                              the moot, ward, findings, notes, dungeon, changelog and source scan tests
@@ -1908,6 +1909,7 @@ def _replay_fixture_chain_probes(rep: Report) -> None:
         "notes": 'bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1',
         "dungeon": 'bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1',
         "changelog": 'bash "$SCRIPT_DIR/changelog_fixture.sh" || FAIL=1',
+        "charter": 'bash "$SCRIPT_DIR/charter_fixture.sh" || FAIL=1',
         "source_scan": 'node "$SCRIPT_DIR/source_scan_tests.mjs" || FAIL=1',
     }
     end = 'exit "$FAIL"'
@@ -3020,14 +3022,16 @@ CHAIN_CALLS = (
     ("notes_checklist_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/notes_checklist_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
     ("dungeon_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/dungeon_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
     ("changelog_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/changelog_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("charter_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/charter_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
     ("source_scan_tests.mjs", re.compile(r'^[ \t]*node[ \t]+"\$SCRIPT_DIR/source_scan_tests\.mjs"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
 )
 CHAIN_EXIT = re.compile(r'^[ \t]*exit[ \t]+"\$FAIL"[ \t]*$', re.MULTILINE)
 
 
 def check_fixture_chain(root: Path, rep: Report) -> None:
-    """#131, #121, #122, #229, #125, #329: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh,
-    findings_fixture.sh, notes_checklist_fixture.sh, dungeon_fixture.sh, changelog_fixture.sh and
+    """#131, #121, #122, #229, #125, #329, #349: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh,
+    findings_fixture.sh, notes_checklist_fixture.sh, dungeon_fixture.sh, changelog_fixture.sh,
+    charter_fixture.sh and
     source_scan_tests.mjs, each live and before the final exit line, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
@@ -4180,7 +4184,7 @@ CHECKS = [
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon, changelog, source scan) before the final exit line", check_fixture_chain),
+    ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon, changelog, charter, source scan) before the final exit line", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
     ("quest-early-questions", "the quest command asks early questions, keeps the lock, checks the plan before a relaunch and sends answers with ids", check_quest_early_questions),
