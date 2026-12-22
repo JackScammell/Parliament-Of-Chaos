@@ -126,14 +126,14 @@ Write to `<dungeon dir>/plan.json` the object `{"candidates": [{"n", "title", "b
 
 The order rules:
 
-- An issue goes after the issues that it depends on (`depends on #n`, `blocked by #n`). The quest orders or stacks only issues that share files, so two issues with no shared file run at the same time.
-- Issues that name the same file are one group. A group stays in one batch, in the given order; the quest stacks or orders its issues (`docs/quest.md`, "Stacked branches"). A group larger than `batch.max_issues` is cut into batches in order, and each cut says "after #n". This grouping is advice only: the quest groups again from its real plan files, and its grouping wins.
+- An issue goes in a later batch than each issue that it depends on (`depends on #n`, `blocked by #n`), also when they share a file. The quest does not read dependencies: it can build two issues with no shared file at the same time.
+- Issues that name the same file are one group. A group stays in one batch, in the given order, unless a dependency moves one of its issues to a later batch; the quest stacks or orders its issues (`docs/quest.md`, "Stacked branches"). When the issues of a group that can go in the same batch are more than `batch.max_issues`, they are cut into batches in order, and each cut says "after #n". This grouping is advice only: the quest groups again from its real plan files, and its grouping wins.
 - A dependency loop, or a wait for an open issue, holds the issue.
 - A mention (`#n`, `after #n`) only shows a relation. It never moves an issue.
 
 ### Step 11 — Show the proposal
 
-For batch 1 only, print one block for each issue: `#<n> <title>`, then `Why here:` (the order reason), `Shares files with:` (the file names and `plan` or `guess`) and `Related to:`. For a batch 1 issue that needs another batch 1 issue with no shared file, add the line: "#a needs #b, but the quest runs them at the same time because they share no files; run #b alone first if #a needs its code." Then print the later batches as one line each. They are a preview only: the next run recomputes them from the current state. Then print the held, in-progress, external and not-looked-at issues as one line each.
+For batch 1 only, print one block for each issue: `#<n> <title>`, then `Why here:` (the order reason), `Shares files with:` (the file names and `plan` or `guess`) and `Related to:`. Then print the later batches as one line each. After each issue that needs another issue, add its order reason, for example `Batch 2: #2 (needs #1 first)`. They are a preview only: the next run recomputes them from the current state. Then print the held, in-progress, external and not-looked-at issues as one line each.
 
 Clean each title first: remove control and format characters and links, and cut it to 80 characters (the rule of `/chaos:quest` Step 7b, item 7).
 
@@ -148,7 +148,7 @@ Otherwise ask one question: "Start `/chaos:quest` with batch 1 (#a, #b, #c)? Ans
 - This rule is for the first question only. For yes, the command sends batch 1 from `proposal.json` as it is, and does not run `check`.
 - When the answer starts with `#` or a digit (a new list), write the typed answer as `{"answer": <text>}` to `<dungeon dir>/answer.json` with the Write tool, never in a shell command. Then run `dungeon.py check --in <dungeon dir>/plan.json --answer <dungeon dir>/answer.json --max-batch <batch.max_issues>`.
   - `check` splits the answer on white space. Each token must match `^#?[1-9][0-9]{0,6}$`. It refuses any other token, a flag included. It refuses an external issue, with the line "run `/chaos:quest <n> --allow-external <n>` yourself".
-  - `check` warns about a held issue, an in-progress issue, an issue that is not in the ready list, an issue that was not looked at (beyond `--max`), a list that is too long, an order against a dependency, a dependency that is ready but not in the list, and an order against shared files.
+  - `check` warns about a held issue, an in-progress issue, an issue that is not in the ready list, an issue that was not looked at (beyond `--max`), a list that is too long, an order against a dependency, a dependency that is ready but not in the list, an issue and the issue that it needs in one list when no shared planned file is known, and an order against shared files.
   - A refusal: show it and ask the first question again.
   - Warnings only: show them and ask: "Start `/chaos:quest` with #x, #y (the checked order)? Answer yes, no, or a new list of issue numbers in order." A yes to this question sends the `order` list that `check` printed, never batch 1.
   - No refusal and no warning: the typed list is the approval, so send the `order` list.
@@ -160,4 +160,4 @@ Otherwise ask one question: "Start `/chaos:quest` with batch 1 (#a, #b, #c)? Ans
 
 After yes, call the Skill tool with skill `chaos:quest` and args `<n1> <n2> ...` (bare numbers only) in the approved order. `/chaos:quest` does its own preflight, trust checks, locks, summary and cost line. Only batch 1 is sent.
 
-After the Skill call returns, say: "Run `/chaos:dungeon-master` again for the next batch." If the quest is still running, say: "When the quest ends, run `/chaos:dungeon-master` again for the next batch." It never sends a second batch in the same run.
+After the Skill call returns, say: "Run `/chaos:dungeon-master` again for the next batch." If the quest is still running, say: "When the quest ends, run `/chaos:dungeon-master` again for the next batch." Also say: "Merge all the pull requests of this batch first: a later issue can change the same files. An issue that needs one of these issues stays held until that issue is closed." It never sends a second batch in the same run.

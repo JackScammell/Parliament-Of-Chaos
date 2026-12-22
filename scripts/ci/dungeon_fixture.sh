@@ -18,7 +18,7 @@ command -v node >/dev/null 2>&1 || { echo "ERROR: node not found; the label pari
 command -v jq >/dev/null 2>&1 || { echo "ERROR: jq not found; the planned-issues filter tests need it" >&2; exit 2; }
 
 python3 -I - "$ROOT" "$WORK" <<'PY' || FAIL=1
-import json, subprocess, sys
+import json, random, signal, subprocess, sys
 root, work = sys.argv[1], sys.argv[2]
 tool = root + "/src/dungeon/dungeon.py"
 fail = 0
@@ -27,10 +27,30 @@ def bad(name, why):
     global fail
     fail = 1
     print("FAIL dungeon.py: %s: %s" % (name, why))
+    if "timed out" in why:  # a loop that does not end costs one time limit, not one for each case
+        sys.exit(1)
 
 def run(args):
-    p = subprocess.run(["python3", tool] + args, capture_output=True, text=True)
+    try:
+        p = subprocess.run(["python3", tool] + args, capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        return 124, "", "timed out"
     return p.returncode, p.stdout, p.stderr
+
+def broken(cands, got, size):
+    """The rule of a plan that is broken, or an empty string."""
+    seen = [n for b in got["batches"] for n in b]
+    if sorted(seen + [h["n"] for h in got["held"]]) != sorted(c["n"] for c in cands):
+        return "each candidate must be in exactly one batch or held"
+    if any(not 1 <= len(b) <= size for b in got["batches"]):
+        return "a batch is empty or above the max"
+    at = {n: i for i, b in enumerate(got["batches"]) for n in b}
+    nums = {c["n"] for c in cands}
+    for c in cands:
+        for d in c["body_refs"]["depends"]:
+            if c["n"] in at and d != c["n"] and d in nums and not (d in at and at[d] < at[c["n"]]):
+                return "#%d needs #%d, which is not in an earlier batch" % (c["n"], d)
+    return ""
 
 def put(name, value):
     path = "%s/%s" % (work, name)
@@ -118,6 +138,9 @@ for c in cases:
         path = put("in.json", data)
         for answer, want in c["answers"]:
             code, out, err = run(["check", "--in", path, "--answer", put("answer.json", {"answer": answer}), "--max-batch", str(c["max"])])
+            if code != 0:
+                bad(name, "answer %r: exit %d: %s" % (answer, code, err.strip()))
+                continue
             got = json.loads(out)
             if isinstance(want, dict) and "refused" in want:  # refusal: these tokens, and an empty order
                 if [r["token"] for r in got["refused"]] != want["refused"] or got["order"]:
@@ -135,6 +158,36 @@ for c in cases:
         continue
     if "expect" in c:
         compare(name, json.loads(out), c["expect"])
+    if cmd == "plan" and code == 0:
+        why = broken([cand(x) for x in data], json.loads(out), c["max"])
+        if why:
+            bad(name, why)
+
+# The same rules on random inputs with a fixed seed (#348).
+sys.dont_write_bytecode = True
+sys.path.insert(0, root + "/src/dungeon")
+import dungeon
+
+def too_slow(signum, frame):
+    raise TimeoutError("timed out")
+
+signal.signal(signal.SIGALRM, too_slow)
+rng = random.Random(348)
+for case in range(500):
+    count, size = rng.randint(1, 10), rng.randint(1, 4)
+    cands = [cand({"n": n, "files": rng.sample("abcdef", rng.randint(0, 2)),
+                   "depends": [d for d in range(1, count + 1) if d != n and rng.random() < (0.3 if d < n else 0.03)]})
+             for n in range(1, count + 1)]
+    signal.alarm(10)
+    try:
+        why = broken(cands, dungeon.plan({"candidates": cands}, size), size)
+    except Exception as err:
+        why = "%s: %s" % (type(err).__name__, err)
+    finally:
+        signal.alarm(0)
+    if why:
+        bad("random input %d" % case, "%s; max %d, candidates %s" % (why, size, json.dumps(cands)))
+        break
 sys.exit(fail)
 PY
 
@@ -177,7 +230,7 @@ process.exit(bad)
 CMD="$ROOT/commands/dungeon-master.md"
 guard() {  # guard <file>: prints a problem for each broken rule
   local f="$1" t
-  for t in 'context: fork' 'gh issue edit' '--add-label' '--add-assignee' 'gh label create' 'gh issue create' 'gh pr merge' 'git push'; do
+  for t in 'context: fork' 'gh issue edit' '--add-label' '--add-assignee' 'gh label create' 'gh issue create' 'gh pr merge' 'git push' 'run #b alone first if #a needs its code'; do
     ! grep -qF -- "$t" "$f" || echo "forbidden text: $t"
   done
   for t in 'Answer yes, no, or a new list of issue numbers in order.' 'Any other answer, or no, ends the command and starts nothing.' \
@@ -193,7 +246,8 @@ guard() {  # guard <file>: prints a problem for each broken rule
     'No batch 1 (every issue is held, in progress or external): show the proposal and stop with no question.' \
     'at most 10 in one turn (the next 10 go in the next turn, after these agents have returned, and so on)' \
     'Guessing files for <k> issues with <k> agents.' \
-    'Do not read the paths from the plan yourself.'; do
+    'Do not read the paths from the plan yourself.' \
+    'An issue goes in a later batch than each issue that it depends on'; do
     grep -qF -- "$t" "$f" || echo "missing text: $t"
   done
 }
@@ -201,7 +255,7 @@ guard() {  # guard <file>: prints a problem for each broken rule
 if [ -f "$CMD" ]; then
   problems="$(guard "$CMD")"
   [ -z "$problems" ] || { echo "FAIL commands/dungeon-master.md: $problems"; FAIL=1; }
-  for t in 'context: fork' 'gh issue edit' '--add-label' '--add-assignee' 'gh label create' 'gh issue create' 'gh pr merge' 'git push'; do
+  for t in 'context: fork' 'gh issue edit' '--add-label' '--add-assignee' 'gh label create' 'gh issue create' 'gh pr merge' 'git push' 'run #b alone first if #a needs its code'; do
     { cat "$CMD"; echo "$t"; } > "$WORK/copy.md"
     [ -n "$(guard "$WORK/copy.md")" ] || { echo "FAIL guard did not catch: $t"; FAIL=1; }
   done
@@ -225,6 +279,7 @@ A yes to this question sends the `order` list that `check` printed, never batch 
 at most 10 in one turn (the next 10 go in the next turn, after these agents have returned, and so on)
 Guessing files for <k> issues with <k> agents.
 Do not read the paths from the plan yourself.
+An issue goes in a later batch than each issue that it depends on
 RULES
 fi
 
