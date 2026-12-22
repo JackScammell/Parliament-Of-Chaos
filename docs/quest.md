@@ -71,10 +71,18 @@ Quest run: 2 quests, parallel where files allow
 #119 Fix the trial settings file
      Work: The trial reads the settings file from the worktree, not from the main checkout. (plan rev 3)
      Start: Bot (PR #140, branch fix/119-trial-settings)
+Expected wait: builds start after the slowest plan.
+#119 → starts at once
+Not known yet: #118 (no file list yet). The order prints when all plans are ready.
 Skipped: #120 (closed), #121 (pr-by-other)
 ```
 
 With `--dry-run`, the header starts with `Quest dry run:`.
+
+The wait lines show for a run of two or more quests, but not with `--sync-only` or `--plan-only`. An issue with a plan shows when its build starts, for
+example `#13 → stacks on #11: waits about 40 min`. An issue with no file list yet gives only a worst-case
+estimate, and the exact order prints when all plans are ready. The minutes come from typical build times
+(40 minutes for a build and ship, 50 with the bot stage). They are not a limit.
 
 After the summary and the cost line, for a quest with no plan, branch or pull
 request, the main session runs the inquisition (Step 7c of the command): it asks
@@ -1084,9 +1092,9 @@ collaborator) and run the command again. The capture stage reads the answers.
 ## Many issues in one run
 
 - Quests run in parallel, one workflow for each issue. After every plan is ready, a quest that shares a
-  planned file with exactly one earlier quest is stacked on it, and a quest that shares files with two or
-  more unrelated earlier quests waits for them to end (see "Stacked branches"). Files that are append-only
-  do not count (see below). `--sequential` runs every quest in order in one workflow (#320): issues with an open
+  planned file with exactly one earlier quest is stacked on it. With merges on, a quest that shares files with two or
+  more unrelated earlier quests waits for them to end. With merges off, it does not wait (see "Stacked branches"). Files
+  that are append-only or documentation do not count (see below). `--sequential` runs every quest in order in one workflow (#320): issues with an open
   pull request or a branch are in the same line as new issues. A quest starts after the quest before it has ended,
   merged or not. The plans of new issues still run first, all together, and an open pull request waits for them.
   A `--sequential` run takes the sum of the quest times, bot waits included. `budget.max_minutes` can stop the later
@@ -1101,9 +1109,15 @@ collaborator) and run the command again. The capture stage reads the answers.
   command to the path of `src/changelog/changelog.py` in the installed plugin, and keep a
   `## [Unreleased]` heading in `CHANGELOG.md`.
   A repository can name more exact paths in the charter key `batch.append_only`.
-  `README.md` is not on the default list: its lines are edited, not only added.
+  `README.md` is not on the default list: its lines are edited, not only added. It is documentation, so it does not
+  make an issue wait, but two pull requests that edit it can still conflict.
   List only files that quests add to, never files that quests edit. Two edits to the
   same line conflict, and the sync step then sends the conflict to the resolve agent like any code conflict.
+- A documentation path does not make an issue wait, with merges on or off. It is a path that is not protected and is one
+  of these: `README*.md`, `CHANGELOG.md`, a changelog entry file, a Markdown, rst, AsciiDoc or image file under `docs/`,
+  or a root `CONTRIBUTING`, `SECURITY`, `SUPPORT`, `CODE_OF_CONDUCT` or `AUTHORS` file. These count as normal files:
+  `docs/examples/`, `docs/schemas/`, `LEXICON.md`, `CLAUDE.md`, `AGENTS.md`, `commands/*.md`, `agents/*.md` and
+  `.claude/rules/*.md`.
 - With `--sequential` (and the single-workflow fallback), quests run in order. The run logs the files that
   caused the order before the build starts, for example `#124 runs after #121 (shares docs/quest.md)`.
   The result also lists them in `order_reasons`, each with a `line` that holds this text. The order log,
@@ -1123,10 +1137,12 @@ collaborator) and run the command again. The capture stage reads the answers.
   from the base branch, and its result line says
   `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. With `--sequential`, a new issue gets
   this hint when the quest directly before it did not merge, also when they share no file. A quest that
-  already has a pull request or a branch gets no hint. This holds for a quest
-  that waited for two or more unrelated earlier quests, and for a quest with no file list. In the default mode, a quest that shares a path with exactly one earlier
-  quest is stacked (see "Stacked branches" below), and a quest that shares paths with two or
-  more unrelated earlier quests waits for them to end, as before. After you merge one
+  already has a pull request or a branch gets no hint. With merges on, this holds for a quest
+  that waited for two or more unrelated earlier quests, and for a quest with no file list. With merges off, it holds
+  for a quest that builds at once and shares files, also only documentation files, with an earlier quest. A quest with
+  no file list then gets no hint, because its conflicts are not known. In the default mode, a quest that shares a path with exactly one earlier
+  quest is stacked (see "Stacked branches" below). A quest that shares paths with two or
+  more unrelated earlier quests waits for them to end with merges on. With merges off it builds at once. After you merge one
   pull request of a batch, run `/chaos:quest <n> <m> --sync-only`: it brings the other pull requests
   up to date with no bot wait. The summary of each run lists the pull requests that are in conflict with
   the base branch, with that command.
@@ -1161,13 +1177,25 @@ The command runs each issue of a batch as its own workflow (`src/workflows/quest
 schedule). All plans run at the same time. No build starts until every plan of the batch is ready, so
 a fast plan can wait for the slowest plan. After that:
 
-- An issue that shares no non-append-only path with an earlier issue builds at once from the base branch.
-- An issue that shares a path with exactly one earlier issue (after dropping a parent that is an ancestor of
+- An issue builds at once from the base branch when no earlier issue shares a path with it that is neither append-only
+  nor documentation.
+- An issue that shares a path that is neither append-only nor documentation with exactly one earlier issue (after dropping a parent that is an ancestor of
   another parent) is **stacked**. It waits only until the parent build is green (the parent shipped, no round
   limit, and its trial passed on the shipped head or was skipped for `no-checks` or `no-user-paths`), then builds from the parent branch.
   The child builder prompt says that its plan was written before the parent was built, and names the shared files.
-- An issue that shares paths with two or more unrelated earlier issues is not stacked. It waits for them to end.
-- A plan with no file list: every issue runs one after another from the base branch, as before.
+- An issue that shares such paths with two or more unrelated earlier issues is not stacked. With merges on
+  (`merge.allowed: true`), it waits for them to end. With merges off, it builds at once from the base branch, because
+  a wait for pull requests that never merge gives nothing. It can then conflict with them.
+- With merges off, an earlier issue that builds at once with a conflict against another parent of the current issue is
+  put aside before the stack is chosen. So one such issue does not break the stack of each later issue on the same file.
+- A plan with no file list: with merges on, every issue runs one after another from the base branch. With merges off,
+  that issue builds at once and its conflicts are not known. The other issues use the rules above.
+- The command prints one order line for each planned issue before the builds start. With merges off, that line names each
+  earlier issue that shares a file that is neither append-only nor documentation, that the issue does not wait for
+  and that its stack does not already hold. A shared documentation file is named only when nothing else is shared.
+  For a plan with no file list, the line says that conflicts are not known. The result line of an issue that builds
+  at once names only the last one, and the result line of a stacked issue names none of them.
+- The single-workflow fallback (when `node` cannot run) and `--sequential` do not have the documentation and merge rules.
 - When the parent build is not green, the child does not start. Its line says to run quest again after the parent is fixed.
 - The stacked pull request has the parent branch as its target, and its body says
   `Stacked on #<parent PR>. Retarget this PR to <base> after #<parent PR> merges`.
@@ -1372,7 +1400,7 @@ work.
   mention only shows a relation. This grouping is advice only: the quest groups again from
   its real plan files, and its grouping wins.
 - **Stacked pull requests.** The command itself stacks nothing. The quest decides from the
-  real plan files: an issue that shares a file with one earlier issue is stacked on it
+  real plan files: an issue that shares a file that is not documentation with one earlier issue is stacked on it
   (see [Stacked branches](#stacked-branches-171)).
 - **Files.** The planned files come from a trusted quest plan comment, which
   `dungeon.py files` reads (#346). A posted plan ends its first comment with a line
@@ -1783,7 +1811,7 @@ that skips all permission checks.**
 
 | Where | Commands | Narrow allow rules |
 |---|---|---|
-| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `git ls-remote --heads origin`, `gh issue view … \| node <plugin>/src/workflows/quest_issue.mjs …` (writes only `issue.json` in an `issue-<n>` folder), `mkdir -m 700 -p`, `find <dir> -maxdepth 0 -perm …` (the issue folder check), `date -u`, `rm -f <lock>` and the lock write `( set -C; printf … > <lock> )`, and the session name `bash <plugin root>/src/hooks/name_session.sh --set …` and `--clear …`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_issue.mjs:*)`, `Bash(bash /<absolute plugin root>/src/hooks/name_session.sh:*)` |
+| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `node <plugin>/src/workflows/quest_batch.mjs waits --state <file>` (the expected wait), `git ls-remote --heads origin`, `gh issue view … \| node <plugin>/src/workflows/quest_issue.mjs …` (writes only `issue.json` in an `issue-<n>` folder), `mkdir -m 700 -p`, `find <dir> -maxdepth 0 -perm …` (the issue folder check), `date -u`, `rm -f <lock>` and the lock write `( set -C; printf … > <lock> )`, and the session name `bash <plugin root>/src/hooks/name_session.sh --set …` and `--clear …`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_issue.mjs:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs waits:*)`, `Bash(bash /<absolute plugin root>/src/hooks/name_session.sh:*)` |
 | Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |

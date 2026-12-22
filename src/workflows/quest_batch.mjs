@@ -4,27 +4,34 @@
 // The command (main session) runs each issue of a batch as its own workflow (quest.js, one issue
 // for each workflow). This helper holds the schedule as pure functions, so a fixture tests it without a
 // live run. The shared-path rule is the real one: quest_pure.mjs loads it (sharedPaths) from the pure
-// part of quest.js.
+// part of quest.js. On top of sharedPaths, this helper adds two rules: a shared documentation file does not make an
+// issue wait, and with merges off no issue waits for two or more others. groupQuests in quest.js (the
+// single-workflow fallback) does not have these rules.
 //
 // Usage (#346: start, record and relaunch hold the data work that the session did by hand):
-//   node quest_batch.mjs order --files <json> [--append-only <json list>] [--mode default|parallel]
+//   node quest_batch.mjs order --files <json> [--append-only <json list>] [--mode default|parallel] [--merge-allowed true|false]
+//   node quest_batch.mjs waits --state <file>
 //   node quest_batch.mjs next --state <file> [--started-at <iso>] [--now <iso>] [--plan-only]
 //   node quest_batch.mjs start --state <file> --launch-dir <dir> --now <iso> [--plan-only]
 //   node quest_batch.mjs record --state <file> --n <n> (--output <file> | --error | --closed)
 //   node quest_batch.mjs relaunch --state <file> --n <n> --run-stamp <stamp> --started-at <iso> --now <iso>
 //                        --plan-sha <hex> --answers defaults|none --launch-dir <dir>
 //
-// order and next only read. start and relaunch write one launcher for each started workflow into --launch-dir,
+// order, waits and next only read. start and relaunch write one launcher for each started workflow into --launch-dir,
 // the state file, and (start) <work_dir>/issue-<n>/stack.json of a stacked child. record writes only the state file.
 // Bad input stops before any write, and a failed write of start or relaunch removes what the call wrote.
 // --plan-only (#345): refuse a state whose mode is not exactly 'plan', so a wrong state file never builds.
-// order prints one JSON line for each issue: { n, parents, stack_on, waits_for, after }.
-//   parents    the earlier issues that share a non-append-only path with the issue
-//   stack_on   the one parent that the issue builds on (after the reduction), or null
-//   waits_for  two or more unrelated parents: the issue is not stacked and waits for all of them
-//   after      a plan with no file list: the issue runs after the issue before it, from the run base
-// next prints { single, start, waits, done } for the state of the batch (see nextStep).
-// start prints { single, start: [{ n, kind, stop_after, launcher }], waits, done }.
+// order prints one JSON line for each issue: { n, parents, docs_shared, conflicts, stack_on, waits_for, after }.
+//   parents      the earlier issues that share a path that is neither append-only nor documentation
+//   docs_shared  the earlier issues that share only documentation paths: the issue does not wait for them
+//   conflicts    merges off: the parents that the issue does not wait for, so its pull request can conflict with them
+//   stack_on     the one parent that the issue builds on (after the reduction), or null
+//   waits_for    merges on only. Two or more unrelated parents: the issue is not stacked and waits for all of them
+//   after        merges on only. A plan with no file list: the issue runs after the issue before it, from the run base
+// waits prints the expected wait of a batch as text lines, before the plans run. Input:
+//   { mode, append_only, merge_allowed, issues: [{ n, start, files }] } (files is null when not known).
+// next prints { single, start, waits, done, order } for the state of the batch (see nextStep).
+// start prints { single, start: [{ n, kind, stop_after, launcher }], waits, done, order }.
 // record prints { n, kind, result, line, pr, early, output }, or { n, kind, closed } with --closed.
 // relaunch prints { n, kind, stop_after, launcher }.
 // Exit 0 on success, 2 on bad input or a failed write (one line on stderr).
@@ -40,35 +47,136 @@ const PLUGIN_ROOT = dirname(dirname(dirname(SCRIPT)))
 
 let helpers = null
 function load() {
-  helpers ??= loadPure(['sharedPaths', 'isSafeRelPath', 'resolveCharter', 'resolveContracts', 'safeRef', 'schedArgsError'])
+  helpers ??= loadPure(['sharedPaths', 'isSafeRelPath', 'resolveCharter', 'resolveContracts', 'safeRef', 'schedArgsError', 'docsOnly', 'isProtected', 'normPath'])
   return helpers
 }
 
 const hasFiles = i => Array.isArray(i.files) && i.files.length > 0
 
+// Root documentation files that docsOnly does not cover. The list is closed on purpose: every other root file, such as
+// CLAUDE.md, AGENTS.md or LEXICON.md, counts as a normal file, because it can hold behaviour.
+const ROOT_DOCS = /^(CONTRIBUTING|SECURITY|SUPPORT|CODE_OF_CONDUCT|AUTHORS)\.(md|markdown|rst|adoc)$/i
+// A shared documentation path does not make an issue wait. A protected path is never documentation.
+function isDocPath(p) {
+  const { docsOnly, isProtected, normPath } = load()
+  const path = normPath(String(p))
+  return !isProtected(path) && (docsOnly([path]) || ROOT_DOCS.test(path))
+}
+
+// One entry of the schedule, with every key.
+const orderEntry = (n, o) => Object.assign({ n, parents: [], docs_shared: [], conflicts: [], stack_on: null, waits_for: [], after: null }, o)
+
 // issues: [{ n, files }] in run order (only the issues that have a plan). mode: 'default' or 'parallel'.
+// mergeAllowed: only the exact boolean true means that the run can merge a pull request.
 // Returns one entry for each issue, in the order that the builds start.
-export function orderPlan(issues, { appendOnly = [], mode = 'default' } = {}) {
+export function orderPlan(issues, { appendOnly = [], mode = 'default', mergeAllowed = false } = {}) {
   const { sharedPaths } = load()
-  if (mode === 'parallel') return issues.map(i => ({ n: i.n, parents: [], stack_on: null, waits_for: [], after: null }))
-  // A plan with no file list: every issue runs after the one before, from the run base. The order is the order of
-  // groupQuests: issues with a file list first, in the order given, then the issues with none.
-  if (issues.some(i => !hasFiles(i))) {
+  const merges = mergeAllowed === true
+  if (mode === 'parallel') return issues.map(i => orderEntry(i.n))
+  // Merges on, and a plan with no file list: every issue runs after the one before, from the run base. The order is the
+  // order of groupQuests: issues with a file list first, in the order given, then the issues with none. With merges off
+  // nothing merges between the builds, so this chain gives nothing and is not used.
+  if (merges && issues.some(i => !hasFiles(i))) {
     const g = issues.filter(hasFiles).concat(issues.filter(i => !hasFiles(i)))
-    return g.map((i, k) => ({ n: i.n, parents: [], stack_on: null, waits_for: [], after: k ? g[k - 1].n : null }))
+    return g.map((i, k) => orderEntry(i.n, { after: k ? g[k - 1].n : null }))
   }
   const out = []
-  const stackOf = n => (out.find(o => o.n === n) || {}).stack_on || null
+  const entry = n => out.find(o => o.n === n)
+  const stackOf = n => (entry(n) || {}).stack_on || null
   // The ancestors of an issue through the stack chain.
   const anc = n => { const a = []; let c = stackOf(n); while (c !== null && !a.includes(c)) { a.push(c); c = stackOf(c) } return a }
   issues.forEach((i, k) => {
-    const parents = issues.slice(0, k).filter(e => sharedPaths(e, i, appendOnly).length).map(e => e.n)
+    const parents = []
+    const docsShared = []
+    for (const e of issues.slice(0, k)) {
+      const shared = sharedPaths(e, i, appendOnly)
+      if (shared.length) (shared.every(isDocPath) ? docsShared : parents).push(e.n)
+    }
+    // Merges off: put aside a parent that builds at once with a conflict against another parent of this issue. Without
+    // this step, one at-once issue breaks the stack of every later issue on the same file.
+    const aside = merges ? [] : parents.filter(p => { const e = entry(p); return e.stack_on === null && e.conflicts.some(c => parents.includes(c)) })
+    const rest = parents.filter(p => !aside.includes(p))
     // Drop each parent that is an ancestor of another parent: the child then stacks on the one that holds the other.
-    const left = parents.filter(p => !parents.some(o => o !== p && anc(o).includes(p)))
-    const stack = left.length === 1 ? left[0] : null
-    out.push({ n: i.n, parents, stack_on: stack, waits_for: left.length >= 2 ? left : [], after: null })
+    const left = rest.filter(p => !rest.some(o => o !== p && anc(o).includes(p)))
+    const many = left.length >= 2
+    out.push(orderEntry(i.n, {
+      parents,
+      docs_shared: docsShared,
+      conflicts: merges ? [] : many ? parents : aside,
+      stack_on: left.length === 1 ? left[0] : null,
+      waits_for: many && merges ? left : [],
+    }))
   })
   return out
+}
+
+// Typical times of one workflow, for the expected wait. Source: nine builds of the batch of 21 December 2026. Build plus
+// ship took 19 to 58 minutes, median 38; the bot stage had a median of 8 minutes. These are not limits.
+const BUILD_MINUTES = 40 // a child waits for the build and ship of its parent
+const END_MINUTES = 50 // a waiting issue waits for the end of the other issue, bot stage included
+
+const refs = list => list.map(n => `#${n}`).join(', ')
+const andRefs = list => (list.length > 1 ? `${refs(list.slice(0, -1))} and #${list[list.length - 1]}` : refs(list))
+
+// The order lines of a schedule. ord: the result of orderPlan for issues. Returns [{ n, line }].
+function waitLines(ord, issues, mergeAllowed) {
+  const at = new Map() // issue -> the minutes that it waits after the plans
+  return ord.map(o => {
+    let text = 'builds at once from the base branch'
+    let minutes = 0
+    if (o.stack_on !== null) {
+      minutes = at.get(o.stack_on) + BUILD_MINUTES
+      text = `stacks on #${o.stack_on}: waits about ${minutes} min`
+      if (o.conflicts.length) text += `; also shares files with ${refs(o.conflicts)}, expect conflicts`
+    } else if (o.waits_for.length) {
+      minutes = Math.max(...o.waits_for.map(p => at.get(p))) + END_MINUTES
+      text = `waits until ${andRefs(o.waits_for)} end: about ${minutes} min`
+    } else if (o.after !== null) {
+      minutes = at.get(o.after) + END_MINUTES
+      text = `runs after #${o.after} (a plan has no file list): waits about ${minutes} min`
+    } else if (o.conflicts.length) {
+      text += `: shares files with ${refs(o.conflicts)} and merges are off, so a wait gives nothing; expect conflicts`
+    } else if (mergeAllowed !== true && !hasFiles(issues.find(i => i.n === o.n))) {
+      text += ': its plan has no file list, so conflicts are not known'
+    } else if (o.docs_shared.length) {
+      text += `: shares only documentation with ${refs(o.docs_shared)}`
+    }
+    at.set(o.n, minutes)
+    return { n: o.n, line: `#${o.n} → ${text}` }
+  })
+}
+
+const WAIT_STARTS = ['plan', 'capture', 'review', 'bot']
+// The expected wait of a batch, before the plans run. Returns the text lines. A bad input throws one fixed line, which
+// never repeats the bad value.
+function expectedWait(input) {
+  const { isSafeRelPath } = load()
+  const { mode, merge_allowed: merge, issues } = input || {}
+  // A charter can leave out batch.append_only: a missing or null value is an empty list.
+  const appendOnly = (input && input.append_only) ?? []
+  const goodFiles = i => i.files === undefined || i.files === null || (Array.isArray(i.files) && i.files.length <= 50 && i.files.every(isSafeRelPath))
+  const good = ['default', 'parallel', 'sequential'].includes(mode) &&
+    Array.isArray(appendOnly) && appendOnly.every(p => typeof p === 'string') &&
+    Array.isArray(issues) && issues.every(i => i && isNum(i.n) && WAIT_STARTS.includes(i.start) && goodFiles(i)) &&
+    new Set(issues.map(i => i.n)).size === issues.length
+  if (!good) throw new Error('waits: the input is not valid')
+  if (mode === 'parallel') return ['Expected wait: none (--parallel)']
+  if (mode === 'sequential') return [`Expected wait: each quest starts after the one before it ends; about ${Math.max(0, issues.length - 1) * END_MINUTES} min for the last.`]
+  const mergeAllowed = merge === true
+  const wave = issues.filter(i => i.start === 'plan' || i.start === 'capture')
+  // An issue with no file list yet never goes into orderPlan here, so it does not start the after rule.
+  const known = wave.filter(hasFiles)
+  const missing = wave.filter(i => !hasFiles(i)).map(i => i.n)
+  const lines = [wave.length ? 'Expected wait: builds start after the slowest plan.' : 'Expected wait: none (no issue needs a plan or a build)']
+  lines.push(...waitLines(orderPlan(known, { appendOnly, mergeAllowed }), known, mergeAllowed).map(x => x.line))
+  lines.push(...issues.filter(i => !wave.includes(i)).map(i => `#${i.n} → starts at once`))
+  if (missing.length) {
+    const worst = (wave.length - 1) * (mergeAllowed ? END_MINUTES : BUILD_MINUTES)
+    if (known.length) lines.push('These waits can grow: not every file list is known.')
+    lines.push(`Not known yet: ${refs(missing)} (no file list yet). The order prints when all plans are ready.` +
+      (wave.length > 1 ? ` If every issue waits for the one before it: about ${worst} min after the plans.` : ''))
+  }
+  return lines
 }
 
 const lastDone = (flows, n) => flows.filter(f => f.n === n).every(f => f.status === 'done')
@@ -99,6 +207,7 @@ export function parentGreen(res) {
 //          contracts_file }   the constant args of the run (start, record and relaunch need it; next does not)
 //   mode: 'default' | 'parallel' | 'sequential' | 'plan' (plan only: no build or bot start), append_only: [paths],
 //   budget: { max_usd: number|null, max_agents: int, max_minutes: int|null },
+//   merge_allowed: true when the charter lets the run merge; any other value or no key means off
 //   started_at, now: ISO times (the command's Step 5 started_at and the date now) for budget_share.minutes (#165)
 //   budget and append_only may be left out of the file: start and relaunch then take them from the charter file
 //   issues: [{ n, start, ... }]                  in run order; start is plan, capture, review or bot. The other keys are the
@@ -109,7 +218,8 @@ export function parentGreen(res) {
 //        share = the budget_share { usd, agents } that the workflow got at its start; a running workflow with no share (or a field that is
 //                not a number) counts as one equal part of the limit (max / number of issues)
 // }
-// Returns { single, start: [{ n, kind, stop_after, base, stack_on, trial_in, sync_resolved, used, budget_share, sweep }], waits: [{ n, line }], done }.
+// Returns { single, start: [{ n, kind, stop_after, base, stack_on, trial_in, sync_resolved, used, budget_share, sweep }], waits: [{ n, line }], done,
+// order: [{ n, line }] }. order holds the order lines when every plan has returned, else [].
 // With --sequential, single is true and nothing else is set: the command runs the one batch workflow.
 export function nextStep(state) {
   const flows = state.flows || []
@@ -118,9 +228,11 @@ export function nextStep(state) {
   // #345: an unknown mode must not run the default schedule, which builds.
   if (!['default', 'parallel', 'sequential', 'plan'].includes(mode)) throw new Error('state.mode must be default, parallel, sequential or plan')
   if (mode === 'plan' && issues.some(i => i.start === 'review' || i.start === 'bot')) throw new Error('mode plan cannot resume an open pull request or a branch')
-  if (mode === 'sequential') return { single: true, start: [], waits: [], done: false }
+  if (mode === 'sequential') return { single: true, start: [], waits: [], done: false, order: [] }
+  const mergeAllowed = state.merge_allowed === true
   const start = []
   const waits = []
+  let order = []
   const budget = state.budget || { max_usd: null, max_agents: 500 }
   const add = (n, kind, stop_after, extra) => start.push(Object.assign({ n, kind, stop_after, base: null, stack_on: null, trial_in: null, sync_resolved: [] }, extra || {}))
 
@@ -136,7 +248,9 @@ export function nextStep(state) {
   let pendingBuilds = 0
   if (!barrier && plans.length && mode !== 'plan') {
     const planned = plans.filter(f => f.result && f.result.result === 'planned')
-    const ord = orderPlan(planned.map(f => ({ n: f.n, files: f.result.files })), { appendOnly: state.append_only || [] })
+    const list = planned.map(f => ({ n: f.n, files: f.result.files }))
+    const ord = orderPlan(list, { appendOnly: state.append_only || [], mergeAllowed })
+    order = waitLines(ord, list, mergeAllowed)
     const stackedOn = new Set(ord.map(o => o.stack_on).filter(n => n !== null))
     // A shipped build whose bot workflow has not started yet is not ended: the bot workflow starts in this call.
     const botDue = n => {
@@ -158,7 +272,7 @@ export function nextStep(state) {
       return { base: r.branch, stack_on: { n: me.stack_on, pr: r.pr, branch: r.branch, head: r.head, shared: sharedList(planned, me, state.append_only) } }
     }
     // The bot workflow of a shipped issue: the PR, the trial result and the protected files that a stack merge resolved (#319).
-    const addBot = (n, res) => add(n, 'bot', null, Object.assign({ pr: res.pr, branch: res.branch, trial_in: res.trial || null, sync_resolved: res.sync_resolved || [] }, res.defaults_unconfirmed === true ? { defaults_unconfirmed: true } : {}, stackFor(n)))
+    const addBot = (n, res) => add(n, 'bot', null, Object.assign({ pr: res.pr, branch: res.branch, trial_in: res.trial || null, sync_resolved: res.sync_resolved || [], overlaps: res.overlaps || null }, res.defaults_unconfirmed === true ? { defaults_unconfirmed: true } : {}, stackFor(n)))
     for (const o of ord) {
       const planRes = plans.filter(f => f.n === o.n && f.result && f.result.result === 'planned').pop().result
       if (started(flows, o.n, 'build')) continue
@@ -190,7 +304,8 @@ export function nextStep(state) {
           addBot(o.stack_on, res)
         }
       } else {
-        launch({})
+        // Merges off: the hint names an earlier issue that can conflict. A code conflict counts before documentation.
+        launch(mergeAllowed ? {} : hint(o.conflicts.length ? o.conflicts : o.docs_shared))
       }
     }
     // A shipped parent that no child stacks on goes on to the bot stage too (it shipped with stop_after ship only when a child needs it).
@@ -235,7 +350,7 @@ export function nextStep(state) {
   })
 
   const allDone = flows.length > 0 && flows.every(f => f.status === 'done')
-  return { single: false, start, waits, done: allDone && start.length === 0 && pendingBuilds === 0 }
+  return { single: false, start, waits, done: allDone && start.length === 0 && pendingBuilds === 0, order }
 }
 
 // The budget rules that next and relaunch share.
@@ -441,7 +556,7 @@ function startCmd(file, { launchDir, now, planOnly }) {
   const step = nextStep(scheduleState(state, files.charter, { now }))
   if (planOnly && step.start.some(s => s.kind !== 'plan' || s.stop_after !== 'plan')) throw new Error('--plan-only got a build entry: nothing more started')
   const start = step.single ? [] : launch(file, state, step.start, files, launchDir)
-  return { single: step.single, start, waits: step.waits, done: step.done }
+  return { single: step.single, start, waits: step.waits, done: step.done, order: step.order }
 }
 
 function recordCmd(file, n, { output, error, closed }) {
@@ -536,7 +651,15 @@ function main(argv) {
       const ap = flagValue(argv, '--append-only')
       const appendOnly = ap === undefined ? [] : readJson(ap, '--append-only')
       const mode = flagValue(argv, '--mode') || 'default'
-      for (const o of orderPlan(issues, { appendOnly, mode })) console.log(JSON.stringify(o))
+      const merge = argv.includes('--merge-allowed') ? flagValue(argv, '--merge-allowed') : 'false'
+      if (merge !== 'true' && merge !== 'false') throw new Error('--merge-allowed must be true or false')
+      for (const o of orderPlan(issues, { appendOnly, mode, mergeAllowed: merge === 'true' })) console.log(JSON.stringify(o))
+      return 0
+    }
+    if (cmd === 'waits') {
+      const raw = flagValue(argv, '--state')
+      if (raw === undefined) throw new Error('waits needs --state <file>')
+      for (const line of expectedWait(readJson(raw, '--state'))) console.log(line)
       return 0
     }
     if (cmd === 'next') {
@@ -563,7 +686,7 @@ function main(argv) {
       console.log(JSON.stringify(out))
       return 0
     }
-    throw new Error('usage: quest_batch.mjs order --files <json> [--append-only <list>] [--mode <mode>] | next --state <file> [--started-at <iso>] [--now <iso>] [--plan-only] | start --state <file> --launch-dir <dir> --now <iso> [--plan-only] | record --state <file> --n <n> (--output <file> | --error | --closed) | relaunch --state <file> --n <n> --run-stamp <stamp> --started-at <iso> --now <iso> --plan-sha <hex> --answers defaults|none --launch-dir <dir>')
+    throw new Error('usage: quest_batch.mjs order --files <json> [--append-only <list>] [--mode <mode>] [--merge-allowed true|false] | waits --state <file> | next --state <file> [--started-at <iso>] [--now <iso>] [--plan-only] | start --state <file> --launch-dir <dir> --now <iso> [--plan-only] | record --state <file> --n <n> (--output <file> | --error | --closed) | relaunch --state <file> --n <n> --run-stamp <stamp> --started-at <iso> --now <iso> --plan-sha <hex> --answers defaults|none --launch-dir <dir>')
   } catch (e) {
     console.error(e.message)
     return 2
