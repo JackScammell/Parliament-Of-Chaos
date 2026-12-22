@@ -33,13 +33,33 @@ def secret_name(n):
     return any(SECRET_WORD.fullmatch(w) for w in words) or bool(SECRET_GLUED.search(n)) or bool(SECRET_CAPS.match(n))
 
 
+def hide_secret_assigns(s):
+    """name=value becomes name=... for a secret name. The match of a name stops before its value, so a name inside
+    a value (--env=DB_PASS=x) is tested too. In a chain on one line (token = API_KEY = x), the whole chain goes.
+    A loop, not recursion: a long chain of = must not overflow."""
+    out, pos = [], 0
+    for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_-]*)[%s]*=[%s]*(?=[^%s])" % (WS, WS, WS), s, flags=re.A):
+        if m.start() < pos or not secret_name(m.group(1)):
+            continue
+        out.append(s[pos:m.start()] + m.group(1) + "=\u2026")
+        v = re.compile(r"[^%s]+" % WS).match(s, m.end())
+        while v:
+            pos = v.end()
+            # "API_KEY= x": the = is glued to the name, so only blanks come before the next value.
+            last = v.group()
+            g = re.search(r"(?<![A-Za-z0-9_-])([A-Za-z_][A-Za-z0-9_-]*)=\Z", last)
+            glued = bool(g) and secret_name(g.group(1))
+            v = re.compile(r"(?:[ \t]*=[ \t]*%s)([^%s]+)" % (r"|[ \t]+" if glued else "", WS)).match(s, pos)
+    return "".join(out) + s[pos:]
+
+
 def redact(s, keep_assign=False):
     """Port of redact() in src/workflows/quest.js. Shared vectors: scripts/ci/fixtures/ward_vectors.json."""
     s = "" if s is None else str(s)
     s = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)", "<secret>", s)
     s = re.sub(r"[a-z][a-z0-9+.-]*://[^%s]+" % WS, "<address>", s, flags=re.I | re.A)
     if keep_assign:
-        s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_-]*)[%s]*=[%s]*[^%s]+" % (WS, WS, WS), lambda m: m.group(1) + "=\u2026" if secret_name(m.group(1)) else m.group(0), s, flags=re.A)
+        s = hide_secret_assigns(s)
     else:
         s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^%s]+" % WS, r"\1=…", s, flags=re.A)
     s = scrub_paths(s)
@@ -59,6 +79,6 @@ def limit_key(what):
     return re.sub(r"^[%s]+|[%s]+$" % (WS, WS), "", re.sub(r"[%s]+" % WS, " ", s))[:60]
 
 
-def scrub_text(text, keep=None):
+def scrub_text(text, keep=None, keep_assign=False):
     """redact() on every line, except a line for which keep(line) is true. An @mention gets a zero-width space, so a post pings nobody."""
-    return "\n".join(l if keep and keep(l) else re.sub(r"(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", "@\u200b", redact(l)) for l in text.split("\n"))
+    return "\n".join(l if keep and keep(l) else re.sub(r"(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", "@\u200b", redact(l, keep_assign)) for l in text.split("\n"))

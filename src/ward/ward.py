@@ -6,7 +6,7 @@ Usage (all with --repo OWNER/REPO and optional --data-dir DIR):
   ward.py record --target T --in FILE --visibility V [--today YYYY-MM-DD]
   ward.py match --key K --issues FILE
   ward.py body --key K [--new-only]
-  ward.py scrub --in FILE --out FILE
+  ward.py scrub --in FILE --out FILE [--keep-assign]
   ward.py link --key K --issue N --state open|completed|not_planned|duplicate
                [--closed-at DATE] [--to M --issues FILE]
   ward.py posted --key K --targets T,T
@@ -98,9 +98,9 @@ def marker_line(key):
     return MARKER % key
 
 
-def scrub_text(text):
+def scrub_text(text, keep_assign=False):
     """textrules.scrub_text(), which keeps a valid marker line unchanged."""
-    return textrules.scrub_text(text, keep=MARKER_RE.fullmatch)
+    return textrules.scrub_text(text, keep=MARKER_RE.fullmatch, keep_assign=keep_assign)
 
 
 # ---- checks ---------------------------------------------------------------
@@ -492,7 +492,7 @@ def cmd_scrub(a):
         raise Bad("cannot read --in")
     fd = os.open(a.outfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(scrub_text(text))
+        f.write(scrub_text(text, a.keep_assign))
 
 
 def state_of(entry):
@@ -576,6 +576,7 @@ def build_parser():
     s = add("scrub", cmd_scrub, "redact a text file before a post")
     s.add_argument("--in", dest="infile", required=True)
     s.add_argument("--out", dest="outfile", required=True)
+    s.add_argument("--keep-assign", action="store_true", help="keep name=value unless the name is a secret name (#347)")
     s = add("link", cmd_link, "link a key to an issue and its state")
     s.add_argument("--key", required=True)
     s.add_argument("--issue", type=int, required=True)

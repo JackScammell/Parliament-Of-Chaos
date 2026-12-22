@@ -41,7 +41,8 @@ const DEFAULTS = {
   // session.naming: used by commands/quest.md steps 8 and 9 and by src/hooks/name_session.sh, not by this script; listed so resolveCharter validates it (#142).
   session: { naming: true },
   // dungeon_master.ready_label: used by commands/dungeon-master.md, not by this script; listed so resolveCharter validates it (#125).
-  dungeon_master: { ready_label: 'ready' },
+  // dungeon_master.mark_planned: used by commands/quest.md step 9 and src/dungeon/planned-issues.md, not by this script (#347).
+  dungeon_master: { ready_label: 'ready', mark_planned: false },
   // ward.enabled: used by commands/quest.md and src/ward/ward-pass.md, not by this script; listed so resolveCharter validates it (#121).
   ward: { enabled: false },
   trial: {
@@ -71,7 +72,7 @@ const CHARTER_KEYS = [
   'writing.rules',
   'batch.max_issues', 'batch.append_only',
   'cleanup.after_merge',
-  'dungeon_master.ready_label',
+  'dungeon_master.ready_label', 'dungeon_master.mark_planned',
   'ward.enabled',
   'session.naming', // also read by awk in src/hooks/name_session.sh charter_off(); keep it a plain top-level bool (fixture case 20)
   'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
@@ -84,7 +85,7 @@ const RESERVED_KEYS = ['lexicon', 'scry'] // #124: no warning. #122: scry is rea
 const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the loop rule is fixed
 const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
   'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps', 'budget.max_agents', 'budget.max_agents_per_quest']
-const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge', 'ward.enabled', 'trial.docs_carry']
+const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge', 'ward.enabled', 'trial.docs_carry', 'dungeon_master.mark_planned']
 // Every value that goes into an agent shell command, not only bot.*: no leading dash (option injection) and no quotes. Each rule adds its own limits.
 const BOT_SHELL = {
   'bot.author': [/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(\[bot\])?$/, 'a GitHub login'],
@@ -500,11 +501,35 @@ function secretName(n) {
 const SECRET_CAPS = /^(?![A-Z0-9]*(?:MONKEY|HOTKEY|TURKEY|DONKEY|JOCKEY|HOCKEY|WHISKEY|LOCKEY)S?$)[A-Z0-9]*(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|KEY)S?$/
 // Narrower than SECRET_WORD on purpose: key: and auth: occur in normal prose. It has no word boundary, so it also cuts glued names such as GITHUBTOKEN=x that secretName() misses.
 const SECRET_COLON = '(?:password|pwd|secret|token|api[_-]?key)'
+// The match of a name stops before its value, so a name inside a value (--env=DB_PASS=x) is tested too. In a chain on one line (token = API_KEY = x), the whole chain goes.
+function hideSecretAssigns(t) {
+  let out = '', pos = 0
+  for (const m of t.matchAll(/\b([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?=\S)/g)) {
+    if (m.index < pos || !secretName(m[1])) continue
+    const end = m.index + m[0].length
+    out += `${t.slice(pos, m.index)}${m[1]}=…`
+    const value = /\S+/y
+    value.lastIndex = end
+    let v = value.exec(t)[0]
+    pos = value.lastIndex
+    for (;;) {
+      // "API_KEY= x": the = is glued to the name, so only blanks come before the next value.
+      const g = v.match(/(?<![A-Za-z0-9_-])([A-Za-z_][A-Za-z0-9_-]*)=$/)
+      const next = g && secretName(g[1]) ? /(?:[ \t]*=[ \t]*|[ \t]+)(\S+)/y : /[ \t]*=[ \t]*(\S+)/y
+      next.lastIndex = pos
+      const n = next.exec(t)
+      if (!n) break
+      v = n[1]
+      pos = next.lastIndex
+    }
+  }
+  return out + t.slice(pos)
+}
 function redact(s, keepAssign) {
   const t = String(s || '')
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '<secret>')
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>')
-  return scrubPaths(keepAssign ? t.replace(/\b([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*\S+/g, (m, n) => secretName(n) ? `${n}=…` : m) : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
+  return scrubPaths(keepAssign ? hideSecretAssigns(t) : t.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=\S+/g, '$1=…'))
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<e-mail>')
     .replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '<secret>')
     .replace(new RegExp(`${SECRET_COLON}\\s*[:=]\\s*\\S+`, 'gi'), (m) => m.replace(/\s*[:=][\s\S]*$/, '=…'))

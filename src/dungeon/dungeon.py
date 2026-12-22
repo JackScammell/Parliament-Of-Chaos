@@ -8,6 +8,7 @@ Usage:
   dungeon.py plan   --in FILE --max-batch K
   dungeon.py check  --in PLAN_FILE --answer FILE --max-batch K
   dungeon.py files  --n N --in COMMENTS --tree TREE [--detect FILE]
+  dungeon.py empty  --in FILE
 
 Pure functions: no network, no git, no shell. Every value from outside (the
 label, the typed answer, the issue text) comes in as a JSON or text file, never
@@ -91,6 +92,38 @@ def refs(text: str, own: int) -> dict:
     depends = {int(m) for m in DEPENDS_RE.findall(text)}
     mentions = {int(m) for m in MENTION_RE.findall(text)} - depends
     return {"depends": sorted(depends - {own}), "mentions": sorted(mentions - {own})}
+
+
+HINT = ("To let `/chaos:quest` mark planned issues, set `dungeon_master.mark_planned: true` in the charter "
+        "(docs/quest.md, Dungeon master).")
+SHOWN = 20  # most unassigned issue numbers in the message
+
+
+def empty_text(data) -> str:
+    """The message for no candidates (#347). null = the call failed or did not run."""
+    need(isinstance(data, dict), "the input must be a JSON object")
+    label, exists, unassigned = data.get("label"), data.get("label_exists"), data.get("unassigned")
+    need(isinstance(label, str) and LABEL_RE.fullmatch(label) is not None, '"label" must be a label name')
+    need("label_exists" in data and (exists is None or isinstance(exists, bool)), '"label_exists" must be true, false or null')
+    need("unassigned" in data, 'the input needs "unassigned"')
+    if unassigned is not None:
+        int_list(unassigned, '"unassigned"')
+    head = "No open issues assigned to you carry the `%s` label" % label
+    if exists is False:
+        return "%s: the label does not exist in this repository. Make it, or set `dungeon_master.ready_label` in the charter. %s" % (head, HINT)
+    if exists is None:
+        return head + ". Could not check the label."
+    if unassigned is None:
+        return head + ". Could not check the unassigned issues."
+    nums = sorted(set(unassigned))
+    if not nums:
+        return "%s, and no unassigned open issue carries it. %s" % (head, HINT)
+    shown = ", ".join("#%d" % n for n in nums[:SHOWN])
+    if len(nums) > SHOWN:
+        shown += " and %d more" % (len(nums) - SHOWN)
+    one = len(nums) == 1
+    what = "1 open issue carries it but has no assignee" if one else "%d open issues carry it but have no assignee" % len(nums)
+    return "%s. %s: %s. Assign %s to yourself, then run this command again." % (head, what, shown, "it" if one else "them")
 
 
 def select(data: dict, limit: int) -> dict:
@@ -399,7 +432,7 @@ def check(data: dict, answer, max_batch: int) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dungeon.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("label", "refs", "select", "plan", "check"):
+    for name in ("label", "refs", "select", "plan", "check", "empty"):
         p = sub.add_parser(name)
         p.add_argument("--in", dest="infile", required=True)
         if name == "refs":
@@ -429,6 +462,9 @@ def run(a) -> int:
         if warning:
             print(warning, file=sys.stderr)
         print(value)
+        return 0
+    if a.cmd == "empty":
+        print(empty_text(load(a.infile)))
         return 0
     if a.cmd == "files":
         detect = detect_pattern(load(a.detect) if a.detect else None, a.own)

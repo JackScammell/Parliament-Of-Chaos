@@ -505,6 +505,7 @@ BOM_SCAN_GLOBS = (
     "commands/**/*.md",
     "commands/manifest.yaml",
     ".claude/rules/**/*.md",
+    "src/dungeon/*.md",
     ".claude-plugin/*.json",
     "hooks/hooks.json",
     "CHANGELOG.md",

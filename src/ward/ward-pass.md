@@ -12,7 +12,7 @@ All `ward.py` calls use `python3 "${CLAUDE_PLUGIN_ROOT}/src/ward/ward.py"` with 
 | `record --target <t> --in <file> --visibility <v> [--today YYYY-MM-DD]` | Merges the findings. Prints one action for each key: `raise`, `comment`, `check` or `wait`. `--today` is for tests only. |
 | `match --key <k> --issues <file>` | Prints the `ward` issue whose marker line covers the key, or `{}`. |
 | `body --key <k> [--new-only]` | Prints the Examples block and, as the last line, the hidden marker. |
-| `scrub --in <file> --out <file>` | Redacts a title or body file before a post. |
+| `scrub --in <file> --out <file> [--keep-assign]` | Redacts a title or body file before a post. `--keep-assign` keeps `name=value` unless the name is a secret name (#347). |
 | `link --key <k> --issue <n> --state open\|completed\|not_planned\|duplicate` | Links a key to an issue. `completed` needs `--closed-at`. `duplicate` takes `--to <m> --issues <file>`. |
 | `posted --key <k> --targets <t,...>` | Marks examples as posted, so a retry never posts them twice. |
 

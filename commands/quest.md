@@ -147,6 +147,9 @@ pull request branch cannot give itself merge rights.
      count as false.
    - `pr.skill`: text, else empty (plain `gh`).
    - `after.request_review`: a list of logins, else empty.
+   - `dungeon_master.mark_planned` (#347): step 9 marks planned issues only when
+     the value is exactly the boolean `true`. `dungeon_master.ready_label`: the
+     label that it adds.
 6. **No charter on the base branch.** Print:
    "This repository has no charter. Run `/chaos:setup-charter` to write one,
    or answer yes to continue with the safe defaults (no merge)."
@@ -166,11 +169,15 @@ pull request branch cannot give itself merge rights.
    3. If the base-branch charter does not set `merge.allowed: true`, set
       `charter_raw.merge.allowed = false`.
 
+   4. Replace the whole `dungeon_master` mapping of `charter_raw` with the
+      base-branch value. Remove it when the base charter has none.
+
    A local file cannot turn a merge on or loosen when a merge happens. All
    other keys, such as `bot.enabled`, `bot.max_rounds` and `review.*`, come
    from the local file on purpose: they change how the quest works, not when
    it merges. The script cannot tell which keys came from which file, so only
-   these three sub-steps keep the merge rules from the base branch.
+   the first three sub-steps keep the merge rules from the base branch.
+   Sub-step 4 keeps the ready label the same as in `/chaos:dungeon-master`.
    Print `pr.skill`, `merge.allowed` and `after.request_review` and ask the
    person to confirm. Any answer other than yes ends the command.
 8. If the number of issues is more than `batch.max_issues`, stop: "This run has
@@ -220,7 +227,9 @@ For each issue that is not skipped:
    comment from outside the trust list never counts: it was dropped in step 3.
    If two trusted plan comments disagree, use the highest `rev`. Keep
    `plan_comment_ids` (the ids of comment 1 and its Technical detail parts),
-   `plan_rev` and `plan_parts`.
+   `plan_rev` and `plan_parts`. Note the plan as "not reviewed" when line 2 of
+   plan comment 1 ends with the fixed text
+   `(from /chaos:roadmap-item-scope; not reviewed)`.
 
    **Draft plan.** A plan that stopped at the round limit is posted as a draft
    plan. Apply these rules before the `plan.detect` match:
@@ -538,6 +547,7 @@ the existing step numbers stable.
    | Open PR by the current user | Bot | `PR #<p>, branch <branch>` |
    | Remote branch, no PR | Build review loop, then Ship | `branch <branch>` |
    | Plan comment, no branch | Capture, then Build | `plan rev <k>, no branch` |
+   | Plan comment marked not reviewed, no branch | Capture, then Build | `plan rev <k> not reviewed, no branch` |
    | Accepted draft plan, no branch | Capture, then Build | `draft plan rev <k> accepted, no branch` |
    | Decisions comment, no plan | Plan | `decisions comment, no plan yet` |
    | Nothing | Inquisition, then Plan | `no plan, branch or PR yet` |
@@ -1239,6 +1249,19 @@ same for the whole run. Display only (#183).
    `<dir>/ward-findings.json` in one Bash call that starts with `umask 077;`, then follow
    `${CLAUDE_PLUGIN_ROOT}/src/ward/ward-pass.md` with the target `ward_target`.
    The main session runs it. A failure prints one line and does not stop the command.
+2b. **Mark planned issues** (#347). Do this after the ward pass, for each quest
+   that passes all of these rules:
+   1. Do this only for a quest whose final `result` is `planned`.
+   2. Skip a quest with a `waits` line: its parent needs a fix first.
+   3. Skip a quest with a pull request.
+   4. Do this only when the run was for plans only and no build follows: the run had `--plan-only`, or a session started every workflow by hand with `stop_after: 'plan'`.
+   5. Skip the item with `--dry-run` and `--sync-only`.
+   6. Skip a quest whose answers comment was not posted: its answers are not recorded.
+
+   Then follow the section "Mark as ready" of
+   `${CLAUDE_PLUGIN_ROOT}/src/dungeon/planned-issues.md`, with the issue folder
+   as the private folder. When a build follows in the same run, the issue gets a
+   pull request, and a second session could otherwise propose it while it builds.
 3. **Log the reviewer fallbacks.** Each quest has a `fallbacks` list: one
    `{ agent, stage, round }` entry for each grumpy reviewer that returned no
    result and ran again as `general-purpose`. Append one line for each entry
