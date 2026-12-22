@@ -5,7 +5,7 @@ repository has, then tests the change in the running app. `/chaos:quest` runs
 it inside its build loop; `/chaos:trial` runs it on its own.
 
 - One agent, the **scribe**, writes the **scroll**: the steps a user takes and
-  what the user must see. It reads only the issue and the plan, never the code.
+  what the user must see. It reads only the issue, the plan and the tester notes, never the code.
 - A second agent, the **tester**, follows the scroll in the running app. It
   records pass or fail for each step, with screenshots or output.
 - A fixed script, `src/trial/trial.sh`, starts and stops the app and runs the
@@ -21,6 +21,7 @@ it inside its build loop; `/chaos:trial` runs it on its own.
 - [The guard](#the-guard)
 - [The announced refusal](#the-announced-refusal)
 - [How a result counts](#how-a-result-counts)
+- [A wrong step](#a-wrong-step)
 - [The report file](#the-report-file)
 - [A failed check runs once more](#a-failed-check-runs-once-more)
 - [The pull request block](#the-pull-request-block)
@@ -57,7 +58,7 @@ The `trial` section of `.github/charter.yml`. Every key is optional. With no
 | `trial.user_paths` | `[]` | Paths with user-facing code. A change outside them gets checks only. Empty = every path. |
 | `trial.browser` | `auto` | `auto`, `playwright-mcp`, `playwright-cli` or `none`. |
 | `trial.screenshots` | `release` | `release` (the `chaos-trial` pre-release, shown in the pull request) or `local`. |
-| `trial.tester_notes` | `[]` | Notes for the tester, for example a test account. Made-up accounts only. |
+| `trial.tester_notes` | `[]` | Notes for the scribe and the tester, for example a test account. Made-up accounts only. |
 | `trial.max_steps` | `25` | The most steps in a scroll. |
 | `trial.docs_carry` | `true` | `/chaos:quest` (#225): a docs-only change after a passed trial runs no trial, and the pass carries to the new head. `false` (or any value other than `true`) runs the trial on every new head. See `docs/quest.md`, "A docs-only change". |
 
@@ -227,7 +228,7 @@ is not local, with the key name.
 | A check is killed, then fails or times out on the second run | Fail (`trial:check:<i>`, High) |
 | A check fails, then its second run is killed | Fail (`trial:check:<i>`, High) |
 | The `prepare` or `seed` command fails or times out | Fail (`trial:prepare`) |
-| A step fails (after one retry) | Fail (`trial:<id>`) |
+| A step fails (after one retry) | Fail (`trial:<id>`). In `/chaos:quest`, a reviewer can first agree that the step text was wrong (see "A wrong step") |
 | A step is blocked (`no-browser`, `not-isolated`, `external-redirect`, `sign-in`, `refused`, `tool-error`) | Fail (`trial:<id>`) |
 | The app is not ready | Fail (`trial:up`); its `app-down` steps add nothing |
 | The returned report does not match the checks, the scroll or the status line | Fail (`trial:report`) |
@@ -242,7 +243,25 @@ is not local, with the key name.
 | `/chaos:quest`: the change since the head of the last pass touches docs only (#225) | Pass, carried: no trial runs. The pull request block names the head the trial ran on. `docs/quest.md`, "A docs-only change", has the rules |
 | The trial ran on another head than the quest expected | Not a finding. The quest reads the head from git. Same head: the result stands. Moved head: one more run. Still different, or in sync or after: Blocked (check findings stay) |
 | The guard refused | Stop (`trial-refused`) |
+| `/chaos:quest`: a corrected step fails again | Stop (`trial-step-repeat`) |
 | The guard stops with an error (for example, a bad `trial.args` line) | Stop (`trial-guard-error`) |
+
+## A wrong step
+
+A scribe writes the steps without the code, so a step can ask for something that the app is right not to do (for example an exact message that the issue never gave). Before #370, such a step failed the trial in every round. `/chaos:quest` now has one path for it. `/chaos:trial` has no loop, so it has no such path.
+
+The scribe reads the tester notes of the charter (`trial.tester_notes`) and three rules: do not invent an account, do not guess an exact message, and do not write a step that waits for a scheduler.
+
+In the loop of a quest (a build, bot or bot-fix round, not the sync and after trials):
+
+1. A step has failed, or is blocked with the code `sign-in`. Another blocked code (for example `no-browser`) is not a fault of the step text. A trial with a `trial:report`, `trial:prepare`, `trial:up` or `trial:scroll` finding, a skipped, port-busy or head-blocked trial, or a trial with no report, cannot be trusted for this decision: no correction runs.
+2. The scribe proposes a new `action` and `expect` for the failed step, or none. The script keeps a text only when it is short (500 characters), differs from the old text, has no control character, and holds no address that the guard would refuse.
+3. A separate reviewer agrees only when the old text asks for something that the issue and the plan do not ask for, the files of the run show behaviour that meets the issue and the plan, the new text is not weaker and tests the same item, and the account has the same rights or fewer. In doubt it refuses.
+4. When it agrees, the script saves the new scroll to `scroll.json` (a temporary file, a rename, a read back and a comparison) and the trial runs once more in the same round. The old text and the new text go to `corrections` in `scroll.json`.
+5. A refusal, or no entry for the step, sends the failed step to the fixer as before. The quest asks once for each step in a run.
+6. When a corrected step fails again (in the same round, in a later round, or after a resume), the quest stops with `trial-step-repeat` and asks a person.
+
+A pull request with a corrected step is never merged by the quest, also when the charter allows an automatic merge. The same holds when the list of corrections cannot be read in full.
 
 ## The report file
 
@@ -352,6 +371,15 @@ block after each new trial. When a quest carries a pass to a docs-only head
 (#225), the first line reads "**Trial** on `<pass head>`, carried to `<new
 head>` (no trial ran on it: the change since touches docs only)"; the rows are
 those of the run on the pass head.
+
+When a step was corrected (see "A wrong step"), the block holds a line that starts
+with `Corrected:` right after the first line (or after the "skipped" line): "a
+reviewer agreed that these steps were wrong and the app was right. Check that no
+correction hides a bug. A person must merge this pull request." A table follows
+the step table: Step, Old action, New action, Old expect, New expect, Reason. The
+words `<!--` and `-->` in any cell show as text, so a step cannot end the block early.
+When the list of corrections could not be read in full, the line says so.
+`/chaos:quest-merge` reads the line and asks for a yes by name.
 
 The time column comes from the `TRIAL checks` line that `trial.sh status` prints
 before its last line, for example `TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:flaky:9`.
@@ -509,6 +537,10 @@ of the process), and it is safe to run twice.
    line is not a guard: only the status line counts and head protect the result.
 3. The scribe is told not to read the code, but it can. In `/chaos:trial` it
    runs in the repository folder.
+   A correction of a wrong step (`/chaos:quest`) depends on a reviewer agent that
+   judges text. It can agree to a text that hides a bug. For this reason a person
+   always merges a pull request with a corrected step. The quest asks once for
+   each step in a run.
 4. On a public repository, anyone can see the screenshots; the gates are the
    guard and the scan.
 5. One trial at a time in a run; a batch in mode `full` takes longer.
