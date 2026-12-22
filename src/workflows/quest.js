@@ -1176,6 +1176,15 @@ function waitNext(w, t, waitMinutes, elapsed) {
   return { next: slice, t: { used, slice, n, graced: !!t.graced || done, grace: done }, why: known ? '' : 'no run counts' }
 }
 
+// Step 4 of the bot-round push prompt: which re-run comment the agent posts. toFix and findings are counts.
+// #223: the bot skips a request for a head it already reviewed, so the plain comment is only for a new commit.
+function botRerunStep({ toFix, findings, reviewed, allLimited, comment }) {
+  const forced = `"${comment} --force"`
+  if (toFix && reviewed) return `4. Run git rev-parse HEAD. If it is not ${reviewed}, post a PR comment with exactly "${comment}". If it is ${reviewed}, ${allLimited ? 'post nothing and return posted_at null' : `post a PR comment with exactly ${forced}`}.`
+  if (toFix || !findings) return `4. Post a PR comment with exactly ${forced}. The bot reviews the same head again.`
+  return '4. Post no re-run comment: every finding is now a Known limit and there is no new commit. Return posted_at null.'
+}
+
 // #134: the script, not the wait agent, decides on the re-run comment. #327: it is allowed once for
 // each reason in a quest run (no run: reruns; a failed run: failReruns), only when both the GitHub count
 // and the script's own round count are below the cap. The max() stops a low count from a resumed run.
@@ -4025,12 +4034,7 @@ ${fence(open.map(f => ({ id: f.id, severity: f.severity, what: f.what, where: f.
     if (toFix.length) await stackSync(q)
     const tb = trialBlockStep(q, '3b. Replace')
     const fuBot = followUpsStep(q, true)
-    // #223: the bot skips a request for a head it already reviewed. Post the plain comment only for a new commit.
-    const forced = `"${C.bot.rerun_comment} --force"`
-    let rerunStep
-    if (toFix.length && reviewed) rerunStep = `4. Run git rev-parse HEAD. If it is not ${reviewed}, post a PR comment with exactly "${C.bot.rerun_comment}". If it is ${reviewed}, ${allLimited ? 'post nothing and return posted_at null' : `post a PR comment with exactly ${forced}`}.`
-    else if (toFix.length || !fs.length) rerunStep = `4. Post a PR comment with exactly ${forced}. The bot reviews the same head again.`
-    else rerunStep = '4. Post no re-run comment: every finding is now a Known limit and there is no new commit. Return posted_at null.'
+    const rerunStep = botRerunStep({ toFix: toFix.length, findings: fs.length, reviewed, allLimited, comment: C.bot.rerun_comment })
     const p = await timed(q, `${brief(q)}
 Bot round ${q.botRound} on PR #${q.pr}, branch ${q.branchName} in ${q.wt}.
 ${prStateStep(q, PUSH_STOP)}

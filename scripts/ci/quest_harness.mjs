@@ -52,7 +52,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
 const P = new Function(`${above}
-return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, cleanMergeOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, botClass, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, botRunsCommand, botRunsFilter, RUN_FAILED, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev }`)()
+return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, cleanMergeOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, botClass, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, botRunsCommand, botRunsFilter, RUN_FAILED, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, botRerunStep, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -4673,6 +4673,43 @@ cases_.push(['#183 budget cost: the quest cost limit stops mid-run', async () =>
   const qr = rr.q(1)
   check('budget cost: the run cost limit stops the quest at the build check', !rr.has(/#1 worktree$/) && qr.result === 'budget' && qr.detail.limit === 'run-usd', [qr, rr.calls.map(c => c.label)])
   check('budget cost: the line names the run cost limit and budget.max_usd only', /the run cost limit \(\$\d+\.\d\d\)/.test(qr.line) && /raise budget\.max_usd in/.test(qr.line) && !/max_usd_per_quest/.test(qr.line), qr.line)
+}])
+cases_.push(['#280 budget cost: review.extra_angles count in the round reserve', async () => {
+  const base = await run(ONE, {}, [], { call_usd: CU183 })
+  // Just above the plan cost plus the build start with no extra angles. Extra angles of stage build leave the plan calls as they are.
+  const max = base.q(1).agents.stages.plan.usd + P.mixUsd(BUILD_MIX_(MIX_()), CU183) + 0.5
+  const extra_angles = ['one', 'two'].map(k => ({ key: k, role: `${k} reader`, angle: 'Read the diff', stage: 'build' }))
+  const none = await run(ONE, { budget: { max_usd_per_quest: max } }, [], { call_usd: CU183 })
+  const two = await run(ONE, { budget: { max_usd_per_quest: max }, review: { extra_angles } }, [], { call_usd: CU183 })
+  check('#280 reserve: with no extra angles the build starts its worktree', none.has(/#1 worktree$/), [none.q(1).result, none.q(1).detail])
+  check('#280 reserve: with two extra angles the quest stops on quest-usd before the worktree', !two.has(/#1 worktree$/) && two.has(/#1 plan: post$/) && two.q(1).result === 'budget' && two.q(1).detail.limit === 'quest-usd', [two.q(1).result, two.q(1).detail, two.calls.map(c => c.label)])
+}])
+cases_.push(['#325 a reviewer that crashes after the time limit is not retried (plan stage)', async () => {
+  // The quest clock moves with the stamps of an agent answer. Issue #2 moves it past the limit while a plan reviewer of #1 runs.
+  let started, moved
+  const reviewerStarted = new Promise(res => { started = res })
+  const clockMoved = new Promise(res => { moved = res })
+  const r = await run([{ n: 1 }, { n: 2 }], { budget: { max_minutes: 30 } }, [
+    [/#2 plan: planner$/, async () => {
+      await reviewerStarted
+      setTimeout(moved, 0)
+      return { files: ['src/b.js'], open_questions: 0, kind: 'code', started_at: '2026-01-01T09:00:00Z', at: '2026-01-01T09:40:00Z' }
+    }],
+    [/#1 plan r1: correctness$/, async () => { started(); await clockMoved; throw new Error('reviewer died') }],
+  ])
+  const c = r.q(1).crashes
+  check('#325 one call of the reviewer', r.count(/#1 plan r1: correctness( \(.*\))?$/) === 1, r.calls.map(x => x.label))
+  check('#325 the crash is recorded as not retried', c.length === 1 && c[0].retried === false, c)
+  check('#325 the quest stops on time', r.q(1).result === 'time', [r.q(1).result, r.q(1).detail])
+  check('#325 the line says crashed, not retried (time limit)', /crashed, not retried \(time limit\)/.test(r.q(1).line), r.q(1).line)
+}])
+cases_.push(['#288 botRerunStep: the four branches', async () => {
+  const S = o => P.botRerunStep(Object.assign({ toFix: 1, findings: 1, reviewed: H1, allLimited: false, comment: '/review' }, o))
+  check('#288 a new commit gets the plain comment, the same head the forced one', S({}) === `4. Run git rev-parse HEAD. If it is not ${H1}, post a PR comment with exactly "/review". If it is ${H1}, post a PR comment with exactly "/review --force".`, S({}))
+  check('#288 all limited: the same head gets no comment', S({ allLimited: true }).endsWith(`If it is ${H1}, post nothing and return posted_at null.`), S({ allLimited: true }))
+  check('#288 an unknown reviewed commit with a finding to fix gives the forced comment', S({ reviewed: '' }) === '4. Post a PR comment with exactly "/review --force". The bot reviews the same head again.', S({ reviewed: '' }))
+  check('#288 no findings gives the forced comment', S({ toFix: 0, findings: 0 }) === S({ reviewed: '' }), S({ toFix: 0, findings: 0 }))
+  check('#288 every finding a Known limit: no comment', S({ toFix: 0 }).startsWith('4. Post no re-run comment'), S({ toFix: 0 }))
 }])
 cases_.push(['#183 budget cost: no usable prices turn the limit off, with a warning at launch', async () => {
   const at0 = (r, re) => { const i = r.log.findIndex(l => re.test(l)); return i >= 0 && r.logAt[i] === 0 }

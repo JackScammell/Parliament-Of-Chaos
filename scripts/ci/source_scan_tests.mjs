@@ -69,6 +69,15 @@ cases_.push(['#262: call_scan.mjs reads strings, comments, regex and templates',
     check(`#262 scan: unterminated ${JSON.stringify(bad)} ends not ok`, r.ok === false && r.end !== null && r.masked === null, r)
   }
 }])
+cases_.push(['#289: call_scan.mjs reads a class body and a labelled block as an object (documented limit)', async () => {
+  // Update the header of call_scan.mjs and these checks when the limit is fixed.
+  // A labelled block cannot be an argument in real code; the scanner does not parse, so this text shows how it reads one.
+  for (const [name, src] of [['class body', 'runCodeAgent(q, class { x = builderOpts(a) })'], ['labelled block', 'runCodeAgent(q, done: { builderOpts(a) })']]) {
+    const r = callScan(src)
+    check(`#289 scan: known limit, a ${name} is read as an object, so receiverAt looks through it`, r.ok && r.receiverAt(src.indexOf('builderOpts')) === 'runCodeAgent', [r.end, r.receiverAt(src.indexOf('builderOpts'))])
+    check(`#289 scan: a ${name} around builderOpts( gives no receiver`, r.sites.length === 1 && r.sites[0].receiver === null, r.sites)
+  }
+}])
 for (const [name, fn] of cases_) {
   try { await fn() } catch (e) { failures++; cases++; console.log(`FAIL ${name}: threw ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`) }
 }
