@@ -501,8 +501,9 @@ summary, the cost line, the prices and the quest logs. Do not use it with `--seq
   answers comment on each issue that has them. It accepts no lexicon term. It does not accept
   defaults for an external issue (`--allow-external`), and it never accepts a draft plan.
 - The posted answers have no live links. A bare URL becomes `[link]`, and a markdown link keeps
-  only its text. Control characters and hidden characters are removed. The full text stays in the
-  plan comment.
+  only its text. An HTML tag or a character reference (for example `&commat;`) stays visible as
+  text and has no effect. Control characters and hidden characters are removed. The full text stays
+  in the plan comment.
 - The result line gives numbers. With charter `plan.open_questions: build_on_defaults`, an example
   is `plan ready; open questions: 3; used the default: 2; no answer: 1`. With `stop` (the default),
   a question with no answer gives `needs answers: plan posted with 1 open question; used the
@@ -510,9 +511,8 @@ summary, the cost line, the prices and the quest logs. Do not use it with `--seq
 
 **Build later.** Run `/chaos:quest <n>`. It starts at Capture and reads the answers comment, so it
 does not ask the accepted questions again. A pull request that used accepted defaults waits for a
-person to merge it. After the pull request is open, the `chaos:quest defaults` block in its body
-counts: when a person deletes the block, the quest can merge the pull request. The same is true for
-a pull request that a person opened by hand with no block. The command sends the number of accepted
+person to merge it. This is also true when a person deletes the `chaos:quest defaults` block from its
+body, or opens the pull request by hand with no block. The command sends the number of accepted
 defaults to the script as `accepted_defaults`. A call with no such key does not block the merge: the
 run only prints a warning.
 

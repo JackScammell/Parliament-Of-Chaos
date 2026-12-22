@@ -804,9 +804,8 @@ Only the issues that were not skipped or parked go into `issues`.
 without `--plan-only` and `--accept-defaults`. Read it from `<dir>/issue.json`
 (trusted comments only) with this `jq` program. When it prints `null`, prints
 nothing or fails, send `null`: the script then keeps the merge for a person.
-When a pull request is already open, the marker in its body counts first: a read of
-"no marker" with a count above 0 or `null` still allows the merge, because a person can
-delete the block.
+A count above 0 or `null` always keeps the merge for a person, also when the body of
+an open pull request has no marker.
 Every workflow of an issue gets the same value.
 
 ```jq
