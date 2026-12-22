@@ -589,8 +589,9 @@ the existing step numbers stable.
    `--plan-only` (a plan-only run builds nothing). With
    `--dry-run` it prints too, as a part of the Step 7b block.
    1. Make one entry `{ n, start, files }` for each quest that steps 3–5 did not
-      skip or stop and whose start is not "nothing". `start` is `plan`, `capture`,
-      `review` or `bot`.
+      skip or stop and that has a start stage. A quest whose Start column says
+      "nothing" (item 5) has no start stage: leave it out of the input. `start` is
+      `plan`, `capture`, `review` or `bot`. The helper refuses any other value.
    2. Take `files` only from the trusted plan comment of the issue: the paths that
       the plan says it changes, adds or deletes (the Files table when there is
       one). Leave out a path that the plan only mentions, says does not change, or

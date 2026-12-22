@@ -5764,6 +5764,38 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
     check('#171 sharedPaths: no file list shares nothing', P.sharedPaths({ files: null }, { files: ['a.js'] }, []).length === 0 && P.sharedPaths({ files: [] }, { files: [] }, []).length === 0)
     check('#171 groupQuests: the #156 cases still group the same way', gnums(gq([['x'], ['x', 'y'], ['y']])) === '[[1,2,3]]' && gnums(gq([['CHANGELOG.md'], ['CHANGELOG.md']])) === '[[1],[2]]')
   }])
+  // #350: two rule sets exist. Where the documentation and merges-off rules do not apply, they must agree.
+  cases_.push(['#350 orderPlan and groupQuests agree where the batch-only rules do not apply', async () => {
+    const { orderPlan } = await import('../../src/workflows/quest_batch.mjs')
+    const APPEND = ['list.txt']
+    const paths = [['a.js'], ['b.js'], ['a.js', 'b.js'], ['./a.js', 'c.js'], ['CHANGELOG.md', 'd.js'], ['list.txt'], ['c.js'], null]
+    const bad = []
+    for (const x of paths) for (const y of paths) for (const z of paths) {
+      const issues = [x, y, z].map((files, i) => ({ n: i + 1, files }))
+      const opts = { appendOnly: APPEND }
+      // --parallel: no issue waits in either one.
+      const par = orderPlan(issues, { ...opts, mode: 'parallel' })
+      if (par.some(o => o.stack_on !== null || o.waits_for.length || o.after !== null) || P.groupQuests(issues, { ...opts, parallel: true }).groups.length !== 3) bad.push({ rule: 'parallel', x, y, z })
+      const groups = P.groupQuests(issues, opts).groups.map(g => g.map(q => q.n))
+      if (issues.every(i => i.files)) {
+        // The issues that the parents connect are the groups of groupQuests, with merges on and off.
+        for (const mergeAllowed of [true, false]) {
+          let sets = []
+          for (const o of orderPlan(issues, { ...opts, mergeAllowed })) {
+            const linked = sets.filter(g => g.some(n => o.parents.includes(n)))
+            sets = sets.filter(g => !linked.includes(g)).concat([linked.flat().concat(o.n)])
+          }
+          const norm = l => JSON.stringify(l.map(g => [...g].sort()).sort())
+          if (norm(sets) !== norm(groups)) bad.push({ rule: 'groups', mergeAllowed, x, y, z })
+        }
+      } else {
+        // Merges on and a plan with no file list: one chain, in the same order.
+        const chain = orderPlan(issues, { ...opts, mergeAllowed: true })
+        if (JSON.stringify([chain.map(o => o.n)]) !== JSON.stringify(groups) || chain.some((o, k) => o.after !== (k ? chain[k - 1].n : null))) bad.push({ rule: 'no file list', x, y, z })
+      }
+    }
+    check('#350 both rule sets agree on every combination', bad.length === 0, bad.slice(0, 3))
+  }])
 }
 
 // ---------- #297: sibling syncs and --sync-only ----------
