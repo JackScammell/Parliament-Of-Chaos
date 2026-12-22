@@ -465,6 +465,7 @@ function recordCmd(file, n, { output, error, closed }) {
   let result = { result: 'error' }
   if (!error) {
     const path = resolve(output)
+    checkOwn(path, '--output', 'file')
     if (state.flows.some(f => f.output !== undefined && real(f.output) === real(path))) throw new Error('--output is a file that another flow already names')
     let data = readJson(path, '--output')
     if (data && data.result && typeof data.result === 'object') data = data.result

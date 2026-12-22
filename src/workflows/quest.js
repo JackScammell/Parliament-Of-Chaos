@@ -501,14 +501,27 @@ function secretName(n) {
 const SECRET_CAPS = /^(?![A-Z0-9]*(?:MONKEY|HOTKEY|TURKEY|DONKEY|JOCKEY|HOCKEY|WHISKEY|LOCKEY)S?$)[A-Z0-9]*(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|KEY)S?$/
 // Narrower than SECRET_WORD on purpose: key: and auth: occur in normal prose. It has no word boundary, so it also cuts glued names such as GITHUBTOKEN=x that secretName() misses.
 const SECRET_COLON = '(?:password|pwd|secret|token|api[_-]?key)'
-// The match of a name stops before its value, so a name inside a value (--env=DB_PASS=x) is tested too.
+// The match of a name stops before its value, so a name inside a value (--env=DB_PASS=x) is tested too. In a chain on one line (token = API_KEY = x), the whole chain goes.
 function hideSecretAssigns(t) {
   let out = '', pos = 0
   for (const m of t.matchAll(/\b([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?=\S)/g)) {
     if (m.index < pos || !secretName(m[1])) continue
     const end = m.index + m[0].length
     out += `${t.slice(pos, m.index)}${m[1]}=…`
-    pos = end + t.slice(end).match(/^\S+/)[0].length
+    const value = /\S+/y
+    value.lastIndex = end
+    let v = value.exec(t)[0]
+    pos = value.lastIndex
+    for (;;) {
+      // "API_KEY= x": the = is glued to the name, so only blanks come before the next value.
+      const g = v.match(/(?<![A-Za-z0-9_-])([A-Za-z_][A-Za-z0-9_-]*)=$/)
+      const next = g && secretName(g[1]) ? /(?:[ \t]*=[ \t]*|[ \t]+)(\S+)/y : /[ \t]*=[ \t]*(\S+)/y
+      next.lastIndex = pos
+      const n = next.exec(t)
+      if (!n) break
+      v = n[1]
+      pos = next.lastIndex
+    }
   }
   return out + t.slice(pos)
 }
@@ -2393,7 +2406,7 @@ const DEF_READ = '<!-- chaos:quest defaults'
 const fuSafe = t => String(t).replace(/@/g, '@\u200b').replace(/`/g, "'")
 const noteOne = t => one(fuSafe(t))
 // Planner text with no control or format characters (bidi, zero width) and no link. A markdown link or image keeps its
-// text, a bare URL becomes [link], and an HTML tag is not live. It runs before scrubText, so a hidden character cannot
+// text, a bare URL becomes [link], and an HTML tag or character reference is not live. It runs before scrubText, so a hidden character cannot
 // split a secret.
 const plainText = t => String(t || '')
   .replace(/(?![\t\n\v\f\r])\p{Cc}|\p{Cf}/gu, '')
@@ -2401,6 +2414,7 @@ const plainText = t => String(t || '')
   .replace(/<?(?<![a-z])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]+>?/gi, '[link]')
   .replace(/\]\(/g, '] (')
   .replace(/<(?=[a-z\/])/gi, '<\u200b')
+  .replace(/&(?=#|[a-z][a-z0-9]*;)/gi, '&\u200b')
 // Text from the planner came from untrusted issue text: no live mention, no closing reference, no local path or secret.
 const defaultOne = (q, t) => noteOne(scrubText(q, plainText(t))).replace(/#(?=\d)/g, '#\u200b')
 // #345: an answers comment that --accept-defaults wrote holds this marker on its second line.
@@ -3142,12 +3156,14 @@ Also return questions (each unanswered open question of the plan comments named 
   q.roundLimit = q.pr ? r.round_limit !== false : false
   q.isDraft = r.is_draft === true
   q.botHead = typeof r.bot_head === 'string' ? r.bot_head : ''
-  // #172: with a PR, the marker in the PR body is the source of truth. The guard fails closed under build_on_defaults.
+  // #172: with a PR, the marker in the PR body is the source of truth, except after accepted defaults (#345). The guard fails closed under build_on_defaults.
   if (q.pr) {
     const bod = failClosed(q)
     q.defaultsBlock = bod ? r.built_on_defaults !== false : r.built_on_defaults === true
     q.defaultsUnread = q.defaultsBlock && r.built_on_defaults !== true
     q.builtOnDefaults = r.built_on_defaults === false ? 0 : (r.built_on_defaults === true && Number.isInteger(r.defaults_count) ? r.defaults_count : null)
+    // #345: accepted defaults keep the merge for a person, also when the body has no marker (a PR opened by hand, or a lost block).
+    if (q.acceptedBefore !== 0 && r.built_on_defaults === false) setDefaults(q)
     // #314: this read overwrote the guard, so set it again when the marker was never confirmed and is not there.
     if (q.defaultsUnconfirmed && r.built_on_defaults !== true) { q.defaultsBlock = true; q.defaultsUnread = true; q.builtOnDefaults = null }
   } else if (C.plan.open_questions === 'build_on_defaults') {

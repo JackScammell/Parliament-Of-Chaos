@@ -163,6 +163,34 @@
   {
    "input": "a=b=timeout=30",
    "expected": "a=b=timeout=30"
+  },
+  {
+   "input": "token = API_KEY = hunter2",
+   "expected": "token=…"
+  },
+  {
+   "input": "self.token = self.api_key = \"abc\"",
+   "expected": "self.token=…"
+  },
+  {
+   "input": "token = API_KEY= hunter2 app",
+   "expected": "token=… app"
+  },
+  {
+   "input": "token = API_KEY = DB_PASS = hunter2",
+   "expected": "token=…"
+  },
+  {
+   "input": "self.token = self.token= hunter2 app",
+   "expected": "self.token=… app"
+  },
+  {
+   "input": "token = self.token= \"abc\"",
+   "expected": "token=…"
+  },
+  {
+   "input": "token=abc\n===\nTitle",
+   "expected": "token=…\n===\nTitle"
   }
  ]
 }

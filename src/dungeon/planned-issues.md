@@ -138,8 +138,8 @@ Do these steps in this order:
    Build the marker only from checked values: the item name (the rule above), and `rev` and `parts` as whole
    numbers. Never scrub a file that holds the marker. Stop with one line when line 1 is not the exact marker.
 4. Print the final files exactly as they will be posted. List each `<address>`, each `=…` and each changed
-   `@name` in them, so the person can put that value in words or answer no. After a change, start again at
-   step 1.
+   `@name` in them, so the person can put that value in words or answer no. Also list each `name=value` that
+   stayed: `--keep-assign` hides a value only for a secret name. After a change, start again at step 1.
 5. Name the target repository and its visibility in the question
    (`gh repo view --json nameWithOwner,visibility`).
 6. After a yes, post only those files, with `--title "$(cat <title-file>)"` and `--body-file`. The only
