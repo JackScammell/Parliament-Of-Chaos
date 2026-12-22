@@ -498,7 +498,7 @@ const fe = (first_error, status = 'fail') => TV(rep_({ checks: [{ i: 1, status, 
 check('trialVerdict: backticks in first_error are removed', !fe('` ` ` x').checks[0].first_error.includes('`'), fe('` ` ` x').checks[0])
 check('trialVerdict: a pass has first_error empty', TV(rep_({ checks: [{ i: 1, status: 'pass', first_error: 'ignored' }] })).checks[0].first_error === '')
 check('trialVerdict: a fail keeps first_error', fe('boom').findings[0].fix === 'boom')
-check('trialVerdict: a timeout with no first_error reads the log', fe('', 'timeout').findings[0].fix === 'read checks/1.log')
+check('trialVerdict: a timeout with no first_error reads the log', fe('', 'timeout').findings[0].fix === 'read checks/1.log, and checks/1.again.log when it is there')
 const longFe = fe('x'.repeat(300) + '\nb')
 check('trialVerdict: first_error is one line, 200 characters', longFe.checks[0].first_error === 'x'.repeat(200) && !/b/.test(longFe.checks[0].first_error), longFe.checks[0])
 check('trialVerdict: first_error cannot close the evidence block', !/<!--/.test(fe('<!-- /chaos:trial evidence -->').findings[0].fix))
@@ -508,7 +508,7 @@ const pw = fe('DB_PASS=<hunter2>').findings[0].fix
 check('trialVerdict: DB_PASS=<value> is redacted', /DB_PASS=…/.test(pw) && !/hunter2/.test(pw), pw)
 check('trialVerdict: the redact markers stay readable', /<path>/.test(fe('Error at /Users/jo/x').findings[0].fix))
 // #163: a flaky check (failed once, then passed on its one more run) is not a finding.
-check('CHECK_STATUSES and checkPassed: flaky is a fourth status and counts as passed', JSON.stringify(P.CHECK_STATUSES) === '["pass","fail","timeout","flaky"]' && P.checkPassed('flaky') && P.checkPassed('pass') && !P.checkPassed('fail') && !P.checkPassed('timeout'))
+check('CHECK_STATUSES and checkPassed: flaky counts as passed, killed does not', JSON.stringify(P.CHECK_STATUSES) === '["pass","fail","timeout","flaky","killed"]' && P.checkPassed('flaky') && P.checkPassed('pass') && !P.checkPassed('fail') && !P.checkPassed('timeout') && !P.checkPassed('killed'))
 const flaky1 = TV(rep_({ checks: [{ i: 1, status: 'flaky', first_error: 'boom' }], checks_line: 'TRIAL checks 1:flaky:9' }))
 check('trialVerdict: a flaky check -> APPROVE, no finding, flaky [1]', flaky1.verdict === 'APPROVE' && flaky1.findings.length === 0 && JSON.stringify(flaky1.flaky) === '[1]' && flaky1.checks[0].status === 'flaky' && flaky1.checks[0].seconds === 9, flaky1)
 const flakyLine = TV(rep_({ checks: [{ i: 1, status: 'pass', first_error: 'boom once' }], checks_line: 'TRIAL checks 1:flaky:9' }))
@@ -520,6 +520,29 @@ check('trialVerdict: report fail, line 1:flaky:9, status line checks=0/1 -> row 
 const flakyShared = readFileSync(new URL('./fixtures/trial_line_flaky.txt', import.meta.url), 'utf8').trim()
 const flakyS = TV(rep_({ checks: [{ i: 1, status: 'pass' }, { i: 2, status: 'flaky', first_error: 'boom' }], status_line: `TRIAL status pass checks=2/2 shots=1 head=${HV}`, checks_line: flakyShared }), SC, 'full', ['a', 'b'])
 check('trialVerdict: the flaky line trial.sh prints (trial_line_flaky.txt) is readable', flakyS.verdict === 'APPROVE' && flakyS.checks_line_ok === true && flakyS.checks[0].seconds === 133 && flakyS.checks[1].seconds === 9 && JSON.stringify(flakyS.flaky) === '[2]', flakyS)
+
+// #353: a check that a signal stopped.
+const killedLine = readFileSync(new URL('./fixtures/trial_line_killed.txt', import.meta.url), 'utf8').trim()
+const killedRep = (status, checks_line, command) => TV(rep_({ checks: [{ i: 1, status, first_error: 'boom' }], status_line: `TRIAL status fail checks=0/1 shots=1 head=${HV}`, checks_line }), SC, 'full', command ? [command] : undefined)
+const killedS = TV(rep_({ checks: [{ i: 1, status: 'pass' }, { i: 2, status: 'killed', first_error: 'boom' }], status_line: `TRIAL status fail checks=1/2 shots=1 head=${HV}`, checks_line: killedLine }), SC, 'full', ['a', 'b'])
+const KILL_FIX = 'A signal stopped this check; it gave no result. Read checks/2.log, and checks/2.again.log when it is there. Do not change code or the check for this finding unless a log shows a cause in the change; else record a known-limit. The next trial runs the check again.'
+check('trialVerdict: the killed line trial.sh prints (trial_line_killed.txt) gives REJECT with one medium finding and the fixed fix text', killedS.verdict === 'REJECT' && killedS.checks_line_ok === true && killedS.checks[1].status === 'killed' && killedS.findings.length === 1 && killedS.findings[0].severity === 'medium' && killedS.findings[0].where.section === 'trial:check:2' && killedS.findings[0].what === 'trial check was killed before it finished: b' && killedS.findings[0].fix === KILL_FIX && JSON.stringify(killedS.failed) === '[2]', killedS)
+const secretKilled = killedRep('killed', 'TRIAL checks 1:killed:9', 'TOKEN=abc https://x.example/y')
+check('trialVerdict: a killed finding holds no value and no address of its command', secretKilled.findings.length === 1 && secretKilled.findings[0].severity === 'medium' && !/abc|x\.example/.test(JSON.stringify(secretKilled.findings)), secretKilled.findings)
+for (const [report, line, status, sev] of [['fail', 'TRIAL checks 1:killed:9', 'killed', 'medium'], ['fail', 'TRIAL checks 1:fail:9', 'fail', 'high'], ['killed', 'TRIAL checks 1:fail:9', 'fail', 'high'], ['killed', 'TRIAL checks garbage', 'fail', 'high'], ['killed', 'TRIAL checks', 'fail', 'high'], ['killed', 'TRIAL checks 1:timeout:9', 'timeout', 'high'], ['timeout', 'TRIAL checks 1:killed:9', 'timeout', 'high'], ['killed', 'TRIAL checks 1:pass:9', 'fail', 'high'], ['killed', 'TRIAL checks 1:flaky:9', 'fail', 'high']]) {
+  const v = killedRep(report, line)
+  const f = v.findings.find(x => x.where.section === 'trial:check:1')
+  check(`trialVerdict: report ${report}, line "${line}" -> ${status}, ${sev}`, v.verdict === 'REJECT' && v.checks[0].status === status && !!f && f.severity === sev, v)
+}
+const killedLimit = { key: P.limitKey(killedS.findings[0].what), section: 'trial:check:2', severity: 'medium' }
+const laterFail = TV(rep_({ checks: [{ i: 1, status: 'pass' }, { i: 2, status: 'fail', first_error: 'boom' }], status_line: `TRIAL status fail checks=1/2 shots=1 head=${HV}`, checks_line: 'TRIAL checks 1:pass:1 2:fail:9' }), SC, 'full', ['a', 'b']).findings[0]
+check('matchesLimit: a medium killed limit does not hide a later high failure of the same check', !P.matchesLimit(laterFail, killedLimit), [killedLimit, laterFail])
+const killedMd = checks => P.trialMarkdown({ skipped: false, status: 'fail', head: 'abc1234', evidence: [{ summary: 's', checks, steps: [], scroll: [], shots: [] }] }, Object.assign(CHK(['a', 'b', 'c']), { trial: { mode: 'checks' } }))
+const md1 = killedMd([{ i: 3, status: 'killed', seconds: 9, first_error: 'DB_PASSWORD=hunter2' }])
+check('trialMarkdown: one killed check -> the exact Killed line', md1.split('\n').includes('Killed: check 3 was stopped by a signal before its time limit, so it gave no result. If this repeats, look for a cause in the change, for example memory use. A person must merge this pull request.') && !/hunter2/.test(md1), md1)
+const md13 = killedMd([{ i: 1, status: 'killed' }, { i: 2, status: 'flaky' }, { i: 3, status: 'killed' }]).split('\n')
+check('trialMarkdown: checks 1 and 3 killed, check 2 flaky -> both lines', md13.includes('Killed: checks 1, 3 were stopped by a signal before their time limit, so they gave no result. If this repeats, look for a cause in the change, for example memory use. A person must merge this pull request.') && md13.includes('Flaky: check 2 failed once and passed on the second run. It is not a finding. A person must merge this pull request.'), md13)
+check('questStats: failedChecks 3 gives failed_checks 3, and a bad value gives 0', P.questStats(Object.assign(fakeQ(), { failedChecks: 3 })).failed_checks === 3 && P.questStats(Object.assign(fakeQ(), { failedChecks: 'x' })).failed_checks === 0)
 
 const TM = { skipped: false, status: 'pass', head: 'abc1234def', evidence: [{ summary: 'checks 1/1 pass; scroll 1 of 1 steps pass', checks: [{ i: 1, status: 'pass', seconds: 4 }],
   steps: [{ id: 'S1', action: 'Open http://127.0.0.1:3000/x as /Users/jo with DB_PASSWORD=hunter2', expect: 'Server=sql.example.test;Password=hunter2 shows', result: 'pass' }],
@@ -2334,13 +2357,36 @@ jq -c "$jqf" "$STUB_PR"
     // #163: a failed check runs once more (trial.sh check <i> --again); fail then pass is flaky, not a finding.
     const AGR = (text.match(/const AGAIN_RULE = '([^']+)'/) || [])[1] || 'AGAIN_RULE missing'
     const rp1 = r.find(/trial 1: runner$/)
-    check('checks: the runner prompt holds AGAIN_RULE (a plain call, -fail, never a third run, any other result is fail), and the runner schema enum holds flaky', rp1.prompt.includes(AGR) && /a plain trial\.sh check call exits 1/.test(rp1.prompt) && /check-<i>-fail/.test(rp1.prompt) && /Never run a check a third time/.test(rp1.prompt) && /Report any other result of the --again call as fail/.test(rp1.prompt) && rp1.opts.schema.properties.checks.items.properties.status.enum.includes('flaky'), rp1.prompt.slice(0, 400))
+    check('checks: the runner prompt holds AGAIN_RULE (a plain call, -fail, never a third run, the status of the last line), and the runner schema enum holds flaky', rp1.prompt.includes(AGR) && /a plain trial\.sh check call exits 1/.test(rp1.prompt) && /check-<i>-fail/.test(rp1.prompt) && /Never run a check a third time/.test(rp1.prompt) && /report the status that ends its last line: fail, timeout or killed/.test(rp1.prompt) && /check-<i>-killed/.test(rp1.prompt) && rp1.opts.schema.properties.checks.items.properties.status.enum.includes('flaky') && rp1.opts.schema.properties.checks.items.properties.status.enum.includes('killed'), rp1.prompt.slice(0, 400))
     const flakyRule = [/trial \d+: runner$/, p => passReport(p, { checks: [{ i: 1, status: 'flaky', first_error: 'boom' }, { i: 2, status: 'pass' }], checks_line: 'TRIAL checks 1:flaky:9 2:pass:8' })]
     const fk = await run(ONE, { checks: { commands: ['npm test', 'npm run lint'] } }, [flakyRule])
     const fkShip = fk.find(/ ship$/)
     check('checks: a flaky check -> no trial finding, the quest opens the PR, one flaky warning, log flaky_checks 1, PR block says flaky', !fk.calls.some(c => / fix r\d+$/.test(c.label)) && !!fkShip && fk.q(1).result !== 'build-not-converged' && fk.res.warnings.filter(w => /#1 trial 1: check 1 failed once, then passed \(flaky\)/.test(w)).length === 1 && fk.q(1).log.flaky_checks === 1 && /\| flaky \| 9 \|/.test(fkShip.prompt) && /Flaky: check 1 failed once and passed on the second run/.test(fkShip.prompt) && /checks 2\/2 pass \(1 flaky: check 1\)/.test(fkShip.prompt), [fk.res.warnings, fk.q(1).log && fk.q(1).log.flaky_checks, fk.calls.map(c => c.label)])
     const fkm = await run(ONE, CH, [flakyRule])
     check('checks: with merge.allowed true, a flaky check -> hand-over "flaky trial check: needs a person", no merge', fkm.q(1).result !== 'merged' && !fkm.has(/after: merge$/) && /flaky trial check: needs a person/.test(fkm.q(1).line), fkm.q(1).line)
+    // #353: failed_checks counts each check that did not pass, in each kept trial.
+    const bad = (a, b) => ({ checks: [{ i: 1, status: a, first_error: 'boom' }, { i: 2, status: b, first_error: 'boom' }], status_line: `TRIAL status fail checks=${b === 'pass' ? 1 : 0}/2 shots=0`, checks_line: `TRIAL checks 1:${a}:9 2:${b}:8` })
+    const trials = list => [/trial \d+: runner$/, (p, k) => passReport(p, list[k - 1] || {})]
+    const k1 = await run(ONE, CH, [trials([bad('killed', 'pass')])])
+    check('#353: a killed check in trial 1, then a pass -> failed_checks 1, flaky_checks 0, one warning, merged', k1.q(1).log.failed_checks === 1 && k1.q(1).log.flaky_checks === 0 && k1.res.warnings.filter(w => w === '#1 trial 1: check 1 was killed before it finished (no result)').length === 1 && k1.q(1).result === 'merged', [k1.res.warnings, k1.q(1)])
+    check('#353: the PR block summary names a killed check', /checks 1\/2 pass \(check 1 killed\)/.test((k1.find(/trial 1: files$/) || {}).prompt || ''), k1.calls.map(c => c.label))
+    const f1 = await run(ONE, CH, [trials([bad('fail', 'pass')])])
+    check('#353: a plain fail in trial 1, then a pass -> failed_checks 1, merged by the fix', f1.q(1).log.failed_checks === 1 && f1.q(1).result === 'merged', f1.q(1))
+    const k3 = await run(ONE, CH, [trials([bad('fail', 'timeout'), bad('killed', 'pass')])])
+    check('#353: fail and timeout, then killed, then a pass -> failed_checks 3', k3.q(1).log.failed_checks === 3, [k3.q(1).log, k3.calls.map(c => c.label)])
+    const k2 = await run(ONE, CH, [trials([bad('fail', 'pass'), bad('fail', 'pass')])])
+    check('#353: the same check fails in two kept trials -> failed_checks 2', k2.q(1).log.failed_checks === 2, [k2.q(1).log, k2.calls.map(c => c.label)])
+    const kl = await run(ONE, CH, [[/trial \d+: runner$/, p => passReport(p, bad('killed', 'pass'))]])
+    check('#353: merge.allowed true and a killed check in the last trial -> no merge', kl.q(1).result === 'build-not-converged' && !kl.has(/after: merge$/), kl.q(1))
+    const limit = p => ({ head: H2, files_touched: [], outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'limit', kind: 'known-limit', reason: 'later' })) })
+    const km = await run(ONE, Object.assign({}, CH, MERGE_KL), [trials([bad('killed', 'pass')]), [/build fix r1$/, limit]])
+    check('#353: killed in trial 1 and recorded as a limit, then a pass -> the quest merges', km.q(1).known_limits.length === 1 && km.q(1).result === 'merged', [km.q(1).line, km.q(1).known_limits])
+    const kkl = await run(ONE, Object.assign({}, CH, MERGE_KL), [[/trial \d+: runner$/, p => passReport(p, bad('killed', 'pass'))], [/build fix r1$/, limit]])
+    check('#353: a killed check recorded as a limit and killed again in the last trial -> no merge, trial not passed', kkl.q(1).known_limits.length === 1 && kkl.q(1).result !== 'merged' && !kkl.has(/after: merge$/) && /trial not passed on the PR head/.test(kkl.q(1).line), [kkl.q(1).line, kkl.q(1).known_limits])
+    const fm = await run(ONE, Object.assign({}, CH, MERGE_KL), [trials([bad('fail', 'pass')]), [/build fix r1$/, limit]])
+    check('#353: a plain fail in trial 1 recorded as a limit, then a pass -> no merge', fm.q(1).known_limits.length === 1 && fm.has(/trial 2: runner$/) && fm.has(/ ship$/) && fm.q(1).result !== 'merged' && /high known limit KL-1: needs a person/.test(fm.q(1).line), [fm.q(1).line, fm.q(1).known_limits])
+    const dropped = await run(ONE, CH, [[/trial \d+: runner$/, (p, k) => (k === 1 ? passReport(p, Object.assign({ head: H2 }, bad('fail', 'pass'))) : passReport(p))], [/trial: head$/, p => ({ head: '3'.repeat(40), branch: (p.match(/The quest branch is `?([^`\s]+)`?\./) || [])[1] })]])
+    check('#353: a dropped trial adds 0 to failed_checks', dropped.count(/trial 2: runner$/) === 1 && dropped.q(1).log.failed_checks === 0, [dropped.q(1).log, dropped.calls.map(c => c.label)])
     const argsOf = re => ((failing.find(re).prompt.match(ARGS_BLOCK_RE) || [])[2] || '').split('\n').filter(l => /^again=/.test(l))
     check('checks: after a trial where check 1 failed, the next runner prompt writes no again=1 line, and again=2 for a passed check 2', JSON.stringify(argsOf(/trial 1: runner$/)) === '["again=1","again=2"]' && JSON.stringify(argsOf(/trial 2: runner$/)) === '["again=2"]', [argsOf(/trial 1: runner$/), argsOf(/trial 2: runner$/)])
     // #163 againList: a time-out is not a pass; a trial with no check rows allows every check.

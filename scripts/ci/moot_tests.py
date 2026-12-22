@@ -93,6 +93,10 @@ mn = mk("munk", dict(lp, unknown=["fallbacks", "pr", "last_stage", "known_limits
 check("merge: unknown joins the added values only; pr, last_stage and known_limits follow the last log; a read flag is known", mn["unknown"] == ["fallbacks"] and mn["last_stage"] is None, [mn["unknown"], mn["last_stage"]])
 ml = mk("mlast", dict(lp, unpushed_fixes=False), dict(ls, unpushed_fixes=False, outcome="stopped", stop_reason="stopped-by-person", last_stage="build", unknown=["pr", "unpushed_fixes"]))
 check("merge: the last log gives last_stage and its unknown values", ml["last_stage"] == "build" and ml["unknown"] == ["pr", "unpushed_fixes"], [ml["last_stage"], ml["unknown"]])
+fm = mk("mfail", dict(lp, failed_checks=1), dict(ls, failed_checks=2), lm)
+check("merge: failed_checks are added", fm["failed_checks"] == 3, fm["failed_checks"])
+fu = mk("mfailu", dict(lp, unknown=["failed_checks"]), dict(ls, failed_checks=2), lm)
+check("merge: unknown failed_checks of one log gives unknown in the Failed checks row", "failed_checks" in fu["unknown"] and "| Failed checks | unknown |" in render(fu), fu["unknown"])
 my = mcli("--logs", os.path.join(work, "missing.json"), "--out", os.path.join(work, "never.json"))
 check("merge: a missing log file exits 2", my.returncode == 2)
 # flagged results (#298)
@@ -316,6 +320,14 @@ fk = block(render(dict(ok, flaky_checks=2)))
 check("render: flaky_checks is an int, a bad value gives 0, and the row Flaky checks shows",
       fk["flaky_checks"] == 2 and block(render(dict(ok, flaky_checks="x")))["flaky_checks"] == 0
       and block(render(dict(ok, flaky_checks=-1)))["flaky_checks"] == 0 and "| Flaky checks | 2 |" in render(dict(ok, flaky_checks=2)), fk)
+
+# #353: failed_checks has the same rules as flaky_checks; a log without it reads as 0.
+fc = block(render(dict(ok, failed_checks=3)))
+no_fc = dict(ok); no_fc.pop("failed_checks", None)
+check("render: failed_checks is an int, a bad value or no key gives 0, and the row Failed checks shows",
+      fc["failed_checks"] == 3 and block(render(dict(ok, failed_checks="x")))["failed_checks"] == 0
+      and block(render(dict(ok, failed_checks=-1)))["failed_checks"] == 0 and block(render(no_fc))["failed_checks"] == 0
+      and "| Failed checks | 3 |" in render(dict(ok, failed_checks=3)), fc)
 
 # #160: trial_seconds and files_seconds are int lists; round_seconds holds cleaned rows with the eight keys.
 ts = block(render(dict(ok, trial_seconds=[120, -1, "x", 1.5, True, 30], files_seconds=[10, None, 20])))

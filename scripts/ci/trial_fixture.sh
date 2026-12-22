@@ -714,6 +714,61 @@ expect "again usage: check 1 fails" 1 check 1
 expect "again usage: another 4th argument" 2 check 1 --other; has "again usage: reason" "TRIAL check error usage"
 expect "again usage: a 5th argument" 2 check 1 --again extra; has "again usage: 5th reason" "TRIAL check error usage"
 
+# ---------- killed: a signal from outside stops a check (#353) ----------
+# A check signals only its own shell (kill on $$, which the check's own bash expands).
+last_line() { if [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "$2" ]; then ok; else bad "$1" "$OUT"; fi; }
+want_rows() { if [ "$(rows)" = "$2" ]; then ok; else bad "$1" "$(rows)"; fi; }
+# The case of the report: check 1 is killed, check 2 passes, then check 1 runs once more.
+new_case; arg "check=test -f $C/flag || { touch $C/flag; kill -TERM \$\$; }"; arg check=true
+expect "killed: check 1 is killed" 1 check 1; last_line "killed: last line" "TRIAL check fail check-1-killed"
+expect "killed: check 2 passes" 0 check 2
+expect "killed: check 1 again after check 2" 0 check 1 --again; last_line "killed: then pass is flaky" "TRIAL check pass check-1-flaky"
+want_rows "killed: rows killed, pass, flaky again" "1:killed:3:,2:pass:3:,1:flaky:4:again,"
+expect "killed: status passes after the second run" 0 status
+new_case; arg "check=if [ -f $C/flag ]; then false; else touch $C/flag; kill -TERM \$\$; fi"
+expect "killed: then fail, run 1" 1 check 1
+expect "killed: then fail, run 2" 1 check 1 --again; last_line "killed: then fail stays fail" "TRIAL check fail check-1-again-fail"
+want_rows "killed: then fail rows" "1:killed:3:,1:fail:4:again,"
+new_case; arg 'check=kill -KILL $$'
+expect "killed twice: run 1" 1 check 1
+expect "killed twice: run 2" 1 check 1 --again; last_line "killed twice: reason" "TRIAL check fail check-1-again-killed"
+want_rows "killed twice: rows" "1:killed:3:,1:killed:4:again,"
+expect "killed twice: status" 1 status; has "killed twice: checks line" "TRIAL checks 1:killed:"; has "killed twice: count" "checks=0/1"
+pj "killed twice: report.json holds killed" '[c["status"] for c in d["checks"]] == ["killed"]'
+S="$(tname 40)"
+new_case; arg "check=if [ -f $C/flag ]; then $S & wait; else touch $C/flag; kill -TERM \$\$; fi"; arg check_seconds=2
+expect "killed then time-out: run 1" 1 check 1
+expect "killed then time-out: run 2" 1 check 1 --again; last_line "killed then time-out: reason" "TRIAL check fail check-1-again-timeout"
+want_rows "killed then time-out: rows" "1:killed:3:,1:timeout:4:again,"
+if gone "$S"; then ok; else bad "killed then time-out: leaves nothing"; reap "$S"; fi
+new_case; arg "check=if [ -f $C/flag ]; then kill -TERM \$\$; else touch $C/flag; false; fi"
+expect "fail then killed: run 1" 1 check 1
+expect "fail then killed: run 2" 1 check 1 --again; last_line "fail then killed: stays fail" "TRIAL check fail check-1-again-fail"
+want_rows "fail then killed: rows" "1:fail:3:,1:fail:4:again,"
+# The exit codes that mean killed, and codes that stay a plain fail.
+for P in 129:killed 130:killed 137:killed 143:killed 1:fail 134:fail 139:fail; do
+  new_case; arg "check=exit ${P%:*}"
+  expect "exit code ${P%:*}" 1 check 1; last_line "exit code ${P%:*} gives ${P#*:}" "TRIAL check fail check-1-${P#*:}"
+  if [ "${P#*:}" = killed ]; then
+    expect "exit code ${P%:*}: again" 1 check 1 --again; last_line "exit code ${P%:*}: may run again" "TRIAL check fail check-1-again-killed"
+  fi
+done
+# The again list does not limit a killed check; again-used and the cap still do.
+for L in again=none again=2; do
+  new_case; arg 'check=kill -TERM $$'; arg "$L"
+  expect "killed with $L: run 1" 1 check 1
+  expect "killed with $L: may run again" 1 check 1 --again; has "killed with $L: reason" "check-1-again-killed"
+  cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
+  expect "killed with $L: no third run" 2 check 1 --again; has "killed with $L: used reason" "check-1-again-used"; same_rows "killed with $L: no third row"
+done
+new_case; arg check=false; arg check=false; arg 'check=kill -TERM $$'
+expect "killed cap: check 1" 1 check 1; expect "killed cap: check 1 again" 1 check 1 --again
+expect "killed cap: check 2" 1 check 2; expect "killed cap: check 2 again" 1 check 2 --again
+expect "killed cap: check 3" 1 check 3; cp "$C/t/runs/1/checks.tsv" "$C/rows.copy"
+expect "killed cap: refused" 2 check 3 --again; has "killed cap: reason" "check-3-again-cap"; same_rows "killed cap: the row stays killed"
+new_case; arg 'prepare=kill -TERM $$'
+expect "killed prepare: stays a fail" 1 prepare; last_line "killed prepare: reason" "TRIAL prepare fail prepare-fail"
+
 # ---------- gone: waits by the clock (#163) ----------
 # Each control runs in a subshell with a fresh budget, so an earlier time-out cannot shorten it and
 # the shared budget of this copy does not change.
@@ -746,6 +801,10 @@ printf '1\tpass\t133\n2\tfail\t7\n2\tflaky\t9\tagain\n' > "$C/t/runs/1/checks.ts
 expect "seconds: a flaky line" 0 status
 if grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line_flaky.txt")" <<<"$OUT"; then ok; else bad "seconds: the flaky line (shared line scripts/ci/fixtures/trial_line_flaky.txt)" "$OUT"; fi
 has "seconds: a flaky check counts as passed" "TRIAL status pass checks=2/2"
+# A killed check (#353) does not count as passed.
+printf '1\tpass\t133\n2\tkilled\t9\n' > "$C/t/runs/1/checks.tsv"
+expect "seconds: a killed line" 1 status
+if grep -qxF "$(cat "$ROOT/scripts/ci/fixtures/trial_line_killed.txt")" <<<"$OUT"; then ok; else bad "seconds: the killed line (shared line scripts/ci/fixtures/trial_line_killed.txt)" "$OUT"; fi
 # A non-numeric seconds column prints x, never 0.
 printf '1\tpass\t\n2\tfail\tabc\n' > "$C/t/runs/1/checks.tsv"
 expect "seconds: bad column status" 1 status

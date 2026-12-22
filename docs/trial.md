@@ -221,8 +221,11 @@ is not local, with the key name.
 | Every check passes, every step passes | Pass |
 | Checks pass, and the scroll has no steps with a reason | Pass ("no user-visible step") |
 | The scroll has no steps and no reason | Fail (`trial:scroll`) |
-| A check fails, then passes on its one more run | Pass, shown as `flaky` (not a finding; no automatic merge) |
+| A check fails or is killed, then passes on its one more run | Pass, shown as `flaky` (not a finding; no automatic merge) |
 | A check fails on both runs, or times out | Fail (`trial:check:<i>`) |
+| A check is killed, and no second run finished (no second run, or killed again) | Fail (`trial:check:<i>`, Medium) |
+| A check is killed, then fails or times out on the second run | Fail (`trial:check:<i>`, High) |
+| A check fails, then its second run is killed | Fail (`trial:check:<i>`, High) |
 | The `prepare` or `seed` command fails or times out | Fail (`trial:prepare`) |
 | A step fails (after one retry) | Fail (`trial:<id>`) |
 | A step is blocked (`no-browser`, `not-isolated`, `external-redirect`, `sign-in`, `refused`, `tool-error`) | Fail (`trial:<id>`) |
@@ -265,27 +268,36 @@ machine. So `trial.sh` lets a failed check run exactly once more (#163):
 
 ```bash
 bash trial.sh check <trial-dir> <i>           # a check runs once in a run
-bash trial.sh check <trial-dir> <i> --again   # one more run, only right after its own fail
+bash trial.sh check <trial-dir> <i> --again   # one more run: after its own fail or kill
 ```
 
-- `--again` runs only when the last row of `checks.tsv` is the plain `fail` of
-  check `<i>`. It is refused (exit 2, no new row) after a pass, a time-out, a
-  check that did not run, or any later row (`check-<i>-no-again`). A time-out
-  gets no second run: it already used its full time limit.
+- After a plain `fail`, `--again` runs only when the last row of `checks.tsv`
+  is that row of check `<i>`. It is refused (exit 2, no new row) after a pass, a
+  time-out, a check that did not run, or any later row (`check-<i>-no-again`). A
+  time-out gets no second run: it already used its full time limit.
+- A check is `killed` when a signal from outside ends it before its time limit
+  (exit 129, 130, 137 or 143; #353). Its plain call ends `TRIAL check fail
+  check-<i>-killed`. It may run again also after rows of other checks, and the
+  `again` list does not apply.
 - A check gets at most one `--again` (`check-<i>-again-used`). One trial run
-  allows at most 2 `--again` runs (`check-<i>-again-cap`).
+  allows at most 2 `--again` runs (`check-<i>-again-cap`). Plain failures and
+  killed checks share this cap.
 - A fourth argument other than `--again`, or a fifth argument, is refused
   (`usage`, exit 2, no new row).
 - The guard runs first, as for every check. A refusal still exits 3.
 - The second run writes `checks/<i>.again.log`; `checks/<i>.log` stays as it
   is. Its row has a fourth column, `again`, and the status `flaky` when it
   passes. Then the last line is `TRIAL check pass check-<i>-flaky` (exit 0).
-  When it fails again, the last line is `TRIAL check fail check-<i>-again-<status>`.
+  When it does not pass, the last line is `TRIAL check fail check-<i>-again-<status>`.
+  After a kill, a second kill gives the status `killed`
+  (`check-<i>-again-killed`). After a plain `fail`, a kill of the second run
+  stays `fail` (`check-<i>-again-fail`): a kill never lowers a real failure.
 - A plain `check <i>` for a check that already ran in this run is refused
   (`check-<i>-ran`). For a new result, start a new run with `guard --new-run`.
-- The `trial.args` key `again` limits which checks may run again: one
+- The `trial.args` key `again` limits which checks may run again after a plain
+  `fail`: one
   `again=<i>` line for each allowed check, or `again=none`. With no `again`
-  line, every check may. A check that no `again` line names is refused
+  line, every check may. A failed check that no `again` line names is refused
   (`check-<i>-not-allowed`, exit 2, no new row).
 - An `again=<i>` line uses the same number rule. Any other `again` value (such as
   `0`, `01` or a word) stops with `bad-again`. `down` does not check the value, so
@@ -293,7 +305,7 @@ bash trial.sh check <trial-dir> <i> --again   # one more run, only right after i
 - `<i>` is a check number from 1 to 9999, with no leading zero. Any other value (such as
   `0`, `01` or a word) stops with `bad-check-index` (exit 2, no row). This is an
   error, not a refusal, so the refusal code list does not change.
-- `/chaos:trial` writes no `again` lines. `/chaos:quest` allows only the checks
+- `/chaos:trial` writes no `again` lines. For a plain `fail`, `/chaos:quest` allows only the checks
   that passed (or were flaky) in its last trial, so a real failure in a fix loop
   costs no extra time. When that trial has no check rows (the first trial, a
   skipped trial, a resume) or was blocked by a head difference, every check
@@ -323,7 +335,12 @@ quests in the batch that start the app. Checks-mode trials of different quests c
 quest opens the pull request. A flaky check stops the automatic merge
 ("flaky trial check: needs a person"). It shows in the pull request block, the
 run warnings and the quest log (`flaky_checks`). A check that fails on both
-runs is still a High finding.
+runs is still a High finding. A check that is killed on both runs, or that is
+killed and gets no second run, is a Medium finding: nothing was proved. The quest
+log field `failed_checks` counts each check that did not pass (`fail`, `timeout`
+or `killed`) in a trial that the quest kept. A check that fails in two trials
+counts twice. It also counts failures that a later fix repaired, and it does not
+separate killed checks: the run warning and the pull request block name those.
 
 ## The pull request block
 
@@ -339,7 +356,7 @@ those of the run on the pass head.
 The time column comes from the `TRIAL checks` line that `trial.sh status` prints
 before its last line, for example `TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:flaky:9`.
 Each entry is `<index>:<status>:<seconds>`, where `<status>` is `pass`, `fail`,
-`timeout` or `flaky`, and a flaky check counts as passed. The last run of a check counts, and
+`timeout`, `flaky` or `killed`, and a flaky check counts as passed. The last run of a check counts, and
 `prepare`, `seed` and `up` are left out. With no checks the line is bare
 `TRIAL checks`. A `-` in the time column means that the line was missing, could
 not be read (bad grammar, an `x` time, a number with more than 9 digits or a repeated index), or had no entry for that check. Only a
@@ -347,12 +364,19 @@ missing or unreadable line gives the one warning. The check result still counts.
 When a check is flaky, the block adds one line under the table: "Flaky: check
 `<i>` (checks, for more than one) failed once and passed on the second run. It is not a finding. A person
 must merge this pull request." It holds no log text.
+When a check is killed, the block adds one more line: "Killed: check `<i>` was
+stopped by a signal before its time limit, so it gave no result. If this
+repeats, look for a cause in the change, for example memory use. A person must
+merge this pull request." For more than one check it names them all.
 An unreadable or missing `TRIAL checks` line also stops the automatic merge
 ("trial checks line unreadable: needs a person"), so a flaky check cannot hide
 that way. A charter with no check commands needs no line.
 For a check that did not pass, the quest keeps the first line of `first_error`,
 changes `<`, `>` and backticks to `'`, then redacts it and cuts it to 200
-characters. If it is empty, the fix text is `read checks/<i>.log`.
+characters. If it is empty, the fix text is `read checks/<i>.log, and
+checks/<i>.again.log when it is there`. The finding of a killed check does not
+use `first_error`: it has a fixed fix text that names the log files and says not
+to change code unless a log shows a cause in the change.
 
 ## Screenshots
 
@@ -551,3 +575,7 @@ of the process), and it is safe to run twice.
     After a sync, no docs-only fix can carry a pass until a loop trial passes
     again: the sync trial has no trial-files step, so its pass is never
     carried.
+21. The script knows a kill only by the exit code (129, 130, 137 or 143). A
+    program that ends with one of these codes by itself, or a check that uses
+    too much memory, also counts as `killed`. A signal that stops only a child
+    of a wrapper command, which then exits with another code, counts as `fail`.

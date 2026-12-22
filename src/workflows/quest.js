@@ -567,11 +567,14 @@ function refusalAdvice(rows) {
 const SCROLL_MISSING = () => ({ severity: 'high', what: 'trial scroll missing', where: { section: 'trial:scroll' }, fix: 'the scribe returned no scroll', source: 'trial' })
 const STEP_CODES = ['no-browser', 'not-isolated', 'external-redirect', 'sign-in', 'refused', 'tool-error', 'app-down']
 // #163: the check statuses. flaky: the check failed, then passed on its one more run (trial.sh check <i> --again).
-const CHECK_STATUSES = ['pass', 'fail', 'timeout', 'flaky']
+// #353: killed: a signal from outside stopped the check, so it gave no result. It does not count as passed.
+const CHECK_STATUSES = ['pass', 'fail', 'timeout', 'flaky', 'killed']
 // awk copy: ok() in src/trial/trial.sh status
 function checkPassed(s) { return s === 'pass' || s === 'flaky' }
 // The indexes of the flaky checks in a list of check rows ({ i, status }).
 function flakyIdx(checks) { return (Array.isArray(checks) ? checks : []).filter(c => c.status === 'flaky').map(c => Number(c.i)) }
+// The indexes of the killed checks in a list of check rows ({ i, status }).
+function killedIdx(checks) { return (Array.isArray(checks) ? checks : []).filter(c => c.status === 'killed').map(c => Number(c.i)) }
 // "check" for one, "checks" for more than one.
 function checksWord(n) { return n > 1 ? 'checks' : 'check' }
 // Earlier agents may return a short SHA. The full SHA (checked against FULL_SHA first)
@@ -632,7 +635,10 @@ function headCheck({ pinned, expected, measured, read, branch, pushed }) {
 // (printed by trial.sh status); report.checks[].seconds is ignored.
 // Index and seconds are capped at 9 digits so Number() stays exact; a longer value makes the line unreadable.
 // A check is flaky when the report says flaky, or when the report says pass and a readable line says
-// flaky. The line never turns a report fail or timeout into flaky or pass.
+// flaky. The line never turns a report fail, timeout or killed into flaky or pass.
+// #353: a row is killed only when a readable line says killed for that check (the script prints the
+// line, the agent types the report). A report killed with a line timeout gives timeout; with any
+// other line or no readable line it gives fail.
 const CHECKS_LINE_RE = new RegExp(`^TRIAL checks((?: \\d{1,9}:(?:${CHECK_STATUSES.join('|')}):\\d{1,9})*)$`)
 function trialChecks(report) {
   const checks = Array.isArray(report.checks) ? report.checks : []
@@ -647,23 +653,28 @@ function trialChecks(report) {
     lineStatus.set(Number(i), st)
   }
   const rows = checks.map(c => {
-    const status = c.status === 'pass' && ok && lineStatus.get(c.i) === 'flaky' ? 'flaky' : c.status
+    const line = ok ? lineStatus.get(c.i) : undefined
+    let status = c.status
+    if (c.status === 'pass' && line === 'flaky') status = 'flaky'
+    else if (c.status === 'fail' && line === 'killed') status = 'killed'
+    else if (c.status === 'killed' && line !== 'killed') status = line === 'timeout' ? 'timeout' : 'fail'
     let fe = ''
     if (status !== 'pass') {
       // replace <, > and backticks before redact(), so the <path>/<secret> markers stay readable
       fe = redact(String(c.first_error || '').split('\n')[0].replace(/[<>]/g, "'").replace(/`/g, "'")).trim().slice(0, 200)
-      if (!fe) fe = `read checks/${c.i}.log`
+      if (!fe) fe = `read checks/${c.i}.log, and checks/${c.i}.again.log when it is there`
     }
     return { i: c.i, command: c.command, status, seconds: ok && secs.has(c.i) ? secs.get(c.i) : null, first_error: fe }
   })
   return { rows, line_ok: ok }
 }
 
-// The trial result as a review verdict (section 7.2). Every finding is high, with a stable section.
+// The trial result as a review verdict (section 7.2). Every finding is high, except a killed check,
+// which is medium (#353). Each has a stable section.
 function trialVerdict(report, mode, scroll, C) {
   if (!report) return null
   const fs = []
-  const F = (what, section, fix) => fs.push({ severity: 'high', what, where: { section }, fix: redact(fix || ''), source: 'trial' })
+  const F = (what, section, fix, severity = 'high') => fs.push({ severity, what, where: { section }, fix: redact(fix || ''), source: 'trial' })
   const shape = why => F('trial report does not match the run', 'trial:report', why)
   const cmds = C.checks.commands
   const tc = trialChecks(report)
@@ -696,7 +707,13 @@ function trialVerdict(report, mode, scroll, C) {
   else if (Number(st[2]) !== checks.filter(c => checkPassed(c.status)).length || Number(st[3]) !== cmds.length || Number(st[4]) !== pngs.size) shape('the status line counts differ from the report')
   else if (!sameHead(st[5], String(report.head || ''))) shape('the status line head differs from the report head')
   else if (st[1] === 'fail' && checks.every(c => checkPassed(c.status)) && report.up !== 'fail') F('trial prepare or seed fails', 'trial:prepare', 'read checks/prepare.log and checks/seed.log')
-  tc.rows.forEach(c => { if (!checkPassed(c.status)) F(`trial check fails: ${cell(cmds[c.i - 1] || c.command || `check ${c.i}`)}`, `trial:check:${c.i}`, c.first_error) })
+  tc.rows.forEach(c => {
+    if (checkPassed(c.status)) return
+    const name = cell(cmds[c.i - 1] || c.command || `check ${c.i}`)
+    // #353: a killed check proved nothing. The other text gives another limit key, and the fix holds no log line.
+    if (c.status === 'killed') F(`trial check was killed before it finished: ${name}`, `trial:check:${c.i}`, `A signal stopped this check; it gave no result. Read checks/${c.i}.log, and checks/${c.i}.again.log when it is there. Do not change code or the check for this finding unless a log shows a cause in the change; else record a known-limit. The next trial runs the check again.`, 'medium')
+    else F(`trial check fails: ${name}`, `trial:check:${c.i}`, c.first_error)
+  })
   if (report.up === 'fail') F('trial app not ready', 'trial:up', 'the app did not answer on the ready address; read checks/up.log')
   if (mode === 'full' && sc && !sc.length && !String(scroll.no_steps_reason || '').trim()) F('trial scroll has no steps and no reason', 'trial:scroll', 'the scribe must write steps or a reason')
   for (const s of steps) {
@@ -704,7 +721,7 @@ function trialVerdict(report, mode, scroll, C) {
     if (s.result === 'fail') F(`trial step ${s.id} fails`, `trial:${s.id}`, `expected: ${(want && want.expect) || ''}; observed: ${s.observed || ''}`)
     else if (s.result === 'blocked' && !(report.up === 'fail' && s.code === 'app-down')) F(`trial step ${s.id} blocked: ${STEP_CODES.includes(s.code) ? s.code : 'tool-error'}`, `trial:${s.id}`, s.observed || '')
   }
-  return { verdict: fs.length ? 'REJECT' : 'APPROVE', findings: fs, head: st ? st[5] : '', checks: tc.rows, checks_line_ok: tc.line_ok, flaky: flakyIdx(tc.rows) }
+  return { verdict: fs.length ? 'REJECT' : 'APPROVE', findings: fs, head: st ? st[5] : '', checks: tc.rows, checks_line_ok: tc.line_ok, flaky: flakyIdx(tc.rows), killed: killedIdx(tc.rows), failed: tc.rows.filter(c => !checkPassed(c.status)).map(c => Number(c.i)) }
 }
 
 // #163: the trial inputs of the merge gate that a flaky check needs. flaky is counted from the
@@ -734,6 +751,9 @@ function trialMarkdown(trial, C) {
       for (const c of ev.checks) out.push(`| ${c.i}. \`${cell(C.checks.commands[c.i - 1] || c.command)}\` | ${cell(c.status)} | ${Number.isFinite(c.seconds) ? c.seconds : '-'} |`)
       const flaky = flakyIdx(ev.checks)
       if (flaky.length) out.push('', `Flaky: ${checksWord(flaky.length)} ${flaky.join(', ')} failed once and passed on the second run. It is not a finding. A person must merge this pull request.`)
+      // #353: check numbers only, never the command or a log line.
+      const killed = killedIdx(ev.checks)
+      if (killed.length) out.push('', `Killed: ${checksWord(killed.length)} ${killed.join(', ')} ${killed.length > 1 ? 'were stopped by a signal before their time limit, so they gave' : 'was stopped by a signal before its time limit, so it gave'} no result. If this repeats, look for a cause in the change, for example memory use. A person must merge this pull request.`)
     }
     if ((ev.steps || []).length) {
       out.push('', '| Step | Action | Expect | Result |', '|---|---|---|---|')
@@ -1094,7 +1114,7 @@ function questStats(q) {
     verdicts: verdicts.slice(-LOG_VERDICT_MAX),
     bot_verdicts: (q.botRounds || []).map(b => ({ round: logInt(b.round) || 0, verdict: logToken(b.verdict) })),
     fallbacks, crashes, unpushed_fixes: q.unpushedFixes === true, known_limits: (q.limits || []).length,
-    low_limits: (q.limits || []).filter(l => l.auto_low === true).length, flaky_checks: logInt(q.flakyChecks) || 0, reviewer_runs: logInt(q.reviewerRuns) || 0,
+    low_limits: (q.limits || []).filter(l => l.auto_low === true).length, flaky_checks: logInt(q.flakyChecks) || 0, failed_checks: logInt(q.failedChecks) || 0, reviewer_runs: logInt(q.reviewerRuns) || 0,
     trial_seconds: secList(q.trialTimes), files_seconds: secList(q.filesTimes), round_seconds: rounds.slice(-LOG_TIME_MAX), stage_seconds: stageSeconds,
   }
 }
@@ -1708,7 +1728,7 @@ const ARGS_RULE = 'Write to trial.args only the lines inside the trial-args bloc
 // tester.md step 2 and commands/trial.md Step 5 item 3 hold this sentence word for word; quest_harness.mjs checks it.
 const GUARD_ERROR_RULE = 'On a guard exit other than 0 or 3, run nothing more except trial.sh down, and return guard "error", status_line set to the last line of the guard output, checks [] and steps [].'
 // #163: tester.md rule 3 and commands/trial.md Step 5 hold this sentence word for word; quest_harness.mjs checks it.
-const AGAIN_RULE = 'When a plain trial.sh check call exits 1 and its last line is TRIAL check fail check-<i>-fail, run trial.sh check <trial-dir> <i> --again once, right after it and before any other call, unless trial.args has again lines and none of them names <i>. Never run a check a third time, and never run a plain check call again. Report the check as flaky only when the --again call exits 0 and its last line is TRIAL check pass check-<i>-flaky; then first_error is the first line from checks/<i>.log. Report any other result of the --again call as fail. On exit 3, do as for the guard.'
+const AGAIN_RULE = 'Run each trial.sh check call in its own Bash call, never in a loop. When a plain trial.sh check call exits 1 and its last line is TRIAL check fail check-<i>-fail, run trial.sh check <trial-dir> <i> --again once, right after it and before any other call, unless trial.args has again lines and none of them names <i>. When its last line is TRIAL check fail check-<i>-killed, run the same --again call once, right after it, also when no again line names <i>. Never run a check a third time, and never run a plain check call again. Report the check as flaky only when the --again call exits 0 and its last line is TRIAL check pass check-<i>-flaky; then first_error is the first line from checks/<i>.log. When the --again call exits 1, report the status that ends its last line: fail, timeout or killed. When it exits 2, report the status of the plain call: fail or killed. On exit 3, do as for the guard.'
 const POSTING_RULE = 'Posting rule: before you write anything to GitHub (comments, PR body, thread replies, commit messages, review requests), search the text for secrets, tokens, passwords, connection strings, private host names, local user paths (/Users/<name>, C:\\Users\\<name>) and e-mail addresses, and remove them.'
 const NO_LIVE = 'Do not run SQL against a shared or live server. SQL that must run on a live system goes into the PR for a person to run.'
 // #323: the entry rule for the planner and the implementer. The marker line turns entry-file mode on.
@@ -3352,6 +3372,7 @@ Read ${trialDir(q)}/scroll.json and return it unchanged as the scroll object. Ch
 // last kept trial. Every check when that trial has no check rows (first or skipped trial, a guard
 // refusal, a resume) or was blocked by a head difference: a fail on another head says nothing about
 // the new head.
+// #353: the list limits only a plain fail; trial.sh gives a killed check its second run without it.
 function againList(q) {
   const all = C.checks.commands.map((_, j) => j + 1)
   const rows = (((q.trial && q.trial.evidence) || [])[0] || {}).checks || []
@@ -3368,7 +3389,7 @@ ${argsBlock(trialArgsText(C, q.wt, k, againList(q)))}
 2. Run bash ${TRIAL_SH} guard ${td} --new-run. On exit 3, run nothing else: return guard "refused" and guard_rows (each row of ${rd}/guard.tsv as host, rule, source), checks [] and steps []. ${GUARD_ERROR_RULE}
 3. Run bash ${TRIAL_SH} prepare ${td}, then ${cmds.length ? `bash ${TRIAL_SH} check ${td} <i> for i = 1 to ${cmds.length}` : 'no checks (there are none)'}. A failed check does not stop the trial. ${AGAIN_RULE} On exit 3 from any call, do as step 2.`
   const end = `At the end, always: bash ${TRIAL_SH} status ${td} (its last line is status_line; the line before it, which starts with TRIAL checks, is checks_line), then bash ${TRIAL_SH} down ${td}.
-Return the report: head (git -C ${q.wt} rev-parse HEAD; the expected head is ${q.head || 'unknown'}: report what git prints, even when it differs, and change nothing), guard, guard_rows, status_line, checks_line, browser, checks (i, command, status, first_error: "" for a check that passed, else one short line from ${rd}/checks/<i>.log with no values, hosts or paths), up and steps. trial.sh status writes ${rd}/report.json: do not write or change that file. ${NO_LIVE} ${NO_PUSH} Change no repository file. ${CLOCK}`
+Return the report: head (git -C ${q.wt} rev-parse HEAD; the expected head is ${q.head || 'unknown'}: report what git prints, even when it differs, and change nothing), guard, guard_rows, status_line, checks_line, browser, checks (i, command, status, first_error: "" for a check that passed, else one short line from ${rd}/checks/<i>.log, or from ${rd}/checks/<i>.again.log when the plain call ended check-<i>-killed and the --again call ended fail or timeout, with no values, hosts or paths), up and steps. trial.sh status writes ${rd}/report.json: do not write or change that file. ${NO_LIVE} ${NO_PUSH} Change no repository file. ${CLOCK}`
   if (!tester) return `${brief(q)}\nYou are the trial runner for quest #${q.n}, trial run ${k}: checks only.\n${common}\n4. Set up "skipped", browser "none" and steps [].\n${end}`
   return `${brief(q)}
 You are the trial tester for quest #${q.n}, trial run ${k}. Read ${A.plugin_root ? `${ROOT}/src/trial/tester.md` : 'src/trial/tester.md of the Parliament of Chaos plugin'} first and follow it.
@@ -3428,8 +3449,9 @@ async function trial(ctx) {
   else if (onlyBlocked) status = 'blocked'
   const pass = v.checks.filter(c => checkPassed(c.status)).length
   const flakyNote = v.flaky.length ? ` (${v.flaky.length} flaky: ${checksWord(v.flaky.length)} ${v.flaky.join(', ')})` : ''
+  const killedNote = v.killed.length ? ` (${checksWord(v.killed.length)} ${v.killed.join(', ')} killed)` : ''
   const sc = tester ? q.scroll.steps : []
-  const summary = `checks ${pass}/${C.checks.commands.length} pass${flakyNote}${tester ? `; scroll ${steps.filter(s => s.result === 'pass').length} of ${sc.length} steps pass` : ''}${!tester && full ? (q.scrollFailed ? '; no scroll: scribe failed' : '; no user-facing path changed') : ''}`
+  const summary = `checks ${pass}/${C.checks.commands.length} pass${flakyNote}${killedNote}${tester ? `; scroll ${steps.filter(s => s.result === 'pass').length} of ${sc.length} steps pass` : ''}${!tester && full ? (q.scrollFailed ? '; no scroll: scribe failed' : '; no user-facing path changed') : ''}`
   const shots = steps.filter(s => (s.evidence || []).some(e => /\.png$/.test(String(e)))).map(s => s.id)
   // The head that trial.sh printed in the status line; trialVerdict checked it against report.head.
   const head = v.head || report.head || q.head
@@ -3437,7 +3459,7 @@ async function trial(ctx) {
   // (adopt) or keeps them on a blocked result. headBlocked is set by markHeadBlocked() and stays on
   // q.trial, so the next runTrial() can see that this head was already blocked.
   return Object.assign(base, headDiff ? { headDiff: true, expected: qh } : {}, {
-    head, status, verdict: v.verdict, findings: v.findings, run: k, run_dir: `${trialDir(q)}/runs/${k}`, flaky: v.flaky, checks_line_ok: v.checks_line_ok,
+    head, status, verdict: v.verdict, findings: v.findings, run: k, run_dir: `${trialDir(q)}/runs/${k}`, flaky: v.flaky, killed: v.killed, failed: v.failed, checks_line_ok: v.checks_line_ok,
     evidence: [{
       kind: 'trial', head, mode: C.trial.mode, status, summary, outside_hosts: C.trial.outside_hosts,
       checks: v.checks.map(c => ({ i: c.i, status: c.status, seconds: c.seconds, first_error: c.first_error })),
@@ -3517,6 +3539,8 @@ async function runTrial(q, ctx) {
   // #163: count only the kept result; a trial that the head re-run dropped is not counted.
   q.flakyChecks = (q.flakyChecks || 0) + (t.flaky || []).length
   for (const i of t.flaky || []) warnings.push(`#${q.n} trial ${t.run}: check ${i} failed once, then passed (flaky)`)
+  q.failedChecks = (q.failedChecks || 0) + (t.failed || []).length
+  for (const i of t.killed || []) warnings.push(`#${q.n} trial ${t.run}: check ${i} was killed before it finished (no result)`)
   return t
 }
 // #225: the change since the last passed trial touches docs only: that pass carries to this head and no trial runs.

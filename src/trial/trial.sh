@@ -13,6 +13,8 @@
 #                       --again runs it one more time, only right after its own fail,
 #                       at most once per check and AGAIN_MAX times per run, and only
 #                       for a check that an again=<i> line names (no again line: any check).
+#                       A killed check (exit 129, 130, 137 or 143) may also run again after
+#                       other checks and without an again line, with the same two limits (#353).
 #                       An again=<i> value uses the same number rule; else error bad-again.
 #                       Refusals (exit 2, no row): check-<i>-ran, check-<i>-again-used,
 #                       check-<i>-no-again, check-<i>-not-allowed, check-<i>-again-cap, usage
@@ -29,7 +31,7 @@
 #                       record the result of one scroll step (a row in <run-dir>/steps.tsv); no guard, no lock.
 #                       Errors (exit 2): bad-step-id, bad-step-result, no-run, usage (no row); step-write (no row); report-write (the row is written, the old report.json cannot be removed).
 #                       Last line: TRIAL step pass recorded-<id> (or ...-run-status-again when report.json existed: run status again)
-#   status              TRIAL checks <i>:<pass|fail|timeout|flaky>:<seconds> ...  (one line, then:)
+#   status              TRIAL checks <i>:<pass|fail|timeout|flaky|killed>:<seconds> ...  (one line, then:)
 #                       TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
 #                       (<sha>: the workdir HEAD, 40 hex, or `unknown`; flaky counts in <p>)
 #                       It also writes <run-dir>/report.json from checks.tsv, guard.tsv and steps.tsv (#328).
@@ -169,6 +171,8 @@ PASSED_NAMES() { local e; for e in "${CLEAN_ENV[@]}"; do echo "${e%%=*}"; done; 
 
 # Runs a command in workdir, in the clean environment, in its own process group,
 # with a time limit: TERM the group, wait 10 s, KILL. Sets RL_STATUS and RL_SECONDS.
+# RL_KILLED is 1 when a signal from outside ended the command (exit 129, 130, 137 or 143);
+# RL_STATUS stays fail then, and only `check` reads RL_KILLED (#353).
 run_limited() { # secs log cmd
   local secs="$1" log="$2" cmd="$3" start pid rc waited
   start=$(date +%s)
@@ -177,6 +181,7 @@ run_limited() { # secs log cmd
   pid=$!
   set +m
   RL_STATUS=""
+  RL_KILLED=0
   while kill -0 "$pid" 2>/dev/null; do
     if [ $(( $(date +%s) - start )) -ge "$secs" ]; then
       kill -TERM -- "-$pid" 2>/dev/null
@@ -191,6 +196,7 @@ run_limited() { # secs log cmd
   wait "$pid" 2>/dev/null; rc=$?
   RL_SECONDS=$(( $(date +%s) - start ))
   [ -n "$RL_STATUS" ] || { [ "$rc" -eq 0 ] && RL_STATUS=pass || RL_STATUS=fail; }
+  if [ "$RL_STATUS" = fail ]; then case "$rc" in 129|130|137|143) RL_KILLED=1 ;; esac; fi
 }
 row_check() { printf '%s\t%s\t%s%s\n' "$1" "$2" "$3" "${4:+$TAB$4}" >> "$RUN_DIR/checks.tsv"; } # key status secs [again]
 # check_rows <i> <awk condition>: the number of checks.tsv rows of this run that match
@@ -850,24 +856,32 @@ case "$CMD" in
       [ $# -eq 4 ] && [ "$4" = "--again" ] || finish error usage
       # One more run of a failed check (#163). Each rule below exits 2 and writes no row.
       [ "$(check_rows "$i" '$1 == i && $4 == "again"')" -eq 0 ] || finish error "check-$i-again-used"
-      # Only right after its own plain fail: the last row of checks.tsv must be "<i> fail <secs>".
-      last=""; [ -f "$RUN_DIR/checks.tsv" ] && last="$(tail -n 1 "$RUN_DIR/checks.tsv")"
-      printf '%s\n' "$last" | awk -F'\t' -v i="$i" 'NF == 3 && $1 == i && $2 == "fail" { f = 1 } END { exit !f }' || finish error "check-$i-no-again"
-      # A here-string, not a pipe: grep -q can exit early, and under pipefail a SIGPIPE would refuse an allowed check.
-      if [ -n "$(arg_list again)" ]; then grep -qxF -- "$i" <<<"$(arg_list again)" || finish error "check-$i-not-allowed"; fi
+      # A killed check (#353): the only row of check <i> is "<i> killed <secs>". Rows of other
+      # checks after it do not matter, and the again= list does not apply: a kill is not a failure.
+      killed="$(check_rows "$i" '$1 == i && NF == 3 && $2 == "killed"')"
+      if [ "$killed" -eq 0 ]; then
+        # Only right after its own plain fail: the last row of checks.tsv must be "<i> fail <secs>".
+        last=""; [ -f "$RUN_DIR/checks.tsv" ] && last="$(tail -n 1 "$RUN_DIR/checks.tsv")"
+        printf '%s\n' "$last" | awk -F'\t' -v i="$i" 'NF == 3 && $1 == i && $2 == "fail" { f = 1 } END { exit !f }' || finish error "check-$i-no-again"
+        # A here-string, not a pipe: grep -q can exit early, and under pipefail a SIGPIPE would refuse an allowed check.
+        if [ -n "$(arg_list again)" ]; then grep -qxF -- "$i" <<<"$(arg_list again)" || finish error "check-$i-not-allowed"; fi
+      fi
       [ "$(check_rows "$i" '$4 == "again"')" -lt "$AGAIN_MAX" ] || finish error "check-$i-again-cap"
       guard_in_run
       run_limited "$CHECK_SECONDS" "$RUN_DIR/checks/$i.again.log" "$c"
       st="$RL_STATUS"; [ "$st" = pass ] && st=flaky
+      # A second kill proves nothing. After a plain fail, a kill stays fail: it never lowers a real failure.
+      if [ "$RL_KILLED" -eq 1 ] && [ "$killed" -gt 0 ]; then st=killed; fi
       row_check "$i" "$st" "$RL_SECONDS" again
-      [ "$st" = flaky ] && finish pass "check-$i-flaky" || finish fail "check-$i-again-$RL_STATUS"
+      [ "$st" = flaky ] && finish pass "check-$i-flaky" || finish fail "check-$i-again-$st"
     fi
     # A check runs once in a run: start a new run (guard --new-run) for a new result.
     [ "$(check_rows "$i" '$1 == i')" -eq 0 ] || finish error "check-$i-ran"
     guard_in_run
     run_limited "$CHECK_SECONDS" "$RUN_DIR/checks/$i.log" "$c"
-    row_check "$i" "$RL_STATUS" "$RL_SECONDS"
-    [ "$RL_STATUS" = pass ] && finish pass "check-$i" || finish fail "check-$i-$RL_STATUS" ;;
+    st="$RL_STATUS"; [ "$RL_KILLED" -eq 1 ] && st=killed
+    row_check "$i" "$st" "$RL_SECONDS"
+    [ "$st" = pass ] && finish pass "check-$i" || finish fail "check-$i-$st" ;;
   up) do_up ;;
   wait-lock)
     lock_enabled || finish pass no-lock
@@ -920,7 +934,7 @@ EOF_STATUS
     case "$head" in *[!0-9a-f]*|'') head=unknown ;; esac; [ "${#head}" -eq 40 ] || head=unknown
     # Line grammar: TRIAL checks [<i>:<status>:<seconds> ...], for example
     # "TRIAL checks 1:pass:1 2:pass:2 3:pass:133 4:flaky:9". Numeric keys only.
-    # <status> is pass, fail, timeout or flaky; <seconds> is from the last row of the check.
+    # <status> is pass, fail, timeout, flaky or killed; <seconds> is from the last row of the check.
     # The quest reads numbers of 1 to 9 digits only; a longer number makes it treat the whole line as unreadable.
     # <seconds> is x when checks.tsv has no number; the quest then treats the whole
     # line as unreadable.
