@@ -28,16 +28,16 @@ const stacks = r => JSON.stringify(r.map(x => x.stack_on))
 check('order: [[a],[b],[a]] -> null, null, 1', stacks(ord([['a.js'], ['b.js'], ['a.js']])) === '[null,null,1]')
 check('order: [[x],[x,y],[y]] -> null, 1, 2', stacks(ord([['x'], ['x', 'y'], ['y']])) === '[null,1,2]')
 {
-  const r = ord([['a.js'], ['b.js'], ['a.js', 'b.js']])
-  check('order: #3 shares with two unrelated parents: not stacked, waits for #1 and #2', r[2].stack_on === null && JSON.stringify(r[2].waits_for) === '[1,2]', r)
-  const r2 = ord([['x'], ['y'], ['x', 'y']])
-  check('order: [[x],[y],[x,y]] -> #3 waits for #1 and #2', JSON.stringify(r2[2].waits_for) === '[1,2]' && r2[2].stack_on === null)
+  const r = ord([['a.js'], ['b.js'], ['a.js', 'b.js']], { mergeAllowed: true })
+  check('order, merges on: #3 shares with two unrelated parents: not stacked, waits for #1 and #2', r[2].stack_on === null && JSON.stringify(r[2].waits_for) === '[1,2]', r)
+  const r2 = ord([['x'], ['y'], ['x', 'y']], { mergeAllowed: true })
+  check('order, merges on: [[x],[y],[x,y]] -> #3 waits for #1 and #2', JSON.stringify(r2[2].waits_for) === '[1,2]' && r2[2].stack_on === null)
 }
 check('order: a CHANGELOG-only share -> no parent', ord([['CHANGELOG.md', 'a.js'], ['CHANGELOG.md', 'b.js']])[1].parents.length === 0)
-check('order: a charter append_only path -> no parent', ord([['docs/log.md'], ['docs/log.md']], { appendOnly: ['docs/log.md'] })[1].parents.length === 0 && ord([['docs/log.md'], ['docs/log.md']])[1].stack_on === 1)
+check('order: a charter append_only path -> no parent', ord([['data/log.csv'], ['data/log.csv']], { appendOnly: ['data/log.csv'] })[1].parents.length === 0 && ord([['data/log.csv'], ['data/log.csv']])[1].stack_on === 1)
 {
-  const r = ord([['a.js'], [], ['b.js']])
-  check('order: a file-less plan -> order #1, #3, #2, each after the one before, no stack', JSON.stringify(r.map(x => x.n)) === '[1,3,2]' && JSON.stringify(r.map(x => x.after)) === '[null,1,3]' && r.every(x => x.stack_on === null), r)
+  const r = ord([['a.js'], [], ['b.js']], { mergeAllowed: true })
+  check('order, merges on: a file-less plan -> order #1, #3, #2, each after the one before, no stack', JSON.stringify(r.map(x => x.n)) === '[1,3,2]' && JSON.stringify(r.map(x => x.after)) === '[null,1,3]' && r.every(x => x.stack_on === null), r)
 }
 check('order: --parallel -> nothing stacked', ord([['a.js'], ['a.js']], { mode: 'parallel' }).every(x => x.stack_on === null && x.after === null))
 {
@@ -120,21 +120,21 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
 {
   // two unrelated parents: not stacked, waits for the last workflow of both
   const flows = [1, 2, 3].map((k, i) => ({ n: k, kind: 'plan', status: 'done', result: planned(k, [['a.js'], ['b.js'], ['a.js', 'b.js']][i]) }))
-  const r = nextStep(st(issues3, flows))
-  check('next: #3 waits for #1 and #2 while they build', kinds(r) === '["1:build:null","2:build:null"]', r.start)
+  const r = nextStep(st(issues3, flows, { merge_allowed: true }))
+  check('next, merges on: #3 waits for #1 and #2 while they build', kinds(r) === '["1:build:null","2:build:null"]', r.start)
   const f2 = flows.concat([{ n: 1, kind: 'build', status: 'done', result: { n: 1, result: 'handed-over', use: { calls: 1, usd: 0 } } }, { n: 2, kind: 'build', status: 'running' }])
-  check('next: #3 still waits while #2 runs', nextStep(st(issues3, f2)).start.length === 0)
+  check('next, merges on: #3 still waits while #2 runs', nextStep(st(issues3, f2, { merge_allowed: true })).start.length === 0)
   const f3 = flows.concat([{ n: 1, kind: 'build', status: 'done', result: { n: 1, result: 'handed-over', use: { calls: 1, usd: 0 } } }, { n: 2, kind: 'build', status: 'done', result: { n: 2, result: 'handed-over', use: { calls: 1, usd: 0 } } }])
-  const g = nextStep(st(issues3, f3))
-  check('next: #3 starts from the run base with the overlaps hint after both end', kinds(g) === '["3:build:null"]' && g.start[0].base === null && g.start[0].overlaps === 2 && g.start[0].stack_on === null, g.start)
+  const g = nextStep(st(issues3, f3, { merge_allowed: true }))
+  check('next, merges on: #3 starts from the run base with the overlaps hint after both end', kinds(g) === '["3:build:null"]' && g.start[0].base === null && g.start[0].overlaps === 2 && g.start[0].stack_on === null, g.start)
 }
 {
   // a plan that stopped in the plan wave ends there and nobody waits for it
   const flows = [{ n: 1, kind: 'plan', status: 'done', result: { n: 1, result: 'needs-answers', use: { calls: 5, usd: 1 } } }, { n: 2, kind: 'plan', status: 'done', result: planned(2, ['a.js']) }, { n: 3, kind: 'plan', status: 'done', result: planned(3, ['b.js']) }]
   check('next: a stopped plan is left out; the others build at once', kinds(nextStep(st(issues3, flows))) === '["2:build:null","3:build:null"]')
   const nofiles = [1, 2, 3].map((k, i) => ({ n: k, kind: 'plan', status: 'done', result: planned(k, [['a.js'], [], ['b.js']][i]) }))
-  const r = nextStep(st(issues3, nofiles))
-  check('next: a plan with no file list -> one build at a time, in the old order', kinds(r) === '["1:build:null"]', r.start)
+  const r = nextStep(st(issues3, nofiles, { merge_allowed: true }))
+  check('next, merges on: a plan with no file list -> one build at a time, in the old order', kinds(r) === '["1:build:null"]', r.start)
 }
 {
   // a running workflow with no recorded share still holds budget; done is false while a bot workflow is due or a plan relaunch runs
@@ -190,17 +190,17 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const wf = pl([['a'], ['a', 'b'], ['c'], ['b', 'c']]).concat([
     { n: 1, kind: 'build', status: 'done', result: { n: 1, result: 'build-failed', use: { calls: 1, usd: 0 } } },
     { n: 3, kind: 'build', status: 'done', result: { n: 3, result: 'handed-over', use: { calls: 1, usd: 0 } } }])
-  const w = nextStep(st(four, wf))
+  const w = nextStep(st(four, wf, { merge_allowed: true }))
   check('next: #4 waits for blocked #2 and ended #3 -> it builds from the run base with the overlaps hint', kinds(w) === '["4:build:null"]' && w.start[0].base === null && w.start[0].overlaps === 3 && w.waits.map(x => x.n).join() === '2', w)
   // an issue shipped but its bot workflow has not started: a waiting issue does not start in the same call
   const sh = pl([['a', 'c'], ['b'], ['c'], ['a', 'b']])
   const f = sh.concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1) }, { n: 2, kind: 'build', status: 'done', result: { n: 2, result: 'handed-over', use: { calls: 1, usd: 0 } } }])
-  const g = nextStep(st(four, f))
+  const g = nextStep(st(four, f, { merge_allowed: true }))
   check('next: #4 does not start in the call that starts the bot workflow of #1', g.start.some(s => s.n === 1 && s.kind === 'bot') && !g.start.some(s => s.n === 4), g.start)
   const f2 = f.concat([{ n: 1, kind: 'bot', status: 'running' }])
-  check('next: #4 still waits while the bot workflow of #1 runs', !nextStep(st(four, f2)).start.some(s => s.n === 4))
+  check('next: #4 still waits while the bot workflow of #1 runs', !nextStep(st(four, f2, { merge_allowed: true })).start.some(s => s.n === 4))
   const f3 = f.concat([{ n: 1, kind: 'bot', status: 'done', result: { n: 1, result: 'merged', use: { calls: 1, usd: 0 } } }])
-  const g3 = nextStep(st(four, f3))
+  const g3 = nextStep(st(four, f3, { merge_allowed: true }))
   check('next: #4 starts after the bot workflow of #1 is done, with fetch_base true', g3.start.some(s => s.n === 4 && s.fetch_base === true), g3.start)
   // a relaunched plan: the build gets the plan ids of the last planned flow
   const rel = [{ n: 1, kind: 'plan', status: 'done', result: { n: 1, result: 'needs-answers', use: { calls: 1, usd: 0 } } }, { n: 1, kind: 'plan', status: 'done', result: planned(1, ['a.js'], [77]) }]
@@ -303,6 +303,132 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   check('next CLI: --plan-only with mode plan', ok.status === 0 && JSON.parse(ok.stdout).done === true, ok)
   const old = cli(st(issues3, done, { mode: undefined }))
   check('next CLI: a missing mode without the flag runs the default schedule', old.status === 0 && JSON.parse(old.stdout).start.length > 0, old)
+}
+// ---- #350: documentation overlap, merges off, order lines and waits ----
+{
+  const plansOf = files => files.map((f, i) => ({ n: i + 1, kind: 'plan', status: 'done', result: planned(i + 1, f) }))
+  const issuesOf = k => Array.from({ length: k }, (_, i) => ({ n: i + 1, start: 'plan' }))
+  const step = (files, extra, more = []) => nextStep(st(issuesOf(files.length), plansOf(files).concat(more), extra))
+  const builds = r => r.start.filter(s => s.kind === 'build')
+  const by = (r, k) => builds(r).find(s => s.n === k)
+  const J = JSON.stringify
+  const AB = [['a.js'], ['b.js'], ['a.js', 'b.js']]
+  {
+    const o = ord(AB)[2]
+    check('#350 merges off: #3 has no wait and no stack, conflicts [1,2]', o.stack_on === null && o.waits_for.length === 0 && J(o.conflicts) === '[1,2]', o)
+    const r = step(AB)
+    check('#350 merges off: all three builds start in one call; #3 has base null and overlaps 2', builds(r).length === 3 && by(r, 3).base === null && by(r, 3).overlaps === 2, r.start)
+    for (const v of [undefined, 'true', 1]) check(`#350 merge_allowed ${J(v)} counts as off`, builds(step(AB, { merge_allowed: v })).length === 3)
+    const w = step([['a'], ['a', 'b'], ['c'], ['b', 'c']], {}, [{ n: 2, kind: 'build', status: 'running' }])
+    check('#350 merges off: #4 builds in the first build call although #2 is blocked or running', !!by(w, 4), w.start)
+    check('#350 merges off: a child of an at-once issue stacks on it', ord([['a'], ['b'], ['a', 'b', 'c'], ['c']])[3].stack_on === 3)
+  }
+  for (const path of ['docs/quest.md', 'CONTRIBUTING.md', 'README.md', './docs/quest.md']) {
+    for (const mergeAllowed of [true, false]) {
+      const o = ord([[path], [path]], { mergeAllowed })[1]
+      check(`#350 documentation only (${path}, merges ${mergeAllowed}): no parent, docs_shared set`, o.parents.length === 0 && o.stack_on === null && o.waits_for.length === 0 && J(o.docs_shared) === '[1]', o)
+    }
+  }
+  check('#350 documentation only, merges on: the build has overlaps null', by(step([['docs/quest.md'], ['docs/quest.md']], { merge_allowed: true }), 2).overlaps === null)
+  check('#350 documentation only, merges off: the build has the overlaps hint', by(step([['docs/quest.md'], ['docs/quest.md']]), 2).overlaps === 1)
+  for (const path of ['commands/quest.md', 'docs/examples/x.md', 'docs/conf.py', 'LEXICON.md', 'CLAUDE.md', 'AGENTS.md', '.claude/rules/x.md']) {
+    check(`#350 ${path} still counts as code`, ord([[path], [path]])[1].stack_on === 1)
+  }
+  {
+    const files = [['docs/quest.md', 'a.js'], ['docs/quest.md', 'a.js']]
+    const r = step(files, {}, [{ n: 1, kind: 'build', status: 'done', result: shipped(1) }])
+    check('#350 a mixed share stacks, and stack_on.shared names both files', J(by(r, 2).stack_on.shared) === J(['docs/quest.md', 'a.js']), r.start)
+    const mix = [['a'], ['b'], ['docs/quest.md'], ['a', 'b', 'docs/quest.md']]
+    const o = ord(mix)[3]
+    check('#350 conflicts and documentation: conflicts [1,2], docs_shared [3], overlaps 2 and not 3', J(o.conflicts) === '[1,2]' && J(o.docs_shared) === '[3]' && by(step(mix), 4).overlaps === 2, o)
+    const one = ord([['a'], ['b'], ['a', 'b'], ['a']])[3]
+    check('#350 put-aside: [[a],[b],[a,b],[a]] -> #4 stacks on #1, conflicts [3]', one.stack_on === 1 && J(one.conflicts) === '[3]', one)
+    const none = ord([['a'], ['b'], ['a', 'b'], ['a', 'b']])[3]
+    check('#350 put-aside: [[a],[b],[a,b],[a,b]] -> #4 has no stack, conflicts [1,2,3]', none.stack_on === null && J(none.conflicts) === '[1,2,3]', none)
+  }
+  {
+    // the replay of the batch of 21 December 2026: only the shared paths
+    const Q = 'src/workflows/quest.js', H2 = 'scripts/ci/quest_harness.mjs', D = 'docs/quest.md', C = 'commands/quest.md', TS = 'src/trial/trial.sh', TF = 'scripts/ci/trial_fixture.sh', PF = 'scripts/ci/pictures_fixture.sh', NF = 'scripts/ci/trial_needed_fixture.sh'
+    const real = [[316, [TF, TS, NF, PF]], [319, [Q, C, D, H2]], [320, [Q, H2, C, D]], [321, [Q, H2, D]], [322, [NF, 'CONTRIBUTING.md']], [323, [Q, H2, 'CONTRIBUTING.md', D]], [324, [C, D]], [327, [Q, H2, D]], [328, [TS, Q, D, TF, PF, H2]]]
+    const list = real.map(([k, files]) => ({ n: k, files }))
+    const off = orderPlan(list), on = orderPlan(list, { mergeAllowed: true })
+    const at = (r, k) => r.find(o => o.n === k)
+    check('#350 replay, merges off: the stacks and the conflicts of #328', at(off, 323).stack_on === 321 && at(off, 324).stack_on === 320 && at(off, 327).stack_on === 323 && at(off, 328).stack_on === null && at(off, 328).waits_for.length === 0 && J(at(off, 328).conflicts) === '[316,319,320,321,323,327]', off)
+    check('#350 replay, merges on: #328 waits for #316 and #327', J(at(on, 328).waits_for) === '[316,327]', at(on, 328))
+    const flows = real.map(([k, files]) => ({ n: k, kind: 'plan', status: 'done', result: planned(k, files) }))
+    const issues = real.map(([k]) => ({ n: k, start: 'plan' }))
+    const line = (extra, k) => nextStep(st(issues, flows, extra)).order.find(o => o.n === k).line
+    check('#350 replay: #327 says about 160 min with merges off', line({}, 327) === '#327 → stacks on #323: waits about 160 min', line({}, 327))
+    check('#350 replay: #328 says about 210 min with merges on', line({ merge_allowed: true }, 328) === '#328 → waits until #316 and #327 end: about 210 min', line({ merge_allowed: true }, 328))
+  }
+  for (const [name, files] of [['[]', []], ['null', null], ['a missing key', undefined]]) {
+    const list = [{ n: 1, files: ['a'] }, { n: 2, files }, { n: 3, files: ['b'] }]
+    const off = orderPlan(list), on = orderPlan(list, { mergeAllowed: true })
+    check(`#350 a plan with files ${name}: at once with merges off, the after chain with merges on`, off.every(o => o.after === null) && J(on.map(o => o.after)) === '[null,1,3]', [off, on])
+  }
+  {
+    const files = [['a'], []]
+    check('#350 a file-less plan, merges off: both builds start', builds(step(files)).length === 2)
+  }
+  {
+    // the bot workflow of an at-once issue that has a stacked child keeps overlaps
+    const r = step([['a'], ['b'], ['a', 'b', 'c'], ['c']], {}, [{ n: 3, kind: 'build', status: 'done', result: shipped(3, { overlaps: 2 }) }])
+    const bot = r.start.find(s => s.n === 3 && s.kind === 'bot')
+    check('#350 the bot workflow of an at-once parent keeps overlaps', !!bot && bot.overlaps === 2, r.start)
+    const single = step([['a']], {}, [{ n: 1, kind: 'build', status: 'done', result: shipped(1, { overlaps: 7 }) }])
+    check('#350 a bot workflow with no stacked child keeps overlaps too', single.start[0].overlaps === 7, single.start)
+  }
+  {
+    const files = [['a'], ['b'], ['a'], ['a', 'b'], ['docs/quest.md'], ['b'], []]
+    files[1] = ['b', 'docs/quest.md']
+    files[4] = ['docs/quest.md']
+    const lines = step(files).order.map(o => o.line)
+    check('#350 order lines, merges off', J(lines) === J([
+      '#1 → builds at once from the base branch',
+      '#2 → builds at once from the base branch',
+      '#3 → stacks on #1: waits about 40 min',
+      '#4 → builds at once from the base branch: shares files with #1, #2, #3 and merges are off, so a wait gives nothing; expect conflicts',
+      '#5 → builds at once from the base branch: shares only documentation with #2',
+      '#6 → stacks on #2: waits about 40 min; also shares files with #4, expect conflicts',
+      '#7 → builds at once from the base branch: its plan has no file list, so conflicts are not known',
+    ]), lines)
+    const on = step([['a'], ['b'], ['a', 'b']], { merge_allowed: true }).order[2].line
+    check('#350 order line, merges on: waits until', on === '#3 → waits until #1 and #2 end: about 50 min', on)
+    const chain = step([['a'], []], { merge_allowed: true }).order[1].line
+    check('#350 order line, merges on: runs after', chain === '#2 → runs after #1 (a plan has no file list): waits about 50 min', chain)
+    check('#350 order is [] on the first call and while one plan runs', J(nextStep(st(issues3, [])).order) === '[]' && J(nextStep(st(issues3, plansOf([['a'], ['b']]).concat([{ n: 3, kind: 'plan', status: 'running' }]))).order) === '[]')
+  }
+  {
+    const waits = input => spawnSync('node', [path, 'waits', '--state', J(input)], { encoding: 'utf8' })
+    const input = (issues, o) => Object.assign({ mode: 'default', append_only: [], merge_allowed: false, issues }, o)
+    const known = (k, files) => ({ n: k, start: 'plan', files })
+    const out = i => waits(i).stdout.trimEnd().split('\n')
+    check('#350 waits: every list known', J(out(input([known(1, ['a']), known(2, ['a'])]))) === J(['Expected wait: builds start after the slowest plan.', '#1 → builds at once from the base branch', '#2 → stacks on #1: waits about 40 min']))
+    const three = [known(1, ['a']), { n: 2, start: 'capture', files: ['b'] }, { n: 3, start: 'plan', files: null }]
+    for (const [merge, min] of [[false, 80], [true, 100]]) {
+      const l = out(input(three, { merge_allowed: merge }))
+      check(`#350 waits: one unknown list, merges ${merge} -> about ${min} min`, l.includes('These waits can grow: not every file list is known.') && l[l.length - 1] === `Not known yet: #3 (no file list yet). The order prints when all plans are ready. If every issue waits for the one before it: about ${min} min after the plans.`, l)
+    }
+    const empty = out(input([known(1, [])]))
+    check('#350 waits: files [] counts as not known; one plan issue -> no worst-case sentence', empty[empty.length - 1] === 'Not known yet: #1 (no file list yet). The order prints when all plans are ready.', empty)
+    const bot = out(input([{ n: 9, start: 'bot' }, known(1, ['a'])]))
+    check('#350 waits: a bot start is outside the order', bot.includes('#9 → starts at once'), bot)
+    check('#350 waits --parallel', J(out(input(three, { mode: 'parallel' }))) === J(['Expected wait: none (--parallel)']))
+    check('#350 waits --sequential', J(out(input(three, { mode: 'sequential' }))) === J(['Expected wait: each quest starts after the one before it ends; about 100 min for the last.']))
+    const chain = out(input([known(1, ['a']), known(2, ['a']), known(3, ['a'])]))
+    check('#350 waits: a chain of three says 0, 40 and 80 minutes', chain[2].endsWith('about 40 min') && chain[3].endsWith('about 80 min') && chain[1] === '#1 → builds at once from the base branch', chain)
+    for (const [name, bad] of [['a text n', input([known('SECRET', ['a'])])], ['a repeated n', input([known(1, ['a']), known(1, ['b'])])], ['files not a list', input([known(1, 'SECRET')])], ['a bad path', input([known(1, ['../SECRET'])])], ['a bad mode', input([], { mode: 'SECRET' })]]) {
+      const r = waits(bad)
+      check(`#350 waits: ${name} -> exit 2, one line without the value`, r.status === 2 && r.stdout === '' && r.stderr.trim().split('\n').length === 1 && !r.stderr.includes('SECRET'), r)
+    }
+  }
+  {
+    const files = J(AB)
+    const order = (...f) => spawnSync('node', [path, 'order', '--files', files, ...f], { encoding: 'utf8' })
+    const bad = order('--merge-allowed', 'yes')
+    check('#350 order --merge-allowed yes -> exit 2, one line', bad.status === 2 && bad.stdout === '' && bad.stderr.trim().split('\n').length === 1, bad)
+    check('#350 order: no flag gives the same output as false', order().stdout === order('--merge-allowed', 'false').stdout && order().stdout !== order('--merge-allowed', 'true').stdout)
+  }
 }
 // ---- #346: start, record, relaunch and quest_issue.mjs ----
 {

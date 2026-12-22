@@ -5586,6 +5586,12 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
     check('#171 log outcome: shipped', q.log.outcome === 'shipped', q.log)
     check('#171 use is this workflow only: agents equal the run calls', q.agents.calls === r.res.agent_calls && q.use.calls === q.agents.calls, [q.agents, r.res.agent_calls])
   }])
+  cases_.push(['#350 overlaps goes through the build and bot workflows', async () => {
+    const b = await run([{ n: 1, plan_comment_ids: [111], overlaps: 2 }], {}, [], { stop_after: 'ship' })
+    check('#350 build with stop_after ship returns overlaps 2', b.q(1).result === 'shipped' && b.q(1).overlaps === 2, b.q(1))
+    const r = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x', overlaps: 2 }])
+    check('#350 bot start with overlaps, handed over: the line names #2', r.q(1).result === 'handed-over' && r.q(1).line.includes('overlaps #2: run /chaos:quest #1 again after #2 merges'), r.q(1).line)
+  }])
   cases_.push(['#171 stop_after ship: a round-limit draft is shipped with round_limit true', async () => {
     const r = await run(ONE, {}, [capRej], Object.assign({ stop_after: 'ship' }, C2))
     const q = r.q(1)
