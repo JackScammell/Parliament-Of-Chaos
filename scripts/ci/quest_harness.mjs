@@ -871,7 +871,12 @@ jq -c --arg ev "$ev" --arg f "$fields" "map(select(\\$ev == \\"\\" or .event == 
 
 const ti = process.argv.indexOf('--template')
 if (ti > 0) {
-  const tpl = RC(JSON.parse(readFileSync(process.argv[ti + 1], 'utf8')))
+  const raw = JSON.parse(readFileSync(process.argv[ti + 1], 'utf8'))
+  const tpl = RC(raw)
+  // #349: the template holds every key, so a later key cannot be missed again.
+  const tplKeys = Object.entries(raw).flatMap(([top, v]) => (v && typeof v === 'object' ? Object.keys(v).map(s => `${top}.${s}`) : [top]))
+  check('setup-charter template: exactly the CHARTER_KEYS', JSON.stringify(tplKeys.sort()) === JSON.stringify([...P.CHARTER_KEYS].sort()), P.CHARTER_KEYS.filter(k => !tplKeys.includes(k)))
+  check('setup-charter template: resolves to DEFAULTS', JSON.stringify(tpl.charter) === JSON.stringify(P.DEFAULTS), tpl.charter)
   check('setup-charter template: no warnings', tpl.warnings.length === 0, tpl.warnings)
   check('setup-charter template: merge.allowed false', tpl.charter.merge.allowed === false)
   check('setup-charter template: bot.verdict_regex equals the quest default', tpl.charter.bot.verdict_regex === P.DEFAULTS.bot.verdict_regex, tpl.charter.bot.verdict_regex)
