@@ -483,6 +483,11 @@ which use the session model), the bot wait, bot rerun and CI wait calls on Haiku
 that starts with the inquisition, priced at the session model with the review calls. This is
 an upper bound when `Explore` runs on a smaller model. The estimate is advisory and never a hard block.
 
+Then add this to the end of the cost line:
+` Past runs of this size used about <a> agent calls in all (a measured average; the counts before it are only for the price).`
+<a> is the sum from "Agent total" in `review-contract.md`. The `Limits:` line below shows the run agent limit. With
+`--sync-only`, add nothing.
+
 Compute `call_usd` for the `args` object as `review-contract.md` "Cost estimate" step 6
 says. Then print one more line:
 `Limits: <a> agents a quest, <b> a run; cost <c>; time <t>.` <a> and <b> are `budget.max_agents_per_quest`
@@ -829,7 +834,7 @@ starts no agent:
   }],
   // Optional keys of one workflow of a batch (#171). Step 8 sets them; a plain run leaves them out.
   stop_after: null,                  // 'plan' (end after the plan; --plan-only also sets it), 'ship' (end after the PR is open) or null (the whole quest); one issue only
-  used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null } },  // the use of the earlier workflows of this issue / of the run
+  used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null, minutes: 0 } },  // the use of the earlier workflows of this issue / of the run
   budget_share: { usd: null, agents: 500, minutes: null },  // this workflow's part of budget.max_usd and budget.max_agents; minutes = the run time left (budget.max_minutes), not split (#165)
   trial_in: null,                    // { status, skipped, head, skip_reason, flaky, line_ok } from the build workflow of this issue
   sweep: true,                       // false for every workflow of a batch but the first
@@ -985,7 +990,8 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`, an
 5. **Limits.** `start` computes `budget_share` and `used`. The sum of the shares never goes above the charter limit.
    The time is not split: `budget_share.minutes` is `budget.max_minutes` minus the whole minutes from `run.started_at` to `--now`
    (null with no limit), and each workflow of the run gets that whole time left. `used.quest.minutes` is the sum of the
-   `use.minutes` of the earlier workflows of the same issue (a null counts as 0).
+   `use.minutes` of the earlier workflows of the same issue (a null counts as 0). `used.run.minutes` is the whole
+   minutes from `--started-at` to `--now`, also with no time limit (null when a time is not valid).
 6. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack.
 
 With `--plan-only`, item 4 (Builds) and item 6 (`--parallel`) do not apply, and no issue starts at `review` or `bot`
@@ -1029,7 +1035,8 @@ Each quest also has `timings`: `{ stages: [{ stage, start, end, minutes }] }` fo
 reported times (plan, build, ship, bot, after), or null when the times could not be read.
 Display only.
 
-Each quest also has `use: { calls, usd, minutes }`: `minutes` is the whole quest-clock minutes of this workflow only
+Each quest also has `use: { calls, usd, minutes }`: `minutes` is the quest-clock minutes of this workflow only,
+rounded to the nearest minute
 (null when no agent returned a time), never the minutes carried in `used.quest.minutes` (#165).
 
 Each quest also has `agents`: `{ calls, usd, stages: { <stage>: { calls, usd } } }`, the agent
@@ -1110,6 +1117,9 @@ same for the whole run. Display only (#183).
       `relaunch` does this work. The relaunch `budget_share` is the `share` of the first flow of the issue minus the `use` of its result
       (agents and USD, never below 0; USD stays null when it is null). `relaunch` also calculates `budget_share.minutes`
       again, as sub-item 7 says. The `budget_share` is the `share` of the new flow.
+      It sets `used.run` again too: `calls` and `usd` are the sum of the `use` of all finished workflows of the batch,
+      the first run of this issue included. `minutes` is the whole minutes from the start time of the batch in Step 5
+      to now, also when `budget.max_minutes` is null.
       It keeps the `stop_after` of the first workflow (`'plan'`, or null with `--parallel`). The new `run_stamp` and
       start time belong to this issue only: pass the stamp to each later workflow of the issue, and use both for its
       quest log (item 2). The lock keeps the run-1 stamp.
@@ -1353,6 +1363,7 @@ same for the whole run. Display only (#183).
    (the minutes of each stage that reported times).
    Print it as it is. It comes before any fallback note.
    A line can also hold `; built on defaults: <count>` (or `unknown` when the count cannot be read). It comes before any `took` part. Print it as it is.
+   A `plan ready` line can also hold `built on defaults`.
    When item 2, sub-item 0 found flagged steps for the quest, add
    `; flagged by auto mode: <k> (<labels>)` to its line (for example
    `; flagged by auto mode: 2 (bot wait 3, trial: sweep)`), before any `took` part.
@@ -1369,6 +1380,7 @@ same for the whole run. Display only (#183).
    - `#125 → PR #134 ready; overlaps #118 (merged): run /chaos:quest #125 again; took plan 6m, build 31m`
    - `#126 → PR #135 ready; overlaps #127: run /chaos:quest #126 again after #127 merges`
    - `#140 → PR #150 ready; built on defaults: 2`
+   - `#141 → plan ready; open questions: 2; no answer: 2; built on defaults: 2; took plan 7m`
    - `#118 → plan ready; open questions: 0`
    - `#119 → plan ready; open questions: 2; used the default: 2`
    - `#120 → plan ready; open questions: 2; no answer: 2` (charter `build_on_defaults`, no flag)

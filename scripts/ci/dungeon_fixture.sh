@@ -264,7 +264,8 @@ guard() {  # guard <file>: prints a problem for each broken rule
     'Guessing files for <k> issues with <k> agents.' \
     'Do not read the paths from the plan yourself.' \
     'An issue goes in a later batch than each issue that it depends on' \
-    'Merge all the pull requests of this batch first: a later issue can change the same files.'; do
+    'Merge all the pull requests of this batch first: a later issue can change the same files.' \
+    'Use "Agent total" in `review-contract.md` for <a>.'; do
     grep -qF -- "$t" "$f" || echo "missing text: $t"
   done
 }
@@ -298,6 +299,7 @@ Guessing files for <k> issues with <k> agents.
 Do not read the paths from the plan yourself.
 An issue goes in a later batch than each issue that it depends on
 Merge all the pull requests of this batch first: a later issue can change the same files.
+Use "Agent total" in `review-contract.md` for <a>.
 RULES
 fi
 

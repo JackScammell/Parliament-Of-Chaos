@@ -49,7 +49,7 @@ Run `gh repo view --json nameWithOwner,defaultBranchRef`, `git rev-parse --show-
 1. Run `git fetch origin` once. Then run `git show origin/<base>:.github/charter.yml`. Parse it the same way as `/chaos:quest` Step 2.
 2. Make the private folder `${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/dungeon/` (the dungeon dir) with umask 077. Use the same private-folder checks as `/chaos:quest` Step 5.
 3. Read `dungeon_master.ready_label`. When the charter has no such key, use `ready` as the value. Write `{"ready_label": <value>}` to `<dungeon dir>/label.json` with the Write tool. Run `python3 "${CLAUDE_PLUGIN_ROOT}/src/dungeon/dungeon.py" label --in <dungeon dir>/label.json`. Use only the label that this prints.
-4. Read `batch.max_issues` (the rule of `/chaos:quest` Step 2, else 3), `batch.append_only` (a list of paths, else empty), `branch.pattern` and `plan.detect`.
+4. Read `batch.max_issues` (the rule of `/chaos:quest` Step 2, else 3), `batch.append_only` (a list of paths, else empty), `branch.pattern` and `plan.detect`. Read also `budget.max_agents` (the rule of `quest.js`: a positive whole number, else 500; a value above 1,000 counts as 1,000) and `bot.enabled` (`true` or `false`, else `true`). Print only the checked number, and never put it on a command line.
 5. No charter: say so and use the defaults. A local `--charter` file is not supported: this command only reads.
 
 ### Step 3 — Candidates
@@ -134,6 +134,8 @@ The order rules:
 ### Step 11 — Show the proposal
 
 For batch 1 only, print one block for each issue: `#<n> <title>`, then `Why here:` (the order reason), `Shares files with:` (the file names and `plan` or `guess`) and `Related to:`. Then print the later batches as one line each. After each issue that needs another issue, add its order reason, for example `Batch 2: #2 (needs #1 first)`. The later batches are a preview only: the next run recomputes them from the current state. Then print the held, in-progress, external and not-looked-at issues as one line each.
+
+After the batch 1 blocks, print `Agents: about <a> for this batch (measured average of past runs; run limit <b>).` Use "Agent total" in `review-contract.md` for <a>. <b> is the checked `budget.max_agents`. An issue with a trusted plan comment (Step 9 item 1) counts as a posted plan, also when its file list was dropped. Every other issue counts as no plan.
 
 Clean each title first: remove control and format characters and links, and cut it to 80 characters (the rule of `/chaos:quest` Step 7b, item 7).
 
