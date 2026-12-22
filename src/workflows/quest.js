@@ -1009,7 +1009,7 @@ function timeline(marks) {
       if (start === null || a < start.v) start = { v: a, s: m.start }
       if (end === null || b > end.v) end = { v: b, s: m.end }
     }
-    if (start && end) stages.push({ stage, start: start.s, end: end.s, minutes: Math.max(0, Math.round((end.v - start.v) / 60)) })
+    if (start && end) stages.push({ stage, start: start.s, end: end.s, minutes: wholeMinutes((end.v - start.v) / 60) })
   }
   return { stages }
 }
@@ -1700,6 +1700,7 @@ function schedArgsError(a) {
   if (a.used !== undefined && !(a.used && validUse(a.used.quest) && validUse(a.used.run))) return 'used must be { quest: { calls, usd }, run: { calls, usd } }'
   if (a.budget_share !== undefined && !(a.budget_share && isMoney(a.budget_share.usd === undefined ? null : a.budget_share.usd) && isCount(a.budget_share.agents) && (a.budget_share.minutes === undefined || a.budget_share.minutes === null || isCount(a.budget_share.minutes)))) return 'budget_share must be { usd, agents, minutes }'
   if (a.used !== undefined && a.used && a.used.quest && a.used.quest.minutes !== undefined && !isCount(a.used.quest.minutes)) return 'used.quest.minutes must be a whole number of at least 0'
+  if (a.used && a.used.run && a.used.run.minutes !== undefined && a.used.run.minutes !== null && !isCount(a.used.run.minutes)) return 'used.run.minutes must be null or a whole number of at least 0'
   if (a.trial_in !== undefined && a.trial_in !== null && !validTrialIn(a.trial_in)) return 'trial_in must be { status, skipped, head, skip_reason, flaky, line_ok }'
   if (a.accept_defaults !== undefined && typeof a.accept_defaults !== 'boolean') return 'accept_defaults must be true or false'
   for (const i of a.issues) {
@@ -1719,6 +1720,9 @@ function schedArgsError(a) {
 }
 // The merge-guard text of a stacked pull request. name is the parent: "#<n>" or "PR #<pr>".
 function stackName(so) { return so ? (so.n ? `#${so.n}` : `PR #${so.pr}`) : 'the parent' }
+
+// #354: the one rounding rule for every shown number of minutes. A limit check uses the exact time.
+function wholeMinutes(minutes) { return Math.max(0, Math.round(minutes)) }
 
 // ---- quest main ----
 
@@ -2003,6 +2007,13 @@ function noteUse(opts, tally) {
   const st = q.use.stages[key] || (q.use.stages[key] = newUse())
   for (const u of [q.use, st]) { u.calls++; if (callUsd) u.usd += usd }
 }
+// #354: a batch workflow (budget_share) adds the use of the workflows that finished before it started. Shown only: the limit checks use runUse.
+function runSoFar() {
+  if (!A.budget_share) return `run so far: ${usageText(runUse)}`
+  const b = (A.used && A.used.run) || { calls: 0, usd: 0 }
+  const usd = runUse.usd === null ? null : runUse.usd + (b.usd || 0)
+  return `run so far, this workflow and those that finished before it started: ${usageText({ calls: runUse.calls + b.calls, usd })}`
+}
 // #183: the stage changes go through here. Calls before the first stage count under it; the end of a
 // stage with calls logs one line with the quest and run use.
 // A stage that guard() already reported (the plan phase ends inside guard) is not reported again with no new call.
@@ -2012,8 +2023,8 @@ function stageDone(q, s) {
   if (!u || !u.calls || q.stageReported === key) return
   q.stageReported = key
   // #165: with a known clock the line also shows the minutes of the issue and of the run ("of <c>" only with a run limit).
-  const mins = clock.now !== null && clock.start !== null ? `; ${Math.floor(questMinutes(q))} min (run ${Math.floor(runMinutesBefore + runMinutes())}${runMinutesMax !== null ? ` of ${runMinutesBefore + runMinutesMax}` : ''} min)` : ''
-  log(`#${q.n} ${s} done: ${usageText(q.use)} (run so far: ${usageText(runUse)})${mins}`)
+  const mins = clock.now !== null && clock.start !== null ? `; issue so far ${wholeMinutes(questMinutes(q))} min (run ${wholeMinutes(runMinutesBefore + runMinutes())}${runMinutesMax !== null ? ` of ${runMinutesBefore + runMinutesMax}` : ''} min)` : ''
+  log(`#${q.n} ${s} done: ${usageText(q.use)} (${runSoFar()})${mins}`)
 }
 function setStage(q, s) {
   if (q.stage !== s) {
@@ -2143,15 +2154,20 @@ function questMinutes(q) {
   return usedQuestMinutes() + el
 }
 function runMinutes() { return clock.now !== null && clock.start !== null ? Math.max(0, clock.now - clock.start) / 60 : 0 }
-// In a batch workflow (budget_share) the run minutes that the earlier workflows used: the charter limit minus the share. Shown, never compared.
-const runMinutesBefore = A.budget_share && C.budget.max_minutes !== null && Number.isFinite(A.budget_share.minutes) ? Math.max(0, C.budget.max_minutes - A.budget_share.minutes) : 0
+// In a batch workflow (budget_share) the run minutes that the earlier workflows used: the charter limit minus the share, or with no
+// limit used.run.minutes. Shown, never compared.
+const runMinutesBefore = (() => {
+  if (!A.budget_share) return 0
+  if (C.budget.max_minutes !== null) return Number.isFinite(A.budget_share.minutes) ? Math.max(0, C.budget.max_minutes - A.budget_share.minutes) : 0
+  return A.used && A.used.run && Number.isFinite(A.used.run.minutes) ? A.used.run.minutes : 0
+})()
 // The time limits that are set, the quest limit first: [{ left (minutes, can be a fraction), detail: { limit, used (whole minutes), max } }].
 // Every call returns fresh objects, because limitCheck writes detail.note.
 function timeLimits(q) {
   const out = []
   const qMax = C.budget.max_minutes_per_quest
-  if (qMax !== null) out.push({ left: qMax - questMinutes(q), detail: { limit: 'quest-minutes', used: Math.floor(questMinutes(q)), max: qMax } })
-  if (runMinutesMax !== null) out.push({ left: runMinutesMax - runMinutes(), detail: { limit: 'run-minutes', used: Math.floor(runMinutesBefore + runMinutes()), max: runMinutesBefore + runMinutesMax } })
+  if (qMax !== null) out.push({ left: qMax - questMinutes(q), detail: { limit: 'quest-minutes', used: wholeMinutes(questMinutes(q)), max: qMax } })
+  if (runMinutesMax !== null) out.push({ left: runMinutesMax - runMinutes(), detail: { limit: 'run-minutes', used: wholeMinutes(runMinutesBefore + runMinutes()), max: runMinutesBefore + runMinutesMax } })
   return out
 }
 // The time branch of limitWhy: null, or { reason: 'time', detail: { limit, used (whole minutes), max } }.
@@ -2220,7 +2236,8 @@ const planWarned = new Set()
 function planRoot(q) {
   if (!PLAN_ROOT) return ''
   if (q.base !== A.base) {
-    if (!planWarned.has(q.n)) { planWarned.add(q.n); warnings.push(`#${q.n}: base ${q.base} is not the run base; the plan stage reads the local checkout`) }
+    // #354: a capture only copies the posted plan, so it has nothing to warn about.
+    if (q.start !== 'capture' && !planWarned.has(q.n)) { planWarned.add(q.n); warnings.push(`#${q.n}: base ${q.base} is not the run base; the plan stage reads the local checkout`) }
     return ''
   }
   return PLAN_ROOT
@@ -4699,8 +4716,8 @@ function timingsOf(q) {
 function resultLine(q) {
   const fb = fallbackNotes(q).concat(crashNotes(q))
   let base = resultLineBase(q)
-  // #172: a PR built on defaults says so; an unread count says unknown, never 0.
-  if (q.pr && q.defaultsBlock) {
+  // #172: a PR built on defaults says so, and a ready plan too (#354); an unread count says unknown, never 0.
+  if ((q.pr || q.outcome === 'planned') && q.defaultsBlock) {
     const known = q.defaultsUnread !== true && Number.isInteger(q.builtOnDefaults) && q.builtOnDefaults > 0
     const add = `; built on defaults: ${known ? q.builtOnDefaults : 'unknown'}`
     base = base.endsWith('.') ? base.slice(0, -1) + add + '.' : base + add
@@ -5006,7 +5023,7 @@ return {
     bot_round: q.botRound, bot_verdict: q.botVerdict, known_limits: q.limits.map(e => e.id), dropped_limits: q.dropped,
     // #171: what the command needs to schedule the next workflow of the batch.
     files: Array.isArray(q.files) ? q.files : null, head: q.head || null, round_limit: q.roundLimit === true, sync_resolved: q.syncResolved.slice(),
-    plan_comment_ids: planCommentIds(q), use: { calls: q.use.calls, usd: q.use.usd, minutes: (q.clockEnd !== undefined ? q.clockEnd : clock.now) !== null && q.clockStart !== null ? Math.floor(Math.max(0, (q.clockEnd !== undefined ? q.clockEnd : clock.now) - q.clockStart) / 60) : null }, trial: trialResult(q),
+    plan_comment_ids: planCommentIds(q), use: { calls: q.use.calls, usd: q.use.usd, minutes: (q.clockEnd !== undefined ? q.clockEnd : clock.now) !== null && q.clockStart !== null ? wholeMinutes(((q.clockEnd !== undefined ? q.clockEnd : clock.now) - q.clockStart) / 60) : null }, trial: trialResult(q),
     stack_on: q.stackOn ? { n: q.stackOn.n, pr: q.stackOn.pr, branch: q.stackOn.branch, merged: q.stackMerged } : null,
     plan_urls: q.planUrls, overlaps: q.overlaps, overlaps_merged: q.overlapsMerged, why: q.why, detail: q.detail,
     timings: timingsOf(q),

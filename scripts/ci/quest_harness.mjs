@@ -52,7 +52,7 @@ if (metaMatch) {
 check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
-const P = loadPure(['sharedPaths', 'nextPending', 'bumpVersion', 'conflictPlan', 'versionDiffOk', 'resolveOk', 'cleanMergeOk', 'DEFAULTS', 'CHARTER_KEYS', 'resolveCharter', 'loopDecision', 'lowOnly', 'matchesLimit', 'checkPaths', 'scopeLine', 'timeline', 'secs', 'stageLogLine', 'TIMED_STAGES', 'mergeDecision', 'botClass', 'trialVerdict', 'trialMarkdown', 'refusalAdvice', 'trialArgsText', 'botWaitRules', 'botRunsCommand', 'botRunsFilter', 'RUN_FAILED', 'rerunRefusal', 'draftRerunDue', 'notePost', 'waitNext', 'waitSliceCap', 'oldReview', 'oldWaitStep', 'OLD_REVIEW_WAITS', 'OLD_REVIEW_WAITS_MAX', 'OLD_WAIT_SECONDS', 'limitKey', 'argsBlock', 'logCode', 'logToken', 'logKey', 'logAgent', 'logReason', 'logStep', 'questStats', 'isSafeRelPath', 'groupQuests', 'reasonLine', 'isAppendOnly', 'redact', 'relFiles', 'wardFindings', 'wardTarget', 'findLimit', 'PLAN_DRAFT_MARK', 'trialModeBoolHint', 'fixScope', 'normPath', 'codeChange', 'scrubPaths', 'crashNotes', 'headCheck', 'isFullSha', 'fullShaForPrefix', 'SHORT_SHA', 'HEAD_READ', 'pushedHeadNote', 'staleHeadNote', 'CHECK_STATUSES', 'checkPassed', 'flakyIdx', 'checksWord', 'trialGateIn', 'ROUND_LIMIT_MARK', 'ROUND_LIMIT_END', 'roundLimitBanner', 'trialStale', 'readBackHead', 'draftTrialSuffix', 'UNREAD_HEAD_WARN', 'UNREAD_HEAD_LINE', 'STALE_HEAD_LINE', 'parseStash', 'stashDelta', 'stashDueSet', 'stashDueClear', 'callGroup', 'roundMix', 'mixCalls', 'mixUsd', 'limitHit', 'usageText', 'MECHANICS_OPTS', 'WAIT_OPTS', 'READ_OPTS', 'botRerunStep', 'AGENT_LIMIT', 'TOOL_RESERVE_MIN', 'TOOL_RESERVE_PER_QUEST', 'toolReserve', 'sameRev', 'ciCommand', 'ciState', 'ciWord', 'NO_GREEN_CI', 'CI_ENDED'])
+const P = loadPure(['sharedPaths', 'nextPending', 'bumpVersion', 'conflictPlan', 'versionDiffOk', 'resolveOk', 'cleanMergeOk', 'DEFAULTS', 'CHARTER_KEYS', 'resolveCharter', 'loopDecision', 'lowOnly', 'matchesLimit', 'checkPaths', 'scopeLine', 'timeline', 'secs', 'stageLogLine', 'TIMED_STAGES', 'mergeDecision', 'botClass', 'trialVerdict', 'trialMarkdown', 'refusalAdvice', 'trialArgsText', 'botWaitRules', 'botRunsCommand', 'botRunsFilter', 'RUN_FAILED', 'rerunRefusal', 'draftRerunDue', 'notePost', 'waitNext', 'waitSliceCap', 'oldReview', 'oldWaitStep', 'OLD_REVIEW_WAITS', 'OLD_REVIEW_WAITS_MAX', 'OLD_WAIT_SECONDS', 'limitKey', 'argsBlock', 'logCode', 'logToken', 'logKey', 'logAgent', 'logReason', 'logStep', 'questStats', 'isSafeRelPath', 'groupQuests', 'reasonLine', 'isAppendOnly', 'redact', 'relFiles', 'wardFindings', 'wardTarget', 'findLimit', 'PLAN_DRAFT_MARK', 'trialModeBoolHint', 'fixScope', 'normPath', 'codeChange', 'scrubPaths', 'crashNotes', 'headCheck', 'isFullSha', 'fullShaForPrefix', 'SHORT_SHA', 'HEAD_READ', 'pushedHeadNote', 'staleHeadNote', 'CHECK_STATUSES', 'checkPassed', 'flakyIdx', 'checksWord', 'trialGateIn', 'ROUND_LIMIT_MARK', 'ROUND_LIMIT_END', 'roundLimitBanner', 'trialStale', 'readBackHead', 'wholeMinutes', 'draftTrialSuffix', 'UNREAD_HEAD_WARN', 'UNREAD_HEAD_LINE', 'STALE_HEAD_LINE', 'parseStash', 'stashDelta', 'stashDueSet', 'stashDueClear', 'callGroup', 'roundMix', 'mixCalls', 'mixUsd', 'limitHit', 'usageText', 'MECHANICS_OPTS', 'WAIT_OPTS', 'READ_OPTS', 'botRerunStep', 'AGENT_LIMIT', 'TOOL_RESERVE_MIN', 'TOOL_RESERVE_PER_QUEST', 'toolReserve', 'sameRev', 'ciCommand', 'ciState', 'ciWord', 'NO_GREEN_CI', 'CI_ENDED'])
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -6668,13 +6668,13 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
     check('#165 status line: no stamps, the #183 text', none.log.some(l => /^#1 build done: \d+ agents \(run so far: \d+ agents\)$/.test(l)), none.log)
     const rules = [IMPL('09:00', '09:20')]
     const a = await run(ONE, {}, rules)
-    check('#165 status line: stamps and no limit, minutes without "of"', a.log.some(l => /^#1 build done: \d+ agents \(run so far: \d+ agents\); 20 min \(run 20 min\)$/.test(l)), a.log)
+    check('#165 status line: stamps and no limit, minutes without "of"', a.log.some(l => /^#1 build done: \d+ agents \(run so far: \d+ agents\); issue so far 20 min \(run 20 min\)$/.test(l)), a.log)
     const b = await run(ONE, { budget: { max_minutes: 240 } }, rules)
-    check('#165 status line: stamps and a limit, "of 240"', b.log.some(l => /^#1 build done: \d+ agents \(run so far: \d+ agents\); 20 min \(run 20 of 240 min\)$/.test(l)), b.log)
+    check('#165 status line: stamps and a limit, "of 240"', b.log.some(l => /^#1 build done: \d+ agents \(run so far: \d+ agents\); issue so far 20 min \(run 20 of 240 min\)$/.test(l)), b.log)
   }])
   cases_.push(['#165 clock: a mark before run_stamp moves the start back; a bad stamp warns once', async () => {
     const r = await run(ONE, { budget: { max_minutes: 240 } }, [IMPL('08:30', '09:00')])
-    check('#165 clock: the run started at 08:30', r.log.some(l => /^#1 build done: .*; 30 min \(run 30 of 240 min\)$/.test(l)), r.log)
+    check('#165 clock: the run started at 08:30', r.log.some(l => /^#1 build done: .*; issue so far 30 min \(run 30 of 240 min\)$/.test(l)), r.log)
     const bad = await run(ONE, MIN30, [], { run_stamp: 'bad' })
     check('#165 clock: a bad run_stamp with a limit warns once', bad.res.warnings.filter(w => /a time limit is set, but args\.run_stamp is not a stamp/.test(w)).length === 1, bad.res.warnings)
   }])
@@ -6905,6 +6905,77 @@ cases_.push(['#345: the command text', async () => {
     jq([marked(2).replace(/\n/g, '\r\n')]), jq(['<!-- chaos:quest answers -->\ntext\n<!-- chaos:quest defaults-accepted count=2 plan=111 -->'])]
   check('#345 jq: none 0, the sum, a broken count null, no marker 0, CRLF counts, a marker not on line 2 null', got.join() === '0,5,null,0,2,null', got)
 }])
+
+// ---------- #354: one rounding rule, run totals of a batch, the plan ready line ----------
+{
+  const stamps = (a, b) => ({ started_at: `2026-01-01T${a}Z`, at: `2026-01-01T${b}Z` })
+  // The default answer of a label, with stamps.
+  const timed = (re, label, a, b) => [re, Object.assign(JSON.parse(JSON.stringify(DEFAULT.find(([x]) => x.test(label))[1])), stamps(a, b))]
+  const IMPL = (a, b) => timed(/build: implement$/, '#1 build: implement', a, b)
+  const zero = { calls: 0, usd: null }
+  const SHARE = { usd: null, agents: 1000 }
+  const RUN = { calls: 47, usd: 3, minutes: 58 }
+  const buildLine = r => r.log.find(l => l.startsWith('#1 build done: ')) || ''
+
+  cases_.push(['#354 wholeMinutes: the nearest minute', async () => {
+    const got = [389, 390, 400].map(s => P.wholeMinutes(s / 60))
+    check('#354 wholeMinutes: 389, 390 and 400 seconds give 6, 7 and 7', got.join() === '6,7,7', got)
+  }])
+  cases_.push(['#354 one plan stage shows one number', async () => {
+    const r = await run(ONE, {}, [timed(/plan: planner$/, '#1 plan: planner', '09:00:00', '09:06:40')], { stop_after: 'plan' })
+    check('#354 plan 6 min 40 s: progress line, took part and use.minutes give 7', r.log.some(l => /^#1 plan done: .*; issue so far 7 min \(run 7 min\)$/.test(l)) && /; took plan 7m/.test(r.q(1).line) && r.q(1).use.minutes === 7, [r.log, r.q(1).line, r.q(1).use])
+  }])
+  cases_.push(['#354 progress line: the issue so far, took: each stage', async () => {
+    const r = await run([{ n: 1, plan_comment_ids: [5] }], {}, [IMPL('09:00:00', '09:20:00'), timed(/ ship$/, '#1 ship', '09:20:00', '09:30:00')], { used: { quest: Object.assign({ minutes: 7 }, zero), run: zero } })
+    check('#354 issue so far: the carried minutes are in each line', /; issue so far 27 min /.test(buildLine(r)) && r.log.some(l => /^#1 ship done: .*; issue so far 37 min /.test(l)), r.log)
+    check('#354 took shows each stage, use.minutes this workflow only', /took .*build 20m, ship 10m/.test(r.q(1).line) && r.q(1).use.minutes === 30, [r.q(1).line, r.q(1).use])
+  }])
+  cases_.push(['#354 time stop: the rounded minutes are never below the limit', async () => {
+    const lim = { budget: { max_minutes_per_quest: 10 } }
+    const stop = await run(ONE, lim, [IMPL('09:00:00', '09:10:40'), [/build r\d+: correctness$/, () => REJ160]])
+    check('#354 stop at 10 min 40 s: detail.used and the line give 11', stop.q(1).result === 'time' && stop.q(1).detail.used === 11 && /was reached after 11 minutes/.test(stop.q(1).line), [stop.q(1).detail, stop.q(1).line])
+    const under = await run(ONE, lim, [IMPL('09:00:00', '09:09:40')])
+    check('#354 9 min 40 s: no stop', under.q(1).result !== 'time', [under.q(1).result, under.q(1).detail])
+  }])
+  cases_.push(['#354 batch: run so far counts the workflows that finished before this one', async () => {
+    const extra = { used: { quest: zero, run: RUN }, budget_share: SHARE, call_usd: CU183 }
+    const rules = [IMPL('09:00:00', '09:20:00')]
+    const r = await run(ONE, {}, rules, extra)
+    const alone = await run(ONE, {}, rules, { budget_share: SHARE, call_usd: CU183 })
+    const own = /this workflow and those that finished before it started: (\d+) agents, about \$(\d+\.\d\d)\)/
+    const a = buildLine(alone).match(own)
+    const b = buildLine(r).match(own)
+    check('#354 batch line: adds the earlier agents, USD and minutes', !!a && !!b && +b[1] === +a[1] + 47 && Math.abs(+b[2] - +a[2] - 3) < 0.011 && /; issue so far 20 min \(run 78 min\)$/.test(buildLine(r)), [buildLine(r), buildLine(alone)])
+    check('#354 batch: agent_calls and use stay the count of this workflow', r.res.agent_calls === alone.res.agent_calls && r.q(1).use.calls === alone.q(1).use.calls && r.q(1).use.minutes === 20, [r.res.agent_calls, r.q(1).use])
+    const np = await run(ONE, {}, rules, Object.assign({}, extra, { call_usd: null }))
+    const c = buildLine(np).match(/before it started: (\d+) agents\)/)
+    check('#354 batch with no prices: the added agents and no $ text', !!c && +c[1] > 47 && !buildLine(np).includes('$'), buildLine(np))
+    const nu = await run(ONE, {}, rules, Object.assign({}, extra, { used: { quest: zero, run: { calls: 0, usd: null, minutes: 0 } } }))
+    check('#354 batch: a null earlier USD counts as 0', buildLine(nu) === buildLine(alone), [buildLine(nu), buildLine(alone)])
+    const lim = await run(ONE, { budget: { max_minutes: 240 } }, rules, Object.assign({}, extra, { budget_share: Object.assign({ minutes: 182 }, SHARE) }))
+    check('#354 batch with a time limit: the minutes before come from the share, once', /\(run 78 of 240 min\)$/.test(buildLine(lim)), buildLine(lim))
+  }])
+  cases_.push(['#354 used.run.minutes: args check', async () => {
+    for (const v of [-1, 1.5, '5']) {
+      const r = await run(ONE, {}, [], { used: { quest: zero, run: Object.assign({ minutes: v }, zero) } })
+      check(`#354 used.run.minutes ${JSON.stringify(v)}: args error, no agent call`, /used\.run\.minutes must be null or a whole number of at least 0/.test(r.res.error || '') && r.calls.length === 0, r.res)
+    }
+    for (const run_ of [zero, Object.assign({ minutes: null }, zero)]) {
+      const r = await run(ONE, {}, [], { used: { quest: zero, run: run_ } })
+      check(`#354 used.run.minutes ${run_.minutes === null ? 'null' : 'absent'}: valid`, !r.res.error && r.calls.length > 0, r.res.error)
+    }
+  }])
+  cases_.push(['#354 stacked build: no local checkout warning', async () => {
+    const r = await run([{ n: 1, plan_comment_ids: [5], base: 'fix/1', stack_on: { n: 2, pr: 5, branch: 'fix/1', head: H1, shared: [] } }])
+    check('#354 capture on a parent base: captures, with no warning', r.has(/capture$/) && !r.res.warnings.some(w => /reads the local checkout/.test(w)), [r.calls.map(c => c.label).slice(0, 4), r.res.warnings])
+  }])
+  cases_.push(['#354 plan ready line: the open questions built on defaults', async () => {
+    const r = await run(ONE, BOD, [PL226], { stop_after: 'plan' })
+    check('#354 plan ready with 2 defaults', /^#1 → plan ready; open questions: 2; no answer: 2; built on defaults: 2/.test(r.q(1).line), r.q(1).line)
+    const none = await run(ONE, BOD, [], { stop_after: 'plan' })
+    check('#354 plan ready with no open question: no defaults part', /^#1 → plan ready/.test(none.q(1).line) && !/built on defaults/.test(none.q(1).line), none.q(1).line)
+  }])
+}
 
 for (const [name, fn] of cases_) {
   try { await fn() } catch (e) { failures++; cases++; console.log(`FAIL ${name}: threw ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`) }

@@ -340,7 +340,8 @@ export function nextStep(state) {
   const needing = Math.max(1, start.length + pendingBuilds)
   const leftUsd = maxUsd === null ? null : Math.max(0, maxUsd - usedUsd - heldUsd)
   const leftAgents = Math.max(0, maxAgents - usedCalls - heldAgents)
-  const runUse = { calls: usedCalls, usd: doneUse.length ? usedUsd : null }
+  // #354: the minutes of the run so far, also with no time limit. The floor of minutesBetween counts full minutes only.
+  const runUse = { calls: usedCalls, usd: doneUse.length ? usedUsd : null, minutes: minutesBetween(state.started_at, state.now) }
   start.forEach((s, k) => {
     s.budget_share = { usd: leftUsd === null ? null : leftUsd / needing, agents: Math.floor(leftAgents / needing), minutes: leftMinutes }
     // The use of the earlier workflows of the same issue (each a delta, so the sum is the real count).
@@ -627,7 +628,7 @@ function relaunchCmd(file, n, { runStamp, startedAt, now, planSha, answers, laun
   const parallel = state.mode === 'parallel'
   const entry = {
     n, kind: parallel ? 'full' : 'plan', stop_after: parallel ? null : 'plan', trial_in: null, sweep: false,
-    used: { quest: useOf(done.filter(f => f.n === n)), run: { calls: run.calls, usd: run.usd } },
+    used: { quest: useOf(done.filter(f => f.n === n)), run: { calls: run.calls, usd: run.usd, minutes: minutesBetween(state.run.started_at, now) } },
     budget_share: { usd: set(share.usd) ? Math.max(0, share.usd - money(use.usd)) : null, agents: Math.max(0, (share.agents || 0) - (use.calls || 0)), minutes },
     plan_ready: { files: detail.files, kind: detail.kind, questions, plan_sha: planSha },
   }

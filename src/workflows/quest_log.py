@@ -296,7 +296,7 @@ def build(raw, started, stopped, quest_version, cc_version):
 
 
 def _minutes(sec):
-    return "{}m".format(round(sec / 60))
+    return "{}m".format((sec + 30) // 60)
 
 
 def _secs_list(v):
@@ -329,7 +329,7 @@ def table(o):
         ("Outcome", o["outcome"]),
         ("Stop reason", o["stop_reason"] or "none"),
         ("PR", "none" if o["pr"] is None else "#{}".format(o["pr"])),
-        ("Run time", run),
+        ("Run time (whole command)", run),
         ("Time per stage", stages),
         ("Rounds: plan", rounds("plan")),
         ("Rounds: build", rounds("build")),

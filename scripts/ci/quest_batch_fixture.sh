@@ -253,6 +253,10 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   check('#165 next minutes: max_minutes 240, started-at 09:00, now 10:10 -> budget_share.minutes 170', t0.start[0].budget_share.minutes === 170, t0.start)
   const t1 = nextStep(st(one, [], { started_at: '2026-01-01T09:00:00Z', now: '2026-01-01T10:10:00Z' }))
   check('#165 next minutes null: max_minutes null -> budget_share.minutes null', t1.start[0].budget_share.minutes === null, t1.start)
+  const r1 = nextStep(st(one, [], { started_at: '2026-01-01T09:00:00Z', now: '2026-01-01T10:10:40Z' }))
+  check('#354 next: 09:00:00 to 10:10:40 with no limit -> used.run.minutes 70 (the floor)', r1.start[0].used.run.minutes === 70, r1.start)
+  const r2 = nextStep(st(one, [], { started_at: '2026-01-01T09:00:00Z', now: 'bad' }))
+  check('#354 next: a bad time with no limit -> used.run.minutes null', r2.start[0].used.run.minutes === null, r2.start)
   const t2 = nextStep(st(one, [], { budget: { max_usd: 30, max_agents: 500, max_minutes: 60 }, started_at: '2026-01-01T09:00:00Z', now: '2026-01-01T11:00:00Z' }))
   check('#165 next minutes: the time left is at least 0', t2.start[0].budget_share.minutes === 0, t2.start)
   const pf = [{ n: 1, kind: 'plan', status: 'done', result: Object.assign(planned(1, ['a.js']), { use: { calls: 10, usd: 1, minutes: 25 } }) }]
@@ -521,7 +525,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     check('launcher: starts with meta that has a name, a description and phases', text.startsWith('export const meta = {') && !!meta.name && !!meta.description && meta.phases.length > 0, meta)
   }
   const calls = await runLauncher(s1.out.start[0].launcher)
-  const wantPlan = Object.assign(base(b, issueArgs(ONE_ARGS)), { accept_defaults: true, stop_after: 'plan', sweep: true, used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null } }, budget_share: { usd: 30, agents: 150, minutes: 210 }, batch_branches: [] })
+  const wantPlan = Object.assign(base(b, issueArgs(ONE_ARGS)), { accept_defaults: true, stop_after: 'plan', sweep: true, used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null, minutes: 30 } }, budget_share: { usd: 30, agents: 150, minutes: 210 }, batch_branches: [] })
   check('launcher: one call of the plugin quest.js with the plan args; the title stays text', calls.length === 1 && calls[0].ref.scriptPath === PLUGIN_QUEST && same(calls[0].args, wantPlan), [calls.length, diff(calls[0].args, wantPlan)])
   const questMd = read(join(root, 'commands', 'quest.md'))
   const block = questMd.slice(questMd.indexOf('```js\n{\n  version: 2'))
@@ -580,8 +584,8 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const s3 = b.start()
   check('replay: after the cause is removed, the child build and the parent bot start', s3.status === 0 && J(s3.out.start.map(e => [e.n, e.kind])) === J([[2, 'build'], [1, 'bot']]) && read(s3.out.start[0].launcher).startsWith('export const meta'), s3)
   check('replay: stack.json of the child', same(JSON.parse(read(stack)), { n: 1, pr: 101, branch: 'fix/1', head: H('1') }))
-  const wantChild = Object.assign(base(b, issueArgs({ n: 2, title: 'two', url: 'u2', external: true, plan_comment_ids: [22], base: 'fix/1', stack_on: { n: 1, pr: 101, branch: 'fix/1', head: H('1'), shared: ['a.js'] } })), { stop_after: null, used: { quest: { calls: 20, usd: 4, minutes: 0 }, run: { calls: 60, usd: 12 } }, budget_share: { usd: 24, agents: 120, minutes: 210 }, batch_branches: ['fix/1'] })
-  const wantBot = Object.assign(base(b, issueArgs(Object.assign({}, ONE_ARGS, { plan_comment_ids: [11], branch: 'fix/1', pr: 101, pr_state: 'OPEN', sync_resolved: ['.github/x.yml'], defaults_unconfirmed: true, overlaps: 4 }))), { stop_after: null, used: { quest: { calls: 40, usd: 8, minutes: 12 }, run: { calls: 60, usd: 12 } }, budget_share: { usd: 24, agents: 120, minutes: 210 }, trial_in: trial, batch_branches: ['fix/2'] })
+  const wantChild = Object.assign(base(b, issueArgs({ n: 2, title: 'two', url: 'u2', external: true, plan_comment_ids: [22], base: 'fix/1', stack_on: { n: 1, pr: 101, branch: 'fix/1', head: H('1'), shared: ['a.js'] } })), { stop_after: null, used: { quest: { calls: 20, usd: 4, minutes: 0 }, run: { calls: 60, usd: 12, minutes: 30 } }, budget_share: { usd: 24, agents: 120, minutes: 210 }, batch_branches: ['fix/1'] })
+  const wantBot = Object.assign(base(b, issueArgs(Object.assign({}, ONE_ARGS, { plan_comment_ids: [11], branch: 'fix/1', pr: 101, pr_state: 'OPEN', sync_resolved: ['.github/x.yml'], defaults_unconfirmed: true, overlaps: 4 }))), { stop_after: null, used: { quest: { calls: 40, usd: 8, minutes: 12 }, run: { calls: 60, usd: 12, minutes: 30 } }, budget_share: { usd: 24, agents: 120, minutes: 210 }, trial_in: trial, batch_branches: ['fix/2'] })
   const child = await argsOf(s3.out.start[0].launcher), bot = await argsOf(s3.out.start[1].launcher)
   check('launcher: the stacked build args', same(child, wantChild), diff(child, wantChild))
   check('launcher: the bot args', same(bot, wantBot), diff(bot, wantBot))
@@ -612,7 +616,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const p = batch([{ n: 3, start: 'review', branch: 'fix/3', base: 'rel', overlaps: 9, fetch_base: true, external: false, accepted_defaults: 0 }, { n: 4, start: 'plan' }], { mode: 'parallel' })
   const ps = p.start()
   const res = await argsOf(ps.out.start[0].launcher), full = await argsOf(ps.out.start[1].launcher)
-  const pShared = { parallel: true, stop_after: null, used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null } }, budget_share: { usd: 30, agents: 150, minutes: 210 } }
+  const pShared = { parallel: true, stop_after: null, used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null, minutes: 30 } }, budget_share: { usd: 30, agents: 150, minutes: 210 } }
   const wantRes = Object.assign(base(p, issueArgs({ n: 3, title: '', url: '', branch: 'fix/3', base: 'rel', overlaps: 9, fetch_base: true, accepted_defaults: 0 })), pShared, { sweep: true, batch_branches: [] })
   const wantFull = Object.assign(base(p, issueArgs({ n: 4, title: '', url: '' })), pShared, { batch_branches: ['fix/3'] })
   check('launcher: resumed and full --parallel args', ps.out.start.map(e => e.kind).join() === 'resumed,full' && same(res, wantRes) && same(full, wantFull), [diff(res, wantRes), diff(full, wantFull)])
@@ -656,7 +660,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   for (const [name, r] of [['a bad hash', e.relaunch(5, 'defaults', { sha: 'xyz' })], ['a bad stamp', e.relaunch(5, 'defaults', { stamp: '../x' })], ['a bad answers word', e.relaunch(5, 'maybe')]]) check(`relaunch: ${name} -> exit 2, no write`, r.status === 2 && read(e.state) === eState, r)
   const rl = e.relaunch(5, 'defaults')
   const ra = rl.status === 0 ? await argsOf(rl.out.launcher) : {}
-  const wantRl = Object.assign(base(e, issueArgs({ n: 5, title: '', url: '', accepted_defaults: 0, answers: [five[0].answers[0], { id: 'Q1', question: 'Which?', answer: 'this' }], plan_ready: { files: ['a.js'], kind: 'code', questions: qs, plan_sha: H('c') } })), { run_stamp: '20260101T1000', accept_defaults: true, stop_after: 'plan', used: { quest: { calls: 12, usd: 3, minutes: 0 }, run: { calls: 12, usd: 3 } }, budget_share: { usd: 57, agents: 288, minutes: 180 }, batch_branches: [] })
+  const wantRl = Object.assign(base(e, issueArgs({ n: 5, title: '', url: '', accepted_defaults: 0, answers: [five[0].answers[0], { id: 'Q1', question: 'Which?', answer: 'this' }], plan_ready: { files: ['a.js'], kind: 'code', questions: qs, plan_sha: H('c') } })), { run_stamp: '20260101T1000', accept_defaults: true, stop_after: 'plan', used: { quest: { calls: 12, usd: 3, minutes: 0 }, run: { calls: 12, usd: 3, minutes: 60 } }, budget_share: { usd: 57, agents: 288, minutes: 180 }, batch_branches: [] })
   check('relaunch defaults: the args, with the time from the first start of the batch', same(ra, wantRl), [rl, diff(ra, wantRl)])
   check('relaunch: after it, start works and nothing more starts', e.start().status === 0 && e.load().flows.length === 2)
   e.record(5, planRes(5, [55], { calls: 1, usd: 1, minutes: 2 }))
