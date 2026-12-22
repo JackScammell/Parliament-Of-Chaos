@@ -341,8 +341,10 @@ For each issue that is not skipped:
    `set -o pipefail; gh issue view <n> --json number,title,body,author,comments,url,state | node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_issue.mjs" --association <A> --dir <dir>`.
    `<A>` is the author association of step 3 item 2. The helper keeps only the
    trusted comments and adds `"author_association"` and `"dropped_comments"`. The
-   text of the other comments never goes to disk. When the helper runs and exits
-   non-zero, never write the file by hand, because the helper can refuse a folder
+   text of the other comments never goes to disk.
+   When the error line is `stdin is empty or not JSON`, `gh` failed: run the same
+   command one more time. When the helper runs and still exits non-zero,
+   never write the file by hand, because the helper can refuse a folder
    or a file that is not private. Remove `<dir>/lock` if this run wrote it, and
    skip the issue with
    `#<n> → stopped: issue-file-refused (<the error line>). Needs a person.`

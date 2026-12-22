@@ -598,6 +598,8 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     'A line from a launcher starts with `[quest] `', 'Do this before you write the\n      contracts, the charter or the state file.', 'The refresh of `issue.json` fails: do not make the Workflow call for that launcher',
     'quest_batch.mjs" start --state <state file>', 'quest_batch.mjs" relaunch --state <state file>',
     'never write the file by hand, because the helper can refuse',
+    'When the error line is `stdin is empty or not JSON`, `gh` failed: run the same',
+    'Only when `node` is missing (`command -v node` prints nothing)', '`[ ! -L <dir>/issue.json ]` is true', 'the content of a refused file)',
   ]
   const problems = text => RULES.filter(t => !text.includes(t)).concat(text.includes('<work_dir>/quest.js') ? ['copies quest.js'] : [], /quest_batch\.mjs"? next --state/.test(text) ? ['next as the start step'] : [])
   check('command text: the #346 rules', problems(questMd).length === 0, problems(questMd))
