@@ -266,6 +266,26 @@ host_of_value() { # a bare value -> host (cut at whitespace, /, :port)
   printf '%s' "$v"
 }
 
+# not_a_host <key> <raw value>: 0 when the guard reads the whole bare value as "not a host" (#344).
+# - Pass the raw value, not the output of host_of_value: that cuts at a comma and hides a second host.
+# - An opening quote needs its closing quote. A closing quote alone is legal: compose has - "X_ENDPOINT=false".
+# - At most 7 digits: such a number is always in 0.0.0.0/8. A longer one can be an IPv4 address.
+# - ds_name gets the key only: a folder name such as mysql-app/ must not count.
+# - user@host is also an SSH login, so an e-mail address passes only when the key names mail.
+# Update "Values that are not hosts" in docs/trial.md when this list changes.
+NOT_HOST_TAIL='[,;]?([[:space:]]+(#|//).*)?[[:space:]]*$'
+whole_value() { text_has "$1" -iE "^[[:space:]]*(\"($2)\"|'($2)'|($2)[\"']?)$NOT_HOST_TAIL"; } # text regex
+not_a_host() {
+  local key="$1" v="$2"
+  case "$v" in *$'\n'*) return 1 ;; esac
+  whole_value "$v" 'true|false|yes|no|on|off|null|-?[0-9]{1,7}' && return 0
+  text_has "$key" -iE '(MAIL|FROM|REPLY[_.-]?TO|SENDER)[_.-]?ADDR(ESS)?$' && ! ds_name "$key" \
+    && whole_value "$v" '[A-Z0-9._+-]+@(localhost|([A-Z0-9-]+\.)+[A-Z]{2,})'
+}
+classify_value() { # key raw-value ds ctx source: classify the host of a bare value, unless it is not a host
+  not_a_host "$1" "$2" || classify "$(host_of_value "$2")" "$3" "$4" "$5"
+}
+
 # One line of text from one source. ctx: config (outside hosts may pass) or test.
 scan_line() { # line ctx source-base keyed(0|1)
   local line="$1" ctx="$2" base="$3" keyed="$4" src key="" val tok scheme rest h d piece found=0 ds=0 kv
@@ -327,8 +347,9 @@ scan_line() { # line ctx source-base keyed(0|1)
   if [ -n "$key" ]; then
     case "$(upper "$key")" in
       SERVER|HOST|ADDRESS|ADDR|HOSTNAME|*HOST|*HOSTNAME|*SERVER|*ADDR|*ADDRESS|*ENDPOINT)
-        h="$(host_of_value "$val")"
-        [ -n "$h" ] && classify "$h" "$ds" "$ctx" "$src" ;;
+        # A command: the first word only (the loop below reads the others). A variable: every line of it.
+        case "$keyed:$base" in 0:env:*) val="${line#*=}" ;; 0:*) val="${val#"${val%%[![:space:]]*}"}"; val="${val%%[[:space:]]*}" ;; esac
+        classify_value "$key" "$val" "$ds" "$ctx" "$src" ;;
     esac
   fi
   # Inline env assignments in commands: NAME=value cmd
@@ -338,8 +359,8 @@ scan_line() { # line ctx source-base keyed(0|1)
       key="${tok%%=*}"; key="${key##*[[:space:]]}"
       case "$(upper "$key")" in
         *HOST|*HOSTNAME|*SERVER|*ADDR|*ADDRESS|*ENDPOINT)
-          h="$(host_of_value "${tok#*=}")"; ds=0; ds_name "$key" && ds=1
-          [ -n "$h" ] && classify "$h" "$ds" "$ctx" "$src:$key" ;;
+          ds=0; ds_name "$key" && ds=1
+          classify_value "$key" "${tok#*=}" "$ds" "$ctx" "$src:$key" ;;
       esac
     done < <(printf '%s\n' "$line" | grep -oE '(^|[[:space:]])[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*')
   fi
