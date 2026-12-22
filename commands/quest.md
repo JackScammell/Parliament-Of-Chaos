@@ -829,6 +829,7 @@ do items 1 to 7 for an issue when its **last** workflow has returned, and print 
 the person gave. Add `agent_calls` and `usd_estimate` of all workflows for item 8. Each quest also
 has `files`, `head`, `round_limit`, `sync_resolved`, `plan_comment_ids`, `use`, `trial` and `stack_on`: the result `planned` (the plan workflow) and
 `shipped` (the build workflow of a parent) are not final when `next` starts another workflow for the issue.
+A quest has `defaults_unconfirmed: true` only when the script could not confirm the "built on defaults" marker (#314); `next` copies it to the bot workflow.
 A `shipped` result with `round_limit` true is final: `next` starts no `bot` workflow for it, so do items 1 to 7 for it now.
 A `planned` result is final when its line is in `waits`: do items 1 to 7 for it when `next` returns `done`.
 

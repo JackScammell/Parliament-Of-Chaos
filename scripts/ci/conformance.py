@@ -4076,6 +4076,7 @@ DOC_NUMBERS = tuple(
     (".claude/rules/agent-standards.md", r"(?m)^\| Grumpy reviewers \| (\d+) \|", "reviewer-turns"),
     (".claude/rules/agent-standards.md", r"### Grumpy Reviewer\n```yaml\n(?:(?!```)[^\n]*\n)*?maxTurns: (\d+)", "reviewer-turns"),
     ("README.md", r"\breviewers (\d+)\)", "reviewer-turns"),
+    ("commands/parliament-monitor.md", r"The (\d+)-turn limit", "reviewer-turns"),
     ("commands/parliament-optimize.md", r"(?m)^\| maxTurns \| \d+ \| \d+ \| (\d+) \|", "reviewer-turns"),
 )
 

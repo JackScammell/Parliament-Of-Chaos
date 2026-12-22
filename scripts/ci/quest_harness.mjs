@@ -1295,6 +1295,8 @@ const cases_ = [
     const next = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'b7', defaults_unconfirmed: true }], { merge: { allowed: true } }, [[/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false, is_draft: false, built_on_defaults: false }]])
     check('#314 a bot workflow with the key and a body read of false hands over and does not merge', next.q(1).result === 'handed-over' && !next.has(/after: merge$/), [next.q(1).result, next.q(1).line])
     const clean = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'b7' }], { merge: { allowed: true } }, [[/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false, is_draft: false, built_on_defaults: false }]])
+    const fixed = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'b7', defaults_unconfirmed: true }], { merge: { allowed: true } }, [[/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false, is_draft: false, built_on_defaults: true, defaults_count: 2 }]])
+    check('#314 a bot workflow with the key and a body read of true keeps the count and does not merge', fixed.q(1).built_on_defaults === 2 && fixed.q(1).result === 'handed-over' && !fixed.has(/after: merge$/), [fixed.q(1).result, fixed.q(1).built_on_defaults, fixed.q(1).line])
     check('#314 control: the same workflow with no key merges', clean.has(/after: merge$/), [clean.q(1).result, clean.q(1).line])
   }],
   ['#288 a resumed round-limit draft reuses a bot review of its head', async () => {
@@ -1307,6 +1309,8 @@ const cases_ = [
     check('#288 a resumed draft with no bot review posts the comment before its first wait', base.has(/bot rerun \d+$/) && base.idx(/bot rerun \d+$/) < base.idx(/bot wait 1$/) && !!head, base.calls.map(c => c.label))
     const same = await go({ bot_head: head ? head[1] : H1 })
     check('#288 a resumed draft with a review on its head posts no comment and reads the review', !same.has(/bot rerun \d+$/) && same.has(/bot read 1$/), same.calls.map(c => c.label))
+    const other = await go({ bot_head: head && head[1] === H2 ? H1 : H2 })
+    check('#288 a review of another commit posts the comment before its first wait', other.has(/bot rerun \d+$/) && other.idx(/bot rerun \d+$/) < other.idx(/bot wait 1$/), other.calls.map(c => c.label))
     const empty = await go({ bot_head: '' })
     check('#288 an empty bot_head (not a bot round) posts the comment', empty.has(/bot rerun \d+$/), empty.calls.map(c => c.label))
     const rb = base.find(/bot: rebuild$/).prompt
@@ -3992,9 +3996,9 @@ cases_.push(['#173: a failed implementer makes one final read', async () => {
 const CALL_NAME_RE = /\b(timed|runCodeAgent|runFixer|builderOpts)\(/
 const lineAtIn = (masked, off) => masked.slice(0, off).split('\n').length
 // A division read as a regex could hide a call token: returns a problem when a regex body holds a call name, else null.
-const regexCallProblem = (src, masked, spans) => {
+const regexCallProblem = (src, masked, spans, names = CALL_NAME_RE) => {
   for (const [a, b] of spans) {
-    if (CALL_NAME_RE.test(src.slice(a, b))) return `#261: a regex literal at line ${lineAtIn(masked, a)} holds a call name; the check cannot tell code from text`
+    if (names.test(src.slice(a, b))) return `#261: a regex literal at line ${lineAtIn(masked, a)} holds a call name; the check cannot tell code from text`
   }
   return null
 }
@@ -4071,13 +4075,15 @@ const controlsNext = before => {
   return true // unbalanced: fail closed
 }
 const STASH_CALL = /(?<!function\s+)\bstashDueSet\s*\(/g
+// Check 5 also counts stashDueSet calls, so a regex body that holds one is a problem too.
+const AGENT_NAME_RE = new RegExp(`${CALL_NAME_RE.source}|\\bstashDueSet\\(`)
 // Returns the problems of the runCodeAgent source check: it is the one place that sets the flag, at the top level of its body, before timed(.
 // It reads the maskJs text (#261), so comments, strings and regex bodies count for nothing.
 const codeAgentProblems = src => {
   const spans = []
   let joined
   try { joined = maskJs(src, spans) } catch (e) { return [READ_FAIL(e.message)] }
-  const rp = regexCallProblem(src, joined, spans)
+  const rp = regexCallProblem(src, joined, spans, AGENT_NAME_RE)
   if (rp) return [rp]
   const lineAt = off => lineAtIn(joined, off)
   const head = /\bfunction\s+runCodeAgent\s*\(([^)]*)\)\s*\{/.exec(joined)
@@ -4278,6 +4284,7 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   clean('a block comment in the body that names the call (not counted)', agentSyn('function runCodeAgent(q, p, o, x) { /* stashDueSet(STASH, q) */ stashDueSet(STASH, q); return timed(q, p, o, x) }'))
   clean('a regex literal with a brace', agentSyn('function runCodeAgent(q, p, o, x) { const re = /\\}/; stashDueSet(STASH, q); return timed(q, p, o, x) }'))
   check('#329 self-test (runCodeAgent): source that maskJs cannot read is a problem', agentSyn('const s = `no end', 'function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }').length >= 1)
+  flagged('a second call in text that reads as a regex', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }', 'x++ / stashDueSet(STASH, q) / 2'), /holds a call name/)
   flagged('no runCodeAgent', agentSyn('function other(q) { return 1 }'), /not found/)
   flagged('no parameters', agentSyn('function runCodeAgent() { stashDueSet(STASH, q); return timed(q) }'), /has no parameters/)
   flagged('an unclosed body', agentSyn(H, '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)'), /no closing brace/)

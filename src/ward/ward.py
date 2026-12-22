@@ -40,7 +40,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import textrules  # noqa: E402
-from textrules import SECRET_CAPS, SECRET_GLUED, SECRET_WORD, WS, cell, limit_key, redact, scrub_paths, secret_name  # noqa: E402,F401
+from textrules import limit_key, redact  # noqa: E402
 
 WARD_THRESHOLD = 2
 LOCK_WAIT = 30

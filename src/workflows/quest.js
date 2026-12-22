@@ -2297,6 +2297,10 @@ const DEF_NOTE_LINE = 'The quest builds on the defaults'
 const ANSWER_SOURCES = 'every trusted comment after the plan, the "## Decisions" section of the plan body, or a trusted comment that starts with "<!-- chaos:quest answers -->"'
 const DEF_MARK = '<!-- chaos:quest defaults count='
 const DEF_READ = '<!-- chaos:quest defaults'
+// Planner text in the PR body: no live @mention, no backtick, one line, no comment marker. The checklist issue text is
+// cleaned by src/notes/notes_checklist.py.
+const fuSafe = t => String(t).replace(/@/g, '@\u200b').replace(/`/g, "'")
+const noteOne = t => one(fuSafe(t))
 // Text from the planner came from untrusted issue text: no live mention, no closing reference, no local path or secret.
 const defaultOne = (q, t) => noteOne(scrubText(q, t)).replace(/#(?=\d)/g, '#\u200b').replace(/(github\.com\/[^\s\/]+\/[^\s\/]+\/(?:issues|pull))\/(?=\d)/gi, '$1/\u200b')
 function defaultsMarkdown(q) {
@@ -3024,9 +3028,6 @@ Also return questions (each unanswered open question of the plan comments named 
 // #180, #229: the ticked follow-up boxes of a PR go to one checklist issue for that PR (the same issue that /chaos:log-notes
 // writes), one line for each box. Only an id that matches a follow-up limit counts. The input of the script comes from the
 // limit entries, never from the comment text. A failure is logged and never stops the quest.
-// Reviewer text in an issue body: no live @mention, no backtick, one line, and no comment marker, so a note cannot forge a marker.
-const fuSafe = t => String(t).replace(/@/g, '@\u200b').replace(/`/g, "'")
-const noteOne = t => one(fuSafe(t))
 async function raiseFollowUps(q) {
   const ids = [...new Set(q.ticked || [])].filter(id => !(q.raised || {})[id] && q.limits.some(e => e.id === id && e.kind === 'follow-up'))
   if (!q.pr || !ids.length) return
@@ -3720,7 +3721,7 @@ ${dm}`,
   } catch (e) { log(`#${q.n} ship: the defaults marker read failed: ${redact((e && e.message) || (e && e.reason) || String(e)).slice(0, 120)}`) }
   if (x && x.defaults_marked === true) return
   q.defaultsUnconfirmed = true
-  warnings.push(`#${q.n}: the "built on defaults" marker is not confirmed in PR #${q.pr}: a person must merge it`)
+  warnings.push(`#${q.n}: the "built on defaults" marker is not confirmed in PR #${q.pr}: a person must merge it. A later run does not keep this guard: add the Open questions block to the PR body first, or merge by hand`)
 }
 
 async function shipStage(q) {

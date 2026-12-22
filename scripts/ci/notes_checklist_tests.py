@@ -291,6 +291,9 @@ check("quest-input: no live mention", not re.search(r"@(?=[A-Za-z])", o["body"])
 check("quest-input: no backtick", "`" not in o["body"], o["body"])
 check("quest-input: a line break in a note adds no line and no box", all("\n" not in i for i in o["items"]) and len(re.findall(r"^- \[ \]", o["body"], re.M)) == 2, o["body"])
 check("quest-input: a forged marker in a note adds no marker", o["body"].count("<!-- chaos:notes item") == 2, o["body"])
+for w in ("@user/x:4", "@org/team section", None):
+    ow = N.build(dict(q_in, followups=[dict(shared["followups"][1], where=w)]))
+    check("quest-input: where %r gives one valid item and no live mention" % w, len(ow["items"]) == 1 and N.ITEM_MARK_RE.match(ow["items"][0]) and not re.search(r"@(?=[A-Za-z])", ow["body"]) and (w is not None or "Where: not given" in ow["body"]), ow["body"])
 ex = {"number": 60, "author": "alice", "body": o["body"]}
 o2 = N.build(dict(q_in, existing=ex))
 check("quest-input: a second run gives none, with the ids of the body", o2["action"] == "none" and o2["number"] == 60 and o2["followup_ids"] == ["KL-1", "KL-2"], o2)
