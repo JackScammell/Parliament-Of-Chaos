@@ -62,7 +62,7 @@ function main(argv) {
   let pure
   try { pure = loadPure(['resolveCharter', 'CHARTER_KEYS']) } catch (e) {
     console.error(`charter_check: ${clean(e.message)}`)
-    return end(`CHARTER error ${e.message.includes('quest main marker') ? 'no-marker' : 'load'}`, 2)
+    return end(`CHARTER error ${e.code === 'NO_MARKER' ? 'no-marker' : 'load'}`, 2)
   }
   const { raw, error } = parse(input)
   if (error) return end(`CHARTER error ${error}`, 2)

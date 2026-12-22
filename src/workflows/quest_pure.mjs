@@ -9,11 +9,12 @@ import { readFileSync } from 'node:fs'
 const SCRIPT = new URL('./quest.js', import.meta.url)
 const MARKER = '// ---- quest main ----'
 
+// A missing marker throws with code NO_MARKER, so a caller does not match the message text.
 // names: identifiers that quest.js declares above the marker. They come from our own code, never from input.
 export function loadPure(names) {
   const text = readFileSync(SCRIPT, 'utf8')
   const at = text.indexOf(MARKER)
-  if (at < 0) throw new Error('quest.js has no quest main marker')
+  if (at < 0) throw Object.assign(new Error('quest.js has no quest main marker'), { code: 'NO_MARKER' })
   const above = text.slice(0, at).replace('export const meta', 'const meta')
   return new Function(`${above}\nreturn { ${names.join(', ')} }`)()
 }

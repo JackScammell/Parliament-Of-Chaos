@@ -1749,8 +1749,8 @@ is:
 - with `--all-settings`, one `missing: <key>` line for each key that is not set;
 - a last line: `CHARTER ok` (exit 0), `CHARTER warnings=<w> missing=<m>`
   (exit 1) or `CHARTER error <reason>` (exit 2). The reason is `usage`,
-  `no-file`, `yaml`, `no-yaml-reader`, `no-marker` or `load` (`quest.js` does
-  not load).
+  `no-file`, `yaml`, `no-yaml-reader`, `no-marker` (`quest.js` has no
+  "quest main" marker line) or `load` (`quest.js` does not load).
 
 When a repository has no charter, `/chaos:quest` asks you to run
 `/chaos:setup-charter`, or to answer yes to continue with the safe defaults
