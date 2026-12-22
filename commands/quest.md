@@ -356,7 +356,10 @@ For each issue that is not skipped:
    `[ ! -L <dir>/issue.json ]` is true, and that `<dir>/issue.json` is a regular
    file or does not exist. Then write the file with the Write tool: the
    issue object of step 3 with only the trusted comments, plus those two keys.
-   When one of these checks fails, skip the issue in the same way.
+   Then run `chmod 600 <dir>/issue.json`, because the helper uses this mode.
+   When one of these checks fails, do not write the file. Remove `<dir>/lock` if
+   this run wrote it, and skip the issue as `issue-file-refused`, with the name
+   of the failed check as the error line.
 6. Write `<dir>/brief.md`: the repository, the base branch, `repo_path`, the
    charter source (base branch or local file), the charter as JSON, and the
    writing rules (`writing.rules`) as a list. Do not name the plan-base folder
