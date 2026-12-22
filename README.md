@@ -337,7 +337,7 @@ Then use `/roadmap-item-scope` to expand items into specs and tasks, and `/imple
 ### Background Monitoring (v1.4.0)
 - **Continuous Oversight**: `/chaos:parliament-monitor` runs the grumpy reviewers in the background on each call for persistent monitoring
 - **Managed via `/parliament-monitor`**: Start, stop, and check status of background agents
-- **Low Overhead**: Reviewers use `maxTurns: 8`; checklist reviewers also use `effort: low`
+- **Low Overhead**: Reviewers use the reviewer turn limit (see `agent-standards.md`); checklist reviewers also use `effort: low`
 
 ### Hook System
 - **10 Hook Events**: Notification, Stop, StopFailure, TaskCompleted, SubagentStart, PostCompact, InstructionsLoaded, TeammateIdle, PreToolUse, PostToolUse

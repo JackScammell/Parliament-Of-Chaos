@@ -8,6 +8,7 @@ root, work = sys.argv[1:]
 sys.path.insert(0, os.path.join(root, "src", "ward"))
 sys.path.insert(0, os.path.join(root, "src", "findings"))
 import ward
+import textrules
 import findings
 
 PY = os.path.join(root, "src", "findings", "findings.py")
@@ -134,7 +135,7 @@ check("render slugs the subject", code == 0 and data(o)["subject"] == "my-report
 bad = "tok ghp_abcdefghij1234567890 mail a.b@example.invalid /Users/zed/x NAME=val https://x.invalid/p -----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----"
 code, o, _, _ = render([row(summary=bad, title=bad)], short="- " + bad)
 check("redact: nothing leaks", not re.search(r"ghp_|example\.invalid|zed|=val|x\.invalid|MIIabc|PRIVATE KEY", o), o[:400])
-check("redact: shared functions", findings.redact is ward.redact and findings.cell is ward.cell and findings.limit_key is ward.limit_key)
+check("redact: shared functions", findings.redact is ward.redact and findings.cell is textrules.cell and findings.limit_key is ward.limit_key)
 
 # 6. sensitive
 SEC = [row(source="grumpy-security-nag", summary="leak SECRETLOC"), row(source="grumpy-privacy-paranoid", summary="leak SECRETLOC"),

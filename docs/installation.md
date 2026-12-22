@@ -79,6 +79,7 @@ src/
   hooks/                  # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
   trial/                  # /trial scripts (trial.sh, pictures.sh) and the scribe and tester instructions
   findings/               # shared report format and findings.py (/scry, /moot)
+  shared/                 # textrules.py (the text rules shared by ward.py and notes_checklist.py)
   notes/                  # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 requirements.txt          # Python dependencies for the deliberation system
 

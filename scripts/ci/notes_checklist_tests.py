@@ -273,6 +273,36 @@ th = [{"path": "src/a.py", "line": 10, "first_body": "**Rename the helper**", "r
 o = N.build(base(pr_author="mallory", reviews=[review(1, [row("Low", "src/a.py:10", "Rename the helper")])], threads=th))
 check("thread-trust: a reply by the PR author is not trusted when gh_user is another person", o["action"] == "create" and not o["skipped"], o["skipped"])
 
+# the text rules come from src/shared only (#329)
+r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import notes_checklist; sys.exit(1 if 'ward' in sys.modules else 0)",
+                    os.path.join(root, "src", "notes")], capture_output=True, text=True)
+check("shared-only: importing notes_checklist does not load ward", r.returncode == 0, (r.returncode, r.stderr))
+o = N.build(base(followups=[dict(fm, ticked=True, what="<!-- chaos:ward key=abc-def v1 -->")]))
+check("ward-marker-in-a-note: keep=None, so the marker is cleaned as other text", o["action"] == "create" and "Note: chaos:ward key=\u2026 v1 |" in o["items"][0], o["items"])
+
+# #291: the input that /chaos:quest writes (quest_harness.mjs checks that the quest prompt holds exactly this)
+with open(os.path.join(root, "scripts", "ci", "fixtures", "notes_followups.json"), encoding="utf-8") as fh:
+    shared = json.load(fh)
+q_in = dict(shared, gh_user="alice", existing=None)
+o = N.build(q_in)
+check("quest-input: create with one line for each follow-up", o["action"] == "create" and len(o["items"]) == 2 and o["followup_ids"] == ["KL-1", "KL-2"] and o["title"] == "Review notes from PR #7", o)
+check("quest-input: the body has the PR marker first and both item markers, at the end of their lines", o["body"].split("\n")[0] == "<!-- chaos:notes pr=7 -->" and o["items"][0].endswith("<!-- chaos:notes item id=KL-1 -->") and o["items"][1].endswith("<!-- chaos:notes item id=KL-2 -->") and all(N.ITEM_MARK_RE.match(i) for i in o["items"]), o["body"])
+check("quest-input: no live mention", not re.search(r"@(?=[A-Za-z])", o["body"]), o["body"])
+check("quest-input: no backtick", "`" not in o["body"], o["body"])
+check("quest-input: a line break in a note adds no line and no box", all("\n" not in i for i in o["items"]) and len(re.findall(r"^- \[ \]", o["body"], re.M)) == 2, o["body"])
+check("quest-input: a forged marker in a note adds no marker", o["body"].count("<!-- chaos:notes item") == 2, o["body"])
+for w in ("@user/x:4", "@org/team section", None):
+    ow = N.build(dict(q_in, followups=[dict(shared["followups"][1], where=w)]))
+    check("quest-input: where %r gives one valid item and no live mention" % w, len(ow["items"]) == 1 and N.ITEM_MARK_RE.match(ow["items"][0]) and not re.search(r"@(?=[A-Za-z])", ow["body"]) and (w is not None or "Where: not given" in ow["body"]), ow["body"])
+ex = {"number": 60, "author": "alice", "body": o["body"]}
+o2 = N.build(dict(q_in, existing=ex))
+check("quest-input: a second run gives none, with the ids of the body", o2["action"] == "none" and o2["number"] == 60 and o2["followup_ids"] == ["KL-1", "KL-2"], o2)
+o3 = N.build(dict(q_in, existing={"number": 61, "author": "alice", "body": "<!-- chaos:notes pr=7 -->\nIntro\n" + "x" * 59900}))
+check("quest-input: a full body takes no follow-up and names no id", o3["followup_ids"] == [] and o3["overflow"] == 2, (o3["action"], o3["followup_ids"], o3["overflow"]))
+done_in = dict(q_in, followups=[dict(shared["followups"][0], raised=12), shared["followups"][1]])
+o4 = N.build(done_in)
+check("quest-input: an already raised id is left out", len(o4["items"]) == 1 and o4["followup_ids"] == ["KL-2"], o4)
+
 # the command line
 script = os.path.join(root, "src", "notes", "notes_checklist.py")
 

@@ -24,7 +24,8 @@ and the counts.
 Exit codes: 0 done, 1 check failed, 2 bad input (nothing written).
 
 Standard library only, Python 3.8 or later. It imports the text rules of
-src/ward/ward.py (one copy of redact, cell, limit_key and the marker line).
+src/ward/ward.py and src/shared/textrules.py (one copy of redact, cell,
+limit_key and the marker line).
 """
 
 import argparse
@@ -35,10 +36,12 @@ import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ward"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 import ward  # noqa: E402
+import textrules  # noqa: E402
 
 redact = ward.redact
-cell = ward.cell
+cell = textrules.cell
 limit_key = ward.limit_key
 marker_line = ward.marker_line
 is_sensitive = ward.is_sensitive

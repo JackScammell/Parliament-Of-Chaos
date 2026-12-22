@@ -196,8 +196,8 @@ per-member terminal-state detection table, batching, and graceful degradation â€
 > no harness default will time out or retry a hung member for you. Hang-recovery is the
 > out-of-band `Monitor` watchdog (B4) in `fan-out-policy.md`, which tails `activity.jsonl`
 > alongside the session and opens a per-member circuit breaker. The watchdog cannot run inside
-> a blocked fork, which has no `Monitor` tool: there, hang protection is each reviewer's
-> `maxTurns: 8` plus the person's interrupt. Do not assume a hung member
+> a blocked fork, which has no `Monitor` tool: there, hang protection is
+> the reviewer turn limit (see *maxTurns Guidelines* above) plus the person's interrupt. Do not assume a hung member
 > will be reaped automatically; nothing reaps it.
 
 > **Prompt-standard â€” state assumptions, do not ask (B5); end with an explicit verdict (B6)**:

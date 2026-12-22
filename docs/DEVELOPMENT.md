@@ -143,6 +143,7 @@ Parliament-Of-Chaos/
 │   ├── hooks/                        # Hook scripts (_common.sh, log_event.sh, notify_teams.sh, log_debate_completion.sh)
 │   ├── trial/                        # /trial: trial.sh (the guard, checks, app), pictures.sh, scribe.md, tester.md
 │   ├── findings/                     # /scry, /moot: shared report format (TEMPLATE.md) and findings.py
+│   ├── shared/                       # textrules.py (the text rules shared by ward.py and notes_checklist.py)
 │   ├── notes/                        # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 │   ├── moot/                         # /moot: moot.py (quest log numbers and plugin lists)
 │   ├── dungeon/                      # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch)
@@ -179,7 +180,7 @@ Parliament-Of-Chaos/
 - **`commands/`**: 75 command definitions plus `manifest.yaml` (the source-of-truth registry)
 - **`.claude/rules/`**: Project rules (agent-standards, governance, output-standards) — loaded via the `InstructionsLoaded` hook
 - **`.claude-plugin/`**: Plugin manifest and marketplace metadata (version must stay in sync)
-- **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, `src/workflows/quest_log.py`, `src/workflows/quest_cleanup.sh` and `src/moot/moot.py`, `src/lore/lore.py`, `src/dungeon/dungeon.py` and `src/changelog/changelog.py`, the executable code the plugin ships
+- **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, `src/workflows/quest_log.py`, `src/workflows/quest_cleanup.sh` and `src/moot/moot.py`, `src/lore/lore.py`, `src/dungeon/dungeon.py`, `src/changelog/changelog.py` and `src/shared/textrules.py`, the executable code the plugin ships
 - **`reference/`**: **Non-executing** Python reference implementation of the deliberation system, with its own tests and examples — see `reference/README.md`
 - **`docs/`**: User-facing documentation
 

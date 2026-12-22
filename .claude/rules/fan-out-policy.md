@@ -58,7 +58,7 @@ orchestrator lacks a clock, but because **elapsed time is not a member-state sig
 orchestrator that "gives up" on a live fan-out and substitutes its own review has produced the
 most dangerous artefact this policy exists to prevent: a confident, well-formatted review that
 no dispatched reviewer performed. `INCOMPLETE` on impatience is a policy violation exactly as
-much as a false `APPROVE`. Hang protection in a fork is each reviewer's `maxTurns: 8` plus the
+much as a false `APPROVE`. Hang protection in a fork is the reviewer turn limit (see `agent-standards.md`) plus the
 person's interrupt (see B4, below).
 
 **Late reports:** in a fork no later orchestrator turn exists, so a late report cannot be
@@ -245,7 +245,7 @@ unpredictably with its in-progress review.
 
 **This section is for an orchestrator that runs in the main session.** A fork is blocked inside
 its foreground calls and has no `Monitor` tool, so the watchdog cannot run there. Hang protection
-in a fork is each reviewer's `maxTurns: 8` plus the person's interrupt. The breaker rules below
+in a fork is the reviewer turn limit (see `agent-standards.md`) plus the person's interrupt. The breaker rules below
 still apply.
 
 This is the **only** mechanism that can recover a genuine mid-flight hang. Completion

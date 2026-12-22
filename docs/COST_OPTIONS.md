@@ -131,6 +131,17 @@ Every figure in this table comes from the single-machine sample described above.
   { "permissions": { "denyInsteadOfPrompting": true } }
   ```
 
+### Reviewer limit of 5 turns against 8 — paid test not run
+
+The paid test did not run (decision Q2 of #329), and the limit stays 8. This command is free:
+
+```bash
+python3 -I scripts/measure/subagent_cost.py --resumes --max-turns 8 --session <id> --json
+```
+
+This shows how the limit of 8 works on your own records. It does not compare 5 turns with 8 turns;
+that needs the paid paired runs (see "Paired-run method").
+
 ## Paired-run method (when local records cannot measure an option)
 
 Use this method for the progress summaries, or to check any figure on this page with real
@@ -176,10 +187,22 @@ context. E = S x F is the saving in tokens if both blocks went away.
 | The 12 mechanical quest steps | 10% | 25% | about 2.5% |
 | `chaos:grumpy-*` reviewers | 30% | 22% | about 6.5% |
 
+E in USD is an estimate of the first cache write of the removable part: F x cache-write tokens x
+the `opus` `cache_write_5m` price. The price is $5.00 for each million tokens
+(`commands/cost-report.md`, `set_on` 2026-12-09).
+
+| Group | Removable cache write | Cost, all runs | Cost, each run |
+|---|---|---|---|
+| The 12 mechanical quest steps | 24.8% x 20.9M = 5.2M tokens | about $26 for 624 runs | about $0.04 |
+| `chaos:grumpy-*` reviewers | 21.6% x 63.0M = 13.6M tokens | about $68 for 1,815 runs | about $0.04 |
+
+It is not an upper limit. The real cost is lower when a run used a cheaper model. It is higher
+with 1-hour cache writes ($8.00, 1.6 times as much) and with the later cache reads.
+
 - The 12 mechanical steps are below 5%, the lowest saving that the plan accepts for a new agent, so
   the lean `quest-worker` agent is not added, and the 12 steps keep `general-purpose`, whatever the
   open test shows. It would not be worth its cost. Some of the measured steps ran on Opus, not on a cheaper model, so a price weight would
-  not lower the figure much. No price weight is applied here.
+  not lower the figure much.
 - The reviewers are above 5% in tokens, and they run on the most expensive model, so they
   are the larger target. That is why the reviewer change (add `Skill` to their `disallowedTools`) is the next step.
 - The count is over one computer, with one plugin set and one memory index. It is not a

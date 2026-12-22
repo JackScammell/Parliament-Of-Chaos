@@ -139,7 +139,7 @@ export function nextStep(state) {
       return { base: r.branch, stack_on: { n: me.stack_on, pr: r.pr, branch: r.branch, head: r.head, shared: sharedList(planned, me, state.append_only) } }
     }
     // The bot workflow of a shipped issue: the PR, the trial result and the protected files that a stack merge resolved (#319).
-    const addBot = (n, res) => add(n, 'bot', null, Object.assign({ pr: res.pr, branch: res.branch, trial_in: res.trial || null, sync_resolved: res.sync_resolved || [] }, stackFor(n)))
+    const addBot = (n, res) => add(n, 'bot', null, Object.assign({ pr: res.pr, branch: res.branch, trial_in: res.trial || null, sync_resolved: res.sync_resolved || [] }, res.defaults_unconfirmed === true ? { defaults_unconfirmed: true } : {}, stackFor(n)))
     for (const o of ord) {
       const planRes = plans.filter(f => f.n === o.n && f.result && f.result.result === 'planned').pop().result
       if (started(flows, o.n, 'build')) continue

@@ -69,19 +69,20 @@ Parliament-Of-Chaos/
 ├── agents/                            # 33 agent definitions (.md files)
 ├── commands/
 │   ├── manifest.yaml                  # Source-of-truth registry for every slash command
-│   └── <74 command .md files>         # Command definitions across 15 categories
+│   └── <75 command .md files>         # Command definitions across 15 categories
 ├── .github/
 │   └── workflows/gate.yml             # "The Gate" — release-blocking CI (see below)
 ├── mods/
 │   └── parliament-fanout/             # The fan-out mod (its own README, hooks and tests)
 ├── scripts/
 │   ├── measure/                       # Read-only measurement scripts (subagent_cost.py, #74; review_wakes.py, #219)
-│   └── ci/                            # Gate scripts: install_smoke.sh, plugin_list_parse.sh, plugin_list_fixture.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, smoke_manifest_check.sh, smoke_manifest_fixture.sh, hook_fixture.sh, mod_version_check.sh, mod_version_fixture.sh, mod_engines_check.sh, mod_engines_fixture.sh, cli_locked_install.sh, cli_lock_check.sh, cli_lock_fixture.sh, cli_install_fixture.sh, subagent_cost_fixture.sh, review_wakes_fixture.sh (fixtures/review-wakes, fixtures/fork_dispatch_probes.txt), quest_harness.mjs, call_scan.mjs (imported by quest_harness.mjs), quest_fixture.sh, quest_batch_fixture.sh (run by quest_fixture.sh), trial_fixture.sh, trial_lock_fixture.sh, trial_parallel_fixture.sh, trial_parallel_stub_fixture.sh, pictures_fixture.sh, moot_fixture.sh (run by quest_fixture.sh), lore_fixture.sh, findings_fixture.sh (run by quest_fixture.sh), dungeon_fixture.sh (run by quest_fixture.sh), changelog_fixture.sh (run by quest_fixture.sh), changelog_tests.py (run by changelog_fixture.sh), quest_cleanup_fixture.sh (run by quest_fixture.sh), trial_needed.sh (also `--worktree <ref>`, for the local check), trial_if_needed.sh (runs `trial_fixture.sh` or `pictures_fixture.sh` only when `trial_needed.sh --worktree origin/main` says `run`; the charter calls it), trial_needed_fixture.sh, tag_on_main.sh, tag_on_main_fixture.sh, notes_checklist_fixture.sh (run by quest_fixture.sh), conformance.py
+│   └── ci/                            # Gate scripts: install_smoke.sh, plugin_list_parse.sh, plugin_list_fixture.sh, check_agents_loaded.sh, agents_loaded_fixture.sh, smoke_manifest_check.sh, smoke_manifest_fixture.sh, hook_fixture.sh, mod_version_check.sh, mod_version_fixture.sh, mod_engines_check.sh, mod_engines_fixture.sh, cli_locked_install.sh, cli_lock_check.sh, cli_lock_fixture.sh, cli_install_fixture.sh, subagent_cost_fixture.sh, review_wakes_fixture.sh (fixtures/review-wakes, fixtures/fork_dispatch_probes.txt), quest_harness.mjs, call_scan.mjs (imported by quest_harness.mjs), quest_fixture.sh, quest_batch_fixture.sh (run by quest_fixture.sh), source_scan_tests.mjs (run by quest_fixture.sh), trial_fixture.sh, trial_lock_fixture.sh, trial_parallel_fixture.sh, trial_parallel_stub_fixture.sh, pictures_fixture.sh, moot_fixture.sh (run by quest_fixture.sh), lore_fixture.sh, findings_fixture.sh (run by quest_fixture.sh), dungeon_fixture.sh (run by quest_fixture.sh), changelog_fixture.sh (run by quest_fixture.sh), changelog_tests.py (run by changelog_fixture.sh), quest_cleanup_fixture.sh (run by quest_fixture.sh), trial_needed.sh (also `--worktree <ref>`, for the local check), trial_if_needed.sh (runs `trial_fixture.sh` or `pictures_fixture.sh` only when `trial_needed.sh --worktree origin/main` says `run`; the charter calls it), trial_needed_fixture.sh, tag_on_main.sh, tag_on_main_fixture.sh, notes_checklist_fixture.sh (run by quest_fixture.sh), conformance.py
 │       └── claude-cli/                # CI-only CLI lock folder: package.json, package-lock.json, install-cjs.sha256
 ├── src/
 │   ├── hooks/                         # Hook scripts (_common.sh, log_event.sh, notify_teams.sh)
 │   ├── trial/                         # /trial: trial.sh (the guard, checks, app), pictures.sh, scribe.md, tester.md
 │   ├── findings/                      # /scry, /moot: shared report format (TEMPLATE.md) and findings.py
+│   ├── shared/                        # textrules.py (the text rules shared by ward.py and notes_checklist.py)
 │   ├── notes/                         # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 │   ├── dungeon/                       # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch)
 │   ├── changelog/                     # changelog.py: check the entry files in changelog.d/ and join them into CHANGELOG.md

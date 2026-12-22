@@ -52,6 +52,7 @@ commands/              # 75 slash-command definitions + manifest.yaml (the regis
 src/hooks/             # Bash hook scripts (log_event.sh, notify_teams.sh, _common.sh, …)
 src/trial/             # /trial scripts (trial.sh guard + app, pictures.sh) and the scribe and tester instructions
 src/findings/          # /scry, /moot: the shared report format (TEMPLATE.md) and findings.py
+src/shared/            # textrules.py (the text rules shared by ward.py and notes_checklist.py)
 src/notes/             # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 src/moot/              # /moot: moot.py (quest log numbers and plugin lists)
 src/dungeon/           # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch)
