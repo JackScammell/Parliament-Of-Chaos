@@ -47,7 +47,7 @@ agents/                # 33 agent definitions (Markdown + YAML frontmatter)
   <16 specialists>             # Domain experts (backend-goblin, data-warlock, …) — implement
   <12 grumpy reviewers>        # Read-only quality gates (grumpy-security-nag, …) — critique only
   <3 planning agents>          # project-oracle, scope-weaver, task-executor
-commands/              # 75 slash-command definitions + manifest.yaml (the registry)
+commands/              # 76 slash-command definitions + manifest.yaml (the registry)
   manifest.yaml        # Source-of-truth registry; reconciled by /parliament-doctor
 src/hooks/             # Bash hook scripts (log_event.sh, notify_teams.sh, _common.sh, …)
 src/trial/             # /trial scripts (trial.sh guard + app, pictures.sh) and the scribe and tester instructions
@@ -58,7 +58,7 @@ src/moot/              # /moot: moot.py (quest log numbers and plugin lists)
 src/dungeon/           # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch), planned-issues.md (mark as ready, issue format)
 src/changelog/         # changelog.py: check the entry files in changelog.d/ and join them into CHANGELOG.md (/cut-release)
 src/lore/              # /legend-lore, /reckoning: lore.py (session record reader, redaction, corrections, marker, report check)
-src/workflows/         # Workflow scripts started by commands (quest.js for /quest; quest_batch.mjs schedules, starts and records a batch; quest_pure.mjs loads the pure part of quest.js; charter_check.mjs checks a charter file; quest_issue.mjs writes the trusted issue file; quest_files.mjs holds their private-file checks; quest_log.py posts the quest log; quest_cleanup.sh removes finished quests)
+src/workflows/         # Workflow scripts started by commands (quest.js for /quest; quest_batch.mjs schedules, starts and records a batch; quest_merge.mjs merges a batch for /quest-merge; quest_pure.mjs loads the pure part of quest.js; charter_check.mjs checks a charter file; quest_issue.mjs writes the trusted issue file; quest_files.mjs holds their private-file checks; quest_log.py posts the quest log; quest_cleanup.sh removes finished quests)
 .claude/rules/         # Governance loaded via the InstructionsLoaded hook
   governance.md, agent-standards.md, output-standards.md, fan-out-policy.md,
   build-contract.md, review-contract.md   # shared build and review rules (#127)

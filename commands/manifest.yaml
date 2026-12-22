@@ -205,6 +205,13 @@ commands:
     effort: high
     category: developer-workflow
     notes: "Plan → build → PR → review-bot loop per issue via the shipped workflow script; pushes and opens PRs, merges only when the repo charter allows it (unlike /commit-and-push, which never pushes)."
+  - name: quest-merge
+    status: experimental
+    owner: senior-council
+    skill_surface: true
+    effort: medium
+    category: developer-workflow
+    notes: "Merges the approved, green pull requests of a batch in order after a yes in that run, and brings the other ones up to date (#351)."
   - name: setup-charter
     status: experimental
     owner: config-curator

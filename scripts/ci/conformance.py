@@ -110,8 +110,9 @@ Checks (see --list-checks):
                              non-floor reviewers or builders); and the build
                              contract prose agrees with its machine block (the
                              Builders table, the work and fixer rules)
- 14. fixture-chain         — (#131, #121, #125, #329, #349) scripts/ci/quest_fixture.sh keeps the live
-                             call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
+ 14. fixture-chain         — (#131, #121, #125, #329, #349, #351) scripts/ci/quest_fixture.sh keeps the live
+                             call lines bash "$SCRIPT_DIR/quest_merge_fixture.sh" || FAIL=1,
+                             bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
                              bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1 and
@@ -120,7 +121,7 @@ Checks (see --list-checks):
                              bash "$SCRIPT_DIR/charter_fixture.sh" || FAIL=1 and
                              node "$SCRIPT_DIR/source_scan_tests.mjs" || FAIL=1,
                              each before the final exit "$FAIL" line, so CI runs
-                             the moot, ward, findings, notes, dungeon, changelog, charter and source scan tests
+                             the merge run, moot, ward, findings, notes, dungeon, changelog, charter and source scan tests
  15. command-agents        — (#228) every commands/*.md `agent:` line is
                              `chaos:<name>` and agents/<name>.md exists, so a
                              forked command loads its named agent; a command
@@ -1940,6 +1941,7 @@ def _replay_fixture_chain_probes(rep: Report) -> None:
     each give exactly one error, with the other call lines live; a file with no
     exit line and a missing file give one error."""
     calls = {
+        "quest_merge": 'bash "$SCRIPT_DIR/quest_merge_fixture.sh" || FAIL=1',
         "moot": 'bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1',
         "ward": 'bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1',
         "findings": 'bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1',
@@ -3053,6 +3055,7 @@ def check_contracts(root: Path, rep: Report) -> None:
 
 
 CHAIN_CALLS = (
+    ("quest_merge_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/quest_merge_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
     ("moot_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
     ("ward_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
     ("findings_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
@@ -3066,7 +3069,8 @@ CHAIN_EXIT = re.compile(r'^[ \t]*exit[ \t]+"\$FAIL"[ \t]*$', re.MULTILINE)
 
 
 def check_fixture_chain(root: Path, rep: Report) -> None:
-    """#131, #121, #122, #229, #125, #329, #349: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh,
+    """#131, #121, #122, #229, #125, #329, #349, #351: quest_fixture.sh runs quest_merge_fixture.sh,
+    moot_fixture.sh, ward_fixture.sh,
     findings_fixture.sh, notes_checklist_fixture.sh, dungeon_fixture.sh, changelog_fixture.sh,
     charter_fixture.sh and
     source_scan_tests.mjs, each live and before the final exit line, so CI runs their tests."""
@@ -4221,7 +4225,7 @@ CHECKS = [
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon, changelog, charter, source scan) before the final exit line", check_fixture_chain),
+    ("fixture-chain", "quest_fixture.sh calls each chained fixture (quest_merge, moot, ward, findings, notes, dungeon, changelog, charter, source scan) before the final exit line", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
     ("quest-early-questions", "the quest command asks early questions, keeps the lock, checks the plan before a relaunch and sends answers with ids", check_quest_early_questions),

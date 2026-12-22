@@ -135,9 +135,9 @@ Parliament-Of-Chaos/
 │   ├── plugin.json                   # Plugin manifest (holds the plugin version)
 │   └── marketplace.json              # Marketplace metadata
 ├── agents/                           # 33 agent definitions (2 orchestrators, 2 planning, 16 specialists, 12 grumpy reviewers, 1 utility)
-├── commands/                         # 75 slash commands across 15 categories
+├── commands/                         # 76 slash commands across 15 categories
 │   ├── manifest.yaml                 # Source-of-truth registry — reconciled by /parliament-doctor
-│   └── <75 .md files>
+│   └── <76 .md files>
 │
 ├── src/                              # Live plugin sources
 │   ├── hooks/                        # Hook scripts (_common.sh, log_event.sh, notify_teams.sh, log_debate_completion.sh)
@@ -177,10 +177,10 @@ Parliament-Of-Chaos/
 ### Key Directories
 
 - **`agents/`**: 33 agent definitions (Markdown with YAML frontmatter)
-- **`commands/`**: 75 command definitions plus `manifest.yaml` (the source-of-truth registry)
+- **`commands/`**: 76 command definitions plus `manifest.yaml` (the source-of-truth registry)
 - **`.claude/rules/`**: Project rules (agent-standards, governance, output-standards) — loaded via the `InstructionsLoaded` hook
 - **`.claude-plugin/`**: Plugin manifest and marketplace metadata (version must stay in sync)
-- **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, `src/workflows/quest_batch.mjs`, `src/workflows/quest_pure.mjs`, `src/workflows/charter_check.mjs`, `src/workflows/quest_issue.mjs`, `src/workflows/quest_files.mjs`, `src/workflows/quest_log.py`, `src/workflows/quest_cleanup.sh` and `src/moot/moot.py`, `src/lore/lore.py`, `src/dungeon/dungeon.py`, `src/changelog/changelog.py` and `src/shared/textrules.py`, the executable code the plugin ships
+- **`src/hooks/`**: Hook scripts (`_common.sh`, `log_event.sh`, `notify_teams.sh`, `log_debate_completion.sh`) — with `src/workflows/quest.js`, `src/workflows/quest_batch.mjs`, `src/workflows/quest_merge.mjs`, `src/workflows/quest_pure.mjs`, `src/workflows/charter_check.mjs`, `src/workflows/quest_issue.mjs`, `src/workflows/quest_files.mjs`, `src/workflows/quest_log.py`, `src/workflows/quest_cleanup.sh` and `src/moot/moot.py`, `src/lore/lore.py`, `src/dungeon/dungeon.py`, `src/changelog/changelog.py` and `src/shared/textrules.py`, the executable code the plugin ships
 - **`reference/`**: **Non-executing** Python reference implementation of the deliberation system, with its own tests and examples — see `reference/README.md`
 - **`docs/`**: User-facing documentation
 
