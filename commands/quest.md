@@ -580,10 +580,13 @@ the existing step numbers stable.
    - When steps 3–5 put no issue forward, print only the Step 7b block. Leave out
      the cost line and the Step 7 line.
    - On both runs: the Step 7b block, then the Step 7a cost line.
+   - Inside the Step 7b block, the wait lines of item 9 come after the quest
+     blocks and before the `Skipped:` line.
    - On a real run only: then Step 7c, then the Step 7 line, then the launch in
      step 8. When Step 7c parks every quest, leave out the Step 7 line (the cost
      line has already printed) and go to step 9.
-9. **Wait line.** For a run of two or more quests, without `--sync-only`. With
+9. **Wait line.** For a run of two or more quests, without `--sync-only` and
+   `--plan-only` (a plan-only run builds nothing). With
    `--dry-run` it prints too, as a part of the Step 7b block.
    1. Make one entry `{ n, start, files }` for each quest that steps 3–5 did not
       skip or stop and whose start is not "nothing". `start` is `plan`, `capture`,
@@ -598,13 +601,13 @@ the existing step numbers stable.
    4. Write `{ mode, append_only, merge_allowed, issues }` with the Write tool to
       `<dir>/waits-<run_stamp>.json`, then run `chmod 600` on it. `mode` is
       `default`, `parallel` or `sequential`. `append_only` is the charter
-      `batch.append_only`. `merge_allowed` is the value of step 8 item 1. `<dir>`
+      `batch.append_only`, or `[]` when the charter has none. `merge_allowed` is the value of step 8 item 1. `<dir>`
       is the issue folder of the first issue that is not skipped. It passed the
       privacy check of step 5 item 3, also with `--dry-run`. Do not use
       `<work_dir>`: a dry run does not check it. Never put paths in the shell
       command.
    5. Run `node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" waits --state <dir>/waits-<run_stamp>.json`
-      and print its lines after the quest blocks and before the `Skipped:` line.
+      and print its lines at the place that item 8 gives.
    6. Run `rm -f` on the file on every path, also when the helper fails.
    7. When `node` is missing or the helper fails, print
       `Expected wait: not known (quest_batch.mjs cannot run)` and go on.

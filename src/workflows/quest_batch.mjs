@@ -151,9 +151,10 @@ const WAIT_STARTS = ['plan', 'capture', 'review', 'bot']
 // never repeats the bad value.
 function expectedWait(input) {
   const { isSafeRelPath } = load()
-  const { mode, append_only: appendOnly, merge_allowed: merge, issues } = input || {}
-  const unknown = i => i.files === undefined || i.files === null || (Array.isArray(i.files) && i.files.length === 0)
-  const goodFiles = i => unknown(i) || (Array.isArray(i.files) && i.files.length <= 50 && i.files.every(isSafeRelPath))
+  const { mode, merge_allowed: merge, issues } = input || {}
+  // A charter can leave out batch.append_only: a missing or null value is an empty list.
+  const appendOnly = (input && input.append_only) ?? []
+  const goodFiles = i => i.files === undefined || i.files === null || (Array.isArray(i.files) && i.files.length <= 50 && i.files.every(isSafeRelPath))
   const good = ['default', 'parallel', 'sequential'].includes(mode) &&
     Array.isArray(appendOnly) && appendOnly.every(p => typeof p === 'string') &&
     Array.isArray(issues) && issues.every(i => i && isNum(i.n) && WAIT_STARTS.includes(i.start) && goodFiles(i)) &&
@@ -164,14 +165,14 @@ function expectedWait(input) {
   const mergeAllowed = merge === true
   const wave = issues.filter(i => i.start === 'plan' || i.start === 'capture')
   // An issue with no file list yet never goes into orderPlan here, so it does not start the after rule.
-  const known = wave.filter(i => !unknown(i))
-  const missing = wave.filter(unknown).map(i => i.n)
-  const lines = ['Expected wait: builds start after the slowest plan.']
+  const known = wave.filter(hasFiles)
+  const missing = wave.filter(i => !hasFiles(i)).map(i => i.n)
+  const lines = [wave.length ? 'Expected wait: builds start after the slowest plan.' : 'Expected wait: none (no issue needs a plan or a build)']
   lines.push(...waitLines(orderPlan(known, { appendOnly, mergeAllowed }), known, mergeAllowed).map(x => x.line))
   lines.push(...issues.filter(i => !wave.includes(i)).map(i => `#${i.n} → starts at once`))
   if (missing.length) {
     const worst = (wave.length - 1) * (mergeAllowed ? END_MINUTES : BUILD_MINUTES)
-    lines.push('These waits can grow: not every file list is known.')
+    if (known.length) lines.push('These waits can grow: not every file list is known.')
     lines.push(`Not known yet: ${refs(missing)} (no file list yet). The order prints when all plans are ready.` +
       (wave.length > 1 ? ` If every issue waits for the one before it: about ${worst} min after the plans.` : ''))
   }

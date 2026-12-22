@@ -319,8 +319,11 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     const r = step(AB)
     check('#350 merges off: all three builds start in one call; #3 has base null and overlaps 2', builds(r).length === 3 && by(r, 3).base === null && by(r, 3).overlaps === 2, r.start)
     for (const v of [undefined, 'true', 1]) check(`#350 merge_allowed ${J(v)} counts as off`, builds(step(AB, { merge_allowed: v })).length === 3)
-    const w = step([['a'], ['a', 'b'], ['c'], ['b', 'c']], {}, [{ n: 2, kind: 'build', status: 'running' }])
-    check('#350 merges off: #4 builds in the first build call although #2 is blocked or running', !!by(w, 4), w.start)
+    const BC = [['a'], ['a', 'b'], ['c'], ['b', 'c']]
+    const w = step(BC, {}, [{ n: 1, kind: 'build', status: 'done', result: shipped(1) }, { n: 2, kind: 'build', status: 'running' }])
+    check('#350 merges off: #4 builds although #2 is running', !!by(w, 4), w.start)
+    const bl = step(BC, {}, [{ n: 1, kind: 'build', status: 'done', result: { n: 1, result: 'build-failed', use: { calls: 1, usd: 0 } } }])
+    check('#350 merges off: #4 builds although #2 is blocked', !!by(bl, 4) && by(bl, 4).overlaps === 3 && J(bl.waits.map(x => x.n)) === '[2]', bl)
     check('#350 merges off: a child of an at-once issue stacks on it', ord([['a'], ['b'], ['a', 'b', 'c'], ['c']])[3].stack_on === 3)
   }
   for (const path of ['docs/quest.md', 'CONTRIBUTING.md', 'README.md', './docs/quest.md']) {
@@ -345,6 +348,8 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     check('#350 put-aside: [[a],[b],[a,b],[a]] -> #4 stacks on #1, conflicts [3]', one.stack_on === 1 && J(one.conflicts) === '[3]', one)
     const none = ord([['a'], ['b'], ['a', 'b'], ['a', 'b']])[3]
     check('#350 put-aside: [[a],[b],[a,b],[a,b]] -> #4 has no stack, conflicts [1,2,3]', none.stack_on === null && J(none.conflicts) === '[1,2,3]', none)
+    const five = ord([['a'], ['b'], ['a', 'b'], ['a'], ['a']])[4]
+    check('#350 put-aside: a stacked parent with conflicts is not put aside', five.stack_on === 4 && J(five.conflicts) === '[3]', five)
   }
   {
     // the replay of the batch of 21 December 2026: only the shared paths
@@ -417,7 +422,20 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     check('#350 waits --sequential', J(out(input(three, { mode: 'sequential' }))) === J(['Expected wait: each quest starts after the one before it ends; about 100 min for the last.']))
     const chain = out(input([known(1, ['a']), known(2, ['a']), known(3, ['a'])]))
     check('#350 waits: a chain of three says 0, 40 and 80 minutes', chain[2].endsWith('about 40 min') && chain[3].endsWith('about 80 min') && chain[1] === '#1 → builds at once from the base branch', chain)
-    for (const [name, bad] of [['a text n', input([known('SECRET', ['a'])])], ['a repeated n', input([known(1, ['a']), known(1, ['b'])])], ['files not a list', input([known(1, 'SECRET')])], ['a bad path', input([known(1, ['../SECRET'])])], ['a bad mode', input([], { mode: 'SECRET' })]]) {
+    const ap = out(input([known(1, ['data/log.csv']), known(2, ['data/log.csv'])], { append_only: ['data/log.csv'] }))
+    check('#350 waits: an append_only path makes no wait', ap[2] === '#2 → builds at once from the base branch', ap)
+    for (const [name, value] of [['missing', undefined], ['null', null]]) {
+      const r = waits(input([known(1, ['a']), known(2, ['b'])], { append_only: value }))
+      check(`#350 waits: append_only ${name} -> exit 0`, r.status === 0 && r.stdout.includes('#2 → builds at once'), r)
+    }
+    const fresh = out(input([{ n: 118, start: 'plan', files: null }, { n: 119, start: 'bot' }]))
+    check('#350 waits: the example of docs/quest.md', J(fresh) === J(['Expected wait: builds start after the slowest plan.', '#119 → starts at once', 'Not known yet: #118 (no file list yet). The order prints when all plans are ready.']), fresh)
+    const noWave = out(input([{ n: 8, start: 'review' }, { n: 9, start: 'bot' }]))
+    check('#350 waits: no plan and no build -> no wait header', J(noWave) === J(['Expected wait: none (no issue needs a plan or a build)', '#8 → starts at once', '#9 → starts at once']), noWave)
+    const many = k => input([known(1, Array.from({ length: k }, (_, i) => `f${i}.js`))])
+    check('#350 waits: 50 paths -> exit 0', waits(many(50)).status === 0)
+    check('#350 waits: no --state -> exit 2', spawnSync('node', [path, 'waits'], { encoding: 'utf8' }).status === 2)
+    for (const [name, bad] of [['51 paths', many(51)], ['append_only not a list', input([], { append_only: 'SECRET' })], ['append_only not a list of texts', input([], { append_only: [1] })], ['a bad start', input([{ n: 1, start: 'SECRET', files: null }])], ['a text n', input([known('SECRET', ['a'])])], ['a repeated n', input([known(1, ['a']), known(1, ['b'])])], ['files not a list', input([known(1, 'SECRET')])], ['a bad path', input([known(1, ['../SECRET'])])], ['a bad mode', input([], { mode: 'SECRET' })]]) {
       const r = waits(bad)
       check(`#350 waits: ${name} -> exit 2, one line without the value`, r.status === 2 && r.stdout === '' && r.stderr.trim().split('\n').length === 1 && !r.stderr.includes('SECRET'), r)
     }
@@ -527,7 +545,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
 
   const s2 = b.start()
   check('replay: the parent builds with stop_after ship', J(s2.out.start.map(e => [e.n, e.kind, e.stop_after])) === J([[1, 'build', 'ship']]), s2)
-  b.record(1, { n: 1, result: 'shipped', pr: 101, branch: 'fix/1', head: H('1'), round_limit: false, trial, use: { calls: 30, usd: 6, minutes: 7 }, sync_resolved: ['.github/x.yml'], defaults_unconfirmed: true })
+  b.record(1, { n: 1, result: 'shipped', pr: 101, branch: 'fix/1', head: H('1'), round_limit: false, overlaps: 4, trial, use: { calls: 30, usd: 6, minutes: 7 }, sync_resolved: ['.github/x.yml'], defaults_unconfirmed: true })
   // a bad stack_on of one entry stops the whole call before any write
   const good = read(b.state), had = b.launchers()
   b.edit(s => { s.issues[0].stack_on = { pr: 0 } })
@@ -563,7 +581,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   check('replay: after the cause is removed, the child build and the parent bot start', s3.status === 0 && J(s3.out.start.map(e => [e.n, e.kind])) === J([[2, 'build'], [1, 'bot']]) && read(s3.out.start[0].launcher).startsWith('export const meta'), s3)
   check('replay: stack.json of the child', same(JSON.parse(read(stack)), { n: 1, pr: 101, branch: 'fix/1', head: H('1') }))
   const wantChild = Object.assign(base(b, issueArgs({ n: 2, title: 'two', url: 'u2', external: true, plan_comment_ids: [22], base: 'fix/1', stack_on: { n: 1, pr: 101, branch: 'fix/1', head: H('1'), shared: ['a.js'] } })), { stop_after: null, used: { quest: { calls: 20, usd: 4, minutes: 0 }, run: { calls: 60, usd: 12 } }, budget_share: { usd: 24, agents: 120, minutes: 210 }, batch_branches: ['fix/1'] })
-  const wantBot = Object.assign(base(b, issueArgs(Object.assign({}, ONE_ARGS, { plan_comment_ids: [11], branch: 'fix/1', pr: 101, pr_state: 'OPEN', sync_resolved: ['.github/x.yml'], defaults_unconfirmed: true }))), { stop_after: null, used: { quest: { calls: 40, usd: 8, minutes: 12 }, run: { calls: 60, usd: 12 } }, budget_share: { usd: 24, agents: 120, minutes: 210 }, trial_in: trial, batch_branches: ['fix/2'] })
+  const wantBot = Object.assign(base(b, issueArgs(Object.assign({}, ONE_ARGS, { plan_comment_ids: [11], branch: 'fix/1', pr: 101, pr_state: 'OPEN', sync_resolved: ['.github/x.yml'], defaults_unconfirmed: true, overlaps: 4 }))), { stop_after: null, used: { quest: { calls: 40, usd: 8, minutes: 12 }, run: { calls: 60, usd: 12 } }, budget_share: { usd: 24, agents: 120, minutes: 210 }, trial_in: trial, batch_branches: ['fix/2'] })
   const child = await argsOf(s3.out.start[0].launcher), bot = await argsOf(s3.out.start[1].launcher)
   check('launcher: the stacked build args', same(child, wantChild), diff(child, wantChild))
   check('launcher: the bot args', same(bot, wantBot), diff(bot, wantBot))
@@ -573,6 +591,22 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   b.record(2, { n: 2, result: 'handed-over', use: { calls: 1, usd: 0 } })
   const s5 = b.start()
   check('replay: the order of the flows, and done at the end', s4.status === 0 && s5.out.done === true && J(b.load().flows.map(f => `${f.n}:${f.kind}`)) === J(['1:plan', '2:plan', '1:build', '2:build', '1:bot', '2:bot']), [s4, s5])
+
+  // #350: start gives the order lines, and merge_allowed of the state file reaches the schedule
+  for (const merge of [false, true]) {
+    const m = batch([1, 2, 3].map(k => ({ n: k, start: 'plan' })), merge ? { merge_allowed: true } : {})
+    const first = m.start()
+    for (const [k, files] of [[1, ['a.js']], [2, ['b.js']], [3, ['a.js', 'b.js']]]) m.record(k, { n: k, result: 'planned', files, plan_comment_ids: [k], branch: `fix/${k}`, use: { calls: 1, usd: 1 } })
+    const s = m.start()
+    const lines = (s.out.order || []).map(o => o.line)
+    const got = s.out.start.map(e => e.n)
+    check(`#350 start, merges ${merge}: order is [] before the plans end, then one line for each issue`, J(first.out.order) === '[]' && lines.length === 3, [first, s])
+    if (merge) check('#350 start, merges on: #3 waits for #1 and #2', J(got) === '[1,2]' && lines[2].startsWith('#3 → waits until #1 and #2 end'), s)
+    else {
+      const third = await argsOf(s.out.start[2].launcher)
+      check('#350 start, merges off: all three build; #3 has base null and overlaps 2', J(got) === '[1,2,3]' && third.issues[0].base === null && third.issues[0].overlaps === 2, [s, third.issues])
+    }
+  }
 
   // resumed, and full with --parallel
   const p = batch([{ n: 3, start: 'review', branch: 'fix/3', base: 'rel', overlaps: 9, fetch_base: true, external: false, accepted_defaults: 0 }, { n: 4, start: 'plan' }], { mode: 'parallel' })

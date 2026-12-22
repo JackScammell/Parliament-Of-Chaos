@@ -79,7 +79,7 @@ Skipped: #120 (closed), #121 (pr-by-other)
 
 With `--dry-run`, the header starts with `Quest dry run:`.
 
-The wait lines show for a run of two or more quests. An issue with a plan shows when its build starts, for
+The wait lines show for a run of two or more quests, but not with `--sync-only` or `--plan-only`. An issue with a plan shows when its build starts, for
 example `#13 → stacks on #11: waits about 40 min`. An issue with no file list yet gives only a worst-case
 estimate, and the exact order prints when all plans are ready. The minutes come from typical build times
 (40 minutes for a build and ship, 50 with the bot stage). They are not a limit.
@@ -1137,8 +1137,10 @@ collaborator) and run the command again. The capture stage reads the answers.
   from the base branch, and its result line says
   `overlaps #<m>: run /chaos:quest #<n> again after #<m> merges`. With `--sequential`, a new issue gets
   this hint when the quest directly before it did not merge, also when they share no file. A quest that
-  already has a pull request or a branch gets no hint. This holds for a quest
-  that waited for two or more unrelated earlier quests, and for a quest with no file list. In the default mode, a quest that shares a path with exactly one earlier
+  already has a pull request or a branch gets no hint. With merges on, this holds for a quest
+  that waited for two or more unrelated earlier quests, and for a quest with no file list. With merges off, it holds
+  for a quest that builds at once and shares files, also only documentation files, with an earlier quest. A quest with
+  no file list then gets no hint, because its conflicts are not known. In the default mode, a quest that shares a path with exactly one earlier
   quest is stacked (see "Stacked branches" below). A quest that shares paths with two or
   more unrelated earlier quests waits for them to end with merges on. With merges off it builds at once. After you merge one
   pull request of a batch, run `/chaos:quest <n> <m> --sync-only`: it brings the other pull requests
@@ -1188,8 +1190,11 @@ a fast plan can wait for the slowest plan. After that:
   put aside before the stack is chosen. So one such issue does not break the stack of each later issue on the same file.
 - A plan with no file list: with merges on, every issue runs one after another from the base branch. With merges off,
   that issue builds at once and its conflicts are not known. The other issues use the rules above.
-- The command prints one order line for each planned issue before the builds start. That line names all the issues that
-  the pull request can conflict with. The result line names only the last one.
+- The command prints one order line for each planned issue before the builds start. With merges off, that line names each
+  earlier issue that shares a file that is neither append-only nor documentation, that the issue does not wait for
+  and that its stack does not already hold. A shared documentation file is named only when nothing else is shared.
+  For a plan with no file list, the line says that conflicts are not known. The result line of an issue that builds
+  at once names only the last one, and the result line of a stacked issue names none of them.
 - The single-workflow fallback (when `node` cannot run) and `--sequential` do not have the documentation and merge rules.
 - When the parent build is not green, the child does not start. Its line says to run quest again after the parent is fixed.
 - The stacked pull request has the parent branch as its target, and its body says
