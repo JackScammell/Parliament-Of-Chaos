@@ -45,7 +45,7 @@ Checks (see --list-checks):
                              its Fan-Out Contract carries the mirrored
                              blocking-eligibility caps summary; and (#227) a
                              turn plan that matches the reviewer maxTurns
-  8. probe-corpus          — the detectors behind checks 0, 1 (pin tables), 7, 9,
+  8. probe-corpus          — the detectors behind checks 0, 1 (pin tables, reviewer Skill rule), 7, 9,
                              10, 11, 12, 13, 15, 16, 18, 19, 20 and 22 are replayed against the
                              committed probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
@@ -319,6 +319,20 @@ def pin_table_errors(
     return errors
 
 
+def reviewer_extra_errors(role: str, disallowed: set[str]) -> list[str]:
+    """Errors for the denials that only a reviewer needs (#181).
+
+    Pure function so the probe corpus (check 8) replays the same code that
+    check 1 runs.
+    """
+    if role != "reviewer":
+        return []
+    lacking = sorted(REVIEWER_EXTRA_DISALLOWED - disallowed)
+    if not lacking:
+        return []
+    return [f"reviewer must disallow {', '.join(lacking)} (no skill list, #181)"]
+
+
 # /cost-report "Model prices" (#112): the short model names that a full model
 # ID is matched to, in lookup order, and the price fields of one entry.
 # commands/cost-report.md owns these rules ("Which model each part ran on" and
@@ -450,6 +464,10 @@ READONLY_DISALLOWED = {
 # Non-orchestrators that may implement still must not spawn sub-agents.
 NO_SPAWN_DISALLOWED = {"Task", "Agent", "SendMessage"}
 READONLY_SPECIALISTS = {"system-architect"}
+# Reviewers only (#181): without Skill, a reviewer gets no skill list in its
+# first call. system-architect has a tools: list without Skill, so it needs no
+# denial; the other specialists keep the tool.
+REVIEWER_EXTRA_DISALLOWED = {"Skill"}
 
 # Check 2: exact section-heading marker required in every fan-out-capable
 # agent (16 specialists + 12 reviewers + task-executor = 29). Orchestrators
@@ -1099,6 +1117,9 @@ def check_agents(root: Path, rep: Report) -> None:
                     f"{{{', '.join(sorted(NO_SPAWN_DISALLOWED))}}}; missing: {', '.join(lacking)}",
                 )
 
+        for msg in reviewer_extra_errors(role, dt):
+            rep.error(p, msg)
+
         # No agent sets background: true. Fork fan-out is foreground; the
         # monitor command asks for the background on each call.
         bg = fm.get("background", False)
@@ -1735,6 +1756,22 @@ def _replay_pin_table_probes(root: Path, rep: Report) -> None:
             rep.error(
                 where,
                 f"case {name!r}: check 1 pin-table detector drifted — expected errors containing "
+                f"{want or ['(none)']}, got {got or ['(none)']}",
+            )
+    reviewer_cases = corpus.get("reviewer_cases")
+    if not isinstance(reviewer_cases, list) or not reviewer_cases:
+        rep.error(where, "probe corpus has no reviewer_cases — check 1's reviewer Skill rule is unproven")
+        return
+    for case in reviewer_cases:
+        name = case.get("case", "?")
+        stem = case.get("agent", "")
+        got = reviewer_extra_errors(agent_role(stem), set(case.get("disallowed") or []))
+        want = case.get("expect") or []
+        ok = len(got) == len(want) and all(w in g for w, g in zip(want, got))
+        if not ok:
+            rep.error(
+                where,
+                f"case {name!r}: check 1 reviewer Skill rule drifted — expected errors containing "
                 f"{want or ['(none)']}, got {got or ['(none)']}",
             )
 
@@ -4178,7 +4215,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19, 20, 22 and 23 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables, reviewer Skill rule), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19, 20, 22 and 23 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),

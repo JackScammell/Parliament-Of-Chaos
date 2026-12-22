@@ -17,6 +17,7 @@ disallowedTools:
   - Task
   - Agent
   - SendMessage
+  - Skill
 ---
 
 # Grumpy I18n Nitpicker

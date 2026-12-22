@@ -3,10 +3,11 @@
 Claude Code added options that could make subagent runs cheaper. This page records what each
 option does to the cost of a Parliament reviewer run, and the decision for the plugin.
 
-**In short:** the plugin adopts none of the options. No option gives a clear saving without harm.
+**In short:** the plugin adopts none of the options in the table below. No option gives a clear saving without harm.
 Two options are user settings, so this page gives guidance for them. The other options are
 rejected, and each rejection says what data would reopen it.
 A separate section, "Quest agents: first-call context (#181)", measures the start blocks of quest agents.
+It records one adopted change: the 12 reviewers deny the `Skill` tool.
 
 ## How the figures were made
 
@@ -158,9 +159,10 @@ bills. Each pair costs money, so run it only when you choose to.
 
 ## Quest agents: first-call context (#181)
 
-Every agent starts with blocks of text: the skill list and the deferred tool names, which most
+Most agents start with blocks of text: the skill list and the deferred tool names, which most
 steps do not use, and the memory index and the project rules, which we keep on purpose (see
-`omitClaudeMd` above). `--first-call` measures them. It reads the first request of each run, and
+`omitClaudeMd` above). The reviewers no longer get the skill list (see "The settings test"
+below). `--first-call` measures these blocks. It reads the first request of each run, and
 the sizes (in characters) of the start blocks before that request. It keeps counts and sizes
 only, never text. `--workflow-only` keeps the runs of workflow agents. The agent type and model
 names are printed, so check them before you share the output.
@@ -200,37 +202,51 @@ It is not an upper limit. The real cost is lower when a run used a cheaper model
 with 1-hour cache writes ($8.00, 1.6 times as much) and with the later cache reads.
 
 - The 12 mechanical steps are below 5%, the lowest saving that the plan accepts for a new agent, so
-  the lean `quest-worker` agent is not added, and the 12 steps keep `general-purpose`, whatever the
-  open test shows. It would not be worth its cost. Some of the measured steps ran on Opus, not on a cheaper model, so a price weight would
-  not lower the figure much.
-- The reviewers are above 5% in tokens, and they run on the most expensive model, so they
-  are the larger target. That is why the reviewer change (add `Skill` to their `disallowedTools`) is the next step.
+  the lean `quest-worker` agent is not added, and the 12 steps keep `general-purpose`. It would not
+  be worth its cost. Some of the measured steps ran on Opus, not on a cheaper model, so a price
+  weight would not lower the figure much.
+- The reviewers are above 5% in tokens, and they run on the most expensive model, so they are the
+  larger target. So the reviewers now deny the `Skill` tool (see "The settings test" below).
 - The count is over one computer, with one plugin set and one memory index. It is not a
   before-and-after figure.
 
-**Not done in this change (open).** The plan needs a test that finds which agent settings remove
-the skill list and still let the agent return its structured result. That test starts agents from
-a Workflow script, so it could not run in the quest. A person runs it:
+### The settings test
 
-1. In a scratch plugin, define four agents. A: `tools: [Bash, Read, Write, Edit, Grep, Glob]`.
-   B: A plus `disallowedTools: [Skill]`. C: A plus `omitClaudeMd: true`. D: the frontmatter of
-   `agents/grumpy-security-nag.md` with `Skill` added to `disallowedTools`.
-2. Run each once from a small Workflow script with a `schema`. A to C run `git status` and
-   `gh --version`, write one scratch file and return the result. D reads only.
-3. For each run, record if the structured result is not null, and (A to C) if both commands ran and
-   the file landed. Read the first `attachment` records of the transcript: record if `skill_listing`,
-   `deferred_tools_delta` and the `AutoMem` file are present, and their sizes. Record the plugin
-   count and the size of `MEMORY.md`.
+The test ran on 22 December 2026 with Claude Code 2.1.356. Five scratch agents ran once each from
+one Workflow script, each with a `schema`, all on the same model (Opus 5.6). The session had 10
+plugins turned on. The sizes are characters of the JSON attachment, so do not compare them with
+the mean sizes above.
 
-What follows from the result:
+| Agent | Settings | Structured result | Skill list (chars) | Deferred tool names (chars) | First-call context (tokens) |
+|---|---|---|---|---|---|
+| A | `tools: [Bash, Read, Write, Edit, Grep, Glob]` | yes | none | none | 6,198 |
+| B | A plus `disallowedTools: [Skill]` | yes | none | none | 6,198 |
+| C | A plus `omitClaudeMd: true` | yes | none | none | 5,432 |
+| D | reviewer frontmatter plus `Skill` in `disallowedTools` | yes | none | 13,310 | 13,411 |
+| E (control) | reviewer frontmatter, no change | yes | 37,190 | 13,310 | 24,477 |
 
-- If variant D removes the skill list and returns a result, the reviewer change is the main deliverable: add
-  `Skill` to the `disallowedTools` of the reviewers. Until then, they keep the skill tool.
-- One local `chaos:senior-council` run has a `tools:` list without `Skill`. It had no skill list
-  and no deferred tool names before its first request, and every other `chaos:` run had both. This
-  is one run outside a workflow, so it does not prove the result of variant D.
+- A, B and C ran `git status` and `gh --version`, and each one wrote its file. D and E read one
+  file.
+- D starts with 11,066 fewer tokens than E. That is 45% of the first call in this test.
+- The scratch project had no memory index. A real quest reviewer has a larger first call, so the
+  share there is smaller.
+- Each agent ran once, so this is not a before-and-after figure for a quest.
 
-We keep the memory index and the project rules on purpose (see `omitClaudeMd` above). It is not yet
-known if Claude Code can remove the skill list from a workflow agent; the open test answers that.
-What a person can do: keep `MEMORY.md` short, and turn off plugins and MCP servers that they do not
-use. Each agent loads them.
+**The change.** The 12 `chaos:grumpy-*` reviewers now have `Skill` in their `disallowedTools`, and
+the fleet check in `scripts/ci/conformance.py` requires it. This applies to every command that
+starts a reviewer, not only the quest. The other specialists keep the tool. `system-architect` has
+a `tools:` list without `Skill`, so it never had it.
+
+**The expected saving.** The deferred tool names stay, so the change removes only the skill list.
+In the table of 18 December, that list is 30,140 characters, or about 7,535 tokens. This is 16.6%
+of the mean first call of a reviewer. So E is about 5.0% (30% x 16.6%), not 6.5%. For the 1,815
+runs, the cost is about $52, not $68. This is an estimate, not a before-and-after figure.
+
+### What stays in the start blocks
+
+- The deferred tool names stay for a reviewer. In this test, only a `tools:` list removed them.
+- We keep the memory index and the project rules on purpose (see `omitClaudeMd` above).
+- A `general-purpose` agent keeps its skill list, because the plugin does not define that agent.
+
+What a person can do: keep `MEMORY.md` short, and turn off plugins and MCP servers that they do
+not use. Each agent loads them.

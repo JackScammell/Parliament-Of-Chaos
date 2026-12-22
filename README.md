@@ -368,7 +368,7 @@ Then use `/roadmap-item-scope` to expand items into specs and tasks, and `/imple
 ### Governance
 - **Conflict Resolution**: security > correctness > maintainability > performance > convenience
 - **Agent Standards**: `.claude/rules/agent-standards.md` enforces frontmatter consistency
-- **Read-Only Reviewers**: All 12 grumpy reviewers have `disallowedTools: [Edit, Write, NotebookEdit, Bash]`
+- **Read-Only Reviewers**: All 12 grumpy reviewers have `disallowedTools: [Edit, Write, NotebookEdit, Bash, Task, Agent, SendMessage, Skill]`
 - **Command Manifest**: `commands/manifest.yaml` is the source of truth for every slash command — `/parliament-doctor` reconciles it against the filesystem and skill registry and gates releases in `--strict` mode
 
 ---

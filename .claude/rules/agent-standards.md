@@ -53,7 +53,7 @@ Effort levels control reasoning depth and token cost. Assign based on agent role
 
 | Role | disallowedTools | Rationale |
 |------|----------------|-----------|
-| Grumpy reviewers | `[Edit, Write, NotebookEdit, Bash, Task, Agent, SendMessage]` | Read-only: critique only, never modify code, never spawn or laterally message |
+| Grumpy reviewers | `[Edit, Write, NotebookEdit, Bash, Task, Agent, SendMessage, Skill]` | Read-only: critique only, never modify code, never spawn or laterally message. No skill list: a reviewer does not call skills (#181) |
 | system-architect | `[Edit, Write, NotebookEdit, Bash, Task, Agent, SendMessage, WebFetch, WebSearch]` + explicit `tools:` whitelist (`Read, Grep, Glob`) | Advisory: designs architecture, does not implement, does not spawn or message. No web: `/dungeon-master` gives it untrusted issue text (#125) |
 | All other specialists & planning agents | `[Task, Agent, SendMessage]` | Full tool access for implementation work, but only orchestrators spawn or coordinate |
 | task-executor | `[Task, Agent, SendMessage]` + explicit `tools:` whitelist (`Read, Write, Edit`, native task tools) | Utility under senior-council; whitelist plus denial is belt-and-braces |
@@ -77,8 +77,10 @@ Effort levels control reasoning depth and token cost. Assign based on agent role
 >
 > **Known residual channel (documented, not denied)**: the `Skill` tool can invoke
 > `context: fork` commands, which create a forked execution context outside `disallowedTools`'
-> reach. `Skill` is *not* denied fleet-wide because specialists legitimately use non-forking
-> skills; the guard here is `governance.md`'s delegation rule plus the fact that Parliament's
+> reach. The 12 grumpy reviewers deny `Skill` (#181). `system-architect` and `task-executor` have a
+> `tools:` list without `Skill`, so they do not have it either. `Skill` is *not* denied fleet-wide
+> because the other specialists legitimately use non-forking skills; their guard here is
+> `governance.md`'s delegation rule plus the fact that Parliament's
 > fork commands are orchestrator entry points whose first act is top-level coordination — a
 > nested fork surfaces immediately in `/parliament-metrics` attribution. Users wanting a hard
 > cap can set `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` (guide-don't-ship).
@@ -365,6 +367,7 @@ disallowedTools:
   - Task
   - Agent
   - SendMessage
+  - Skill
 ```
 
 The Fan-Out Contract of every reviewer must carry the turn plan sentence: `Turn plan: you have at most <maxTurns> turns ... Stop reading by turn <maxTurns - 2>, then write the full review ...` (conformance check 7 (f) fails without it; copy the sentence from `agents/grumpy-code-reviewer.md`).
