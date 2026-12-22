@@ -918,7 +918,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 
 The command itself skips an issue before the script starts, with `closed`,
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `plan-draft-waiting`,
-`folder-not-private`, `issue-file-refused`, `already-running`, `no-open-pr` (with `--sync-only`) or `past-plan` (with `--plan-only`). Each result line ends with the next step for a person. The
+`folder-not-private`, `issue-file-refused`, `issue-read-failed`, `already-running`, `no-open-pr` (with `--sync-only`) or `past-plan` (with `--plan-only`). Each result line ends with the next step for a person. The
 quest summary at the start of the run lists these skips too.
 
 The command also makes one stop after run 1, not before the script starts: `plan-changed`. The plan

@@ -343,15 +343,20 @@ For each issue that is not skipped:
    trusted comments and adds `"author_association"` and `"dropped_comments"`. The
    text of the other comments never goes to disk.
    When the error line is `stdin is empty or not JSON`, `gh` failed: run the same
-   command one more time. When the helper runs and still exits non-zero,
+   command one more time. When that line shows again, this is not a refusal of
+   the helper: remove `<dir>/lock` if this run wrote it, and skip the issue with
+   `#<n> → stopped: issue-read-failed (gh gave no issue: <the gh error line>). Needs a person.`
+   When the helper runs and exits non-zero with any other line,
    never write the file by hand, because the helper can refuse a folder
    or a file that is not private. Remove `<dir>/lock` if this run wrote it, and
    skip the issue with
    `#<n> → stopped: issue-file-refused (<the error line>). Needs a person.`
-   Only when `node` is missing (`command -v node` prints nothing), check that
-   `[ ! -L <dir>/issue.json ]` is true and write the file with the Write tool: the
+   Only when `node` is missing (`command -v node` prints nothing), run the item 3
+   privacy check on `<dir>` again. Check also that
+   `[ ! -L <dir>/issue.json ]` is true, and that `<dir>/issue.json` is a regular
+   file or does not exist. Then write the file with the Write tool: the
    issue object of step 3 with only the trusted comments, plus those two keys.
-   When that check fails, skip the issue in the same way.
+   When one of these checks fails, skip the issue in the same way.
 6. Write `<dir>/brief.md`: the repository, the base branch, `repo_path`, the
    charter source (base branch or local file), the charter as JSON, and the
    writing rules (`writing.rules`) as a list. Do not name the plan-base folder
@@ -541,7 +546,7 @@ the existing step numbers stable.
    issue that steps 3–5 skipped or stopped. The reason is the token after
    `skipped:` or `stopped:` in that issue's result line (today `closed`,
    `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `plan-draft-waiting`,
-   `folder-not-private`, `issue-file-refused`, `already-running`, `no-open-pr` and
+   `folder-not-private`, `issue-file-refused`, `issue-read-failed`, `already-running`, `no-open-pr` and
    `past-plan`). Leave the line out when no issue was skipped. When
    every issue was skipped, print `Quest run: 0 quests` (or `Quest dry run: 0
    quests`) with no mode suffix, then this line.
