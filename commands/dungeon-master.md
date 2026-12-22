@@ -62,7 +62,23 @@ gh api -X GET repos/<owner>/<repo>/issues -f state=open -f assignee=<login> -f '
 
 Always single-quote the label. The label rule forbids quote characters, so single quotes are safe. The projection drops pull requests and drops the title and the body of an issue from an untrusted author, so that text never reaches the session.
 
-No candidates: print "No open issues assigned to you carry the `<label>` label." and stop.
+No candidates: find out why, with at most two read-only calls.
+
+1. Test that the label exists. The test ignores case, as GitHub does:
+
+   ```
+   gh label list --limit 1000 --json name --jq 'any(.[]; (.name|ascii_downcase) == ("<label>"|ascii_downcase))'
+   ```
+
+2. Only when it prints `true`, list the numbers of the open issues that carry the label and have no assignee:
+
+   ```
+   gh api -X GET repos/<owner>/<repo>/issues -f state=open -f assignee=none -f 'labels=<label>' -F per_page=100 --paginate --jq '.[] | select(.pull_request|not) | .number'
+   ```
+
+   It returns numbers only, so no text from an untrusted author reaches the session.
+
+Write `{"label": <label>, "label_exists": true|false|null, "unassigned": [<int>]|null}` to `<dungeon dir>/empty.json` with the Write tool (`null` = the call failed or did not run). Run `python3 "${CLAUDE_PLUGIN_ROOT}/src/dungeon/dungeon.py" empty --in <dungeon dir>/empty.json`, print its text and stop.
 
 ### Step 4 — Trust
 
