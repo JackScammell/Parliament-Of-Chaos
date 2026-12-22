@@ -117,11 +117,13 @@ export function readTrial(body) {
   if (a < 0 || b < 0) return none
   const lines = text.slice(a, b).split(/\r?\n/)
   if (lines.some(l => l.startsWith('**Trial:** refused'))) return { status: 'refused', head: '', reasons: ['trial refused'] }
+  // #370: a corrected trial step needs a person by name, also in a skipped trial.
+  const corrected = lines.some(l => l.startsWith('Corrected:')) ? ['corrected trial step'] : []
   const skip = lines.map(l => l.match(/^\*\*Trial:\*\* skipped \((.*)\)\./)).find(Boolean)
-  if (skip) return { status: 'skipped', head: '', reasons: ['no-checks', 'no-user-paths'].includes(skip[1]) ? [] : [`trial skipped (${clean(skip[1], 40)})`] }
+  if (skip) return { status: 'skipped', head: '', reasons: (['no-checks', 'no-user-paths'].includes(skip[1]) ? [] : [`trial skipped (${clean(skip[1], 40)})`]).concat(corrected) }
   const top = lines.map(l => l.match(/^\*\*Trial\*\* on `([0-9a-f]{7})`(?:, carried to `([0-9a-f]{7})`[^)]*\))?, mode `\w+`: (.*)\.$/)).find(Boolean)
   if (!top) return none
-  const reasons = []
+  const reasons = [...corrected]
   const [, first, carried, summary] = top
   const short = (s, re) => { const m = s.match(re); return !!m && Number(m[1]) < Number(m[2]) }
   if (summary === 'fail' || summary === 'blocked' || /scribe failed|blocked:/.test(summary) || short(summary, /checks (\d+)\/(\d+) pass/) || short(summary, /(\d+) of (\d+) steps pass/)) reasons.push('trial failed')

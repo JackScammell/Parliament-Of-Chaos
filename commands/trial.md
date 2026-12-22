@@ -9,7 +9,7 @@ argument-hint: "[<pr>] [--issue <n>] [--checks-only] [--post] [--sweep] [--allow
 Prove that a change works. A trial runs every check that the repository has
 (tests, build, lint, golden checks), then tests the change in the running app.
 One agent, the **scribe**, writes the **scroll**: the steps a user takes and
-what the user must see. It reads only the issue and the plan, never the code.
+what the user must see. It reads only the issue, the plan and the tester notes, never the code.
 A second agent, the **tester**, follows the scroll in the app and records pass
 or fail for each step, with screenshots or output.
 
@@ -112,7 +112,8 @@ and `plan.md` into it.
 2. Mode `full` and not `--checks-only`: start the **scribe** with the Agent
    tool (`general-purpose`). Its prompt: "Read
    `<plugin_root>/src/trial/scribe.md` first and follow it", the paths of
-   `issue.json` and `plan.md`, the surface and `max_steps`. It runs in this
+   `issue.json` and `plan.md`, the surface, `max_steps` and `trial.tester_notes`
+   (when the charter has notes). It runs in this
    repository folder (known limit 3 in `docs/trial.md`, "Known limits").
 3. Start the **tester** (mode `full`) or a **runner** (mode `checks`) with the
    Agent tool. The tester prompt: "Read `<plugin_root>/src/trial/tester.md`
