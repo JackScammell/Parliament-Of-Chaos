@@ -15,7 +15,8 @@ import { loadPure } from '../../src/workflows/quest_pure.mjs'
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const SCRIPT = join(ROOT, 'src/workflows/quest_merge.mjs')
 const WORK = process.argv[2]
-const REAL_GIT = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+// The git binary itself: on a Mac, /usr/bin/git is a slow shim and these tests start git very often.
+const REAL_GIT = join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), 'git')
 const exec = promisify(execFile)
 const R = loadPure(['resolveCharter', 'trialMarkdown', 'ROUND_LIMIT_MARK'])
 
