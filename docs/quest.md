@@ -24,6 +24,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [The trial](#the-trial)
 - [Behind or in conflict with the base branch](#behind-or-in-conflict-with-the-base-branch)
 - [Sync only with `--sync-only`](#sync-only-with---sync-only)
+- [Plan only with `--plan-only`](#plan-only-with---plan-only)
 - [The inquisition](#the-inquisition)
 - [The lexicon](#the-lexicon)
 - [Stop rules](#stop-rules)
@@ -486,6 +487,35 @@ A failed check stops with `sync-checks-failed` and pushes nothing. It does not w
   request whose result is `sync-needs-review`, `unpushed-local` or `merge-conflict`: its result
   line gives the next step.
 
+### Plan only with `--plan-only`
+
+`/chaos:quest <n> <m> --plan-only` plans each issue, posts the plan and stops. It builds nothing.
+The run keeps the normal safeguards: the batch limit, the merge-rules confirmation, the quest
+summary, the cost line, the prices and the quest logs. Do not use it with `--sequential`,
+`--parallel` or `--sync-only`.
+
+- An issue that already has a branch or a pull request is skipped with `past-plan`. An issue with a
+  posted plan and no branch starts at Capture, so nothing is planned again.
+- `--accept-defaults` (only with `--plan-only`) also accepts the default answer of each open
+  question. It leaves out the inquisition. The quest prints the accepted answers and posts one
+  answers comment on each issue that has them. It accepts no lexicon term. It does not accept
+  defaults for an external issue (`--allow-external`), and it never accepts a draft plan.
+- The result line gives numbers, for example `plan ready; open questions: 3; used the default: 2;
+  no answer: 1`. A question with no default has no answer.
+
+**Build later.** Run `/chaos:quest <n>`. It starts at Capture and reads the answers comment, so it
+does not ask again. A pull request that used accepted defaults waits for a person to merge it.
+
+**Change an accepted default before the build.** Post a newer comment on the issue with the question
+id and the new answer, or edit the `Answer:` line of the answers comment. The newest trusted
+comment wins.
+
+**The answers comment was not posted.** Run the same command again. The defaults are not recorded
+until the comment is on the issue.
+
+**Plan again.** Delete the plan comments and the answers comment. An old answers comment never
+answers a new plan, but it still keeps the merge for a person.
+
 ## The inquisition
 
 Before a quest writes a plan, `/chaos:quest` asks the person the open points of
@@ -496,7 +526,7 @@ workflow starts (Step 7c of `commands/quest.md`).
   with a Decisions comment but no plan asks nothing: it reads the answers from
   the comment. `--dry-run` skips the step. A session that is not interactive
   (`claude -p` or a scheduled run) skips it too, because nobody can answer: the
-  quest goes to the plan.
+  quest goes to the plan. `--accept-defaults` also leaves it out.
 - **How it asks.** One inquisitor agent for each quest reads the issue, its trusted
   comments and the code. It returns at most 7 open points, each with a default,
   and at most 5 new terms. The main session asks one question at a time.
@@ -694,7 +724,7 @@ In the bot loop, after each bot review, in this order:
 **Merge** happens only when all of these hold:
 
 - `merge.allowed` is exactly `true` in the charter on the base branch;
-- the pull request was not built on default answers (no `chaos:quest defaults` marker in the body; under `build_on_defaults` a marker that cannot be read also blocks the merge) (#172);
+- the pull request was not built on default answers (no `chaos:quest defaults` marker in the body; under `build_on_defaults`, or when `--accept-defaults` accepted defaults, a marker that cannot be read also blocks the merge) (#172). Defaults that `--accept-defaults` accepted also wait for a person. Defaults that a person accepted in the session count as answers and do not block the merge. See [Plan only](#plan-only-with---plan-only);
 - the stop reason is `approved` (and `plain_approve` is in `merge.when`), or it
   is `known-limits`, `known_limits` is in `merge.when`, and the last bot verdict
   is approve or a notes verdict. The stop reason `approved` includes a
@@ -753,8 +783,8 @@ for a reason, the result line gives that reason:
 | `touches protected files: needs a person` | The file list from the bot read or the merge check, or the files that the build changed, has a protected path, or a merge of this run or of an earlier workflow of the batch resolved a conflict in a protected path (`sync_resolved`, #319). |
 | `bot <verdict>: needs a person` | The stop was `known-limits`, but the last bot verdict asks for changes. |
 | `bot round <n> is above merge.max_bot_rounds (<max>)` | The bot round limit for a merge was passed. |
-| `built on default answers: needs a person` | The PR body has the `chaos:quest defaults` marker (#172). |
-| `defaults marker unread: needs a person` | Under `build_on_defaults`, the quest could not read the marker (#172). |
+| `built on default answers: needs a person` | The PR body has the `chaos:quest defaults` marker (#172). Defaults that `--accept-defaults` accepted also give this reason (#345). |
+| `defaults marker unread: needs a person` | Under `build_on_defaults`, or when `--accept-defaults` accepted defaults, the quest could not read the marker (#172). The quest also could not count the accepted defaults (#345). |
 | `PR file list unknown: needs a person` | The bot read or the merge check gave no file list. |
 | `PR head is not a full SHA: needs a person` | The merge check did not return 40 lower-case hex characters. |
 | `head changed before the merge: needs a person` | The head from the merge check, or at the merge, is not the head that the bot reviewed. |
@@ -875,7 +905,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 
 The command itself skips an issue before the script starts, with `closed`,
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `plan-draft-waiting`,
-`folder-not-private`, `already-running` or `no-open-pr` (with `--sync-only`). Each result line ends with the next step for a person. The
+`folder-not-private`, `already-running`, `no-open-pr` (with `--sync-only`) or `past-plan` (with `--plan-only`). Each result line ends with the next step for a person. The
 quest summary at the start of the run lists these skips too.
 
 The command also makes one stop after run 1, not before the script starts: `plan-changed`. The plan
@@ -1294,7 +1324,7 @@ codes, so it holds no transcript text and no personal data:
   run time in seconds;
 - the issue number, the PR number and the outcome (`merged`, `already-merged`,
   `handed-over`, `planned`, `shipped`, `stopped` or `error`). `shipped` is the final outcome of a parent that
-  stopped at the build round limit; `planned` is the final outcome of a child that did not start. A merged
+  stopped at the build round limit; `planned` is the final outcome of a child that did not start and of a `--plan-only` run. A merged
   log of one issue (`quest_log.py merge`) takes the outcome, the known limits and `last_stage` of the last log, and
   joins the flagged results and the `unknown` names of all its logs;
 - the stop reason as a code, for example `approved`, `bot-cap` or
@@ -1540,7 +1570,7 @@ is reserved for a later command. The `trial` keys are in
 | `version` | `1` | Charter format. |
 | `branch.pattern` | `issue-{n}-{slug}` | Branch name. `{slug}` comes from the title (40 characters at most). |
 | `plan.detect` | `^\*\*Plan for #{n}` | First line of a plan comment that was posted by hand. The quest's own marker also counts. |
-| `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. With `build_on_defaults` the quest does not stop for open questions, and the posted plan says that the quest builds on the defaults. The PR body then has an "Open questions" section (between the `chaos:quest defaults` markers) with each question, its default and the note that the owner can still change it. A plan that the quest did not write gets one short issue comment (marker `chaos:quest defaults-note`), once. A PR built on defaults never merges automatically, even with `merge.allowed: true`: the quest reads the marker in the PR body on every charter, and a PR with the marker waits for a person (reason `built on default answers: needs a person`). With `build_on_defaults`, a marker that cannot be read also stops the merge (reason `defaults marker unread: needs a person`). With `stop`, a missing read does not stop the merge. The result line holds `built on defaults: <count>`, or `unknown` when the count cannot be read, before any `took` part. The `build_on_defaults` setting turns off the early ask of a live session (#226) (#172). |
+| `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. With `build_on_defaults` the quest does not stop for open questions, and the posted plan says that the quest builds on the defaults. The PR body then has an "Open questions" section (between the `chaos:quest defaults` markers) with each question, its default and the note that the owner can still change it. A plan that the quest did not write gets one short issue comment (marker `chaos:quest defaults-note`), once. A PR built on defaults never merges automatically, even with `merge.allowed: true`. Defaults that `--accept-defaults` accepted also wait for a person (#345): the quest reads the marker in the PR body on every charter, and a PR with the marker waits for a person (reason `built on default answers: needs a person`). With `build_on_defaults`, a marker that cannot be read also stops the merge (reason `defaults marker unread: needs a person`). With `stop`, a missing read does not stop the merge. The result line holds `built on defaults: <count>`, or `unknown` when the count cannot be read, before any `took` part. The `build_on_defaults` setting turns off the early ask of a live session (#226) (#172). |
 | `scry.confluence_space` | empty | Read by `/chaos:scry` only (`commands/scry.md`), not by quest. A Confluence space key such as `DD`. Empty or missing means no Confluence copy. See `docs/scry.md`. |
 | `ward.enabled` | `false` | `true` turns the ward pass on. Any value other than `true` keeps it off. See "Ward". |
 | `session.naming` | `true` | `false` stops the session names (the tab title) for this repository. See "Session names". |

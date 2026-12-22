@@ -11,6 +11,7 @@
 // makes it). Without it the harness exits 2: a broken extraction must fail the job, not skip cases.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { spawnSync } from 'node:child_process'
 import { callScan } from './call_scan.mjs'
 import { maskJs } from './mask_js.mjs'
 
@@ -647,7 +648,7 @@ const docsPara = docsRaw.slice(docsRaw.indexOf('The command itself skips an issu
 const docsTokens = new Set([...docsPara.slice(0, docsPara.indexOf('Each result line')).matchAll(new RegExp('`(' + SKIP_TOKEN + ')`', 'g'))].map(m => m[1]))
 const same = (x, y) => x.size === y.size && [...x].every(t => y.has(t))
 const diff = (x, y) => [...x].filter(t => !y.has(t))
-check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 8 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 8) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
+check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 9 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 9) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
 // Step 4.1 runs in the main session, so the harness reads its text.
 const quest1 = questRaw.slice(questRaw.indexOf('### Step 4'), questRaw.indexOf('### Step 5'))
 check('quest.md step 4.1: draft plan rules name the flag, the exact marker, the reply, the skip token and --dry-run', ['--accept-plan', P.PLAN_DRAFT_MARK, '/accept-plan', 'plan-draft-waiting', 'Skip this post with `--dry-run`'].every(t => quest1.includes(t)))
@@ -6727,6 +6728,26 @@ cases_.push(['#345: the later build keeps the merge for a person', async () => {
   const cap = await run([{ n: 1, plan_comment_ids: [111], accepted_defaults: 0 }], {}, [])
   const p = cap.find(/capture$/).prompt
   check('#345 capture prompt holds the accepted-answer rule', ['<!-- chaos:quest defaults-accepted count=N plan=<id> -->', 'the question id and the question text both match', 'the newest comment wins'].every(t => p.includes(t)), p)
+}])
+
+cases_.push(['#345: the command text', async () => {
+  const cmd = readFileSync(new URL('../../commands/quest.md', import.meta.url), 'utf8')
+  const part = (a, b) => cmd.slice(cmd.indexOf(a), cmd.indexOf(b)).replace(/\s+/g, ' ')
+  const head = cmd.slice(0, cmd.indexOf('## Process'))
+  check('#345 command: both flags in argument-hint and Options', /argument-hint: .*--plan-only \[--accept-defaults\]/.test(head) && head.includes('- `--plan-only`:') && head.includes('- `--accept-defaults`:'))
+  const s1 = part('### Step 1', '### Step 2 ')
+  check('#345 command: Step 1 stops', s1.includes('Use `--accept-defaults` only with `--plan-only`.') && s1.includes('Use `--plan-only` without `--sequential`, `--parallel` or `--sync-only`.'))
+  const s8 = part('### Step 8', '### Step 9')
+  for (const want of ['accept_defaults: false,', 'external: false,', 'accepted_defaults', "mode: 'plan'", '`--plan-only` to every `quest_batch.mjs next` call', 'got a build entry: nothing more started.', '`--plan-only` started nothing.', 'With `--accept-defaults`, send `ask_early: false`', 'send `accept_defaults: false` and print `#<n>: defaults not accepted (external issue).`']) check(`#345 command Step 8: ${want}`, s8.includes(want))
+  check('#345 command: Step 7c leaves out the inquisition', part('### Step 7c', '### Step 8').includes('no inquisition (--accept-defaults)'))
+  const s9 = cmd.slice(cmd.indexOf('### Step 9'))
+  check('#345 command: Step 9 item 0a comes before item 1', s9.indexOf('0a. **Post the accepted defaults**') > 0 && s9.indexOf('0a. **Post the accepted defaults**') < s9.indexOf('1. **Remove the locks.**'))
+  // The jq program of the command, on made-up comments.
+  const prog = (cmd.match(/```jq\n([\s\S]*?)\n```/) || [])[1]
+  const jq = bodies => String(spawnSync('jq', ['-c', prog], { input: JSON.stringify({ comments: bodies.map(body => ({ body })) }), encoding: 'utf8' }).stdout).trim()
+  const marked = n => `<!-- chaos:quest answers -->\n<!-- chaos:quest defaults-accepted count=${n} plan=111 -->\ntext`
+  const got = [jq(['hello']), jq([marked(2), marked(3)]), jq([marked('x')]), jq(['<!-- chaos:quest answers -->\nQ1: yes'])]
+  check('#345 jq: none 0, the sum, a broken count null, an answers comment with no marker 0', got.join() === '0,5,null,0', got)
 }])
 
 for (const [name, fn] of cases_) {
