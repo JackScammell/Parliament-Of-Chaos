@@ -5238,8 +5238,8 @@ cases_.push(['#160: roundMix and questStats rows', async () => {
 }])
 
 // #225: a change since the last passed trial that touches docs only skips the trial; the pass carries to the new head.
-// docsOnly comes from its own Function, so the P export list above stays unchanged.
-const P225 = new Function(`${above}\nreturn { docsOnly, codeChange }`)()
+// docsOnly comes from its own load, so the P export list above stays unchanged.
+const P225 = loadPure(['docsOnly', 'codeChange'])
 cases_.push(['#225: a docs-only change after a passed trial skips the trial', async () => {
   const D = P225.docsOnly
   check('#225 docsOnly: CHANGELOG.md, README*.md and text or image files under docs/', D(['CHANGELOG.md', 'README.md', 'docs/quest.md', './docs/x.md', 'docs/a/b.rst', 'docs/img/a.PNG', 'docs/a.adoc', 'changelog.d/323.fixed.md']))
