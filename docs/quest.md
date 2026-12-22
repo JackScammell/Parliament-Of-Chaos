@@ -729,8 +729,11 @@ from an earlier agent matches when it has 7 or more characters and the full SHA
 starts with it. If the pull request changes 3000 files or more, the quest hands
 over, because the GitHub file list stops at 3000 files. If the file list has
 fewer files than the changed-file count, the quest also hands over. The script
-needs green CI, and the merge check reads the checks. The merge agent reads them
-once more directly before the merge, and then runs
+needs green CI: it decides on the checks that the merge check reads. The merge
+agent reads them once more directly before the merge. That last read is an
+instruction to the agent, not a script guard: the script sees its result only
+after the merge step. So a check that turns red after the merge check can still
+merge if the agent does not follow the instruction. The merge agent then runs
 `gh pr merge --match-head-commit <head>` with the full SHA, so the merge fails
 if the head moves after the check. It never uses `--admin`. If the pull request
 is behind, the merge agent changes nothing and reports it; the sync step
@@ -1185,7 +1188,7 @@ Each limit counts one run of the command. A local `--charter` file can change th
   time. At the check before the worktree, both keep back the build start in place of one
   round: the round, the implementer, its second try and the worktree call. So no quest
   starts an implementer that its first round must stop. The Workflow tool cap keeps back
-  at least 40 calls, or 9 for each running quest when that is more. The limits are soft: a
+  at least 40 calls, or 12 for each running quest when that is more. The limits are soft: a
   round can pass a limit by its reviewer retries, and the last stash read after a stop is
   one more call.
 - **The cost.** The cost is an estimate. Step 7a of the command prices one call of each of
