@@ -234,6 +234,8 @@ expect "guard: a real host in the Laravel file refuses" 3 guard; has "guard: one
 new_case; i=0
 for v in true false yes no on off null -1 8080 9999999 '"FALSE" # note' $'false\r' "'no'" '' '""'; do i=$((i + 1)); envfile "V${i}_ENDPOINT=$v"; done
 envfile 'MAIL_FROM_ADDRESS=a.b+c@mail.example.test' "REPLY_TO_ADDRESS='hello@localhost'"
+envfile 'SENDER_ADDRESS=hello@example.com' 'SENDER_ADDR=hello@example.com' 'MAIL_ADDRESS=root@mail.example.test' 'MAIL_FROM_ADDR=hello@example.com' 'EMAIL_ADDRESS=hello@example.com'
+envfile 'T1_ENDPOINT=false;' 'T2_ENDPOINT=false // note'
 mkdir -p "$C/wt/mysql-app"; echo 'MAIL_FROM_ADDRESS=hello@example.com' > "$C/wt/mysql-app/.env"
 echo '"UseEndpoint": true,' > "$C/wt/appsettings.json"; echo '  - "X_ENDPOINT=false"' > "$C/wt/compose.yml"
 arg 'check=X_ENDPOINT=false MAIL_FROM_ADDRESS=hello@example.com true'; arg pass_env=A_HOST; EXTRA="A_HOST=8080"
