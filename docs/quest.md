@@ -1714,6 +1714,44 @@ the default, with a warning.
 Run it again to change the rules. It then asks "Which rule do you want to
 change?" and keeps every other value. `--dry-run` shows the file and stops.
 
+**PHP projects.** The command also reads `composer.json` scripts, `artisan`,
+`resources/js`, `resources/views`, `resources/css` and Herd `.test` hosts. A
+`.test` host goes into `trial.allow_hosts`, never into `trial.url`. The guard dry
+run also reads `.env.example` where there is no `.env`, so a refusal shows at
+set-up.
+
+**The test database.** Laravel tests can empty a database. The command adds the
+test command with no question only when `phpunit.xml` (or `phpunit.xml.dist`
+when there is no `phpunit.xml`) itself sets `DB_CONNECTION` to `sqlite`,
+`DB_DATABASE` to `:memory:` and an empty `DB_URL` (or `DATABASE_URL`). Else it
+asks you first. It also asks when a composer test script names another PHPUnit
+file, sets a database variable or passes `--env`. Values in `.env.testing` do
+not count. The guard does not scan
+`phpunit.xml` or the scripts in `composer.json`: see
+[known limit 18 of the trial guide](trial.md#known-limits).
+
+**Composer time limit.** Composer stops a script after 300 seconds by default. A
+longer test suite needs `COMPOSER_PROCESS_TIMEOUT=0` in the check command. The
+trial still stops each check after `trial.check_seconds` (default 540, at most
+580). Split a longer suite into more than one check command.
+
+**`--all-settings`** writes every setting, each with its default. A written value
+stays when a later plugin version changes the default. It does not write
+`scry.confluence_space`, which only `/chaos:scry` reads. `--check` does not count
+that key.
+
+**`--check [<path>]`** checks a charter file with the rules of a quest. With no
+path, it reads the charter on the default branch. It changes nothing. The output
+is:
+
+- one `warning: <text>` line for each warning;
+- `settings: <set> of <total> set`;
+- with `--all-settings`, one `missing: <key>` line for each key that is not set;
+- a last line: `CHARTER ok` (exit 0), `CHARTER warnings=<w> missing=<m>`
+  (exit 1) or `CHARTER error <reason>` (exit 2). The reason is `usage`,
+  `no-file`, `yaml`, `no-yaml-reader`, `no-marker` (`quest.js` has no
+  "quest main" marker line) or `load` (`quest.js` does not load).
+
 When a repository has no charter, `/chaos:quest` asks you to run
 `/chaos:setup-charter`, or to answer yes to continue with the safe defaults
 (no merge).
@@ -1761,6 +1799,8 @@ that skips all permission checks.**
 | Checklist issue (ticked follow-ups, `/chaos:log-notes`; the quest also runs `notes_checklist.py`) | `gh issue list`, `gh issue create`, `gh issue edit --body-file`, `gh api` for the follow-ups comment, `gh pr view`, `gh api user`, `gh api graphql` (the threads read), `gh label list`, `python3 <plugin>/src/notes/notes_checklist.py --in …` | `Bash(gh issue create:*)`, `Bash(python3 /<absolute plugin root>/src/notes/notes_checklist.py:*)`. Answer the prompt for `gh issue edit`: an allow rule lets the agent edit any issue in the repository. |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
+- The charter check (`/chaos:setup-charter`) only reads files. Its rule is
+  `Bash(node /<absolute plugin root>/src/workflows/charter_check.mjs:*)`.
 - The batch helper writes files (#346). `quest_batch.mjs start` and `relaunch` write launchers in the `--launch-dir`
   folder and the state file. `start` also writes `stack.json` in the issue folder of a stacked child. `record` writes only
   the state file.

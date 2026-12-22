@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { callScan } from './call_scan.mjs'
 import { maskJs } from './mask_js.mjs'
+import { loadPure } from '../../src/workflows/quest_pure.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../src/workflows/quest.js', import.meta.url))
 const MARKER = '// ---- quest main ----'
@@ -51,9 +52,7 @@ if (metaMatch) {
 check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
-const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
-const P = new Function(`${above}
-return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, cleanMergeOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, botClass, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, botRunsCommand, botRunsFilter, RUN_FAILED, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, botRerunStep, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev, ciCommand, ciState, ciWord, NO_GREEN_CI, CI_ENDED }`)()
+const P = loadPure(['sharedPaths', 'nextPending', 'bumpVersion', 'conflictPlan', 'versionDiffOk', 'resolveOk', 'cleanMergeOk', 'DEFAULTS', 'CHARTER_KEYS', 'resolveCharter', 'loopDecision', 'lowOnly', 'matchesLimit', 'checkPaths', 'scopeLine', 'timeline', 'secs', 'stageLogLine', 'TIMED_STAGES', 'mergeDecision', 'botClass', 'trialVerdict', 'trialMarkdown', 'refusalAdvice', 'trialArgsText', 'botWaitRules', 'botRunsCommand', 'botRunsFilter', 'RUN_FAILED', 'rerunRefusal', 'draftRerunDue', 'notePost', 'waitNext', 'waitSliceCap', 'oldReview', 'oldWaitStep', 'OLD_REVIEW_WAITS', 'OLD_REVIEW_WAITS_MAX', 'OLD_WAIT_SECONDS', 'limitKey', 'argsBlock', 'logCode', 'logToken', 'logKey', 'logAgent', 'logReason', 'logStep', 'questStats', 'isSafeRelPath', 'groupQuests', 'reasonLine', 'isAppendOnly', 'redact', 'relFiles', 'wardFindings', 'wardTarget', 'findLimit', 'PLAN_DRAFT_MARK', 'trialModeBoolHint', 'fixScope', 'normPath', 'codeChange', 'scrubPaths', 'crashNotes', 'headCheck', 'isFullSha', 'fullShaForPrefix', 'SHORT_SHA', 'HEAD_READ', 'pushedHeadNote', 'staleHeadNote', 'CHECK_STATUSES', 'checkPassed', 'flakyIdx', 'checksWord', 'trialGateIn', 'ROUND_LIMIT_MARK', 'ROUND_LIMIT_END', 'roundLimitBanner', 'trialStale', 'readBackHead', 'draftTrialSuffix', 'UNREAD_HEAD_WARN', 'UNREAD_HEAD_LINE', 'STALE_HEAD_LINE', 'parseStash', 'stashDelta', 'stashDueSet', 'stashDueClear', 'callGroup', 'roundMix', 'mixCalls', 'mixUsd', 'limitHit', 'usageText', 'MECHANICS_OPTS', 'WAIT_OPTS', 'READ_OPTS', 'botRerunStep', 'AGENT_LIMIT', 'TOOL_RESERVE_MIN', 'TOOL_RESERVE_PER_QUEST', 'toolReserve', 'sameRev', 'ciCommand', 'ciState', 'ciWord', 'NO_GREEN_CI', 'CI_ENDED'])
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -871,7 +870,12 @@ jq -c --arg ev "$ev" --arg f "$fields" "map(select(\\$ev == \\"\\" or .event == 
 
 const ti = process.argv.indexOf('--template')
 if (ti > 0) {
-  const tpl = RC(JSON.parse(readFileSync(process.argv[ti + 1], 'utf8')))
+  const raw = JSON.parse(readFileSync(process.argv[ti + 1], 'utf8'))
+  const tpl = RC(raw)
+  // #349: the template holds every key, so a later key cannot be missed again.
+  const tplKeys = Object.entries(raw).flatMap(([top, v]) => (v && typeof v === 'object' ? Object.keys(v).map(s => `${top}.${s}`) : [top]))
+  check('setup-charter template: exactly the CHARTER_KEYS', JSON.stringify(tplKeys.sort()) === JSON.stringify([...P.CHARTER_KEYS].sort()), P.CHARTER_KEYS.filter(k => !tplKeys.includes(k)))
+  check('setup-charter template: resolves to DEFAULTS', JSON.stringify(tpl.charter) === JSON.stringify(P.DEFAULTS), tpl.charter)
   check('setup-charter template: no warnings', tpl.warnings.length === 0, tpl.warnings)
   check('setup-charter template: merge.allowed false', tpl.charter.merge.allowed === false)
   check('setup-charter template: bot.verdict_regex equals the quest default', tpl.charter.bot.verdict_regex === P.DEFAULTS.bot.verdict_regex, tpl.charter.bot.verdict_regex)
@@ -5234,8 +5238,8 @@ cases_.push(['#160: roundMix and questStats rows', async () => {
 }])
 
 // #225: a change since the last passed trial that touches docs only skips the trial; the pass carries to the new head.
-// docsOnly comes from its own Function, so the P export list above stays unchanged.
-const P225 = new Function(`${above}\nreturn { docsOnly, codeChange }`)()
+// docsOnly comes from its own load, so the P export list above stays unchanged.
+const P225 = loadPure(['docsOnly', 'codeChange'])
 cases_.push(['#225: a docs-only change after a passed trial skips the trial', async () => {
   const D = P225.docsOnly
   check('#225 docsOnly: CHANGELOG.md, README*.md and text or image files under docs/', D(['CHANGELOG.md', 'README.md', 'docs/quest.md', './docs/x.md', 'docs/a/b.rst', 'docs/img/a.PNG', 'docs/a.adoc', 'changelog.d/323.fixed.md']))
