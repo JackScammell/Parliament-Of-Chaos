@@ -524,7 +524,10 @@ of the process), and it is safe to run twice.
     `DB_HOST`. A host with no scheme in a free command (`curl staging:8080/x`,
     `nc db 5432`, `ssh prod`) is not found. The guard stops mistakes; it is not
     a network block. A server login in a mail address name also passes: see
-    **Values that are not hosts** in "The guard".
+    **Values that are not hosts** in "The guard". The guard does not scan the
+    scripts in `composer.json` or the values in `phpunit.xml`. Read what a
+    composer script runs, and which database the tests use, before you accept
+    them as a check.
 19. Deleting a screenshot does not remove a published picture. GitHub's image
     cache can keep a copy, and the pull request edit history keeps the old
     link. If a screenshot showed a secret, rotate the secret; deleting the
