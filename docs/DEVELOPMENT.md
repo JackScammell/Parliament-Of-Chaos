@@ -146,7 +146,7 @@ Parliament-Of-Chaos/
 │   ├── shared/                       # textrules.py (the text rules shared by ward.py and notes_checklist.py)
 │   ├── notes/                        # /log-notes: notes_checklist.py (one checklist issue for the review notes of a PR)
 │   ├── moot/                         # /moot: moot.py (quest log numbers and plugin lists)
-│   ├── dungeon/                      # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch)
+│   ├── dungeon/                      # /dungeon-master: dungeon.py (links, selection, grouping and order of the next batch), planned-issues.md (mark as ready, issue format)
 │   ├── changelog/                    # changelog.py: check the entry files in changelog.d/ and join them into CHANGELOG.md
 │   ├── lore/                         # /legend-lore, /reckoning: lore.py (session record reader, redaction, corrections, marker, report check)
 │   └── workflows/                    # Workflow scripts started by commands (quest.js for /quest)

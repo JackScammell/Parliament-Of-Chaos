@@ -53,7 +53,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 
 `/quest` and `/setup-charter` are experimental. `/setup-charter` writes the repository charter, `.github/charter.yml`, and opens a pull request for it. `/quest` then takes one or more issues from plan to pull request and through the review bot, under that charter. Unlike `/commit-and-push`, `/quest` pushes and opens pull requests, and it merges only when the charter allows it. With `--plan-only` it only posts the plans, and `--accept-defaults` also accepts the default answers. See [Quests](quest.md).
 
-`/dungeon-master` is experimental too. It lists the open issues assigned to you that carry the ready label (`dungeon_master.ready_label` in the charter, default `ready`) and proposes the next batch for `/quest`. It starts nothing without your yes. See [Dungeon master](quest.md#dungeon-master).
+`/dungeon-master` is experimental too. It lists the open issues assigned to you that carry the ready label (`dungeon_master.ready_label` in the charter, default `ready`) and proposes the next batch for `/quest`. It starts nothing without your yes. To let a plan-only run mark planned issues as ready, set `dungeon_master.mark_planned: true` in the charter. See [Dungeon master](quest.md#dungeon-master).
 
 `/trial` is experimental too. It runs every check the repository has, then tests the change in the running app: one agent writes the steps a user takes from the issue and the plan, and a second agent follows them, with screenshots. It uses local hosts and made-up data only, and refuses any setting that points to another computer. `/quest` runs it inside its build loop. See [The trial](trial.md).
 
@@ -155,6 +155,7 @@ Initiate an interactive project planning session with the **project-oracle** age
 5. **Timeline and Priorities** - Establishes deadlines and priority order
 6. **Confirmation** - Summarizes understanding and asks for approval
 7. **Generate Artifacts** - Creates project documentation files
+8. **Raise GitHub Issues** (optional) - Shows the exact text of one issue for each roadmap item and raises nothing without your yes
 
 #### Example Usage
 
@@ -181,11 +182,14 @@ Creates the following files in `.project-files/`:
   Roadmap.md             # Phased delivery plan with items
 ```
 
+Optionally, one GitHub issue for each roadmap item, with `Depends on #n` lines that `/dungeon-master` reads. These issues have no ready label and no plan.
+
 #### Next Steps
 
 After planning completes:
 - Run `/roadmap-item-scope <item>` to detail any roadmap item
 - Run `/project-status` to see your progress dashboard
+- When issues were raised: these issues have no ready label. Run `/roadmap-item-scope <item>` to add a plan, or plan them with `/quest`
 
 ---
 
@@ -369,7 +373,8 @@ Scope the api-integration feature.
 2. **Check Existing Scope** - If already scoped, offers to view or re-scope
 3. **Cross-Reference** - Reviews completed work to find overlaps and dependencies
 4. **Invoke scope-weaver** - Creates detailed specification and task list
-5. **Report Summary** - Shows task count, complexity, and next steps
+5. **Post the Plan** (optional) - Raises or reuses the GitHub issue of the item and posts the plan, only after your yes
+6. **Report Summary** - Shows task count, complexity, and next steps
 
 #### Output Structure
 
@@ -382,6 +387,8 @@ Creates files in `.project-files/roadmap/<item-name>/`:
       Spec.md      # Detailed requirements and technical approach
       tasks.md     # Actionable implementation checklist
 ```
+
+Optionally, a GitHub issue with plan comments. `/quest` builds from such a plan with no plan review; the build review still runs.
 
 #### Spec.md Contents
 
@@ -400,7 +407,8 @@ Creates files in `.project-files/roadmap/<item-name>/`:
 #### Next Steps
 
 After scoping completes:
-- Run `/implement-task-list <item>` to begin implementation
+- When a plan was posted, run `/quest <n>` or `/dungeon-master`
+- Else run `/implement-task-list <item>` to begin implementation
 
 ---
 
