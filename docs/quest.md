@@ -1269,10 +1269,14 @@ each run. It needs `node` and git 2.40 or later.
 - A script resolves a conflict that is only in `CHANGELOG.md`, when the pull request only adds whole
   entries. Any other conflict leaves that pull request open. The run goes on with the ones that do not
   need it.
-- A review is approved when the newest bot review of the current head has `bot.approve_token`, a token of
-  `bot.notes_tokens`, or `NO-FINDINGS` with no inline comment. With `bot.enabled: false`, GitHub must show
-  `APPROVED`, by a person with write access.
-- The checks of the bot workflow do not count here, because the bot does not run on a push.
+- A pull request is approved when its newest bot review has `bot.approve_token`, a token of
+  `bot.notes_tokens`, or `NO-FINDINGS` with no inline comment. That review must be on the current head, or
+  only update merges (at most 20) can follow the reviewed commit. Any other commit gives `new-commits`. With
+  `bot.enabled: false`, GitHub must show `APPROVED`, by a person with write access.
+- At least one check must pass on the head. The checks of the bot workflow do not count here, because the
+  bot does not run on a push.
+- The update push uses `--force-with-lease`, but it never overwrites a commit: the new commit always
+  follows the current head. The lease only makes git refuse a branch that moved or was deleted.
 
 ### Each automatic merge rule, and this command
 
@@ -1300,9 +1304,9 @@ each run. It needs `node` and git 2.40 or later.
 | `round-limit` | The build stopped at its round limit. | A person finishes the work. |
 | `not-approved`, `approval-withdrawn` | The newest review does not approve, or it changed after the yes. | Read the review, then `/chaos:quest <n>`. |
 | `new-commits`, `head-moved` | A commit that the bot did not review, or a push by someone else. | `/chaos:quest <n>`. |
-| `no-checks`, `checks-failed`, `checks-missing` | No check, a failed check, or an expected check that did not start. | The line names the checks. Correct them, then run the command again. |
+| `no-checks`, `checks-failed`, `checks-missing` | No check passed, a check failed, or an expected check did not start. | The line names the checks. Correct them, then run the command again. |
 | `checks-pending` | A check still runs at the first read, or 60 minutes after the update. | Run the command again when it ends. |
-| `files-unread`, `read-failed` | GitHub gave an incomplete answer or an error. | Run the command again. |
+| `files-unread`, `read-failed` | GitHub gave an incomplete answer or an error. `files-unread` also means 3000 or more changed files. `read-failed` also means an unsafe branch name (the line says so). | Run the command again. For 3000 or more files or an unsafe branch name, merge it by hand. |
 | `parent-outside-list` | It is stacked on an open pull request that is not in the list. | `/chaos:quest-merge <issue of the parent> <n>`. |
 | `parent-stopped`, `stack-loop` | Its parent is not ready, stopped or left out, or the stack is a loop. | Do the next step of the parent, or correct the base branches. |
 | `conflict` | A conflict that the script does not resolve. | `/chaos:quest <n>`. |
@@ -1889,7 +1893,7 @@ that skips all permission checks.**
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list` (the run count command starts with variable values and a `gh pr view`, so in manual permission mode `Bash(gh run list:*)` does not cover it and the run can ask the person), `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count, file list and CI checks, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr view:*)`, `Bash(gh pr merge:*)` |
-| Merge a batch (`/chaos:quest-merge`) | `node <plugin>/src/workflows/quest_merge.mjs read\|approve\|step`, which runs `git` and `gh` itself, among them `gh pr edit --base`, `gh pr merge --match-head-commit` and `git push --force-with-lease` | `Bash(node /<absolute plugin root>/src/workflows/quest_merge.mjs read:*)` |
+| Merge a batch (`/chaos:quest-merge`) | `node <plugin>/src/workflows/quest_merge.mjs read\|approve\|step`, which runs `git` and `gh` itself, among them `gh pr edit --base`, `gh pr merge --match-head-commit` and `git push --force-with-lease` | `Bash(node /<absolute plugin root>/src/workflows/quest_merge.mjs read:*)`. `read` changes nothing on GitHub, but it fetches and writes a new `quest-merge-<run>.json` state file in a private folder. |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py merge …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py flags …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py flags:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs start:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs record:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs relaunch:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
@@ -1928,7 +1932,9 @@ that skips all permission checks.**
   `/chaos:quest-merge` runs its merges and pushes inside its script, so permission rules do not see them:
   - A `gh pr merge` rule has no effect on this command.
   - A broad `Bash`, `Bash(node:*)` or `quest_merge.mjs` allow rule also allows its merges and pushes.
-  - To confirm by hand, add the `ask` rule `Bash(node <absolute plugin root>/src/workflows/quest_merge.mjs step:*)`.
+  - To confirm by hand, add the `ask` rule `Bash(node /<absolute plugin root>/src/workflows/quest_merge.mjs step:*)`.
+    The filled-in path starts with exactly one slash and matches the path in the command, for example
+    `Bash(node /opt/plugins/chaos/src/workflows/quest_merge.mjs step:*)`.
     The rule holds the absolute plugin path. Update it after each plugin upgrade, because an old path gives no prompt.
 - `gh api` reaches the whole GitHub API. Prefer to answer its prompts, or allow
   only the paths you expect.

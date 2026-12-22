@@ -13,8 +13,8 @@ trial and no bot round runs for a clean update.
 
 > **This command merges pull requests and pushes branches.** It shows the list
 > and the order first, and merges nothing before your yes. It never
-> force-pushes, never merges with `--admin`, and never bypasses branch
-> protection. See "Merge a batch" in `docs/quest.md`.
+> overwrites a commit on a branch, never merges with `--admin`, and never
+> bypasses branch protection. See "Merge a batch" in `docs/quest.md`.
 
 It works also with `merge.allowed: false`. That key controls merges with no
 person. Here a person says yes in each run.
@@ -63,8 +63,11 @@ script stops with one line when git is older.
 4. **Read.** Run:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_merge.mjs" read --repo <repo> --repo-path <repo_path> --base <base> --charter <work_dir>/quest-merge-charter-<run_stamp>.json --issues <n> <m> --state <work_dir>/quest-merge-<run_stamp>.json
+   node <absolute plugin root>/src/workflows/quest_merge.mjs read --repo <repo> --repo-path <repo_path> --base <base> --charter <work_dir>/quest-merge-charter-<run_stamp>.json --issues <n> <m> --state <work_dir>/quest-merge-<run_stamp>.json
    ```
+
+   Write the plugin path with no quotes, as in item 9. Use quotes only when the
+   path needs them. The script writes only a new state file with this name.
 
    The script finds the pull request of each issue with the rule of Step 4
    items 2 and 3 of `/chaos:quest`. It prints one JSON line for each pull
@@ -90,7 +93,7 @@ script stops with one line when git is older.
    that got a yes in item 7:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_merge.mjs" approve --state <file> --pr <p> --head <head from the read line> [--named]
+   node <absolute plugin root>/src/workflows/quest_merge.mjs approve --state <file> --pr <p> --head <head from the read line> [--named]
    ```
 
 9. **Merge.** Print one line: "The next calls merge pull requests and push
@@ -103,8 +106,8 @@ script stops with one line when git is older.
    - When the plugin root has a space or another shell character, the path needs
      quotes. Then print one line before the first `step`: the `ask` rule of the
      Permissions section of `docs/quest.md` does not match this path.
-10. **Clean up.** On every exit, remove the locks that this run wrote and the
-    charter file. Remove the state file when `status` is `done`. Then, when
+10. **Clean up.** On every exit, remove the locks that this run wrote, the
+    charter file and the state file. Then, when
     `cleanup.after_merge` is true, run this for each merged issue and print its
     lines:
 

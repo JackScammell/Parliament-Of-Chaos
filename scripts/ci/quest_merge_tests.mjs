@@ -9,7 +9,8 @@ import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync,
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { approveRefusal, askReasons, checkRows, DEF_READ, joinChangelog, judge, LIMIT_MARK, orderList, PROT_NOTE, readTrial, safeName, STACK_RE } from '../../src/workflows/quest_merge.mjs'
+import { joinChangelog } from '../../src/workflows/changelog_join.mjs'
+import { approveRefusal, askReasons, checkRows, DEF_READ, judge, LIMIT_MARK, orderList, PROT_NOTE, readTrial, safeName, STACK_RE } from '../../src/workflows/quest_merge.mjs'
 import { loadPure } from '../../src/workflows/quest_pure.mjs'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -45,7 +46,7 @@ const die = (code, text) => { process.stderr.write(text + '\\n'); process.exit(c
 const opt = n => a[a.indexOf(n) + 1]
 const headOf = p => {
   const live = p.state === 'OPEN' && tryGit('rev-parse', '--verify', '-q', 'refs/heads/' + p.branch)
-  if (live && live !== p.head) { p.head = live; git('update-ref', 'refs/pull/' + p.number + '/head', live); save() }
+  if (live && live !== p.head) { p.prevHead = p.head; p.head = live; git('update-ref', 'refs/pull/' + p.number + '/head', live); save() }
   return p.head
 }
 const filesOf = p => git('diff', '--name-status', '-M', 'refs/heads/' + p.base + '...' + headOf(p)).split('\\n').filter(Boolean).map(l => {
@@ -65,17 +66,22 @@ else if ((m = api.match(/\\/collaborators\\/([^/]+)\\/permission$/))) out((s.per
 else if (a[0] === 'pr' && a[1] === 'view') {
   const p = pr(a[2])
   if (p.readError) die(1, 'HTTP 502')
-  const head = headOf(p)
+  let head = headOf(p)
+  // GitHub can show the head from before a push for a moment.
+  if (p.staleReads > 0 && p.prevHead) { p.staleReads--; head = p.prevHead; save() }
+  const plan = p.viewPlan && p.viewPlan.length ? p.viewPlan.shift() : 'ok'
+  if (p.viewPlan) save()
+  if (plan === 'error') die(1, 'HTTP 502')
   let checks = p.checks[head] || p.next
   if (!p.checks[head] && p.pendingReads > 0) { p.pendingReads--; save(); checks = checks.map(c => ({ ...c, status: 'IN_PROGRESS', conclusion: '' })) }
   out({
     number: p.number, state: p.state, isDraft: p.draft, author: { login: p.author }, baseRefName: p.base, headRefName: p.branch, headRefOid: head,
     isCrossRepository: p.cross, body: p.body, comments: p.comments, reviewDecision: p.decision, statusCheckRollup: checks,
-    changedFiles: p.state === 'OPEN' ? filesOf(p).length : 1, mergeable: 'MERGEABLE', mergeCommit: p.mergeSha ? { oid: p.mergeSha } : null, title: p.title,
+    changedFiles: p.state === 'OPEN' ? filesOf(p).length : 1, mergeable: 'MERGEABLE', mergeCommit: p.mergeSha && plan !== 'nocommit' ? { oid: p.mergeSha } : null, title: p.title,
   })
 } else if (a[0] === 'pr' && a[1] === 'list') {
   lines([]); out(JSON.stringify(Object.values(s.prs).filter(p => p.branch === opt('--head') && (opt('--state') !== 'merged' || p.state === 'MERGED')).map(p => ({ number: p.number, state: p.state }))))
-} else if (a[0] === 'issue' && a[1] === 'view') out({ closedByPullRequestsReferences: [] })
+} else if (a[0] === 'issue' && a[1] === 'view') out({ closedByPullRequestsReferences: (s.closing || {})[a[2]] || [] })
 else if (a[0] === 'pr' && a[1] === 'edit' && a.includes('--base')) {
   const p = pr(a[2])
   if (p.failEdit) die(1, 'GraphQL: cannot change the base')
@@ -94,6 +100,15 @@ else if (a[0] === 'pr' && a[1] === 'edit' && a.includes('--base')) {
   const tree = git('merge-tree', '--write-tree', base, head).split('\\n')[0]
   const parents = a.includes('--merge') ? ['-p', base, '-p', head] : ['-p', base]
   p.mergeSha = git('commit-tree', tree, ...parents, '-m', 'merge #' + p.number)
+  if (a.includes('--rebase')) {
+    let tip = base
+    for (const c of git('rev-list', '--reverse', '--no-merges', base + '..' + head).split('\\n')) {
+      tip = git('commit-tree', git('merge-tree', '--write-tree', '--merge-base=' + c + '^', tip, c).split('\\n')[0], '-p', tip, '-m', 'rebase #' + p.number)
+    }
+    p.mergeSha = tip
+  }
+  p.viewPlan = p.afterMergeViews
+  if (p.markAfterMerge) fs.writeFileSync(process.env.MARKS + '/' + p.markAfterMerge, '')
   git('update-ref', 'refs/heads/' + p.base, p.mergeSha)
   p.state = 'MERGED'
   if (s.deleteBranch) {
@@ -109,6 +124,10 @@ else if (a[0] === 'pr' && a[1] === 'edit' && a.includes('--base')) {
 const FAKE_GIT = `#!/bin/sh
 { printf git; for a; do printf '\\t%s' "$a" | tr '\\n' ' '; done; printf '\\n'; } >> "$CALL_LOG"
 if [ "$1" = --version ] && [ -n "$FAKE_GIT_VERSION" ]; then echo "git version $FAKE_GIT_VERSION"; exit 0; fi
+if [ "$3" = fetch ]; then
+  if [ -f "$MARKS/fail-fetch" ]; then rm "$MARKS/fail-fetch"; echo 'fatal: the remote hung up' >&2; exit 1; fi
+  if [ -f "$MARKS/kill-on-fetch" ]; then rm "$MARKS/kill-on-fetch"; kill -9 $PPID; exit 1; fi
+fi
 if [ "$3" = push ]; then
   if [ -f "$MARKS/push-refused" ] && grep -qF -- "$(cat "$MARKS/push-refused")" <<EOF
 $*
@@ -164,7 +183,7 @@ async function world({ charter = {}, deleteBranch = false } = {}) {
   const origin = join(dir, 'origin.git'), repo = join(dir, 'repo'), marks = join(dir, 'marks')
   mkdirSync(marks)
   await sh(repo, 'remote', 'set-url', 'origin', origin)
-  const ghFile = join(dir, 'gh.json'), log = join(dir, 'calls.log'), stateFile = join(dir, 'state.json')
+  const ghFile = join(dir, 'gh.json'), log = join(dir, 'calls.log'), stateFile = join(dir, 'quest-merge-t.json')
   writeFileSync(log, '')
   writeFileSync(join(dir, 'charter.json'), JSON.stringify(charter))
   writeFileSync(ghFile, JSON.stringify({ origin, user: 'me', perms: { boss: 'write' }, prs: {}, merges: [], deleteBranch }))
@@ -205,6 +224,8 @@ async function world({ charter = {}, deleteBranch = false } = {}) {
     return { code, stderr, rows: stdout.split('\n').filter(Boolean).map(l => JSON.parse(l)) }
   }
   w.read = async extra => {
+    // Each run of the command has its own new state file.
+    rmSync(stateFile, { force: true })
     const r = await w.run(['read', '--repo', 'o/r', '--repo-path', repo, '--base', 'main', '--charter', join(dir, 'charter.json'), '--issues', ...w.issues.map(String), '--state', stateFile], extra)
     r.by = Object.fromEntries(r.rows.filter(x => x.pr).map(x => [x.pr, x]))
     r.ready = (r.rows.find(x => x.summary) || {}).ready || []
@@ -343,6 +364,7 @@ function joinTable() {
     ['a line inside an entry of the fork', head + added('a\n  more') + old, head + added('a\n- x\n  more') + old, head + added('a\n  more') + fixed + old, null],
     ['the base has no Unreleased', fork, pr, '# C\n\n## [1.1]\n' + old, null],
     ['a carriage return', fork, pr, fork.replace('\n', '\r\n'), null],
+    ['the base repeats a heading', fork, pr, head + fixed + fixed + old, null],
   ]
   for (const [name, f, p, b, want] of rows) same(`5: ${name}`, joinChangelog(f, p, b), want)
 }
@@ -387,7 +409,8 @@ function readTable() {
     ['pending check', 'checks-pending', { pr: { statusCheckRollup: [{ context: 'ext', state: 'PENDING' }] } }],
     ['a failed bot check is left out', '', { pr: { statusCheckRollup: [OK_CHECK, run(BOT_CHECK, 'FAILURE')] } }],
     ['a cancelled run, then a good run', '', { pr: { statusCheckRollup: [run(OK_CHECK, 'CANCELLED', '2026-01-01T00:00:00Z'), run(OK_CHECK, 'SUCCESS')] } }],
-    ['skipped', '', { pr: { statusCheckRollup: [run(OK_CHECK, 'SKIPPED')] } }],
+    ['only skipped and neutral', 'no-checks', { pr: { statusCheckRollup: [run(OK_CHECK, 'SKIPPED'), { ...run(OK_CHECK, 'NEUTRAL'), name: 'lint' }] } }],
+    ['one pass and one skipped', '', { pr: { statusCheckRollup: [OK_CHECK, { ...run(OK_CHECK, 'SKIPPED'), name: 'lint' }] } }],
   ]
   for (const [name, want, over, c] of rows) same(`14: ${name}`, judge({ ...facts, ...over, pr: { ...pr, ...over.pr } }, charter(c)).code, want)
   same('14: one row for each check name', checkRows([OK_CHECK, { ...OK_CHECK, name: 'lint' }], '').map(r => r.name), ['test', 'lint'])
@@ -473,12 +496,107 @@ async function approvalCase() {
   }
   same('7: carried over a clean merge', await merge({}), '')
   same('7: a merge with one changed line', await merge({ 'a.txt': 'one\nTWO\nthree\n' }), 'new-commits')
+  await w.commit('side', { 'side.txt': 'x\n' }, 'main')
+  await sh(w.repo, 'fetch', '-q', 'origin')
+  await sh(w.repo, 'checkout', '-q', '-f', '--detach', reviewed)
+  await sh(w.repo, 'merge', '-q', '--no-ff', '-m', 'side', 'origin/side')
+  await sh(w.repo, 'push', '-q', '-f', 'origin', `HEAD:refs/heads/${branch(1)}`)
+  same('7: a clean merge of an unreviewed branch', (await w.read()).by[1].code, 'new-commits')
   await w.commit(branch(1), { 'extra.txt': 'x\n' })
   same('7: a normal commit', (await w.read()).by[1].code, 'new-commits')
   w.set(null, { perms: { boss: 'write' } })
   writeFileSync(join(w.dir, 'charter.json'), JSON.stringify({ bot: { enabled: false } }))
   w.set(1, { decision: 'APPROVED', reviews: [{ id: 3, login: 'boss', state: 'APPROVED', commit_id: reviewed }] })
   same('7: no bot: a commit after the approval', (await w.read()).by[1].code, 'new-commits')
+
+  // The real reads of the inline comment count and of the write access.
+  const i = await world()
+  const head = await i.pr(1, null, { inline: [{ id: 5 }] })
+  i.set(1, { reviews: [{ id: 1, login: 'github-actions[bot]', state: 'COMMENTED', commit_id: head, body: 'Review bot\n**Verdict:** NO-FINDINGS' }] })
+  same('7: NO-FINDINGS with an inline comment', (await i.read()).by[1].code, 'not-approved')
+  const a = await world({ charter: { bot: { enabled: false } } })
+  const at = await a.pr(1, null, { decision: 'APPROVED' })
+  a.set(1, { reviews: [{ id: 3, login: 'reader', state: 'APPROVED', commit_id: at }] })
+  same('7: no bot: an approval by a person with no write access', (await a.read()).by[1].code, 'not-approved')
+
+  // The limit of the walk: 20 update merges are accepted, 21 are not.
+  const l = await world()
+  let tip = await l.pr(1)
+  let base = await l.tip('main')
+  for (let n = 1; n <= 21; n++) {
+    base = await sh(l.origin, 'commit-tree', `${base}^{tree}`, '-p', base, '-m', `main ${n}`)
+    tip = await sh(l.origin, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-p', base, '-m', `update ${n}`)
+    if (n < 20) continue
+    await sh(l.origin, 'update-ref', 'refs/heads/main', base)
+    await sh(l.origin, 'update-ref', `refs/heads/${branch(1)}`, tip)
+    same(`7: ${n} update merges`, (await l.read()).by[1].code, n === 20 ? '' : 'new-commits')
+  }
+
+  const b = await world({ charter: { merge: { max_bot_rounds: 1 } } })
+  await b.pr(1)
+  check('7: one bot round: no bot_rounds', !('bot_rounds' in (await b.read()).by[1]))
+  b.set(1, { reviews: [...b.gh().prs[1].reviews, { ...b.gh().prs[1].reviews[0], id: 2 }] })
+  same('7: two bot rounds', (await b.read()).by[1].bot_rounds, 2)
+}
+
+// The pull request of each issue.
+async function findCase() {
+  const w = await world()
+  for (const n of [1, 2, 3, 4, 5, 6]) await w.pr(n)
+  // 101: only a closing reference. 102: a reference from another repository. 103: two branches.
+  // 105: an open and a merged pull request.
+  for (const n of [1, 2]) await sh(w.origin, 'update-ref', '-d', `refs/heads/${branch(n)}`)
+  await sh(w.origin, 'update-ref', 'refs/heads/issue-103-y', await w.tip(branch(3)))
+  const ref = (number, name = 'r') => ({ number, repository: { owner: { login: 'o' }, name } })
+  w.set(6, { state: 'MERGED' })
+  w.set(null, { closing: { 101: [ref(1)], 102: [ref(2, 'other')], 105: [ref(6)] } })
+  w.issues = [101, 102, 103, 105, 107]
+  const r = await w.read()
+  const of = issue => r.rows.find(x => x.issue === issue) || {}
+  same('find: a closing reference only', of(101).pr, 1)
+  same('find: a reference from another repository', of(102).code, 'no-pr')
+  same('find: two branches', of(103).code, 'ambiguous-branch')
+  same('find: the merged pull request is chosen', [of(105).pr, of(105).code], [6, 'merged'])
+  same('find: no pull request', of(107).code, 'no-pr')
+
+  const bad = await w.run(['read', '--repo', 'o/r', '--repo-path', w.repo, '--base', 'main', '--charter', join(w.dir, 'charter.json'), '--issues', '101', '--state', join(w.dir, 'gh.json')])
+  same('read: another file name is refused', [bad.code, Object.keys(w.gh().prs).length], [1, 6])
+  const before = readFileSync(w.stateFile, 'utf8')
+  const twice = await w.run(['read', '--repo', 'o/r', '--repo-path', w.repo, '--base', 'main', '--charter', join(w.dir, 'charter.json'), '--issues', '101', '--state', w.stateFile])
+  same('read: a state file that exists is refused', [twice.code, readFileSync(w.stateFile, 'utf8') === before], [1, true])
+}
+
+// A failed read, or a stopped session, directly after a merge.
+async function afterMergeCase() {
+  const set = async patch => {
+    const w = await world()
+    await w.pr(1)
+    await w.pr(2, null, { base: branch(1) })
+    await w.pr(3, null, { draft: true })
+    await w.approve(await w.read())
+    w.set(1, patch)
+    let got = await w.drive()
+    if (String(got.status).startsWith('exit')) got = await w.drive()
+    return { w, got }
+  }
+  const rows = [
+    ['the read back fails once', { afterMergeViews: ['error'] }],
+    ['the parent read fails once', { afterMergeViews: ['ok', 'error'] }],
+    ['no merge commit yet', { afterMergeViews: ['ok', 'nocommit'] }],
+    ['the fetch fails once', { markAfterMerge: 'fail-fetch' }],
+    ['the session stops after the merge save', { markAfterMerge: 'kill-on-fetch' }],
+  ]
+  await Promise.all(rows.map(async ([name, patch]) => {
+    const { w, got } = await set(patch)
+    same(`after a merge: ${name}: the child merges`, [w.merged(), got.status], [[1, 2], 'done'])
+    same(`after a merge: ${name}: the last code of the parent`, codes(got.events, 1).at(-1), 'merged')
+    check(`after a merge: ${name}: the draft is updated`, w.pushes().includes('103-x'), got)
+  }))
+  const lost = await set({ afterMergeViews: ['ok', ...new Array(20).fill('nocommit')] })
+  same('after a merge: never confirmed', [codes(lost.got.events, 1).at(-1), codes(lost.got.events, 2), lost.w.merged()], ['merged', ['read-failed'], [1]])
+  check('after a merge: never confirmed: the draft is updated', lost.w.pushes().includes('103-x'), lost.got)
+  const unread = await set({ afterMergeViews: new Array(5).fill('error') })
+  same('after a merge: the read back never works', codes(unread.got.events, 1), ['merge-unconfirmed'])
 }
 
 // ---------- 8: checks ----------
@@ -506,6 +624,21 @@ async function checksCase() {
   same('8: checks that pass after a wait give more, with no merge', [r.rows[0].status, passing.mergeCalls()], ['more', 0])
   r = await passing.step()
   same('8: checks that are good at the start: the merge is in that call', [r.rows[0].events.map(e => e.code), passing.mergeCalls()], [['merged'], 1])
+
+  const stale = await world()
+  await stale.pr(1)
+  await stale.commit('main', { 'm.txt': 'x\n' })
+  await stale.approve(await stale.read())
+  await stale.step()
+  stale.set(1, { staleReads: 5 })
+  const events = []
+  let last = ''
+  for (let i = 0; i < 4 && last !== 'done'; i++) {
+    const s = await stale.step({}, '30')
+    events.push(...s.rows[0].events)
+    last = s.rows[0].status
+  }
+  same('8: GitHub shows the old head after our push', [events.map(e => e.code), stale.merged()], [['merged'], [1]])
 
   const red = [{ ...OK_CHECK, conclusion: 'FAILURE' }]
   const [failed, fresh, missing, stuck] = await Promise.all([
@@ -537,7 +670,6 @@ async function squashCase(method) {
   same(`9 ${method}: the child updates with no false conflict`, next.rows[0].events.map(e => e.code), ['updated'])
   check(`9 ${method}: the child moved`, (await w.tip(branch(2))) !== before)
   same(`9 ${method}: the last commit of the parent and the own change`, [await w.show(branch(2), 'last.txt'), await w.show(branch(2), 'a.txt')], ['fix', 'ONE!\ntwo\nthree'])
-  rmSync(w.stateFile)
   const again = await w.read()
   same(`9 ${method}: a new run accepts the update commit`, again.by[2].code, '')
   await w.approve(again)
@@ -626,6 +758,19 @@ async function otherBaseCase() {
     check(`14: other-base (${childBase}): no edit, push or merge`, !w.calls().some(c => c[2] === 'edit' || c[3] === 'push' || c[2] === 'merge'))
   }
 }
+async function longBranchCase() {
+  const w = await world()
+  await w.commit('release', { 'r.txt': 'r\n' }, 'main')
+  await w.pr(1)
+  const s = w.gh().prs[1]
+  w.set(1, { state: 'MERGED', mergeSha: s.head, branch: 'release' })
+  await w.pr(2, null, { base: 'release' })
+  w.set(2, { body: 'Closes #102\n' })
+  w.issues = [102]
+  const got = await w.merge()
+  same('14: a merged release branch is no parent', [got.read.by[2].code, got.read.by[2].stacked_on], ['other-base', null])
+  check('14: a long-lived base: no edit, push or merge', !w.calls().some(c => c[2] === 'edit' || c[3] === 'push' || c[2] === 'merge'))
+}
 async function failureCase() {
   const rows = [
     ['merge refused', 'merge-refused', { refuseMerge: true }],
@@ -669,6 +814,14 @@ async function updateSetCase() {
   await w.merge({ skip: [2] })
   same('16: only the ready and approved one merges', w.merged(), [1])
   same('16: a draft is updated; left out, another author and a fork get no push', [...new Set(w.pushes())].sort(), ['101-x', '105-x'])
+
+  const x = await world()
+  await x.pr(1)
+  await x.pr(2, null, { base: branch(1) })
+  await x.pr(3)
+  await x.commit('main', { 'm.txt': 'x\n' })
+  const got = await x.merge({ skip: [1] })
+  same('16: a child of a left-out parent gets no merge and no push', [x.merged(), codes(got.events, 2), x.pushes().includes('102-x')], [[3], ['left-out'], false])
 }
 
 // ---------- 13: drift ----------
@@ -709,7 +862,7 @@ driftCase()
 await template()
 const cases = [
   orderCase, afterYesCase, conflictCase, approvalCase, checksCase, () => squashCase('squash'), () => squashCase('rebase'),
-  movedCase, stoppedCase, otherBaseCase, failureCase, updateSetCase,
+  movedCase, stoppedCase, otherBaseCase, longBranchCase, afterMergeCase, findCase, failureCase, updateSetCase,
 ]
 await Promise.all(cases.map(c => c().catch(e => check(`case ${c.name} crashed`, false, String(e.stack || e)))))
 callLogCheck()

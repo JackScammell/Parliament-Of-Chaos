@@ -11,9 +11,10 @@
 //   node quest_merge.mjs step --state <file> [--wait-seconds 420]
 // Exit 0 ok, 1 refused, 2 bad command line. Output is JSON lines.
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { joinChangelog } from './changelog_join.mjs'
 import { checkOwn, writeAtomic } from './quest_files.mjs'
 import { loadPure } from './quest_pure.mjs'
 
@@ -30,6 +31,7 @@ const TRIAL_CLOSE = '<!-- /chaos:trial evidence -->'
 const SHA = /^[0-9a-f]{40}$/
 const WALK_MAX = 20
 const UPDATES_MAX = 3
+const READ_TRIES = 5
 const envMs = (name, def) => (/^\d+$/.test(process.env[name] || '') ? Number(process.env[name]) : def)
 // Only the fixture sets these.
 const POLL_MS = envMs('CHAOS_QM_POLL_MS', 30000)
@@ -79,6 +81,8 @@ export function greenCode(rows) {
     const bad = rows.filter(r => r.bucket === bucket)
     if (bad.length) return { code, why: bad.slice(0, 5).map(r => r.name).join(', ') }
   }
+  // Skipped and neutral checks alone prove nothing.
+  if (!rows.some(r => r.bucket === 'pass')) return { code: 'no-checks', why: 'no check passed on this head' }
   return null
 }
 
@@ -159,6 +163,9 @@ export function askReasons({ files, body, comments, trialMode }) {
 
 const hasLine = (body, line) => String(body || '').split(/\p{Cc}+/u).some(l => l.trim() === line)
 
+// The base that a pull request of the list may have: the run base, or the branch of its parent.
+const baseAccepted = (base, runBase, parent) => base === runBase || (['list', 'merged'].includes(parent.kind) && base === parent.branch)
+
 // read items 1, 2, 4, 5 and 6 on the facts of one open pull request. parent.kind: none, list, merged,
 // merged-other (merged into another branch), outside (open, not in the list) or closed.
 export function judge({ pr, files, reviews, inline, writers, user, issue, botWorkflow, parent, runBase }, charter) {
@@ -180,9 +187,8 @@ export function judge({ pr, files, reviews, inline, writers, user, issue, botWor
   const closing = charter.pr.closing_line.replace(/\{n\}/g, String(issue))
   if (!hasLine(pr.body, closing)) return no('no-closing-line', `the body has no line "${clean(closing, 80)}"`)
   if (parent.kind === 'merged-other') return no('other-base', 'its parent merged into another branch')
-  const baseOk = pr.baseRefName === runBase || (['list', 'merged'].includes(parent.kind) && pr.baseRefName === parent.branch)
   if (parent.kind === 'outside') return no('parent-outside-list', `stacked on #${parent.pr}`)
-  if (!baseOk) return no('other-base', `its base is ${clean(pr.baseRefName, 80)}`)
+  if (!baseAccepted(pr.baseRefName, runBase, parent)) return no('other-base', `its base is ${clean(pr.baseRefName, 80)}`)
   if (parent.kind === 'closed') return no('parent-stopped', `#${parent.pr} is closed`)
   if (!(pr.changedFiles < 3000) || names < pr.changedFiles) return no('files-unread')
   if (!appr.ok) return no('not-approved', out.verdict)
@@ -222,92 +228,6 @@ export function approveRefusal(entry, { head, named }) {
   if (head !== entry.head) return 'the head differs from the head that read printed'
   if (entry.asks.length && !named) return 'it needs a yes by name (--named)'
   return ''
-}
-
-// ---------- changelog join ----------
-const isH2 = l => l.startsWith('## ')
-const isH3 = l => l.startsWith('### ')
-const blank = l => l.trim() === ''
-function headingsAt(lines, at) {
-  let h2 = null, h3 = null
-  for (let i = 0; i <= at; i++) {
-    if (isH2(lines[i])) { h2 = lines[i]; h3 = null } else if (isH3(lines[i])) h3 = lines[i]
-  }
-  return { h2, h3 }
-}
-const sectionEnd = (lines, from, stop) => { let i = from + 1; while (i < lines.length && !stop(lines[i])) i++; return i }
-const lastText = (lines, from, end) => { let i = end - 1; while (i > from && blank(lines[i])) i--; return i }
-
-// The three versions of CHANGELOG.md: fork, pull request, base branch. Returns the joined text, or null
-// for a normal conflict. The pull request may only add whole entries.
-export function joinChangelog(forkText, prText, baseText) {
-  if ([forkText, prText, baseText].some(t => t.includes('\r'))) return null
-  const fork = forkText.split('\n'), pr = prText.split('\n'), base = baseText.split('\n')
-  const added = []
-  let f = 0
-  pr.forEach((line, i) => { if (f < fork.length && line === fork[f]) f++; else added.push(i) })
-  if (f < fork.length || added.some(i => isH2(pr[i]))) return null
-  const groups = []
-  for (const i of added) {
-    if (groups.length && groups[groups.length - 1].at(-1) === i - 1) groups[groups.length - 1].push(i)
-    else groups.push([i])
-  }
-  const entries = []
-  for (const group of groups) {
-    let entry = null
-    for (const i of group) {
-      const line = pr[i]
-      if (isH3(line)) entry = null
-      else if (blank(line)) { if (entry) entry.lines.push(line) }
-      else if (line.startsWith('- ')) entries.push(entry = { at: i, lines: [line] })
-      else if (entry && line.startsWith('  ')) entry.lines.push(line)
-      else return null
-    }
-    let after = group.at(-1) + 1
-    while (after < pr.length && blank(pr[after])) after++
-    if (after < pr.length && pr[after].startsWith('  ')) return null
-  }
-  const out = [...base]
-  const touched = new Set()
-  for (const e of entries) {
-    while (blank(e.lines.at(-1))) e.lines.pop()
-    const { h2, h3 } = headingsAt(pr, e.at)
-    if (!h2 || base.filter(l => l === h2).length !== 1) return null
-    touched.add(h2)
-    const s = out.indexOf(h2)
-    const end = sectionEnd(out, s, isH2)
-    const subs = out.map((l, i) => (i > s && i < end && l === h3 ? i : -1)).filter(i => i >= 0)
-    if (subs.length > 1) return null
-    let from = s, to = end
-    if (h3 && subs.length) { from = subs[0]; to = sectionEnd(out, from, l => isH2(l) || isH3(l)) }
-    else if (!h3) to = sectionEnd(out, s, l => isH2(l) || isH3(l))
-    const at = lastText(out, from, to)
-    let block = e.lines
-    if (h3 && !subs.length) block = ['', h3, '', ...e.lines]
-    else if (isH2(out[at]) || isH3(out[at])) block = ['', ...e.lines]
-    out.splice(at + 1, 0, ...block)
-    const next = at + 1 + block.length
-    if (next < out.length && (isH2(out[next]) || isH3(out[next]))) out.splice(next, 0, '')
-  }
-  return joinIsSound({ fork, pr, base, out, added, touched }) ? out.join('\n') : null
-}
-
-function joinIsSound({ fork, pr, base, out, added, touched }) {
-  if (out.some(l => /^(<{7}|>{7})( |$)|^={7}$/.test(l))) return false
-  let b = 0
-  for (const line of out) if (b < base.length && line === base[b]) b++
-  if (b < base.length) return false
-  const keys = lines => lines.map((l, i) => { const h = headingsAt(lines, i); return JSON.stringify([h.h2, h.h3, l]) })
-  const count = (list, k) => list.filter(x => x === k).length
-  const forkKeys = keys(fork), prKeys = keys(pr), outKeys = keys(out)
-  const addedKeys = added.filter(i => !blank(pr[i]) && !isH3(pr[i])).map(i => prKeys[i])
-  if (addedKeys.some(k => count(outKeys, k) < count(forkKeys, k) + count(addedKeys, k))) return false
-  for (const h2 of touched) {
-    const s = out.indexOf(h2)
-    const heads = out.slice(s, sectionEnd(out, s, isH2)).filter(isH3)
-    if (new Set(heads).size !== heads.length) return false
-  }
-  return true
 }
 
 // ---------- git and gh: argument lists only, never a shell ----------
@@ -357,10 +277,6 @@ function parentOf(v, list) {
   const stacked = Number((String(v.body || '').match(STACK_RE) || [])[1]) || 0
   let up = [...list.values()].find(x => x.number !== v.number && !x.isCrossRepository && v.baseRefName !== ctx.base && x.headRefName === v.baseRefName)
   if (!up && stacked && stacked !== v.number) up = list.get(stacked) || viewPr(stacked)
-  if (!up && v.baseRefName !== ctx.base) {
-    const found = ghJson(['pr', 'list', '--repo', ctx.repo, '--state', 'merged', '--head', v.baseRefName, '--json', 'number'])
-    if (found.length) up = viewPr(found[0].number)
-  }
   if (!up) return { kind: 'none' }
   const out = { pr: up.number, branch: up.headRefName, head: up.headRefOid, merge: (up.mergeCommit && up.mergeCommit.oid) || '' }
   if (up.state === 'MERGED') {
@@ -530,10 +446,9 @@ function readRun(o) {
       Object.assign(e, { code: a.code, why: a.why, ready: !a.code, asks: a.asks, expected: a.expected, verdict: a.verdict, rounds: a.rounds, checks: a.checks, trial: readTrial(v.body) })
       e.parent = ['list', 'merged'].includes(a.parent.kind) ? a.parent.pr : 0
       e.stackedOn = a.parent.pr || 0
-      const baseOk = v.baseRefName === ctx.base || (['list', 'merged'].includes(a.parent.kind) && v.baseRefName === a.parent.branch)
-      e.updatable = !v.isCrossRepository && !!v.author && v.author.login === st.user && baseOk && a.code !== 'other-base' && a.parent.kind !== 'merged-other'
+      e.updatable = !v.isCrossRepository && !!v.author && v.author.login === st.user && baseAccepted(v.baseRefName, ctx.base, a.parent) && a.code !== 'other-base' && a.parent.kind !== 'merged-other'
     } catch (err) {
-      Object.assign(e, { code: err.code === 'files-unread' ? err.code : 'read-failed', why: errText(err) })
+      Object.assign(e, { code: 'read-failed', why: errText(err) })
     }
   }
   const { order, codes } = orderList(entries)
@@ -646,28 +561,51 @@ function stepRun(o, st) {
     return true
   }
 
-  // After a merge (ours, or one that a person made): change the child targets, then list the updates.
+  // After a merge (ours, or one that a person made). The work that follows is saved with the merge, so
+  // a failed read or a stopped session does not lose it.
   function afterMerge(m) {
     m.merged = true
-    event(m, 'merged')
+    st.after = { pr: m.pr, tries: 0 }
     save()
-    fetchAll()
-    const good = mergedParent(viewPr(m.pr))
+    return followUp()
+  }
+
+  // Change the child targets, then list the updates. It never stops the merged pull request.
+  function followUp() {
+    const m = st.prs[st.after.pr]
+    let good = false, error = 'GitHub did not confirm the merge commit'
+    try {
+      fetchAll()
+      const v = viewPr(m.pr)
+      good = mergedParent(v)
+      // These two facts cannot change later. A missing merge commit can be a delay of GitHub.
+      if (good || v.isCrossRepository || v.baseRefName !== ctx.base) error = ''
+    } catch (err) { error = errText(err) }
+    if (error && ++st.after.tries < READ_TRIES) {
+      sleep(Math.min(POLL_MS, 3000))
+      return done('more')
+    }
+    event(m, 'merged')
     for (const p of st.order) {
       const c = st.prs[p]
       if (c.parent !== m.pr || c.merged || c.stopped) continue
+      if (error) { stop(c, 'read-failed', error); continue }
       if (!good) { stop(c, 'parent-stopped', `#${m.pr} merged into another branch`); continue }
       try {
         if (c.updatable && viewPr(c.pr).state === 'OPEN') retarget(c)
       } catch (err) { stop(c, 'read-failed', errText(err)) }
     }
     st.todo = st.order.filter(p => { const e = st.prs[p]; return e.updatable && !e.merged && !e.stopped && !leftOut(st, e) })
+    delete st.after
     return done('more')
   }
 
   function mergeOne(e) {
+    // The list first and this pull request last, so that its facts are as new as possible.
+    const list = listViews()
     const v = viewPr(e.pr)
-    const a = assess(v, e.issue, listViews(), st)
+    list.set(e.pr, v)
+    const a = assess(v, e.issue, list, st)
     if (a.code === 'checks-pending') return done('more')
     if (a.code) return stop(e, a.code === 'not-approved' ? 'approval-withdrawn' : a.code, a.why)
     if (v.headRefOid !== e.head) return stop(e, 'head-moved')
@@ -678,11 +616,13 @@ function stepRun(o, st) {
     try {
       gh(['pr', 'merge', String(e.pr), '--repo', ctx.repo, `--${st.charter.merge.method}`, '--match-head-commit', e.head])
     } catch (err) { refused = errText(err) }
-    for (let i = 0; i < 5; i++) {
-      const now = viewPr(e.pr)
-      if (now.state === 'MERGED') return afterMerge(e)
-      if (refused) return stop(e, now.headRefOid !== e.head ? 'head-moved' : 'merge-refused', refused)
-      if (i < 4) sleep(Math.min(POLL_MS, 3000))
+    for (let i = 0; i < READ_TRIES; i++) {
+      let now = null
+      // The merge call ran: one failed read says nothing about it.
+      try { now = viewPr(e.pr) } catch (err) {}
+      if (now && now.state === 'MERGED') return afterMerge(e)
+      if (now && refused) return stop(e, now.headRefOid !== e.head ? 'head-moved' : 'merge-refused', refused)
+      if (i < READ_TRIES - 1) sleep(Math.min(POLL_MS, 3000))
     }
     return stop(e, 'merge-unconfirmed')
   }
@@ -704,7 +644,7 @@ function stepRun(o, st) {
       const up = st.prs[e.parent]
       if (v.baseRefName !== ctx.base) {
         fetchAll()
-        const parent = parentOf(v, new Map())
+        const parent = parentOf(v, new Map(up ? [[up.pr, viewPr(up.pr)]] : []))
         if (parent.kind !== 'merged' || parent.branch !== v.baseRefName) return stop(e, 'other-base', `its base is ${v.baseRefName}`)
         if (!retarget(e)) return null
         continue
@@ -739,6 +679,7 @@ function stepRun(o, st) {
     }
   }
 
+  if (st.after) return followUp()
   if (st.todo.length) return updates()
   for (const pr of st.order) {
     const e = st.prs[pr]
@@ -799,13 +740,17 @@ function main(argv) {
     const e = st.prs[o.pr]
     const why = approveRefusal(e, o)
     if (why) { print({ pr: o.pr, approved: false, why }); return 1 }
-    e.yes = { head: o.head, named: !!o.named, reasons: o.named ? e.asks : [] }
+    e.yes = { reasons: o.named ? e.asks : [] }
     writeAtomic(o.state, `${JSON.stringify(st)}\n`)
     print({ pr: o.pr, approved: true })
     return 0
   }
   if (!gitVersionOk()) { process.stderr.write('quest_merge: git 2.40 or later is needed\n'); return 1 }
   if (o.cmd === 'read') {
+    // An allow rule can cover read, so read writes only a new state file in a private folder.
+    if (!/^quest-merge-[A-Za-z0-9._-]+\.json$/.test(basename(o.state))) throw new Fail('refused', 'the state file must have the name quest-merge-<run>.json')
+    checkOwn(dirname(o.state), 'the work folder', 'dir')
+    if (lstatSync(o.state, { throwIfNoEntry: false })) throw new Fail('refused', 'the state file exists already')
     ctx = { repo: o.repo, repoPath: resolve(o['repo-path']), base: o.base, tmp: dirname(o.state) }
     readRun(o)
     return 0
