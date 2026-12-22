@@ -3,8 +3,8 @@
 //
 // The command (main session) runs each issue of a batch as its own workflow (quest.js, one issue
 // for each workflow). This helper holds the schedule as pure functions, so a fixture tests it without a
-// live run. The shared-path rule is the real one: it is loaded from the pure part of quest.js
-// (sharedPaths), the same way scripts/ci/quest_harness.mjs loads its helpers.
+// live run. The shared-path rule is the real one: quest_pure.mjs loads it (sharedPaths) from the pure
+// part of quest.js.
 //
 // Usage (#346: start, record and relaunch hold the data work that the session did by hand):
 //   node quest_batch.mjs order --files <json> [--append-only <json list>] [--mode default|parallel]
@@ -32,20 +32,15 @@ import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync,
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkOwn, writeAtomic } from './quest_files.mjs'
+import { loadPure } from './quest_pure.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./quest.js', import.meta.url))
-const MARKER = '// ---- quest main ----'
 // quest.js is at <plugin root>/src/workflows/quest.js.
 const PLUGIN_ROOT = dirname(dirname(dirname(SCRIPT)))
 
 let helpers = null
 function load() {
-  if (helpers) return helpers
-  const text = readFileSync(SCRIPT, 'utf8')
-  const at = text.indexOf(MARKER)
-  if (at < 0) throw new Error('quest.js has no quest main marker')
-  const above = text.slice(0, at).replace('export const meta', 'const meta')
-  helpers = new Function(`${above}\nreturn { sharedPaths, isSafeRelPath, resolveCharter, resolveContracts, safeRef, schedArgsError }`)()
+  helpers ??= loadPure(['sharedPaths', 'isSafeRelPath', 'resolveCharter', 'resolveContracts', 'safeRef', 'schedArgsError'])
   return helpers
 }
 
