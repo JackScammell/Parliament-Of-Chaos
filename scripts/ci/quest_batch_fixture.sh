@@ -600,6 +600,9 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     'never write the file by hand, because the helper can refuse',
     'When the error line is `stdin is empty or not JSON`, `gh` failed: run the same',
     'Only when `node` is missing (`command -v node` prints nothing)', '`[ ! -L <dir>/issue.json ]` is true', 'the content of a refused file)',
+    '`#<n> → stopped: issue-read-failed (gh gave no issue:', 'run the item 3\n   privacy check on `<dir>` again', 'is a regular\n   file or does not exist',
+    'When that line shows again, this is not a refusal of', 'exits non-zero with any other line',
+    'Then run `chmod 600 <dir>/issue.json`', 'skip the issue as `issue-file-refused`, with the name',
   ]
   const problems = text => RULES.filter(t => !text.includes(t)).concat(text.includes('<work_dir>/quest.js') ? ['copies quest.js'] : [], /quest_batch\.mjs"? next --state/.test(text) ? ['next as the start step'] : [])
   check('command text: the #346 rules', problems(questMd).length === 0, problems(questMd))

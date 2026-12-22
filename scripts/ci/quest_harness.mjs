@@ -655,7 +655,7 @@ const docsPara = docsRaw.slice(docsRaw.indexOf('The command itself skips an issu
 const docsTokens = new Set([...docsPara.slice(0, docsPara.indexOf('Each result line')).matchAll(new RegExp('`(' + SKIP_TOKEN + ')`', 'g'))].map(m => m[1]))
 const same = (x, y) => x.size === y.size && [...x].every(t => y.has(t))
 const diff = (x, y) => [...x].filter(t => !y.has(t))
-check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 10 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 10) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
+check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 11 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 11) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
 // Step 4.1 runs in the main session, so the harness reads its text.
 const quest1 = questRaw.slice(questRaw.indexOf('### Step 4'), questRaw.indexOf('### Step 5'))
 check('quest.md step 4.1: draft plan rules name the flag, the exact marker, the reply, the skip token and --dry-run', ['--accept-plan', P.PLAN_DRAFT_MARK, '/accept-plan', 'plan-draft-waiting', 'Skip this post with `--dry-run`'].every(t => quest1.includes(t)))
@@ -6773,13 +6773,16 @@ cases_.push(['#345: the later build keeps the merge for a person', async () => {
     const issue = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x', accepted_defaults: count }]
     const a = await run(issue, MERGE, [bot({})])
     check(`#345 bot ${count}: a missing rebuild read blocks`, !a.has(/after: merge$/) && a.q(1).line.includes('defaults marker unread'), a.q(1).line)
-    const b = await run(issue, MERGE, [bot({ built_on_defaults: false }), chk({})])
-    check(`#345 bot ${count}: a missing merge-check read blocks`, b.has(/after: merge check$/) && !b.has(/after: merge$/) && b.q(1).line.includes('defaults marker unread'), b.q(1).line)
-    // Known limit, not a wanted result: this fails open. With an open PR, a read of exactly false clears the guard,
-    // so a PR with no marker merges after accepted or unread defaults.
-    const c = await run(issue, MERGE, [bot({ built_on_defaults: false }), chk({ built_on_defaults: false })])
-    check(`#345 bot ${count}: false in both reads merges`, c.has(/after: merge$/), c.q(1).line)
+    // A body with no marker (a PR opened by hand, or a lost block) does not clear the guard.
+    const why = count === null ? 'defaults marker unread: needs a person' : 'built on default answers: needs a person'
+    for (const mode of ['stop', 'build_on_defaults']) {
+      const ch = { plan: { open_questions: mode }, merge: { allowed: true } }
+      const c = await run(issue, ch, [bot({ built_on_defaults: false }), chk({ built_on_defaults: false })])
+      check(`#345 bot ${mode} ${count}: no marker in the body still blocks`, !c.has(/after: merge$/) && c.q(1).line.includes(why) && c.q(1).defaults_block === true && c.q(1).built_on_defaults === count, c.q(1))
+    }
   }
+  const zero = await run([{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x', accepted_defaults: 0 }], MERGE, [bot({ built_on_defaults: false }), chk({ built_on_defaults: false })])
+  check('#345 bot 0: no accepted defaults and no marker merges', zero.has(/after: merge$/), zero.q(1).line)
   const cap = await run([{ n: 1, plan_comment_ids: [111], accepted_defaults: 0 }], {}, [])
   const p = cap.find(/capture$/).prompt
   const rule = ['<!-- chaos:quest defaults-accepted count=N plan=<id> -->', 'the question id and the question text both match', 'the newest comment wins']
