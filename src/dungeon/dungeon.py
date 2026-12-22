@@ -300,6 +300,8 @@ def plan(data: dict, max_batch: int) -> dict:
                 related.append({"a": a, "b": b, "why": why})
     # An issue never shares a batch with an issue that it depends on: the quest builds issues with no shared
     # file at the same time. A unit is the part of a shared-files group with the same dependency depth.
+    # Both loops end because every loop and every issue that waits for a held issue is already held: graph[n]
+    # of a live issue has only live issues and no cycle.
     depth = {}
     while len(depth) < len(live):
         for n in live:
@@ -394,7 +396,7 @@ def check(data: dict, answer, max_batch: int) -> dict:
         for d in sorted(cands.get(n, {}).get("body_refs", {}).get("depends", [])):
             if d in pos and pos[d] > pos[n]:
                 warnings.append("#%d depends on #%d, which comes later" % (n, d))
-            elif d in pos and d in cands and n not in held and d not in held and (min(n, d), max(n, d)) not in sharing:
+            elif d != n and d in pos and d in cands and n not in held and d not in held and (min(n, d), max(n, d)) not in sharing:
                 warnings.append("#%d needs #%d, but no shared planned file is known: the quest can build them at the "
                                 "same time, so run #%d first" % (n, d, d))
             elif d in cands and d not in held and d not in pos:

@@ -1357,8 +1357,9 @@ work.
 - **Order.** An issue goes in a later batch than each issue that it depends on (`depends
   on #n`, `blocked by #n`), also when they share a file. Issues that are ready can move
   ahead of issues that must wait, lowest number first. A batch closes when the next ready
-  group does not fit. Issues that name the same file form a group; a group stays in one
-  batch, in the given order, unless a dependency moves one of its issues to a later batch.
+  group does not fit, or when each issue that is left needs an issue of this batch or of
+  a later one. Issues that name the same file form a group; a group stays in one batch, in
+  the given order, unless a dependency moves one of its issues to a later batch.
   Append-only files (`CHANGELOG.md` and the paths in `batch.append_only`) do not count, as
   in the quest; `dungeon.py` applies this from the `append_only` list of its input. The
   quest orders or stacks only issues that share files. The quest itself does not read

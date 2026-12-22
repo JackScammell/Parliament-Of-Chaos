@@ -133,7 +133,7 @@ The order rules:
 
 ### Step 11 — Show the proposal
 
-For batch 1 only, print one block for each issue: `#<n> <title>`, then `Why here:` (the order reason), `Shares files with:` (the file names and `plan` or `guess`) and `Related to:`. Then print the later batches as one line each. After each issue that needs another issue, add its order reason, for example `Batch 2: #2 (needs #1 first)`. They are a preview only: the next run recomputes them from the current state. Then print the held, in-progress, external and not-looked-at issues as one line each.
+For batch 1 only, print one block for each issue: `#<n> <title>`, then `Why here:` (the order reason), `Shares files with:` (the file names and `plan` or `guess`) and `Related to:`. Then print the later batches as one line each. After each issue that needs another issue, add its order reason, for example `Batch 2: #2 (needs #1 first)`. The later batches are a preview only: the next run recomputes them from the current state. Then print the held, in-progress, external and not-looked-at issues as one line each.
 
 Clean each title first: remove control and format characters and links, and cut it to 80 characters (the rule of `/chaos:quest` Step 7b, item 7).
 

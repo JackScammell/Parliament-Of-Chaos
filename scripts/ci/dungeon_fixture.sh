@@ -46,10 +46,26 @@ def broken(cands, got, size):
         return "a batch is empty or above the max"
     at = {n: i for i, b in enumerate(got["batches"]) for n in b}
     nums = {c["n"] for c in cands}
-    for c in cands:
-        for d in c["body_refs"]["depends"]:
-            if c["n"] in at and d != c["n"] and d in nums and not (d in at and at[d] < at[c["n"]]):
-                return "#%d needs #%d, which is not in an earlier batch" % (c["n"], d)
+    needs = {c["n"]: {d for d in c["body_refs"]["depends"] if d != c["n"] and d in nums} for c in cands}
+
+    def loops(n):
+        seen, todo = set(), list(needs[n])
+        while todo:
+            d = todo.pop()
+            if d not in seen:
+                seen.add(d)
+                todo += needs[d]
+        return n in seen
+
+    held = {c["n"] for c in cands if c.get("open_deps") or loops(c["n"])}
+    while any(needs[n] & held for n in nums - held):
+        held |= {n for n in nums - held if needs[n] & held}
+    if held != {h["n"] for h in got["held"]}:
+        return "the held issues are wrong"
+    for n in at:
+        for d in needs[n]:
+            if not (d in at and at[d] < at[n]):
+                return "#%d needs #%d, which is not in an earlier batch" % (n, d)
     return ""
 
 def put(name, value):
@@ -247,7 +263,8 @@ guard() {  # guard <file>: prints a problem for each broken rule
     'at most 10 in one turn (the next 10 go in the next turn, after these agents have returned, and so on)' \
     'Guessing files for <k> issues with <k> agents.' \
     'Do not read the paths from the plan yourself.' \
-    'An issue goes in a later batch than each issue that it depends on'; do
+    'An issue goes in a later batch than each issue that it depends on' \
+    'Merge all the pull requests of this batch first: a later issue can change the same files.'; do
     grep -qF -- "$t" "$f" || echo "missing text: $t"
   done
 }
@@ -280,6 +297,7 @@ at most 10 in one turn (the next 10 go in the next turn, after these agents have
 Guessing files for <k> issues with <k> agents.
 Do not read the paths from the plan yourself.
 An issue goes in a later batch than each issue that it depends on
+Merge all the pull requests of this batch first: a later issue can change the same files.
 RULES
 fi
 
