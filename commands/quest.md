@@ -285,7 +285,7 @@ For each issue that is not skipped:
         and keep `base` null. A person retargeted this child: the sync merges the base branch, and only the merge
         guard uses `stack_on`.
      5. When the parent PR is `MERGED` or there is none, `base` stays null and `stack_on` stays null.
-   - No PR, but `<work_dir>/issue-<n>/stack.json` exists (step 9 item 3 writes it when a stacked build starts):
+   - No PR, but `<work_dir>/issue-<n>/stack.json` exists (`quest_batch.mjs start` writes it when a stacked build starts, step 8):
      the child stopped before its PR existed, and its local branch holds the commits of the parent. Read
      `{ n, pr, branch, head }` from the file and run `gh pr view <pr> --json state --jq .state`. When the state is not
      `MERGED`, set `issues[].base = branch` and `stack_on = { n, pr, branch, head, shared: [] }`. When it is `MERGED`, leave both null.
