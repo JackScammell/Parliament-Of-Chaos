@@ -91,7 +91,7 @@ The script runs these stages for each quest:
 | **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The builder and the fixers never use `git stash`. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. The build council does not run the checks that the trial runs. In build round 1 the trial ends before the reviewers start; from round 2 it runs beside them, and the trial-files step reads its result. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer has a written turn budget in its prompt: 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. The budget is advice, not a hard limit; `scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash` reports the turns and the check runs of each quest. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. With `plan.open_questions: build_on_defaults` and open questions, the body also has an "Open questions" section with each default. For a plan that has no defaults note, the agent posts one issue comment (#172). The quest reads the defaults marker back. When it is not confirmed after one more try, the run warns and a person must merge the pull request (#314). This guard holds only for the current command: before a new `/chaos:quest` run, add the "Open questions" block to the pull request body, or merge by hand. |
 | **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`) only when it pushed a new commit, or with `--force` when the bot gave no readable findings, when a fix round made no commit but left findings open, for a resumed round-limit draft whose head has no bot review yet (see "To ask for more fixes"), or when it asks again after a failed bot run or after a `--force` comment that started no run. |
-| **After** | The script decides: merge when the charter allows it and the last trial passed on the pull request head, else hand over to a person (`after.request_review`). |
+| **After** | The quest reads the CI checks of the pull request head (#343). The script decides: merge when the charter allows it, the last trial passed on the pull request head and the CI checks are green, else hand over to a person (`after.request_review`). |
 
 **Models of the mechanical steps.** The log labels below show which steps run on which model
 (#136). A session on Haiku still runs these steps on Sonnet.
@@ -99,7 +99,7 @@ The script runs these stages for each quest:
 | Model | Steps |
 |---|---|
 | Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over`, `sync: merge`, `sync: checks`, `sync: undo`, `sync: push`, `stash: final` |
-| Haiku, effort low | `bot wait <k>`, `bot wait <k>: slice <s>`, `bot rerun <k>` |
+| Haiku, effort low | `bot wait <k>`, `bot wait <k>: slice <s>`, `bot rerun <k>`, `after: ci`, `after: ci: slice <s>` |
 | Opus, session effort | `bot read <k>` |
 | Session model | `panel`, `trial <k>: tester`, `after: merge check`, `sync: resolve`, and the judgement steps |
 
@@ -369,8 +369,9 @@ screenshots.
   (no trial ran on it: the change since touches docs only)". With a carried pass, no
   trial ran the checks on this head, so the correctness reviewer runs the local
   checks once; in a bot-fix round the council gate leaves the council out for such a
-  change, so no check runs there before the merge step, which waits for the required
-  GitHub checks. The merge rule still asks for a pass on the PR head; a carried pass
+  change, so no local check runs there. The script needs green CI checks on the pull
+  request head before an automatic merge. With merges off, the result line shows the
+  CI state. The merge rule still asks for a pass on the PR head; a carried pass
   counts as that pass.
 - **Evidence.** The trial-files step gets the check results and the step results;
   the reviewers of the loop do not (the trial runs beside them). The pull request body gets a `## Trial` block between
@@ -378,7 +379,9 @@ screenshots.
   mode `full`, the screenshots go to the `chaos-trial` pre-release after the
   ship.
 - **Merge.** A quest merges only when the last trial passed on the pull
-  request head, or was skipped with `no-checks` or `no-user-paths`. A head
+  request head, or was skipped with `no-checks` or `no-user-paths`. A
+  `no-checks` skip alone never leads to a merge: the head also needs green CI
+  (#343). A head
   that moved since the last trial gets one more trial before the merge. A
   flaky check in that trial, or a `TRIAL checks` line that the quest cannot
   read, stops the automatic merge: a person merges.
@@ -700,6 +703,7 @@ In the bot loop, after each bot review, in this order:
   to a merge. A charter that lists `NO-FINDINGS` in `bot.notes_tokens` or as
   `bot.approve_token` uses the rule of that token;
 - the bot round is at most `merge.max_bot_rounds`, when that is set;
+- the CI checks of the pull request head are green (#343): at least one check passed, and no check failed or is unfinished. Every check counts, also one that GitHub does not mark as required and the run of the review bot. A skipped check does not count. See "The CI checks of the pull request";
 - the pull request does not touch `.github/charter.yml`, `.github/workflows/**`,
   a `CODEOWNERS` file, `.claude-plugin/**` or `LEXICON.md`;
 - no merge of the quest resolved a conflict in a protected file: `sync_resolved` holds no path, and the merge check reads that the pull request body and comments do not hold the note "Quest resolved a conflict in protected files" (#319). A check that gives no answer blocks the merge;
@@ -724,8 +728,12 @@ not, the quest hands over. If the head moved, the quest hands over. A short SHA
 from an earlier agent matches when it has 7 or more characters and the full SHA
 starts with it. If the pull request changes 3000 files or more, the quest hands
 over, because the GitHub file list stops at 3000 files. If the file list has
-fewer files than the changed-file count, the quest also hands over. The merge
-agent then checks that the required checks are green and runs
+fewer files than the changed-file count, the quest also hands over. The script
+needs green CI: it decides on the checks that the merge check reads. The merge
+agent reads them once more directly before the merge. That last read is an
+instruction to the agent, not a script guard: the script sees its result only
+after the merge step. So, if a check turns red after the merge check and the agent
+does not follow the instruction, the pull request can still merge. The merge agent then runs
 `gh pr merge --match-head-commit <head>` with the full SHA, so the merge fails
 if the head moves after the check. It never uses `--admin`. If the pull request
 is behind, the merge agent changes nothing and reports it; the sync step
@@ -754,7 +762,8 @@ for a reason, the result line gives that reason:
 | `PR head is not a full SHA: needs a person` | The merge check did not return 40 lower-case hex characters. |
 | `head changed before the merge: needs a person` | The head from the merge check, or at the merge, is not the head that the bot reviewed. |
 | `PR file list may be incomplete: needs a person` | The merge check gave no changed-file count, a count of 3000 or more, or fewer files than that count. |
-| `checks failed: <names>` | Required checks failed at merge time (stop reason `checks-failed`). |
+| `no merge without green CI: needs a person` | The CI checks of the head are red, unfinished, unreadable or absent (#343). With red checks the stop reason is `checks-failed`. |
+| `CI ended after the merge decision: needs a person` | The CI checks blocked the merge, and they were green when the quest read them again after it marked the draft ready. |
 | `stopped at the build round limit: needs a person` | The pull request body holds the round-limit note `<!-- chaos:quest round-limit -->` (#164). The merge check reads the body again just before a merge; a check that gives no answer counts as a note that is there. |
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
 | `the PR body lost its closing line: needs a person` | The pull request body does not hold `pr.closing_line` as a whole line just before the merge (#295). This also applies to a resumed pull request that uses other words, for example "Fixes #<n>". Put the line back in the body and run `/chaos:quest <n>` again, or merge by hand. |
@@ -773,14 +782,43 @@ Sync notes in the result line (these are notes, not hand-over reasons):
 | `protected files updated from <base>: <files>` | The merge brought changes to protected files from the base branch. A note only: the pull request diff does not change for these files. |
 
 These hand-overs keep the stop reason of the bot loop (for example
-`approved`). Only `checks failed` changes it, to `checks-failed`.
+`approved`). Only a red CI state that blocks a merge, with merges on, changes it,
+to `checks-failed`.
+
+### The CI checks of the pull request
+
+Before the result line, the quest reads the CI checks of the pull request head
+with `gh pr view` (#343). It does this with merges on and with merges off. It waits
+at most 30 minutes for checks that still run, for each new head. When the hand-over
+marks a draft ready after the quest already read the checks, new checks can start. The
+quest then reads the checks again and can wait up to 30 minutes more, except when they
+were red. A time limit in `budget` makes the wait shorter. With merges off,
+the review request goes out before this wait. The quest does not fix or re-run a
+red check.
+
+The line says one of these after `PR #<pr>`:
+
+| Text | Next step |
+|---|---|
+| `ready` | No CI step is left. |
+| `ready, no CI checks` | A person decides and merges by hand. A pull request with no check at all gets no automatic merge. |
+| `CI red (<names>)` | Fix or re-run the check, then run `/chaos:quest <n>` again, or merge by hand. |
+| `CI pending (<names>)` | Wait for the checks to end, then merge by hand or run `/chaos:quest <n>` again. |
+| `CI unknown` | Open the pull request and read the checks there. A merge conflict can be the cause. |
+
+A line that stops at the bot round limit has no `ready`. It holds `; CI red (<names>)`,
+`; CI pending (<names>)` or `; CI unknown` when that is true, before any overlaps part.
+
+The first run of the review bot on the head counts too, when it shows on the head. When it
+failed and a later rerun comment gave the review, the line still says `CI red`. A new rerun
+comment does not clear it: re-run the failed job on GitHub, or merge by hand.
 
 ### A pull request that a person merges or closes
 
 A person can merge or close the pull request while the quest runs (#222). The quest reads the
 state (`gh pr view <pr> --json state`) as the first step of each sync with the base branch,
 of each push (a bot round push, a push of unpushed commits and a sync push) and of the
-hand-over, and in each bot wait slice. A merged or closed pull request stops the quest at once,
+hand-over, in each bot wait slice and in the CI wait. A merged or closed pull request stops the quest at once,
 with no sync, no push, no rerun comment, no hand-over and no more bot wait:
 
 - **Merged:** the result is `already-merged` (stop reason `pr-merged`), and the line says
@@ -798,8 +836,9 @@ stops the quest by itself. When a push step stops on any other state text, the q
 push as not done and stops with `push-failed` (for `sync: push`, with the note that the worktree
 may hold an unpushed merge commit). `sync: merge` stops with `sync-failed`. The hand-over does not stop on other state text: it
 changes nothing, and the quest still hands over with the note `the hand-over read an unknown PR
-state and changed nothing: needs a person`. The merge
-check and the merge step do not read the state. A pull request that a person merges after the
+state and changed nothing: needs a person`. The CI read
+of the merge check and of the merge step returns the state, but the script does not act on it
+there. A pull request that a person merges after the
 last state read reaches the merge step, and the result depends on what that step reports. Most
 often it is a hand-over with `not mergeable: needs a person`. The cleanup reads the pull request
 state on GitHub itself. It keeps the folder of an open pull request, and of a closed one whose
@@ -829,7 +868,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
 | `worktree-moved` | Git shows another branch in the worktree, or a HEAD that does not follow the last pushed commit. Nothing was pushed and the worktree was not changed. A pushed commit that is not a full SHA skips this check and gives a run warning (see "In the loop"). Check the worktree, then run `/chaos:quest` again. |
-| `checks-failed` | Required checks failed at merge time. The quest hands over, and the result line says `checks failed: <names>`. |
+| `checks-failed` | A red CI check blocked an automatic merge. The quest hands over, and the result line says `CI red (<names>)`. |
 | `budget` | The quest or the run reached an agent or cost limit, or the Workflow tool cap of 1,000 agents. The line names the limit. |
 | `time` | The quest or the run reached a time limit (`budget.max_minutes_per_quest` or `budget.max_minutes`). The line names the limit. In the build stage a reviewed head opens a draft pull request, unless a push is refused; run the command again to continue. |
 | `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |
@@ -1149,7 +1188,7 @@ Each limit counts one run of the command. A local `--charter` file can change th
   time. At the check before the worktree, both keep back the build start in place of one
   round: the round, the implementer, its second try and the worktree call. So no quest
   starts an implementer that its first round must stop. The Workflow tool cap keeps back
-  at least 40 calls, or 6 for each running quest when that is more. The limits are soft: a
+  at least 40 calls, or 12 for each running quest when that is more. The limits are soft: a
   round can pass a limit by its reviewer retries, and the last stash read after a stop is
   one more call.
 - **The cost.** The cost is an estimate. Step 7a of the command prices one call of each of
@@ -1483,7 +1522,7 @@ create`.
 
 ## Session names
 
-A quest shows its stage in the terminal tab (#142): `<repo> · quest #<n> · <stage>`. The stages are listed in `docs/hooks.md`, "Session names". At the end the name shows the result, for example `PR #138 ready`, `PR #138 merged`, `needs answers` or `stopped`. The command calls `src/hooks/name_session.sh` in steps 8 and 9. The agent of each stage change appends its stage to the run log, and the `PostToolUse` hook shows it. `capture` shows only as a start stage; no agent writes a `capture` line. Expect one permission prompt for each stage change unless you accept it for the session. The stage-line format is in the header comment of `src/hooks/name_session.sh`. `docs/hooks.md`, "Session names", has the terminals, the editor settings and the switches. The charter key `session.naming: false` turns it off.
+A quest shows its stage in the terminal tab (#142): `<repo> · quest #<n> · <stage>`. The stages are listed in `docs/hooks.md`, "Session names". At the end the name shows the result, for example `PR #138 ready`, `PR #138 CI red`, `PR #138 CI pending`, `PR #138 merged`, `needs answers` or `stopped`. The command calls `src/hooks/name_session.sh` in steps 8 and 9. The agent of each stage change appends its stage to the run log, and the `PostToolUse` hook shows it. `capture` shows only as a start stage; no agent writes a `capture` line. Expect one permission prompt for each stage change unless you accept it for the session. The stage-line format is in the header comment of `src/hooks/name_session.sh`. `docs/hooks.md`, "Session names", has the terminals, the editor settings and the switches. The charter key `session.naming: false` turns it off.
 
 ## The charter
 
@@ -1532,7 +1571,7 @@ is reserved for a later command. The `trial` keys are in
 | `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head, and after a failed bot run; the bot must accept that suffix. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
-| `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. |
+| `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. A merge also needs at least one green check on the head and no red or unfinished one, so a pull request with no check at all gets no automatic merge. The run of the review bot counts as a check when it shows on the head (#343). |
 | `merge.when` | `[plain_approve]` | `plain_approve` and/or `known_limits`. `plain_approve` includes a `NO-FINDINGS` verdict with an empty findings list. |
 | `merge.max_bot_rounds` | `null` | No merge after this bot round. `null` = no limit. |
 | `merge.method` | `merge` | `merge`, `squash` or `rebase`. |
@@ -1612,7 +1651,7 @@ that skips all permission checks.**
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list` (the run count command starts with variable values and a `gh pr view`, so in manual permission mode `Bash(gh run list:*)` does not cover it and the run can ask the person), `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
-| After | `gh pr view` and `gh api` for the pull request head, changed-file count and file list, `gh pr checks --watch`, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr checks:*)`, `Bash(gh pr merge:*)` |
+| After | `gh pr view` and `gh api` for the pull request head, changed-file count, file list and CI checks, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr view:*)`, `Bash(gh pr merge:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py merge …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py flags …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py flags:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |

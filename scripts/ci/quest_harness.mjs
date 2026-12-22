@@ -52,7 +52,7 @@ check('script: has the quest main marker', text.includes(MARKER))
 // ---------- pure helpers ----------
 const above = text.slice(0, text.indexOf(MARKER)).replace('export const meta', 'const meta')
 const P = new Function(`${above}
-return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, cleanMergeOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, botClass, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, botRunsCommand, botRunsFilter, RUN_FAILED, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, botRerunStep, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev }`)()
+return { sharedPaths, nextPending, bumpVersion, conflictPlan, versionDiffOk, resolveOk, cleanMergeOk, DEFAULTS, CHARTER_KEYS, resolveCharter, loopDecision, lowOnly, matchesLimit, checkPaths, scopeLine, timeline, secs, stageLogLine, TIMED_STAGES, mergeDecision, botClass, trialVerdict, trialMarkdown, refusalAdvice, trialArgsText, botWaitRules, botRunsCommand, botRunsFilter, RUN_FAILED, rerunRefusal, draftRerunDue, notePost, waitNext, waitSliceCap, oldReview, oldWaitStep, OLD_REVIEW_WAITS, OLD_REVIEW_WAITS_MAX, OLD_WAIT_SECONDS, limitKey, argsBlock, logCode, logToken, logKey, logAgent, logReason, logStep, questStats, isSafeRelPath, groupQuests, reasonLine, isAppendOnly, redact, relFiles, wardFindings, wardTarget, findLimit, PLAN_DRAFT_MARK, trialModeBoolHint, fixScope, normPath, codeChange, scrubPaths, crashNotes, headCheck, isFullSha, fullShaForPrefix, SHORT_SHA, HEAD_READ, pushedHeadNote, staleHeadNote, CHECK_STATUSES, checkPassed, flakyIdx, checksWord, trialGateIn, ROUND_LIMIT_MARK, ROUND_LIMIT_END, roundLimitBanner, trialStale, readBackHead, draftTrialSuffix, UNREAD_HEAD_WARN, UNREAD_HEAD_LINE, STALE_HEAD_LINE, parseStash, stashDelta, stashDueSet, stashDueClear, callGroup, roundMix, mixCalls, mixUsd, limitHit, usageText, MECHANICS_OPTS, WAIT_OPTS, READ_OPTS, botRerunStep, AGENT_LIMIT, TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST, toolReserve, sameRev, ciCommand, ciState, ciWord, NO_GREEN_CI, CI_ENDED }`)()
 
 const F = (what, file, line, severity = 'low', extra = {}) => Object.assign({ what, severity, where: { file, line } }, extra)
 const E = (id, what, file, line, severity = 'low', round = 1) => ({ id, what, file, line, severity, round })
@@ -916,7 +916,13 @@ const RESOLVE_ID = /'([0-9a-f]{7,39})\^\{commit\}'/
 const NO_RESOLVE = [/: resolve head$/, { head: '' }]
 // Fake heads are full 40-character SHAs: the merge check hands over on anything else.
 const H1 = '1'.repeat(40), H2 = '2'.repeat(40), H3 = '3'.repeat(40), H5 = '5'.repeat(40), H9 = '9'.repeat(40)
+// #343: the output of ciCommand: one passed check on head, changed by o.
+const CIG = (head, o) => Object.assign({ pr_state: 'OPEN', head, mergeable: 'MERGEABLE', total: 1, pass: 1, skip: 0, fail: 0, pending: 0, failed: [], waiting: [] }, o)
+const CI_RED = { pass: 0, fail: 1, failed: ['gate'] }
+const CI_WAIT = { pass: 0, pending: 1, waiting: ['gate'] }
+const CI_HEAD = p => (p.match(/The expected head is (\S+)\. Run this command/) || [])[1]
 const DEFAULT = [
+  [/after: ci(: slice \d+)?$/, p => CIG(CI_HEAD(p))],
   [/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code' }],
   [/capture$/, { files: ['src/a.js'], kind: 'code', parts_found: 1, parts_expected: 1, open_questions_unanswered: 0, limits: [] }],
   [/plan: decisions$/, { ok: true }],
@@ -958,7 +964,7 @@ const DEFAULT = [
   [/sync: push$/, p => ({ head: (p.match(/The expected head is ([0-9a-f]{40})\./) || [])[1], pushed: true, on_remote: true, posted_at: '2026-01-01T01:00:00Z' })],
   [/: push/, { head: H3, pushed: true, on_remote: true, posted_at: '2026-01-01T00:00:00Z' }],
   [/(: reply|hand over)$/, ok],
-  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', closing: true, protected_conflict: false }],
+  [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', closing: true, protected_conflict: false, ci: CIG(H1) }],
   [/after: merge$/, { merged: true }],
   [/build: scribe$/, { surface: 'web', preconditions: [], steps: [{ id: 'S1', from: 'issue: Done looks like 1', action: 'Open /reports', expect: 'A table', evidence: 'screenshot' }], no_steps_reason: '' }],
   [/trial \d+: (runner|tester)$/, p => passReport(p)],
@@ -981,7 +987,7 @@ function passReport(p, over = {}) {
 }
 
 // #164: a merge-check answer with no round-limit note; a case that leaves round_limit out tests the fail-closed rule.
-const MCK = o => (o && typeof o === 'object' ? { round_limit: false, base_ref: 'main', closing: true, protected_conflict: false, ...o } : o)
+const MCK = o => (o && typeof o === 'object' ? { round_limit: false, base_ref: 'main', closing: true, protected_conflict: false, ci: CIG(o.head), ...o } : o)
 const PBS = 'abcdef0123456789abcdef0123456789abcdef01'
 const PB = '/tmp/cq/plan-base-abcdef012345'
 
@@ -1584,6 +1590,7 @@ const cases_ = [
     check('merge check: a protected file in the fresh list -> no merge', !prot.has(/after: merge$/) && /touches protected files/.test(prot.q(1).line), prot.q(1).line)
     const moved = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H9, changed: 1, files: ['src/a.js'] })]])
     check('merge check: head moved -> no merge', !moved.has(/after: merge$/) && /head changed before the merge/.test(moved.q(1).line), moved.q(1).line)
+    check('#343 merge check, head moved: CI unknown, no ready, one wait', moved.q(1).line.includes('PR #100 CI unknown') && !/ ready/.test(moved.q(1).line) && moved.count(/after: ci/) === 1, moved.q(1).line)
     const none = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, changed: 0, files: [] })]])
     check('merge check: empty fresh list -> no merge', !none.has(/after: merge$/) && /PR file list unknown/.test(none.q(1).line), none.q(1).line)
     const nul = await run(ONE, MERGE, [[/after: merge check/, null]])
@@ -1623,6 +1630,160 @@ const cases_ = [
     const bw2 = rb.find(/bot wait 2$/).prompt
     check('council wait: a bad posted_at is logged and the prompt uses the wait start', rb.log.some(l => l.includes('is not UTC ISO; the wait uses its start time')) && bw2.includes('S="<started_at>"') && !bw2.includes('rm -rf'), bw2)
     check('council wait: wait 1 holds the head and the pull_request run, no round floor', w1.includes(`commit_id is ${H1}`) && w1.includes(`H="${H1}"`) && w1.includes('.event == "pull_request"') && !w1.includes('above 0') && !w1.includes('S="20'), w1)
+  }],
+  ['#343 ciCommand: the filter on made-up check rows', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const dir = mkdtempSync(`${tmpdir()}/qh-`)
+    writeFileSync(`${dir}/gh`, `#!/bin/sh
+while [ $# -gt 0 ]; do case "$1" in --jq) jqf="$2"; shift;; esac; shift; done
+jq -c "$jqf" "$STUB_PR"
+`)
+    chmodSync(`${dir}/gh`, 0o755)
+    const cmd = P.ciCommand({ repo: 'o/r', pr: 100 })
+    const R = (name, conclusion, o) => Object.assign({ __typename: 'CheckRun', workflowName: 'Gate', name, status: 'COMPLETED', conclusion, startedAt: '2026-01-01T10:00:00Z' }, o)
+    const Q = name => R(name, '', { status: 'QUEUED', startedAt: '' })
+    const LATE = { startedAt: '2026-01-01T11:00:00Z' }
+    const read = rows => {
+      writeFileSync(`${dir}/pr.json`, JSON.stringify({ state: 'OPEN', headRefOid: H1, mergeable: 'MERGEABLE', statusCheckRollup: rows }))
+      return JSON.parse(execFileSync('sh', ['-c', cmd], { env: Object.assign({}, process.env, { PATH: `${dir}:${process.env.PATH}`, STUB_PR: `${dir}/pr.json` }), encoding: 'utf8' }))
+    }
+    try {
+      const rows = [
+        ['all green', [R('a', 'SUCCESS'), R('b', 'SUCCESS')], 'pass'],
+        ['one red', [R('a', 'SUCCESS'), R('b', 'FAILURE')], 'fail'],
+        ...['TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'].map(c => [c, [R('a', 'SUCCESS'), R('b', c)], 'fail']),
+        ['same job name in two workflows', [R('a', 'CANCELLED'), R('a', 'SUCCESS', Object.assign({ workflowName: 'Other' }, LATE))], 'fail'],
+        ['queued', [R('a', 'SUCCESS'), Q('b')], 'pending'],
+        ['status context', [{ __typename: 'StatusContext', context: 'ci/x', state: 'ERROR' }], 'fail'],
+        ['empty list', [], 'none'],
+        ['null list', null, 'none'],
+        ['only skipped', [R('a', 'SKIPPED'), R('b', 'NEUTRAL')], 'none'],
+        ['old cancelled, newer green', [R('a', 'CANCELLED'), R('a', 'SUCCESS', LATE)], 'pass'],
+        ['newest cancelled', [R('a', 'SUCCESS'), R('a', 'CANCELLED', LATE)], 'fail'],
+        ['green with a queued re-run', [R('a', 'SUCCESS'), Q('a')], 'pending'],
+        ['red with a later green run', [R('a', 'FAILURE'), R('a', 'SUCCESS', LATE)], 'fail'],
+        ['unknown conclusion', [R('a', 'SOMETHING_NEW')], 'pending'],
+      ]
+      for (const [name, list, want] of rows) {
+        const got = P.ciState(read(list), H1)
+        check(`#343 ciCommand: ${name} -> ${want}`, got.state === want, got)
+      }
+      const odd = read([R('a "q" \'s\' \u001b[31m', 'FAILURE'), R('n'.repeat(200), 'FAILURE')])
+      check('#343 ciCommand: names lose control characters and are cut to 60', odd.failed.length === 2 && odd.failed.every(n => n.length <= 60 && !/[\u0000-\u001f]/.test(n)), odd.failed)
+      check('#343 ciCommand: the filter holds no single quote', cmd.split("'").length === 3, cmd)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }],
+  ['#343 ciState and ciWord', async () => {
+    const st = o => P.ciState(CIG(H1, o), H1).state
+    const rows = [
+      ['pass', {}, 'pass'], ['fail beats pending', { total: 2, pass: 0, fail: 1, pending: 1 }, 'fail'], ['pending', CI_WAIT, 'pending'],
+      ['no check', { total: 0, pass: 0 }, 'none'], ['only skipped', { pass: 0, skip: 1 }, 'none'],
+      ['no check, conflicting', { total: 0, pass: 0, mergeable: 'CONFLICTING' }, 'unread'], ['no check, mergeable unknown', { total: 0, pass: 0, mergeable: 'UNKNOWN' }, 'unread'],
+      ['wrong sum', { total: 2 }, 'unread'], ['missing count', { skip: undefined }, 'unread'], ['negative count', { pass: 2, skip: -1 }, 'unread'],
+      ['another head', { head: H2 }, 'unread'], ['no head', { head: '' }, 'unread'],
+    ]
+    for (const [name, o, want] of rows) check(`#343 ciState: ${name} -> ${want}`, st(o) === want, st(o))
+    check('#343 ciState: no result is unread', [null, undefined, 'x'].every(x => P.ciState(x, H1).state === 'unread'))
+    check('#343 ciWord: five names, then the count of the others', P.ciWord(P.ciState(CIG(H1, { total: 7, pass: 0, fail: 7, failed: ['a', 'b', 'c', 'd', 'e'] }), H1)) === 'CI red (a, b, c, d, e, +2 more)')
+    check('#343 ciWord: never read is unknown', P.ciWord(undefined) === 'CI unknown')
+  }],
+  ['#343 the CI gate and the result line', async () => {
+    const WAIT = /after: ci(: slice \d+)?$/
+    const ci = o => [WAIT, p => CIG(CI_HEAD(p), o)]
+    const mc = o => [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], ci: o === null ? undefined : CIG(H1, o) })]
+    const NONE = { total: 0, pass: 0 }
+    // [name, merge allowed, rules, line part, result, after: ci calls, merge check calls, merge calls, stop reason]
+    const rows = [
+      ['red, merges off', false, [ci(CI_RED)], 'PR #100 CI red (gate)', 'handed-over', 1, 0, 0, 'approved'],
+      ['red, merges on', true, [ci(CI_RED)], 'PR #100 CI red (gate)', 'handed-over', 1, 0, 0, 'checks-failed'],
+      ['pending, merges off', false, [ci(CI_WAIT)], 'PR #100 CI pending (gate)', 'handed-over', 3, 0, 0, 'approved'],
+      ['pending, merges on', true, [ci(CI_WAIT)], 'PR #100 CI pending (gate)', 'handed-over', 3, 0, 0, 'approved'],
+      ['green, merges off', false, [], 'PR #100 ready (bot', 'handed-over', 1, 0, 0, 'approved'],
+      ['green, merges on', true, [], 'PR #100 merged', 'merged', 1, 1, 1, null],
+      ['no check, merges off', false, [ci(NONE)], 'PR #100 ready, no CI checks', 'handed-over', 1, 0, 0, 'approved'],
+      ['no check, merges on', true, [ci(NONE)], 'PR #100 ready, no CI checks', 'handed-over', 1, 0, 0, 'approved'],
+      ['no check with a merge conflict', false, [ci(Object.assign({ mergeable: 'CONFLICTING' }, NONE))], 'PR #100 CI unknown', 'handed-over', 1, 0, 0, 'approved'],
+      ['no wait result, merges off', false, [[WAIT, null]], 'PR #100 CI unknown', 'handed-over', 1, 0, 0, 'approved'],
+      ['no wait result, merges on', true, [[WAIT, null]], 'PR #100 CI unknown', 'handed-over', 1, 0, 0, 'approved'],
+      ['the wait throws, merges off', false, [[WAIT, () => { throw new Error('boom') }]], 'PR #100 CI unknown', 'handed-over', 1, 0, 0, 'approved'],
+      ['the wait throws, merges on', true, [[WAIT, () => { throw new Error('boom') }]], 'PR #100 CI unknown', 'handed-over', 1, 0, 0, 'approved'],
+      ['pending, then green', true, [[WAIT, (p, k) => CIG(CI_HEAD(p), k === 1 ? CI_WAIT : {})]], 'PR #100 merged', 'merged', 2, 1, 1, null],
+      ['red in the merge check', true, [mc(CI_RED)], 'PR #100 CI red (gate)', 'handed-over', 1, 1, 0, 'checks-failed'],
+      ['pending in the merge check', true, [mc(CI_WAIT)], 'PR #100 CI pending (gate)', 'handed-over', 1, 1, 0, 'approved'],
+      ['no ci in the merge check', true, [mc(null)], 'PR #100 CI unknown', 'handed-over', 1, 1, 0, 'approved'],
+      ['red in the merge step', true, [[/after: merge$/, { merged: false, ci: CIG(H1, CI_RED) }]], 'PR #100 CI red (gate)', 'handed-over', 1, 1, 1, 'checks-failed'],
+      ['pending in the merge step', true, [[/after: merge$/, { merged: false, ci: CIG(H1, CI_WAIT) }]], 'PR #100 CI pending (gate)', 'handed-over', 1, 1, 1, 'approved'],
+    ]
+    for (const [name, on, rules, part, result, waits, checksN, merges, stop] of rows) {
+      const r = await run(ONE, on ? MERGE : {}, rules)
+      const q = r.q(1)
+      const got = [q.result, r.count(/after: ci/), r.count(/after: merge check$/), r.count(/after: merge$/), r.count(/hand over/)]
+      check(`#343 ${name}: line and calls`, q.line.includes(part) && got.join() === [result, waits, checksN, merges, result === 'merged' ? 0 : 1].join() && (stop === null || q.stop_reason === stop), [q.line, q.stop_reason, got])
+      if (!/ready|merged/.test(part)) check(`#343 ${name}: never ready`, !/ ready/.test(q.line), q.line)
+      check(`#343 ${name}: no retry of the wait`, !r.has(/after: ci.*\(retry\)/))
+    }
+    const empty = await run(ONE, Object.assign({ checks: { commands: [] } }, MERGE), [ci(CI_RED)])
+    check('#343 no check commands, red CI: no merge', !empty.has(/after: merge/) && empty.q(1).line.includes('CI red (gate)'), empty.q(1).line)
+    const merge = (await run(ONE, MERGE)).find(/after: merge$/).prompt
+    check('#343 merge prompt: no gh pr checks; the CI read comes before the merge command', !merge.includes('gh pr checks') && merge.indexOf(P.ciCommand({ repo: 'example/repo', pr: 100 })) >= 0 && merge.indexOf(P.ciCommand({ repo: 'example/repo', pr: 100 })) < merge.indexOf('gh pr merge 100'), merge)
+    check('#343 merge prompt: the stop rule', merge.includes(`When head in its output is not ${H1}, or fail or pending is above 0, or pass is 0, do not merge and return the output as ci`), merge)
+    const first = (await run(ONE)).find(/after: ci$/).prompt
+    check('#343 wait prompt: the command and the return rules', [P.ciCommand({ repo: 'example/repo', pr: 100 }), 'When total is 0, poll for 1 minute first', 'when pending is 0, when fail is above 0', 'when pr_state is MERGED or CLOSED'].every(t => first.includes(t)) && !first.includes('wait 1 minute before the first read'), first)
+    const green = await run(ONE, MERGE, [[/after: merge$/, { merged: false, ci: CIG(H1) }]])
+    check('#343 merge step, green read and no merge: not mergeable', green.q(1).result === 'handed-over' && green.q(1).line.includes('not mergeable: needs a person') && !green.q(1).line.includes(P.NO_GREEN_CI), green.q(1).line)
+    const other = await run(ONE, MERGE, [[/after: merge$/, { merged: false, ci: CIG(H2) }]])
+    check('#343 merge step, a read of another head: CI unknown', other.q(1).line.includes('PR #100 CI unknown') && other.q(1).line.includes(P.NO_GREEN_CI) && !/ ready/.test(other.q(1).line), other.q(1).line)
+    const cap = await run(ONE, {}, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'REJECT', findings: [{ severity: 'medium', what: `Problem ${k}`, where: { file: 'src/a.js', line: k * 40 } }], files: ['src/a.js'], head: H3 })], [/triage$/, triageAll('fix')], ci(CI_RED)])
+    check('#343 bot-cap with red CI: the line names it', cap.q(1).stop_reason === 'bot-cap' && cap.q(1).line.includes('; CI red (gate)'), cap.q(1).line)
+    const nobot = await run(ONE, { bot: { enabled: false } }, [ci(CI_RED)])
+    check('#343 no-bot with red CI: the line names it', nobot.q(1).line.includes('PR #100 CI red (gate) (no review bot)'), nobot.q(1).line)
+  }],
+  ['#343 mark ready, a closed PR, the time limit and unsafe names', async () => {
+    const WAIT = /after: ci(: slice \d+)?$/
+    const ready = [/after: hand over$/, { ok: true, marked_ready: true }]
+    const off = await run(ONE, {}, [ready])
+    check('#343 mark ready, merges off: one read, after the hand-over', off.count(/after: ci/) === 1 && off.idx(/after: ci$/) > off.idx(/after: hand over$/) && off.find(/after: ci$/).prompt.includes('wait 1 minute before the first read') && off.q(1).line.includes('PR #100 ready'), off.calls.map(c => c.label))
+    const redReady = await run(ONE, MERGE, [ready, [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], ci: CIG(H1, CI_RED) })]])
+    check('#343 mark ready, red CI: no second read', redReady.count(/after: ci/) === 1 && redReady.q(1).line.includes('CI red (gate)') && redReady.q(1).stop_reason === 'checks-failed', redReady.q(1).line)
+    // One wait slot (max_issues 2): #2 gets it for its bot wait while #3 still builds, so #1 gave it back after its CI wait.
+    // #3 resumes a branch with no PR: a planned quest is no longer counted as building after its plan stage.
+    let go2, go3
+    let held = true, early = false
+    const g2 = new Promise(res => { go2 = res }), g3 = new Promise(res => { go3 = res })
+    const t = setTimeout(() => { go2(); held = false; go3() }, 2000)
+    await run([{ n: 1 }, { n: 2 }, { n: 3, branch: 'fix/3-x' }], { batch: { max_issues: 2 } }, [
+      [/#3 worktree$/, { path: '/tmp/wt3', head: H1, ahead: 1, behind: 0, diverged: false, stash: [] }],
+      [/#(\d) plan: planner$/, (p, k, m) => ({ files: [`f${m[1]}.js`], open_questions: 0 })],
+      [/#1 after: ci$/, p => { go2(); return CIG(CI_HEAD(p)) }],
+      [/#2 build: implement$/, async () => { await g2; return { ok: true, head_sha: H1 } }],
+      [/#3 build r1: diff$/, async () => { await g3; return { files: ['src/c.js'], stash: [] } }],
+      [/#2 bot wait 1$/, p => { early = held; held = false; go3(); return { found: true, head: H1, review_id: '101', reviews: 1 } }]], { parallel: true })
+    clearTimeout(t)
+    check('#343 the CI wait gives its wait slot back', early)
+    const prot = [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['.github/workflows/gate.yml'] })]
+    const later = await run(ONE, MERGE, [ready, prot, [WAIT, (p, k) => CIG(CI_HEAD(p), k === 1 ? {} : CI_WAIT)]])
+    check('#343 mark ready, a new pending read: CI pending, not ready', later.q(1).line.includes('PR #100 CI pending (gate)') && !/ ready/.test(later.q(1).line), later.q(1).line)
+    const ended = await run(ONE, MERGE, [ready, [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], ci: CIG(H1, CI_WAIT) })]])
+    check('#343 mark ready, a green read after a pending merge check: CI ended', ended.q(1).line.includes('PR #100 ready') && ended.q(1).line.includes(P.CI_ENDED) && !ended.q(1).line.includes(P.NO_GREEN_CI), ended.q(1).line)
+    for (const [state, want] of [['MERGED', 'already-merged'], ['CLOSED', 'pr-closed']]) {
+      const r = await run(ONE, {}, [[WAIT, p => CIG(CI_HEAD(p), { pr_state: state })]])
+      check(`#343 ${state} during the CI wait: ${want}`, r.q(1).result === want && r.count(/after: ci/) === 1, r.q(1))
+    }
+    const T = (a, b) => ({ started_at: `2026-01-01T${a}:00Z`, at: `2026-01-01T${b}:00Z` })
+    const LIM = { budget: { max_minutes_per_quest: 30 } }
+    const at = (end, o) => run(ONE, LIM, [[/after: hand over$/, Object.assign({ ok: true }, T('09:00', end))], [WAIT, p => CIG(CI_HEAD(p), o)]])
+    const short = await at('09:25', {})
+    check('#343 a time limit makes the slice shorter', short.find(/after: ci$/).prompt.includes('for at most 5 minutes'), short.find(/after: ci$/).prompt)
+    for (const o of [CI_RED, CI_WAIT]) {
+      const over = await at('09:40', o)
+      check('#343 the time limit already over: one read of 1 minute', over.count(/after: ci/) === 1 && over.find(/after: ci$/).prompt.includes('for at most 1 minutes') && /CI (red|pending) \(gate\)/.test(over.q(1).line), over.q(1).line)
+    }
+    const bad = ['a|b\nc\u001bd', 'z'.repeat(200)]
+    const dirty = await run(ONE, MERGE, [[WAIT, p => CIG(CI_HEAD(p), { total: 2, pass: 0, fail: 2, failed: bad })]])
+    const seen = [dirty.q(1).line, JSON.stringify(dirty.q(1).detail)]
+    check('#343 unsafe names are clean in the line and the stop detail, and in no prompt', dirty.q(1).line.includes('CI red (a\\|b c d, ') && seen.every(t => !t.includes('\u001b') && !t.includes('z'.repeat(61))) && !dirty.calls.some(c => c.prompt.includes('z'.repeat(60))), seen)
   }],
   ['merge: behind re-enters the bot stage under merge.max_bot_rounds; checks and head stops', async () => {
     const behind = { merged: false, behind: true }
@@ -1664,10 +1825,13 @@ const cases_ = [
     const protRes = await run(ONE, MB2, [mergeOnce, [/sync: merge$/, (p, k) => (k === 2 ? { state: 'conflict', old_head: H1, base_sha: H9, files: ['.claude-plugin/plugin.json'], versions: [{ path: '.claude-plugin/plugin.json', fork: '1.0.0', ours: '1.0.1', theirs: '1.0.0', only_version: true }], pr_files: ['src/a.js'], base_files: [], clean: true } : { state: 'current', head: H1 })],
       [/sync: resolve$/, { state: 'merged', head: H5, resolved: ['.claude-plugin/plugin.json'], from_base: [], version_diff: [{ path: '.claude-plugin/plugin.json', lines: ['-  "version": "1.0.0",', '+  "version": "1.0.1",'] }], changelog_removed: [], changed_vs_ours: [], changed_vs_base: [] }], wait2, ok2])
     check('merge on: a protected resolved file -> no merge, hand-over says touches protected files', protRes.count(/after: merge$/) === 1 && /touches protected files/.test(protRes.q(1).line) && protRes.q(1).result === 'handed-over', protRes.q(1).line)
-    const failed = await run(ONE, MERGE, [[/after: merge$/, { merged: false, checks_failed: ['gate'] }]])
-    check('checks failed: one hand-over, stop reason checks-failed', failed.count(/hand over/) === 1 && failed.q(1).stop_reason === 'checks-failed' && /checks failed: gate/.test(failed.q(1).line), failed.q(1))
+    const failed = await run(ONE, MERGE, [[/after: merge$/, { merged: false, ci: CIG(H1, CI_RED) }]])
+    check('checks failed: one hand-over, stop reason checks-failed', failed.count(/hand over/) === 1 && failed.q(1).stop_reason === 'checks-failed' && failed.q(1).line.includes('PR #100 CI red (gate)') && failed.q(1).line.includes(P.NO_GREEN_CI), failed.q(1))
     const moved = await run(ONE, MERGE, [[/after: merge$/, { merged: false, head_changed: true }]])
     check('merge head changed: hand-over, no second merge', moved.count(/after: merge$/) === 1 && /head changed before the merge/.test(moved.q(1).line), moved.q(1).line)
+    check('#343 merge step, head changed: CI unknown, no ready, one wait', moved.q(1).line.includes('PR #100 CI unknown') && !/ ready/.test(moved.q(1).line) && moved.count(/after: ci/) === 1, moved.q(1).line)
+    const newHead = once.calls.filter(c => /after: ci$/.test(c.label))
+    check('#343 after a sync push, the CI read uses the new head', newHead.length === 2 && CI_HEAD(newHead[0].prompt) === H1 && CI_HEAD(newHead[1].prompt) === H5, newHead.map(c => CI_HEAD(c.prompt)))
   }],
   ['resumed quest: unpushed commits are reviewed, then pushed; diverged stops', async () => {
     const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
@@ -2701,7 +2865,7 @@ const cases_ = [
     const SONNET = ['trial: sweep', 'worktree', 'trial: read scroll', '[a-z-]+ r\\d+: diff', 'trial \\d+: runner', 'trial: down', 'trial: pictures', 'bot r\\d+: reply', 'after: hand over', 'sync: merge', 'sync: checks', 'sync: push', 'sync: undo', 'stash: final']
     const re = a => new RegExp(`^(#\\d+ )?(${a.join('|')})( \\(retry\\))?$`)
     const LOW = /(: panel|after: merge check|sync: resolve)( \(retry\))?$/
-    const WAIT = re(['bot wait \\d+', 'bot wait \\d+: slice \\d+', 'bot rerun \\d+']), READ = re(['bot read \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
+    const WAIT = re(['after: ci', 'after: ci: slice \\d+', 'bot wait \\d+', 'bot wait \\d+: slice \\d+', 'bot rerun \\d+']), READ = re(['bot read \\d+']), FIXER = /(build: implement| (build|bot-fix|bot) fix r\d+)( \(retry\))?$/
     const wt = [[/worktree( \(retry\))?$/, (p, k) => (k === 1 ? null : { path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false })]]
     const shapes = [[false, await run([{ n: 1, branch: 'issue-1-x' }], { trial: FULL_T }, wt)],
       [true, await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))],
@@ -2715,7 +2879,9 @@ const cases_ = [
       [false, await runS(ONE, { trial: { mode: 'off' }, checks: { commands: ['gate'] } }, [onceSync(SYC), [/sync: resolve$/, SYR], [/sync: checks$/, { failed: ['gate'] }]])],
       [true, await run(ONE, MERGE_KL, [onceSync(SYM)])],
       // #222: a second wait slice (Haiku), after a first slice with a running bot run
-      [false, await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }]])]]
+      [false, await run(ONE, {}, [[/bot wait 1$/, { found: false, pr_state: 'OPEN', runs: 1, running: 1, reviews: 0 }]])],
+      // #343: pending CI, so the second and third CI slices run
+      [false, await run(ONE, {}, [[/after: ci(: slice \d+)?$/, p => CIG(CI_HEAD(p), CI_WAIT)]])]]
     const key = l => l.replace(/^#\d+ /, '').replace(/ \(retry\)$/, '').replace(/^[a-z-]+: panel$/, 'panel').replace(/\d+/g, 'k')
     const seen = new Set()
     for (const [merge, r] of shapes) for (const c of r.calls) {
@@ -2741,7 +2907,7 @@ const cases_ = [
     // #134: the bot wait is on haiku whether or not the charter allows a merge (the string 'true' is not a merge)
     const strWaits = shapes[4][1].calls.filter(c => /bot wait \d+$/.test(c.label))
     check('models: string true still puts bot wait on haiku', strWaits.length > 0 && strWaits.every(c => c.opts.model === 'haiku'), strWaits.map(c => c.opts))
-    for (const k of [...SONNET, 'bot wait k', 'bot wait k: slice k', 'bot rerun k', 'bot read k', 'retry', 'panel', 'after: merge check', 'trial k: tester', 'sync: resolve'])
+    for (const k of [...SONNET, 'after: ci', 'after: ci: slice k', 'bot wait k', 'bot wait k: slice k', 'bot rerun k', 'bot read k', 'retry', 'panel', 'after: merge check', 'trial k: tester', 'sync: resolve'])
       check(`models: a call was seen for ${k}`, seen.has(k), [...seen])
   }],
   ['builder: unknown, missing or unsafe kind -> default builder and one warning', async () => {
@@ -3526,7 +3692,7 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     check('#164 resume: the rebuild prompt asks for round_limit and is_draft', r.find(/bot: rebuild$/).prompt.includes(`Also return round_limit: the exact output (true or false) of gh pr view 100 --json body --jq '.body | contains("${P.ROUND_LIMIT_MARK}")'.`) && /--json isDraft/.test(r.find(/bot: rebuild$/).prompt))
     const fresh = await run(RESUME, MERGE, [RB({ round_limit: false, is_draft: false }), [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], round_limit: true })]])
     check('#164 resume: the fresh merge check finds the banner -> hand over', fresh.q(1).result === 'handed-over' && /stopped at the build round limit/.test(fresh.q(1).line) && !fresh.has(/after: merge$/) && fresh.find(/after: merge check$/).prompt.includes(`round_limit (the exact output, true or false, of gh pr view 100 --json body --jq '.body | contains("${P.ROUND_LIMIT_MARK}")') and closing (`), fresh.q(1).line)
-    const missing = await run(RESUME, MERGE, [RB({ round_limit: false, is_draft: false }), [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'] }]])
+    const missing = await run(RESUME, MERGE, [RB({ round_limit: false, is_draft: false }), [/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], ci: CIG(H1) }]])
     check('#164 resume: a merge check with no round_limit fails closed -> hand over', missing.q(1).result === 'handed-over' && /stopped at the build round limit/.test(missing.q(1).line) && !missing.has(/after: merge$/), missing.q(1).line)
     const draftOnly = await run(RESUME, MERGE, [RB({ is_draft: true })])
     check('#164 resume: no round_limit from the rebuild on a draft -> the banner rule holds', draftOnly.q(1).result === 'handed-over' && /stopped at the build round limit/.test(draftOnly.q(1).line), draftOnly.q(1).line)
@@ -5017,6 +5183,9 @@ cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async (
 cases_.push(['#257: the tool cap reserve is one helper', async () => {
   const pos = n => Number.isInteger(n) && n > 0
   check('#257 reserve: the two numbers are positive integers below the agent cap', pos(P.TOOL_RESERVE_MIN) && pos(P.TOOL_RESERVE_PER_QUEST) && P.TOOL_RESERVE_MIN < P.AGENT_LIMIT, [P.TOOL_RESERVE_MIN, P.TOOL_RESERVE_PER_QUEST, P.AGENT_LIMIT])
+  // #343: 6 calls, plus the two CI waits that can run after the last limitCheck.
+  const slices = Number(text.match(/const CI_WAIT_SLICES = (\d+)/)?.[1])
+  check('#343 reserve: room for both CI waits', P.TOOL_RESERVE_PER_QUEST >= 6 + 2 * slices, [P.TOOL_RESERVE_PER_QUEST, slices])
   check('#257 reserve: no running quest gives the minimum', P.toolReserve(0) === P.TOOL_RESERVE_MIN, P.toolReserve(0))
   const k = Math.floor(P.TOOL_RESERVE_MIN / P.TOOL_RESERVE_PER_QUEST)
   check('#257 reserve: the minimum holds up to the crossover', P.toolReserve(k) === P.TOOL_RESERVE_MIN, [k, P.toolReserve(k)])
@@ -5521,7 +5690,7 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
     check('#171 stacked, live base is the run base, parent PR merged -> not blocked, merged', done.q(1).result === 'merged', done.q(1))
     const nostate = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x', stack_on: SO }], MERGE, [[/stack: parent$/, { pr_state: 'MERGED', branch_exists: true }], fresh({ base_ref: 'main' })])
     check('#171 stacked, parent_state missing in the fresh read -> no merge', !nostate.has(/after: merge$/), nostate.calls.map(c => c.label))
-    const nobase = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, protected_conflict: false }]])
+    const nobase = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, protected_conflict: false, ci: CIG(H1) }]])
     check('#171 fresh read with no base_ref -> no merge, PR base unknown, also for an unstacked quest', !nobase.has(/after: merge$/) && nobase.q(1).line.includes('PR base unknown'), nobase.q(1).line)
     const empty = await run(ONE, MERGE, [fresh({ base_ref: '' })])
     check('#171 fresh read with an empty base_ref -> no merge', !empty.has(/after: merge$/), 1)
@@ -5844,7 +6013,7 @@ cases_.push(['#295: one step, temp folder and closing line', async () => {
     check(`temp files: every prompt of quest ${n} names its own folder`, mine.length > 0 && mine.every(c => c.prompt.includes(`inside /tmp/cq/issue-${n}`) && !c.prompt.includes(`/tmp/cq/issue-${m}`)), mine.filter(c => !c.prompt.includes(`inside /tmp/cq/issue-${n}`) || c.prompt.includes(`/tmp/cq/issue-${m}`)).map(c => c.label))
   }
   // closing line
-  const noC = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', protected_conflict: false }]])
+  const noC = await run(ONE, MERGE, [[/after: merge check$/, { head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', protected_conflict: false, ci: CIG(H1) }]])
   check('closing: a missing closing value hands over, no merge', noC.q(1).result === 'handed-over' && /lost its closing line/.test(noC.q(1).line) && !noC.has(/after: merge$/) && noC.has(/hand over$/), noC.q(1).line)
   const lost = await run(ONE, MERGE, [[/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], closing: false })]])
   check('closing: closing false hands over with a warning, no merge', lost.q(1).result === 'handed-over' && !lost.has(/after: merge$/) && lost.has(/hand over$/) && JSON.stringify(lost.res).includes('lost its closing line before the merge'), lost.q(1).line)
@@ -5956,7 +6125,7 @@ cases_.push(['#172: no automatic merge for a PR built on defaults', async () => 
   const MD = defaults => P.mergeDecision({ charter: RC({ merge: { allowed: true } }).charter, reason: 'approved', verdict: 'APPROVE', botRound: 1, files: ['src/a.js'], limits: [], trial: { status: 'skipped', skip_reason: 'no-checks', head: 'a'.repeat(40) }, head: 'a'.repeat(40), defaults })
   check('#172 mergeDecision: used, unread, null', !MD('used').merge && /default answers/.test(MD('used').why) && !MD('unread').merge && /defaults marker unread/.test(MD('unread').why) && MD(null).merge, [MD('used'), MD('unread'), MD(null)])
   const bot = v => [/bot: rebuild$/, Object.assign({ limits: [], dropped: [], max_id: 0, round_limit: false }, v)]
-  const chk = v => [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', closing: true, protected_conflict: false }, v)]
+  const chk = v => [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false, base_ref: 'main', closing: true, protected_conflict: false, ci: CIG(H1) }, v)]
   const a = await run(PR172, BODM, [bot({})])
   check('#172 (a) fail closed: no merge, unread reason, unknown', !a.has(/after: merge$/) && /defaults marker unread/.test(a.q(1).line) && /built on defaults: unknown/.test(a.q(1).line) && a.q(1).built_on_defaults === null && a.q(1).defaults_block === true, a.q(1).line)
   const b = await run(PR172, BODM, [bot({ built_on_defaults: false }), chk({ built_on_defaults: false })])
@@ -6010,7 +6179,7 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
     check('#171 + #172 ship: the stacked line and the defaults block are both in the prompt', b.q(1).result === 'shipped' && p.includes('Stacked on #50.') && p.includes(DEF_OPEN + '2 -->') && hasBoth(p) && p.includes('If the chaos:quest defaults markers are missing') && /do not fix it/.test(p), p.slice(0, 1500))
     check('#171 + #172 line: stacked and built on defaults', /stacked on #2/.test(b.q(1).line) && /built on defaults: 2/.test(b.q(1).line), b.q(1).line)
     const PM = [/stack: parent$/, { pr_state: 'MERGED', branch_exists: true }]
-    const go = async (reb, fresh) => run([CHILD], BODM, [PM, [/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false, built_on_defaults: reb }], [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false, closing: true, protected_conflict: false }, fresh)]])
+    const go = async (reb, fresh) => run([CHILD], BODM, [PM, [/bot: rebuild$/, { limits: [], dropped: [], max_id: 0, round_limit: false, built_on_defaults: reb }], [/after: merge check$/, Object.assign({ head: H1, changed: 1, files: ['src/a.js'], round_limit: false, closing: true, protected_conflict: false, ci: CIG(H1) }, fresh)]])
     const used = await go(false, { base_ref: 'main', parent_state: 'MERGED', built_on_defaults: true })
     check('#171 + #172 bot workflow: the fresh marker blocks a merge that the stack allows', used.has(/after: merge check$/) && !used.has(/after: merge$/) && /built on default answers/.test(used.q(1).line), used.q(1).line)
     const open = await go(false, { base_ref: 'main', parent_state: 'OPEN', built_on_defaults: false })
