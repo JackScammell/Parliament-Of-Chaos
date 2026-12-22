@@ -153,6 +153,8 @@ for needle in ("Set `budget_share.minutes` again for the relaunch", "Pass a null
 for needle in ("quest_log.py\" render", "--log <dir>/quest-log.json", "--started", "--stopped", "--quest-version", "--cc-version",
                "quest_log.py\" extract", "quest_log.py\" recover", "--stop stopped-by-person", "--expect-stop", "--flagged", "<dir>/quest-log.md", "gh issue comment <n> --body-file <dir>/quest-log.md"):
     check("quest.md names %s" % needle, needle in qm)
+for needle in ("merge_allowed", "quest_batch.mjs\" waits", "Expected wait:", "print the lines that name conflicts again in the final summary"):
+    check("quest.md names %s (#350)" % needle, needle in qm)
 # the flags quest.md names must be the flags the parser accepts
 m = re.search(r'quest_log\.py" render(.*?)> <dir>/quest-log\.md', qm, re.S)
 doc_flags = re.findall(r"--[a-z-]+", m.group(1)) if m else []
