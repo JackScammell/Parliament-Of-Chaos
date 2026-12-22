@@ -8,8 +8,9 @@
 //
 // Usage:
 //   node quest_batch.mjs order --files <json> [--append-only <json list>] [--mode default|parallel]
-//   node quest_batch.mjs next --state <file> [--started-at <iso>] [--now <iso>]
+//   node quest_batch.mjs next --state <file> [--started-at <iso>] [--now <iso>] [--plan-only]
 //
+// --plan-only (#345): refuse a state whose mode is not exactly 'plan', so a wrong state file never builds.
 // order prints one JSON line for each issue: { n, parents, stack_on, waits_for, after }.
 //   parents    the earlier issues that share a non-append-only path with the issue
 //   stack_on   the one parent that the issue builds on (after the reduction), or null
@@ -84,7 +85,7 @@ export function parentGreen(res) {
 }
 
 // state = {
-//   mode: 'default' | 'parallel' | 'sequential', append_only: [paths],
+//   mode: 'default' | 'parallel' | 'sequential' | 'plan' (plan only: no build or bot start), append_only: [paths],
 //   budget: { max_usd: number|null, max_agents: int, max_minutes: int|null },
 //   started_at, now: ISO times (the command's Step 5 started_at and the date now) for budget_share.minutes (#165)
 //   issues: [{ n, start }]                       in run order; start is plan, capture, review or bot
@@ -99,6 +100,9 @@ export function nextStep(state) {
   const flows = state.flows || []
   const issues = state.issues || []
   const mode = state.mode || 'default'
+  // #345: an unknown mode must not run the default schedule, which builds.
+  if (!['default', 'parallel', 'sequential', 'plan'].includes(mode)) throw new Error('state.mode must be default, parallel, sequential or plan')
+  if (mode === 'plan' && issues.some(i => i.start === 'review' || i.start === 'bot')) throw new Error('mode plan cannot resume an open pull request or a branch')
   if (mode === 'sequential') return { single: true, start: [], waits: [], done: false }
   const start = []
   const waits = []
@@ -115,7 +119,7 @@ export function nextStep(state) {
   const plans = flows.filter(f => f.kind === 'plan')
   const barrier = plans.some(f => f.status !== 'done') || start.some(s => s.kind === 'plan')
   let pendingBuilds = 0
-  if (!barrier && plans.length) {
+  if (!barrier && plans.length && mode !== 'plan') {
     const planned = plans.filter(f => f.result && f.result.result === 'planned')
     const ord = orderPlan(planned.map(f => ({ n: f.n, files: f.result.files })), { appendOnly: state.append_only || [] })
     const stackedOn = new Set(ord.map(o => o.stack_on).filter(n => n !== null))
@@ -260,10 +264,11 @@ function main(argv) {
       const nw = flagValue(argv, '--now')
       if (sa !== undefined) st.started_at = sa
       if (nw !== undefined) st.now = nw
+      if (argv.includes('--plan-only') && st.mode !== 'plan') throw new Error('--plan-only needs a state file with mode plan')
       console.log(JSON.stringify(nextStep(st)))
       return 0
     }
-    throw new Error('usage: quest_batch.mjs order --files <json> | next --state <file> [--started-at <iso>] [--now <iso>]')
+    throw new Error('usage: quest_batch.mjs order --files <json> | next --state <file> [--started-at <iso>] [--now <iso>] [--plan-only]')
   } catch (e) {
     console.error(e.message)
     return 2

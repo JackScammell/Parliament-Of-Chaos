@@ -202,7 +202,10 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    `SYNC_TOTAL` is `SYNC_MAX` + min(`SIBLING_SYNC_MAX`, issues − 1) when the charter allows a
    merge and the run has more than one issue (#297). Otherwise it is `SYNC_MAX`. With
    `--sync-only`, count one sync for each issue (one `sync: merge`, one `sync: checks` or trial,
-   one `sync: push`, at most one `sync: resolve`) and no plan, build or bot calls.
+   one `sync: push`, at most one `sync: resolve`) and no plan, build or bot calls. With
+   `--plan-only`, count only the plan stage of each quest (the inquisitor, none with
+   `--accept-defaults`, the planner or capture, the plan review loop and the post), and no build,
+   trial, sync or bot calls.
    The other commands keep the line as it is.
 5. The soft-cap check uses the **worst case**. Over the soft cap: warn and ask to go on. No
    history: say "estimate unavailable — proceed?". Never a hard block. Skip the check below the

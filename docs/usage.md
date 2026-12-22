@@ -51,7 +51,7 @@ This guide explains how to use Parliament of Chaos commands effectively. Parliam
 | `/release-notes-draft` | Draft CHANGELOG entry | From git log since last tag (in entry-file mode: the `changelog.py join --dry-run` output) |
 | `/plugin-upgrade` | Version-sync helper | Keeps plugin.json + marketplace.json + CHANGELOG in sync (in entry-file mode it runs `changelog.py join`) |
 
-`/quest` and `/setup-charter` are experimental. `/setup-charter` writes the repository charter, `.github/charter.yml`, and opens a pull request for it. `/quest` then takes one or more issues from plan to pull request and through the review bot, under that charter. Unlike `/commit-and-push`, `/quest` pushes and opens pull requests, and it merges only when the charter allows it. See [Quests](quest.md).
+`/quest` and `/setup-charter` are experimental. `/setup-charter` writes the repository charter, `.github/charter.yml`, and opens a pull request for it. `/quest` then takes one or more issues from plan to pull request and through the review bot, under that charter. Unlike `/commit-and-push`, `/quest` pushes and opens pull requests, and it merges only when the charter allows it. With `--plan-only` it only posts the plans, and `--accept-defaults` also accepts the default answers. See [Quests](quest.md).
 
 `/dungeon-master` is experimental too. It lists the open issues assigned to you that carry the ready label (`dungeon_master.ready_label` in the charter, default `ready`) and proposes the next batch for `/quest`. It starts nothing without your yes. See [Dungeon master](quest.md#dungeon-master).
 
