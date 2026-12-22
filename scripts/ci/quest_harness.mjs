@@ -6718,7 +6718,7 @@ cases_.push(['#345: plan only with accepted defaults', async () => {
     const r = await run(EXT345, { plan: { open_questions: mode } }, [PL345(Q226), POST345], PLAN345)
     const q = r.q(1)
     const body = q.answers_body || ''
-    check(`#345 ${mode}: planned, the line counts the defaults`, q.result === 'planned' && q.line.startsWith('#1 → plan ready; open questions: 2; used the default: 2') && !q.line.includes('no answer'), q.line)
+    check(`#345 ${mode}: planned, the line counts the defaults`, q.result === 'planned' && q.line.startsWith('#1 → plan ready; open questions: 2; used the default: 2; built on defaults: 2') && !q.line.includes('no answer'), q.line)
     check(`#345 ${mode}: answers body has the markers, both ids and defaults`, body.startsWith(MARK345(2)) && Q226.every(x => body.includes(`**${x.id}.**`) && body.includes(`Answer: ${x.default} (default accepted with --accept-defaults)`)), body)
     check(`#345 ${mode}: no worktree or build call`, !r.has(/worktree|implement|ship/), r.calls.map(c => c.label))
     check(`#345 ${mode}: each accepted default counts once`, q.built_on_defaults === 2, q.built_on_defaults)
@@ -6934,6 +6934,8 @@ cases_.push(['#345: the command text', async () => {
     const lim = { budget: { max_minutes_per_quest: 10 } }
     const stop = await run(ONE, lim, [IMPL('09:00:00', '09:10:40'), [/build r\d+: correctness$/, () => REJ160]])
     check('#354 stop at 10 min 40 s: detail.used and the line give 11', stop.q(1).result === 'time' && stop.q(1).detail.used === 11 && /was reached after 11 minutes/.test(stop.q(1).line), [stop.q(1).detail, stop.q(1).line])
+    const rs = await run(ONE, { budget: { max_minutes: 240 } }, [IMPL('09:00:00', '09:10:40'), [/build r\d+: correctness$/, () => REJ160]], { budget_share: { usd: null, agents: 1000, minutes: 10 } })
+    check('#354 run limit stop at 240 min 40 s: detail.used gives 241', rs.q(1).result === 'time' && rs.q(1).detail.limit === 'run-minutes' && rs.q(1).detail.used === 241 && /was reached after 241 minutes/.test(rs.q(1).line), [rs.q(1).detail, rs.q(1).line])
     const under = await run(ONE, lim, [IMPL('09:00:00', '09:09:40')])
     check('#354 9 min 40 s: no stop', under.q(1).result !== 'time', [under.q(1).result, under.q(1).detail])
   }])
@@ -6972,6 +6974,10 @@ cases_.push(['#345: the command text', async () => {
   cases_.push(['#354 plan ready line: the open questions built on defaults', async () => {
     const r = await run(ONE, BOD, [PL226], { stop_after: 'plan' })
     check('#354 plan ready with 2 defaults', /^#1 → plan ready; open questions: 2; no answer: 2; built on defaults: 2/.test(r.q(1).line), r.q(1).line)
+    const u = await run([{ n: 1, accepted_defaults: null }], BOD, [PL226], { stop_after: 'plan' })
+    check('#354 plan ready with an unread count: unknown', u.q(1).result === 'planned' && u.q(1).line.includes('; built on defaults: unknown'), u.q(1).line)
+    const np = await run(ONE, BOD, [PL226, [/build: implement$/, null]])
+    check('#354 a stop with no PR: no defaults part', !np.q(1).pr && np.q(1).defaults_block === true && !/built on defaults/.test(np.q(1).line), np.q(1))
     const none = await run(ONE, BOD, [], { stop_after: 'plan' })
     check('#354 plan ready with no open question: no defaults part', /^#1 → plan ready/.test(none.q(1).line) && !/built on defaults/.test(none.q(1).line), none.q(1).line)
   }])

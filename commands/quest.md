@@ -484,8 +484,8 @@ that starts with the inquisition, priced at the session model with the review ca
 an upper bound when `Explore` runs on a smaller model. The estimate is advisory and never a hard block.
 
 Then add this to the end of the cost line:
-` Past runs of this size used about <a> agent calls in all (a measured average; the counts before it are only for the price).`
-<a> is the sum from "Agent total" in `review-contract.md`. The `Limits:` line below shows the run agent limit. With
+` Past runs of this size used about <g> agent calls in all (a measured average; the counts before it are only for the price).`
+<g> is the sum from "Agent total" in `review-contract.md`. The `Limits:` line below shows the run agent limit. With
 `--sync-only`, add nothing.
 
 Compute `call_usd` for the `args` object as `review-contract.md` "Cost estimate" step 6
@@ -498,6 +498,8 @@ the launch warnings that the run also prints (`docs/quest.md` "Agent, cost and t
 limit with no prices, or a cost limit below one round of calls or below the build start
 (for `budget.max_usd`: one round, or the build start, for each issue of the run, or for one issue with `--sequential`).
 `<t>` is `no limit` when both `budget.max_minutes` keys are null, else `<x> min a quest, <y> min a run` (`none` for a key that is null; #165).
+When <g> is more than `budget.max_agents`, also print this launch warning: `This is above the run limit: some issues can
+stop before they are done. Use a smaller batch or raise budget.max_agents.`
 
 With `--plan-only`, estimate only the plan stage: the inquisitor call (none with `--accept-defaults`), the planner, the plan review loop with its plan fixer, and the post call. Count one capture call for an issue that has a plan. Count no build, trial, sync or bot calls. Still compute `call_usd` and print the `Limits:` line. Leave out the warning about the build start.
 
@@ -1380,10 +1382,9 @@ same for the whole run. Display only (#183).
    - `#125 → PR #134 ready; overlaps #118 (merged): run /chaos:quest #125 again; took plan 6m, build 31m`
    - `#126 → PR #135 ready; overlaps #127: run /chaos:quest #126 again after #127 merges`
    - `#140 → PR #150 ready; built on defaults: 2`
-   - `#141 → plan ready; open questions: 2; no answer: 2; built on defaults: 2; took plan 7m`
    - `#118 → plan ready; open questions: 0`
-   - `#119 → plan ready; open questions: 2; used the default: 2`
-   - `#120 → plan ready; open questions: 2; no answer: 2` (charter `build_on_defaults`, no flag)
+   - `#119 → plan ready; open questions: 2; used the default: 2; built on defaults: 2`
+   - `#120 → plan ready; open questions: 2; no answer: 2; built on defaults: 2; took plan 7m` (charter `build_on_defaults`, no flag)
    - `#121 → needs answers: plan posted with 1 open question; used the default: 2. Answer on the issue, then run /chaos:quest again.`
    - `#141 → PR #151 CI red (conformance (repo shape)) (bot: APPROVE-WITH-NOTES)`
    - `#142 → PR #152 CI pending (gate) (bot: APPROVE); no merge without green CI: needs a person`

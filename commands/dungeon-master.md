@@ -135,7 +135,7 @@ The order rules:
 
 For batch 1 only, print one block for each issue: `#<n> <title>`, then `Why here:` (the order reason), `Shares files with:` (the file names and `plan` or `guess`) and `Related to:`. Then print the later batches as one line each. After each issue that needs another issue, add its order reason, for example `Batch 2: #2 (needs #1 first)`. The later batches are a preview only: the next run recomputes them from the current state. Then print the held, in-progress, external and not-looked-at issues as one line each.
 
-After the batch 1 blocks, print `Agents: about <a> for this batch (measured average of past runs; run limit <b>).` Use "Agent total" in `review-contract.md` for <a>. <b> is the checked `budget.max_agents`. An issue with a trusted plan comment (Step 9 item 1) counts as a posted plan, also when its file list was dropped. Every other issue counts as no plan.
+After the batch 1 blocks, print `Agents: about <a> for this batch (measured average of past runs; run limit <b>).` Use "Agent total" in `review-contract.md` for <a>. <b> is the checked `budget.max_agents`. An issue with a trusted plan comment (Step 9 item 1) counts as a posted plan, also when its file list was dropped. Every other issue counts as no plan. When <a> is more than <b>, add: `This is above the run limit: some issues can stop before they are done. Use a smaller batch or raise budget.max_agents.`
 
 Clean each title first: remove control and format characters and links, and cut it to 80 characters (the rule of `/chaos:quest` Step 7b, item 7).
 

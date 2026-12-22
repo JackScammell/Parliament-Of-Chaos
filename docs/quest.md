@@ -56,7 +56,8 @@ contracts, `.claude/rules/build-contract.md` and
 `.claude/rules/review-contract.md`, with `src/workflows/quest_contracts.py`,
 and prints one cost estimate line (expected and worst case, from the review
 contract). After the cost line it prints the agent total: about how many agent calls past runs of this size used
-("Agent total" in the review contract; a measured average, not a limit). It then starts the workflow script `src/workflows/quest.js` once,
+("Agent total" in the review contract; a measured average, not a limit). It warns when this total is above
+`budget.max_agents`. It then starts the workflow script `src/workflows/quest.js` once,
 with the Workflow tool. The script's args are version 2: they carry the
 contracts in `contracts`, because the script cannot read files. Bad or missing
 contracts stop the run before any agent starts.
@@ -529,8 +530,8 @@ summary, the cost line, the prices and the quest logs. Do not use it with `--seq
   text and has no effect. Control characters and hidden characters are removed. The full text stays
   in the plan comment.
 - The result line gives numbers. With charter `plan.open_questions: build_on_defaults`, an example
-  is `plan ready; open questions: 3; used the default: 2; no answer: 1`. A plan that was built on defaults also
-  holds `; built on defaults: <count>`. With `stop` (the default),
+  is `plan ready; open questions: 2; no answer: 2; built on defaults: 2`. The line also shows `used the default: <count>`
+  when defaults were accepted. With `stop` (the default),
   a question with no answer gives `needs answers: plan posted with 1 open question; used the
   default: 2`. Answer it on the issue before the build. A question with no default has no answer.
 

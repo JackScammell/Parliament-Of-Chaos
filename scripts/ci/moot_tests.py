@@ -152,6 +152,11 @@ check("render: 389, 390 and 450 seconds give 6m, 7m and 8m", got == ["6m", "7m",
 qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
 for needle in ("quest_log.py\" merge", "quest_batch.mjs\" start", "stop_after", "stack_on", "Stacked on #", "baseRefName", "--head <baseRefName>", "retarget", "stack.json"):
     check("quest.md names %s (#171)" % needle, needle.replace("\\", "") in qm or needle in qm)
+# the agent total sentence and the heading it points to (#354)
+rcm = open(os.path.join(root, ".claude", "rules", "review-contract.md"), encoding="utf-8").read()
+for needle in ("Past runs of this size used about <g> agent calls in all", '"Agent total" in `review-contract.md`'):
+    check("quest.md names %s (#354)" % needle, needle in qm)
+check("review-contract.md holds the Agent total heading (#354)", "\n### Agent total\n" in rcm)
 # the command passes the time left and the carried minutes into each workflow (#165)
 for needle in ("--started-at", "--now", "budget_share.minutes", "used.quest.minutes", "use.minutes", "used.run.minutes"):
     check("quest.md names %s (#165)" % needle, needle in qm)
