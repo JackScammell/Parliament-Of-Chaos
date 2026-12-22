@@ -786,7 +786,10 @@ to `checks-failed`.
 
 Before the result line, the quest reads the CI checks of the pull request head
 with `gh pr view` (#343). It does this with merges on and with merges off. It waits
-at most 30 minutes for checks that still run, for each new head. With merges off,
+at most 30 minutes for checks that still run, for each new head. When the hand-over
+marks a draft ready after the quest already read the checks, new checks can start. The
+quest then reads the checks again and can wait up to 30 minutes more, except when they
+were red. A time limit in `budget` makes the wait shorter. With merges off,
 the review request goes out before this wait. The quest does not fix or re-run a
 red check.
 
@@ -795,10 +798,17 @@ The line says one of these after `PR #<pr>`:
 | Text | Next step |
 |---|---|
 | `ready` | No CI step is left. |
-| `ready, no CI checks` | A person decides and merges by hand. A repository with no CI gets no automatic merge. |
+| `ready, no CI checks` | A person decides and merges by hand. A pull request with no check at all gets no automatic merge. |
 | `CI red (<names>)` | Fix or re-run the check, then run `/chaos:quest <n>` again, or merge by hand. |
 | `CI pending (<names>)` | Wait for the checks to end, then merge by hand or run `/chaos:quest <n>` again. |
 | `CI unknown` | Open the pull request and read the checks there. A merge conflict can be the cause. |
+
+A line that stops at the bot round limit has no `ready`. It holds `; CI red (<names>)`,
+`; CI pending (<names>)` or `; CI unknown` when that is true, before any overlaps part.
+
+The first run of the review bot on the head counts too, when it shows on the head. When it
+failed and a later rerun comment gave the review, the line still says `CI red`. A new rerun
+comment does not clear it: re-run the failed job on GitHub, or merge by hand.
 
 ### A pull request that a person merges or closes
 
@@ -1558,7 +1568,7 @@ is reserved for a later command. The `trial` keys are in
 | `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head, and after a failed bot run; the bot must accept that suffix. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
-| `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. A merge also needs at least one green check on the head and no red or unfinished one, so a repository with no CI gets no automatic merge (#343). |
+| `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. A merge also needs at least one green check on the head and no red or unfinished one, so a pull request with no check at all gets no automatic merge. The run of the review bot counts as a check when it shows on the head (#343). |
 | `merge.when` | `[plain_approve]` | `plain_approve` and/or `known_limits`. `plain_approve` includes a `NO-FINDINGS` verdict with an empty findings list. |
 | `merge.max_bot_rounds` | `null` | No merge after this bot round. `null` = no limit. |
 | `merge.method` | `merge` | `merge`, `squash` or `rebase`. |

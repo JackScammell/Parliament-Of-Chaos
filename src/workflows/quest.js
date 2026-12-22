@@ -806,7 +806,8 @@ function isProtected(path) { return PROTECTED.some(re => re.test(String(path || 
 const NO_GREEN_CI = 'no merge without green CI: needs a person'
 const CI_ENDED = 'CI ended after the merge decision: needs a person'
 // The merge decision of section 3.7. It is made here in the script, never in a prompt.
-// ci (#343): the ciState of the PR head. undefined = not read yet, and only the first call passes it.
+// ci (#343): the ciState of the PR head. undefined skips the CI gate: only the first decide() of afterStage, before the CI
+// read, leaves it out. Every later call must pass a ciState.
 function mergeDecision({ charter, reason, verdict, botRound, files, limits, trial, head, roundLimit, runBase, stackOn, baseRef, parentState, defaults, protectedConflict, ci }) {
   // #164: the round-limit note is the one accept action; it comes before every other rule.
   if (roundLimit) return { merge: false, why: 'stopped at the build round limit: needs a person' }
@@ -4181,6 +4182,8 @@ const HANDOVER_ODD_NOTE = 'the hand-over read an unknown PR state and changed no
 const CI_WAIT_SLICES = 3
 async function readCi(q, { afterReady = false } = {}) {
   if (q.ciWaitHead && sameHead(q.ciWaitHead, q.head)) return
+  q.ciWaitHead = q.head
+  q.ci = CI_UNREAD()
   let waiting_ = false
   try {
     await enterWait()
@@ -4189,7 +4192,6 @@ async function readCi(q, { afterReady = false } = {}) {
       if (s > 1 && timeWhy(q)) break
       const tl = timeLeft(q)
       const minutes = tl === null ? WAIT_SLICE : Math.max(1, Math.min(WAIT_SLICE, Math.ceil(tl.left)))
-      if (s === 1) { q.ciWaitHead = q.head; q.ci = CI_UNREAD() }
       const x = await timed(q, `${brief(q)}
 Read the CI checks of PR #${q.pr} of ${A.repo}. The expected head is ${q.head}. Run this command (do not change it):
 ${ciCommand({ repo: A.repo, pr: q.pr })}
@@ -4202,7 +4204,6 @@ ${afterReady && s === 1 ? 'The PR was just marked ready: wait 1 minute before th
     }
   } catch (e) {
     if (e instanceof Stop) throw e
-    q.ciWaitHead = q.head
     q.ci = CI_UNREAD()
     log(`#${q.n} after: ci: the read failed; the CI state is unknown`)
   } finally { if (waiting_) leaveWait() }
@@ -4219,14 +4220,11 @@ Hand PR #${q.pr} over to a person.${who.length ? ` Request review with gh pr edi
   const odd = prStateOdd(h) ? HANDOVER_ODD_NOTE : ''
   if (odd) log(`#${q.n} after: hand over: unknown PR state; the hand-over changed nothing`)
   // #343: after the review request, so the person does not wait for CI to get it.
-  await readCi(q)
-  // gh pr ready can start new workflows: read once more.
-  if (h && h.marked_ready === true && q.ci && q.ci.state !== 'fail') {
-    q.ci = undefined
-    q.ciWaitHead = null
-    await readCi(q, { afterReady: true })
-    if (why === NO_GREEN_CI && q.ci && q.ci.state === 'pass') why = CI_ENDED
-  }
+  // gh pr ready can start new workflows, so a state from before it is stale; a red one stays. One read covers both cases.
+  const again = !!(h && h.marked_ready === true && !(q.ci && q.ci.state === 'fail'))
+  if (again) { q.ci = undefined; q.ciWaitHead = null }
+  await readCi(q, { afterReady: again })
+  if (again && why === NO_GREEN_CI && q.ci && q.ci.state === 'pass') why = CI_ENDED
   q.outcome = 'handed-over'
   q.why = [why, odd].concat(q.syncNotes).filter(Boolean).join('; ')
 }

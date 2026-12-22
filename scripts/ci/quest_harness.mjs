@@ -1653,6 +1653,8 @@ jq -c "$jqf" "$STUB_PR"
       const rows = [
         ['all green', [R('a', 'SUCCESS'), R('b', 'SUCCESS')], 'pass'],
         ['one red', [R('a', 'SUCCESS'), R('b', 'FAILURE')], 'fail'],
+        ...['TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'].map(c => [c, [R('a', 'SUCCESS'), R('b', c)], 'fail']),
+        ['same job name in two workflows', [R('a', 'CANCELLED'), R('a', 'SUCCESS', Object.assign({ workflowName: 'Other' }, LATE))], 'fail'],
         ['queued', [R('a', 'SUCCESS'), Q('b')], 'pending'],
         ['status context', [{ __typename: 'StatusContext', context: 'ci/x', state: 'ERROR' }], 'fail'],
         ['empty list', [], 'none'],
@@ -1726,6 +1728,13 @@ jq -c "$jqf" "$STUB_PR"
     check('#343 no check commands, red CI: no merge', !empty.has(/after: merge/) && empty.q(1).line.includes('CI red (gate)'), empty.q(1).line)
     const merge = (await run(ONE, MERGE)).find(/after: merge$/).prompt
     check('#343 merge prompt: no gh pr checks; the CI read comes before the merge command', !merge.includes('gh pr checks') && merge.indexOf(P.ciCommand({ repo: 'example/repo', pr: 100 })) >= 0 && merge.indexOf(P.ciCommand({ repo: 'example/repo', pr: 100 })) < merge.indexOf('gh pr merge 100'), merge)
+    check('#343 merge prompt: the stop rule', merge.includes(`When head in its output is not ${H1}, or fail or pending is above 0, or pass is 0, do not merge and return the output as ci`), merge)
+    const first = (await run(ONE)).find(/after: ci$/).prompt
+    check('#343 wait prompt: the command and the return rules', [P.ciCommand({ repo: 'example/repo', pr: 100 }), 'When total is 0, poll for 1 minute first', 'when pending is 0, when fail is above 0', 'when pr_state is MERGED or CLOSED'].every(t => first.includes(t)) && !first.includes('wait 1 minute before the first read'), first)
+    const green = await run(ONE, MERGE, [[/after: merge$/, { merged: false, ci: CIG(H1) }]])
+    check('#343 merge step, green read and no merge: not mergeable', green.q(1).result === 'handed-over' && green.q(1).line.includes('not mergeable: needs a person') && !green.q(1).line.includes(P.NO_GREEN_CI), green.q(1).line)
+    const other = await run(ONE, MERGE, [[/after: merge$/, { merged: false, ci: CIG(H2) }]])
+    check('#343 merge step, a read of another head: CI unknown', other.q(1).line.includes('PR #100 CI unknown') && other.q(1).line.includes(P.NO_GREEN_CI) && !/ ready/.test(other.q(1).line), other.q(1).line)
     const cap = await run(ONE, {}, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: 'REJECT', findings: [{ severity: 'medium', what: `Problem ${k}`, where: { file: 'src/a.js', line: k * 40 } }], files: ['src/a.js'], head: H3 })], [/triage$/, triageAll('fix')], ci(CI_RED)])
     check('#343 bot-cap with red CI: the line names it', cap.q(1).stop_reason === 'bot-cap' && cap.q(1).line.includes('; CI red (gate)'), cap.q(1).line)
     const nobot = await run(ONE, { bot: { enabled: false } }, [ci(CI_RED)])
@@ -1735,7 +1744,24 @@ jq -c "$jqf" "$STUB_PR"
     const WAIT = /after: ci(: slice \d+)?$/
     const ready = [/after: hand over$/, { ok: true, marked_ready: true }]
     const off = await run(ONE, {}, [ready])
-    check('#343 mark ready, merges off: a second read after the hand-over', off.count(/after: ci$/) === 2 && off.idx(/after: ci$/) > off.idx(/after: hand over$/) && off.calls.filter(c => /after: ci$/.test(c.label))[1].prompt.includes('wait 1 minute before the first read') && off.q(1).line.includes('PR #100 ready'), off.calls.map(c => c.label))
+    check('#343 mark ready, merges off: one read, after the hand-over', off.count(/after: ci/) === 1 && off.idx(/after: ci$/) > off.idx(/after: hand over$/) && off.find(/after: ci$/).prompt.includes('wait 1 minute before the first read') && off.q(1).line.includes('PR #100 ready'), off.calls.map(c => c.label))
+    const redReady = await run(ONE, MERGE, [ready, [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['src/a.js'], ci: CIG(H1, CI_RED) })]])
+    check('#343 mark ready, red CI: no second read', redReady.count(/after: ci/) === 1 && redReady.q(1).line.includes('CI red (gate)') && redReady.q(1).stop_reason === 'checks-failed', redReady.q(1).line)
+    // One wait slot (max_issues 2): #2 gets it for its bot wait while #3 still builds, so #1 gave it back after its CI wait.
+    // #3 resumes a branch with no PR: a planned quest is no longer counted as building after its plan stage.
+    let go2, go3
+    let held = true, early = false
+    const g2 = new Promise(res => { go2 = res }), g3 = new Promise(res => { go3 = res })
+    const t = setTimeout(() => { go2(); held = false; go3() }, 2000)
+    await run([{ n: 1 }, { n: 2 }, { n: 3, branch: 'fix/3-x' }], { batch: { max_issues: 2 } }, [
+      [/#3 worktree$/, { path: '/tmp/wt3', head: H1, ahead: 1, behind: 0, diverged: false, stash: [] }],
+      [/#(\d) plan: planner$/, (p, k, m) => ({ files: [`f${m[1]}.js`], open_questions: 0 })],
+      [/#1 after: ci$/, p => { go2(); return CIG(CI_HEAD(p)) }],
+      [/#2 build: implement$/, async () => { await g2; return { ok: true, head_sha: H1 } }],
+      [/#3 build r1: diff$/, async () => { await g3; return { files: ['src/c.js'], stash: [] } }],
+      [/#2 bot wait 1$/, p => { early = held; held = false; go3(); return { found: true, head: H1, review_id: '101', reviews: 1 } }]], { parallel: true })
+    clearTimeout(t)
+    check('#343 the CI wait gives its wait slot back', early)
     const prot = [/after: merge check$/, MCK({ head: H1, changed: 1, files: ['.github/workflows/gate.yml'] })]
     const later = await run(ONE, MERGE, [ready, prot, [WAIT, (p, k) => CIG(CI_HEAD(p), k === 1 ? {} : CI_WAIT)]])
     check('#343 mark ready, a new pending read: CI pending, not ready', later.q(1).line.includes('PR #100 CI pending (gate)') && !/ ready/.test(later.q(1).line), later.q(1).line)

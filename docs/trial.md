@@ -508,15 +508,17 @@ of the process), and it is safe to run twice.
     (#225). A check that reads Markdown (for example a link, format or
     conformance check) does not run on that change in the trial. In the build
     stage the correctness reviewer runs the checks once; in a bot-fix round no
-    reviewer runs them, and the merge step waits for the required GitHub
-    checks. In the Parliament of Chaos repository, the Gate workflow's
-    conformance, hook-fixture, trial-fixture and install-smoke checks are required on `main`. In a
-    repository where a docs change can break a check that is not required, set
-    `trial.docs_carry: false` or make that check required. The file list and
-    the ancestry come from an agent that runs git; the script cannot read git
-    itself. A wrong answer from that agent (a false ancestor answer and a
-    docs-only list) skips a trial that should run; the required GitHub checks
-    before the merge are then the only check of that head.
+    reviewer runs them. Before an automatic merge, the script needs green CI
+    checks on the pull request head, and every check counts, also one that is
+    not required. With merges off, the result line shows the CI state. In the
+    Parliament of Chaos repository, the Gate workflow's conformance,
+    hook-fixture, trial-fixture and install-smoke checks are required on
+    `main`. In a repository where a docs change can break a check that is not
+    required, set `trial.docs_carry: false`. The file list and the ancestry
+    come from an agent that runs git; the script cannot read git itself. A
+    wrong answer from that agent (a false ancestor answer and a docs-only
+    list) skips a trial that should run; the CI checks of the head are then
+    the only check of that head.
     After a sync, no docs-only fix can carry a pass until a loop trial passes
     again: the sync trial has no trial-files step, so its pass is never
     carried.
