@@ -224,6 +224,40 @@ new_case; arg pass_env=APP_CONFIG; EXTRA="APP_CONFIG=https://api.example.test/v1
 expect "guard: a pass_env name with no host word" 3 guard; has "guard: pass_env plain name" "from env:APP_CONFIG"
 new_case; printf '{"$schema":"x","ConnectionStrings":{"Db":"Server=sql.example.test;Database=x"}}\n' > "$C/wt/appsettings.json"
 expect "guard: a one-line appsettings.json with \$schema" 3 guard; has "guard: one-line appsettings host" "sql.example.test (data-store) from appsettings.json"
+# ---------- guard: values that are not hosts (#344) ----------
+LARAVEL="$(dirname "${BASH_SOURCE[0]}")/fixtures/trial_laravel_env.txt"
+new_case; cp "$LARAVEL" "$C/wt/.env"
+if grep -q '^MAIL_FROM_ADDRESS=' "$C/wt/.env" && grep -q '^AWS_USE_PATH_STYLE_ENDPOINT=false' "$C/wt/.env"; then ok; else bad "guard: the Laravel file holds its two keys"; fi
+expect "guard: the default Laravel env file passes" 0 guard
+envfile 'SMTP_HOST=mail.example.test'
+expect "guard: a real host in the Laravel file refuses" 3 guard; has "guard: one Laravel row" "rows=1 hosts="; has "guard: the Laravel row" "from .env:SMTP_HOST"
+new_case; i=0
+for v in true false yes no on off null -1 8080 9999999 '"FALSE" # note' $'false\r' "'no'" '' '""'; do i=$((i + 1)); envfile "V${i}_ENDPOINT=$v"; done
+envfile 'MAIL_FROM_ADDRESS=a.b+c@mail.example.test' "REPLY_TO_ADDRESS='hello@localhost'"
+mkdir -p "$C/wt/mysql-app"; echo 'MAIL_FROM_ADDRESS=hello@example.com' > "$C/wt/mysql-app/.env"
+echo '"UseEndpoint": true,' > "$C/wt/appsettings.json"; echo '  - "X_ENDPOINT=false"' > "$C/wt/compose.yml"
+arg 'check=X_ENDPOINT=false MAIL_FROM_ADDRESS=hello@example.com true'; arg pass_env=A_HOST; EXTRA="A_HOST=8080"
+expect "guard: values that are not hosts pass" 0 guard
+new_case; i=0
+for v in 16843009 3232235777 10.1 0x7f000002 false.example.test false:80 8080,sql.example.test '"8080 sql.example.test"'; do i=$((i + 1)); envfile "R${i}_HOST=$v"; done
+envfile 'DEPLOY_SERVER=deploy@prod.example.test' 'SSH_ADDRESS=deploy@prod.example.test' 'MAIL_SERVER_ADDRESS=root@mail.example.test' 'MAIL_FROM_ADDRESS=deploy@prod' 'REPLY_TO_ADDRESS=a@b.example.test,sql'
+envfile 'DB_MAIL_ADDRESS=admin@db.example.test' 'SENDER_ADDRESS=%USER%@prod.example.test' 'SERVER=false'
+echo '"UseEndpoint": false, "Host": "sql.example.test"' > "$C/wt/appsettings.json"
+expect "guard: values that can be hosts refuse" 3 guard; has "guard: can-be-host rows" "rows=17 "
+for k in R1_HOST R2_HOST R3_HOST R4_HOST R5_HOST R6_HOST R7_HOST R8_HOST DEPLOY_SERVER SSH_ADDRESS MAIL_SERVER_ADDRESS MAIL_FROM_ADDRESS REPLY_TO_ADDRESS; do has "guard: $k refused" "from .env:$k"; done
+has "guard: a data-store mail name" "(data-store) from .env:DB_MAIL_ADDRESS"; has "guard: percent in a mail address" "(placeholder) from .env:SENDER_ADDRESS"
+has "guard: SERVER=false stays a data store" "(data-store) from .env:SERVER"; has "guard: a second key on a JSON line" "from appsettings.json"
+new_case; arg 'check=A_HOST="8080, sql.example.test" true'; arg 'check=true A_HOST="8080 sql.example.test"'; arg 'check=X_ENDPOINT=false DB_HOST=sql.example.test true'
+expect "guard: hosts in commands refuse" 3 guard
+for k in 1 2 3; do has "guard: command $k refused" "from charter:checks.commands.$k"; done
+for v in '8080 sql.example.test' $'null\nsql.example.test'; do
+  new_case; arg pass_env=A_HOST
+  OUT="$(env -i HOME="$WORK/home" PATH="$STUB:/usr/bin:/bin:/usr/sbin" "A_HOST=$v" bash "$TRIAL" guard "$C/t" 2>&1)"; RC=$?
+  if [ "$RC" -eq 3 ]; then ok; else bad "guard: a host in a variable refuses" "exit $RC"; fi
+  has "guard: variable source" "from env:A_HOST"
+done
+new_case; envfile 'MAIL_FROM_ADDRESS=a@deny-me.example.test'; arg deny_hosts=deny-me
+expect "guard: deny wins over a mail address" 3 guard; has "guard: mail deny rule" "(deny) from .env:MAIL_FROM_ADDRESS"
 # ---------- guard: example and template copies of config files (#154) ----------
 BAD='{"Db":"Server=sql.example.test;Database=x","Api":"https://deny-me.example.test/"}'
 ex_case() { new_case; arg deny_hosts=deny-me; mkdir -p "$C/wt/src"; }
