@@ -500,11 +500,18 @@ summary, the cost line, the prices and the quest logs. Do not use it with `--seq
   question. It leaves out the inquisition. The quest prints the accepted answers and posts one
   answers comment on each issue that has them. It accepts no lexicon term. It does not accept
   defaults for an external issue (`--allow-external`), and it never accepts a draft plan.
-- The result line gives numbers, for example `plan ready; open questions: 3; used the default: 2;
-  no answer: 1`. A question with no default has no answer.
+- The result line gives numbers. With charter `plan.open_questions: build_on_defaults`, an example
+  is `plan ready; open questions: 3; used the default: 2; no answer: 1`. With `stop` (the default),
+  a question with no answer gives `needs answers: plan posted with 1 open question; used the
+  default: 2`. Answer it on the issue before the build. A question with no default has no answer.
 
 **Build later.** Run `/chaos:quest <n>`. It starts at Capture and reads the answers comment, so it
-does not ask again. A pull request that used accepted defaults waits for a person to merge it.
+does not ask the accepted questions again. A pull request that used accepted defaults waits for a
+person to merge it. After the pull request is open, the `chaos:quest defaults` block in its body
+counts: when a person deletes the block, the quest can merge the pull request. The same is true for
+a pull request that a person opened by hand with no block. The command sends the number of accepted
+defaults to the script as `accepted_defaults`. A call with no such key does not block the merge: the
+run only prints a warning.
 
 **Change an accepted default before the build.** Post a newer comment on the issue with the question
 id and the new answer, or edit the `Answer:` line of the answers comment. The newest trusted
@@ -1570,7 +1577,7 @@ is reserved for a later command. The `trial` keys are in
 | `version` | `1` | Charter format. |
 | `branch.pattern` | `issue-{n}-{slug}` | Branch name. `{slug}` comes from the title (40 characters at most). |
 | `plan.detect` | `^\*\*Plan for #{n}` | First line of a plan comment that was posted by hand. The quest's own marker also counts. |
-| `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. With `build_on_defaults` the quest does not stop for open questions, and the posted plan says that the quest builds on the defaults. The PR body then has an "Open questions" section (between the `chaos:quest defaults` markers) with each question, its default and the note that the owner can still change it. A plan that the quest did not write gets one short issue comment (marker `chaos:quest defaults-note`), once. A PR built on defaults never merges automatically, even with `merge.allowed: true`. Defaults that `--accept-defaults` accepted also wait for a person (#345): the quest reads the marker in the PR body on every charter, and a PR with the marker waits for a person (reason `built on default answers: needs a person`). With `build_on_defaults`, a marker that cannot be read also stops the merge (reason `defaults marker unread: needs a person`). With `stop`, a missing read does not stop the merge. The result line holds `built on defaults: <count>`, or `unknown` when the count cannot be read, before any `took` part. The `build_on_defaults` setting turns off the early ask of a live session (#226) (#172). |
+| `plan.open_questions` | `stop` | `stop` or `build_on_defaults`. With `build_on_defaults` the quest does not stop for open questions, and the posted plan says that the quest builds on the defaults. The PR body then has an "Open questions" section (between the `chaos:quest defaults` markers) with each question, its default and the note that the owner can still change it. A plan that the quest did not write gets one short issue comment (marker `chaos:quest defaults-note`), once. A PR built on defaults never merges automatically, even with `merge.allowed: true`: the quest reads the marker in the PR body on every charter, and a PR with the marker waits for a person (reason `built on default answers: needs a person`). Defaults that `--accept-defaults` accepted also wait for a person (#345). With `build_on_defaults`, or when `--accept-defaults` accepted defaults, a marker that cannot be read also stops the merge (reason `defaults marker unread: needs a person`). With `stop` and no accepted defaults, a missing read does not stop the merge. The result line holds `built on defaults: <count>`, or `unknown` when the count cannot be read, before any `took` part. The `build_on_defaults` setting turns off the early ask of a live session (#226) (#172). |
 | `scry.confluence_space` | empty | Read by `/chaos:scry` only (`commands/scry.md`), not by quest. A Confluence space key such as `DD`. Empty or missing means no Confluence copy. See `docs/scry.md`. |
 | `ward.enabled` | `false` | `true` turns the ward pass on. Any value other than `true` keeps it off. See "Ward". |
 | `session.naming` | `true` | `false` stops the session names (the tab title) for this repository. See "Session names". |

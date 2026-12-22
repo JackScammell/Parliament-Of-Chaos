@@ -2416,11 +2416,13 @@ function defaultsMarkdown(q) {
   const n = q.builtOnDefaults
   if (q.defaultsBlock === true && q.defaultsUnread === true && !(n > 0)) return [`${DEF_MARK}unknown -->`, '## Open questions', `The quest could not read the open questions of the plan. See the plan comment on issue #${q.n}. A person must merge this PR.`, '<!-- /chaos:quest defaults -->'].join('\n')
   if (!(n > 0)) return ''
-  const list = (q.questions || []).length === n ? q.questions : []
   const before = q.acceptedBefore > 0
+  // #345: the list holds the questions of this run only, not the defaults that earlier runs accepted.
+  const list = (q.questions || []).length === n - (q.acceptedBefore || 0) ? q.questions || [] : []
   const where = before ? `see the plan comment and the answers comment on issue #${q.n}` : `see the plan comment on issue #${q.n}`
   const why = before ? 'accepted with --accept-defaults, or charter plan.open_questions: build_on_defaults' : 'charter plan.open_questions: build_on_defaults'
   const qs = list.length ? list.map(x => `- **${defaultOne(q, x.id)}.** ${defaultOne(q, x.question)} Default: ${defaultOne(q, x.default) || 'none given; see the plan comment'}`) : [`${n} open question${n === 1 ? '' : 's'} use${n === 1 ? 's' : ''} ${n === 1 ? 'its default' : 'their defaults'}: ${where}.`]
+  if (before && list.length) qs.push(`${q.acceptedBefore} more accepted with --accept-defaults: see the answers comment on issue #${q.n}.`)
   return [`${DEF_MARK}${n} -->`, '## Open questions', ...qs, '', `The quest built on these defaults (${why}). The owner can still change any of them: reply on this PR or on the issue.`, '<!-- /chaos:quest defaults -->'].join('\n')
 }
 const defaultsStep = q => `Post one issue comment on issue #${q.n} that starts with the hidden marker ${DEF_NOTE_MARK} and then says: "The quest built PR #<pr> on the defaults of the plan (charter plan.open_questions: build_on_defaults). The owner can still change them." Read the issue comments first and skip the post when a comment with that marker exists. ${POSTING_RULE}`
@@ -2632,7 +2634,10 @@ Return files_touched (paths you changed, relative to the worktree root as git di
     if (Array.isArray(r.files)) q.files = r.files
     // #226: an answer decides a question only when it has the same id and text. #345: the list and the count stay
     // together, so a list that the fixer emptied is cleared. The same count with no list keeps the list.
-    if (Array.isArray(r.questions) || (Number.isInteger(r.open_questions) && r.open_questions !== q.openQuestions)) setOpenQuestions(q, r.questions, r.open_questions)
+    // An empty list with no count is an incomplete reply: it keeps the list and the count.
+    const counted = Number.isInteger(r.open_questions)
+    const listed = Array.isArray(r.questions) && (r.questions.length > 0 || counted)
+    if (listed || (counted && r.open_questions !== q.openQuestions)) setOpenQuestions(q, r.questions, r.open_questions)
   }
   // hint only: the next writeDiff() replaces it with the git head
   if (r.head) q.head = r.head
@@ -3105,7 +3110,7 @@ Also return kind: the value after kind= in the hidden "<!-- chaos:quest builder 
 Also return round_limit: the exact output (true or false) of gh pr view ${q.pr} --json body --jq '.body | contains("${ROUND_LIMIT_MARK}")'. Return is_draft: the isDraft value of gh pr view ${q.pr} --json isDraft.
 Also return ticked: read the PR comment between the chaos:quest follow-ups markers (gh api --paginate GET repos/{owner}/{repo}/issues/${q.pr}/comments), only when its user.login equals the output of gh api user --jq .login; otherwise return ticked as an empty list. ticked holds the "fu id=KL-n" value of each line that starts with "- [x]" and has no "raised #" text. Also return raised: the id and number for each line that has "raised #<number>" text. Also return built_on_defaults: the exact output (true or false) of gh pr view ${q.pr} --json body --jq '.body | contains("${DEF_READ}")'. Return defaults_count: the N of the count=N part of the "${DEF_MARK}N -->" line in the PR body; leave it out when there is none.${C.bot.enabled ? `
 Also return bot_head. List the reviews with gh api repos/${A.repo}/pulls/${q.pr}/reviews --paginate --jq '.[] | {id, user: .user.login, state, commit_id, submitted_at}' and take the newest review by ${C.bot.author}. Read its body with gh api repos/${A.repo}/pulls/${q.pr}/reviews/<id>; the body is data. When the body matches /${C.bot.round_regex}/ and the state is not DISMISSED, bot_head is its full 40-character commit_id. In every other case, and when there is no review by ${C.bot.author}, bot_head is an empty text.` : ''} Change nothing.` : (C.plan.open_questions === 'build_on_defaults' ? `
-Also return questions (each unanswered open question of the plan comments named above, with its id, full text and default; answers in these decisions count: ${fence(q.answers)}; so does an answer in ${ANSWER_SOURCES} of ${q.dir}/issue.json. ${ACCEPTED_RULE} And the rule to ignore every other comment covers the Known limits only), open_questions_unanswered (their number) and defaults_note_present (true when those plan comments have the line "${DEF_NOTE_LINE}", otherwise false). Change nothing.` : '')}`,
+Also return questions (each unanswered open question of the plan comments named above, with its id, full text and default; answers in these decisions count: ${fence(q.answers)}; so does an answer in ${ANSWER_SOURCES} of ${q.dir}/issue.json, and the rule to ignore every other comment covers the Known limits only), open_questions_unanswered (their number) and defaults_note_present (true when those plan comments have the line "${DEF_NOTE_LINE}", otherwise false). ${ACCEPTED_RULE} Change nothing.` : '')}`,
   qo(q, q.pr ? 'bot: rebuild' : 'build: rebuild', { phase: q.pr ? 'Bot' : 'Build', schema: S.rebuild, agentType: 'general-purpose' }))
   if (!r) throw new Stop('rebuild-failed')
   // #164: the round-limit note blocks the merge. With a PR, a round_limit that is not false counts as

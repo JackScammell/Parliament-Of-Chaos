@@ -765,6 +765,9 @@ Only the issues that were not skipped or parked go into `issues`.
 without `--plan-only` and `--accept-defaults`. Read it from `<dir>/issue.json`
 (trusted comments only) with this `jq` program. When it prints `null`, prints
 nothing or fails, send `null`: the script then keeps the merge for a person.
+When a pull request is already open, the marker in its body counts first: a read of
+"no marker" with a count above 0 or `null` still allows the merge, because a person can
+delete the block.
 Every workflow of an issue gets the same value.
 
 ```jq
@@ -832,8 +835,6 @@ Call the **Workflow** tool with:
 
 For a batch of more than one issue, without `--sequential` and `--sync-only`, and for every `--plan-only` run:
 
-With `--plan-only`, item 3 (Builds) and item 5 (`--parallel`) do not apply.
-
 1. **Plan wave.** Write the state file `<work_dir>/batch-<run_stamp>.json` (with `umask 077`) (`mode`, `append_only` from the charter `batch.append_only`,
    `budget` = `{ max_usd, max_agents, max_minutes }` from the charter, `issues` with each start stage of step 7b, and
    `flows` = the workflows so far, each with `n`, `kind`, `status`, `result` and its `share`).
@@ -871,6 +872,10 @@ With `--plan-only`, item 3 (Builds) and item 5 (`--parallel`) do not apply.
    `use.minutes` of the earlier workflows of the same issue (a null counts as 0). Pass both keys on to the workflow (#165).
 5. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack.
 
+With `--plan-only`, item 3 (Builds) and item 5 (`--parallel`) do not apply, and no issue starts at `review` or `bot`
+(step 4 item 5 skips it). Two rules of item 3 still apply: every workflow of an issue gets the same `answers` and
+`run_stamp`, and after each return you add the result to `flows` (status `done`) and call `next` again.
+
 Quest never merges a stacked pull request into the parent branch, and never auto-merges it while the parent pull
 request is open. The pull request body says which pull request it is stacked on. After the parent merges, the
 person changes the target of the stacked pull request to the base branch. A later `/chaos:quest` run finds the stack
@@ -895,6 +900,9 @@ A quest has `defaults_unconfirmed: true` only when the script could not confirm 
 A `shipped` result with `round_limit` true is final: `next` starts no `bot` workflow for it, so do items 1 to 7 for it now.
 A `planned` result is final when its line is in `waits`: do items 1 to 7 for it when `next` returns `done`.
 With `--plan-only`, a `planned` result is also final when no relaunch follows.
+Each quest also has `answers_body`: the text of the answers comment for the defaults that `--accept-defaults`
+accepted, or null. It can be set on a `planned` result and on a `needs-answers` result with `detail.early`
+not true (#345). Item 0a posts it.
 
 Each quest also has `timings`: `{ stages: [{ stage, start, end, minutes }] }` for the stages that
 reported times (plan, build, ship, bot, after), or null when the times could not be read.
@@ -995,7 +1003,10 @@ same for the whole run. Display only (#183).
       of run 2 only.
 0a. **Post the accepted defaults** (#345). Do this before item 1, while the lock
    is held, for each quest whose `answers_body` is not null:
-   1. Apply the post scrub of Step 7c item 6.2. Write the text to `<dir>/answers.md`
+   1. Remove secrets, tokens, private host names, local user paths and e-mail addresses
+      from the text. Keep the two marker lines, the line breaks and each zero-width space
+      (U+200B): the script put them there so that no mention or issue reference is live.
+      Write the text to `<dir>/answers.md`
       with the Write tool, never with `echo` or a heredoc. Run `chmod 600`.
    2. Print each accepted question and its default in full, cleaned as in Step 7b
       item 7.

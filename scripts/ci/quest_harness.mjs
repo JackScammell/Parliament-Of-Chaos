@@ -6623,6 +6623,7 @@ cases_.push(['#345: plan only with accepted defaults', async () => {
     check(`#345 ${mode}: planned, the line counts the defaults`, q.result === 'planned' && q.line.startsWith('#1 → plan ready; open questions: 2; used the default: 2') && !q.line.includes('no answer'), q.line)
     check(`#345 ${mode}: answers body has the markers, both ids and defaults`, body.startsWith(MARK345(2)) && Q226.every(x => body.includes(`**${x.id}.**`) && body.includes(`Answer: ${x.default} (default accepted with --accept-defaults)`)), body)
     check(`#345 ${mode}: no worktree or build call`, !r.has(/worktree|implement|ship/), r.calls.map(c => c.label))
+    check(`#345 ${mode}: each accepted default counts once`, q.built_on_defaults === 2, q.built_on_defaults)
   }
   const n = await run(ONE, { plan: { open_questions: 'build_on_defaults' } }, [PL345(Q226), POST345], { stop_after: 'plan' })
   check('#345 no flag: no answer, no body', n.q(1).line.startsWith('#1 → plan ready; open questions: 2; no answer: 2') && n.q(1).answers_body === null, [n.q(1).line, n.q(1).answers_body])
@@ -6642,6 +6643,11 @@ cases_.push(['#345: plan fixers and counts', async () => {
   check('#345 fixer returns only a new count: nothing accepted', c.q(1).result === 'needs-answers' && c.q(1).detail.open_questions === 1 && c.q(1).answers_body === null, [c.q(1).detail, c.q(1).answers_body])
   const s = await run(EXT345, {}, [PL345(Q226), POST345, REJ345, FIX345({ open_questions: 2 })], PLAN345)
   check('#345 fixer returns the same count: the list stays', s.q(1).result === 'planned' && s.q(1).answers_body.startsWith(MARK345(2)), s.q(1).line)
+  for (const [name, extra] of [['no flag', { stop_after: 'plan' }], ['accept', PLAN345]]) {
+    const k = await run(EXT345, {}, [PL345(Q226), POST345, REJ345, FIX345({ questions: [] })], extra)
+    const want = name === 'accept' ? k.q(1).result === 'planned' && k.q(1).answers_body.startsWith(MARK345(2)) : k.q(1).result === 'needs-answers' && k.q(1).detail.open_questions === 2
+    check(`#345 ${name}: an empty list with no count keeps the questions`, want, [k.q(1).line, k.q(1).detail])
+  }
   const l = await run(EXT345, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 2, questions: [], kind: 'code' }], POST345], PLAN345)
   check('#345 a count with no list accepts nothing', l.q(1).result === 'needs-answers' && !l.q(1).line.includes('used the default') && l.q(1).answers_body === null, l.q(1).line)
   for (const [name, issue, rule] of [['planner', EXT345, PL345(Q226)], ['capture', [{ n: 1, external: false, plan_comment_ids: [111] }], CAP345(Q226, 3)]]) {
@@ -6666,7 +6672,7 @@ cases_.push(['#345: start at Capture and relaunch', async () => {
   check('#345 relaunch, reworded question: total 1', w.q(1).line.startsWith('#1 → plan ready; open questions: 1; used the default: 1'), w.q(1).line)
 }])
 cases_.push(['#345: the answers body is clean, and a draft plan accepts nothing', async () => {
-  const bad = [{ id: 'Q1', question: 'Who?', default: 'ask @someone, Closes #1, see /Users/someone/x' }]
+  const bad = [{ id: 'Q1', question: 'Who, @someone? Closes #1, see /Users/someone/x', default: 'ask @someone, Closes #1, see /Users/someone/x' }]
   const r = await run(EXT345, {}, [PL345(bad), POST345], PLAN345)
   const body = r.q(1).answers_body || ''
   check('#345 body: no live mention, closing reference or local path', body.includes('Answer:') && !/@someone/.test(body) && !/#1\b/.test(body) && !body.includes('/Users/'), body)
@@ -6714,6 +6720,15 @@ cases_.push(['#345: the later build keeps the merge for a person', async () => {
       check(`#345 ${mode} ${start}, no key: merge and one warning`, no.has(/after: merge$/) && warned(no) === 1, [no.q(1).line, no.res.warnings])
     }
   }
+  // Earlier accepted defaults and one question that is still open: the count is the sum, and the question stays listed.
+  const open = { questions: [Q226[0]], open_questions_unanswered: 1, defaults_note_present: false }
+  const mixed = { plan: { open_questions: 'build_on_defaults' }, merge: { allowed: true } }
+  for (const [start, issue, rule] of [['capture', { n: 1, plan_comment_ids: [111] }, CAP345([Q226[0]])], ['review', { n: 1, branch: 'issue-1-x' }, [reb[0], Object.assign({}, reb[1], open)]]]) {
+    const r = await run([Object.assign({ accepted_defaults: 2 }, issue)], mixed, [rule])
+    const ship = r.find(/ ship$/).prompt
+    check(`#345 ${start}, 2 accepted and 1 open: count 3, note, no merge`, ship.includes(DEF_OPEN + '3 -->') && ship.includes('chaos:quest defaults-note') && !r.has(/after: merge$/), r.q(1).line)
+    check(`#345 ${start}, 2 accepted and 1 open: the open question is listed`, ship.includes(Q226[0].question) && ship.includes(Q226[0].default) && ship.includes('2 more accepted with --accept-defaults'), ship)
+  }
   const fresh = await run(ONE, MERGE, [])
   check('#345 a start at plan gives no warning', warned(fresh) === 0, fresh.res.warnings)
   for (const count of [2, null]) {
@@ -6727,7 +6742,11 @@ cases_.push(['#345: the later build keeps the merge for a person', async () => {
   }
   const cap = await run([{ n: 1, plan_comment_ids: [111], accepted_defaults: 0 }], {}, [])
   const p = cap.find(/capture$/).prompt
-  check('#345 capture prompt holds the accepted-answer rule', ['<!-- chaos:quest defaults-accepted count=N plan=<id> -->', 'the question id and the question text both match', 'the newest comment wins'].every(t => p.includes(t)), p)
+  const rule = ['<!-- chaos:quest defaults-accepted count=N plan=<id> -->', 'the question id and the question text both match', 'the newest comment wins']
+  check('#345 capture prompt holds the accepted-answer rule', rule.every(t => p.includes(t)), p)
+  const rev = await run([{ n: 1, branch: 'issue-1-x', accepted_defaults: 0 }], { plan: { open_questions: 'build_on_defaults' } }, [reb])
+  const rp = rev.find(/build: rebuild$/).prompt
+  check('#345 rebuild prompt holds the accepted-answer rule', rule.every(t => rp.includes(t)), rp)
 }])
 
 cases_.push(['#345: the command text', async () => {
@@ -6740,14 +6759,20 @@ cases_.push(['#345: the command text', async () => {
   const s8 = part('### Step 8', '### Step 9')
   for (const want of ['accept_defaults: false,', 'external: false,', 'accepted_defaults', "mode: 'plan'", '`--plan-only` to every `quest_batch.mjs next` call', 'got a build entry: nothing more started.', '`--plan-only` started nothing.', 'With `--accept-defaults`, send `ask_early: false`', 'send `accept_defaults: false` and print `#<n>: defaults not accepted (external issue).`']) check(`#345 command Step 8: ${want}`, s8.includes(want))
   check('#345 command: Step 7c leaves out the inquisition', part('### Step 7c', '### Step 8').includes('no inquisition (--accept-defaults)'))
+  const s4 = part('### Step 4', '### Step 5')
+  check('#345 command: Step 4 past-plan rule', s4.includes('has a branch or a pull request (any state)') && s4.includes('Do not read `stack.json` in this mode'))
   const s9 = cmd.slice(cmd.indexOf('### Step 9'))
+  const s9flat = s9.replace(/\s+/g, ' ')
+  check('#345 command: Step 9 keeps the zero-width spaces', s9flat.includes('each zero-width space (U+200B)') && !s9flat.includes('Apply the post scrub of Step 7c item 6.2. Write the text to `<dir>/answers.md`'))
+  for (const want of ['answers comment not posted: the defaults are not recorded.', 'With `--plan-only`, a `planned` result is also final when no relaunch follows.']) check(`#345 command Step 9: ${want}`, s9flat.includes(want))
   check('#345 command: Step 9 item 0a comes before item 1', s9.indexOf('0a. **Post the accepted defaults**') > 0 && s9.indexOf('0a. **Post the accepted defaults**') < s9.indexOf('1. **Remove the locks.**'))
   // The jq program of the command, on made-up comments.
   const prog = (cmd.match(/```jq\n([\s\S]*?)\n```/) || [])[1]
   const jq = bodies => String(spawnSync('jq', ['-c', prog], { input: JSON.stringify({ comments: bodies.map(body => ({ body })) }), encoding: 'utf8' }).stdout).trim()
   const marked = n => `<!-- chaos:quest answers -->\n<!-- chaos:quest defaults-accepted count=${n} plan=111 -->\ntext`
-  const got = [jq(['hello']), jq([marked(2), marked(3)]), jq([marked('x')]), jq(['<!-- chaos:quest answers -->\nQ1: yes'])]
-  check('#345 jq: none 0, the sum, a broken count null, an answers comment with no marker 0', got.join() === '0,5,null,0', got)
+  const got = [jq(['hello']), jq([marked(2), marked(3)]), jq([marked('x')]), jq(['<!-- chaos:quest answers -->\nQ1: yes']),
+    jq([marked(2).replace(/\n/g, '\r\n')]), jq(['<!-- chaos:quest answers -->\ntext\n<!-- chaos:quest defaults-accepted count=2 plan=111 -->'])]
+  check('#345 jq: none 0, the sum, a broken count null, no marker 0, CRLF counts, a marker not on line 2 null', got.join() === '0,5,null,0,2,null', got)
 }])
 
 for (const [name, fn] of cases_) {
