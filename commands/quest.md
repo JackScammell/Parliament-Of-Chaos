@@ -326,7 +326,7 @@ For each issue that is not skipped:
    shared `/tmp`. So check the folder: run `[ -O <dir> ] && [ ! -L <dir> ]`
    and check that `find <dir> -maxdepth 0 \( -perm -020 -o -perm -002 \) -print`
    prints nothing. Item 8, item 8a, `src/workflows/quest_cleanup.sh`,
-   `src/workflows/quest_batch.mjs` and `src/workflows/quest_issue.mjs` use the same check.
+   `src/workflows/quest_files.mjs` (for the two Node helpers) use the same check.
    Change them all together. If a check fails,
    skip the issue with `#<n> → stopped: folder-not-private (the issue folder <dir> is not private). Needs a person.`
 4. **Lock.** If `<dir>/lock` exists and is younger than the lock age limit,
@@ -845,8 +845,8 @@ stage file, and the `PostToolUse` hook shows it in the tab title
 separate workflows, so each issue has its own limit of about 6 agents at a time. The
 command (the main session) schedules them with `quest_batch.mjs`, which builds the args of each workflow from the
 state file (#346). Run
-`node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" start --state <state file> --launch-dir <launch dir> --started-at <started_at> --now <now>` at the
-start and after each workflow returns. `<started_at>` is the `started_at` of Step 5, and `<now>` is the output of `date -u +%Y-%m-%dT%H:%M:%SZ`, which you run just before each `start` call (#165).
+`node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" start --state <state file> --launch-dir <launch dir> --now <now>` at the
+start and after each workflow returns. `<now>` is the output of `date -u +%Y-%m-%dT%H:%M:%SZ`, which you run just before each `start` call (#165).
 (`quest_batch.mjs next` is a read-only preview of the schedule. It starts nothing.) When `node` is missing, or the first `start`
 exits 2, prints nothing or prints text that is not JSON, print one line
 ("quest_batch.mjs cannot run: the batch runs as one workflow") and use the old call below, except with `--plan-only`. After the
@@ -862,14 +862,17 @@ The old call: call the **Workflow** tool with:
 
 **Launch folder** (#346). `<launch dir>` is `<session scratchpad>/quest` when the session names a scratchpad folder, else
 `<work_dir>/launch`. Make it with `mkdir -m 700 -p <launch dir>`, then run the privacy check of step 5 item 3 on it. If the
-check fails, use the old call for the whole batch (with `--plan-only`, stop as above).
+check fails, use the old call for the whole batch (with `--plan-only`, stop as above). The Workflow tool can refuse a
+launcher in `<work_dir>/launch` (`docs/quest.md`, "How a workflow starts"). Then use the inline form in "When the
+Workflow tool refuses a script".
 
 For a batch of more than one issue, without `--sequential` and `--sync-only`, and for every `--plan-only` run:
 
 1. **State file.** Write
    `<work_dir>/batch-<run_stamp>.json` one time (with `umask 077`, then `chmod 600`):
    - `run`: `{ repo, repo_path, base, work_dir, run_stamp, started_at, plan_base_sha, ask_early, accept_defaults, call_usd, charter_file, contracts_file }`
-     (the two files of step 5 item 8a, as absolute paths).
+     (the two files of step 5 item 8a, as absolute paths). `started_at` is the value of Step 5, not the value that is
+     set again after Step 7c. `start` and `relaunch` count `budget.max_minutes` from it (#165).
    - `mode`, `append_only` from the charter `batch.append_only`, `budget` = `{ max_usd, max_agents, max_minutes }` from the charter.
    - `issues`: one entry for each issue with its start stage of step 7b (`start`) and its args: `n`, `title`, `url`,
      `plan_comment_ids`, `plan_rev`, `plan_parts`, `branch`, `pr`, `pr_state`, `answers`, `base`, `stack_on`, `external`,
@@ -890,7 +893,7 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`, an
      tool, and pass that file to `--output`. The flow index is the last number in the launcher name.
    - `record` exits 2: print its line, correct the file or the issue number, and run it again.
    - The refresh of `issue.json` fails: do not make the Workflow call for that launcher, because the build would read a stale
-     issue file. The flow stays `running`. Run the refresh one more time. When it works, make the call with the same launcher.
+     issue file. Do not use the Write tool fallback of step 5 item 5 here. The flow stays `running`. Run the refresh one more time. When it works, make the call with the same launcher.
      When it fails again, print the error line, run `record --state <state file> --n <n> --error` for that issue and go on
      with the other issues.
    - A Workflow call returned an error and no run id: the flow stays `running`. Make the call again with the same launcher
@@ -915,7 +918,7 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`, an
    issue below a child that did not start gets a `waits` line too, and `start` returns `done` when nothing runs. Print
    `waits` lines from `start` in the final summary.
 5. **Limits.** `start` computes `budget_share` and `used`. The sum of the shares never goes above the charter limit.
-   The time is not split: `budget_share.minutes` is `budget.max_minutes` minus the whole minutes from `--started-at` to `--now`
+   The time is not split: `budget_share.minutes` is `budget.max_minutes` minus the whole minutes from `run.started_at` to `--now`
    (null with no limit), and each workflow of the run gets that whole time left. `used.quest.minutes` is the sum of the
    `use.minutes` of the earlier workflows of the same issue (a null counts as 0).
 6. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack.
@@ -1029,6 +1032,9 @@ same for the whole run. Display only (#183).
       "Relaunch #<n>: defaults accepted" or "Relaunch #<n>: posting the plan for
       answers". `budget.max_agents_per_quest` counts the whole issue: pass `used.quest` = the
       `use` of the first run, so the relaunch goes on with that count (#171). Pass a null `use.minutes` as 0 (#165).
+      Set `budget_share.minutes` again for the relaunch:
+      `budget.max_minutes` minus the whole minutes from the start time of the batch in Step 5 (not the new one) to now, never
+      below 0, and null when `budget.max_minutes` is null (#165).
    7a. **A batch with a state file** (#346). Do sub-items 5 to 7 with the helper, not by hand. Post the answers comment
       of sub-item 5 on accept. Then make the new stamp and start time of sub-item 7, touch the run log, run the session-name
       command and run
@@ -1037,15 +1043,14 @@ same for the whole run. Display only (#183).
       Print the "Relaunch" line of sub-item 7. A run with one workflow (one issue, `--sequential` or the fallback) has no
       state file: change the same `args` object as sub-items 5 to 7 say.
       `relaunch` does this work. The relaunch `budget_share` is the `share` of the first flow of the issue minus the `use` of its result
-      (agents and USD, never below 0; USD stays null when it is null). Set `budget_share.minutes` again for the relaunch:
-      `budget.max_minutes` minus the whole minutes from the start time of the batch in Step 5 (not the new one) to now, never
-      below 0, and null when `budget.max_minutes` is null (#165). It is the `share` of the new flow.
+      (agents and USD, never below 0; USD stays null when it is null). `relaunch` also calculates `budget_share.minutes`
+      again, as sub-item 7 says. The `budget_share` is the `share` of the new flow.
       It keeps the `stop_after` of the first workflow (`'plan'`, or null with `--parallel`). The new `run_stamp` and
       start time belong to this issue only: pass the stamp to each later workflow of the issue, and use both for its
       quest log (item 2). The lock keeps the run-1 stamp.
    8. With two or more early quests in a batch, run `git hash-object` for each one when its workflow returns. Then
-      finish sub-items 1 to 7a for one quest before you ask the next one: each quest gets its own Workflow call, with
-      `issues` = that one issue and its own `answers`, `plan_ready`, `used` and `budget_share`, directly
+      finish sub-items 1 to 7a for one quest before you ask the next one: each quest gets its own `relaunch` call and its own
+      Workflow call with the launcher that it prints (sub-item 7a), directly
       after its own sub-item 4. A quest that did not pass sub-item 4 is not relaunched: its plan flow stays done and no
       other issue waits for it. With `--sequential` or the single-workflow fallback, ask each one first. Then do sub-item 4 for
       each quest, after the last answer and directly before the answers comments and

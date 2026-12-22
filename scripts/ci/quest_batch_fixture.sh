@@ -322,6 +322,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     tmps.push(top)
     const work = join(top, 'work'), launchDir = join(top, 'launch'), state = join(work, 'batch.json')
     for (const d of [work, launchDir, ...issues.map(i => join(work, `issue-${i.n}`))]) mkdirSync(d, { mode: 0o700, recursive: true })
+    issues = issues.map(i => Object.assign({ external: false }, i))
     const put = (name, value) => { const p = join(work, name); writeFileSync(p, typeof value === 'string' ? value : J(value), { mode: 0o600 }); chmodSync(p, 0o600); return p }
     const runArgs = Object.assign({ repo: 'o/r', repo_path: '/src/r', base: 'trunk', work_dir: work, run_stamp: '20260101T0900', started_at: T0, plan_base_sha: H('a'), ask_early: true, accept_defaults: true, call_usd: USD, charter_file: put('charter.json', CHARTER), contracts_file: put('contracts.json', CONTRACTS) }, run)
     put('batch.json', Object.assign({ run: runArgs, mode: 'default', issues, flows: [] }, extra))
@@ -414,6 +415,22 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const blocked = b.start()
   check('start: a stack.json that cannot be written -> exit 2, no new launcher, the state the same', blocked.status === 2 && read(b.state) === good && same(b.launchers(), had), [blocked, b.launchers()])
   rmSync(stack, { recursive: true })
+  // a later write fails: an earlier stack.json gets its old text back
+  writeFileSync(stack, 'old stack', { mode: 0o600 })
+  const second = join(b.launchDir, 'quest-20260101T0900-1-bot-4.js')
+  mkdirSync(second)
+  const restored = b.start()
+  check('start: a later write fails -> exit 2, the earlier stack.json is back and the state the same', restored.status === 2 && read(stack) === 'old stack' && read(b.state) === good, [restored, read(stack)])
+  rmSync(second, { recursive: true })
+  rmSync(stack)
+  // the issue folder of a stacked child must be private
+  const childDir = join(b.work, 'issue-2')
+  renameSync(childDir, `${childDir}.real`)
+  symlinkSync(`${childDir}.real`, childDir)
+  const linkedDir = b.start()
+  check('start: a symlink as the issue folder of a stacked child -> exit 2, no write', linkedDir.status === 2 && linkedDir.err.includes('the issue folder') && read(b.state) === good && same(b.launchers(), had) && !existsSync(join(childDir, 'stack.json')), linkedDir)
+  rmSync(childDir)
+  renameSync(`${childDir}.real`, childDir)
   // an orphan at the expected name is replaced
   writeFileSync(join(b.launchDir, 'quest-20260101T0900-2-build-3.js'), 'old')
   const s3 = b.start()
@@ -442,8 +459,30 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   // a launcher that a flow names is never replaced
   p.edit(s => { s.flows = [{ n: 9, kind: 'plan', status: 'done', result: {}, launcher: join(p.launchDir, 'quest-20260101T0900-3-resumed-1.js') }] })
   const kept = read(p.state)
+  const namedPath = join(p.launchDir, 'quest-20260101T0900-3-resumed-1.js')
+  writeFileSync(namedPath, 'keep')
   const named = p.start()
-  check('start: a launcher that a flow names is never replaced', named.status === 2 && read(p.state) === kept, named)
+  check('start: a launcher that a flow names is never replaced', named.status === 2 && named.err.includes('already names the launcher') && read(namedPath) === 'keep' && read(p.state) === kept, named)
+
+  // the state file cannot be saved after the launchers are written
+  if (process.getuid && process.getuid() !== 0) {
+    const s = batch([{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }])
+    const before = read(s.state)
+    chmodSync(s.work, 0o500)
+    const failed = s.start()
+    chmodSync(s.work, 0o700)
+    check('start: a state file that cannot be saved -> exit 2, no launcher, the state the same', failed.status === 2 && s.launchers().length === 0 && read(s.state) === before, [failed, s.launchers()])
+    check('start: after that cause is removed, it starts', s.start().status === 0 && s.launchers().length === 2)
+  }
+
+  // accept_defaults needs a real external flag
+  for (const [name, value] of [['missing', undefined], ['the text true', 'true']]) {
+    const x = batch([{ n: 1, start: 'plan' }])
+    x.edit(s => { s.issues[0].external = value })
+    const before = read(x.state)
+    const y = x.start()
+    check(`start: accept_defaults and external ${name} -> exit 2, no write`, y.status === 2 && y.err.includes('external must be true or false') && read(x.state) === before && x.launchers().length === 0, y)
+  }
 
   // early questions and relaunch
   const early = (questions, use = { calls: 12, usd: 3, minutes: null }) => ({ n: 5, result: 'needs-answers', use, detail: { early: true, questions, files: ['a.js'], kind: 'code' } })
@@ -460,6 +499,11 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const wantRl = Object.assign(base(e, issueArgs({ n: 5, title: '', url: '', accepted_defaults: 0, answers: [five[0].answers[0], { id: 'Q1', question: 'Which?', answer: 'this' }], plan_ready: { files: ['a.js'], kind: 'code', questions: qs, plan_sha: H('c') } })), { run_stamp: '20260101T1000', accept_defaults: true, stop_after: 'plan', used: { quest: { calls: 12, usd: 3, minutes: 0 }, run: { calls: 12, usd: 3 } }, budget_share: { usd: 57, agents: 288, minutes: 180 }, batch_branches: [] })
   check('relaunch defaults: the args, with the time from the first start of the batch', same(ra, wantRl), [rl, diff(ra, wantRl)])
   check('relaunch: after it, start works and nothing more starts', e.start().status === 0 && e.load().flows.length === 2)
+  e.record(5, planRes(5, [55], { calls: 1, usd: 1, minutes: 2 }))
+  const later = e.start()
+  const la = later.status === 0 ? await argsOf(later.out.start[0].launcher) : { issues: [{}], used: {} }
+  const li = la.issues[0]
+  check('relaunch: the build keeps the stamp, the accepted answers and the use of both plan flows', la.run_stamp === '20260101T1000' && same(li.answers, wantRl.issues[0].answers) && li.plan_ready === null && same(li.plan_comment_ids, [55]) && same(la.used.quest, { calls: 13, usd: 4, minutes: 2 }), [later, la])
   const n = stopped(five, { budget: { max_usd: null, max_agents: 10, max_minutes: null }, mode: 'parallel' }, early([{ id: 'Q1', question: 'Which?', default: '' }]))
   const noDef = n.relaunch(5, 'defaults')
   check('relaunch: a question with no default -> exit 2', noDef.status === 2, noDef)
@@ -519,7 +563,6 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   refuse('a charter file in another folder', x => { const out = join(x.launchDir, '..', 'c.json'); writeFileSync(out, J(CHARTER), { mode: 0o600 }); x.edit(s => { s.run.charter_file = out }) })
   refuse('an empty contracts file', x => { x.put('contracts.json', '') })
   refuse('a bad contracts object', x => { x.put('contracts.json', { build: {} }) })
-  refuse('another plugin_root', x => { x.edit(s => { s.plugin_root = '/elsewhere' }) })
   refuse('a work_dir that is not the folder of the state file', x => { x.edit(s => { s.run.work_dir = x.launchDir }) })
   refuse('../x as the stamp', x => { x.edit(s => { s.run.run_stamp = '../x' }) })
   refuse('../x as n', x => { x.edit(s => { s.issues[0].n = '../x' }) })
@@ -531,6 +574,10 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const folder = name => { const d = join(top, name); mkdirSync(d, { mode: 0o700, recursive: true }); return d }
   const issue = J({ number: 7, title: 't', comments: [{ authorAssociation: 'OWNER', body: 'kept' }, { authorAssociation: 'NONE', body: 'SECRET-TEXT' }] })
   const qi = (dir, input) => spawnSync('node', [helper, '--association', 'OWNER', '--dir', dir], { input, encoding: 'utf8' })
+  const open = folder('open/issue-7')
+  chmodSync(open, 0o770)
+  const openRun = qi(open, issue)
+  check('quest_issue: a group-writable issue folder -> exit 2, nothing written', openRun.status === 2 && readdirSync(open).length === 0, openRun)
   const d7 = folder('issue-7')
   const okRun = qi(d7, issue)
   const saved = okRun.status === 0 ? JSON.parse(read(join(d7, 'issue.json'))) : {}

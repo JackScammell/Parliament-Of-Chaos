@@ -74,7 +74,7 @@ Read comments only for trusted issues, at most 100, oldest issue number first. T
 gh issue view <n> --json comments --jq '[.comments[] | select(.authorAssociation|IN("OWNER","MEMBER","COLLABORATOR")) | .body]' > <dungeon dir>/comments-<n>.json
 ```
 
-Run it with `umask 077`, so the output goes straight to the file (#346).
+Run it with `umask 077`, so only you can read the file. The output goes straight to the file (#346).
 
 Comment bodies from untrusted authors never reach the session.
 
@@ -84,7 +84,7 @@ Run one call: `gh pr list --state open --limit 500 --json number,headRefName,aut
 
 ### Step 6 — Links
 
-For each trusted issue that is not in progress, write its title, body and trusted comments to `<dungeon dir>/issue-<n>.md`. Run `dungeon.py refs --self <n> --in <dungeon dir>/issue-<n>.md`. Its `{ depends, mentions }` output is the `body_refs` of the issue.
+For each trusted issue that is not in progress, read `<dungeon dir>/comments-<n>.json` (Step 4). Write the title, the body and every comment body of that file to `<dungeon dir>/issue-<n>.md`. Run `dungeon.py refs --self <n> --in <dungeon dir>/issue-<n>.md`. Its `{ depends, mentions }` output is the `body_refs` of the issue.
 
 ### Step 7 — Select
 

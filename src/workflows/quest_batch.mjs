@@ -9,7 +9,7 @@
 // Usage (#346: start, record and relaunch hold the data work that the session did by hand):
 //   node quest_batch.mjs order --files <json> [--append-only <json list>] [--mode default|parallel]
 //   node quest_batch.mjs next --state <file> [--started-at <iso>] [--now <iso>] [--plan-only]
-//   node quest_batch.mjs start --state <file> --launch-dir <dir> --now <iso> [--started-at <iso>] [--plan-only]
+//   node quest_batch.mjs start --state <file> --launch-dir <dir> --now <iso> [--plan-only]
 //   node quest_batch.mjs record --state <file> --n <n> (--output <file> | --error | --closed)
 //   node quest_batch.mjs relaunch --state <file> --n <n> --run-stamp <stamp> --started-at <iso> --now <iso>
 //                        --plan-sha <hex> --answers defaults|none --launch-dir <dir>
@@ -28,9 +28,10 @@
 // record prints { n, kind, result, line, pr, early, output }, or { n, kind, closed } with --closed.
 // relaunch prints { n, kind, stop_after, launcher }.
 // Exit 0 on success, 2 on bad input or a failed write (one line on stderr).
-import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { checkOwn, writeAtomic } from './quest_files.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./quest.js', import.meta.url))
 const MARKER = '// ---- quest main ----'
@@ -214,15 +215,11 @@ export function nextStep(state) {
   // part of the limit, so a missed record no longer counts as zero. This is an estimate: the real share can be larger when some
   // issues have stopped, so the command must record every share.
   const maxUsd = budget.max_usd === undefined ? null : budget.max_usd
-  const maxAgents = budget.max_agents === undefined ? 500 : budget.max_agents
+  const maxAgents = agentsLimit(budget)
   // #165: the time left of the run is not split between workflows: each workflow gets the whole time left. The minutes of the issue
   // that earlier workflows used (use.minutes of each result, null counts as 0) are carried in used.quest.minutes.
-  const maxMinutes = budget.max_minutes === undefined ? null : budget.max_minutes
-  const gone = maxMinutes === null ? null : minutesBetween(state.started_at, state.now)
-  if (maxMinutes !== null && gone === null) throw new Error('next needs valid --started-at and --now when budget.max_minutes is set')
-  const leftMinutes = maxMinutes === null || gone === null ? null : Math.max(0, maxMinutes - gone)
-  const parts = Math.max(1, issues.length)
-  const equal = { usd: maxUsd === null ? null : maxUsd / parts, agents: Math.floor(maxAgents / parts) }
+  const leftMinutes = minutesLeft(budget, state.started_at, state.now, 'next needs valid --started-at and --now when budget.max_minutes is set')
+  const equal = equalShare(budget, issues.length)
   const running = flows.filter(f => f.status === 'running').map(f => {
     const s = f.share || {}
     return { usd: Number.isFinite(s.usd) ? s.usd : equal.usd, agents: Number.isFinite(s.agents) ? s.agents : equal.agents }
@@ -237,14 +234,35 @@ export function nextStep(state) {
   start.forEach((s, k) => {
     s.budget_share = { usd: leftUsd === null ? null : leftUsd / needing, agents: Math.floor(leftAgents / needing), minutes: leftMinutes }
     // The use of the earlier workflows of the same issue (each a delta, so the sum is the real count).
-    const mine = doneUse.filter(f => f.n === s.n)
-    s.used = { quest: { calls: mine.reduce((a, f) => a + (f.result.use.calls || 0), 0), usd: mine.length ? mine.reduce((a, f) => a + money(f.result.use.usd), 0) : null, minutes: mine.reduce((a, f) => a + (Number.isInteger(f.result.use.minutes) ? f.result.use.minutes : 0), 0) }, run: runUse }
+    s.used = { quest: useOf(doneUse.filter(f => f.n === s.n)), run: runUse }
     s.sweep = k === 0 && !flows.length
     s.trial_in = s.trial_in || null
   })
 
   const allDone = flows.length > 0 && flows.every(f => f.status === 'done')
   return { single: false, start, waits, done: allDone && start.length === 0 && pendingBuilds === 0 }
+}
+
+// The budget rules that next and relaunch share.
+const agentsLimit = budget => (set(budget.max_agents) ? budget.max_agents : 500)
+function equalShare(budget, issueCount) {
+  const parts = Math.max(1, issueCount)
+  return { usd: set(budget.max_usd) ? budget.max_usd / parts : null, agents: Math.floor(agentsLimit(budget) / parts) }
+}
+// The sum of the use of done flows (each result holds a delta).
+function useOf(done) {
+  return {
+    calls: done.reduce((a, f) => a + (f.result.use.calls || 0), 0),
+    usd: done.length ? done.reduce((a, f) => a + money(f.result.use.usd), 0) : null,
+    minutes: done.reduce((a, f) => a + (Number.isInteger(f.result.use.minutes) ? f.result.use.minutes : 0), 0),
+  }
+}
+// The whole minutes of the run that are left, or null with no limit.
+function minutesLeft(budget, startedAt, now, error) {
+  if (!set(budget.max_minutes)) return null
+  const gone = minutesBetween(startedAt, now)
+  if (gone === null) throw new Error(error)
+  return Math.max(0, budget.max_minutes - gone)
 }
 
 function sharedList(planned, o, appendOnly) {
@@ -277,6 +295,8 @@ export function buildArgs(state, entry, charter, contracts, pluginRoot) {
   const own = (k, fallback) => (set(entry[k]) ? entry[k] : set(issue[k]) ? issue[k] : fallback)
   const lastPlan = flows.filter(f => f.n === entry.n && f.result && f.result.result === 'planned').pop()
   const ids = [entry.plan_comment_ids, lastPlan && lastPlan.result.plan_comment_ids, issue.plan_comment_ids].find(x => Array.isArray(x) && x.length) || []
+  // A missing or wrong flag must not read as "not external": that would accept defaults for untrusted issue text.
+  if (run.accept_defaults === true && typeof issue.external !== 'boolean') throw new Error(`#${entry.n}: external must be true or false in the state file`)
   const external = issue.external === true
   const branches = (state.issues || []).filter(i => i.n !== entry.n).map(i => i.branch)
     .concat(flows.filter(f => f.n !== entry.n && f.result).map(f => f.result.branch))
@@ -329,13 +349,6 @@ export function launcherText(n, kind, args) {
   ].join('\n')
 }
 
-// A folder or a file that only this user can change. A symlink never passes.
-function checkOwn(path, what, kind) {
-  let s
-  try { s = lstatSync(path) } catch (e) { throw new Error(`${what} is missing: ${path}`) }
-  const right = kind === 'dir' ? s.isDirectory() : s.isFile()
-  if (!right || (process.getuid && s.uid !== process.getuid()) || (s.mode & 0o022) !== 0) throw new Error(`${what} is not private: ${path}`)
-}
 const real = p => { try { return realpathSync(p) } catch (e) { return null } }
 
 // Read the state of a batch for a subcommand that writes. Each check runs before the content of a file is read.
@@ -353,8 +366,6 @@ function openState(file, { files = false } = {}) {
       checkOwn(resolve(run[k]), `run.${k}`, 'file')
     }
   }
-  const root = state.plugin_root === undefined ? run.plugin_root : state.plugin_root
-  if (root !== undefined && real(root) !== real(PLUGIN_ROOT)) throw new Error('the state file names another plugin_root than the one of this helper')
   if (!Array.isArray(state.issues) || !state.issues.every(i => i && isNum(i.n))) throw new Error('state.issues needs a positive whole number n in each entry')
   if (!Array.isArray(state.flows)) state.flows = []
   if (!state.flows.every(f => f && isNum(f.n) && KINDS.includes(f.kind))) throw new Error('each entry of state.flows needs a whole number n and a known kind')
@@ -363,15 +374,6 @@ function openState(file, { files = false } = {}) {
   return state
 }
 
-// Write through a temporary file in the same folder, so a stopped call never leaves half a file.
-function writeAtomic(file, text) {
-  const tmp = join(dirname(file), `.${basename(file)}.${process.pid}.tmp`)
-  rmSync(tmp, { force: true })
-  try {
-    writeFileSync(tmp, text, { flag: 'wx', mode: 0o600 })
-    renameSync(tmp, file)
-  } finally { rmSync(tmp, { force: true }) }
-}
 const saveState = (file, state) => writeAtomic(resolve(file), JSON.stringify(state, null, 1) + '\n')
 
 // The state with the keys that next needs: budget and append_only come from the charter when the file has none.
@@ -380,7 +382,7 @@ function scheduleState(state, charterRaw, times) {
   return Object.assign({}, state, {
     budget: state.budget === undefined ? { max_usd: c.budget.max_usd, max_agents: c.budget.max_agents, max_minutes: c.budget.max_minutes } : state.budget,
     append_only: state.append_only === undefined ? c.batch.append_only : state.append_only,
-    started_at: times.startedAt === undefined ? state.run.started_at : times.startedAt,
+    started_at: state.run.started_at,
     now: times.now,
   })
 }
@@ -398,6 +400,8 @@ function launch(file, state, entries, { charter, contracts }, launchDir) {
   for (const { entry, args } of all) {
     const e = schedArgsError(args)
     if (e) throw new Error(`#${entry.n}: ${e}`)
+    // stack.json goes into the issue folder: check it before any write.
+    if (entry.kind === 'build' && args.issues[0].stack_on) checkOwn(join(state.run.work_dir, `issue-${entry.n}`), 'the issue folder', 'dir')
   }
   const dir = resolve(launchDir)
   checkOwn(dir, 'the launch folder', 'dir')
@@ -433,13 +437,13 @@ function launch(file, state, entries, { charter, contracts }, launchDir) {
   return flows.map(f => ({ n: f.n, kind: f.kind, stop_after: f.stop_after, launcher: f.launcher }))
 }
 
-function startCmd(file, { launchDir, now, startedAt, planOnly }) {
+function startCmd(file, { launchDir, now, planOnly }) {
   const state = openState(file, { files: true })
   if (planOnly && state.mode !== 'plan') throw new Error('--plan-only needs a state file with mode plan')
   const open = state.issues.find(i => { const f = lastFlow(state, i.n); return isEarly(f) && f.closed !== true })
   if (open) throw new Error(`#${open.n} has early questions: run relaunch, or record --closed`)
   const files = runFiles(state)
-  const step = nextStep(scheduleState(state, files.charter, { now, startedAt }))
+  const step = nextStep(scheduleState(state, files.charter, { now }))
   if (planOnly && step.start.some(s => s.kind !== 'plan' || s.stop_after !== 'plan')) throw new Error('--plan-only got a build entry: nothing more started')
   const start = step.single ? [] : launch(file, state, step.start, files, launchDir)
   return { single: step.single, start, waits: step.waits, done: step.done }
@@ -503,22 +507,16 @@ function relaunchCmd(file, n, { runStamp, startedAt, now, planSha, answers, laun
   const first = state.flows.find(f => f.n === n)
   const use = (first.result && first.result.use) || {}
   const done = state.flows.filter(f => f.status === 'done' && f.result && f.result.use)
-  const sum = k => done.reduce((a, f) => a + money(f.result.use[k]), 0)
-  const budget = sched.budget || { max_usd: null, max_agents: 500 }
-  const parts = Math.max(1, state.issues.length)
-  const share = first.share || { usd: set(budget.max_usd) ? budget.max_usd / parts : null, agents: Math.floor((set(budget.max_agents) ? budget.max_agents : 500) / parts) }
-  let minutes = null
-  if (set(budget.max_minutes)) {
-    const gone = minutesBetween(state.run.started_at, now)
-    if (gone === null) throw new Error('relaunch needs a valid run.started_at when budget.max_minutes is set')
-    minutes = Math.max(0, budget.max_minutes - gone)
-  }
+  const run = useOf(done)
+  const budget = sched.budget || {}
+  const share = first.share || equalShare(budget, state.issues.length)
+  const minutes = minutesLeft(budget, state.run.started_at, now, 'relaunch needs a valid run.started_at when budget.max_minutes is set')
   issue.run_stamp = runStamp
   issue.started_at = startedAt
   const parallel = state.mode === 'parallel'
   const entry = {
     n, kind: parallel ? 'full' : 'plan', stop_after: parallel ? null : 'plan', trial_in: null, sweep: false,
-    used: { quest: { calls: use.calls || 0, usd: set(use.usd) ? use.usd : null, minutes: Number.isInteger(use.minutes) ? use.minutes : 0 }, run: { calls: sum('calls'), usd: done.length ? sum('usd') : null } },
+    used: { quest: useOf(done.filter(f => f.n === n)), run: { calls: run.calls, usd: run.usd } },
     budget_share: { usd: set(share.usd) ? Math.max(0, share.usd - money(use.usd)) : null, agents: Math.max(0, (share.agents || 0) - (use.calls || 0)), minutes },
     plan_ready: { files: detail.files, kind: detail.kind, questions, plan_sha: planSha },
   }
@@ -563,13 +561,13 @@ function main(argv) {
       const file = need('--state')
       const issueN = () => { const v = need('--n'); if (!/^[1-9][0-9]*$/.test(v)) throw new Error('--n must be a positive whole number'); return Number(v) }
       let out
-      if (cmd === 'start') out = startCmd(file, { launchDir: need('--launch-dir'), now: need('--now'), startedAt: flag('--started-at'), planOnly: argv.includes('--plan-only') })
+      if (cmd === 'start') out = startCmd(file, { launchDir: need('--launch-dir'), now: need('--now'), planOnly: argv.includes('--plan-only') })
       else if (cmd === 'record') out = recordCmd(file, issueN(), { output: flag('--output'), error: argv.includes('--error'), closed: argv.includes('--closed') })
       else out = relaunchCmd(file, issueN(), { runStamp: need('--run-stamp'), startedAt: need('--started-at'), now: need('--now'), planSha: need('--plan-sha'), answers: need('--answers'), launchDir: need('--launch-dir') })
       console.log(JSON.stringify(out))
       return 0
     }
-    throw new Error('usage: quest_batch.mjs order --files <json> [--append-only <list>] [--mode <mode>] | next --state <file> [--started-at <iso>] [--now <iso>] [--plan-only] | start --state <file> --launch-dir <dir> --now <iso> [--started-at <iso>] [--plan-only] | record --state <file> --n <n> (--output <file> | --error | --closed) | relaunch --state <file> --n <n> --run-stamp <stamp> --started-at <iso> --now <iso> --plan-sha <hex> --answers defaults|none --launch-dir <dir>')
+    throw new Error('usage: quest_batch.mjs order --files <json> [--append-only <list>] [--mode <mode>] | next --state <file> [--started-at <iso>] [--now <iso>] [--plan-only] | start --state <file> --launch-dir <dir> --now <iso> [--plan-only] | record --state <file> --n <n> (--output <file> | --error | --closed) | relaunch --state <file> --n <n> --run-stamp <stamp> --started-at <iso> --now <iso> --plan-sha <hex> --answers defaults|none --launch-dir <dir>')
   } catch (e) {
     console.error(e.message)
     return 2
