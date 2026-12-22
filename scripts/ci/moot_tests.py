@@ -142,7 +142,7 @@ check("parse: an undated unreadable log does not hide a dated valid log", nb[0] 
 
 # quest.md names what the post step runs (text presence)
 qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
-for needle in ("quest_log.py\" merge", "quest_batch.mjs\" next", "stop_after", "stack_on", "Stacked on #", "baseRefName", "--head <baseRefName>", "retarget", "stack.json"):
+for needle in ("quest_log.py\" merge", "quest_batch.mjs\" start", "stop_after", "stack_on", "Stacked on #", "baseRefName", "--head <baseRefName>", "retarget", "stack.json"):
     check("quest.md names %s (#171)" % needle, needle.replace("\\", "") in qm or needle in qm)
 # the command passes the time left and the carried minutes into each workflow (#165)
 for needle in ("--started-at", "--now", "budget_share.minutes", "used.quest.minutes", "use.minutes"):
@@ -638,5 +638,8 @@ for name, path in (("a missing file", os.path.join(work, "none.json")), ("bad JS
 for bad_arg in ("nofile", "x=" + a1, "=" + a1, "1="):
     r = fcli(bad_arg)
     check("flags: a bad argument %r exits 2 and prints no path" % bad_arg.replace(a1, "F"), r.returncode == 2 and work not in r.stderr and r.stdout == "", r.stderr)
+
+j, raw = fjson("1=" + outf("f10.json", {"logs": ["[quest] " + fl("#1 ship"), "[quest] #1: a plain line"]}))
+check("flags: a line from a launcher loses its [quest] prefix (#346)", j.get("flagged") == {"1": ["ship"]} and j.get("no_issue") == [], raw)
 
 sys.exit(1 if fails else 0)

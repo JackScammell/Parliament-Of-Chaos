@@ -918,7 +918,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 
 The command itself skips an issue before the script starts, with `closed`,
 `untrusted-author`, `ambiguous-branch`, `pr-by-other`, `plan-draft-waiting`,
-`folder-not-private`, `already-running`, `no-open-pr` (with `--sync-only`) or `past-plan` (with `--plan-only`). Each result line ends with the next step for a person. The
+`folder-not-private`, `issue-file-refused`, `issue-read-failed`, `already-running`, `no-open-pr` (with `--sync-only`) or `past-plan` (with `--plan-only`). Each result line ends with the next step for a person. The
 quest summary at the start of the run lists these skips too.
 
 The command also makes one stop after run 1, not before the script starts: `plan-changed`. The plan
@@ -1189,6 +1189,35 @@ a fast plan can wait for the slowest plan. After that:
   workflow gets an equal part of what is left and not held by running workflows, so the total never goes above the limit.
 - Full app trials take a lock (see `docs/trial.md`, "The lock"), so two quests never use the one trial address at the same time.
 
+**How a workflow starts** (#346). `quest_batch.mjs start` and `relaunch` build the args of each workflow from the batch
+state file and write one small script, the launcher, for each workflow. The command starts the launcher, and the
+launcher starts `quest.js` with its args. `record` writes each result back to the state file, so the session copies
+nothing by hand. A log line from a launcher has the prefix `[quest] `; `quest_log.py flags` removes it.
+
+| Path | Result |
+|---|---|
+| Launcher in the session scratchpad folder | accepted (batch of 21 Dec 2026) |
+| `quest.js` in the plugin folder, from a launcher | accepted (batch of 21 Dec 2026) |
+| `quest.js` in the plugin folder, direct call | accepted (10 to 22 Dec 2026) |
+| A file in the quest work folder | refused, nine times (21 Dec 2026) |
+| A script as text in `script` | accepted (4 to 16 Dec 2026), with no second script in it |
+| Launcher text in `script`, which starts `quest.js` | not tried |
+
+When the tool refuses a launcher path, the command passes the text of the launcher as `script`. When the tool cannot
+read the plugin folder, the quest stops and asks for `/add-dir <plugin root>/src/workflows`.
+
+To try the last row of the table, pass this text as `script`, with the real plugin root. It costs nothing, because
+`quest.js` refuses `version: 1` before it starts an agent:
+
+```js
+export const meta = { name: 'quest-0-try', description: 'Check that launcher text can start quest.js', phases: [{ title: 'Quest' }] }
+const QUEST_ARGS = JSON.parse('{"version":1}')
+return await workflow({ scriptPath: '<plugin root>/src/workflows/quest.js' }, QUEST_ARGS)
+```
+
+The expected result has `error: 'args must be the version-2 object from /chaos:quest ...'` and `quests: []`. A path
+error means that the fallback does not work.
+
 
 ## Agent, cost and time limits
 
@@ -1255,7 +1284,7 @@ Each limit counts one run of the command. A local `--charter` file can change th
 - **The time limits (#165).** The script has no clock. The time comes only from the `started_at`
   and `at` stamps that the stage agents return (the plan loop clock moves only when another agent
   returns a stamp; reviewers return none). The run clock starts at the run stamp, or at the first
-  stamp when that is earlier. In a workflow of a batch it starts at the first stamp of that workflow, because the time left was measured at launch; the lines still show the minutes of the run. When the run stamp is not valid and a time limit is set, the run gives one warning and the run clock starts at the first stamp. A stamp that ends before it starts, or that is more than a day from the clock, is ignored with one warning. The first stamp of a batch workflow has no clock yet, so the quest compares it with the run stamp and ignores it when it is more than 7 days away. `quest_batch.mjs next` stops with exit 2 when `budget.max_minutes` is set and `--started-at` or `--now` is not a time. The clock of one issue starts at the first agent of that issue: the
+  stamp when that is earlier. In a workflow of a batch it starts at the first stamp of that workflow, because the time left was measured at launch; the lines still show the minutes of the run. When the run stamp is not valid and a time limit is set, the run gives one warning and the run clock starts at the first stamp. A stamp that ends before it starts, or that is more than a day from the clock, is ignored with one warning. The first stamp of a batch workflow has no clock yet, so the quest compares it with the run stamp and ignores it when it is more than 7 days away. `quest_batch.mjs next`, `start` and `relaunch` stop with exit 2 when `budget.max_minutes` is set and `--started-at` or `--now` is not a time. The clock of one issue starts at the first agent of that issue: the
   time that an issue waits behind another issue does not count for `budget.max_minutes_per_quest`,
   but it does count for `budget.max_minutes`. With one workflow for each issue, the command gives
   each workflow the run time that is left (`budget_share.minutes`) and the minutes that the issue
@@ -1320,11 +1349,14 @@ work.
 - **Stacked pull requests.** The command itself stacks nothing. The quest decides from the
   real plan files: an issue that shares a file with one earlier issue is stacked on it
   (see [Stacked branches](#stacked-branches-171)).
-- **Files.** The planned files come from a trusted quest plan comment. For an
+- **Files.** The planned files come from a trusted quest plan comment, which
+  `dungeon.py files` reads (#346). A posted plan ends its first comment with a line
+  `<!-- chaos:quest files [...] -->`. For an older plan, `dungeon.py` reads the paths
+  under the heading "Files" of the Technical detail parts. When both give nothing, or for an
   issue without a plan, one agent (`chaos:system-architect`) guesses the files
   from the issue text and the file list. Its definition allows only `Read`, `Grep` and `Glob`, and disallows the shell, the
   edit tools and the web tools (`WebFetch`, `WebSearch`). MCP tools stay out of its reach. That is the cost: one
-  agent for each selected issue without a plan.
+  agent for each selected issue with no file list.
 
 ## Quest log
 
@@ -1686,14 +1718,14 @@ that skips all permission checks.**
 
 | Where | Commands | Narrow allow rules |
 |---|---|---|
-| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `git ls-remote --heads origin`, `mkdir -m 700 -p`, `find <dir> -maxdepth 0 -perm …` (the issue folder check), `date -u`, `rm -f <lock>` and the lock write `( set -C; printf … > <lock> )`, and the session name `bash <plugin root>/src/hooks/name_session.sh --set …` and `--clear …`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)`, `Bash(bash /<absolute plugin root>/src/hooks/name_session.sh:*)` |
+| Preflight (main session) | `gh repo view`, `gh issue view`, `gh api repos/<owner>/<repo>/issues/<n>`, `gh pr list`, `gh api user`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `python3 <plugin>/src/workflows/quest_contracts.py` (reads the contracts), `git ls-remote --heads origin`, `gh issue view … \| node <plugin>/src/workflows/quest_issue.mjs …` (writes only `issue.json` in an `issue-<n>` folder), `mkdir -m 700 -p`, `find <dir> -maxdepth 0 -perm …` (the issue folder check), `date -u`, `rm -f <lock>` and the lock write `( set -C; printf … > <lock> )`, and the session name `bash <plugin root>/src/hooks/name_session.sh --set …` and `--clear …`; after the run, for the fallback log: `claude --version` (piped to `awk`), `mkdir -p`, `date -u` and `jq` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(git ls-remote:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_issue.mjs:*)`, `Bash(bash /<absolute plugin root>/src/hooks/name_session.sh:*)` |
 | Plan stage | `gh issue comment <n> --body-file` | `Bash(gh issue comment:*)` |
 | Worktrees and builds | `git worktree add`, `git worktree list`, `git -C <worktree> diff`, `git -C <worktree> commit`, the repository's check commands | `Bash(git worktree:*)`, plus one rule for each check command |
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list` (the run count command starts with variable values and a `gh pr view`, so in manual permission mode `Bash(gh run list:*)` does not cover it and the run can ask the person), `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count, file list and CI checks, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr view:*)`, `Bash(gh pr merge:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
-| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py merge …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py flags …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py flags:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
+| Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py merge …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py flags …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py flags:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs start:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs record:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs relaunch:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
 | `/chaos:dungeon-master` | `gh repo view`, `gh api user`, `gh api -X GET repos/<owner>/<repo>/issues`, `gh issue view`, `gh pr list`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-tree`, `python3 <plugin>/src/dungeon/dungeon.py …` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(python3 /<absolute plugin root>/src/dungeon/dungeon.py:*)` |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
@@ -1701,6 +1733,9 @@ that skips all permission checks.**
 | Checklist issue (ticked follow-ups, `/chaos:log-notes`; the quest also runs `notes_checklist.py`) | `gh issue list`, `gh issue create`, `gh issue edit --body-file`, `gh api` for the follow-ups comment, `gh pr view`, `gh api user`, `gh api graphql` (the threads read), `gh label list`, `python3 <plugin>/src/notes/notes_checklist.py --in …` | `Bash(gh issue create:*)`, `Bash(python3 /<absolute plugin root>/src/notes/notes_checklist.py:*)`. Answer the prompt for `gh issue edit`: an allow rule lets the agent edit any issue in the repository. |
 | Trial | `bash <plugin root>/src/trial/trial.sh …`, `bash <plugin root>/src/trial/pictures.sh …` (mode `full`: `gh release view`, `gh release upload`, `gh release delete-asset`, `gh release create`) | `Bash(bash /<absolute plugin root>/src/trial/trial.sh:*)`, `Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*)`: pin the rule to the absolute path, never to a relative `trial.sh` |
 
+- The batch helper writes files (#346). `quest_batch.mjs start` and `relaunch` write launchers in the `--launch-dir`
+  folder and the state file. `start` also writes `stack.json` in the issue folder of a stacked child. `record` writes only
+  the state file.
 - The ward pass also runs `gh api` (the charter read and the duplicate read). No `gh api`
   rule is listed, on purpose: a broad `Bash(gh api:*)` rule is too wide. The same holds
   for `gh issue edit`: it is a rare fallback, so the person answers its prompt. Answer those

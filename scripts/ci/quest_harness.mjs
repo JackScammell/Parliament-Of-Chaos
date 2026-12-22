@@ -648,7 +648,7 @@ const docsPara = docsRaw.slice(docsRaw.indexOf('The command itself skips an issu
 const docsTokens = new Set([...docsPara.slice(0, docsPara.indexOf('Each result line')).matchAll(new RegExp('`(' + SKIP_TOKEN + ')`', 'g'))].map(m => m[1]))
 const same = (x, y) => x.size === y.size && [...x].every(t => y.has(t))
 const diff = (x, y) => [...x].filter(t => !y.has(t))
-check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 9 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 9) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
+check('Step 7b item 6 skip tokens: equal to the result lines in steps 3-5 and to docs/quest.md', resultTokens.size === 11 && looseLines.every(l => resultLine.test(l)) && same(resultTokens, item6Tokens) && same(resultTokens, docsTokens), `count=${resultTokens.size} (expected 11) results=[${[...resultTokens]}] item6=[${[...item6Tokens]}] docs=[${[...docsTokens]}] missing-in-item6=[${diff(resultTokens, item6Tokens)}] missing-in-docs=[${diff(resultTokens, docsTokens)}] unanchored=[${looseLines.filter(l => !resultLine.test(l)).length}]`)
 // Step 4.1 runs in the main session, so the harness reads its text.
 const quest1 = questRaw.slice(questRaw.indexOf('### Step 4'), questRaw.indexOf('### Step 5'))
 check('quest.md step 4.1: draft plan rules name the flag, the exact marker, the reply, the skip token and --dry-run', ['--accept-plan', P.PLAN_DRAFT_MARK, '/accept-plan', 'plan-draft-waiting', 'Skip this post with `--dry-run`'].every(t => quest1.includes(t)))
@@ -6336,7 +6336,7 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
     check('#319 two bot rounds: after false the next note holds both files, after true only the new one', p2(t1).includes(`${NOTE} ${GATE}, LEXICON.md`) && p2(t3).includes(`${NOTE} LEXICON.md`) && !p2(t3).includes(GATE), [p2(t1).slice(0, 0), p2(t3).includes(GATE)])
     check('#319 two bot rounds: the warning of round 1 is replaced, not doubled; a true read-back removes it', warnOf(t1).length === 1 && /gate\.yml, LEXICON\.md/.test(warnOf(t1)[0]) && warnOf(t2).length === 0 && warnOf(t3).length === 0, [warnOf(t1), warnOf(t2), warnOf(t3)])
     const tx = questRaw.replace(/\s+/g, ' ')
-    check('#319 command: step 8 copies sync_resolved of the parent result into the child entry', tx.includes('`fetch_base`, `sync_resolved`, `pr`, `branch`, `defaults_unconfirmed` and `plan_comment_ids` of an entry') && tx.includes('`sync_resolved` = that of the parent result'))
+    check('#319 command: step 8 copies sync_resolved of the parent result into the child entry', tx.includes('The helper decides these rules and puts them in the args.') && tx.includes('`sync_resolved` = that of the parent result'))
   }])
   cases_.push(['#171 + #124: a LEXICON.md conflict in stackSync is a protected file', async () => {
     const r = await run([{ n: 1, base: 'issue-2-parent', stack_on: SO, plan_comment_ids: [5] }], {}, [[/stack: merge$/, STC(['LEXICON.md'])], [/stack: resolve$/, STR(['LEXICON.md'])]], { stop_after: 'ship' })
@@ -6659,6 +6659,20 @@ cases_.push(['#345: plan fixers and counts', async () => {
     check(`#345 ${name}: a count above the list stays open`, r.q(1).result === 'needs-answers' && r.q(1).detail.open_questions === 1 && r.q(1).line.includes('used the default: 2') && r.q(1).answers_body.startsWith(MARK345(2)), [r.q(1).line, r.q(1).detail])
   }
 }])
+cases_.push(['#346: the plan post file line, and the args of the batch helper', async () => {
+  const PLAN346 = { files: ['src/a.js'], open_questions: 0, kind: 'code' }
+  const line = '<!-- chaos:quest files ["src/a.js"] -->'
+  const post = async files => (await run(ONE, {}, [[/plan: planner$/, Object.assign({}, PLAN346, { files })], POST345], { stop_after: 'plan' })).find(/plan: post$/).prompt
+  check('#346 plan post: comment 1 ends with the exact file line', (await post(['src/a.js'])).includes(`The last line of comment 1 is exactly ${line}`))
+  check('#346 plan post: an empty list or a bad path gives no line', !(await post([])).includes('chaos:quest files') && !(await post(['a b'])).includes('chaos:quest files'))
+  const draft = await run(ONE, {}, [[/plan: planner$/, Object.assign({}, PLAN346, { files: ['src/a.js'] })], [/plan r\d+: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap', where: { file: 'src/a.js', line: 1 } }] }]])
+  check('#346 plan post: a draft plan has no file line', draft.has(/plan: draft$/) && !draft.find(/plan: draft$/).prompt.includes('chaos:quest files'), draft.calls.map(c => c.label))
+  const { buildArgs } = await import('../../src/workflows/quest_batch.mjs')
+  const state = { run: { repo: 'o/r', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900', plan_base_sha: PBS, ask_early: false, call_usd: null }, mode: 'default', issues: [{ n: 1, title: 't', url: '', accepted_defaults: 0 }], flows: [] }
+  const args = buildArgs(state, { n: 1, kind: 'plan', stop_after: 'plan', used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null } }, budget_share: { usd: null, agents: 500, minutes: null }, sweep: true }, {}, CC(), '/tmp/plugin')
+  const r = await run(ONE, {}, [[/plan: planner$/, PLAN346], POST345], { main: undefined, ...args })
+  check('#346 quest.js takes the args of buildArgs: no error and no warning about args', !r.res.error && r.q(1).result === 'planned' && !r.res.warnings.some(w => /args\./.test(w)), [r.res.error, r.res.warnings, r.q(1)])
+}])
 cases_.push(['#345: start at Capture and relaunch', async () => {
   const CAPI = [{ n: 1, external: false, plan_comment_ids: [111] }]
   const a = await run(CAPI, {}, [CAP345(Q226)], PLAN345)
@@ -6779,7 +6793,7 @@ cases_.push(['#345: the command text', async () => {
   const s1 = part('### Step 1', '### Step 2 ')
   check('#345 command: Step 1 stops', s1.includes('Use `--accept-defaults` only with `--plan-only`.') && s1.includes('Use `--plan-only` without `--sequential`, `--parallel` or `--sync-only`.'))
   const s8 = part('### Step 8', '### Step 9')
-  for (const want of ['accept_defaults: false,', 'external: false,', 'accepted_defaults', "mode: 'plan'", '`--plan-only` to every `quest_batch.mjs next` call', 'got a build entry: nothing more started.', '`--plan-only` started nothing.', 'With `--accept-defaults`, send `ask_early: false`', 'send `accept_defaults: false` and print `#<n>: defaults not accepted (external issue).`']) check(`#345 command Step 8: ${want}`, s8.includes(want))
+  for (const want of ['accept_defaults: false,', 'external: false,', 'accepted_defaults', "mode: 'plan'", '`--plan-only` to every `quest_batch.mjs start` call', 'got a build entry: nothing more started.', '`--plan-only` started nothing.', 'With `--accept-defaults`, send `ask_early: false`', 'send `accept_defaults: false` and print `#<n>: defaults not accepted (external issue).`']) check(`#345 command Step 8: ${want}`, s8.includes(want))
   check('#345 command: Step 7c leaves out the inquisition', part('### Step 7c', '### Step 8').includes('no inquisition (--accept-defaults)'))
   const s4 = part('### Step 4', '### Step 5')
   check('#345 command: Step 4 past-plan rule', s4.includes('has a branch or a pull request (any state)') && s4.includes('Do not read `stack.json` in this mode'))

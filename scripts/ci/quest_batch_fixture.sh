@@ -4,7 +4,8 @@
 #
 # The batch schedule of /chaos:quest as pure functions: which issue is the parent of which, and which
 # workflows start after each result. A replay of a 3-issue batch with fixed workflow results checks the
-# start order. Needs node.
+# start order. #346: start, record, relaunch and quest_issue.mjs on made-up data in temporary folders.
+# Needs node and python3.
 # ============================================================================
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -12,7 +13,7 @@ command -v node >/dev/null 2>&1 || { echo "ERROR: node is needed for the batch f
 node --input-type=module - "$ROOT/src/workflows/quest_batch.mjs" <<'JS'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, symlinkSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 const path = process.argv[2]
@@ -302,6 +303,312 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   check('next CLI: --plan-only with mode plan', ok.status === 0 && JSON.parse(ok.stdout).done === true, ok)
   const old = cli(st(issues3, done, { mode: undefined }))
   check('next CLI: a missing mode without the flag runs the default schedule', old.status === 0 && JSON.parse(old.stdout).start.length > 0, old)
+}
+// ---- #346: start, record, relaunch and quest_issue.mjs ----
+{
+  const root = join(dirname(path), '..', '..')
+  const PLUGIN_QUEST = realpathSync(join(dirname(path), 'quest.js'))
+  const pluginRoot = realpathSync(root)
+  const CONTRACTS = JSON.parse(spawnSync('python3', [join(dirname(path), 'quest_contracts.py'), root], { encoding: 'utf8' }).stdout)
+  const CHARTER = { budget: { max_usd: 60, max_agents: 300, max_minutes: 240 }, batch: { append_only: ['docs/log.md'] } }
+  const USD = { builder: 1, review: 2, mechanics: 3, wait: 4, read: 5 }
+  const T0 = '2026-01-01T09:00:00Z'
+  const NOW = '2026-01-01T09:30:00Z'
+  const tmps = []
+  const J = JSON.stringify
+  const read = p => readFileSync(p, 'utf8')
+  const batch = (issues, extra = {}, run = {}) => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), 'qb346-')))
+    tmps.push(top)
+    const work = join(top, 'work'), launchDir = join(top, 'launch'), state = join(work, 'batch.json')
+    for (const d of [work, launchDir, ...issues.map(i => join(work, `issue-${i.n}`))]) mkdirSync(d, { mode: 0o700, recursive: true })
+    issues = issues.map(i => Object.assign({ external: false }, i))
+    const put = (name, value) => { const p = join(work, name); writeFileSync(p, typeof value === 'string' ? value : J(value), { mode: 0o600 }); chmodSync(p, 0o600); return p }
+    const runArgs = Object.assign({ repo: 'o/r', repo_path: '/src/r', base: 'trunk', work_dir: work, run_stamp: '20260101T0900', started_at: T0, plan_base_sha: H('a'), ask_early: true, accept_defaults: true, call_usd: USD, charter_file: put('charter.json', CHARTER), contracts_file: put('contracts.json', CONTRACTS) }, run)
+    put('batch.json', Object.assign({ run: runArgs, mode: 'default', issues, flows: [] }, extra))
+    const cli = (cmd, ...flags) => {
+      const r = spawnSync('node', [path, cmd, '--state', state, ...flags], { encoding: 'utf8' })
+      let out = null
+      try { out = JSON.parse(r.stdout) } catch (e) { out = null }
+      return { status: r.status, out, err: r.stderr }
+    }
+    let outputs = 0
+    const b = {
+      work, launchDir, state, put, cli,
+      load: () => JSON.parse(read(state)),
+      edit: fn => { const s = JSON.parse(read(state)); fn(s); writeFileSync(state, J(s)) },
+      start: (...f) => cli('start', '--launch-dir', launchDir, '--now', NOW, ...f),
+      // a task output file in the shape of a launcher run (wrapped, with a logs list)
+      output: (quest, wrap = true) => { const result = { version: 2, warnings: [], quests: [quest] }; return put(`out-${outputs++}.json`, wrap ? { summary: 's', logs: ['[quest] #1: note'], result } : result) },
+      record: (n, quest, wrap) => cli('record', '--n', String(n), '--output', b.output(quest, wrap)),
+      relaunch: (n, answers, f = {}) => cli('relaunch', '--n', String(n), '--run-stamp', f.stamp || '20260101T1000', '--started-at', '2026-01-01T10:00:00Z', '--now', f.now || '2026-01-01T10:00:00Z', '--plan-sha', f.sha || H('c'), '--answers', answers, '--launch-dir', launchDir),
+      launchers: () => readdirSync(launchDir).sort(),
+    }
+    return b
+  }
+  const AsyncFn = Object.getPrototypeOf(async () => {}).constructor
+  const runLauncher = async file => {
+    const calls = []
+    await new AsyncFn('workflow', read(file).replace('export const meta', 'const meta'))(async (ref, args) => { calls.push({ ref, args }); return {} })
+    return calls
+  }
+  const argsOf = async file => (await runLauncher(file))[0].args
+  const sorted = v => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v)
+  const same = (a, b) => J(sorted(a)) === J(sorted(b))
+  const diff = (got, want) => Object.keys(want).filter(k => !same(got[k], want[k])).map(k => [k, got[k]])
+
+  const trial = { status: 'skipped', skipped: true, head: H('1'), skip_reason: 'no-checks', flaky: 0, line_ok: true }
+  const nasty = 'a "b" \'c\' `d` ${x}\n*/ }); process.exit(1) // \u2028'
+  const one = { n: 1, start: 'plan', title: nasty, url: 'u1', plan_rev: 2, plan_parts: 3, answers: [{ question: 'q', answer: 'a' }], external: false, accepted_defaults: 2 }
+  const two = { n: 2, start: 'plan', title: 'two', url: 'u2', external: true, accepted_defaults: null }
+  const base = (b, issue) => Object.assign({ version: 2, repo: 'o/r', repo_path: '/src/r', base: 'trunk', work_dir: b.work, run_stamp: '20260101T0900', plan_base_sha: H('a'), plugin_root: pluginRoot, charter_raw: CHARTER, contracts: CONTRACTS, ask_early: true, sequential: false, parallel: false, accept_defaults: false, sync_only: false, call_usd: USD, issues: [issue], trial_in: null, sweep: false })
+  const issueArgs = o => Object.assign({ plan_comment_ids: [], plan_rev: null, plan_parts: null, branch: null, pr: null, pr_state: null, answers: [], plan_ready: null, base: null, stack_on: null, overlaps: null, fetch_base: false, sync_resolved: [], external: false, accepted_defaults: null, defaults_unconfirmed: false }, o)
+  const ONE_ARGS = { n: 1, title: nasty, url: 'u1', plan_rev: 2, plan_parts: 3, answers: one.answers, accepted_defaults: 2 }
+
+  // a full replay with only start and record
+  const b = batch([one, two])
+  const s1 = b.start()
+  const st1 = b.load()
+  check('start: two plan launchers, two running flows with shares, mode 0600', s1.status === 0 && s1.out.single === false && b.launchers().length === 2 && st1.flows.every(f => f.status === 'running' && f.share.usd === 30 && f.share.agents === 150 && f.share.minutes === 210) && s1.out.start.every(e => (statSync(e.launcher).mode & 0o777) === 0o600) && (statSync(b.state).mode & 0o777) === 0o600, [s1, st1.flows])
+  check('start: no args in the output', !J(s1.out).includes('charter'), s1.out)
+  for (const e of s1.out.start) {
+    const text = read(e.launcher)
+    const meta = new Function(`return ${text.split('\n')[0].replace('export const meta = ', '')}`)()
+    check('launcher: starts with meta that has a name, a description and phases', text.startsWith('export const meta = {') && !!meta.name && !!meta.description && meta.phases.length > 0, meta)
+  }
+  const calls = await runLauncher(s1.out.start[0].launcher)
+  const wantPlan = Object.assign(base(b, issueArgs(ONE_ARGS)), { accept_defaults: true, stop_after: 'plan', sweep: true, used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null } }, budget_share: { usd: 30, agents: 150, minutes: 210 }, batch_branches: [] })
+  check('launcher: one call of the plugin quest.js with the plan args; the title stays text', calls.length === 1 && calls[0].ref.scriptPath === PLUGIN_QUEST && same(calls[0].args, wantPlan), [calls.length, diff(calls[0].args, wantPlan)])
+  const questMd = read(join(root, 'commands', 'quest.md'))
+  const block = questMd.slice(questMd.indexOf('```js\n{\n  version: 2'))
+  const lines = block.slice(0, block.indexOf('\n```', 5)).split('\n')
+  const bare = l => {
+    let out = l.replace(/\/\/.*$/, '').replace(/\/\*.*?\*\//g, '').replace(/'[^']*'/g, "''")
+    for (let prev = ''; prev !== out;) { prev = out; out = out.replace(/\[?\{[^{}]*\}\]?/g, '0') }
+    return out
+  }
+  const keys = text => [...text.matchAll(/(?:^\s*|, )([a-z_]+):/gm)].map(m => m[1])
+  const topKeys = keys(lines.filter(l => /^  [a-z_]+:/.test(l)).map(bare).join('\n'))
+  const issueText = lines.slice(lines.indexOf('  issues: [{') + 1, lines.indexOf('  }],')).map(bare).join('\n')
+  const issueKeys = keys(issueText)
+  check('key parity: the args keys are the keys of the step 8 args block', same(Object.keys(calls[0].args).sort(), topKeys.sort()) && same(Object.keys(calls[0].args.issues[0]).sort(), issueKeys.sort()), [topKeys, issueKeys])
+
+  const planRes = (n, ids, use) => ({ n, result: 'planned', files: ['a.js', 'docs/log.md'], plan_comment_ids: ids, branch: `fix/${n}`, use, log: { big: 1 }, ward: [1] })
+  const rec = b.record(1, planRes(1, [11], { calls: 10, usd: 2, minutes: 5 }))
+  const f0 = b.load().flows[0]
+  check('record: a wrapped output; the result is reduced and the output file is named', rec.status === 0 && rec.out.result === 'planned' && rec.out.early === false && f0.status === 'done' && !('log' in f0.result) && !('ward' in f0.result) && f0.output.endsWith('out-0.json'), [rec, f0])
+  check('record: a bare output', b.record(2, planRes(2, [22], { calls: 20, usd: 4, minutes: null }), false).status === 0)
+
+  const s2 = b.start()
+  check('replay: the parent builds with stop_after ship', J(s2.out.start.map(e => [e.n, e.kind, e.stop_after])) === J([[1, 'build', 'ship']]), s2)
+  b.record(1, { n: 1, result: 'shipped', pr: 101, branch: 'fix/1', head: H('1'), round_limit: false, trial, use: { calls: 30, usd: 6, minutes: 7 }, sync_resolved: ['.github/x.yml'], defaults_unconfirmed: true })
+  // a bad stack_on of one entry stops the whole call before any write
+  const good = read(b.state), had = b.launchers()
+  b.edit(s => { s.issues[0].stack_on = { pr: 0 } })
+  const badState = read(b.state)
+  const bad = b.start()
+  check('start: one bad entry of two -> exit 2, no launcher, no stack.json, the state byte for byte the same', bad.status === 2 && read(b.state) === badState && same(b.launchers(), had) && !existsSync(join(b.work, 'issue-2', 'stack.json')), bad)
+  writeFileSync(b.state, good)
+  // stack.json cannot be written: the call removes its launchers, and the next call works
+  const stack = join(b.work, 'issue-2', 'stack.json')
+  mkdirSync(stack)
+  const blocked = b.start()
+  check('start: a stack.json that cannot be written -> exit 2, no new launcher, the state the same', blocked.status === 2 && read(b.state) === good && same(b.launchers(), had), [blocked, b.launchers()])
+  rmSync(stack, { recursive: true })
+  // a later write fails: an earlier stack.json gets its old text back
+  writeFileSync(stack, 'old stack', { mode: 0o600 })
+  const second = join(b.launchDir, 'quest-20260101T0900-1-bot-4.js')
+  mkdirSync(second)
+  const restored = b.start()
+  check('start: a later write fails -> exit 2, the earlier stack.json is back and the state the same', restored.status === 2 && read(stack) === 'old stack' && read(b.state) === good, [restored, read(stack)])
+  rmSync(second, { recursive: true })
+  rmSync(stack)
+  // the issue folder of a stacked child must be private
+  const childDir = join(b.work, 'issue-2')
+  renameSync(childDir, `${childDir}.real`)
+  symlinkSync(`${childDir}.real`, childDir)
+  const linkedDir = b.start()
+  check('start: a symlink as the issue folder of a stacked child -> exit 2, no write', linkedDir.status === 2 && linkedDir.err.includes('the issue folder') && read(b.state) === good && same(b.launchers(), had) && !existsSync(join(childDir, 'stack.json')), linkedDir)
+  rmSync(childDir)
+  renameSync(`${childDir}.real`, childDir)
+  // an orphan at the expected name is replaced
+  writeFileSync(join(b.launchDir, 'quest-20260101T0900-2-build-3.js'), 'old')
+  const s3 = b.start()
+  check('replay: after the cause is removed, the child build and the parent bot start', s3.status === 0 && J(s3.out.start.map(e => [e.n, e.kind])) === J([[2, 'build'], [1, 'bot']]) && read(s3.out.start[0].launcher).startsWith('export const meta'), s3)
+  check('replay: stack.json of the child', same(JSON.parse(read(stack)), { n: 1, pr: 101, branch: 'fix/1', head: H('1') }))
+  const wantChild = Object.assign(base(b, issueArgs({ n: 2, title: 'two', url: 'u2', external: true, plan_comment_ids: [22], base: 'fix/1', stack_on: { n: 1, pr: 101, branch: 'fix/1', head: H('1'), shared: ['a.js'] } })), { stop_after: null, used: { quest: { calls: 20, usd: 4, minutes: 0 }, run: { calls: 60, usd: 12 } }, budget_share: { usd: 24, agents: 120, minutes: 210 }, batch_branches: ['fix/1'] })
+  const wantBot = Object.assign(base(b, issueArgs(Object.assign({}, ONE_ARGS, { plan_comment_ids: [11], branch: 'fix/1', pr: 101, pr_state: 'OPEN', sync_resolved: ['.github/x.yml'], defaults_unconfirmed: true }))), { stop_after: null, used: { quest: { calls: 40, usd: 8, minutes: 12 }, run: { calls: 60, usd: 12 } }, budget_share: { usd: 24, agents: 120, minutes: 210 }, trial_in: trial, batch_branches: ['fix/2'] })
+  const child = await argsOf(s3.out.start[0].launcher), bot = await argsOf(s3.out.start[1].launcher)
+  check('launcher: the stacked build args', same(child, wantChild), diff(child, wantChild))
+  check('launcher: the bot args', same(bot, wantBot), diff(bot, wantBot))
+  b.record(1, { n: 1, result: 'merged', use: { calls: 1, usd: 1 } })
+  b.record(2, { n: 2, result: 'shipped', pr: 102, branch: 'fix/2', head: H('2'), round_limit: false, trial, use: { calls: 1, usd: 1 } })
+  const s4 = b.start()
+  b.record(2, { n: 2, result: 'handed-over', use: { calls: 1, usd: 0 } })
+  const s5 = b.start()
+  check('replay: the order of the flows, and done at the end', s4.status === 0 && s5.out.done === true && J(b.load().flows.map(f => `${f.n}:${f.kind}`)) === J(['1:plan', '2:plan', '1:build', '2:build', '1:bot', '2:bot']), [s4, s5])
+
+  // resumed, and full with --parallel
+  const p = batch([{ n: 3, start: 'review', branch: 'fix/3', base: 'rel', overlaps: 9, fetch_base: true, external: false, accepted_defaults: 0 }, { n: 4, start: 'plan' }], { mode: 'parallel' })
+  const ps = p.start()
+  const res = await argsOf(ps.out.start[0].launcher), full = await argsOf(ps.out.start[1].launcher)
+  const pShared = { parallel: true, stop_after: null, used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null } }, budget_share: { usd: 30, agents: 150, minutes: 210 } }
+  const wantRes = Object.assign(base(p, issueArgs({ n: 3, title: '', url: '', branch: 'fix/3', base: 'rel', overlaps: 9, fetch_base: true, accepted_defaults: 0 })), pShared, { sweep: true, batch_branches: [] })
+  const wantFull = Object.assign(base(p, issueArgs({ n: 4, title: '', url: '' })), pShared, { batch_branches: ['fix/3'] })
+  check('launcher: resumed and full --parallel args', ps.out.start.map(e => e.kind).join() === 'resumed,full' && same(res, wantRes) && same(full, wantFull), [diff(res, wantRes), diff(full, wantFull)])
+  // a launcher that a flow names is never replaced
+  p.edit(s => { s.flows = [{ n: 9, kind: 'plan', status: 'done', result: {}, launcher: join(p.launchDir, 'quest-20260101T0900-3-resumed-1.js') }] })
+  const kept = read(p.state)
+  const namedPath = join(p.launchDir, 'quest-20260101T0900-3-resumed-1.js')
+  writeFileSync(namedPath, 'keep')
+  const named = p.start()
+  check('start: a launcher that a flow names is never replaced', named.status === 2 && named.err.includes('already names the launcher') && read(namedPath) === 'keep' && read(p.state) === kept, named)
+
+  // the state file cannot be saved after the launchers are written
+  if (process.getuid && process.getuid() !== 0) {
+    const s = batch([{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }])
+    const before = read(s.state)
+    chmodSync(s.work, 0o500)
+    const failed = s.start()
+    chmodSync(s.work, 0o700)
+    check('start: a state file that cannot be saved -> exit 2, no launcher, the state the same', failed.status === 2 && s.launchers().length === 0 && read(s.state) === before, [failed, s.launchers()])
+    check('start: after that cause is removed, it starts', s.start().status === 0 && s.launchers().length === 2)
+  }
+
+  // accept_defaults needs a real external flag
+  for (const [name, value] of [['missing', undefined], ['the text true', 'true']]) {
+    const x = batch([{ n: 1, start: 'plan' }])
+    x.edit(s => { s.issues[0].external = value })
+    const before = read(x.state)
+    const y = x.start()
+    check(`start: accept_defaults and external ${name} -> exit 2, no write`, y.status === 2 && y.err.includes('external must be true or false') && read(x.state) === before && x.launchers().length === 0, y)
+  }
+
+  // early questions and relaunch
+  const early = (questions, use = { calls: 12, usd: 3, minutes: null }) => ({ n: 5, result: 'needs-answers', use, detail: { early: true, questions, files: ['a.js'], kind: 'code' } })
+  const qs = [{ id: 'Q1', question: 'Which?', default: 'this' }]
+  const stopped = (issueList, extra, quest) => { const x = batch(issueList, extra); x.start(); x.record(5, quest); return x }
+  const five = [{ n: 5, start: 'plan', answers: [{ question: 'old', answer: 'yes' }], external: false, accepted_defaults: 0 }]
+  const e = stopped(five, {}, early(qs))
+  const eState = read(e.state)
+  const refused = e.start()
+  check('start: an open early stop -> exit 2 with the line', refused.status === 2 && refused.err.includes('#5 has early questions: run relaunch, or record --closed') && read(e.state) === eState, refused)
+  for (const [name, r] of [['a bad hash', e.relaunch(5, 'defaults', { sha: 'xyz' })], ['a bad stamp', e.relaunch(5, 'defaults', { stamp: '../x' })], ['a bad answers word', e.relaunch(5, 'maybe')]]) check(`relaunch: ${name} -> exit 2, no write`, r.status === 2 && read(e.state) === eState, r)
+  const rl = e.relaunch(5, 'defaults')
+  const ra = rl.status === 0 ? await argsOf(rl.out.launcher) : {}
+  const wantRl = Object.assign(base(e, issueArgs({ n: 5, title: '', url: '', accepted_defaults: 0, answers: [five[0].answers[0], { id: 'Q1', question: 'Which?', answer: 'this' }], plan_ready: { files: ['a.js'], kind: 'code', questions: qs, plan_sha: H('c') } })), { run_stamp: '20260101T1000', accept_defaults: true, stop_after: 'plan', used: { quest: { calls: 12, usd: 3, minutes: 0 }, run: { calls: 12, usd: 3 } }, budget_share: { usd: 57, agents: 288, minutes: 180 }, batch_branches: [] })
+  check('relaunch defaults: the args, with the time from the first start of the batch', same(ra, wantRl), [rl, diff(ra, wantRl)])
+  check('relaunch: after it, start works and nothing more starts', e.start().status === 0 && e.load().flows.length === 2)
+  e.record(5, planRes(5, [55], { calls: 1, usd: 1, minutes: 2 }))
+  const later = e.start()
+  const la = later.status === 0 ? await argsOf(later.out.start[0].launcher) : { issues: [{}], used: {} }
+  const li = la.issues[0]
+  check('relaunch: the build keeps the stamp, the accepted answers and the use of both plan flows', la.run_stamp === '20260101T1000' && same(li.answers, wantRl.issues[0].answers) && li.plan_ready === null && same(li.plan_comment_ids, [55]) && same(la.used.quest, { calls: 13, usd: 4, minutes: 2 }), [later, la])
+  const n = stopped(five, { budget: { max_usd: null, max_agents: 10, max_minutes: null }, mode: 'parallel' }, early([{ id: 'Q1', question: 'Which?', default: '' }]))
+  const noDef = n.relaunch(5, 'defaults')
+  check('relaunch: a question with no default -> exit 2', noDef.status === 2, noDef)
+  const none = n.relaunch(5, 'none')
+  const na = none.status === 0 ? await argsOf(none.out.launcher) : {}
+  check('relaunch none --parallel: full with a null stop_after, the run-1 answers, ask_early false, null USD and minutes, a share never below 0', none.status === 0 && none.out.kind === 'full' && na.stop_after === null && na.ask_early === false && same(na.issues[0].answers, five[0].answers) && same(na.budget_share, { usd: null, agents: 0, minutes: null }) && n.load().budget.max_agents === 10, [none, na.budget_share])
+  const c = stopped(five, {}, early(qs))
+  check('record --closed: then start works', c.cli('record', '--n', '5', '--closed').status === 0 && c.load().flows[0].closed === true && c.start().status === 0 && c.cli('record', '--n', '5', '--closed').status === 2)
+
+  // missing budget and append_only come from the charter file; present values win
+  const w = batch([{ n: 1, start: 'plan' }], { budget: { max_usd: 6, max_agents: 7, max_minutes: null } })
+  w.start()
+  check('start: a present budget wins over the charter file', same(w.load().flows[0].share, { usd: 6, agents: 7, minutes: null }), w.load().flows)
+
+  // record refusals: exit 2 and the state byte for byte the same
+  const r = batch([{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }])
+  r.start()
+  const used = r.output(planRes(1, [1], { calls: 1, usd: 1 }))
+  r.cli('record', '--n', '1', '--output', used)
+  r.edit(s => { s.flows.push({ n: 1, kind: 'build', status: 'running' }) })
+  const rState = read(r.state)
+  const refusals = [
+    ['a wrong issue', r.record(2, planRes(1, [1], {}))],
+    ['a file used two times', r.cli('record', '--n', '2', '--output', used)],
+    ['no running flow', r.record(3, planRes(3, [1], {}))],
+    ['a plan result for a build flow', r.record(1, planRes(1, [1], {}))],
+    ['a file that is not JSON', r.cli('record', '--n', '2', '--output', r.put('x.json', 'nope'))],
+    ['two forms', r.cli('record', '--n', '2', '--error', '--closed')],
+    ['a group-writable output file', (() => { const p = r.output(planRes(2, [2], {})); chmodSync(p, 0o620); return r.cli('record', '--n', '2', '--output', p) })()],
+    ['a symlink as output file', (() => { const p = r.output(planRes(2, [2], {})); symlinkSync(p, `${p}.link`); return r.cli('record', '--n', '2', '--output', `${p}.link`) })()],
+  ]
+  for (const [name, x] of refusals) check(`record: ${name} -> exit 2, state unchanged`, x.status === 2 && x.err.trim().split('\n').length === 1 && read(r.state) === rState, x)
+  check('record: a top-level error records error', r.cli('record', '--n', '2', '--output', r.put('err.json', { result: { version: 2, error: 'bad args', quests: [] } })).out.result === 'error')
+  check('record --error', r.cli('record', '--n', '1', '--error').out.result === 'error' && r.load().flows.every(f => f.status === 'done'))
+
+  // --plan-only
+  const po = batch([{ n: 1, start: 'plan' }])
+  check('start --plan-only: a state with another mode -> exit 2', po.start('--plan-only').status === 2 && po.launchers().length === 0)
+  po.edit(s => { s.mode = 'plan' })
+  check('start --plan-only: a plan state starts the plan', po.start('--plan-only').status === 0 && po.launchers().length === 1)
+
+  // refused before any write
+  const refuse = (name, spoil) => {
+    const x = batch([{ n: 1, start: 'plan' }])
+    const dir = spoil(x) || x.launchDir
+    const before = read(x.state)
+    const y = x.cli('start', '--launch-dir', dir, '--now', NOW)
+    check(`start refused: ${name}`, y.status === 2 && read(x.state) === before && readdirSync(x.launchDir).length === 0, y)
+    chmodSync(x.work, 0o700)
+  }
+  const linked = (x, p) => { const to = `${p}.real`; renameSync(p, to); symlinkSync(to, p) }
+  refuse('a launch folder that is a symlink', x => { const l = `${x.launchDir}-link`; symlinkSync(x.launchDir, l); return l })
+  refuse('a group-writable launch folder', x => { chmodSync(x.launchDir, 0o770) })
+  refuse('a group-writable work_dir', x => { chmodSync(x.work, 0o770) })
+  refuse('a symlink as the state file', x => linked(x, x.state))
+  refuse('a symlink as charter_file', x => linked(x, join(x.work, 'charter.json')))
+  refuse('a symlink as contracts_file', x => linked(x, join(x.work, 'contracts.json')))
+  refuse('a group-writable charter file', x => { chmodSync(join(x.work, 'charter.json'), 0o620) })
+  refuse('a charter file in another folder', x => { const out = join(x.launchDir, '..', 'c.json'); writeFileSync(out, J(CHARTER), { mode: 0o600 }); x.edit(s => { s.run.charter_file = out }) })
+  refuse('an empty contracts file', x => { x.put('contracts.json', '') })
+  refuse('a bad contracts object', x => { x.put('contracts.json', { build: {} }) })
+  refuse('a work_dir that is not the folder of the state file', x => { x.edit(s => { s.run.work_dir = x.launchDir }) })
+  refuse('../x as the stamp', x => { x.edit(s => { s.run.run_stamp = '../x' }) })
+  refuse('../x as n', x => { x.edit(s => { s.issues[0].n = '../x' }) })
+
+  // quest_issue.mjs
+  const helper = join(dirname(path), 'quest_issue.mjs')
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'qi-')))
+  tmps.push(top)
+  const folder = name => { const d = join(top, name); mkdirSync(d, { mode: 0o700, recursive: true }); return d }
+  const issue = J({ number: 7, title: 't', comments: [{ authorAssociation: 'OWNER', body: 'kept' }, { authorAssociation: 'NONE', body: 'SECRET-TEXT' }] })
+  const qi = (dir, input) => spawnSync('node', [helper, '--association', 'OWNER', '--dir', dir], { input, encoding: 'utf8' })
+  const open = folder('open/issue-7')
+  chmodSync(open, 0o770)
+  const openRun = qi(open, issue)
+  check('quest_issue: a group-writable issue folder -> exit 2, nothing written', openRun.status === 2 && readdirSync(open).length === 0, openRun)
+  const d7 = folder('issue-7')
+  const okRun = qi(d7, issue)
+  const saved = okRun.status === 0 ? JSON.parse(read(join(d7, 'issue.json'))) : {}
+  check('quest_issue: an untrusted comment is dropped and counted, and no file or output holds its text', saved.comments.length === 1 && saved.dropped_comments === 1 && saved.author_association === 'OWNER' && readdirSync(d7).join() === 'issue.json' && !read(join(d7, 'issue.json')).includes('SECRET') && !`${okRun.stdout}${okRun.stderr}`.includes('SECRET') && (statSync(join(d7, 'issue.json')).mode & 0o777) === 0o600, okRun)
+  const link = folder('sym/issue-7')
+  writeFileSync(join(top, 'target'), 'keep')
+  symlinkSync(join(top, 'target'), join(link, 'issue.json'))
+  for (const [name, dir, input] of [['another number', folder('issue-8'), issue], ['not an issue folder', folder('other'), issue], ['a symlink target', link, issue], ['empty input', folder('empty/issue-7'), ''], ['bad JSON', folder('json/issue-7'), '{']]) {
+    const x = qi(dir, input)
+    check(`quest_issue: ${name} -> exit 2, no write`, x.status === 2 && read(join(top, 'target')) === 'keep' && (name === 'a symlink target' || readdirSync(dir).length === 0), x)
+  }
+
+  // the command text; each rule must fail on a changed copy
+  const RULES = [
+    'pass its exact text as the `script` input', 'run `record --state <state file> --n <n> --closed`', 'change the same `args` object as sub-items 5 to 7 say',
+    'A line from a launcher starts with `[quest] `', 'Do this before you write the\n      contracts, the charter or the state file.', 'The refresh of `issue.json` fails: do not make the Workflow call for that launcher',
+    'quest_batch.mjs" start --state <state file>', 'quest_batch.mjs" relaunch --state <state file>',
+    'never write the file by hand, because the helper can refuse',
+    'When the error line is `stdin is empty or not JSON`, `gh` failed: run the same',
+    'Only when `node` is missing (`command -v node` prints nothing)', '`[ ! -L <dir>/issue.json ]` is true', 'the content of a refused file)',
+    '`#<n> → stopped: issue-read-failed (gh gave no issue:', 'run the item 3\n   privacy check on `<dir>` again', 'is a regular\n   file or does not exist',
+    'When that line shows again, this is not a refusal of', 'exits non-zero with any other line',
+    'Then run `chmod 600 <dir>/issue.json`', 'skip the issue as `issue-file-refused`, with the name',
+  ]
+  const problems = text => RULES.filter(t => !text.includes(t)).concat(text.includes('<work_dir>/quest.js') ? ['copies quest.js'] : [], /quest_batch\.mjs"? next --state/.test(text) ? ['next as the start step'] : [])
+  check('command text: the #346 rules', problems(questMd).length === 0, problems(questMd))
+  for (const t of RULES) check(`command text: a copy without "${t.slice(0, 40)}" fails`, problems(questMd.split(t).join('')).length > 0)
+  check('command text: a copy with the old fallback or with next fails', problems(`${questMd}\n<work_dir>/quest.js`).length > 0 && problems(`${questMd}\nquest_batch.mjs next --state x`).length > 0)
+  for (const t of tmps) rmSync(t, { recursive: true, force: true })
 }
 console.log(`quest batch fixture: ${n - fails}/${n} checks passed`)
 process.exit(fails ? 1 : 0)

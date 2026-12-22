@@ -7,6 +7,7 @@ Usage:
   dungeon.py select --in FILE --max K
   dungeon.py plan   --in FILE --max-batch K
   dungeon.py check  --in PLAN_FILE --answer FILE --max-batch K
+  dungeon.py files  --n N --in COMMENTS --tree TREE [--detect FILE]
 
 Pure functions: no network, no git, no shell. Every value from outside (the
 label, the typed answer, the issue text) comes in as a JSON or text file, never
@@ -27,6 +28,12 @@ DEPENDS_RE = re.compile(r"(?<![A-Za-z0-9_])(?:depends[ \t]+on|blocked[ \t]+by)[ 
 MENTION_RE = re.compile(r"(?<![A-Za-z0-9_])#(" + NUM + r")(?![A-Za-z0-9_])")
 HARD_CAP = 30
 MAX_FILES = 50
+DEFAULT_DETECT = r"^\*\*Plan for #{n}"  # plan.detect of the charter
+PLAN_MARK = re.compile(r"<!-- chaos:quest plan rev=([0-9]{1,6}) parts=[0-9]{1,6} -->")
+DRAFT_MARK = "<!-- chaos:quest plan-draft"
+FILES_LINE = re.compile(r"<!-- chaos:quest files (\[.*\]) -->")
+FILES_HEADING = re.compile(r"(#{1,6})[ \t]+Files[ \t]*")
+PATH_WORD = re.compile(SAFE_PATH.pattern)
 
 
 class Bad(Exception):
@@ -109,6 +116,88 @@ def clean_files(files, source: str) -> tuple[list, str]:
     if bad or len(files) > MAX_FILES:
         return [], "none"
     return sorted(set(files)), source
+
+
+def first_line(body: str) -> str:
+    return body.split("\n", 1)[0].strip()
+
+
+def detect_pattern(data, n: int):
+    text = data.get("detect") if isinstance(data, dict) else None
+    default = re.compile(DEFAULT_DETECT.replace("{n}", str(n)))
+    if not isinstance(text, str) or not text:
+        return default
+    try:
+        return re.compile(text.replace("{n}", str(n)))
+    except (re.error, RecursionError, OverflowError):
+        print("dungeon.py: plan.detect does not compile; using the default", file=sys.stderr)
+        return default
+
+
+def find_plan(comments: list, detect):
+    """The index of the plan comment with the highest rev (the newest of equal ones), or None. A draft never counts."""
+    best = None
+    for i, body in enumerate(comments):
+        head = first_line(body)
+        if head.startswith(DRAFT_MARK):
+            continue
+        mark = PLAN_MARK.fullmatch(head)
+        if not mark and not detect.search(head):
+            continue
+        rev = int(mark.group(1)) if mark else 0
+        if best is None or rev >= best[0]:
+            best = (rev, i)
+    return None if best is None else best[1]
+
+
+def listed_files(body: str) -> list:
+    """The list of the `chaos:quest files` line, only when it is the last line that is not blank."""
+    lines = [line.strip() for line in body.split("\n") if line.strip()]
+    mark = FILES_LINE.fullmatch(lines[-1]) if lines else None
+    if not mark:
+        return []
+    try:
+        return json.loads(mark.group(1))
+    except (ValueError, RecursionError):
+        return []
+
+
+def section_files(parts: list, tree: set) -> list:
+    """The path-shaped words under a heading "Files" that are paths of the tree."""
+    found = []
+    for body in parts:
+        level = 0
+        for line in body.split("\n"):
+            head = re.match(r"(#{1,6})[ \t]", line)
+            start = FILES_HEADING.fullmatch(line.rstrip())
+            if start:
+                level = len(start.group(1))
+            elif head and len(head.group(1)) <= level:
+                level = 0
+            elif level:
+                for word in PATH_WORD.findall(line):
+                    path = word if word in tree else word.rstrip(".")
+                    if path in tree:
+                        found.append(path)
+    return sorted(set(found))
+
+
+def plan_files(comments, tree: set, detect) -> dict:
+    need(isinstance(comments, list) and all(isinstance(c, str) for c in comments), "the input must be a JSON list of comment bodies")
+    at = find_plan(comments, detect)
+    if at is not None:
+        parts = []
+        for body in comments[at + 1:]:
+            head = first_line(body)
+            if head.startswith(DRAFT_MARK) or PLAN_MARK.fullmatch(head) or detect.search(head):
+                break
+            if head.startswith("## Technical detail"):
+                parts.append(body)
+        for name, found in (("list", listed_files(comments[at])), ("section", section_files(parts, tree))):
+            files, source = clean_files(found, "plan")
+            if files:
+                return {"files": files, "files_source": source, "from": name}
+    return {"files": [], "files_source": "none", "from": None}
 
 
 def reachable(graph: dict, start) -> set:
@@ -321,6 +410,11 @@ def main(argv=None) -> int:
             p.add_argument("--max-batch", dest="max_batch", type=int, required=True)
         if name == "check":
             p.add_argument("--answer", required=True)
+    p = sub.add_parser("files")
+    p.add_argument("--n", dest="own", type=int, required=True)
+    p.add_argument("--in", dest="infile", required=True)
+    p.add_argument("--tree", required=True)
+    p.add_argument("--detect")
     a = ap.parse_args(argv)
     try:
         return run(a)
@@ -336,7 +430,12 @@ def run(a) -> int:
             print(warning, file=sys.stderr)
         print(value)
         return 0
-    if a.cmd == "refs":
+    if a.cmd == "files":
+        detect = detect_pattern(load(a.detect) if a.detect else None, a.own)
+        with open(a.tree, encoding="utf-8") as fh:
+            tree = set(fh.read().split("\n")) - {""}
+        out = plan_files(load(a.infile), tree, detect)
+    elif a.cmd == "refs":
         with open(a.infile, encoding="utf-8") as fh:
             out = refs(fh.read(), a.own)
     elif a.cmd == "select":

@@ -111,6 +111,7 @@ def log_step(text):
 
 
 FLAG_LINE = re.compile(r"\[([^\]]*)\] SECURITY WARNING: auto mode flagged")
+LAUNCHER_PREFIX = "[quest] "
 FLAG_ISSUE = re.compile(r"#([0-9]+) (.*)", re.S)
 FLAG_OUTPUT = re.compile(r"([0-9]+(?:,[0-9]+)*)=(.+)", re.S)  # the first "=" ends the list of issues
 
@@ -136,6 +137,8 @@ def read_flags(outputs):
                 add(flagged[n], "unknown")
             continue
         for entry in logs:
+            if isinstance(entry, str) and entry.startswith(LAUNCHER_PREFIX):
+                entry = entry[len(LAUNCHER_PREFIX):]  # #346: quest.js ran from a launcher of quest_batch.mjs
             if not isinstance(entry, str) or not entry.startswith("["):
                 continue
             m = FLAG_LINE.match(entry)
