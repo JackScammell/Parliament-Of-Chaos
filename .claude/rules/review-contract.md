@@ -172,7 +172,7 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    agent file, `build-contract.md`), council angles, reviewers and the plan fixer (the session model), and
    mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`,
    except the panel choice, the trial tester, the trial-files step, the merge check and `sync: resolve`, which use the
-   session model; bot wait and bot rerun run on Haiku at effort low, and bot read runs on Opus at
+   session model; bot wait, bot rerun and the CI wait run on Haiku at effort low, and bot read runs on Opus at
    the session effort).
 2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price
    lookup", and its static defaults when there is no telemetry).
@@ -189,7 +189,10 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    bot wait to <w> in each quest run: a re-run happens at most once in a run. The worst case also adds
    `OLD_REVIEW_WAITS_MAX` (4) bot waits to <w> and `OLD_REVIEW_WAITS_MAX` bot reads to <d> for
    each bot round: after an older review the quest waits again, at most `OLD_REVIEW_WAITS_MAX`
-   times in a bot round, and each extra wait can lead to a read (#235). The expected <m> counts one
+   times in a bot round, and each extra wait can lead to a read (#235). The CI wait (#343) adds one
+   Haiku call to the expected <w> for each quest. The worst case adds 3 calls to <w> for each quest,
+   or 3 × (`SYNC_TOTAL` + 2) when the charter allows a merge: one wait for each head, and one more
+   after a draft becomes ready. With `--sync-only`, add none. The expected <m> counts one
    `sync: merge` for each quest when the charter allows a merge (none when it does not, #222),
    and one more for a resumed pull request. The worst case counts
    (`SYNC_TOTAL` + 1) × `sync: merge` (when the charter allows a merge: (2 × `SYNC_TOTAL` + 2) ×

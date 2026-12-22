@@ -408,7 +408,7 @@ are not skipped, and print its one line. Price the builder and fixer calls at th
 default builder in `contracts` (the planner picks the real builder later), and the review
 calls at the session model. Price the mechanics agent calls (Sonnet at effort low in
 `/chaos:quest`, except the panel choice, the trial tester, the trial-files step, the merge check and `sync: resolve`,
-which use the session model), the bot wait and bot rerun calls on Haiku, and the bot read calls on Opus, as
+which use the session model), the bot wait, bot rerun and CI wait calls on Haiku, and the bot read calls on Opus, as
 `review-contract.md` steps 1 and 4 say. Count one inquisitor call (Step 7c) for each quest
 that starts with the inquisition, priced at the session model with the review calls. This is
 an upper bound when `Explore` runs on a smaller model. The estimate is advisory and never a hard block.
@@ -1138,6 +1138,8 @@ same for the whole run. Display only (#183).
    - `#125 → PR #134 ready; overlaps #118 (merged): run /chaos:quest #125 again; took plan 6m, build 31m`
    - `#126 → PR #135 ready; overlaps #127: run /chaos:quest #126 again after #127 merges`
    - `#140 → PR #150 ready; built on defaults: 2`
+   - `#141 → PR #151 CI red (conformance (repo shape)) (bot: APPROVE-WITH-NOTES)`
+   - `#142 → PR #152 CI pending (gate) (bot: APPROVE); no merge without green CI: needs a person`
    - `#119 → PR #131 ready; review requested from @example-reviewer (bot: APPROVE-WITH-NOTES; 2 known limits under Risks)`
    - `#129 → needs answers: 2 open questions before review (no plan posted).` (interactive session; step 9 item 0 asks)
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.` (no stage reported times, so no `took` part)
@@ -1197,7 +1199,8 @@ same for the whole run. Display only (#183).
    exactly `false`, or when step 8 did not run the name command. Run
    `bash ${CLAUDE_PLUGIN_ROOT}/src/hooks/name_session.sh --clear --data-dir "${CLAUDE_PLUGIN_DATA}" "$CLAUDE_CODE_SESSION_ID" '<repo> · quest #<n> · <result>'`.
    `<result>` is, for example, `PR #138 ready`, `PR #138 merged`, `needs answers` or
-   `stopped`. For a batch, use `quest #<n> +<m>` in the name and `<d> done, <j> stopped` as
+   `stopped`. Use the CI words of the result line (`CI red`, `CI pending` or `CI unknown`),
+   and never write `ready` for them. For a batch, use `quest #<n> +<m>` in the name and `<d> done, <j> stopped` as
    the result. The command prints nothing, and a failure does not stop the command.
    Run it on every exit after step 8, also when the Workflow call fails or the run
    stops (the result is then `stopped`).
