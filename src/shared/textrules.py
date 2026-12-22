@@ -59,6 +59,6 @@ def limit_key(what):
     return re.sub(r"^[%s]+|[%s]+$" % (WS, WS), "", re.sub(r"[%s]+" % WS, " ", s))[:60]
 
 
-def scrub_text(text, keep=None):
+def scrub_text(text, keep=None, keep_assign=False):
     """redact() on every line, except a line for which keep(line) is true. An @mention gets a zero-width space, so a post pings nobody."""
-    return "\n".join(l if keep and keep(l) else re.sub(r"(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", "@\u200b", redact(l)) for l in text.split("\n"))
+    return "\n".join(l if keep and keep(l) else re.sub(r"(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", "@\u200b", redact(l, keep_assign)) for l in text.split("\n"))

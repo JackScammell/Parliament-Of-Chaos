@@ -154,6 +154,11 @@ W(d, "scrub", "--in", src, "--out", src + ".out"); out = open(src + ".out").read
 check("scrub removes text but keeps the marker line", not re.search(r"ghp_|bob@|/Users/zed|secretvalue", out) and out.rstrip("\n").endswith(ward.MARKER % "missing-check"), out)
 open(src, "w").write("ask @alice and @acme/team\n"); W(d, "scrub", "--in", src, "--out", src + ".out"); out = open(src + ".out").read()
 check("scrub breaks @mentions", "@alice" not in out and "@acme/team" not in out, out)
+open(src, "w").write("set timeout=30\napi_key=x\nsee https://example.test/a\nmail bob@example.test\n")
+W(d, "scrub", "--keep-assign", "--in", src, "--out", src + ".out"); out = open(src + ".out").read()
+check("scrub --keep-assign keeps timeout=30 and hides secrets", "timeout=30" in out and "api_key=x" not in out and "example.test" not in out and "<address>" in out and "<e-mail>" in out, out)
+W(d, "scrub", "--in", src, "--out", src + ".out"); out = open(src + ".out").read()
+check("scrub without --keep-assign still hides timeout=30", "timeout=30" not in out and "timeout=\u2026" in out, out)
 check("body of an unknown key exits 2", W(d, "body", "--key", "no-such-key")[0] == 2)
 
 # 7. modes and symlinks
