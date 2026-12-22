@@ -732,8 +732,8 @@ fewer files than the changed-file count, the quest also hands over. The script
 needs green CI: it decides on the checks that the merge check reads. The merge
 agent reads them once more directly before the merge. That last read is an
 instruction to the agent, not a script guard: the script sees its result only
-after the merge step. So a check that turns red after the merge check can still
-merge if the agent does not follow the instruction. The merge agent then runs
+after the merge step. So, if a check turns red after the merge check and the agent
+does not follow the instruction, the pull request can still merge. The merge agent then runs
 `gh pr merge --match-head-commit <head>` with the full SHA, so the merge fails
 if the head moves after the check. It never uses `--admin`. If the pull request
 is behind, the merge agent changes nothing and reports it; the sync step
