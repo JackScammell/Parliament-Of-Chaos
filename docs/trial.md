@@ -146,7 +146,32 @@ or a `:port` suffix); the
 same keys as YAML and JSON; `-h`, `-S` and `--host` after `psql`, `mysql`,
 `mariadb`, `sqlcmd`, `redis-cli`, `mongosh`, `pg_dump` and `pg_restore`; and a
 bare value of a name that ends in `HOST`, `HOSTNAME`, `SERVER`, `ADDR`,
-`ADDRESS` or `ENDPOINT`. A name such as `DB_PASSWORD` is never read as a host.
+`ADDRESS` or `ENDPOINT`, except the values under **Values that are not hosts**
+below. A name such as `DB_PASSWORD` is never read as a host.
+
+**Values that are not hosts:** the guard ignores these bare values:
+
+- an empty value or `null`;
+- a boolean word: `true`, `false`, `yes`, `no`, `on` or `off` (`X_ENDPOINT=false`);
+- a whole number of at most 7 digits (`A_HOST=8080`);
+- an e-mail address in a mail address name (`MAIL_FROM_ADDRESS=hello@example.com`).
+
+A mail address name ends in `ADDR` or `ADDRESS`, with `MAIL`, `FROM`,
+`REPLY_TO` or `SENDER` just before. It is not a data-store name. The e-mail
+address must have a full domain or `localhost` after the `@`: `deploy@prod` and
+`App <hello@example.com>` are refused.
+
+The full value must match. The guard checks all other values as a host, as
+before:
+
+- A longer number can be an IPv4 address (`3232235777` is `192.168.1.1`), so
+  the guard refuses it.
+- `user@host` in any other host name, such as `SSH_ADDRESS`, is still a host.
+- This rule applies only to a bare value. A connection-string key, such as
+  `SERVER=false` or `HOST=false;`, is still read as a host.
+
+A server login in a mail address name (`MAIL_ADDRESS=root@mail.example.test`)
+passes. A `trial.deny_hosts` entry still catches it.
 
 **Outside hosts** (`trial.outside_hosts`) pass only in config files, variables
 and the `prepare`, `seed`, `start`, `stop` and check commands. They never pass
@@ -498,7 +523,8 @@ of the process), and it is safe to run twice.
     connection string, a database-tool host flag or a host key such as
     `DB_HOST`. A host with no scheme in a free command (`curl staging:8080/x`,
     `nc db 5432`, `ssh prod`) is not found. The guard stops mistakes; it is not
-    a network block.
+    a network block. A server login in a mail address name also passes: see
+    **Values that are not hosts** in "The guard".
 19. Deleting a screenshot does not remove a published picture. GitHub's image
     cache can keep a copy, and the pull request edit history keeps the old
     link. If a screenshot showed a secret, rotate the secret; deleting the
