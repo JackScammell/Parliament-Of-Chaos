@@ -3128,12 +3128,14 @@ Also return questions (each unanswered open question of the plan comments named 
   q.roundLimit = q.pr ? r.round_limit !== false : false
   q.isDraft = r.is_draft === true
   q.botHead = typeof r.bot_head === 'string' ? r.bot_head : ''
-  // #172: with a PR, the marker in the PR body is the source of truth. The guard fails closed under build_on_defaults.
+  // #172: with a PR, the marker in the PR body is the source of truth, except after accepted defaults (#345). The guard fails closed under build_on_defaults.
   if (q.pr) {
     const bod = failClosed(q)
     q.defaultsBlock = bod ? r.built_on_defaults !== false : r.built_on_defaults === true
     q.defaultsUnread = q.defaultsBlock && r.built_on_defaults !== true
     q.builtOnDefaults = r.built_on_defaults === false ? 0 : (r.built_on_defaults === true && Number.isInteger(r.defaults_count) ? r.defaults_count : null)
+    // #345: accepted defaults keep the merge for a person, also when the body has no marker (a PR opened by hand, or a lost block).
+    if (q.acceptedBefore !== 0 && r.built_on_defaults === false) setDefaults(q)
     // #314: this read overwrote the guard, so set it again when the marker was never confirmed and is not there.
     if (q.defaultsUnconfirmed && r.built_on_defaults !== true) { q.defaultsBlock = true; q.defaultsUnread = true; q.builtOnDefaults = null }
   } else if (C.plan.open_questions === 'build_on_defaults') {
