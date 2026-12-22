@@ -749,6 +749,9 @@ want_rows "fail then killed: rows" "1:fail:3:,1:fail:4:again,"
 for P in 129:killed 130:killed 137:killed 143:killed 1:fail 134:fail 139:fail; do
   new_case; arg "check=exit ${P%:*}"
   expect "exit code ${P%:*}" 1 check 1; last_line "exit code ${P%:*} gives ${P#*:}" "TRIAL check fail check-1-${P#*:}"
+  if [ "${P#*:}" = killed ]; then
+    expect "exit code ${P%:*}: again" 1 check 1 --again; last_line "exit code ${P%:*}: may run again" "TRIAL check fail check-1-again-killed"
+  fi
 done
 # The again list does not limit a killed check; again-used and the cap still do.
 for L in again=none again=2; do

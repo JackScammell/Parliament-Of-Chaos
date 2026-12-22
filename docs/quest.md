@@ -339,12 +339,16 @@ screenshots.
   limit. A check that a signal killed, with no finished
   second run, is a `medium` finding (#353). A High Known limit from the trial
   blocks the merge; a Medium one does not, once a later trial passes on the pull
-  request head. A failed check runs exactly once more (#163). A plain fail gets
-  its second run only right after its own fail; a killed check gets it also after
-  other checks. A check that then passes is `flaky`: it is not a
-  finding, but it stops the automatic merge. A check that did not pass in the
-  last trial of the quest gets no second run for a plain fail; a killed run
-  still may. `docs/trial.md`, "A failed check runs once more", has the rules.
+  request head. A check gets at most one second run (#163, #353), and the first
+  run decides when:
+  - **Plain fail:** the second run must come right after that fail. A check that
+    did not pass in the last trial of the quest gets no second run.
+  - **Kill:** the second run may come after other checks. The last trial of the
+    quest does not change this.
+
+  A check that passes on its second run is `flaky`: it is not a finding, but it
+  stops the automatic merge. `docs/trial.md`, "A failed check runs once more",
+  has the other rules, such as the limit on second runs in one trial run.
   When the stored pushed commit is not a full SHA, the quest skips the check that
   HEAD follows it, and the run warnings say `#<n>: pushed head <sha> is not a full SHA; ancestry check skipped`.
   A full SHA is 40 lower-case hex characters. An upper-case full SHA, or one with spaces around it, is stored in lower case and gives no warning (#194, #270).
