@@ -483,6 +483,11 @@ which use the session model), the bot wait, bot rerun and CI wait calls on Haiku
 that starts with the inquisition, priced at the session model with the review calls. This is
 an upper bound when `Explore` runs on a smaller model. The estimate is advisory and never a hard block.
 
+Then add this to the end of the cost line:
+` Past runs of this size used about <g> agent calls in all (a measured average; the counts before it are only for the price).`
+<g> is the sum from "Agent total" in `review-contract.md`. The `Limits:` line below shows the run agent limit. With
+`--sync-only`, add nothing.
+
 Compute `call_usd` for the `args` object as `review-contract.md` "Cost estimate" step 6
 says. Then print one more line:
 `Limits: <a> agents a quest, <b> a run; cost <c>; time <t>.` <a> and <b> are `budget.max_agents_per_quest`
@@ -493,6 +498,8 @@ the launch warnings that the run also prints (`docs/quest.md` "Agent, cost and t
 limit with no prices, or a cost limit below one round of calls or below the build start
 (for `budget.max_usd`: one round, or the build start, for each issue of the run, or for one issue with `--sequential`).
 `<t>` is `no limit` when both `budget.max_minutes` keys are null, else `<x> min a quest, <y> min a run` (`none` for a key that is null; #165).
+When <g> is more than `budget.max_agents`, also print this launch warning: `This is above the run limit: some issues can
+stop before they are done. Use a smaller batch or raise budget.max_agents.`
 
 With `--plan-only`, estimate only the plan stage: the inquisitor call (none with `--accept-defaults`), the planner, the plan review loop with its plan fixer, and the post call. Count one capture call for an issue that has a plan. Count no build, trial, sync or bot calls. Still compute `call_usd` and print the `Limits:` line. Leave out the warning about the build start.
 
@@ -829,7 +836,7 @@ starts no agent:
   }],
   // Optional keys of one workflow of a batch (#171). Step 8 sets them; a plain run leaves them out.
   stop_after: null,                  // 'plan' (end after the plan; --plan-only also sets it), 'ship' (end after the PR is open) or null (the whole quest); one issue only
-  used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null } },  // the use of the earlier workflows of this issue / of the run
+  used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null, minutes: 0 } },  // the use of the earlier workflows of this issue / of the run
   budget_share: { usd: null, agents: 500, minutes: null },  // this workflow's part of budget.max_usd and budget.max_agents; minutes = the run time left (budget.max_minutes), not split (#165)
   trial_in: null,                    // { status, skipped, head, skip_reason, flaky, line_ok } from the build workflow of this issue
   sweep: true,                       // false for every workflow of a batch but the first
@@ -985,7 +992,8 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`, an
 5. **Limits.** `start` computes `budget_share` and `used`. The sum of the shares never goes above the charter limit.
    The time is not split: `budget_share.minutes` is `budget.max_minutes` minus the whole minutes from `run.started_at` to `--now`
    (null with no limit), and each workflow of the run gets that whole time left. `used.quest.minutes` is the sum of the
-   `use.minutes` of the earlier workflows of the same issue (a null counts as 0).
+   `use.minutes` of the earlier workflows of the same issue (a null counts as 0). `used.run.minutes` is the whole
+   minutes from `--started-at` to `--now`, also with no time limit (null when a time is not valid).
 6. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack.
 
 With `--plan-only`, item 4 (Builds) and item 6 (`--parallel`) do not apply, and no issue starts at `review` or `bot`
@@ -1029,7 +1037,8 @@ Each quest also has `timings`: `{ stages: [{ stage, start, end, minutes }] }` fo
 reported times (plan, build, ship, bot, after), or null when the times could not be read.
 Display only.
 
-Each quest also has `use: { calls, usd, minutes }`: `minutes` is the whole quest-clock minutes of this workflow only
+Each quest also has `use: { calls, usd, minutes }`: `minutes` is the quest-clock minutes of this workflow only,
+rounded to the nearest minute
 (null when no agent returned a time), never the minutes carried in `used.quest.minutes` (#165).
 
 Each quest also has `agents`: `{ calls, usd, stages: { <stage>: { calls, usd } } }`, the agent
@@ -1110,6 +1119,9 @@ same for the whole run. Display only (#183).
       `relaunch` does this work. The relaunch `budget_share` is the `share` of the first flow of the issue minus the `use` of its result
       (agents and USD, never below 0; USD stays null when it is null). `relaunch` also calculates `budget_share.minutes`
       again, as sub-item 7 says. The `budget_share` is the `share` of the new flow.
+      It sets `used.run` again too: `calls` and `usd` are the sum of the `use` of all finished workflows of the batch,
+      the first run of this issue included. `minutes` is the whole minutes from the start time of the batch in Step 5
+      to now, also when `budget.max_minutes` is null.
       It keeps the `stop_after` of the first workflow (`'plan'`, or null with `--parallel`). The new `run_stamp` and
       start time belong to this issue only: pass the stamp to each later workflow of the issue, and use both for its
       quest log (item 2). The lock keeps the run-1 stamp.
@@ -1353,6 +1365,7 @@ same for the whole run. Display only (#183).
    (the minutes of each stage that reported times).
    Print it as it is. It comes before any fallback note.
    A line can also hold `; built on defaults: <count>` (or `unknown` when the count cannot be read). It comes before any `took` part. Print it as it is.
+   A `plan ready` line can also hold `built on defaults`.
    When item 2, sub-item 0 found flagged steps for the quest, add
    `; flagged by auto mode: <k> (<labels>)` to its line (for example
    `; flagged by auto mode: 2 (bot wait 3, trial: sweep)`), before any `took` part.
@@ -1370,8 +1383,8 @@ same for the whole run. Display only (#183).
    - `#126 → PR #135 ready; overlaps #127: run /chaos:quest #126 again after #127 merges`
    - `#140 → PR #150 ready; built on defaults: 2`
    - `#118 → plan ready; open questions: 0`
-   - `#119 → plan ready; open questions: 2; used the default: 2`
-   - `#120 → plan ready; open questions: 2; no answer: 2` (charter `build_on_defaults`, no flag)
+   - `#119 → plan ready; open questions: 2; used the default: 2; built on defaults: 2`
+   - `#120 → plan ready; open questions: 2; no answer: 2; built on defaults: 2; took plan 7m` (charter `build_on_defaults`, no flag)
    - `#121 → needs answers: plan posted with 1 open question; used the default: 2. Answer on the issue, then run /chaos:quest again.`
    - `#141 → PR #151 CI red (conformance (repo shape)) (bot: APPROVE-WITH-NOTES)`
    - `#142 → PR #152 CI pending (gate) (bot: APPROVE); no merge without green CI: needs a person`

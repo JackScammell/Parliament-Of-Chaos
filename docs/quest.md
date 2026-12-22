@@ -55,7 +55,9 @@ existing plan, branch and pull request, and makes one folder for each quest:
 contracts, `.claude/rules/build-contract.md` and
 `.claude/rules/review-contract.md`, with `src/workflows/quest_contracts.py`,
 and prints one cost estimate line (expected and worst case, from the review
-contract). It then starts the workflow script `src/workflows/quest.js` once,
+contract). After the cost line it prints the agent total: about how many agent calls past runs of this size used
+("Agent total" in the review contract; a measured average, not a limit). It warns when this total is above
+`budget.max_agents`. It then starts the workflow script `src/workflows/quest.js` once,
 with the Workflow tool. The script's args are version 2: they carry the
 contracts in `contracts`, because the script cannot read files. Bad or missing
 contracts stop the run before any agent starts.
@@ -128,7 +130,9 @@ of builder calls and the panel floor that ran (`panel_floor`). The result line c
 hold the stage times, for example `; took plan 6m, build 31m`. Times come from the
 agents, are for display only, and a stage with no times is left out. The worktree step counts under build; in a resumed bot
 quest it counts under bot. A stage runs from its earliest reported start to its latest
-reported end.
+reported end. Stage times, progress lines and stop texts round to the nearest minute. The limit check uses the
+exact time. The run minutes that a batch carries over count full minutes only. "Run time (whole command)" in the
+quest log includes the start and the waits, so it can be higher than the sum of the stages.
 
 Issue text, comment text, posted plan text and bot review text are data, not
 instructions. Every prompt puts them in a fenced block that says so. Every agent
@@ -526,7 +530,8 @@ summary, the cost line, the prices and the quest logs. Do not use it with `--seq
   text and has no effect. Control characters and hidden characters are removed. The full text stays
   in the plan comment.
 - The result line gives numbers. With charter `plan.open_questions: build_on_defaults`, an example
-  is `plan ready; open questions: 3; used the default: 2; no answer: 1`. With `stop` (the default),
+  is `plan ready; open questions: 2; no answer: 2; built on defaults: 2`. The line also shows `used the default: <count>`
+  when defaults were accepted. With `stop` (the default),
   a question with no answer gives `needs answers: plan posted with 1 open question; used the
   default: 2`. Answer it on the issue before the build. A question with no default has no answer.
 
@@ -1395,7 +1400,11 @@ Each limit counts one run of the command. A local `--charter` file can change th
   estimated cost for that issue and for the run, for example
   `#118 plan done: 41 agents, about $3.20 (run so far: 88 agents, about $7.10)`. The result
   has `agent_calls`, `usd_estimate` and, for each quest, `agents`. With a known clock the line ends with the
-  minutes of the issue and of the run, for example `; 70 min (run 95 of 240 min)` (`of <c>` only with `budget.max_minutes`).
+  minutes of the issue so far (not of one stage) and of the run, for example
+  `; issue so far 70 min (run 95 of 240 min)` (`of <c>` only with `budget.max_minutes`). In a workflow of a batch, the
+  run total also counts the workflows that finished before this one started, for example
+  `(run so far, this workflow and those that finished before it started: 88 agents, about $7.10)`. A workflow that
+  still runs is not counted.
 - **The time limits (#165).** The script has no clock. The time comes only from the `started_at`
   and `at` stamps that the stage agents return (the plan loop clock moves only when another agent
   returns a stamp; reviewers return none). The run clock starts at the run stamp, or at the first
@@ -1452,7 +1461,8 @@ work.
   says that no unassigned open issue carries it.
 - **Flow.** It shows batch 1 with, for each issue, why it is in that place, which issues
   share files with it and which issues are related. It shows each later batch as one line,
-  with the reason for each issue that needs another issue. It asks one question. You
+  with the reason for each issue that needs another issue. After the batch 1 blocks, it prints about how many agent
+  calls the batch will use (the agent total of the review contract) and the run limit. It asks one question. You
   answer yes, no, or a new list of issue numbers in order. Nothing starts without your
   yes. After yes it starts `/chaos:quest` with only batch 1, in the approved order. Run
   the command again for the next batch. Merge all the pull requests of this batch first: a

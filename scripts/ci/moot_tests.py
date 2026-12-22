@@ -144,12 +144,21 @@ check("parse: a dated unreadable log hides an undated valid log", nb == (None, 1
 nb = ql.parse([comment(ok, at="2026-01-04T00:00:00Z"), {**comment(None, body=junk), "created_at": None}])
 check("parse: an undated unreadable log does not hide a dated valid log", nb[0] is not None and nb[2] == 1, nb)
 
+# the minutes of the table round as quest.js rounds them: half goes up (#354)
+got = [ql._minutes(s) for s in (389, 390, 450)]
+check("render: 389, 390 and 450 seconds give 6m, 7m and 8m", got == ["6m", "7m", "8m"], got)
+
 # quest.md names what the post step runs (text presence)
 qm = open(os.path.join(root, "commands", "quest.md"), encoding="utf-8").read()
 for needle in ("quest_log.py\" merge", "quest_batch.mjs\" start", "stop_after", "stack_on", "Stacked on #", "baseRefName", "--head <baseRefName>", "retarget", "stack.json"):
     check("quest.md names %s (#171)" % needle, needle.replace("\\", "") in qm or needle in qm)
+# the agent total sentence and the heading it points to (#354)
+rcm = open(os.path.join(root, ".claude", "rules", "review-contract.md"), encoding="utf-8").read()
+for needle in ("Past runs of this size used about <g> agent calls in all", '"Agent total" in `review-contract.md`'):
+    check("quest.md names %s (#354)" % needle, needle in qm)
+check("review-contract.md holds the Agent total heading (#354)", "\n### Agent total\n" in rcm)
 # the command passes the time left and the carried minutes into each workflow (#165)
-for needle in ("--started-at", "--now", "budget_share.minutes", "used.quest.minutes", "use.minutes"):
+for needle in ("--started-at", "--now", "budget_share.minutes", "used.quest.minutes", "use.minutes", "used.run.minutes"):
     check("quest.md names %s (#165)" % needle, needle in qm)
 # the relaunch after early questions sets the minutes again and passes a null use.minutes as 0 (#165)
 for needle in ("Set `budget_share.minutes` again for the relaunch", "Pass a null `use.minutes` as 0"):
@@ -185,8 +194,8 @@ check("stop_log: every UNKNOWABLE name is listed", sorted(sl["unknown"]) == sort
 check("stop_log: stopped-by-person gives outcome stopped", sl["outcome"] == "stopped" and sl["stop_reason"] == "stopped-by-person" and ql.stop_log("workflow-error")["outcome"] == "error")
 st = cli("--stop", "stopped-by-person", "--started", T0, "--stopped", T1, "--quest-version", QV, "--cc-version", CV).stdout
 rows = dict(l.strip("| ").split(" | ", 1) for l in st.split("\n") if l.startswith("| ") and not l.startswith("| Item"))
-loose = {k: v for k, v in rows.items() if k not in ("Outcome", "Stop reason", "Run time")}
-check("render CLI: --stop marks every recoverable row unknown", loose and all(v.strip(" |") == "unknown" for v in loose.values()) and rows["Run time"].strip(" |") == "90m", rows)
+loose = {k: v for k, v in rows.items() if k not in ("Outcome", "Stop reason", "Run time (whole command)")}
+check("render CLI: --stop marks every recoverable row unknown", loose and all(v.strip(" |") == "unknown" for v in loose.values()) and rows["Run time (whole command)"].strip(" |") == "90m", rows)
 hu = block(render(dict(ok, unknown=["../etc/x", "pr", 5, "crashes"])))
 check("render: unknown keeps only allow-listed names", hu["unknown"] == ["crashes", "pr"], hu["unknown"])
 okt = render(ok)

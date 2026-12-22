@@ -1,10 +1,11 @@
 # Parliament of Chaos Review Contract
 
 This file is the **single source** for how Parliament reviews work and when a review loop
-ends. Five commands point to this file and keep no copy. Four of them use it for the loop rule:
+ends. Six commands point to this file and keep no copy. Four of them use it for the loop rule:
 `/chaos:quest` (plan, build and bot-fix loops), `/chaos:summon-council` (both modes),
 `/chaos:implement-task-list` and `/chaos:parliament-review`. `/chaos:scry` uses only the panel
 and the cost estimate, and has no review loop.
+`/chaos:dungeon-master` uses only the agent total and has no review loop.
 `scripts/ci/conformance.py` check 13 (`contracts`) fails the build when a command keeps a copy.
 The rules for building are in `build-contract.md`. How a fan-out is dispatched and tallied stays
 in `fan-out-policy.md`.
@@ -165,7 +166,8 @@ one PR round.
 ## Cost estimate
 
 All five commands use this one method before they start: `/chaos:quest`, `/chaos:summon-council`,
-`/chaos:implement-task-list`, `/chaos:parliament-review` and `/chaos:scry`.
+`/chaos:implement-task-list`, `/chaos:parliament-review` and `/chaos:scry`. `/chaos:dungeon-master` prints only
+the agent total.
 
 1. Count the planned agent calls by role (a bot-fix loop: `panel.bot_fix_max_in_loop` reviewers in all, the floor
    included, plus the 3 council angles, counted as a code fix in both figures): builders and code fixers (the model in each builder's
@@ -219,6 +221,35 @@ All five commands use this one method before they start: `/chaos:quest`, `/chaos
    mechanics = the Sonnet calls at effort low, review = every other call (the session model).
    The run uses these prices for its cost limits (`budget.*` in the charter, `docs/quest.md`
    "Agent, cost and time limits").
+
+### Agent total
+
+`/chaos:quest` and `/chaos:dungeon-master` use this table. The total is a measured average of past runs. It never
+changes the price: it does not feed `<d>`, `<w>`, the USD or `call_usd`.
+
+| Part | Agent calls for each issue | Source |
+|---|---|---|
+| Plan (planner, reviews, fixes, post) | 15 | 14 to 18 in the plan runs of #322 to #346 |
+| Extra capture (the plan workflow of a posted plan) | 1 | 21 Dec 2026 batch, 9 issues |
+| Capture, build and ship | 23 | the same batch, average |
+| Bot and after | 21 | the same batch, average of 1 to 3 bot rounds |
+
+Add the parts that each issue still needs:
+
+| Start of the issue | Parts |
+|---|---|
+| No plan | plan, build, bot |
+| Posted plan or accepted draft plan | build, bot; also the extra capture in a default batch of more than one issue |
+| Branch with no pull request | build, bot (an upper bound) |
+| Open pull request | bot |
+| Nothing to do (merged or closed pull request) | none |
+
+With the bot off, leave out the bot part. When the run stops after the plan, count only the plan part. With
+`--sync-only`, print no agent total.
+
+Measured in the Parliament of Chaos repository with the default caps. The bot part holds about 1.7 bot rounds
+(15 for 9 issues). Other charters can differ. Measure again from the `agent_calls` of a batch when the panel or a
+loop cap changes.
 
 ## Machine block
 
