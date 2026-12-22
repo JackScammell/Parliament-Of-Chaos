@@ -501,14 +501,26 @@ function secretName(n) {
 const SECRET_CAPS = /^(?![A-Z0-9]*(?:MONKEY|HOTKEY|TURKEY|DONKEY|JOCKEY|HOCKEY|WHISKEY|LOCKEY)S?$)[A-Z0-9]*(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|KEY)S?$/
 // Narrower than SECRET_WORD on purpose: key: and auth: occur in normal prose. It has no word boundary, so it also cuts glued names such as GITHUBTOKEN=x that secretName() misses.
 const SECRET_COLON = '(?:password|pwd|secret|token|api[_-]?key)'
-// The match of a name stops before its value, so a name inside a value (--env=DB_PASS=x) is tested too.
+// The match of a name stops before its value, so a name inside a value (--env=DB_PASS=x) is tested too. In a chain on one line (token = API_KEY = x), the whole chain goes.
 function hideSecretAssigns(t) {
   let out = '', pos = 0
   for (const m of t.matchAll(/\b([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?=\S)/g)) {
     if (m.index < pos || !secretName(m[1])) continue
     const end = m.index + m[0].length
     out += `${t.slice(pos, m.index)}${m[1]}=…`
-    pos = end + t.slice(end).match(/^\S+/)[0].length
+    const value = /\S+/y
+    value.lastIndex = end
+    let v = value.exec(t)[0]
+    pos = value.lastIndex
+    for (;;) {
+      // "API_KEY= x": the = is glued to the name, so only blanks come before the next value.
+      const next = v.endsWith('=') && secretName(v.slice(0, -1)) ? /(?:[ \t]*=[ \t]*|[ \t]+)(\S+)/y : /[ \t]*=[ \t]*(\S+)/y
+      next.lastIndex = pos
+      const n = next.exec(t)
+      if (!n) break
+      v = n[1]
+      pos = next.lastIndex
+    }
   }
   return out + t.slice(pos)
 }

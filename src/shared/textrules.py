@@ -35,13 +35,20 @@ def secret_name(n):
 
 def hide_secret_assigns(s):
     """name=value becomes name=... for a secret name. The match of a name stops before its value, so a name inside
-    a value (--env=DB_PASS=x) is tested too. A loop, not recursion: a long chain of = must not overflow."""
+    a value (--env=DB_PASS=x) is tested too. In a chain on one line (token = API_KEY = x), the whole chain goes.
+    A loop, not recursion: a long chain of = must not overflow."""
     out, pos = [], 0
     for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_-]*)[%s]*=[%s]*(?=[^%s])" % (WS, WS, WS), s, flags=re.A):
         if m.start() < pos or not secret_name(m.group(1)):
             continue
         out.append(s[pos:m.start()] + m.group(1) + "=\u2026")
-        pos = re.compile(r"[^%s]+" % WS).match(s, m.end()).end()
+        v = re.compile(r"[^%s]+" % WS).match(s, m.end())
+        while v:
+            pos = v.end()
+            # "API_KEY= x": the = is glued to the name, so only blanks come before the next value.
+            last = v.group()
+            glued = last.endswith("=") and secret_name(last[:-1])
+            v = re.compile(r"(?:[ \t]*=[ \t]*%s)([^%s]+)" % (r"|[ \t]+" if glued else "", WS)).match(s, pos)
     return "".join(out) + s[pos:]
 
 
