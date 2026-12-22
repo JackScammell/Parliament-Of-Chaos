@@ -532,6 +532,8 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     ['a plan result for a build flow', r.record(1, planRes(1, [1], {}))],
     ['a file that is not JSON', r.cli('record', '--n', '2', '--output', r.put('x.json', 'nope'))],
     ['two forms', r.cli('record', '--n', '2', '--error', '--closed')],
+    ['a group-writable output file', (() => { const p = r.output(planRes(2, [2], {})); chmodSync(p, 0o620); return r.cli('record', '--n', '2', '--output', p) })()],
+    ['a symlink as output file', (() => { const p = r.output(planRes(2, [2], {})); symlinkSync(p, `${p}.link`); return r.cli('record', '--n', '2', '--output', `${p}.link`) })()],
   ]
   for (const [name, x] of refusals) check(`record: ${name} -> exit 2, state unchanged`, x.status === 2 && x.err.trim().split('\n').length === 1 && read(r.state) === rState, x)
   check('record: a top-level error records error', r.cli('record', '--n', '2', '--output', r.put('err.json', { result: { version: 2, error: 'bad args', quests: [] } })).out.result === 'error')
@@ -595,6 +597,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     'pass its exact text as the `script` input', 'run `record --state <state file> --n <n> --closed`', 'change the same `args` object as sub-items 5 to 7 say',
     'A line from a launcher starts with `[quest] `', 'Do this before you write the\n      contracts, the charter or the state file.', 'The refresh of `issue.json` fails: do not make the Workflow call for that launcher',
     'quest_batch.mjs" start --state <state file>', 'quest_batch.mjs" relaunch --state <state file>',
+    'never write the file by hand, because the helper can refuse',
   ]
   const problems = text => RULES.filter(t => !text.includes(t)).concat(text.includes('<work_dir>/quest.js') ? ['copies quest.js'] : [], /quest_batch\.mjs"? next --state/.test(text) ? ['next as the start step'] : [])
   check('command text: the #346 rules', problems(questMd).length === 0, problems(questMd))
