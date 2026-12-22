@@ -514,7 +514,8 @@ function hideSecretAssigns(t) {
     pos = value.lastIndex
     for (;;) {
       // "API_KEY= x": the = is glued to the name, so only blanks come before the next value.
-      const next = v.endsWith('=') && secretName(v.slice(0, -1)) ? /(?:[ \t]*=[ \t]*|[ \t]+)(\S+)/y : /[ \t]*=[ \t]*(\S+)/y
+      const g = v.match(/(?<![A-Za-z0-9_-])([A-Za-z_][A-Za-z0-9_-]*)=$/)
+      const next = g && secretName(g[1]) ? /(?:[ \t]*=[ \t]*|[ \t]+)(\S+)/y : /[ \t]*=[ \t]*(\S+)/y
       next.lastIndex = pos
       const n = next.exec(t)
       if (!n) break

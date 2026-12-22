@@ -181,6 +181,14 @@
    "expected": "token=…"
   },
   {
+   "input": "self.token = self.token= hunter2 app",
+   "expected": "self.token=… app"
+  },
+  {
+   "input": "token = self.token= \"abc\"",
+   "expected": "token=…"
+  },
+  {
    "input": "token=abc\n===\nTitle",
    "expected": "token=…\n===\nTitle"
   }

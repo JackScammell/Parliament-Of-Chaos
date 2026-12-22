@@ -47,7 +47,8 @@ def hide_secret_assigns(s):
             pos = v.end()
             # "API_KEY= x": the = is glued to the name, so only blanks come before the next value.
             last = v.group()
-            glued = last.endswith("=") and secret_name(last[:-1])
+            g = re.search(r"(?<![A-Za-z0-9_-])([A-Za-z_][A-Za-z0-9_-]*)=\Z", last)
+            glued = bool(g) and secret_name(g.group(1))
             v = re.compile(r"(?:[ \t]*=[ \t]*%s)([^%s]+)" % (r"|[ \t]+" if glued else "", WS)).match(s, pos)
     return "".join(out) + s[pos:]
 
