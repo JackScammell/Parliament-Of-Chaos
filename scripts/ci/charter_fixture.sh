@@ -60,7 +60,19 @@ CPATH="$WORK/node-only"; run "no reader" 2 "CHARTER error no-yaml-reader" "$WORK
 mkdir -p "$WORK/copy"
 cp "$CHECK" "$ROOT/src/workflows/quest_pure.mjs" "$WORK/copy/"
 echo 'const x = 1' > "$WORK/copy/quest.js"
-SCRIPT="$WORK/copy/charter_check.mjs"; run "no marker" 2 "CHARTER error no-marker" "$WORK/short.yml"; SCRIPT=""
+SCRIPT="$WORK/copy/charter_check.mjs"; run "no marker" 2 "CHARTER error no-marker" "$WORK/short.yml"
+printf 'const x = 1\n// ---- quest main ----\n' > "$WORK/copy/quest.js"
+run "missing helper" 2 "CHARTER error load" "$WORK/short.yml"; has "missing helper" "resolveCharter is not defined"; SCRIPT=""
+
+# python3 starts but has no PyYAML; then python3 exits 0 with output that is not JSON.
+mkdir -p "$WORK/noyaml"
+echo 'raise ImportError("no yaml")' > "$WORK/noyaml/yaml.py"
+stub "$WORK/no-pyyaml" node "exec \"$NODE\" \"\$@\""
+stub "$WORK/no-pyyaml" python3 "PYTHONPATH=\"$WORK/noyaml\" exec \"$PY\" \"\$@\""
+CPATH="$WORK/no-pyyaml"; run "no PyYAML" 2 "CHARTER error no-yaml-reader" "$WORK/short.yml"; CPATH="$PATH"
+stub "$WORK/noisy" node "exec \"$NODE\" \"\$@\""
+stub "$WORK/noisy" python3 "echo not-json"
+CPATH="$WORK/noisy"; run "reader prints text" 2 "CHARTER error no-yaml-reader" "$WORK/short.yml"; CPATH="$PATH"
 
 # The template and the two marked blocks of the command file.
 python3 - "$MD" "$WORK" <<'PY' || exit 1
@@ -94,6 +106,8 @@ printf 'open(%s, "w").close()\n' "'$WORK/planted'" > "$WORK/cwd/yaml.py"
 
 if command -v ruby >/dev/null 2>&1; then
   stub "$WORK/ruby-path" python3 "touch \"$WORK/py-called\"; exit 1"
+  CPATH="$WORK/no-pyyaml:$PATH"; run "no PyYAML, ruby" 0 "CHARTER ok" "$WORK/short.yml"
+  CPATH="$WORK/noisy:$PATH"; run "reader prints text, ruby" 0 "CHARTER ok" "$WORK/short.yml"
   CPATH="$WORK/ruby-path:$PATH"; run "ruby reader" 0 "CHARTER ok" "$WORK/short.yml"
   [ "$OUT" = "$SHORT" ] || bad "ruby reader: the result differs from the python3 result: $OUT"
   [ -e "$WORK/py-called" ] || bad "ruby reader: the python3 stub was not called"
@@ -104,6 +118,27 @@ if command -v ruby >/dev/null 2>&1; then
   CPATH="$PATH"
 elif [ -n "${GITHUB_ACTIONS:-}" ]; then bad "ruby reader: ruby is missing in CI"
 else echo "NOTE charter: ruby not found; ruby reader case skipped"; fi
+
+# ---------- the database safety and detection rules ----------
+# The model follows these rules from the text, so no test can run them. This check fails when a rule
+# leaves the command file or changes its words.
+PROSE="$(tr -s ' \n' '  ' < "$MD")"
+while IFS= read -r rule; do
+  [[ "$PROSE" == *"$rule"* ]] || bad "commands/setup-charter.md lacks the rule: $rule"
+done <<'RULES'
+`composer.json` `scripts`: `test` → `composer test`; `lint`, `analyse`, `phpstan`, `types` → `composer run <name>`.
+No composer `test` script and an `artisan` file → `php artisan test`.
+`vendor/bin/pest` or `vendor/bin/phpunit`, when `require-dev` names it.
+Add the test command with no question only when that file itself sets all three of these values:
+1. `DB_CONNECTION` is `sqlite`.
+2. `DB_DATABASE` is `:memory:`.
+`DATABASE_URL`; `DB_URL` when there is no such file) is present and empty.
+sets a `DB_*` or `DATABASE_URL` variable, or passes `--env`, the three values do not count: ask the question.
+A line inside an XML comment does not count. `.env.testing` is never enough
+Recommended: no, until `phpunit.xml` sets the three values.
+Never use a composer `setup` script here.
+If the command or a body holds `migrate:fresh`, `migrate:refresh`, `migrate:reset` or `db:wipe`, ask before you add it
+RULES
 
 # ---------- the .env.example block ----------
 G="$WORK/repo"

@@ -7,7 +7,7 @@
 // not set. The last line and the exit code:
 //   CHARTER ok                               0
 //   CHARTER warnings=<w> missing=<m>         1
-//   CHARTER error <usage|no-file|yaml|no-yaml-reader|no-marker>   2
+//   CHARTER error <usage|no-file|yaml|no-yaml-reader|no-marker|load>   2
 // The YAML readers and their order are those of commands/quest.md step 2: python3 with PyYAML, then
 // ruby. Safe loaders only: the file can be any local file.
 import { spawnSync } from 'node:child_process'
@@ -44,7 +44,10 @@ function end(line, code) {
 function parse(input) {
   for (const [cmd, args] of READERS) {
     const r = spawnSync(cmd, args, { input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
-    if (r.status === 0) return { raw: JSON.parse(r.stdout) }
+    if (r.status === 0) {
+      // Output that is not JSON means a broken reader (for example a wrapper that prints): try the next.
+      try { return { raw: JSON.parse(r.stdout) } } catch { continue }
+    }
     if (r.status === BAD_FILE) return { error: 'yaml' }
   }
   return { error: 'no-yaml-reader' }
@@ -59,7 +62,7 @@ function main(argv) {
   let pure
   try { pure = loadPure(['resolveCharter', 'CHARTER_KEYS']) } catch (e) {
     console.error(`charter_check: ${clean(e.message)}`)
-    return end('CHARTER error no-marker', 2)
+    return end(`CHARTER error ${e.message.includes('quest main marker') ? 'no-marker' : 'load'}`, 2)
   }
   const { raw, error } = parse(input)
   if (error) return end(`CHARTER error ${error}`, 2)
