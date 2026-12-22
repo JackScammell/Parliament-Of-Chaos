@@ -712,6 +712,7 @@ starts no agent:
     base: null, stack_on: null,               // step 8: the parent branch and { n, pr, branch, head, shared } of a stacked child
     overlaps: null, fetch_base: false,        // step 8: an earlier issue that did not merge / merged (#156 hint)
     sync_resolved: [],                        // step 8: the protected files that a stack merge resolved in an earlier workflow (#319); a safe relative path each
+    defaults_unconfirmed: false,              // step 8: true when an earlier workflow could not confirm the "built on defaults" marker (#314); the quest then does not merge without it
   }],
   // Optional keys of one workflow of a batch (#171). Step 8 sets them; a plain run leaves them out.
   stop_after: null,                  // 'plan' (end after the plan), 'ship' (end after the PR is open) or null (the whole quest); one issue only
@@ -785,7 +786,7 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`:
    goes through step 9 item 0 first, when its plan workflow returns and before you call `next` again. The plan check of item 0 (#301) also runs then. A `plan-changed` quest ends there. The
    relaunch is a new `plan` flow of the issue (status `running`) that replaces the old plan result for the
    schedule, and the barrier holds until it returns. `next` reads the last `planned` plan flow of an issue.
-3. **Builds.** Copy `base`, `stack_on`, `overlaps`, `fetch_base`, `sync_resolved`, `pr`, `branch` and `plan_comment_ids` of an entry
+3. **Builds.** Copy `base`, `stack_on`, `overlaps`, `fetch_base`, `sync_resolved`, `pr`, `branch`, `defaults_unconfirmed` and `plan_comment_ids` of an entry
    into `issues[0]` of its workflow when they are set. Every workflow of an issue gets the same `answers`
    (step 7c, the Decisions comment, or step 9 item 0) and the same `run_stamp`. Set `plan_ready` only for the
    relaunch of step 9 item 0, and null for every build and bot workflow. After each return, add the result (a quest entry of the workflow result) to `flows` and call
@@ -945,31 +946,29 @@ same for the whole run. Display only (#183).
       In a batch (#171), read the output of **every** workflow of the issue
       (plan, relaunch, build and bot), not only the last one, and join the labels.
       Auto mode can flag the result of a quest agent. Claude Code then writes
-      one line to the run output, in the form
-      `[<label>] SECURITY WARNING: auto mode flagged ...`, where `<label>` is
-      `#<n> <step>`. The script cannot read this flag while it runs. This
-      sub-item reads the lines when the workflow returns, from the `logs` list of
-      the Workflow task output file (or the Workflow tool result text when the
-      file is not readable). Count only an entry of `logs` that starts with
-      `[`; ignore the same text in `result`, a quoted block or any other
-      field. Take only the `[#<n> <step>]` prefix of each line. Check `<n>`
-      against `^[0-9]+$` and the step against the step rule of `quest_log.py`
-      (`log_step`: a fixed first word, then `[:] <token>` parts, at most 80
-      characters). Replace a step that fails the rule with the word `unknown`;
-      never drop it, and never put the raw text in a command, a comment or a
-      printed line. Skip a line whose `<n>` is not an issue of this workflow and
-      count it in the batch line below. Never copy the reason text of the
-      line, into any file, log or comment. Keep the step labels of each issue,
-      without the `#<n> ` prefix. For a quest that runs again after early
-      questions, keep the labels of run 1 and add them to the labels of run 2.
-      When the output of a workflow cannot be read (no source), keep the labels of
-      the other workflows of the issue, print one line:
-      `auto-mode flags: source unreadable, check the run output by hand`, and
-      pass `--flagged 'unknown'` once for each issue of that output, so that the log does not
-      read as a clean run (a lone `unknown` can mean that the flags were not
-      read). A readable source with no flag lines prints nothing. A flag line
-      with no `#<n>` prefix (for example `trial: sweep`) is not dropped: print
-      one batch line `auto-mode flags with no issue: <k> (<labels>)`, once, after the last workflow of the run.
+      one line to the `logs` list of the Workflow task output file. The script
+      cannot read this flag while it runs. `quest_log.py flags` reads the lines
+      and checks every label. Do not read the lines yourself.
+      Never copy the reason text of a flag line into any file, log or comment.
+      When an issue ends, run it with each workflow output of that issue (in a
+      batch (#171): plan, relaunch, build and bot; run 1 and run 2 of an early
+      questions quest included). `<n>` lists the issues of that workflow, with
+      commas between them:
+      ```bash
+      python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_log.py" flags \
+        --output '<n>=<Workflow task output file>'
+      ```
+      Give one `--output` for each workflow. Use only `flagged["<n>"]` of its
+      JSON, in `--flagged`, in the PR comment (4a) and in the quest line. After
+      the last workflow of the run, run `flags` one time with every output of the
+      run. Print the batch line from its `no_issue` only: print
+      `auto-mode flags with no issue: <k> (<labels>)`, once, and nothing when
+      `no_issue` is empty.
+      When `flags` exits with an error, or prints no valid JSON, pass
+      `--flagged 'unknown'` for the issue and print the fixed line
+      `auto-mode flags: source unreadable, check the run output by hand`. Print
+      the same line when `unreadable` is above 0. A lone `unknown` can mean that
+      the flags were not read, so it does not read as a clean run.
       A quest can merge before this sub-item runs (the script cannot see the
       flag), so a flagged quest with outcome `merged` is only marked here.
    1. Run `umask 077`. Run `rm -f <dir>/quest-log.json`, where `<dir>` is the

@@ -6,6 +6,7 @@ Usage:
                       --quest-version V --cc-version V [--expect-stop CODE]
                       [--flagged LABEL ...]
   quest_log.py extract --output FILE --n N --out FILE
+  quest_log.py flags --output N[,N...]=FILE [--output ...]
   quest_log.py merge --logs FILE [FILE ...] --out FILE
   quest_log.py recover --dir DIR --stamp ID --started T --stop CODE --pr N|none|unknown
                        --unpushed yes|no|unknown --out FILE
@@ -14,6 +15,11 @@ render prints the comment that quest posts on an issue when a run stops: the
 marker line, a short table and one fenced json block. The parse() function reads
 a flat JSON list of issue comments and returns the newest valid log; read_logs()
 returns every readable log (#324); moot.py imports both.
+
+flags (#305) reads the auto-mode flag lines of a run from the top-level logs list of each task output
+file; N lists the issues of that workflow. It prints one JSON object, {"flagged": {"<n>": [labels]},
+"no_issue": [labels], "unreadable": count}, with checked step labels only: never the reason text, a raw label
+or a path. An output that it cannot read gives "unknown" for its issues. It exits 2 on a bad argument.
 
 extract (#154) reads the log of quest N from the task output (the wrapped form
 quests[i].log, or a bare {version, quests}) and writes it, mode 0600, to --out. With no
@@ -102,6 +108,46 @@ def log_step(text):
     """A step label (#298): a fixed first word, "[:] <token>" parts, an optional (retry) or (fallback). Else "unknown"."""
     s = str(text)
     return s if len(s) <= 80 and STEP.fullmatch(s) else "unknown"
+
+
+FLAG_LINE = re.compile(r"\[([^\]]*)\] SECURITY WARNING: auto mode flagged")
+FLAG_ISSUE = re.compile(r"#([0-9]+) (.*)", re.S)
+FLAG_OUTPUT = re.compile(r"([0-9]+(?:,[0-9]+)*)=(.+)", re.S)  # the first "=" ends the list of issues
+
+
+def read_flags(outputs):
+    """outputs: (issue numbers as text, path) for each workflow output. See "flags" in the header."""
+    flagged = {n: [] for numbers, _ in outputs for n in numbers}
+    no_issue, unreadable = [], 0
+
+    def add(where, label):
+        if label not in where:
+            where.append(label)
+
+    for numbers, path in outputs:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                logs = json.load(fh)["logs"]
+            if not isinstance(logs, list):
+                raise ValueError("logs is not a list")
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            unreadable += 1
+            for n in numbers:
+                add(flagged[n], "unknown")
+            continue
+        for entry in logs:
+            if not isinstance(entry, str) or not entry.startswith("["):
+                continue
+            m = FLAG_LINE.match(entry)
+            if m:
+                parts = FLAG_ISSUE.fullmatch(m.group(1))
+                n, step = parts.groups() if parts else (None, m.group(1))
+                add(flagged[n] if n in flagged else no_issue, log_step(step))
+            elif "SECURITY WARNING" in entry:
+                # A changed line: the warning is never lost.
+                for n in [x for x in flagged if entry.startswith("[#{} ".format(x))] or numbers:
+                    add(flagged[n], "unknown")
+    return {"flagged": flagged, "no_issue": no_issue, "unreadable": unreadable}
 
 
 def _flagged(v):
@@ -571,6 +617,8 @@ def main(argv=None):
     x.add_argument("--output", required=True)
     x.add_argument("--n", type=int, required=True)
     x.add_argument("--out", required=True)
+    fl = sub.add_parser("flags")
+    fl.add_argument("--output", action="append", required=True)
     mg = sub.add_parser("merge")
     mg.add_argument("--logs", nargs="+", required=True)
     mg.add_argument("--out", required=True)
@@ -590,6 +638,13 @@ def main(argv=None):
         except OSError as e:
             print("recover cannot write --out: {}".format(type(e).__name__), file=sys.stderr)
             return 2
+        return 0
+    if a.cmd == "flags":
+        found = [FLAG_OUTPUT.fullmatch(v) for v in a.output]
+        if not all(found):
+            print("flags needs --output N[,N...]=FILE", file=sys.stderr)
+            return 2
+        print(json.dumps(read_flags([(m.group(1).split(","), m.group(2)) for m in found])))
         return 0
     if a.cmd == "extract":
         log, why = extract(a.output, a.n)

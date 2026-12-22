@@ -4,7 +4,8 @@
 Usage:
   notes_checklist.py --in INPUT.json
 
-INPUT.json is written by commands/log-notes.md from gh reads:
+INPUT.json is written by commands/log-notes.md from gh reads, and by /chaos:quest
+(src/workflows/quest.js, raiseFollowUps) for the ticked follow-up boxes:
   {pr, pr_author, gh_user, bot_author, round_regex, body,
    reviews: [{id, user, body, commit_id, submitted_at}],
    threads: [{path, line, first_body, replies: [{author, text}]}] | null,
@@ -26,7 +27,7 @@ old "N more notes did not fit" line stays until a run has new notes. Then the li
 removed, or it gets the new count when none of the new notes fit.
 
 Stdout (JSON): {action: create|update|none, number, title, body, items,
-possible, skipped, earlier, overflow}. The script reads no network and writes
+possible, skipped, earlier, overflow, followup_ids}. The script reads no network and writes
 no file. Exit codes: 0 done, 2 bad input.
   items: [str], the new checklist lines
   possible: [{what, candidate, score?}], notes that weakly match a Known limit
@@ -35,6 +36,7 @@ no file. Exit codes: 0 done, 2 bad input.
     the newest round does not repeat (listed, never posted)
   number: the existing issue number, or null
   overflow: the count of new notes that did not fit in the body cap
+  followup_ids: the ids of the follow-ups that have an item in the final body
 
 Standard library only, Python 3.8 or later. It imports the text rules of
 src/shared/textrules.py (one copy of redact, limit_key and scrub_text).
@@ -232,6 +234,22 @@ def existing_markers(existing, pr, gh_user=None):
 
 
 def build(inp):
+    out = build_issue(inp)
+    in_body = set()
+    for ln in out["body"].split("\n"):
+        m = ITEM_MARK_RE.match(ln.rstrip())
+        if m and m.group(2) is not None:
+            in_body.add(m.group(2))
+    out["followup_ids"] = list(dict.fromkeys(
+        f["id"] for f in (inp.get("followups") or []) if isinstance(f, dict) and f.get("id") and clean_id(f["id"]) in in_body))
+    return out
+
+
+def clean_id(value):
+    return re.sub(r"[^A-Za-z0-9-]", "", str(value))
+
+
+def build_issue(inp):
     pr = inp.get("pr")
     if pr is None:
         raise Bad("no pr")
@@ -329,8 +347,8 @@ def build(inp):
         where = rw["file"] + (":%d" % rw["line"] if rw["line"] is not None else "")
         text = "- [ ] Severity: %s | Where: %s | From: %s | Note: %s | Reason it was not fixed in the PR: %s <!-- chaos:notes item id=%s -->" % (
             fold(f.get("severity")), fold(where) or "not given", fold(f.get("source") or "unknown"), fold(f.get("what")),
-            fold(f.get("reason") or "not given"), re.sub(r"[^A-Za-z0-9-]", "", str(f["id"])))
-        add("id=" + re.sub(r"[^A-Za-z0-9-]", "", str(f["id"])), final_scrub(text))
+            fold(f.get("reason") or "not given"), clean_id(f["id"]))
+        add("id=" + clean_id(f["id"]), final_scrub(text))
 
     # Rows of earlier rounds that the newest round does not repeat: listed, never posted.
     newest_keys = [(r["file"], r["line"], r["key"]) for r in parse_rows(newest.get("body"))] if newest else []

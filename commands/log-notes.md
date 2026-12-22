@@ -51,7 +51,7 @@ Run this command in the main session. No fork.
    and `severities`. The format is in the header of `src/notes/notes_checklist.py`.
 3. Run `python3 <plugin root>/src/notes/notes_checklist.py --in <file>`. It prints JSON with
    `action` (`create`, `update` or `none`), `title`, `body`, `items`, `possible`, `skipped`,
-   `earlier` and `overflow`. It never posts.
+   `earlier`, `overflow` and `followup_ids`. It never posts.
 4. With `--dry-run`: print the body, then each skipped and possible item with its reason and
    score, then each earlier-round row. Post nothing. Stop.
 5. Otherwise:

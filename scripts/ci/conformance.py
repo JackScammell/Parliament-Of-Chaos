@@ -3114,6 +3114,10 @@ def quest_flag_step_errors(command_text: str, docs_text: str) -> list:
         errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not pass --flagged to quest_log.py render"))
     if not QUEST_FLAG_COMMENT.search(command_text):
         errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not post the flag comment with gh pr comment <pr> --body-file"))
+    if 'quest_log.py" flags' not in command_text:
+        errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not read the flag lines with quest_log.py flags"))
+    if "When `flags` exits with an error" not in command_text:
+        errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not say what to do when flags exits with an error"))
     if "Never copy the reason text" not in command_text:
         errs.append((str(QUEST_FLAG_COMMAND), "step 9 does not say to never copy the reason text of a flag line"))
     row = [ln for ln in docs_text.splitlines() if ln.startswith("| Quest log |")]
@@ -3139,10 +3143,13 @@ def check_quest_flag_step(root: Path, rep: Report) -> None:
 def _replay_quest_flag_step_probes(rep: Report) -> None:
     """Check 20's detector: the good text gives no error; no --flagged, a --body post and a
     Quest log row with no gh pr comment rule give one error each."""
-    cmd = "render --flagged <label>\n`gh pr comment <pr> --body-file <f>`\nNever copy the reason text.\n"
+    cmd = ('quest_log.py" flags\nWhen `flags` exits with an error, pass unknown.\n'
+           "render --flagged <label>\n`gh pr comment <pr> --body-file <f>`\nNever copy the reason text.\n")
     docs = "| Quest log | x | `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |\n"
     cases = (
         ("the good text", cmd, docs, 0),
+        ("no flags call", cmd.replace('quest_log.py" flags', "quest_log.py"), docs, 1),
+        ("no error rule", cmd.replace("exits with an error", "fails"), docs, 1),
         ("no --flagged", cmd.replace("--flagged", "--other"), docs, 1),
         ("a --body post", cmd.replace("--body-file", "--body"), docs, 1),
         ("no pr comment rule", cmd, docs.replace(", `Bash(gh pr comment:*)`", ""), 1),

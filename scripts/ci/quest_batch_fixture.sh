@@ -91,6 +91,10 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const one = nextStep(st([{ n: 1, start: 'plan' }], [{ n: 1, kind: 'plan', status: 'done', result: planned(1, ['a.js']) }, { n: 1, kind: 'build', status: 'done', result: shipped(1, { sync_resolved: [GATE] }) }]))
   const old = nextStep(st([{ n: 1, start: 'plan' }], [{ n: 1, kind: 'plan', status: 'done', result: planned(1, ['a.js']) }, { n: 1, kind: 'build', status: 'done', result: shipped(1) }]))
   check('next: a shipped issue that no child needs goes to bot with its sync_resolved, or []', kinds(one) === '["1:bot:null"]' && JSON.stringify(one.start[0].sync_resolved) === JSON.stringify([GATE]) && JSON.stringify(old.start[0].sync_resolved) === '[]', [one.start, old.start])
+  // #314: the bot entry carries defaults_unconfirmed only when the build result holds it, at both start places.
+  const du = nextStep(st(issues3, f2.slice(0, 3).concat([{ n: 1, kind: 'build', status: 'done', result: shipped(1, { defaults_unconfirmed: true }) }, { n: 2, kind: 'build', status: 'running' }])))
+  const du1 = nextStep(st([{ n: 1, start: 'plan' }], [{ n: 1, kind: 'plan', status: 'done', result: planned(1, ['a.js']) }, { n: 1, kind: 'build', status: 'done', result: shipped(1, { defaults_unconfirmed: true }) }]))
+  check('next: a shipped result with defaults_unconfirmed gives a bot entry with the key; without it, no key', du.start[1].defaults_unconfirmed === true && du1.start[0].defaults_unconfirmed === true && !('defaults_unconfirmed' in g.start[1]) && !('defaults_unconfirmed' in one.start[0]), [du.start, du1.start])
   // a parent that stopped
   const stopped = f2.slice(0, 3).concat([{ n: 1, kind: 'build', status: 'done', result: { n: 1, result: 'build-failed', use: { calls: 5, usd: 1 } } }, { n: 2, kind: 'build', status: 'running' }])
   const w = nextStep(st(issues3, stopped))

@@ -601,4 +601,42 @@ open(ip, "w").write("{bad")
 check("discover: invalid installed_plugins.json means nothing installed", "inst" in {e["name"] for e in moot.discover(d1base, d1repo)["entries"]})
 os.remove(ip)
 check("discover: a missing installed_plugins.json means nothing installed", "inst" in {e["name"] for e in moot.discover(d1base, d1repo)["entries"]})
+# flags (#305): the auto-mode flag lines of the task output files
+def outf(name, o):
+    f = os.path.join(work, name)
+    with open(f, "w") as fh:
+        fh.write(o if isinstance(o, str) else json.dumps(o))
+    return f
+def fcli(*specs):
+    args = [a for s in specs for a in ("--output", s)]
+    return subprocess.run([sys.executable, ql.__file__, "flags"] + args, capture_output=True, text=True)
+def fjson(*specs):
+    r = fcli(*specs)
+    return (json.loads(r.stdout), r.stdout) if r.returncode == 0 else ({}, r.stderr)
+def fl(label, reason="SECRET-REASON"):
+    return "[%s] SECURITY WARNING: auto mode flagged this: %s" % (label, reason)
+a1 = outf("f1.json", {"logs": [fl("#1 bot wait 3"), fl("#1 build: implement (retry)"), fl("#1 bot wait 3"), "a plain line", 7], "result": fl("#1 plan: post")})
+j, raw = fjson("1=" + a1)
+check("flags: a normal label and a (retry) label, repeats dropped, result ignored", j == {"flagged": {"1": ["bot wait 3", "build: implement (retry)"]}, "no_issue": [], "unreadable": 0}, raw)
+check("flags: the reason text never appears", "SECRET-REASON" not in raw, raw)
+j, raw = fjson("1=" + outf("f2.json", {"logs": [fl("#1 rm -rf $HOME")]}))
+check("flags: a bad label gives unknown", j.get("flagged") == {"1": ["unknown"]} and "rm -rf" not in raw, raw)
+j, raw = fjson("1=" + a1, "1=" + outf("f3.json", {"logs": [fl("#1 ship")]}))
+check("flags: two files join", j.get("flagged") == {"1": ["bot wait 3", "build: implement (retry)", "ship"]}, raw)
+two = outf("f4.json", {"logs": [fl("#1 ship"), fl("#2 bot read 1"), fl("trial: sweep")]})
+j, raw = fjson("1,2=" + two)
+check("flags: each issue gets its own labels and no_issue has one entry", j == {"flagged": {"1": ["ship"], "2": ["bot read 1"]}, "no_issue": ["trial: sweep"], "unreadable": 0}, raw)
+j, raw = fjson("1=" + two)
+check("flags: an issue of no --output goes to no_issue", j.get("flagged") == {"1": ["ship"]} and j.get("no_issue") == ["bot read 1", "trial: sweep"], raw)
+j, raw = fjson("1,2=" + outf("f5.json", {"logs": ["[#2 a]b] SECURITY WARNING: auto mode flagged x"]}))
+check("flags: a label with a ] gives unknown for its issue", j.get("flagged") == {"1": [], "2": ["unknown"]}, raw)
+j, raw = fjson("1,2=" + outf("f6.json", {"logs": ["[sweep] SECURITY WARNING: something new"]}))
+check("flags: a changed warning text with no issue gives unknown to each issue of the output", j.get("flagged") == {"1": ["unknown"], "2": ["unknown"]}, raw)
+for name, path in (("a missing file", os.path.join(work, "none.json")), ("bad JSON", outf("f7.json", "{bad")), ("no logs list", outf("f8.json", {"result": {}}))):
+    j, raw = fjson("1=" + path, "2=" + outf("f9.json", {"logs": [fl("#2 ship")]}))
+    check("flags: %s gives unknown only to the issues of that output" % name, j.get("flagged") == {"1": ["unknown"], "2": ["ship"]} and j.get("unreadable") == 1 and path not in raw, raw)
+for bad_arg in ("nofile", "x=" + a1, "=" + a1, "1="):
+    r = fcli(bad_arg)
+    check("flags: a bad argument %r exits 2 and prints no path" % bad_arg.replace(a1, "F"), r.returncode == 2 and work not in r.stderr and r.stdout == "", r.stderr)
+
 sys.exit(1 if fails else 0)
