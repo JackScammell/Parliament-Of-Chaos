@@ -4111,7 +4111,8 @@ def check_doc_numbers(root: Path, rep: Report) -> None:
 
 
 def _replay_doc_numbers_probes(rep: Report) -> None:
-    """Check 23's detector: good text, a wrong number, a pattern with no match, and another role with 15."""
+    """Check 23's detector (good text, a wrong number, a pattern with no match, another role with 15),
+    and each real pattern of DOC_NUMBERS on sample text with a right and a wrong number."""
     table = (("a.md", r"(?m)^\| Grumpy reviewers \| (\d+) \|", "reviewer-turns"),)
     for name, text, count in (
         ("good text", "| Grumpy reviewers | 8 |\n", 0),
@@ -4122,6 +4123,28 @@ def _replay_doc_numbers_probes(rep: Report) -> None:
         got = len(doc_numbers_errors(table, {"a.md": text}, {"reviewer-turns": 8}))
         if got != count:
             rep.error("check 23 probe", f"doc-numbers drift on {name}: expected {count} error(s), got {got}")
+    # Sample text for the real patterns. Each pattern needs a sample, and each sample needs a pattern.
+    samples = (
+        "{n} commands", "{n} command .md files", "{n} slash commands", "{n} slash-command definitions",
+        "{n} command definitions", "{n} command-definitions", "<{n} .md files>", "| Grumpy reviewers | {n} |",
+        "### Grumpy Reviewer\n```yaml\nname: x\nmaxTurns: {n}\n```", "reviewers {n})", "The {n}-turn limit",
+        "| maxTurns | 15 | 15 | {n} |",
+    )
+    used = set()
+    for path, pattern, source in DOC_NUMBERS:
+        matching = [t for t in samples if re.search(pattern, t.format(n=8))]
+        used.update(matching)
+        if not matching:
+            rep.error("check 23 probe", f"no sample text for the {source} pattern of {path}")
+        for sample in matching:
+            for number, count in ((8, 0), (9, 1)):
+                text = sample.format(n=number)
+                got = len(doc_numbers_errors(((path, pattern, source),), {path: text}, {source: 8}))
+                if got != count:
+                    rep.error("check 23 probe", f"doc-numbers drift on {path} with {text!r}: expected {count} error(s), got {got}")
+    for sample in samples:
+        if sample not in used:
+            rep.error("check 23 probe", f"no doc-numbers pattern matches the sample {sample!r}")
 
 
 # --------------------------------------------------------------------------
