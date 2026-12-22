@@ -40,5 +40,25 @@
       "checklist": [],
       "expect": ["MODEL_PINS pins 'grumpy-code-reviewer', which must stay on 'inherit'"]
     }
+  ],
+  "reviewer_cases": [
+    {
+      "case": "reviewer without Skill",
+      "agent": "grumpy-security-nag",
+      "disallowed": ["Edit", "Write"],
+      "expect": ["reviewer must disallow Skill"]
+    },
+    {
+      "case": "control: reviewer with Skill",
+      "agent": "grumpy-security-nag",
+      "disallowed": ["Edit", "Skill"],
+      "expect": []
+    },
+    {
+      "case": "control: specialist without Skill",
+      "agent": "system-architect",
+      "disallowed": ["Edit"],
+      "expect": []
+    }
   ]
 }

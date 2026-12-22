@@ -77,8 +77,9 @@ Effort levels control reasoning depth and token cost. Assign based on agent role
 >
 > **Known residual channel (documented, not denied)**: the `Skill` tool can invoke
 > `context: fork` commands, which create a forked execution context outside `disallowedTools`'
-> reach. The 12 grumpy reviewers deny `Skill` (#181). `Skill` is *not* denied fleet-wide because
-> specialists (`system-architect` too) legitimately use non-forking skills; their guard here is
+> reach. The 12 grumpy reviewers deny `Skill` (#181). `system-architect` and `task-executor` have a
+> `tools:` list without `Skill`, so they do not have it either. `Skill` is *not* denied fleet-wide
+> because the other specialists legitimately use non-forking skills; their guard here is
 > `governance.md`'s delegation rule plus the fact that Parliament's
 > fork commands are orchestrator entry points whose first act is top-level coordination — a
 > nested fork surfaces immediately in `/parliament-metrics` attribution. Users wanting a hard

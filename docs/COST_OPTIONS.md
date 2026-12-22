@@ -3,10 +3,11 @@
 Claude Code added options that could make subagent runs cheaper. This page records what each
 option does to the cost of a Parliament reviewer run, and the decision for the plugin.
 
-**In short:** the plugin adopts none of the options. No option gives a clear saving without harm.
+**In short:** the plugin adopts none of the options in the table below. No option gives a clear saving without harm.
 Two options are user settings, so this page gives guidance for them. The other options are
 rejected, and each rejection says what data would reopen it.
 A separate section, "Quest agents: first-call context (#181)", measures the start blocks of quest agents.
+It records one adopted change: the 12 reviewers deny the `Skill` tool.
 
 ## How the figures were made
 
@@ -158,9 +159,10 @@ bills. Each pair costs money, so run it only when you choose to.
 
 ## Quest agents: first-call context (#181)
 
-Every agent starts with blocks of text: the skill list and the deferred tool names, which most
+Most agents start with blocks of text: the skill list and the deferred tool names, which most
 steps do not use, and the memory index and the project rules, which we keep on purpose (see
-`omitClaudeMd` above). `--first-call` measures them. It reads the first request of each run, and
+`omitClaudeMd` above). The reviewers no longer get the skill list (see "The settings test"
+below). `--first-call` measures these blocks. It reads the first request of each run, and
 the sizes (in characters) of the start blocks before that request. It keeps counts and sizes
 only, never text. `--workflow-only` keeps the runs of workflow agents. The agent type and model
 names are printed, so check them before you share the output.
@@ -232,7 +234,13 @@ the mean sizes above.
 
 **The change.** The 12 `chaos:grumpy-*` reviewers now have `Skill` in their `disallowedTools`, and
 the fleet check in `scripts/ci/conformance.py` requires it. This applies to every command that
-starts a reviewer, not only the quest. The specialists, `system-architect` too, keep the tool.
+starts a reviewer, not only the quest. The other specialists keep the tool. `system-architect` has
+a `tools:` list without `Skill`, so it never had it.
+
+**The expected saving.** The deferred tool names stay, so the change removes only the skill list.
+In the table of 18 December, that list is 30,140 characters, or about 7,535 tokens. This is 16.6%
+of the mean first call of a reviewer. So E is about 5.0% (30% x 16.6%), not 6.5%. For the 1,815
+runs, the cost is about $52, not $68. This is an estimate, not a before-and-after figure.
 
 ### What stays in the start blocks
 
