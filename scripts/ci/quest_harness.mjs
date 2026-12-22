@@ -1246,9 +1246,9 @@ const cases_ = [
     const already = await base({ ticked: ['KL-1'], raised: [{ id: 'KL-1', number: 9 }] })
     check('#180 resume: a ticked id already raised -> no issue call', !already.has(/follow-ups: raise$/))
     // The follow-ups block of the bot-round push prompt shows what the quest recorded as raised.
-    const two = answer => run(RS, MERGE_KL, [[/bot: rebuild$/, { limits, ticked: ['KL-1', 'KL-2'], dropped: [], max_id: 2, round_limit: false, is_draft: false }], [/follow-ups: raise$/, answer], [/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]])
+    const two = answer => run(RS, MERGE_KL, [[/bot: rebuild$/, { limits: limits.concat([FU({ id: 'KL-3', what: 'Unticked note' })]), ticked: ['KL-1', 'KL-2'], dropped: [], max_id: 3, round_limit: false, is_draft: false }], [/follow-ups: raise$/, answer], [/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))]])
     const pushOf = r => (r.find(/bot r1: push$/) || { prompt: '' }).prompt
-    const part = await two({ ok: true, raised: [{ id: 'KL-1', number: 9 }, { id: 'KL-7', number: 11 }] })
+    const part = await two({ ok: true, raised: [{ id: 'KL-1', number: 9 }, { id: 'KL-3', number: 11 }] })
     check('#291 an id that was not asked for is dropped; an id that the agent leaves out stays open', /raised #9/.test(pushOf(part)) && !/raised #11/.test(pushOf(part)) && (pushOf(part).match(/raised #\d/g) || []).length === 1, pushOf(part))
     const again = await base({ ticked: ['KL-1', 'KL-2'], raised: [{ id: 'KL-1', number: 9 }], limits, max_id: 2 })
     check('#291 the next run asks for the open id again, and only for that id', JSON.stringify((inputOf(again) || { followups: [] }).followups.map(f => f.id)) === '["KL-2"]', inputOf(again))
