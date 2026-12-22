@@ -342,9 +342,11 @@ screenshots.
   request head. A check gets at most one second run (#163, #353), and the first
   run decides when:
   - **Plain fail:** the second run must come right after that fail. A check that
-    did not pass in the last trial of the quest gets no second run.
-  - **Kill:** the second run may come after other checks. The last trial of the
-    quest does not change this.
+    did not pass in the previous trial that the quest kept gets no second run.
+    When that trial has no check rows (for example, there is no previous trial),
+    or a head difference blocked it, this limit does not apply.
+  - **Kill:** the second run may come after other checks. The result of the
+    previous trial does not change this.
 
   A check that passes on its second run is `flaky`: it is not a finding, but it
   stops the automatic merge. `docs/trial.md`, "A failed check runs once more",
