@@ -80,7 +80,7 @@ else if (a[0] === 'pr' && a[1] === 'view') {
     changedFiles: p.state === 'OPEN' ? filesOf(p).length : 1, mergeable: 'MERGEABLE', mergeCommit: p.mergeSha && plan !== 'nocommit' ? { oid: p.mergeSha } : null, title: p.title,
   })
 } else if (a[0] === 'pr' && a[1] === 'list') {
-  lines([]); out(JSON.stringify(Object.values(s.prs).filter(p => p.branch === opt('--head') && (opt('--state') !== 'merged' || p.state === 'MERGED')).map(p => ({ number: p.number, state: p.state }))))
+  out(JSON.stringify(Object.values(s.prs).filter(p => p.branch === opt('--head') && (opt('--state') !== 'merged' || p.state === 'MERGED')).map(p => ({ number: p.number, state: p.state }))))
 } else if (a[0] === 'issue' && a[1] === 'view') out({ closedByPullRequestsReferences: (s.closing || {})[a[2]] || [] })
 else if (a[0] === 'pr' && a[1] === 'edit' && a.includes('--base')) {
   const p = pr(a[2])
