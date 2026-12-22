@@ -274,6 +274,35 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const noLimit = spawnSync('node', [path, 'next', '--state', JSON.stringify(st(one, [], {})), '--started-at', 'bad'], { encoding: 'utf8' })
   check('#165 next CLI: no max_minutes and a bad --started-at -> exit 0', noLimit.status === 0, noLimit)
 }
+{
+  // #345: mode plan never starts a build
+  const P = o => Object.assign({ mode: 'plan' }, o)
+  const first = nextStep(st(issues3, [], P()))
+  check('next plan: three plan starts, shares inside the limit', kinds(first) === '["1:plan:plan","2:plan:plan","3:plan:plan"]' && first.start.reduce((a, s) => a + s.budget_share.usd, 0) <= 30 + 1e-9, first.start)
+  const done = [1, 2, 3].map(k => ({ n: k, kind: 'plan', status: 'done', result: planned(k, [['a.js'], ['a.js'], ['b.js']][k - 1]) }))
+  const end = nextStep(st(issues3, done, P()))
+  check('next plan: all plans done -> no start, no waits, done', end.start.length === 0 && end.waits.length === 0 && end.done === true, end)
+  const run1 = done.slice(0, 2).concat([{ n: 3, kind: 'plan', status: 'running' }])
+  check('next plan: one plan runs -> not done', nextStep(st(issues3, run1, P())).done === false)
+  const one = [{ n: 1, start: 'capture' }]
+  check('next plan: one issue -> one plan start, then done', kinds(nextStep(st(one, [], P()))) === '["1:plan:plan"]' && nextStep(st(one, done.slice(0, 1), P())).done === true)
+  const rel = [{ n: 1, kind: 'plan', status: 'done', result: { n: 1, result: 'needs-answers', use: { calls: 1, usd: 0 } } }, { n: 1, kind: 'plan', status: 'done', result: planned(1, ['a.js']) }]
+  const rr = nextStep(st(one, rel, P()))
+  check('next plan: needs-answers then a relaunched plan -> no build', rr.start.length === 0 && rr.done === true, rr)
+  const cli = (state, ...flags) => spawnSync('node', [path, 'next', '--state', JSON.stringify(state), ...flags], { encoding: 'utf8' })
+  for (const start of ['bot', 'review']) {
+    const r = cli(st([{ n: 1, start }], [], P()))
+    check(`next plan CLI: a ${start} start -> exit 2`, r.status === 2 && r.stdout === '', r)
+  }
+  const typo = cli(st(issues3, done, { mode: 'plna' }))
+  const miss = cli(st(issues3, done, { mode: undefined }), '--plan-only')
+  const dflt = cli(st(issues3, done), '--plan-only')
+  check('next CLI: a wrong mode, or --plan-only without mode plan -> exit 2, no start list', [typo, miss, dflt].every(r => r.status === 2 && r.stdout === ''), [typo, miss, dflt])
+  const ok = cli(st(issues3, done, P()), '--plan-only')
+  check('next CLI: --plan-only with mode plan', ok.status === 0 && JSON.parse(ok.stdout).done === true, ok)
+  const old = cli(st(issues3, done, { mode: undefined }))
+  check('next CLI: a missing mode without the flag runs the default schedule', old.status === 0 && JSON.parse(old.stdout).start.length > 0, old)
+}
 console.log(`quest batch fixture: ${n - fails}/${n} checks passed`)
 process.exit(fails ? 1 : 0)
 JS
