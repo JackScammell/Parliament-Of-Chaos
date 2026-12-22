@@ -6699,6 +6699,14 @@ cases_.push(['#345: the answers body is clean, and a draft plan accepts nothing'
   const u = await run(EXT345, {}, [PL345([{ id: 'Q1', question: unsafe, default: unsafe }]), POST345], PLAN345)
   const clean = u.q(1).answers_body || ''
   check('#345 body: no link, control or bidi character', clean.includes('Answer: see docs i ') && clean.includes('abcdef') && clean.includes('[link]') && !/\]\(|www\.|https?:|github\.com\/|<a |<\/a|[\u001B\u0007\u202E\u2066]/.test(clean) && !clean.includes('ghp_' + 'abcdefghijklmnop'), clean)
+  const more = [{ id: 'Q1', question: 'Refs &#x202E; &#64;someone &commat;someone R&D?', default: 'use https://e.example/x and keep this text' }, { id: 'Q2', question: 'Which page?', default: 'https://e.example/only' }, { id: 'Q3', question: 'Which pair?', default: 'use https://e.example/x, not (https://e.example/y) here' }]
+  const v = await run(EXT345, {}, [PL345(more), POST345], PLAN345)
+  const out = v.q(1).answers_body || ''
+  check('#345 body: a character reference is not live', out.includes('R&D?') && !/&(#|commat;)/.test(out), out)
+  check('#345 body: the text after a URL and a space stays', out.includes('Answer: use [link] and keep this text ('), out)
+  // KL-5: the match runs to the next space, so the comma and the bracket go with the URL.
+  check('#345 body: punctuation joined to a URL goes with it (KL-5)', out.includes('Answer: use [link] not ([link] here ('), out)
+  check('#345 body: a link-only answer is [link]', out.includes('Answer: [link] ('), out)
   const nid = await run(EXT345, {}, [PL345(Q226)], PLAN345)
   check('#345 post with no comment id: nothing accepted', nid.q(1).result === 'needs-answers' && nid.q(1).answers_body === null && !nid.q(1).line.includes('used the default'), nid.q(1).line)
 }])
