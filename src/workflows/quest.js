@@ -115,7 +115,7 @@ const TRIAL_TAG = 'chaos-trial'
 // scripts/ci/quest_harness.mjs builds the guide sentence from these constants and fails if the docs differ.
 const AGENT_LIMIT = 1000
 const TOOL_RESERVE_MIN = 40
-const TOOL_RESERVE_PER_QUEST = 9
+const TOOL_RESERVE_PER_QUEST = 12
 function toolReserve(n) { return Math.max(TOOL_RESERVE_MIN, TOOL_RESERVE_PER_QUEST * n) }
 const BUDGET_AGENT_KEYS = ['budget.max_agents', 'budget.max_agents_per_quest']
 const BUDGET_USD_KEYS = ['budget.max_usd', 'budget.max_usd_per_quest']

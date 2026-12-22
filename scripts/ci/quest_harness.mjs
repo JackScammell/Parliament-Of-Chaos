@@ -5184,6 +5184,9 @@ cases_.push(['#160: reviewer prompts, late scroll and a reviewer error', async (
 cases_.push(['#257: the tool cap reserve is one helper', async () => {
   const pos = n => Number.isInteger(n) && n > 0
   check('#257 reserve: the two numbers are positive integers below the agent cap', pos(P.TOOL_RESERVE_MIN) && pos(P.TOOL_RESERVE_PER_QUEST) && P.TOOL_RESERVE_MIN < P.AGENT_LIMIT, [P.TOOL_RESERVE_MIN, P.TOOL_RESERVE_PER_QUEST, P.AGENT_LIMIT])
+  // #343: 6 calls, plus the two CI waits that can run after the last limitCheck.
+  const slices = Number(text.match(/const CI_WAIT_SLICES = (\d+)/)?.[1])
+  check('#343 reserve: room for both CI waits', P.TOOL_RESERVE_PER_QUEST >= 6 + 2 * slices, [P.TOOL_RESERVE_PER_QUEST, slices])
   check('#257 reserve: no running quest gives the minimum', P.toolReserve(0) === P.TOOL_RESERVE_MIN, P.toolReserve(0))
   const k = Math.floor(P.TOOL_RESERVE_MIN / P.TOOL_RESERVE_PER_QUEST)
   check('#257 reserve: the minimum holds up to the crossover', P.toolReserve(k) === P.TOOL_RESERVE_MIN, [k, P.toolReserve(k)])
