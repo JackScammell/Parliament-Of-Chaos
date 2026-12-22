@@ -88,7 +88,7 @@ The script runs these stages for each quest:
 | Stage | What happens |
 |---|---|
 | **Plan** | The plan stage reads `origin/<base>` from a read-only `<work dir>/plan-base-<sha12>` (first 12 characters of the SHA), not your checkout. The quest warns when your checkout is behind. The folder shows in `git worktree list` of your repository. A planner writes the plan (In short, Open questions, Estimate, Technical detail). It copies the decisions of the inquisition into a Decisions section. A council of three angles and a parliament of grumpy reviewers review it at the same time in round 1, under the loop rule. The plan is posted on the issue. A plan with open questions stops the quest with "needs answers" (the default, `plan.open_questions: stop`). In an interactive session (not `--dry-run`, `claude -p` or a scheduled run) the quest stops right after the planner, before any review round, and `/chaos:quest` shows each question with its default and asks to accept the defaults (when any question has no default, the command does not ask and takes the stop path); on accept it posts the answers on the issue and starts a second run that reviews the answered plan (no new planner). On stop, a second run reviews and posts the plan with its questions, with no new planner, and the quest stops with needs answers. Any other run posts the plan with its questions, as before (#226). With `build_on_defaults` the quest never stops for the questions and the early ask does not run (#172): the PR gets an "Open questions" section with each question and its default, and a person merges it (see `plan.open_questions` below). |
-| **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. |
+| **Capture** | When a trusted plan comment already exists, an agent copies it and the owner's later answers. Nothing is re-planned. A plan from `/chaos:roadmap-item-scope` is built with no plan review; the build review still runs. Delete the plan comment to have the quest plan and review again. |
 | **Build** | The builder works in a worktree, `<issue folder>/wt`, runs the checks and commits. The planner names the main kind of change (for example `docs`), and the build contract gives the specialist for it (for example doc-bard). The builder runs on the model and effort in that specialist's agent file, usually `sonnet`. The same builder fixes the build, bot-fix and bot findings. A hidden `<!-- chaos:quest builder kind=... -->` line in the Known limits block records the kind, so a resumed quest uses the same builder. The builder runs as a general-purpose agent that reads its role file: the tool limits in that file are advice only, and the guards in the prompt are the enforced rules. The builder and the fixers never use `git stash`. With a `trial` section that runs (see [The trial](#the-trial)), the builder runs the trial guard first, and the scribe writes the scroll at the same time. Then the trial runs, and the council (correctness, tests, standards) and the parliament review the diff at the same time in round 1, with the trial as one more voice, under the loop rule, on the session model. The build council does not run the checks that the trial runs. In build round 1 the trial ends before the reviewers start; from round 2 it runs beside them, and the trial-files step reads its result. With no trial for the head, only the correctness reviewer runs the local checks, once. The plan council runs no tests. Each council reviewer has a written turn budget in its prompt: 8 turns in the plan stage, 10 in the build stage, and 10 plus 4 for each mutation (at most 40) for the tests angle in build round 1. The budget is advice, not a hard limit; `scripts/measure/subagent_cost.py --agent-prefix general-purpose --label-regex --per-quest --count-bash` reports the turns and the check runs of each quest. |
 | **Ship** | One agent pushes the branch (never `--force`) and opens the pull request, with `pr.skill` or with plain `gh`. The body starts with `pr.closing_line` and holds the Known limits block under Risks. With `plan.open_questions: build_on_defaults` and open questions, the body also has an "Open questions" section with each default. For a plan that has no defaults note, the agent posts one issue comment (#172). The quest reads the defaults marker back. When it is not confirmed after one more try, the run warns and a person must merge the pull request (#314). This guard holds only for the current command: before a new `/chaos:quest` run, add the "Open questions" block to the pull request body, or merge by hand. |
 | **Bot** | The quest waits for the review bot, triages its findings, fixes them, runs a short review loop on the fixes, pushes, replies on each thread, and posts the rerun comment (for example `/council`) only when it pushed a new commit, or with `--force` when the bot gave no readable findings, when a fix round made no commit but left findings open, for a resumed round-limit draft whose head has no bot review yet (see "To ask for more fixes"), or when it asks again after a failed bot run or after a `--force` comment that started no run. |
@@ -1059,6 +1059,7 @@ state it finds. Keep this table in step with Step 7b item 5 in
 | Open pull request (by you) | Bot | `PR #<p>, branch <branch>` |
 | Remote branch, no pull request | Build review loop, then Ship | `branch <branch>` |
 | Plan comment, no branch | Capture, then Build | `plan rev <k>, no branch` |
+| Plan comment marked not reviewed, no branch | Capture, then Build | `plan rev <k> not reviewed, no branch` |
 | Accepted draft plan, no branch | Capture, then Build | `draft plan rev <k> accepted, no branch` |
 | Decisions comment, no plan | Plan | `decisions comment, no plan yet` |
 | Nothing | Inquisition, then Plan | `no plan, branch or PR yet` |
@@ -1315,6 +1316,20 @@ work.
 - **Candidates.** Only open issues that are assigned to you and carry the ready
   label. The label is `dungeon_master.ready_label` in the charter (default
   `ready`).
+- **How an issue becomes ready.** You add the label and assign yourself. Or set
+  `dungeon_master.mark_planned: true` (#347): then a `/chaos:quest <n> --plan-only`
+  run that ends with a finished plan adds the label, makes the label when it is
+  missing, and assigns you when the issue has no assignee. It never replaces an
+  assignee and never removes a label. `/chaos:roadmap-item-scope` does the same
+  after it posts a plan. The setting is off by default. The procedure is
+  `src/dungeon/planned-issues.md`.
+- **A dependency with no issue.** An issue that `/chaos:plan-project` raised can
+  hold the line `Needs <item> (no issue yet)`. Such an issue is not marked ready.
+  When a later run raises or finds the issue of that item, it asks and then
+  replaces the line with `Depends on #<n>`.
+- **Nothing found.** The message says why: the ready label does not exist, or
+  open issues carry it but have no assignee (with their numbers). Otherwise it
+  says that no unassigned open issue carries it.
 - **Flow.** It shows batch 1 with, for each issue, why it is in that place, which
   issues share files with it and which issues are related. It asks one question.
   You answer yes, no, or a new list of issue numbers in order. Nothing starts
@@ -1577,7 +1592,7 @@ through `ward.py scrub` before a post.
 | `record` | Merges the findings of one review and prints the actions. |
 | `match` | Finds the `ward` issue whose marker line covers a key. |
 | `body` | Prints the Examples block and the hidden marker. |
-| `scrub` | Redacts a title or body before a post. |
+| `scrub` | Redacts a title or body before a post. With `--keep-assign`, it keeps `name=value` unless the name is a secret name (#347). |
 | `link` | Links a key to an issue and its state. |
 | `posted` | Marks examples as posted. |
 
@@ -1598,7 +1613,8 @@ A quest shows its stage in the terminal tab (#142): `<repo> · quest #<n> · <st
 `.github/charter.yml`, read from the base branch only. Every key is optional.
 With `--charter <path>`, a local file gives the other keys, but the `merge` keys,
 the bot verdict keys (`bot.author`, `bot.round_regex`, `bot.verdict_regex`,
-`bot.approve_token`, `bot.notes_tokens`) and `bot.fix_policy` still come from
+`bot.approve_token`, `bot.notes_tokens`), `bot.fix_policy` and the
+`dungeon_master` keys still come from
 the base branch. All other keys, such as `bot.enabled` and `bot.max_rounds`,
 come from the local file on purpose. The command applies this rule before the
 script starts; the script gets one merged charter and cannot check it.
@@ -1649,6 +1665,7 @@ is reserved for a later command. The `trial` keys are in
 | `writing.rules` | `[]` | Rules for every text the quest writes. |
 | `batch.max_issues` | `3` | Most issues in one run. Each issue has its own workflow, so it also caps the workflows that run at the same time (#171). |
 | `dungeon_master.ready_label` | `ready` | The label that `/chaos:dungeon-master` looks for. A label name: letters, digits, spaces and `. _ : / -`, 1 to 50 characters, the first is a letter or a digit and the last is not a space. A bad value gives a warning and the default. |
+| `dungeon_master.mark_planned` | `false` | Mark an issue as ready when a run ends with a finished plan and no build: add the ready label and assign you when nobody is assigned (#347). Only the boolean `true` turns it on. |
 | `batch.append_only` | `[]` | Exact repo-relative paths that quests only add to. They add to the built-in `CHANGELOG.md` rule and do not make quests wait for each other. |
 | `budget.max_agents` | `500` | Most agent calls in one run; at most 1,000. See [Agent, cost and time limits](#agent-cost-and-time-limits). |
 | `budget.max_agents_per_quest` | `250` | Most agent calls for one issue; at most 1,000. |
@@ -1724,7 +1741,8 @@ that skips all permission checks.**
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py merge …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py flags …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py flags:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs start:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs record:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs relaunch:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
-| `/chaos:dungeon-master` | `gh repo view`, `gh api user`, `gh api -X GET repos/<owner>/<repo>/issues`, `gh issue view`, `gh pr list`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-tree`, `python3 <plugin>/src/dungeon/dungeon.py …` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(python3 /<absolute plugin root>/src/dungeon/dungeon.py:*)` |
+| `/chaos:dungeon-master` | `gh repo view`, `gh api user`, `gh api -X GET repos/<owner>/<repo>/issues`, `gh label list`, `gh issue view`, `gh pr list`, `git fetch origin`, `git show origin/<base>:.github/charter.yml`, `git ls-tree`, `python3 <plugin>/src/dungeon/dungeon.py …` | `Bash(gh repo view:*)`, `Bash(gh issue view:*)`, `Bash(gh api user:*)`, `Bash(gh pr list:*)`, `Bash(git fetch:*)`, `Bash(python3 /<absolute plugin root>/src/dungeon/dungeon.py:*)` |
+| Planned issues (#347: `mark_planned`, and the issue step of `/chaos:plan-project` and `/chaos:roadmap-item-scope`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue edit`, `gh issue create`, `gh issue comment`, `gh repo view`, `python3 <plugin>/src/dungeon/dungeon.py …`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label list:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(python3 /<absolute plugin root>/src/dungeon/dungeon.py:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)`. Answer the prompt for `gh issue edit`: an allow rule lets the agent edit any issue in the repository. |
 | `/chaos:moot` | `gh repo view`, `gh issue list`, `gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp` (one call for each closed issue, up to 200), `python3 <plugin>/src/moot/moot.py …`, `mktemp -d` | `Bash(gh repo view:*)`, `Bash(gh issue list:*)`, `Bash(python3 /<absolute plugin root>/src/moot/moot.py:*)` |
 | Ward pass (only when `ward.enabled` is `true`) | `gh label list`, `gh label create`, `gh issue list`, `gh issue view`, `gh issue create`, `gh issue comment`, `gh issue edit` (adds the marker line to the existing body; rare), `gh repo view`, `gh api graphql`, `gh api repos/<owner>/<repo>/contents/.github/charter.yml`, `python3 <plugin>/src/ward/ward.py …` | `Bash(gh label list:*)`, `Bash(gh label create ward:*)`, `Bash(gh issue list:*)`, `Bash(gh issue view:*)`, `Bash(gh issue create:*)`, `Bash(gh issue comment:*)`, `Bash(gh repo view:*)`, `Bash(python3 /<absolute plugin root>/src/ward/ward.py:*)` |
 | Checklist issue (ticked follow-ups, `/chaos:log-notes`; the quest also runs `notes_checklist.py`) | `gh issue list`, `gh issue create`, `gh issue edit --body-file`, `gh api` for the follow-ups comment, `gh pr view`, `gh api user`, `gh api graphql` (the threads read), `gh label list`, `python3 <plugin>/src/notes/notes_checklist.py --in …` | `Bash(gh issue create:*)`, `Bash(python3 /<absolute plugin root>/src/notes/notes_checklist.py:*)`. Answer the prompt for `gh issue edit`: an allow rule lets the agent edit any issue in the repository. |

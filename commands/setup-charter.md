@@ -147,6 +147,10 @@ recommendation.
     gets local screenshots." → `trial.screenshots`
 20. "Which label marks an issue as ready for `/chaos:dungeon-master`?"
     Recommended: `ready`. → `dungeon_master.ready_label`
+21. "Mark an issue as ready after a run that only plans it? This adds the ready
+    label and assigns you when nobody is assigned. (yes / no)" Recommended: no.
+    → `dungeon_master.mark_planned`. Ask it in each set-up: step 1 cannot
+    detect the answer.
 
 Later commands add their questions to this list and their keys to the template
 below, under the reserved key `lexicon`.
@@ -279,6 +283,7 @@ trial:                               # /chaos:trial; reference: docs/trial.md
   docs_carry: true                   # false = run the trial on every new head (#225); set false when a check that is not required reads docs (links, conformance)
 dungeon_master:
   ready_label: ready                 # the label that /chaos:dungeon-master looks for
+  mark_planned: false                # true = a plan-only run adds the ready label and assigns you (#347)
 # Reserved for later commands: lexicon
 ```
 

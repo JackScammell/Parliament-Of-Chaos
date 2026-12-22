@@ -41,7 +41,8 @@ const DEFAULTS = {
   // session.naming: used by commands/quest.md steps 8 and 9 and by src/hooks/name_session.sh, not by this script; listed so resolveCharter validates it (#142).
   session: { naming: true },
   // dungeon_master.ready_label: used by commands/dungeon-master.md, not by this script; listed so resolveCharter validates it (#125).
-  dungeon_master: { ready_label: 'ready' },
+  // dungeon_master.mark_planned: used by commands/quest.md step 9 and src/dungeon/planned-issues.md, not by this script (#347).
+  dungeon_master: { ready_label: 'ready', mark_planned: false },
   // ward.enabled: used by commands/quest.md and src/ward/ward-pass.md, not by this script; listed so resolveCharter validates it (#121).
   ward: { enabled: false },
   trial: {
@@ -71,7 +72,7 @@ const CHARTER_KEYS = [
   'writing.rules',
   'batch.max_issues', 'batch.append_only',
   'cleanup.after_merge',
-  'dungeon_master.ready_label',
+  'dungeon_master.ready_label', 'dungeon_master.mark_planned',
   'ward.enabled',
   'session.naming', // also read by awk in src/hooks/name_session.sh charter_off(); keep it a plain top-level bool (fixture case 20)
   'trial.mode', 'trial.surface', 'trial.prepare', 'trial.seed', 'trial.start', 'trial.stop', 'trial.ready', 'trial.ready_seconds',
@@ -84,7 +85,7 @@ const RESERVED_KEYS = ['lexicon', 'scry'] // #124: no warning. #122: scry is rea
 const REMOVED_KEYS = ['review.pass', 'stop.on_repeat']        // rev 2 keys: the loop rule is fixed
 const POSITIVE_INT_KEYS = ['loops.max_rounds', 'loops.max_fix_rounds', 'review.max_mutations', 'bot.wait_minutes', 'bot.max_rounds', 'batch.max_issues',
   'trial.ready_seconds', 'trial.check_seconds', 'trial.max_minutes', 'trial.max_steps', 'budget.max_agents', 'budget.max_agents_per_quest']
-const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge', 'ward.enabled', 'trial.docs_carry']
+const STRICT_BOOL_KEYS = ['merge.allowed', 'cleanup.after_merge', 'ward.enabled', 'trial.docs_carry', 'dungeon_master.mark_planned']
 // Every value that goes into an agent shell command, not only bot.*: no leading dash (option injection) and no quotes. Each rule adds its own limits.
 const BOT_SHELL = {
   'bot.author': [/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(\[bot\])?$/, 'a GitHub login'],

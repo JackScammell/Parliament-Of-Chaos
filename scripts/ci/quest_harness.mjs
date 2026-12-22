@@ -358,6 +358,11 @@ for (const bad of ['x; rm', '-x', 5]) {
   const r = RC({ dungeon_master: { ready_label: bad } })
   check(`charter: bad dungeon_master.ready_label ${JSON.stringify(bad)} gives ready and one warning`, r.charter.dungeon_master.ready_label === 'ready' && r.warnings.length === 1)
 }
+check('charter: dungeon_master.mark_planned defaults to false and true is kept', RC({}).charter.dungeon_master.mark_planned === false && RC({ dungeon_master: { mark_planned: true } }).charter.dungeon_master.mark_planned === true && RC({ dungeon_master: { mark_planned: true } }).warnings.length === 0)
+for (const bad of ['true', 'yes', 1]) {
+  const r = RC({ dungeon_master: { mark_planned: bad } })
+  check(`charter: dungeon_master.mark_planned ${JSON.stringify(bad)} counts as false with one warning`, r.charter.dungeon_master.mark_planned === false && r.warnings.length === 1, r.warnings)
+}
 check('charter: dungeon_master typo gives one unknown-key warning', RC({ dungeon_master: { labl: 'x' } }).warnings.length === 1)
 check('charter: scry key gives no warning (#122)', RC({ scry: { confluence_space: 'DD' } }).warnings.length === 0)
 check('charter: trial is no longer reserved: an unknown trial key gives one warning', RC({ trial: { scroll: 'x' } }).warnings.length === 1)
@@ -596,8 +601,10 @@ const step7c = questRaw.slice(i7c, i8)
 const docsSecond = docsRaw.slice(docsRaw.indexOf('## A second run continues'))
 const pairsCmd = tablePairs(step7b.slice(step7b.indexOf('5. **Start line.**'), step7b.indexOf('6. **Skipped line.**')))
 const pairsDoc = tablePairs(docsSecond.slice(0, docsSecond.indexOf('\n\n', docsSecond.indexOf('| Nothing'))))
-check('Step 7b start table: same (Start, Reason) pairs, same order, as docs/quest.md', pairsCmd.length === 8 && pairsCmd.join('\n') === pairsDoc.join('\n'), `${pairsCmd}\n--\n${pairsDoc}`)
+check('Step 7b start table: same (Start, Reason) pairs, same order, as docs/quest.md', pairsCmd.length === 9 && pairsCmd.join('\n') === pairsDoc.join('\n'), `${pairsCmd}\n--\n${pairsDoc}`)
 check('Step 7b start table: the new rows', step7b.includes('| Decisions comment, no plan | Plan | `decisions comment, no plan yet` |') && step7b.includes('| Nothing | Inquisition, then Plan |'))
+const notReviewed = '| Plan comment marked not reviewed, no branch | Capture, then Build | `plan rev <k> not reviewed, no branch` |'
+check('start table: the "not reviewed" row in quest.md and docs/quest.md', step7b.includes(notReviewed) && docsSecond.includes('`plan rev <k> not reviewed, no branch`'))
 const step4 = questRaw.slice(questRaw.indexOf('### Step 4'), questRaw.indexOf('### Step 5 '))
 const step5 = questRaw.slice(questRaw.indexOf('### Step 5 '), questRaw.indexOf('### Step 5a'))
 const step9 = questRaw.slice(questRaw.indexOf('### Step 9'))
