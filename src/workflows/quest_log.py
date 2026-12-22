@@ -71,7 +71,7 @@ UNKNOWABLE = {
     "pr": "PR", "unpushed_fixes": "Unpushed local commits", "last_stage": "Last stage",
     "loops_plan": "Rounds: plan", "loops_build": "Rounds: build", "loops_bot_fix": "Rounds: bot-fix",
     "bot_rounds": "Bot rounds", "fallbacks": "Fallbacks", "crashes": "Crashes",
-    "known_limits": "Known limits", "flaky_checks": "Flaky checks", "reviewer_runs": "Reviewer runs",
+    "known_limits": "Known limits", "flaky_checks": "Flaky checks", "failed_checks": "Failed checks", "reviewer_runs": "Reviewer runs",
     "flagged_results": "Flagged results",
     "stage_seconds": "Time per stage", "trial_seconds": "Trial times", "files_seconds": "Files times",
     "round_seconds": "Round times", "verdicts": None, "bot_verdicts": None, "low_limits": None,
@@ -261,6 +261,7 @@ def clean_log(raw):
         "known_limits": _int(raw.get("known_limits")) or 0,
         "low_limits": _int(raw.get("low_limits")) or 0,
         "flaky_checks": _int(raw.get("flaky_checks")) or 0,
+        "failed_checks": _int(raw.get("failed_checks")) or 0,
         "reviewer_runs": _int(raw.get("reviewer_runs")),
         "trial_seconds": _int_list(raw.get("trial_seconds")),
         "files_seconds": _int_list(raw.get("files_seconds")),
@@ -340,6 +341,7 @@ def table(o):
         ("Unpushed local commits", "yes" if o["unpushed_fixes"] else "no"),
         ("Known limits", str(o["known_limits"])),
         ("Flaky checks", str(o["flaky_checks"])),
+        ("Failed checks", str(o["failed_checks"])),
         ("Reviewer runs", "unknown" if o["reviewer_runs"] is None else str(o["reviewer_runs"])),
         ("Trial times", _secs_list(o["trial_seconds"])),
         ("Files times", _secs_list(o["files_seconds"])),
@@ -568,8 +570,9 @@ def merge_logs(logs):
                 m[k] = m.get(k, 0) + v
         out[key] = m
     # The bot workflow rebuilds the limits of the build workflow from the PR body: take them from the last log.
-    # Flaky checks are counted for each workflow, so they are added.
+    # Flaky and failed checks are counted for each workflow, so they are added.
     out["flaky_checks"] = sum(c["flaky_checks"] for c in cleaned)
+    out["failed_checks"] = sum(c["failed_checks"] for c in cleaned)
     out["reviewer_runs"] = sum(c["reviewer_runs"] or 0 for c in cleaned)
     out["unpushed_fixes"] = any(c["unpushed_fixes"] for c in cleaned)
     out["flagged_results"] = _flagged([v for c in cleaned for v in c["flagged_results"]])

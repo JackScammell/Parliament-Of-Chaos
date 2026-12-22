@@ -78,6 +78,7 @@
   "known_limits": 2,
   "low_limits": 0,
   "flaky_checks": 0,
+  "failed_checks": 0,
   "reviewer_runs": 10,
   "trial_seconds": [],
   "files_seconds": [],
