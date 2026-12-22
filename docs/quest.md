@@ -13,7 +13,8 @@ repository live in its **charter**, `.github/charter.yml`, which
   the planner still finds (#226).
 - A quest merges only when the charter allows it. A quest never merges a change
   to the charter, the workflows, a CODEOWNERS file, the plugin manifest or
-  `LEXICON.md`.
+  `LEXICON.md`. To merge the pull requests of a batch after your yes, use
+  `/chaos:quest-merge`: see [Merge a batch](#merge-a-batch).
 
 ## Contents
 
@@ -32,6 +33,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [A draft pull request at the build round limit](#a-draft-pull-request-at-the-build-round-limit)
 - [A second run continues](#a-second-run-continues)
 - [Many issues in one run](#many-issues-in-one-run)
+- [Merge a batch](#merge-a-batch)
 - [Agent, cost and time limits](#agent-cost-and-time-limits)
 - [Dungeon master](#dungeon-master)
 - [Quest log](#quest-log)
@@ -494,6 +496,7 @@ A failed check stops with `sync-checks-failed` and pushes nothing. It does not w
   with the base branch, with the `--sync-only` command to fix them. The command leaves out a pull
   request whose result is `sync-needs-review`, `unpushed-local` or `merge-conflict`: its result
   line gives the next step.
+- To merge the pull requests too, see [Merge a batch](#merge-a-batch).
 
 ### Plan only with `--plan-only`
 
@@ -1091,6 +1094,7 @@ collaborator) and run the command again. The capture stage reads the answers.
 
 ## Many issues in one run
 
+- When the pull requests are approved and green, [Merge a batch](#merge-a-batch) merges them in order.
 - Quests run in parallel, one workflow for each issue. After every plan is ready, a quest that shares a
   planned file with exactly one earlier quest is stacked on it. With merges on, a quest that shares files with two or
   more unrelated earlier quests waits for them to end. With merges off, it does not wait (see "Stacked branches"). Files
@@ -1197,6 +1201,7 @@ a fast plan can wait for the slowest plan. After that:
   at once names only the last one, and the result line of a stacked issue names none of them.
 - The single-workflow fallback (when `node` cannot run) and `--sequential` do not have the documentation and merge rules.
 - When the parent build is not green, the child does not start. Its line says to run quest again after the parent is fixed.
+- [Merge a batch](#merge-a-batch) merges a stack in order and changes each child target itself.
 - The stacked pull request has the parent branch as its target, and its body says
   `Stacked on #<parent PR>. Retarget this PR to <base> after #<parent PR> merges`.
   After a squash or rebase merge it adds "then merge <base> into this branch".
@@ -1247,6 +1252,73 @@ return await workflow({ scriptPath: '<plugin root>/src/workflows/quest.js' }, QU
 The expected result has `error: 'args must be the version-2 object from /chaos:quest ...'` and `quests: []`. A path
 error means that the fallback does not work.
 
+
+## Merge a batch
+
+`/chaos:quest-merge <n> <m>` merges the approved, green pull requests of these issues, parents before
+stacked children. It shows the list and the order first, and merges nothing before your yes. It then asks
+by name about each pull request that has protected files, a resolved conflict in protected files, default
+answers, a serious known limit, or a trial with a problem. With `--dry-run` it only shows the list.
+
+It works with `merge.allowed: false`. That key controls merges with no person. Here a person says yes in
+each run. It needs `node` and git 2.40 or later.
+
+- After each merge it changes the target of the stacked children and brings the other open pull requests
+  of the list up to date. No agent, no trial and no bot round runs for a clean update. Your yes and the
+  approval of the bot stay valid for the updated branch.
+- A script resolves a conflict that is only in `CHANGELOG.md`, when the pull request only adds whole
+  entries. Any other conflict leaves that pull request open. The run goes on with the ones that do not
+  need it.
+- A review is approved when the newest bot review of the current head has `bot.approve_token`, a token of
+  `bot.notes_tokens`, or `NO-FINDINGS` with no inline comment. With `bot.enabled: false`, GitHub must show
+  `APPROVED`, by a person with write access.
+- The checks of the bot workflow do not count here, because the bot does not run on a push.
+
+### Each automatic merge rule, and this command
+
+| Rule in "Merge happens only when" | `/chaos:quest-merge` |
+|---|---|
+| `merge.allowed` is `true` | Not used: a person says yes in each run. |
+| Not built on default answers | Ask by name. |
+| Stop reason and `merge.when` | Not used: they choose what merges with no person. The live bot verdict must approve. |
+| Bot verdict `REJECT`, or `NO-FINDINGS` with findings | Same rule: not ready. |
+| `merge.max_bot_rounds` | Shown in the list when it is passed. |
+| No protected file | Ask by name. |
+| No resolved conflict in a protected file | Ask by name. |
+| No serious or blocking known limit | Ask by name. |
+| Trial passed, no flaky check, readable checks line | Ask by name when it did not. A pass on an older head is shown in the list. The checks on GitHub must pass on the current head. |
+| Closing line in the body | Same rule: not ready. |
+| Parent merged, base is the run base | Same rule. The command merges the parent first and changes the target. |
+| Head and file list read again just before the merge | Same rule, and the approval too. |
+
+### Results and next steps
+
+| Code | Meaning | Next step |
+|---|---|---|
+| `draft`, `closed`, `other-author`, `fork`, `no-closing-line`, `other-base` | The pull request does not meet a basic rule. `other-base`: its base is another branch, or its parent merged into another branch. | Correct it by hand, or merge it by hand. |
+| `no-pr`, `ambiguous-branch` | No pull request, or more than one branch, for the issue. | `/chaos:quest <n>`, or delete the extra branches. |
+| `round-limit` | The build stopped at its round limit. | A person finishes the work. |
+| `not-approved`, `approval-withdrawn` | The newest review does not approve, or it changed after the yes. | Read the review, then `/chaos:quest <n>`. |
+| `new-commits`, `head-moved` | A commit that the bot did not review, or a push by someone else. | `/chaos:quest <n>`. |
+| `no-checks`, `checks-failed`, `checks-missing` | No check, a failed check, or an expected check that did not start. | The line names the checks. Correct them, then run the command again. |
+| `checks-pending` | A check still runs at the first read, or 60 minutes after the update. | Run the command again when it ends. |
+| `files-unread`, `read-failed` | GitHub gave an incomplete answer or an error. | Run the command again. |
+| `parent-outside-list` | It is stacked on an open pull request that is not in the list. | `/chaos:quest-merge <issue of the parent> <n>`. |
+| `parent-stopped`, `stack-loop` | Its parent is not ready, stopped or left out, or the stack is a loop. | Do the next step of the parent, or correct the base branches. |
+| `conflict` | A conflict that the script does not resolve. | `/chaos:quest <n>`. |
+| `push-refused` | A rule refused the push, for example signed commits. | Update the branch by hand. |
+| `new-reason` | A new "ask by name" reason after the yes. | Run the command again and answer by name. |
+| `base-moving` | The base branch moved 3 times before the merge. | Run the command again later. |
+| `merge-refused`, `merge-unconfirmed`, `retarget-failed` | GitHub refused the merge or the new target, or did not confirm it. | The line shows the GitHub message. Look at the pull request. |
+| `left-out` | The person said no. | None. |
+| `merged`, `updated`, `up-to-date`, `retargeted` | Done. | None. |
+
+### Stopped session
+
+A new run does not use the old state file. It reads GitHub again and asks for each yes again. The pull
+requests that were merged count as merged, and the update commits of the old run count as reviewed. A
+killed session leaves its locks. The new run prints the path and text of each lock. Check that no other
+session runs, then remove the lock file, or wait for the 12 hours limit.
 
 ## Agent, cost and time limits
 
@@ -1697,7 +1769,7 @@ is reserved for a later command. The `trial` keys are in
 | `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head, and after a failed bot run; the bot must accept that suffix. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
-| `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. A merge also needs at least one green check on the head and no red or unfinished one, so a pull request with no check at all gets no automatic merge. The run of the review bot counts as a check when it shows on the head (#343). |
+| `merge.allowed` | `false` | Only the exact boolean `true` turns merges on. The key controls merges with no person: [Merge a batch](#merge-a-batch) asks a person and does not use it. A merge also needs at least one green check on the head and no red or unfinished one, so a pull request with no check at all gets no automatic merge. The run of the review bot counts as a check when it shows on the head (#343). |
 | `merge.when` | `[plain_approve]` | `plain_approve` and/or `known_limits`. `plain_approve` includes a `NO-FINDINGS` verdict with an empty findings list. |
 | `merge.max_bot_rounds` | `null` | No merge after this bot round. `null` = no limit. |
 | `merge.method` | `merge` | `merge`, `squash` or `rebase`. |
@@ -1817,6 +1889,7 @@ that skips all permission checks.**
 | Ship and bot fixes | `git push -u origin <branch>` (never `--force`), `gh pr create`, `gh pr view`, `gh pr edit`, `gh pr comment` | `Bash(git push -u origin:*)`, `Bash(gh pr create:*)`, `Bash(gh pr view:*)`, `Bash(gh pr edit:*)`, `Bash(gh pr comment:*)` |
 | Bot waits and replies | `gh run list` (the run count command starts with variable values and a `gh pr view`, so in manual permission mode `Bash(gh run list:*)` does not cover it and the run can ask the person), `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count, file list and CI checks, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr view:*)`, `Bash(gh pr merge:*)` |
+| Merge a batch (`/chaos:quest-merge`) | `node <plugin>/src/workflows/quest_merge.mjs read\|approve\|step`, which runs `git` and `gh` itself, among them `gh pr edit --base`, `gh pr merge --match-head-commit` and `git push --force-with-lease` | `Bash(node /<absolute plugin root>/src/workflows/quest_merge.mjs read:*)` |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py merge …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py flags …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py flags:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs start:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs record:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs relaunch:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |
@@ -1852,6 +1925,11 @@ that skips all permission checks.**
   prompt instead.
 - **To confirm each merge yourself, leave `gh pr merge` out of the allow list.**
   The run then pauses at the merge and waits for your answer.
+  `/chaos:quest-merge` runs its merges and pushes inside its script, so permission rules do not see them:
+  - A `gh pr merge` rule has no effect on this command.
+  - A broad `Bash`, `Bash(node:*)` or `quest_merge.mjs` allow rule also allows its merges and pushes.
+  - To confirm by hand, add the `ask` rule `Bash(node <absolute plugin root>/src/workflows/quest_merge.mjs step:*)`.
+    The rule holds the absolute plugin path. Update it after each plugin upgrade, because an old path gives no prompt.
 - `gh api` reaches the whole GitHub API. Prefer to answer its prompts, or allow
   only the paths you expect.
 - `Bash(gh api graphql:*)` allows every GraphQL query and mutation, not only
