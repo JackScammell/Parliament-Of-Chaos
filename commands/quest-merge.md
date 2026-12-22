@@ -12,9 +12,10 @@ and bring the other open pull requests of the list up to date. No agent, no
 trial and no bot round runs for a clean update.
 
 > **This command merges pull requests and pushes branches.** It shows the list
-> and the order first, and merges nothing before your yes. It never
-> overwrites a commit on a branch, never merges with `--admin`, and never
-> bypasses branch protection. See "Merge a batch" in `docs/quest.md`.
+> and the order first, and merges nothing before your yes. It pushes with a
+> lease on the head that it last read, so a push stops when the branch moved.
+> It never overwrites a commit on a branch, never merges with `--admin`, and
+> never bypasses branch protection. See "Merge a batch" in `docs/quest.md`.
 
 It works also with `merge.allowed: false`. That key controls merges with no
 person. Here a person says yes in each run.

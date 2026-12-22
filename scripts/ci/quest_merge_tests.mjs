@@ -5,7 +5,7 @@
 // merges in the bare repository, and a git wrapper that logs each call. No network and no real sleep.
 // Run only by quest_merge_fixture.sh. Usage: node scripts/ci/quest_merge_tests.mjs <work folder>
 import { execFile, execFileSync } from 'node:child_process'
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
