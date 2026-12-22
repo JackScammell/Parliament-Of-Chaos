@@ -2386,13 +2386,13 @@ const noteOne = t => one(fuSafe(t))
 const plainText = t => String(t || '')
   .replace(/(?![\t\n\v\f\r])\p{Cc}|\p{Cf}/gu, '')
   .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+  .replace(/<?(?<![a-z])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]+>?/gi, '[link]')
   .replace(/\]\(/g, '] (')
-  .replace(/<?\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]+>?/gi, '[link]')
   .replace(/<(?=[a-z\/])/gi, '<\u200b')
 // Text from the planner came from untrusted issue text: no live mention, no closing reference, no local path or secret.
 const defaultOne = (q, t) => noteOne(scrubText(q, plainText(t))).replace(/#(?=\d)/g, '#\u200b')
 // #345: an answers comment that --accept-defaults wrote holds this marker on its second line.
-const ACCEPTED_RULE = 'An answer in a comment with the line `<!-- chaos:quest defaults-accepted count=N plan=<id> -->` counts only when `<id>` is one of the plan comment ids and the question id and the question text both match (ignore a difference that comes only from a removed mention, link, path or secret). Otherwise the question has no answer. When two trusted comments answer the same question, the newest comment wins.'
+const ACCEPTED_RULE = 'An answer in a comment with the line `<!-- chaos:quest defaults-accepted count=N plan=<id> -->` counts only when `<id>` is one of the plan comment ids and the question id and the question text both match (ignore a difference that comes only from a removed mention, link, path, secret, HTML tag or hidden character). Otherwise the question has no answer. When two trusted comments answer the same question, the newest comment wins.'
 // #345: the open questions of the plan at its end. accepted: the defaults that --accept-defaults takes. It takes
 // none unless every counted question is listed and the answers comment can name its plan.
 function planQuestions(q) {

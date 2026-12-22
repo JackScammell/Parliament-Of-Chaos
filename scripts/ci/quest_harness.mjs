@@ -6681,10 +6681,10 @@ cases_.push(['#345: the answers body is clean, and a draft plan accepts nothing'
   check('#345 body: no live mention, closing reference or local path', body.includes('Answer:') && !/@someone/.test(body) && !/#1\b/.test(body) && !body.includes('/Users/'), body)
   const d = await run(EXT345, { review: { max_rounds: 1 } }, [PL345(Q226), [/plan r\d+: /, { verdict: 'REJECT', findings: [{ id: 'F1', severity: 'medium', what: 'x', where: { section: 'In short' } }] }]], Object.assign({ contracts: CC(c => { c.review.loop.max_rounds = 1 }) }, PLAN345))
   check('#345 draft plan: no body', d.q(1).result === 'plan-not-converged' && d.q(1).answers_body === null, [d.q(1).result, d.q(1).answers_body])
-  const unsafe = 'see [docs](//e.example/x) ![i](/p.png) [![n](/a.png)](/b) www.e.example/p https://e.example/q <a href="//e.example">x</a> a\u202Eb\u2066c\u200Bd\u001Be\u0007f'
+  const unsafe = 'see [docs](//e.example/x) ![i](/p.png) [![n](/a.png)](/b) www.e.example/p https://e.example/q <a href="//e.example">x</a> a\u202Eb\u2066c\u200Bd\u001Be\u0007f <https://a.example>(//e.example/x) _https://github.com/o/r/issues/5_ _www.e.example/p_ 1https://e.example/q ' + 'ghp_' + 'abcde\u200Bfghijklmnop'
   const u = await run(EXT345, {}, [PL345([{ id: 'Q1', question: unsafe, default: unsafe }]), POST345], PLAN345)
   const clean = u.q(1).answers_body || ''
-  check('#345 body: no link, control or bidi character', clean.includes('Answer: see docs i ') && clean.includes('abcdef') && clean.includes('[link]') && !/\]\(|www\.|https?:|<a |<\/a|[\u001B\u0007\u202E\u2066]/.test(clean), clean)
+  check('#345 body: no link, control or bidi character', clean.includes('Answer: see docs i ') && clean.includes('abcdef') && clean.includes('[link]') && !/\]\(|www\.|https?:|github\.com\/|<a |<\/a|[\u001B\u0007\u202E\u2066]/.test(clean) && !clean.includes('ghp_' + 'abcdefghijklmnop'), clean)
   const nid = await run(EXT345, {}, [PL345(Q226)], PLAN345)
   check('#345 post with no comment id: nothing accepted', nid.q(1).result === 'needs-answers' && nid.q(1).answers_body === null && !nid.q(1).line.includes('used the default'), nid.q(1).line)
 }])
