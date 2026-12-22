@@ -4112,7 +4112,7 @@ def check_doc_numbers(root: Path, rep: Report) -> None:
 
 def _replay_doc_numbers_probes(rep: Report) -> None:
     """Check 23's detector (good text, a wrong number, a pattern with no match, another role with 15),
-    and each real pattern of DOC_NUMBERS on sample text with a right and a wrong number."""
+    and each real pattern of DOC_NUMBERS on sample text with a right and a wrong number, and on near-miss text."""
     table = (("a.md", r"(?m)^\| Grumpy reviewers \| (\d+) \|", "reviewer-turns"),)
     for name, text, count in (
         ("good text", "| Grumpy reviewers | 8 |\n", 0),
@@ -4145,6 +4145,15 @@ def _replay_doc_numbers_probes(rep: Report) -> None:
     for sample in samples:
         if sample not in used:
             rep.error("check 23 probe", f"no doc-numbers pattern matches the sample {sample!r}")
+    # Near-miss text: no real pattern may match it, so a pattern that gets too loose fails here.
+    for text in (
+        "8 command line",
+        "### Grumpy Reviewer\n```yaml\nname: x\n```\n### Other\n```yaml\nmaxTurns: 8\n```",
+        "| maxTurns | 15 | 8 |",
+    ):
+        for path, pattern, source in DOC_NUMBERS:
+            if re.search(pattern, text):
+                rep.error("check 23 probe", f"the {source} pattern of {path} is too loose: it matches {text!r}")
 
 
 # --------------------------------------------------------------------------
