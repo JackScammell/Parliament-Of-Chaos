@@ -6681,6 +6681,10 @@ cases_.push(['#345: the answers body is clean, and a draft plan accepts nothing'
   check('#345 body: no live mention, closing reference or local path', body.includes('Answer:') && !/@someone/.test(body) && !/#1\b/.test(body) && !body.includes('/Users/'), body)
   const d = await run(EXT345, { review: { max_rounds: 1 } }, [PL345(Q226), [/plan r\d+: /, { verdict: 'REJECT', findings: [{ id: 'F1', severity: 'medium', what: 'x', where: { section: 'In short' } }] }]], Object.assign({ contracts: CC(c => { c.review.loop.max_rounds = 1 }) }, PLAN345))
   check('#345 draft plan: no body', d.q(1).result === 'plan-not-converged' && d.q(1).answers_body === null, [d.q(1).result, d.q(1).answers_body])
+  const unsafe = 'see [docs](//e.example/x) ![i](/p.png) [![n](/a.png)](/b) www.e.example/p https://e.example/q <a href="//e.example">x</a> a\u202Eb\u2066c\u200Bd\u001Be\u0007f'
+  const u = await run(EXT345, {}, [PL345([{ id: 'Q1', question: unsafe, default: unsafe }]), POST345], PLAN345)
+  const clean = u.q(1).answers_body || ''
+  check('#345 body: no link, control or bidi character', clean.includes('Answer: see docs i ') && clean.includes('abcdef') && clean.includes('[link]') && !/\]\(|www\.|https?:|<a |<\/a|[\u001B\u0007\u202E\u2066]/.test(clean), clean)
   const nid = await run(EXT345, {}, [PL345(Q226)], PLAN345)
   check('#345 post with no comment id: nothing accepted', nid.q(1).result === 'needs-answers' && nid.q(1).answers_body === null && !nid.q(1).line.includes('used the default'), nid.q(1).line)
 }])
@@ -6716,6 +6720,8 @@ cases_.push(['#345: the later build keeps the merge for a person', async () => {
       const bad = await run([Object.assign({ accepted_defaults: null }, issue)], ch, [reb])
       check(`#345 ${mode} ${start}, unread count: no merge`, !bad.has(/after: merge$/) && bad.q(1).line.includes('defaults marker unread'), bad.q(1).line)
       // Under build_on_defaults the merge check must read the marker as false.
+      // The "no key" check records a known limit, not a wanted result: a key that the caller drops fails open
+      // (the plan chose a warning only, so present callers keep their merge behaviour).
       const read = [reb, chk({ built_on_defaults: false })]
       const none = await run([Object.assign({ accepted_defaults: 0 }, issue)], ch, read)
       check(`#345 ${mode} ${start}, 0 accepted: merge, no warning`, none.has(/after: merge$/) && warned(none) === 0, [none.q(1).line, none.res.warnings])
@@ -6740,6 +6746,8 @@ cases_.push(['#345: the later build keeps the merge for a person', async () => {
     check(`#345 bot ${count}: a missing rebuild read blocks`, !a.has(/after: merge$/) && a.q(1).line.includes('defaults marker unread'), a.q(1).line)
     const b = await run(issue, MERGE, [bot({ built_on_defaults: false }), chk({})])
     check(`#345 bot ${count}: a missing merge-check read blocks`, b.has(/after: merge check$/) && !b.has(/after: merge$/) && b.q(1).line.includes('defaults marker unread'), b.q(1).line)
+    // Known limit, not a wanted result: this fails open. With an open PR, a read of exactly false clears the guard,
+    // so a PR with no marker merges after accepted or unread defaults.
     const c = await run(issue, MERGE, [bot({ built_on_defaults: false }), chk({ built_on_defaults: false })])
     check(`#345 bot ${count}: false in both reads merges`, c.has(/after: merge$/), c.q(1).line)
   }
