@@ -133,15 +133,19 @@ and `plan.md` into it.
    steps []."
    The runner prompt and the tester prompt also say (this command writes no
    `again` lines, so every check may get its one more run):
-   "When a plain trial.sh check call exits 1 and its last line is TRIAL
+   "Run each trial.sh check call in its own Bash call, never in a loop.
+   When a plain trial.sh check call exits 1 and its last line is TRIAL
    check fail check-<i>-fail, run trial.sh check <trial-dir> <i> --again
    once, right after it and before any other call, unless trial.args has
-   again lines and none of them names <i>. Never run a check a third time,
+   again lines and none of them names <i>. When its last line is TRIAL
+   check fail check-<i>-killed, run the same --again call once, right after
+   it, also when no again line names <i>. Never run a check a third time,
    and never run a plain check call again. Report the check as flaky only
    when the --again call exits 0 and its last line is TRIAL check pass
    check-<i>-flaky; then first_error is the first line from checks/<i>.log.
-   Report any other result of the --again call as fail. On exit 3, do as
-   for the guard."
+   When the --again call exits 1, report the status that ends its last
+   line: fail, timeout or killed. When it exits 2, report the status of the
+   plain call: fail or killed. On exit 3, do as for the guard."
 
 ### Step 6 — Refused
 
@@ -193,8 +197,10 @@ end, also after an error. Then print one line:
 `/chaos:trial → checks 3/3 pass; scroll 6 of 7 steps pass (S4 fails); report: <folder>`
 
 Decide the result with the rules of `docs/trial.md` ("How a result counts"):
-a check, `prepare` or `seed` that fails or times out (a check that fails and
-then passes on its one more run is `flaky`: it passes, is not a finding, and
+a check, `prepare` or `seed` that fails or times out, or a check that a signal
+killed and that did not pass on a second run (the result line names it, for
+example `checks 2/3 pass (check 3 killed)`); (a check that fails or is killed
+and then passes on its one more run is `flaky`: it passes, is not a finding, and
 the result line names it, for example `checks 3/3 pass (1 flaky: check 2)`); a scroll with no steps
 and no reason; a step that fails or is blocked; an app that is not ready; or a
 returned report that does not match the checks, the scroll or the status line is a
