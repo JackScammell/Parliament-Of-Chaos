@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Text rules that more than one script needs: path and secret cleaning, table cells and limit keys.
 
-Used by src/ward/ward.py and src/notes/notes_checklist.py. Each of them adds this folder
-to sys.path before the import. Most rules are ports of src/workflows/quest.js; the shared
+Used by src/ward/ward.py, src/notes/notes_checklist.py and src/findings/findings.py. Each of
+them adds this folder to sys.path before the import. Most rules are ports of src/workflows/quest.js; the shared
 vectors are in scripts/ci/fixtures/ward_vectors.json.
 
 Standard library only, Python 3.8 or later.
