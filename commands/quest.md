@@ -1415,6 +1415,10 @@ same for the whole run. Display only (#183).
    4. Print nothing when no PR is `CONFLICTING` or `UNKNOWN`. Print the command
       only when a PR is `CONFLICTING`. A failed `gh` call prints one
       warning and does not stop step 9.
+6b. **Name the merge command.** Do this once, after item 6a. When at least one quest of the run has a
+   ready pull request, print once, also when no pull request is in conflict:
+   `To merge the ready pull requests in order and update the rest: /chaos:quest-merge <n> <m> ...`
+   Name the issues of the run that have an open pull request.
 7. **Clean up merged quests.** Run this after the locks are removed (item 1).
    The script keeps a folder with a lock younger than the lock age limit, so this
    run's own lock would keep it. Skip it with `--no-cleanup`, `--dry-run` or a
@@ -1440,7 +1444,10 @@ same for the whole run. Display only (#183).
    Run it on every exit after step 8, also when the Workflow call fails or the run
    stops (the result is then `stopped`).
 
-After you merge one pull request of a batch, run `/chaos:quest <n> <m> --sync-only`
+To merge the approved pull requests of a batch in order, run `/chaos:quest-merge <n> <m>`. It asks you
+first, and then updates the other pull requests itself.
+
+After you merge one pull request of a batch by hand, run `/chaos:quest <n> <m> --sync-only`
 for the other open pull requests: it brings them up to date with the base
 branch with no bot wait and no merge. A code conflict needs a normal `/chaos:quest`
 run, which waits for the bot on the new code. For a stacked pull request, first change its
@@ -1458,7 +1465,8 @@ cases.
   Issues from other authors need `--allow-external <n>`.
 - The script decides every merge. A pull request that touches
   `.github/charter.yml`, `.github/workflows/**`, a `CODEOWNERS` file,
-  `.claude-plugin/**` or `LEXICON.md` is never merged by a quest.
+  `.claude-plugin/**` or `LEXICON.md` is never merged by a quest. `/chaos:quest-merge` merges such a
+  pull request only after a yes by name from the person.
 - Nothing in this command runs SQL against a shared or live server.
 - The cleanup never runs `git worktree remove --force`. It runs `git branch -D` only
   for a merged PR whose head equals the local branch tip. It never deletes a remote branch. It keeps a
@@ -1468,6 +1476,7 @@ cases.
 ## Related Commands
 
 - `/chaos:setup-charter` — writes `.github/charter.yml` for this repository.
+- `/chaos:quest-merge` — merges the approved, green pull requests of a batch in order, after your yes.
 - `.claude/rules/build-contract.md` — which specialist builds each kind of change, and the build and fix rules.
 - `.claude/rules/review-contract.md` — the council angles, the panel, the loop rule and the cost estimate.
 - `/chaos:trial` — the trial that the build loop runs, also on its own.

@@ -20,7 +20,7 @@ Display all Parliament of Chaos slash commands grouped by category.
 - **Project Planning**: plan-project, project-status, roadmap-add-item, roadmap-item-scope, implement-task-list
 - **Agent Invocation**: ask-council, summon-council, summon-specialist, summon-grumpy-reviewer, parliament-review
 - **Deliberation**: debate-topic, debate-analytics
-- **Developer Workflow**: pre-commit-check, commit-and-push, format-code, lint-fix, run-tests, security-scan, clean-imports, update-dependencies, dead-code-sweep, update-docs, analyse-queries, git-workflow, scaffold, quest, dungeon-master, setup-charter, trial
+- **Developer Workflow**: pre-commit-check, commit-and-push, format-code, lint-fix, run-tests, security-scan, clean-imports, update-dependencies, dead-code-sweep, update-docs, analyse-queries, git-workflow, scaffold, quest, quest-merge, dungeon-master, setup-charter, trial
 - **Operations**: parliament-optimize, parliament-webhook, parliament-loop, parliament-monitor, changelog-review, incident, infra-review, retro, log-notes
 - **Codebase Analysis**: onboard-codebase, scry
 - **Discovery**: list-agents, explain-agent, list-commands, version, readme, changelog
@@ -42,7 +42,7 @@ Display all Parliament of Chaos slash commands grouped by category.
 ## Deliberation (2)
 | Command | Description |
 
-## Developer Workflow (17)
+## Developer Workflow (18)
 | Command | Description |
 
 ## Operations (9)
