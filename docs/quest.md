@@ -336,7 +336,7 @@ screenshots.
   does not match the run is a `high` finding with `source: trial` and a fixed
   section (`trial:check:<i>`, `trial:prepare`, `trial:<step id>`, `trial:up`,
   `trial:scroll`, `trial:report`). The fixer gets it like any finding. A finding that cannot be fixed becomes a Known
-  limit that blocks the merge. A check that a signal killed, with no finished
+  limit. A check that a signal killed, with no finished
   second run, is a `medium` finding (#353). A High Known limit from the trial
   blocks the merge; a Medium one does not, once a later trial passes on the pull
   request head. A failed check runs exactly once more (#163). A plain fail gets

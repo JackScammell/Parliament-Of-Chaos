@@ -221,7 +221,7 @@ is not local, with the key name.
 | Every check passes, every step passes | Pass |
 | Checks pass, and the scroll has no steps with a reason | Pass ("no user-visible step") |
 | The scroll has no steps and no reason | Fail (`trial:scroll`) |
-| A check fails, then passes on its one more run | Pass, shown as `flaky` (not a finding; no automatic merge) |
+| A check fails or is killed, then passes on its one more run | Pass, shown as `flaky` (not a finding; no automatic merge) |
 | A check fails on both runs, or times out | Fail (`trial:check:<i>`) |
 | A check is killed, and no second run finished (no second run, or killed again) | Fail (`trial:check:<i>`, Medium) |
 | A check is killed, then fails or times out on the second run | Fail (`trial:check:<i>`, High) |
@@ -373,7 +373,10 @@ An unreadable or missing `TRIAL checks` line also stops the automatic merge
 that way. A charter with no check commands needs no line.
 For a check that did not pass, the quest keeps the first line of `first_error`,
 changes `<`, `>` and backticks to `'`, then redacts it and cuts it to 200
-characters. If it is empty, the fix text is `read checks/<i>.log`.
+characters. If it is empty, the fix text is `read checks/<i>.log, and
+checks/<i>.again.log when it is there`. The finding of a killed check does not
+use `first_error`: it has a fixed fix text that names the log files and says not
+to change code unless a log shows a cause in the change.
 
 ## Screenshots
 
