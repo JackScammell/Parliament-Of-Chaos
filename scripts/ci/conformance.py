@@ -450,6 +450,9 @@ READONLY_DISALLOWED = {
 # Non-orchestrators that may implement still must not spawn sub-agents.
 NO_SPAWN_DISALLOWED = {"Task", "Agent", "SendMessage"}
 READONLY_SPECIALISTS = {"system-architect"}
+# Reviewers only (#181): without Skill, a reviewer gets no skill list in its
+# first call. system-architect and the other specialists keep the tool.
+REVIEWER_EXTRA_DISALLOWED = {"Skill"}
 
 # Check 2: exact section-heading marker required in every fan-out-capable
 # agent (16 specialists + 12 reviewers + task-executor = 29). Orchestrators
@@ -1098,6 +1101,11 @@ def check_agents(root: Path, rep: Report) -> None:
                     "non-orchestrator must disallow "
                     f"{{{', '.join(sorted(NO_SPAWN_DISALLOWED))}}}; missing: {', '.join(lacking)}",
                 )
+
+        if role == "reviewer":
+            lacking = sorted(REVIEWER_EXTRA_DISALLOWED - dt)
+            if lacking:
+                rep.error(p, f"reviewer must disallow {', '.join(lacking)} (no skill list, #181)")
 
         # No agent sets background: true. Fork fan-out is foreground; the
         # monitor command asks for the background on each call.
