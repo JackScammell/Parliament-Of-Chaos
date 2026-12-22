@@ -93,7 +93,7 @@ Each monitor reviews the current changes once, then ends. Use `/parliament-loop`
 
 ## Notes
 
-- Background agents use `maxTurns: 8`. Logic reviewers use `effort: medium` and checklist reviewers use `effort: low` (see the Model Selection table in `.claude/rules/agent-standards.md`)
+- Background agents use the reviewer turn limit (see `agent-standards.md`). Logic reviewers use `effort: medium` and checklist reviewers use `effort: low` (see the Model Selection table in `.claude/rules/agent-standards.md`)
 - The 8-turn limit raises the turn limit of one loop tick by 60% (8 against 5 turns, a turn-count ratio, not a measured cost); with `/parliament-loop`, use the default 3 monitors, not the full set
 - All monitoring agents are read-only (`disallowedTools: [Edit, Write, NotebookEdit, Bash]`)
 - Monitors leverage the `TeammateIdle` and `TaskCompleted` hooks for event tracking
@@ -101,4 +101,4 @@ Each monitor reviews the current changes once, then ends. Use `/parliament-loop`
 - Ctrl+C or Ctrl+F (two-press within 3s) kills all background agents
 - Requires Claude Code v2.1.49+ for background agent support (`run_in_background: true`)
 - **Claude Code v2.1.140+**: when a background monitor is driven on an interval via `/parliament-loop`, `/loop` no longer redundantly wakes for a self-notifying background task — the monitor's own completion signal drives cadence, not the loop tick. Size the loop interval as a staleness ceiling, not an exact polling period. See `/parliament-loop` Notes for the full behaviour.
-- **Not a background shell command.** These monitors are background subagents (the Agent tool), and they cannot run Bash. The background shell time limit that Claude Code 2.1.285 added (unattended sessions only since 2.1.288) does not apply to them. Each agent ends after its review (`maxTurns: 8`).
+- **Not a background shell command.** These monitors are background subagents (the Agent tool), and they cannot run Bash. The background shell time limit that Claude Code 2.1.285 added (unattended sessions only since 2.1.288) does not apply to them. Each agent ends after its review, or at the reviewer turn limit (see `agent-standards.md`).

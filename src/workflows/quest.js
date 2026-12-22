@@ -139,7 +139,7 @@ function isPosInt(v) { return Number.isInteger(v) && v > 0 }
 function rank(sev) { return SEVERITY_RANK[String(sev || '').toLowerCase()] ?? SEVERITY_RANK.medium }
 function hasLine(v) { return typeof v === 'number' && Number.isFinite(v) }
 
-// Python copy: limit_key() in src/ward/ward.py. Both read scripts/ci/fixtures/ward_vectors.json.
+// Python copy: limit_key() in src/shared/textrules.py. Both read scripts/ci/fixtures/ward_vectors.json.
 // Known limits key: the first 60 characters of the text, lower case, with digits and punctuation removed.
 function limitKey(what) {
   return scrubPaths(String(what || '')).toLowerCase().replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60)
@@ -479,7 +479,7 @@ function argsBlock(text) {
   return `${f}trial-args\n${t}\n${f}`
 }
 
-// Python copy: redact() in src/ward/ward.py. Both read scripts/ci/fixtures/ward_vectors.json.
+// Python copy: redact() in src/shared/textrules.py. Both read scripts/ci/fixtures/ward_vectors.json.
 // Text that may go to GitHub: no values, addresses, user paths, e-mail addresses or tokens.
 // scrubPaths: the local path rules alone (user folders, /private, /tmp, /var/folders).
 function scrubPaths(s) {

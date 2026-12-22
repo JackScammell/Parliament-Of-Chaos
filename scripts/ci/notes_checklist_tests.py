@@ -273,6 +273,13 @@ th = [{"path": "src/a.py", "line": 10, "first_body": "**Rename the helper**", "r
 o = N.build(base(pr_author="mallory", reviews=[review(1, [row("Low", "src/a.py:10", "Rename the helper")])], threads=th))
 check("thread-trust: a reply by the PR author is not trusted when gh_user is another person", o["action"] == "create" and not o["skipped"], o["skipped"])
 
+# the text rules come from src/shared only (#329)
+r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import notes_checklist; sys.exit(1 if 'ward' in sys.modules else 0)",
+                    os.path.join(root, "src", "notes")], capture_output=True, text=True)
+check("shared-only: importing notes_checklist does not load ward", r.returncode == 0, (r.returncode, r.stderr))
+o = N.build(base(followups=[dict(fm, ticked=True, what="<!-- chaos:ward key=abc-def v1 -->")]))
+check("ward-marker-in-a-note: keep=None, so the marker is cleaned as other text", o["action"] == "create" and "Note: chaos:ward key=\u2026 v1 |" in o["items"][0], o["items"])
+
 # the command line
 script = os.path.join(root, "src", "notes", "notes_checklist.py")
 

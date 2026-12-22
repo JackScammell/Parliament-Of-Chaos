@@ -12,6 +12,7 @@
 // maskJs throws when it cannot read the text as code. A caller must fail closed on a throw.
 // Limit: a / after ')' is read as division, so in 'if (x) /re/.test(s)' the regex body stays as code. A call name in it reads as a real call, and its closing / can start a false regex that blanks code. A caller must not trust the nearest call token next to such a regex.
 // call_scan.mjs (#262) will reuse this module: a caller must treat an unmasked regex body after ) as code text that can give a false hit, never as a clean result.
+// Self-tests: the #261 case in scripts/ci/source_scan_tests.mjs.
 // Do not add a second JavaScript lexer to scripts/ci: use this one.
 
 // A / after one of these words starts a regex (after any other word, ')' or ']' it is a division).

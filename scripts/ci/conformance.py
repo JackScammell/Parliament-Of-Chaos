@@ -110,15 +110,16 @@ Checks (see --list-checks):
                              non-floor reviewers or builders); and the build
                              contract prose agrees with its machine block (the
                              Builders table, the work and fixer rules)
- 14. fixture-chain         — (#131, #121, #125) scripts/ci/quest_fixture.sh keeps the live
+ 14. fixture-chain         — (#131, #121, #125, #329) scripts/ci/quest_fixture.sh keeps the live
                              call lines bash "$SCRIPT_DIR/moot_fixture.sh" || FAIL=1,
                              bash "$SCRIPT_DIR/ward_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1 and
                              bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1 and
-                             bash "$SCRIPT_DIR/changelog_fixture.sh" || FAIL=1,
+                             bash "$SCRIPT_DIR/changelog_fixture.sh" || FAIL=1 and
+                             node "$SCRIPT_DIR/source_scan_tests.mjs" || FAIL=1,
                              each before the final exit "$FAIL" line, so CI runs
-                             the moot, ward, findings, notes, dungeon and changelog tests
+                             the moot, ward, findings, notes, dungeon, changelog and source scan tests
  15. command-agents        — (#228) every commands/*.md `agent:` line is
                              `chaos:<name>` and agents/<name>.md exists, so a
                              forked command loads its named agent; a command
@@ -177,6 +178,9 @@ Checks (see --list-checks):
                              (marker line, entry names, types, text), and the
                              Unreleased section of CHANGELOG.md holds no lines:
                              a new entry goes in changelog.d/<issue>.<type>.md
+ 23. doc-numbers           — (#329) every place in DOC_NUMBERS shows the number of
+                             commands/*.md files or the reviewer turn limit; a
+                             pattern with no match is an error
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
@@ -511,6 +515,7 @@ BOM_SCAN_GLOBS = (
     # module's own error-message string literals, which describe BOM bytes —
     # so the scan below reads the whole file, not just byte 0. A byte-0-only
     # check would have passed that regression silently.
+    "src/shared/**/*.py",
     "scripts/ci/**/*.py",
     "scripts/ci/**/*.sh",
     "src/dungeon/**/*.py",
@@ -1902,6 +1907,7 @@ def _replay_fixture_chain_probes(rep: Report) -> None:
         "notes": 'bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1',
         "dungeon": 'bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1',
         "changelog": 'bash "$SCRIPT_DIR/changelog_fixture.sh" || FAIL=1',
+        "source_scan": 'node "$SCRIPT_DIR/source_scan_tests.mjs" || FAIL=1',
     }
     end = 'exit "$FAIL"'
 
@@ -1958,6 +1964,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_log_notes_probes(rep)
     _replay_quest_flag_step_probes(rep)
     _replay_changelog_probes(root, rep)
+    _replay_doc_numbers_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -3006,20 +3013,21 @@ def check_contracts(root: Path, rep: Report) -> None:
 
 
 CHAIN_CALLS = (
-    ("moot", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
-    ("ward", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
-    ("findings", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
-    ("notes_checklist", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/notes_checklist_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
-    ("dungeon", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/dungeon_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
-    ("changelog", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/changelog_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("moot_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/moot_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("ward_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/ward_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("findings_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/findings_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("notes_checklist_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/notes_checklist_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("dungeon_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/dungeon_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("changelog_fixture.sh", re.compile(r'^[ \t]*bash[ \t]+"\$SCRIPT_DIR/changelog_fixture\.sh"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
+    ("source_scan_tests.mjs", re.compile(r'^[ \t]*node[ \t]+"\$SCRIPT_DIR/source_scan_tests\.mjs"[ \t]*\|\|[ \t]*FAIL=1[ \t]*$', re.MULTILINE)),
 )
 CHAIN_EXIT = re.compile(r'^[ \t]*exit[ \t]+"\$FAIL"[ \t]*$', re.MULTILINE)
 
 
 def check_fixture_chain(root: Path, rep: Report) -> None:
-    """#131, #121, #122, #229, #125: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh,
-    findings_fixture.sh, notes_checklist_fixture.sh, dungeon_fixture.sh and changelog_fixture.sh, each live and
-    before the final exit line, so CI runs their tests."""
+    """#131, #121, #122, #229, #125, #329: quest_fixture.sh runs moot_fixture.sh, ward_fixture.sh,
+    findings_fixture.sh, notes_checklist_fixture.sh, dungeon_fixture.sh, changelog_fixture.sh and
+    source_scan_tests.mjs, each live and before the final exit line, so CI runs their tests."""
     path = root / "scripts" / "ci" / "quest_fixture.sh"
     try:
         text = path.read_text(encoding="utf-8")
@@ -3034,9 +3042,9 @@ def check_fixture_chain(root: Path, rep: Report) -> None:
     for name, pattern in CHAIN_CALLS:
         found = pattern.search(text)
         if not found:
-            rep.error(rel(root, path), f"quest_fixture.sh no longer runs {name}_fixture.sh")
+            rep.error(rel(root, path), f"quest_fixture.sh no longer runs {name}")
         elif found.start() > final:
-            rep.error(rel(root, path), f"quest_fixture.sh runs {name}_fixture.sh after the final exit line")
+            rep.error(rel(root, path), f"quest_fixture.sh runs {name} after the final exit line")
 
 
 LOG_NOTES_RULE = Path(".claude") / "rules" / "review-contract.md"
@@ -4047,6 +4055,68 @@ def _replay_changelog_probes(root: Path, rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 23 — doc-numbers (#329)
+# --------------------------------------------------------------------------
+# The places that show a number which the repository defines. Add each new copy of a
+# number to this table, or do not write the number. Every match of a pattern must have
+# the right number; a pattern with no match is an error, so the table cannot go stale.
+_COMMAND_COUNT = r"\b(\d+) (?:slash[- ])?command(?:s\b| \.md files| definitions|-definitions)"
+DOC_NUMBERS = tuple(
+    (path, _COMMAND_COUNT, "commands")
+    for path in ("README.md", "CONTRIBUTING.md", "docs/installation.md", "docs/ARCHITECTURE.md", "docs/usage.md", "docs/DEVELOPMENT.md")
+) + (
+    ("docs/DEVELOPMENT.md", r"<(\d+) \.md files>", "commands"),
+    (".claude/rules/agent-standards.md", r"(?m)^\| Grumpy reviewers \| (\d+) \|", "reviewer-turns"),
+    (".claude/rules/agent-standards.md", r"### Grumpy Reviewer\n```yaml\n(?:(?!```)[^\n]*\n)*?maxTurns: (\d+)", "reviewer-turns"),
+    ("README.md", r"\breviewers (\d+)\)", "reviewer-turns"),
+    ("commands/parliament-optimize.md", r"(?m)^\| maxTurns \| \d+ \| \d+ \| (\d+) \|", "reviewer-turns"),
+)
+
+
+def doc_numbers_errors(table, texts: dict, want: dict) -> list:
+    """(path, message) for each wrong number and each pattern with no match. A path with no text is an error."""
+    errs = []
+    for path, pattern, source in table:
+        if texts.get(path) is None:
+            errs.append((path, "unreadable"))
+            continue
+        found = re.findall(pattern, texts[path])
+        if not found:
+            errs.append((path, f"no text matches the {source} pattern {pattern!r}: fix DOC_NUMBERS or the text"))
+        for got in found:
+            if int(got) != want[source]:
+                errs.append((path, f"shows {got}, but {source} is {want[source]}"))
+    return errs
+
+
+def check_doc_numbers(root: Path, rep: Report) -> None:
+    """#329 (check 23): see the header."""
+    texts = {}
+    for path, _, _ in DOC_NUMBERS:
+        try:
+            texts[path] = (root / path).read_text(encoding="utf-8")
+        except OSError:
+            texts[path] = None
+    want = {"commands": len(list((root / "commands").glob("*.md"))), "reviewer-turns": MAXTURNS_BY_ROLE["reviewer"]}
+    for where, msg in doc_numbers_errors(DOC_NUMBERS, texts, want):
+        rep.error(where, msg)
+
+
+def _replay_doc_numbers_probes(rep: Report) -> None:
+    """Check 23's detector: good text, a wrong number, a pattern with no match, and another role with 15."""
+    table = (("a.md", r"(?m)^\| Grumpy reviewers \| (\d+) \|", "reviewer-turns"),)
+    for name, text, count in (
+        ("good text", "| Grumpy reviewers | 8 |\n", 0),
+        ("a wrong number", "| Grumpy reviewers | 5 |\n", 1),
+        ("a pattern with no match", "No table here.\n", 1),
+        ("another role with 15", "| Specialists | 15 |\n| Grumpy reviewers | 8 |\n", 0),
+    ):
+        got = len(doc_numbers_errors(table, {"a.md": text}, {"reviewer-turns": 8}))
+        if got != count:
+            rep.error("check 23 probe", f"doc-numbers drift on {name}: expected {count} error(s), got {got}")
+
+
+# --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
 
@@ -4063,13 +4133,13 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19, 20 and 22 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19, 20, 22 and 23 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
     ("charter", "the example charters, .github/charter.yml and the setup-charter template use known keys and safe values", check_charter),
     ("contracts", "the five commands use build-contract.md and review-contract.md and keep no copy of them", check_contracts),
-    ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon, changelog) before the final exit line", check_fixture_chain),
+    ("fixture-chain", "quest_fixture.sh calls each chained fixture (moot, ward, findings, notes, dungeon, changelog, source scan) before the final exit line", check_fixture_chain),
     ("command-agents", "every commands/*.md agent: line is chaos:<name> and resolves to agents/<name>.md; the Lead agent tools note matches the agent files", check_command_agents),
     ("fork-foreground-dispatch", "fork orchestrators and the fan-out rules keep no detached-dispatch wording", check_fork_foreground),
     ("quest-early-questions", "the quest command asks early questions, keeps the lock, checks the plan before a relaunch and sends answers with ids", check_quest_early_questions),
@@ -4078,6 +4148,7 @@ CHECKS = [
     ("quest-flag-step", "quest step 9 passes --flagged, posts with gh pr comment --body-file, never copies the reason; the Quest log row lists Bash(gh pr comment:*)", check_quest_flag_step),
     ("quest-sync-only", "the quest command documents --sync-only and prints the PRs in conflict at the end of a run", check_quest_sync_only),
     ("changelog-entries", "changelog.d/ passes changelog.py check and CHANGELOG.md has nothing under Unreleased", check_changelog_entries),
+    ("doc-numbers", "the docs show the right command count and reviewer turn limit (DOC_NUMBERS)", check_doc_numbers),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 

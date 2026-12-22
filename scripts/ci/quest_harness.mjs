@@ -3953,15 +3953,6 @@ cases_.push(['#173: a failed implementer makes one final read', async () => {
   check('#173 implement failed: build-failed and exactly one stash: final', r.q(1).result === 'build-failed' && r.count(/stash: final$/) === 1 && r.idx(/stash: final$/) > r.idx(/build: implement$/), r.calls.map(c => c.label))
 }])
 // #199: the final stash read is marked as due where a code-changing agent starts, not where its prompt is built.
-// codeLines feeds codeView, which only the runCodeAgent body check (#260) uses. Check 5 and the sync resolve check read the maskJs text through callScan (#261, #262).
-const codeLines = src => src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => !/^\s*\/\//.test(l))
-// lineAt maps an offset in joined to a source line number.
-const codeView = src => {
-  const code = codeLines(src)
-  const joined = code.map(([, l]) => l).join('\n')
-  const lineAt = off => code[joined.slice(0, off).split('\n').length - 1][0]
-  return { code, joined, lineAt }
-}
 const CALL_NAME_RE = /\b(timed|runCodeAgent|runFixer|builderOpts)\(/
 const lineAtIn = (masked, off) => masked.slice(0, off).split('\n').length
 // A division read as a regex could hide a call token: returns a problem when a regex body holds a call name, else null.
@@ -4003,43 +3994,6 @@ const syncResolveReceiver = (src, scan = callScan(src)) => {
     (scan.ok ? null : UNBALANCED(scan.end))
   return { hits, problem, receiver: problem ? null : scan.receiverAt(hits[0]) }
 }
-cases_.push(['#262: call_scan.mjs reads strings, comments, regex and templates', async () => {
-  // Each decoy is an unclosed timed( before builderOpts( inside a runCodeAgent( call. A scanner that does not skip the decoy gives the wrong receiver.
-  const forms = {
-    'double-quoted string': ['"timed("'], 'single-quoted string': ["'timed('"], template: ['`timed(`'], regex: ['/timed\\(/'],
-    'line comment': ['// timed('], 'block comment': ['/* timed( */'],
-    'escaped quotes': ["'it\\'s timed('", '"say \\"timed(\\""'], 'regex class': ['/[/(]timed(/'],
-    'nested template': ['`${`}`}timed(`'], 'escaped backtick': ['`a \\`timed( b`'],
-  }
-  for (const [name, decoys] of Object.entries(forms)) {
-    const src = `x = runCodeAgent(q,\n${decoys.join(',\n')},\nbuilderOpts(a))`
-    const r = callScan(src)
-    check(`#262 scan: ${name} is skipped`, r.ok && r.sites.length === 1 && r.sites[0].receiver === 'runCodeAgent', [r.ok, r.end, r.sites])
-  }
-  const d = callScan('z = (a) / 2 / (b); y = runCodeAgent(q, /\\)/.source, builderOpts(a))')
-  check('#262 scan: division is not a regex', d.ok && d.sites.length === 1 && d.sites[0].receiver === 'runCodeAgent', [d.end, d.sites])
-  const k = callScan('return /\\(/.test(s) ? runCodeAgent(q, p, builderOpts(a)) : 0')
-  check('#262 scan: a regex after a keyword is skipped', k.ok && k.sites.length === 1 && k.sites[0].receiver === 'runCodeAgent', [k.end, k.sites])
-  const neg = callScan('x = runCodeAgent(q,\ntimed(q,\nbuilderOpts(a)))')
-  check('#262 scan: negative control, a plain timed( receives the options', neg.ok && neg.sites.length === 1 && neg.sites[0].receiver === 'timed', [neg.end, neg.sites])
-  const b = "runCodeAgent(q, { label: L(q, 'x') })"
-  const s = callScan(b)
-  const at = b.indexOf('L(')
-  check('#262 scan: receiverAt at the L offset, at the ( and after the (', s.ok && s.receiverAt(at) === 'runCodeAgent' && s.receiverAt(at + 1) === 'runCodeAgent' && s.receiverAt(at + 2) === 'L', [s.receiverAt(at), s.receiverAt(at + 1), s.receiverAt(at + 2)])
-  const one1 = callScan('a(\'x\')')
-  check('#262 scan: the result holds the maskJs text and its regex spans (#261: one lexer)', one1.ok && one1.masked === "a(' ')" && Array.isArray(one1.spans), one1)
-  for (const bad of [')', 'a]', '}', '(]', '[)']) {
-    const r = callScan(bad)
-    check(`#262 scan: stray close ${JSON.stringify(bad)} ends not ok`, r.ok === false && /stray/.test(r.end), r)
-  }
-  // Known limit (see the call_scan.mjs header): maskJs reads a regex after ) as division. Here maskJs throws, so the scan is not ok and check 5 fails closed. Update this when the limit is fixed.
-  const lim = callScan('if (x) /\\(/.test(y); runCodeAgent(q, p, builderOpts(a))')
-  check('#262 scan: known limit, a regex after ) is misread and the scan ends not ok', lim.ok === false, lim)
-  for (const bad of ['`${', '/[abc', '/* ...', "'abc"]) {
-    const r = callScan(bad)
-    check(`#262 scan: unterminated ${JSON.stringify(bad)} ends not ok`, r.ok === false && r.end !== null && r.masked === null, r)
-  }
-}])
 // Do not remove this check in a merge. Two lexers in scripts/ci is the failure it stops (#261).
 // Returns the problem when scripts/ci/call_scan.mjs (#262) has its own lexer next to mask_js.mjs, else null.
 // It reads the masked source (#300): the import text in a comment, a string or a template does not count.
@@ -4057,26 +4011,12 @@ const lexerGuardProblem = callScanText => {
   }
   return '#261 guard: scripts/ci/call_scan.mjs has its own lexer next to scripts/ci/mask_js.mjs; keep one (make callScan run over maskJs, or drop maskJs)'
 }
-// Not a JS parser: it skips // and /* */ comments and '...', "..." and `...` literals (with backslash escapes), and counts the other { and }. Regex literals are not skipped: a } in one gives a wrong body end (fails closed).
-const BODY_TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|[{}]/g
-// From the { at offset open, walk to its matching }. Returns { end, masked } (masked: the body with comments and literals blanked, same offsets) or null.
-const bodyAt = (joined, open) => {
-  const blank = t => t.replace(/[^\n]/g, ' ')
-  // A string keeps its quotes, so the code before a call does not end in an operator when it ends in a string.
-  const mask = t => /^['"`]/.test(t) ? t[0] + blank(t.slice(1, -1)) + t[t.length - 1] : blank(t)
+// From the { at offset open, walk to its matching }. masked is the maskJs text, so only code braces count. Returns { end, masked } (masked: the body) or null.
+const bodyAt = (masked, open) => {
   let depth = 0
-  let masked = ''
-  let pos = open
-  const tok = new RegExp(BODY_TOKEN.source, 'g') // a local copy: BODY_TOKEN keeps no shared lastIndex
-  tok.lastIndex = open
-  for (let m; (m = tok.exec(joined)); ) {
-    masked += joined.slice(pos, m.index)
-    pos = m.index + m[0].length
-    if (m[0] === '{' || m[0] === '}') {
-      masked += m[0]
-      depth += m[0] === '{' ? 1 : -1
-      if (depth === 0) return { end: pos, masked }
-    } else masked += mask(m[0])
+  for (let i = open; i < masked.length; i++) {
+    if (masked[i] === '{') depth++
+    else if (masked[i] === '}' && --depth === 0) return { end: i + 1, masked: masked.slice(open, i + 1) }
   }
   return null
 }
@@ -4096,8 +4036,14 @@ const controlsNext = before => {
 }
 const STASH_CALL = /(?<!function\s+)\bstashDueSet\s*\(/g
 // Returns the problems of the runCodeAgent source check: it is the one place that sets the flag, at the top level of its body, before timed(.
+// It reads the maskJs text (#261), so comments, strings and regex bodies count for nothing.
 const codeAgentProblems = src => {
-  const { joined, lineAt } = codeView(src)
+  const spans = []
+  let joined
+  try { joined = maskJs(src, spans) } catch (e) { return [READ_FAIL(e.message)] }
+  const rp = regexCallProblem(src, joined, spans)
+  if (rp) return [rp]
+  const lineAt = off => lineAtIn(joined, off)
   const head = /\bfunction\s+runCodeAgent\s*\(([^)]*)\)\s*\{/.exec(joined)
   if (!head) return ['#199: function runCodeAgent( not found']
   const param = head[1].split(',')[0].trim()
@@ -4293,30 +4239,16 @@ cases_.push(['#199: the flag is set in one place, and every builder call goes th
   check('#299 self-test: controlsNext treats an optional member dot as a continuation', controlsNext('  x?.') === true)
   check('#199 self-test: controlsNext fails closed on an unbalanced paren', controlsNext('  x = 1)') === true)
   flagged('a short-circuit call', agentSyn('function runCodeAgent(q, p, o, x) { x && stashDueSet(STASH, q); return timed(q, p, o, x) }'), /own statement/)
-  // The call count is not comment-aware inside the body: it fails closed, on purpose.
-  flagged('a block comment in the body that names the call is counted on purpose', agentSyn('function runCodeAgent(q, p, o, x) { /* stashDueSet(STASH, q) */ stashDueSet(STASH, q); return timed(q, p, o, x) }'), /called from 2 places/)
-  // Regex literals are not skipped (see BODY_TOKEN): the } in the literal ends the body early. Any problem is enough.
-  check('#199 self-test (runCodeAgent): a regex literal with a brace is flagged, as a known limit', agentSyn('function runCodeAgent(q, p, o, x) { const re = /\\}/; stashDueSet(STASH, q); return timed(q, p, o, x) }').length > 0)
+  clean('a block comment in the body that names the call (not counted)', agentSyn('function runCodeAgent(q, p, o, x) { /* stashDueSet(STASH, q) */ stashDueSet(STASH, q); return timed(q, p, o, x) }'))
+  clean('a regex literal with a brace', agentSyn('function runCodeAgent(q, p, o, x) { const re = /\\}/; stashDueSet(STASH, q); return timed(q, p, o, x) }'))
+  check('#329 self-test (runCodeAgent): source that maskJs cannot read is a problem', agentSyn('const s = `no end', 'function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }').length >= 1)
   flagged('no runCodeAgent', agentSyn('function other(q) { return 1 }'), /not found/)
   flagged('no parameters', agentSyn('function runCodeAgent() { stashDueSet(STASH, q); return timed(q) }'), /has no parameters/)
   flagged('an unclosed body', agentSyn(H, '  stashDueSet(STASH, q)', '  return timed(q, p, o, x)'), /no closing brace/)
   flagged('a comment brace does not move the body end', agentSyn(H, '  stashDueSet(STASH, q) // }', '  return timed(q, p, o, x)', '}', 'function other(q) { stashDueSet(STASH, q) }'), /outside function runCodeAgent/)
-  flagged('a trailing comment outside the helper is counted as a call on purpose (the count is not comment-aware)', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }', 'x() // stashDueSet(STASH, q)'), /called from 2 places/)
+  clean('a trailing comment outside the helper that names the call (not counted)', agentSyn('function runCodeAgent(q, p, o, x) { stashDueSet(STASH, q); return timed(q, p, o, x) }', 'x() // stashDueSet(STASH, q)'))
 }])
 cases_.push(['#261: maskJs blanks text and keeps code', async () => {
-  const sp = k => ' '.repeat(k)
-  const eq = (name, got, want) => check(`#261 self-test: ${name}`, got === want, got)
-  eq('strings, template text and comments', maskJs("a('timed(')`x${f(1)}y` // runFixer("), "a('" + sp(6) + "')` ${f(1)} `" + sp(13))
-  eq('an escaped quote stays inside the string', maskJs("a('it\\'s timed(')"), "a('" + sp(12) + "')")
-  eq('an escaped backslash ends the string at the quote', maskJs("a('x\\\\'); timed("), "a('   '); timed(")
-  for (const row of ['a = b / c; timed(', 'f(x) / 2 + timed(', 'a = f(x) / 2 + y / 3; z = runFixer(q)', 'x = a.in / 2; y = timed(', 'a = b\n/c/.test(d)']) eq(`division keeps the text: ${JSON.stringify(row)}`, maskJs(row), row)
-  eq('an escaped backtick stays inside the template', maskJs('a(`x\\`timed(\\`y`)'), 'a(`' + sp(12) + '`)')
-  eq('an object inside ${} does not end the expression', maskJs('a(`x${f({ k: 1 })}timed(`)'), 'a(` ${f({ k: 1 })}' + sp(6) + '`)')
-  eq('a block with a nested template inside ${} keeps its depth', maskJs('a(`${xs.map(x => { return `${x}` })}timed(`)'), 'a(`${xs.map(x => { return `${x}` })}' + sp(6) + '`)')
-  eq('a nested template', maskJs('a(`x${`y${z}w`}v`)'), 'a(` ${` ${z} `} `)')
-  eq('an escaped ${ in template text is blank', maskJs('a(`\\${timed(`)'), 'a(`' + sp(9) + '`)')
-  eq('a regex after a keyword is blank', maskJs('return /timed(/.test(s)'), 'return /' + sp(6) + '/.test(s)')
-  eq('a regex class with a slash and quotes is blank, the code after it stays', maskJs("x = /[/'`]/; timed("), 'x = /' + sp(5) + '/; timed(')
   for (const row of ["a('x", 'a(`x', 'a /* x', 'a = /x', 'a(`${f(1)', "a('x\nb')", "if (x) /'/.test(s); y = timed(q); z = 'k"]) {
     const bp = builderCallProblems(row)
     check(`#261 self-test: ${JSON.stringify(row)} fails closed`, bp.length === 1 && /could not be read as code/.test(bp[0]), bp)

@@ -14,7 +14,7 @@
 //   - A { is read as a block only after ), =>, else, try, finally or do. Any other { is read as
 //     an object: after ; or :, at the start of a statement, a class body or a labelled block.
 //     So receiverAt can look through a real block.
-// Self-tests: the #262 and #261 cases in scripts/ci/quest_harness.mjs. Add a case there for every new form this scanner reads.
+// Self-tests: the #262 and #261 cases in scripts/ci/source_scan_tests.mjs. Add a case there for every new form this scanner reads.
 // Every loop stops at the end of the input and every step moves i forward, so it cannot hang.
 import { maskJs } from './mask_js.mjs'
 

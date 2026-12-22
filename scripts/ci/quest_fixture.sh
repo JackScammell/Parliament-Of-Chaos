@@ -19,6 +19,7 @@
 # template resolves with no warnings and with merge.allowed false.
 #
 # It also runs moot_fixture.sh (#131): the tests of quest_log.py and moot.py.
+# It also runs source_scan_tests.mjs (#329): the tests of mask_js.mjs and call_scan.mjs.
 #
 # The cleanup (#141): it runs `scripts/ci/quest_cleanup_fixture.sh`, which tests
 # `src/workflows/quest_cleanup.sh` on a temporary repository with a fake `gh`.
@@ -163,4 +164,5 @@ bash "$SCRIPT_DIR/findings_fixture.sh" || FAIL=1
 bash "$SCRIPT_DIR/notes_checklist_fixture.sh" || FAIL=1
 bash "$SCRIPT_DIR/dungeon_fixture.sh" || FAIL=1
 bash "$SCRIPT_DIR/changelog_fixture.sh" || FAIL=1
+node "$SCRIPT_DIR/source_scan_tests.mjs" || FAIL=1
 exit "$FAIL"

@@ -203,7 +203,7 @@ repository, so no charter key changes it. In short:
 
 ## Reviewer fallback
 
-The grumpy reviewers are plugin agents (`chaos:<name>`) with a `maxTurns` limit (8). A
+The grumpy reviewers are plugin agents (`chaos:<name>`) with the reviewer turn limit (see `agent-standards.md`). A
 reviewer can use all its turns on reads and stop before it returns a result. When
 a grumpy reviewer returns no result, the quest runs the same review **once**
 more as a `general-purpose` agent. That agent first reads the reviewer's role

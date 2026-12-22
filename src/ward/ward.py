@@ -38,6 +38,10 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+import textrules  # noqa: E402
+from textrules import SECRET_CAPS, SECRET_GLUED, SECRET_WORD, WS, cell, limit_key, redact, scrub_paths, secret_name  # noqa: E402,F401
+
 WARD_THRESHOLD = 2
 LOCK_WAIT = 30
 MAX_ROWS = 50
@@ -72,8 +76,6 @@ DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 PATH_RE = re.compile(r"[A-Za-z0-9._/@+ \[\]()~,=-]{0,200}")
 MARKER = "<!-- chaos:ward key=%s v1 -->"
 MARKER_RE = re.compile(r"<!-- chaos:ward key=([a-z][a-z0-9-]{2,60}) v1 -->")
-# The JavaScript \s set (a Python \s also matches a few control characters).
-WS = r" \t\n\r\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"  # regex class text
 
 
 class Bad(Exception):
@@ -88,61 +90,17 @@ def warn(msg):
     print("ward: " + msg, file=sys.stderr, flush=True)
 
 
-# ---- ported text rules ----------------------------------------------------
-
-def scrub_paths(s):
-    """Port of scrubPaths() in src/workflows/quest.js: user folders, /private, /tmp and /var/folders.
-    A home prefix hides only the user name and keeps the next segment; /tmp and similar hide the whole path.
-    This matches the JS rule on purpose (see scripts/ci/fixtures/ward_vectors.json)."""
-    s = re.sub(r"(/Users/|/home/|[A-Za-z]:\\Users\\)[^%s/\\]+" % WS, "<path>", "" if s is None else str(s))
-    return re.sub(r"(?<![A-Za-z0-9._-])(/private/|/tmp/|/var/folders/)[^%s]*" % WS, "<path>", s)
-
-
-# Port of the secret-name rules of keep-assign mode in src/workflows/quest.js.
-SECRET_WORD = re.compile(r"(?:pass(?:words?|wd)?|pwd|secrets?|token|keys?|credentials?|auth)", re.I)
-SECRET_GLUED = re.compile(r"pass(?:word|wd)|secret|credential|^(?:api|secret|private|access|db|auth|encryption|signing)key$|^(?:db|my|app|user|admin|root|sql)pass$", re.I)
-SECRET_CAPS = re.compile(r"(?![A-Z0-9]*(?:MONKEY|HOTKEY|TURKEY|DONKEY|JOCKEY|HOCKEY|WHISKEY|LOCKEY)S?\Z)[A-Z0-9]*(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|KEY)S?\Z")
-
-
-def secret_name(n):
-    words = re.split(r"[_-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", n))
-    return any(SECRET_WORD.fullmatch(w) for w in words) or bool(SECRET_GLUED.search(n)) or bool(SECRET_CAPS.match(n))
-
-
-def redact(s, keep_assign=False):
-    """Port of redact() in src/workflows/quest.js. Shared vectors: scripts/ci/fixtures/ward_vectors.json."""
-    s = "" if s is None else str(s)
-    s = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)", "<secret>", s)
-    s = re.sub(r"[a-z][a-z0-9+.-]*://[^%s]+" % WS, "<address>", s, flags=re.I | re.A)
-    if keep_assign:
-        s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_-]*)[%s]*=[%s]*[^%s]+" % (WS, WS, WS), lambda m: m.group(1) + "=\u2026" if secret_name(m.group(1)) else m.group(0), s, flags=re.A)
-    else:
-        s = re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^%s]+" % WS, r"\1=…", s, flags=re.A)
-    s = scrub_paths(s)
-    s = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "<e-mail>", s)
-    s = re.sub(r"\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_\w+|sk-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)", "<secret>", s, flags=re.A)
-    return re.sub(r"(password|pwd|secret|token|api[_-]?key)[%s]*[:=][%s]*[^%s]+" % (WS, WS, WS), r"\1=…", s, flags=re.I | re.A)
-
-
-def cell(s):
-    """Port of cell() in src/workflows/quest.js: text for one Markdown table cell or one line."""
-    return re.sub(r"[\r\n]+", " ", redact(s).replace("|", "\\|").replace("`", "'"))[:200]
-
+# ---- the marker rule ------------------------------------------------------
+# The other ported text rules live in src/shared/textrules.py.
 
 def marker_line(key):
     """The hidden marker line of a ward issue (#121). Pure: no file work."""
     return MARKER % key
 
 
-def limit_key(what):
-    """Port of limitKey() in src/workflows/quest.js. Shared vectors: scripts/ci/fixtures/ward_vectors.json."""
-    s = re.sub(r"[^a-z%s]" % WS, "", scrub_paths(what).lower())
-    return re.sub(r"^[%s]+|[%s]+$" % (WS, WS), "", re.sub(r"[%s]+" % WS, " ", s))[:60]
-
-
 def scrub_text(text):
-    """redact() on every line, except a valid marker line. An @mention gets a zero-width space, so a post pings nobody."""
-    return "\n".join(l if MARKER_RE.fullmatch(l) else re.sub(r"(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", "@\u200b", redact(l)) for l in text.split("\n"))
+    """textrules.scrub_text(), which keeps a valid marker line unchanged."""
+    return textrules.scrub_text(text, keep=MARKER_RE.fullmatch)
 
 
 # ---- checks ---------------------------------------------------------------

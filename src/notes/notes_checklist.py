@@ -37,7 +37,7 @@ no file. Exit codes: 0 done, 2 bad input.
   overflow: the count of new notes that did not fit in the body cap
 
 Standard library only, Python 3.8 or later. It imports the text rules of
-src/ward/ward.py (one copy of redact, limit_key and scrub_text).
+src/shared/textrules.py (one copy of redact, limit_key and scrub_text).
 """
 
 import argparse
@@ -46,13 +46,8 @@ import os
 import re
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ward"))
-import ward  # noqa: E402
-
-limit_key = ward.limit_key
-redact = ward.redact
-cell = ward.cell
-scrub_text = ward.scrub_text
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
+from textrules import cell, limit_key, redact, scrub_paths, scrub_text  # noqa: E402
 
 LINE_WINDOW = 5
 BODY_CAP = 60000
@@ -319,7 +314,7 @@ def build(inp):
             note = " (possible Known limit: %s)" % fold(best_text)[:80]
             possible.append({"what": r["title"], "candidate": fold(best_text)[:80], "score": round(best, 2)})
         where = r["file"] + (":%d" % r["line"] if r["line"] is not None else "")
-        mk = "key=%s|%s" % (re.sub(r"[^A-Za-z0-9._/-]", "", ward.scrub_paths(r["file"])), r["key"])
+        mk = "key=%s|%s" % (re.sub(r"[^A-Za-z0-9._/-]", "", scrub_paths(r["file"])), r["key"])
         text = "- [ ] Severity: %s | Where: %s | Note: %s%s <!-- chaos:notes item %s -->" % (
             r["severity"].capitalize(), fold(where) or "not given", fold(r["title"]), note, mk)
         add(mk, final_scrub(text))
