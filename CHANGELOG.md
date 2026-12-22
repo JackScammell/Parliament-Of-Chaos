@@ -7,6 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.48.0] - 2026-12-22
+
+### Added
+
+- **A plan-only mode for `/chaos:quest` (#345).** `--plan-only` plans each issue, posts the plan and
+  builds nothing. `--accept-defaults` also accepts the default answer of each open question and posts
+  one answers comment. A later pull request that used these defaults waits for a person to merge it.
+- The result line of a plan now gives the number of open questions.
+- **Planned issues can reach the dungeon master (#347).** With the new charter key
+  `dungeon_master.mark_planned` (off by default), a plan-only run adds the ready label and assigns
+  you when nobody is assigned. `/chaos:plan-project` and `/chaos:roadmap-item-scope` can now raise
+  GitHub issues, and they raise nothing without your yes.
+- **`/chaos:setup-charter` supports PHP projects (#349).** It reads composer scripts, `artisan`,
+  `resources/js` and Herd `.test` hosts, and asks before it adds a test command that can empty a database.
+  The guard dry run also reads `.env.example`.
+- **`/chaos:setup-charter --all-settings` and `--check [<path>]` (#349).** The first writes every setting
+  with its default. The second checks a charter file and prints the warnings that a quest gives.
+- **`/chaos:quest-merge` merges a batch (#351).** It merges the approved, green pull requests of a
+  batch after your yes, parents before stacked children. It works also with `merge.allowed: false`.
+  After each merge it changes the target of the stacked children and brings the other pull requests
+  up to date. A script resolves a conflict that is only in `CHANGELOG.md`. See "Merge a batch" in
+  `docs/quest.md`.
+
+### Changed
+
+- **Reviewers start with a smaller context (#181).** The 12 `grumpy-*` reviewers now deny the
+  `Skill` tool, so their first call has no skill list. The fleet check requires this.
+  `docs/COST_OPTIONS.md` records the settings test.
+- **The quest confirms the "built on defaults" marker (#329).** When the marker is not in the pull request after one
+  more try, the run warns and does not merge.
+- **Tested code reads the auto-mode flags (#329).** `quest_log.py flags` replaces the read by hand.
+- **One script writes the follow-ups checklist issue (#329).** The quest uses `notes_checklist.py`, as
+  `/chaos:log-notes` does.
+- **A resumed draft reuses the bot review of the same commit (#329).** For a new review, comment `bot.rerun_comment` with
+  `--force` first (for example `/council --force`; see "To ask for more fixes" in `docs/quest.md`).
+- **Shared text rules and source tests (#329).** `src/shared/textrules.py` holds the text rules of the ward and
+  notes scripts. The source-reader tests have their own file, and the quest harness reads source with `maskJs` only.
+- **Numbers in the docs are checked (#329).** The new conformance check `doc-numbers` finds an old command count or
+  reviewer turn limit. Most copies of the turn limit are gone.
+
+### Fixed
+
+- **A quest no longer calls a pull request ready without its CI checks (#343).** The quest reads
+  the checks of the pull request head. The result line says `CI red`, `CI pending` or `CI unknown`
+  when that is true. It waits up to 30 minutes for checks that still run.
+- Every check counts, also one that GitHub does not mark as required. An automatic merge now needs
+  at least one green check on the head, so a pull request with no check at all gets no automatic
+  merge. The run of the review bot counts as a check when it shows on the head.
+- **/chaos:trial: the guard no longer reads normal Laravel settings as server addresses (#344).** In a name such as `X_HOST` or `X_ENDPOINT`, the guard now ignores a bare value that is not a host: `null`, a boolean word or a whole number of at most 7 digits. It also ignores an e-mail address in a mail address name, such as `MAIL_FROM_ADDRESS`. It still refuses `user@host` in other names and a longer number, because these can be a real server. A new Laravel app passes with its default settings file.
+- **A quest batch needs fewer steps by hand (#346).** The batch helper now starts each workflow and records its
+  result, `/chaos:dungeon-master` reads the planned files of a plan with a helper, and a refused
+  workflow script has a new fallback, which passes the script text itself.
+- **An empty `/chaos:dungeon-master` list now says why (#347).** The message says when the ready
+  label does not exist, or which ready issues have no assignee.
+- **Dungeon-master no longer puts an issue and its dependency in one batch (#348).** The
+  dependent issue goes in a later batch. A typed list with such a pair gets a warning when no
+  shared planned file is known.
+- **A batch waits less (#350).** With merges off, an issue no longer waits for issues that never
+  merge. A shared documentation file no longer makes an issue wait. The quest summary now gives
+  the expected wait.
+- **A check that something outside stops is no longer a real failure** (#353): a check that a signal kills (exit 129,
+  130, 137 or 143) now has the status `killed`. It gets one second run, also after other checks. A check that is killed
+  and has no finished second run is a Medium finding, not High, and the quest does not merge on that trial.
+- **The quest log counts failed checks** (#353): the new row "Failed checks" counts each check that did not pass in a
+  kept trial.
+- **Quest result lines and progress lines agree (#354).** Stage times, progress lines and stop texts round to the
+  nearest minute, and each total says what it counts. In a batch, "run so far" also counts the workflows that
+  finished before this one started. A stacked build no longer warns about the local checkout, and a `plan ready`
+  line says how many open questions were built on defaults. `/chaos:quest` and `/chaos:dungeon-master` show an agent
+  total from measured runs.
+
 ## [1.47.0] - 2026-12-22
 
 ### Changed
@@ -1823,6 +1894,7 @@ Subsequent tiers from the toolset-gaps plan land in v1.11.0 (Learning Loop), v1.
 - MIT License
 - Example project files demonstrating the planning workflow
 
+[1.48.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.47.0...v1.48.0
 [1.47.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.46.0...v1.47.0
 [1.46.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.45.0...v1.46.0
 [1.45.0]: https://github.com/JackScammell/Parliament-Of-Chaos/compare/v1.44.0...v1.45.0
