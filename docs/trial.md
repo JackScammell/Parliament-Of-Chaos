@@ -653,7 +653,8 @@ of the process), and it is safe to run twice.
     each step in a run. The check on a new text is a check before the guard.
     It is not a replacement for it.
 23. The word list of `keep` stops mistakes. It also refuses a backslash escape, a
-    bracket, `this` and `Reflect`. It is not a sandbox: a part that hides
+    bracket, `this`, `Reflect`, `global`, property-descriptor calls and
+    `getBuiltinModule`. The final full trial asks for no parts. It is not a sandbox: a part that hides
     its purpose can still use Node. The dry run starts a part before the
     trial-files step reads it. The outside-host rule covers page navigation. A
     request inside a page (for example a picture from another host) is not

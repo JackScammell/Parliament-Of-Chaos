@@ -3790,7 +3790,7 @@ async function trial(ctx) {
   }
   const k = ++q.trialRuns
   q.trialStarted = true
-  const writeParts = tester && Number.isInteger(ctx.round) && Number.isInteger(ctx.cap) && ctx.round < ctx.cap && (ctx.stage === 'build' || ctx.stage === 'bot-fix')
+  const writeParts = tester && Number.isInteger(ctx.round) && Number.isInteger(ctx.cap) && ctx.round < ctx.cap && ctx.full !== true && (ctx.stage === 'build' || ctx.stage === 'bot-fix')
   const report = await callRetry(runnerPrompt(q, k, tester, { writeParts, ids: partial ? pick.ids : null }), qo(q, `trial ${k}: ${tester ? 'tester' : 'runner'}`, { phase: q.pr ? 'Bot' : 'Build', schema: S.trialReport, agentType: 'general-purpose', stallMs: WAIT_STALL_MS, ...(tester ? {} : MECHANICS_OPTS) })) // #136: the tester judges each scroll step and stays on the session model
   noteTrialTime(q, ctx, report)
   if (report && report.replay === 'error') q.replayOff = true // #374: no library or browser: neither the list nor the parts again in this run

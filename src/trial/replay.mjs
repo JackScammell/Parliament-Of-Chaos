@@ -55,7 +55,7 @@ function writeIndex(td, m) {
 
 // The words that a part may not hold. A false hit only means that the step stays by hand. This is not a sandbox.
 // Also refused: a backslash escape (\u0070rocess reads as process), a bracket (a computed member such as x['constr'+'uctor']), this and Reflect.
-const WORDS = /\b(import|require|process|globalThis|eval|Function|constructor|__proto__|fetch|XMLHttpRequest|WebSocket|this|Reflect)\b|\.request|\.context\(|\.evaluate|\.route|\\[ux]|\[/
+const WORDS = /\b(import|require|process|global|globalThis|getOwnPropertyDescriptors?|getPrototypeOf|defineProperty|getBuiltinModule|eval|Function|constructor|__proto__|fetch|XMLHttpRequest|WebSocket|this|Reflect)\b|\.request|\.context\(|\.evaluate|\.route|\\[ux]|\[/
 export function checkPart(td, id) {
   if (!ID_RE.test(id)) return 'bad-id'
   const sc = readScroll(td)

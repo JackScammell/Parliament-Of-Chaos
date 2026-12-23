@@ -14,6 +14,8 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { callScan } from './call_scan.mjs'
 import { maskJs } from './mask_js.mjs'
+import { createHash } from 'node:crypto'
+import { stepHash } from '../../src/trial/replay.mjs'
 import { loadPure } from '../../src/workflows/quest_pure.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../src/workflows/quest.js', import.meta.url))
@@ -2651,6 +2653,7 @@ jq -c "$jqf" "$STUB_PR"
     check('#374 pick: the fixer names no step: trial 2 runs the failed step and its needs only', ids(r.find(/trial 2: tester$/).prompt) === 'S3,S4', ids(r.find(/trial 2: tester$/).prompt))
     check('#374 pick: the fixer is asked for trial_steps with the step list', /trial_steps/.test(r.find(/build fix r1$/).prompt) && /"id": "S4"/.test(r.find(/build fix r1$/).prompt))
     check('#374 pick: a full trial of all steps runs before the pass', ids(r.find(/trial 3: tester$/).prompt) === 'S1,S2,S3,S4' && r.idx(/trial 3: tester$/) < r.idx(/ ship$/), r.calls.map(c => c.label).filter(l => /trial|ship/.test(l)))
+    check('#374 pick: the final full trial does not ask for parts', !/Write parts:/.test(r.find(/trial 3: tester$/).prompt))
     check('#374 pick: the pull request block has the Ran column and the earlier results', /\| Step \| Action \| Expect \| Result \| Ran \|/.test(r.find(/ ship$/).prompt) && /this round, by hand/.test(r.find(/ ship$/).prompt) && !/Not all steps ran/.test(r.find(/ ship$/).prompt))
     check('#374 pick: the quest merged on the full trial', r.q(1).result === 'merged', r.q(1).result)
     const unk = await run(ONE, FC, [[/build: scribe$/, SC], failS4, fixer({ known: false, ids: [] })])
@@ -2680,6 +2683,8 @@ jq -c "$jqf" "$STUB_PR"
   }],
   ['#374: trialPick table and the partial block', async () => {
     const steps = [{ id: 'S1', needs: [], action: 'a', expect: 'e' }, { id: 'S2', needs: ['S1'], action: 'a', expect: 'e' }, { id: 'S3', needs: [], action: 'a', expect: 'e' }, { id: 'S4', needs: ['S3'], action: 'a', expect: 'e' }, { id: 'S5', needs: [], action: 'a', expect: 'e' }, { id: 'S6', needs: [], action: 'a', expect: 'e' }]
+    const kStep = { id: 'K', action: 'go', expect: 'see', needs: ['S1'] }, kScroll = { surface: 'web', preconditions: ['p1'] }
+    check('#374: stepKey in quest.js and stepHash in replay.mjs build the same five fields', createHash('sha256').update(P.stepKey(kStep, kScroll)).digest('hex') === stepHash(kStep, kScroll))
     const last = Object.fromEntries(steps.map(s => [s.id, { result: 'pass', text: P.stepKey(s) }]))
     const base = { loop: true, round: 2, cap: 6, steps, last, fix: { known: true, ids: [] }, fixOk: true, noVerdict: false, floorSkip: false, replay: false, approved: [] }
     const cases = [

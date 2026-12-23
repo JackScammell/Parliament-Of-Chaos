@@ -811,7 +811,7 @@ json_str() {
 }
 # report_body <head> <entries> <checks_line> <status_line>: prints the JSON text of report.json.
 report_body() {
-  local head="$1" entries="$2" cl="$3" sl="$4" guard h r src e i st sec cmd sep="" f id res evs s by
+  local head="$1" entries="$2" cl="$3" sl="$4" guard h r src e i st sec cmd sep="" f id res evs s by rb
   if [ ! -f "$RUN_DIR/guard.tsv" ]; then guard=error; elif [ -s "$RUN_DIR/guard.tsv" ]; then guard=refused; else guard=pass; fi
   printf '{\n  "head": %s,\n  "guard": %s,\n' "$(json_str "$head")" "$(json_str "$guard")"
   printf '  "guard_rows": ['

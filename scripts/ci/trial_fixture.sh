@@ -1142,6 +1142,7 @@ KEEP_BAD=(
   "not-allowed|export default async ({ ui, t }) => { await t.see('a'); ui.click['constr'+'uctor']('x') }"
   "not-allowed|export default async ({ t }) => { await t.see('a'); f\\u0065tch('x') }"
   "not-allowed|export default async ({ t }) => { await t.see('a'); this.x = 1 }"
+  "not-allowed|export default async ({ t }) => { await t.see('a'); Object.getOwnPropertyDescriptor(global, 'pro' + 'cess') }"
   "guard|export default async ({ t }) => { const address = page.getByLabel('Address'); await t.see('a') }"
 )
 for row in "${KEEP_BAD[@]}"; do
