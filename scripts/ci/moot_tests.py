@@ -397,7 +397,7 @@ def dated(at, lg):
     c["created_at"] = at
     return c
 def to_comments(raw):
-    """None gives no comment, a log gives one, a list of (created_at, log) pairs gives several."""
+    """None gives no comment, a str is used as the raw comment body (not render() output), a log gives one, a list of (created_at, log) pairs gives several."""
     if isinstance(raw, list):
         return [dated(at, lg) for at, lg in raw]
     if raw is None:
@@ -440,9 +440,10 @@ sn, _ = summarise("wtn", {1: LW(1, 600), 2: dict(L(2), work_seconds=900), 3: LW(
 check("summarise: logs that build() nulls (no first stamp, or work above run) are left out of work_times",
       sn["work_times"] == {"runs": 1, "median_work_minutes": 10.0, "max_work_minutes": 10.0, "median_wait_minutes": 80.0, "max_wait_minutes": 80.0}, sn["work_times"])
 # A hand-written comment, not render() output: work_seconds 999999 is above run_seconds 5400.
-hand = ql.MARKER + "\n```json\n" + json.dumps(dict(L(4), run_seconds=5400, work_seconds=999999, work_started_at=T0, wait_seconds=0, started_at=T0, stopped_at=T1)) + "\n```\n"
-sh, _ = summarise("wth", {1: LW(1, 600), 4: hand})
-check("summarise: a hand-written log with work above run is not counted in work_times", sh["work_times"] == sn["work_times"] and sh["quests"] == 2, sh["work_times"])
+hand = ql.MARKER + "\n```json\n" + json.dumps(dict(L(4), v=1, run_seconds=5400, work_seconds=999999, work_started_at=T0, wait_seconds=0, started_at=T0, stopped_at=T1)) + "\n```\n"
+sh, sh_codes = summarise("wth", {1: LW(1, 600), 4: hand})
+check("summarise: a hand-written log with work above run is not counted in work_times", sh["work_times"] == {"runs": 1, "median_work_minutes": 10.0, "max_work_minutes": 10.0, "median_wait_minutes": 80.0, "max_wait_minutes": 80.0}
+      and sh["quests"] == 2 and "unreadable-log" not in sh_codes, (sh["work_times"], sh_codes))
 so, _ = summarise("wt0", {1: L(1), 2: L(2)})
 check("summarise: only old logs give runs 0 and null figures", so["work_times"] == {"runs": 0, "median_work_minutes": None, "max_work_minutes": None, "median_wait_minutes": None, "max_wait_minutes": None}, so["work_times"])
 sv, _ = summarise("rrev", {1: L(1, runs=7), 2: L(2, runs=8)})
@@ -710,6 +711,9 @@ check("an input wait_seconds is ignored when work is good", r["wait_seconds"] ==
 mw, _ = ql.merge_logs([dict(pl, work_started_at=None), bl])
 check("merge: work_seconds without a work_started_at in one log is summed, and the first stamp comes from the other",
       mw["work_seconds"] == 2160 and mw["work_started_at"] == H(4, 0), mw)
+rm = W(mw, started=H(0, 0), stopped=H(4, 30))
+check("merge then build: a lost early stamp gives run from the later stamp and null work (work 2160 > run 1800)",
+      rm["run_seconds"] == 1800 and rm["work_seconds"] is None and rm["wait_seconds"] is None, rm)
 mw2, _ = ql.merge_logs([dict(pl, work_started_at=None), dict(bl, work_started_at=None)])
 rw = W(mw2, started=H(0, 0), stopped=H(4, 30))
 check("merge: no first stamp in any log keeps the sum, and build() makes work and wait null",
