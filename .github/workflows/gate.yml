@@ -510,9 +510,10 @@ jobs:
       # It also compares the trial.sh caps with the quest.js TRIAL_CAPS (node, the pure part
       # of quest.js), so a change to src/workflows/quest.js can fail this step.
       # The step runs two copies of the test at the same time (#174), so the test processes
-      # of one copy must not disturb the other. Its own time limit: the app and time-out cases
-      # sleep (each copy takes about 2 minutes, the two copies run at the same time, and the
-      # extra 2 minutes cover the shared CPU), so a hang shows here, not as the job limit.
+      # of one copy must not disturb the other. Each copy runs its parts at the same time (#375):
+      # the longest part takes about 1 minute, and the two copies share the CPU. Its own time
+      # limit: the app and time-out cases sleep, so a hang shows here, not as the job limit.
+      # The log names the part that hangs (a start line with no end line).
       # Each copy reserves its app port in a shared folder before it starts the app, and checks
       # that the app that answers is its own, so two copies never use the same port (#185).
       - name: Test the /chaos:trial script
