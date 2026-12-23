@@ -1174,7 +1174,7 @@ A quest can stop before it ends: the person stops the workflow, the session ends
 - A killed session can leave its lock. Check that no other run works on the issue. Then remove `<dir>/lock`, or wait until the lock is 12 hours old.
 - In cloud and Remote Control sessions a workflow can continue by itself. The same lock check applies.
 - The command removes only its own lock: `bash <plugin root>/src/workflows/quest_lock.sh <dir> <stamp> --release` removes the lock only when it holds the stamp of the run.
-- A failed undo of a merge can leave a patch file `undo-<sha>-<n>.patch` in the issue folder. The undo saves uncommitted changes there before it resets, and the run warning names the file. Restore it with `git -C <worktree> apply <dir>/undo-<sha>-<n>.patch`. The cleanup removes the file with the issue folder after the pull request is merged or closed.
+- A failed undo of a merge can leave a patch file `undo-<sha>-<n>.patch` in the issue folder. The undo first runs `git merge --abort` when a merge is in progress. That command can drop edits to files that the merge touched, and no patch holds them. After the abort, the undo saves the remaining uncommitted changes to `undo-<sha>-<n>.patch` before it resets, and the run warning names the file. Restore it with `git -C <worktree> apply <dir>/undo-<sha>-<n>.patch`. The cleanup removes the file with the issue folder after the pull request is merged or closed.
 - A person must test a resume by hand: an agent cannot press `p` in `/workflows`.
 
 ## Many issues in one run
