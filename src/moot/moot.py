@@ -151,6 +151,16 @@ def summarise(issues_path, comments_dir, since, until):
     limit_median = statistics.median(limits) if limits else 0
     # #217: None (an old log with no count) and 0 (a quest that started no reviewers) are both left out.
     reviewer_counts = [q["reviewer_runs"] for q in window_logs if q["reviewer_runs"] is not None and q["reviewer_runs"] > 0]
+    # #373: old logs have no work time and are left out here, as reviewer_runs does it.
+    worked = [q for q in window_logs if q["work_seconds"] is not None]
+    waits = [q["wait_seconds"] for q in worked if q["wait_seconds"] is not None]
+    work_times = {
+        "runs": len(worked),
+        "median_work_minutes": _round(statistics.median(q["work_seconds"] for q in worked) / 60) if worked else None,
+        "max_work_minutes": _round(max(q["work_seconds"] for q in worked) / 60) if worked else None,
+        "median_wait_minutes": _round(statistics.median(waits) / 60) if waits else None,
+        "max_wait_minutes": _round(max(waits) / 60) if waits else None,
+    }
     problems = []
     for stage, s in stages.items():
         if statistics.median(per_stage[stage]) >= SLOW_STAGE_MINUTES * 60:
@@ -191,6 +201,7 @@ def summarise(issues_path, comments_dir, since, until):
         "reviewer_runs": {"runs": len(reviewer_counts), "total": sum(reviewer_counts),
                           "median": statistics.median(reviewer_counts) if reviewer_counts else None,
                           "mean": _round(statistics.mean(reviewer_counts)) if reviewer_counts else None},
+        "work_times": work_times,
         "unreadable": unreadable,
         "problems": problems,
     }

@@ -12,7 +12,9 @@ Usage:
                        --unpushed yes|no|unknown --out FILE
 
 render prints the comment that quest posts on an issue when a run stops: the
-marker line, a short table and one fenced json block. The parse() function reads
+marker line, a short table and one fenced json block. The run time starts at work_started_at
+(the first agent of the issue's own first workflow, #373) when it lies between --started and
+--stopped, else at --started. wait_seconds = run_seconds - work_seconds, always calculated. The parse() function reads
 a flat JSON list of issue comments and returns the newest valid log; read_logs()
 returns every readable log (#324); moot.py imports both.
 
@@ -27,7 +29,7 @@ such quest, no log, or bad JSON it exits 2 with one line and writes no file. ren
 --expect-stop exits 2 when the expected code matches neither the log's stop_reason nor its outcome.
 
 merge (#171) adds the logs of one issue that ran in more than one workflow (in workflow order): the
-counts are summed, the lists (flagged_results and unknown included) are joined, and outcome, stop_reason,
+counts are summed (work_seconds too, null when one log has null; work_started_at is the earliest), the lists (flagged_results and unknown included) are joined, and outcome, stop_reason,
 pr and last_stage come from the last log. Logs of
 two issues exit 2.
 
@@ -63,6 +65,7 @@ AGENT = re.compile(r"grumpy-[a-z-]+")
 STEP = re.compile(r"(plan|worktree|capture|build|ship|sync|stack|bot|bot-fix|trial|after|stash|follow-ups)(:? [a-z0-9-]+)*( \((retry|fallback)\))?")
 FLAGGED_MAX = 20
 STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 BLOCK = re.compile(r"```json\r?\n(.*?)\r?\n```", re.S)
 STAGES = ("plan", "build", "ship", "bot", "after")
@@ -73,7 +76,7 @@ UNKNOWABLE = {
     "bot_rounds": "Bot rounds", "fallbacks": "Fallbacks", "crashes": "Crashes",
     "known_limits": "Known limits", "flaky_checks": "Flaky checks", "failed_checks": "Failed checks", "reviewer_runs": "Reviewer runs",
     "flagged_results": "Flagged results",
-    "stage_seconds": "Time per stage", "trial_seconds": "Trial times", "files_seconds": "Files times",
+    "stage_seconds": "Time per stage", "work_seconds": "Work time", "trial_seconds": "Trial times", "files_seconds": "Files times",
     "round_seconds": "Round times", "verdicts": None, "bot_verdicts": None, "low_limits": None,
 }
 
@@ -182,6 +185,17 @@ def _text(pattern, v):
     return v if isinstance(v, str) and pattern.fullmatch(v) else None
 
 
+def _time(v):
+    """A stamp text that matches STAMP and that strptime can read (STAMP checks digits only), else None."""
+    if _text(STAMP, v) is None:
+        return None
+    try:
+        datetime.strptime(v, STAMP_FORMAT)
+    except ValueError:
+        return None
+    return v
+
+
 def _stop(v):
     return None if v is None else log_code(v if isinstance(v, str) else "other")
 
@@ -244,6 +258,9 @@ def clean_log(raw):
         if key and _int(v) is not None:
             seconds[key] = v
     outcome = raw.get("outcome")
+    unknown = sorted(set(k for k in _list(raw.get("unknown")) if isinstance(k, str) and k in UNKNOWABLE))
+    # #373: the work time and the stamp of the first agent; a value that unknown holds is null.
+    work = None if "work_seconds" in unknown else _int(raw.get("work_seconds"))
     return {
         "n": _int(raw.get("n")),
         "pr": _int(raw.get("pr")),
@@ -267,8 +284,10 @@ def clean_log(raw):
         "files_seconds": _int_list(raw.get("files_seconds")),
         "round_seconds": [r for r in (_round_row(e) for e in _list(raw.get("round_seconds"))) if r is not None][-40:],
         "stage_seconds": seconds,
+        "work_seconds": work,
+        "work_started_at": _time(raw.get("work_started_at")),
         "last_stage": raw.get("last_stage") if raw.get("last_stage") in STAGES else None,
-        "unknown": sorted(set(k for k in _list(raw.get("unknown")) if isinstance(k, str) and k in UNKNOWABLE)),
+        "unknown": unknown,
     }
 
 
@@ -283,15 +302,29 @@ def _seconds(a, b):
 def build(raw, started, stopped, quest_version, cc_version):
     """The whole object of a comment: meta keys first, then the allow-listed log."""
     started, stopped = _text(STAMP, started), _text(STAMP, stopped)
+    log = clean_log(raw)
+    # #373: the run starts at the first agent of the issue's own first workflow when that stamp is inside the run.
+    whole = _seconds(started, stopped) if started and stopped else None
+    first = log["work_started_at"]
+    if whole is None or first is None or not (started <= first <= stopped):
+        first = None
+    begin = first if first is not None else started
+    run = _seconds(begin, stopped) if begin and stopped and whole is not None else None
+    work = log["work_seconds"]
+    if first is None or run is None or work is None or work > run:
+        work = None
     out = {
         "v": 1,
         "quest_version": _text(VERSION, quest_version),
         "cc_version": _text(VERSION, cc_version),
         "started_at": started,
         "stopped_at": stopped,
-        "run_seconds": _seconds(started, stopped) if started and stopped else None,
+        "run_seconds": run,
+        "wait_seconds": None if work is None else run - work,
     }
-    out.update(clean_log(raw))
+    out.update(log)
+    out["work_seconds"] = work
+    out["work_started_at"] = first
     return out
 
 
@@ -321,7 +354,10 @@ def table(o):
         # A recovered loop has no reviewer count: the number is the highest round found in the files, not a final count.
         return ", ".join("{}{} ({})".format("at least " if x["reviewers"] is None and x["reason"] == "stopped" else "", x["rounds"], x["reason"]) for x in e) or "none"
 
-    run = "unknown" if o["run_seconds"] is None else _minutes(o["run_seconds"])
+    def mins(v):
+        return "unknown" if v is None else _minutes(v)
+
+    run = mins(o["run_seconds"])
     stages = ", ".join("{} {}".format(k, _minutes(v)) for k, v in o["stage_seconds"].items()) or "none"
     falls = ", ".join("{} x{}".format(k, v) for k, v in o["fallbacks"].items()) or "none"
     crashed = ", ".join("{} x{}".format(k, v) for k, v in o["crashes"].items()) or "none"
@@ -330,7 +366,9 @@ def table(o):
         ("Outcome", o["outcome"]),
         ("Stop reason", o["stop_reason"] or "none"),
         ("PR", "none" if o["pr"] is None else "#{}".format(o["pr"])),
-        ("Run time (whole command)", run),
+        ("Run time", run),
+        ("Work time", mins(o["work_seconds"])),
+        ("Wait time", mins(o["wait_seconds"])),
         ("Time per stage", stages),
         ("Rounds: plan", rounds("plan")),
         ("Rounds: build", rounds("build")),
@@ -589,6 +627,10 @@ def merge_logs(logs):
     out["trial_seconds"] = [v for c in cleaned for v in c["trial_seconds"]][-40:]
     out["files_seconds"] = [v for c in cleaned for v in c["files_seconds"]][-40:]
     out["round_seconds"] = [v for c in cleaned for v in c["round_seconds"]][-40:]
+    # #373: the work time is the sum, and unknown when one part is; the run starts at the earliest first stamp.
+    out["work_seconds"] = None if any(c["work_seconds"] is None for c in cleaned) else sum(c["work_seconds"] for c in cleaned)
+    firsts = [c["work_started_at"] for c in cleaned if c["work_started_at"] is not None]
+    out["work_started_at"] = min(firsts) if firsts else None
     return out, None
 
 
