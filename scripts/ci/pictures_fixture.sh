@@ -21,6 +21,11 @@ H=abc1234def5678abc1234def5678abc1234def56
 cat > "$STUB/gh" <<'GH'
 #!/usr/bin/env bash
 S="$GH_STATE"; echo "$*" >> "$S/log"
+# Act like the real gh (#372): outside a Git folder, `repo view` with no repository fails (also when GH_REPO
+# is set), and `pr` and `release` need a Git folder or GH_REPO. repo-log holds the repository of each call.
+in_git() { git rev-parse --git-dir >/dev/null 2>&1; }
+case "$1" in pr|release) echo "${GH_REPO:-cwd} $*" >> "$S/repo-log"; in_git || [ -n "${GH_REPO:-}" ] || exit 1 ;; esac
+if [ "$1 $2" = "repo view" ]; then case "${3:-}" in ''|-*) in_git || exit 1 ;; esac; fi
 # state_of <pr>: the PR state from state.<pr> (OPEN when unset); FAIL makes the look-up fail.
 state_of() { local s; s="$(cat "$S/state.$1" 2>/dev/null)"; [ "$s" = FAIL ] && exit 1; echo "${s:-OPEN}"; }
 case "$1 $2" in
@@ -66,15 +71,15 @@ BODY_BEFORE=$'Closes #12\n\n## Trial\n<!-- chaos:trial evidence -->\n| step | re
 N=0
 new_case() { # [visibility]
   N=$((N + 1)); C="$WORK/c$N"; G="$C/gh"; T="$C/trial"; R="$T/runs/1"
-  mkdir -p "$G/wf" "$C/wt" "$R/shots"
+  mkdir -p "$G/wf" "$C/wt" "$R/shots"; git -C "$C/wt" init -q
   echo "${1:-PUBLIC}" > "$G/vis"; echo "$H" > "$G/head"; printf '%s\n' "$BODY_BEFORE" > "$G/body"
   printf 'workdir=%s\n' "$C/wt" > "$T/trial.args"; : > "$R/guard.tsv"
   printf '{ "head": "%s", "guard": "pass",\n  "steps": [ { "id": "S1", "result": "pass", "evidence": ["shots/S1.png"] }, { "id": "S2", "result": "fail" } ] }\n' "$H" > "$R/report.json"
   png "$R/shots/S1.png"; printf 'url: http://localhost:3000/\nLeavers: 3\n' > "$R/shots/S1.txt"
 }
-pics() { # script [args...]
+pics() { # script [args...]; PICS_DIR sets the start folder
   local s="$1"; shift
-  OUT="$(cd "$C/wt" && env -i HOME="$C" PATH="$STUB:/usr/bin:/bin" GH_STATE="$G" bash "$s" "$@" 2>&1)"
+  OUT="$(cd "${PICS_DIR:-$C/wt}" && env -i HOME="$C" PATH="$STUB:/usr/bin:/bin" GH_STATE="$G" bash "$s" "$@" 2>&1)"
 }
 last_is() { if [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "$2" ]; then ok; else bad "$1" "$(printf '%s' "$OUT" | tail -n 1)"; fi; }
 log_count() { grep -cE -- "$1" "$G/log" 2>/dev/null || true; }
@@ -244,6 +249,46 @@ printf 'pr16-fffffff-S1.png\npr14-ddddddd-S2.png\npr1-aaaaaaa-S1.png\nxpr1-aaaaa
 echo MERGED > "$G/state.1"; echo MERGED > "$G/state.12"; echo OPEN > "$G/state.14"; echo CLOSED > "$G/state.15"; echo FAIL > "$G/state.16"
 pics "$PICS" sweep; last_is "sweep" "PICTURES sweep ok swept"
 [ "$(sort "$G/assets" | tr '\n' ',')" = "notes.txt,pr14-ddddddd-S1.png,pr14-ddddddd-S2.png,pr16-fffffff-S1.png,xpr1-aaaaaaa-S1.png," ] && ok || bad "sweep: merged and closed PRs only (open PR assets, failed look-up and unanchored name kept)" "$(tr '\n' ',' < "$G/assets")"
+
+# ---------- --repo: from a folder that is not a Git repository (#372) ----------
+NG="$WORK/nogit"; mkdir -p "$NG"
+(cd "$NG" && git rev-parse --git-dir >/dev/null 2>&1) && bad "--repo: the start folder must not be a Git folder"
+nogit() { PICS_DIR="$NG" pics "$@"; }
+new_case; nogit "$PICS" publish "$R" 12 --repo example/repo
+last_is "--repo publish: ok" "PICTURES publish ok uploaded=1"
+grep -qF 'pr12-abc1234-S1.png' "$G/body" && ok || bad "--repo publish: the placeholder is swapped"
+for order in "--repo example/repo --comment 77" "--comment 77 --repo example/repo"; do
+  new_case; printf '%s\n' "$BODY_BEFORE" > "$G/comment.77"; nogit "$PICS" publish "$R" 12 $order
+  last_is "--repo with --comment ($order)" "PICTURES publish ok uploaded=1"
+  grep -qF 'pr12-abc1234-S1.png' "$G/comment.77" && ok || bad "--repo with --comment ($order): the comment is swapped"
+done
+new_case; nogit "$PICS" publish "$R" 12; last_is "no --repo outside Git: publish" "PICTURES publish error repo-view"
+[ "$(cat "$G/body")" = "$BODY_BEFORE" ] && ok || bad "no --repo outside Git: the body is unchanged"
+seed_assets() { touch "$G/release"; printf 'pr13-bbbbbbb-S1.png\npr14-ddddddd-S1.png\npr1-aaaaaaa-S1.png\n' > "$G/assets"; echo MERGED > "$G/state.1"; echo OPEN > "$G/state.14"; }
+new_case; seed_assets; nogit "$PICS" delete 13 --repo example/repo; last_is "--repo delete" "PICTURES delete ok deleted"
+[ "$(LC_ALL=C sort "$G/assets" | tr '\n' ',')" = "pr1-aaaaaaa-S1.png,pr14-ddddddd-S1.png," ] && ok || bad "--repo delete: only PR 13" "$(tr '\n' ',' < "$G/assets")"
+new_case; seed_assets; nogit "$PICS" delete 13; last_is "no --repo outside Git: delete" "PICTURES delete error repo-view"
+[ "$(wc -l < "$G/assets" | tr -d ' ')" = 3 ] && ok || bad "no --repo outside Git: delete keeps the assets"
+new_case; seed_assets; nogit "$PICS" sweep --repo example/repo; last_is "--repo sweep" "PICTURES sweep ok swept"
+[ "$(sort "$G/assets" | tr '\n' ',')" = "pr13-bbbbbbb-S1.png,pr14-ddddddd-S1.png," ] && ok || bad "--repo sweep: merged PR assets removed" "$(tr '\n' ',' < "$G/assets")"
+new_case; seed_assets; nogit "$PICS" sweep; last_is "no --repo outside Git: sweep is not a false ok" "PICTURES sweep error repo-view"
+[ "$(wc -l < "$G/assets" | tr -d ' ')" = 3 ] && ok || bad "no --repo outside Git: sweep keeps the assets"
+# A bad or missing value stops before any gh call.
+for v in '' a a/b/c -x/y /y x/ 'ex ample/repo' 'example/re;po' $'example/repo\nx'; do
+  new_case; nogit "$PICS" publish "$R" 12 --repo "$v"; last_is "bad --repo value" "PICTURES publish error bad-repo"
+  [ ! -s "$G/log" ] && ok || bad "bad --repo value: no gh call"
+done
+new_case; nogit "$PICS" publish "$R" 12 --repo; last_is "--repo with no value" "PICTURES publish error bad-repo"
+new_case; nogit "$PICS" sweep --repo a/b --repo c/d; last_is "--repo twice" "PICTURES sweep error bad-repo"
+[ ! -s "$G/log" ] && ok || bad "--repo: bad values make no gh call"
+# From another Git repository, every pr and release call names the --repo repository.
+for c in publish delete sweep; do
+  new_case; seed_assets; mkdir -p "$C/other"; git -C "$C/other" init -q; : > "$G/repo-log"
+  case "$c" in publish) a=("$R" 12) ;; delete) a=(13) ;; sweep) a=() ;; esac
+  PICS_DIR="$C/other" pics "$PICS" "$c" ${a[@]+"${a[@]}"} --repo example/repo
+  [ -s "$G/repo-log" ] && ! grep -qvE '^example/repo ' "$G/repo-log" && ok || bad "other repo: $c: every pr and release call names example/repo" "$(cat "$G/repo-log")"
+  grep -q '^repo view example/repo' "$G/log" && ok || bad "other repo: $c: repo view names the repository"
+done
 
 echo "pictures fixture: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
