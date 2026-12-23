@@ -17,7 +17,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 const path = process.argv[2]
-const { orderPlan, nextStep, parentGreen } = await import(pathToFileURL(path).href)
+const { orderPlan, nextStep, parentGreen, minAgents, shareAgents, RESERVE_CALLS } = await import(pathToFileURL(path).href)
 let fails = 0
 let n = 0
 const check = (name, cond, extra) => { n++; if (!cond) { fails++; console.log(`FAIL ${name}${extra === undefined ? '' : `: ${JSON.stringify(extra).slice(0, 400)}`}`) } }
@@ -236,10 +236,10 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
 {
   // running workflows hold a share: the new shares plus the held share plus the use stay within the limits
   const done = [1, 2].map(k => ({ n: k, kind: 'plan', status: 'done', result: planned(k, [k === 1 ? 'a.js' : 'b.js']) }))
-  const run = { n: 3, kind: 'resumed', status: 'running', share: { usd: 20, agents: 400 } }
+  const run = { n: 3, kind: 'resumed', status: 'running', share: { usd: 20, agents: 300 } }
   const r = nextStep(st([{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start: 'bot' }], done.concat([run])))
   const usd = r.start.reduce((a, s) => a + s.budget_share.usd, 0) + 20 + 2 * 1
-  const ag = r.start.reduce((a, s) => a + s.budget_share.agents, 0) + 400 + 2 * 10
+  const ag = r.start.reduce((a, s) => a + s.budget_share.agents, 0) + 300 + 2 * 10
   check('limits: new shares + held share + use stay within max_usd and max_agents', r.start.length === 2 && usd <= 30 + 1e-9 && ag <= 500, [usd, ag, r.start.map(s => s.budget_share)])
 }
 {
@@ -450,6 +450,151 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     const bad = order('--merge-allowed', 'yes')
     check('#350 order --merge-allowed yes -> exit 2, one line', bad.status === 2 && bad.stdout === '' && bad.stderr.trim().split('\n').length === 1, bad)
     check('#350 order: no flag gives the same output as false', order().stdout === order('--merge-allowed', 'false').stdout && order().stdout !== order('--merge-allowed', 'true').stdout)
+  }
+}
+// ---- #371: a minimum share for each build and bot workflow, the wait, the end lines ----
+{
+  const J = JSON.stringify
+  // The stack shape of the batch of 22 December 2026: the chain #329, #343, #345, #346, #347; #348 and #349 on #347; #344 alone.
+  const FILES = { 329: ['A'], 343: ['A', 'B'], 344: ['Z'], 345: ['B', 'C'], 346: ['C', 'D'], 347: ['D', 'E', 'G'], 348: ['E'], 349: ['G'] }
+  const NO_SHARE = { 1: ['a1'], 2: ['a2'], 3: ['a3'], 4: ['a4'], 5: ['a5'], 6: ['a6'], 7: ['a7'], 8: ['a8'] }
+  // Replay of a batch with fixed use. Each plan flow is a capture with 1 call. The oldest running flow ends first. After each step the
+  // shares are checked: each build and bot share is at least its minimum, and the running shares plus the use are at most the limit.
+  const replay = (files, use, max = 500) => {
+    const nums = Object.keys(files).map(Number)
+    const state = {
+      mode: 'default', append_only: [], budget: { max_usd: null, max_agents: max }, issues: nums.map(n => ({ n, start: 'capture' })),
+      flows: nums.map(n => ({ n, kind: 'plan', status: 'done', result: { n, result: 'planned', files: files[n], plan_comment_ids: [n], use: { calls: 1, usd: 0 } } })),
+    }
+    let minOk = true, sumOk = true, stops = 0, first = null
+    for (let step = 0; ; step++) {
+      if (step > 60) return { fail: 'the loop did not end' }
+      const r = nextStep(state)
+      if (first === null) first = r
+      for (const s of r.start) {
+        if (!Number.isInteger(s.budget_share.agents) || (s.kind !== 'plan' && s.budget_share.agents < minAgents(s))) minOk = false
+        state.flows.push({ n: s.n, kind: s.kind, status: 'running', share: s.budget_share, stop_after: s.stop_after })
+      }
+      const run = state.flows.filter(f => f.status === 'running')
+      const total = run.reduce((a, f) => a + f.share.agents, 0) + state.flows.filter(f => f.status === 'done').reduce((a, f) => a + f.result.use.calls, 0)
+      if (total > max) sumOk = false
+      if (r.done || !run.length) return { r, state, minOk, sumOk, stops, first, ended: new Set(state.flows.filter(f => f.kind === 'bot' && f.status === 'done').map(f => f.n)) }
+      const f = run[0]
+      const calls = use(f)
+      if (calls + RESERVE_CALLS > f.share.agents) stops++
+      f.status = 'done'
+      f.result = f.kind === 'build'
+        ? { n: f.n, result: 'shipped', pr: 1000 + f.n, branch: `b${f.n}`, head: 'a'.repeat(40), round_limit: false, trial: { status: 'skipped', skip_reason: 'no-checks', head: 'a'.repeat(40) }, use: { calls, usd: 0 } }
+        : { n: f.n, result: 'handed-over', use: { calls, usd: 0 } }
+    }
+  }
+  // Real use: a parent build 26 calls, a last build 36, a bot 16; the bot of #345 needed 73 and the bot of #346 60.
+  const realUse = f => (f.kind === 'build' ? (f.stop_after === 'ship' ? 26 : 36) : f.n === 345 ? 73 : f.n === 346 ? 60 : 16)
+  // Heavy use: a parent build 47, a last build 77, a bot 60 (73 for #345 and #346).
+  const heavyUse = f => (f.kind === 'build' ? (f.stop_after === 'ship' ? 47 : 77) : f.n === 345 || f.n === 346 ? 73 : 60)
+  {
+    const r = replay(FILES, realUse)
+    check('#371 replay of 8 issues, limit 500, real use: no stop with budget, shares at least the minimum, shares plus use within the limit', !r.fail && r.stops === 0 && r.minOk && r.sumOk, r.fail || [r.stops, r.minOk, r.sumOk])
+    check('#371 replay, real use: 7 issues end, one waits line, done', !r.fail && r.ended.size === 7 && r.r.waits.length === 1 && r.r.done === true && r.r.held.length === 0, r.fail || [[...r.ended], r.r.waits])
+    check('#371 replay, real use: the line of #349 names the agents left, the need of 90 and the pull request of #347', !r.fail && r.r.waits[0].line === '#349 → waits: 77 of 500 run agents are left and its build needs 90; run /chaos:quest #349 again after PR #1347 merges', r.fail || r.r.waits)
+    const h = replay(FILES, heavyUse)
+    check('#371 replay of 8 issues, limit 500, heavy use: no stop with budget, minimum and limit kept', !h.fail && h.stops === 0 && h.minOk && h.sumOk, h.fail || [h.stops, h.minOk, h.sumOk])
+    check('#371 replay, heavy use: #329, #343, #344 and #345 end, four lines for #346 to #349', !h.fail && J([...h.ended].sort()) === '[329,343,344,345]' && J(h.r.waits.map(w => w.n).sort()) === '[346,347,348,349]' && h.r.done === true, h.fail || [[...h.ended], h.r.waits])
+    const w = h.fail ? [] : h.r.waits
+    const l = n => (w.find(x => x.n === n) || {}).line
+    check('#371 replay, heavy use: #346 is held for its build and names the pull request of #345', /^#346 → waits: \d+ of 500 run agents are left and its build needs 60; run \/chaos:quest #346 again after PR #1345 merges$/.test(l(346)), w)
+    check('#371 replay, heavy use: #347 waits for #346, #348 and #349 for #347, each with the pull request of the parent', l(347) === '#347 → waits: #346 did not end; run /chaos:quest #347 again after the PR of #346 merges' && l(348) === '#348 → waits: #347 did not end; run /chaos:quest #348 again after the PR of #347 merges' && l(349) === '#349 → waits: #347 did not end; run /chaos:quest #349 again after the PR of #347 merges', w)
+  }
+  {
+    // 8 issues with no shared file: five builds start with at least 90, three are held.
+    const r = replay(NO_SHARE, realUse)
+    check('#371 8 issues with no shared file: five builds start with at least 90, three are held', !r.fail && r.first.start.length === 5 && r.first.start.every(s => s.kind === 'build' && s.budget_share.agents >= 90) && r.first.held.length === 3 && r.first.held.every(x => /waits for agents: \d+ of 500 are free and it needs 90$/.test(x.line)), r.fail || [r.first.start.length, r.first.held])
+    check('#371 8 issues with no shared file, real use: all 8 end, shares and limit kept', !r.fail && r.ended.size === 8 && r.minOk && r.sumOk && r.stops === 0 && r.r.waits.length === 0, r.fail || [[...r.ended], r.r.waits])
+    const h = replay(NO_SHARE, f => (f.kind === 'build' ? 77 : 16))
+    const bots = new Set(h.state.flows.filter(f => f.kind === 'bot').map(f => f.n))
+    const noBot = h.fail ? [] : h.state.flows.filter(f => f.kind === 'build' && f.status === 'done' && !bots.has(f.n)).map(f => f.n).sort()
+    const builtN = h.fail ? [] : [...new Set(h.state.flows.filter(f => f.kind === 'build').map(f => f.n))].sort()
+    check('#371 8 issues with no shared file, 77 calls for each build: two end, #3 to #5 keep shipped PRs with no bot stage, #6 to #8 never build, each of them gets a line, no stop with budget', !h.fail && J([...h.ended].sort()) === '[1,2]' && J(noBot) === '[3,4,5]' && J(builtN) === '[1,2,3,4,5]' && J(h.r.waits.map(w => w.n).sort()) === '[3,4,5,6,7,8]' && new Set([...h.ended, ...h.r.waits.map(w => w.n)]).size === 8 && h.stops === 0 && h.sumOk && h.minOk, h.fail || [[...h.ended], noBot, builtN, h.r.waits])
+  }
+  {
+    // shareAgents: the pure function
+    const e = (kind, stop_after = null) => ({ kind, stop_after })
+    const s1 = shareAgents([e('build'), e('plan', 'plan'), e('bot')], 200, 50)
+    check('#371 shareAgents: plans first, then bot, then builds; the order of the entries is kept; the build is held', J(s1.shares) === '[null,50,90]' && J(s1.lefts) === '[60,200,150]', s1)
+    check('#371 shareAgents: with every minimum below the equal part, each share is the equal part (the same as before)', J(shareAgents([e('build'), e('build')], 600, 300).shares) === '[300,300]')
+    check('#371 shareAgents: a share never goes above what is left', shareAgents([e('build'), e('build'), e('build')], 250, 100).shares.reduce((a, x) => a + (x || 0), 0) <= 250)
+    check('#371 minAgents: ship 60, bot and last build 90, full 110, plan 0, and a bigger reserve adds to it', minAgents(e('build', 'ship')) === 60 && minAgents(e('bot')) === 90 && minAgents(e('resumed')) === 90 && minAgents(e('build')) === 90 && minAgents(e('full')) === 110 && minAgents(e('plan', 'plan')) === 0 && minAgents(e('bot'), 15) === 92, 1)
+  }
+  {
+    // a bot stage gets agents before a build when only one fits; the printed order of start does not change
+    const issues = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start: 'bot' }]
+    const plans = [1, 2].map(k => ({ n: k, kind: 'plan', status: 'done', result: { n: k, result: 'planned', files: [`f${k}.js`], plan_comment_ids: [k], use: { calls: 5, usd: 0 } } }))
+    const run = { n: 3, kind: 'resumed', status: 'running', share: { usd: null, agents: 320 } }
+    const flows = plans.concat([{ n: 1, kind: 'build', status: 'done', result: { n: 1, result: 'shipped', pr: 101, branch: 'b1', head: 'a'.repeat(40), round_limit: false, trial: { status: 'skipped', skip_reason: 'no-checks', head: 'a'.repeat(40) }, use: { calls: 5, usd: 0 } } }, run])
+    const tight = nextStep({ mode: 'default', append_only: [], budget: { max_usd: null, max_agents: 500 }, issues, flows })
+    check('#371 room for one workflow of 90: the bot stage of #1 starts and the build of #2 is held', J(tight.start.map(s => `${s.n}:${s.kind}`)) === '["1:bot"]' && tight.held.length === 1 && tight.held[0].n === 2 && tight.done === false, [tight.start, tight.held])
+    run.share.agents = 200
+    const roomy = nextStep({ mode: 'default', append_only: [], budget: { max_usd: null, max_agents: 500 }, issues, flows })
+    check('#371 enough agents for both: the start order is the old order (builds, then bots) and nothing is held', J(roomy.start.map(s => `${s.n}:${s.kind}`)) === '["2:build","1:bot"]' && roomy.held.length === 0 && roomy.start.every(s => s.budget_share.agents >= 90), roomy.start)
+  }
+  {
+    // small limits
+    const two = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }]
+    const pf = (calls) => [1, 2].map(k => ({ n: k, kind: 'plan', status: 'done', result: { n: k, result: 'planned', files: [`f${k}.js`], plan_comment_ids: [k], use: { calls, usd: 0 } } }))
+    const lim = (max, calls) => nextStep({ mode: 'default', append_only: [], budget: { max_usd: null, max_agents: max }, issues: two, flows: pf(calls) })
+    const a = lim(60, 5)
+    check('#371 limit 60, two issues, 10 calls used: the first build starts with 50 and the second is held', a.start.length === 1 && a.start[0].n === 1 && a.start[0].budget_share.agents === 50 && a.held.length === 1 && a.held[0].n === 2 && a.done === false, a)
+    const b2 = lim(60, 28)
+    check('#371 limit 60, 55 or more used: nothing starts, done is true and the lines say to raise the limit', b2.start.length === 0 && b2.done === true && b2.waits.length === 2 && b2.waits.every(w => w.line.includes('raise budget.max_agents, then run /chaos:quest #')), b2)
+    const c = lim(500, 235)
+    check('#371 limit 500, 470 used: the builds do not start and get waits lines without the raise text', c.start.length === 0 && c.done === true && c.waits.length === 2 && c.waits.every(w => /^#\d → waits: 30 of 500 run agents are left and its build needs 90; run \/chaos:quest #\d again$/.test(w.line)), c)
+    // the small-limit rule is for a new run only: after a build has run it does not apply
+    const after = nextStep({ mode: 'default', append_only: [], budget: { max_usd: null, max_agents: 60 }, issues: two, flows: pf(5).concat([{ n: 1, kind: 'build', status: 'done', result: { n: 1, result: 'handed-over', use: { calls: 20, usd: 0 } } }]) })
+    check('#371 limit 60: after a build ran, the second build is held (the small-limit rule is off)', after.start.length === 0 && after.done === true && after.waits.some(w => w.n === 2 && w.line.includes('raise budget.max_agents, then run')), after)
+  }
+  {
+    // five resumed issues start at once with limit 500; with eight, three are held
+    const resumed = k => nextStep({ mode: 'default', append_only: [], budget: { max_usd: null, max_agents: 500 }, issues: Array.from({ length: k }, (_, i) => ({ n: i + 1, start: 'bot' })), flows: [] })
+    const five = resumed(5)
+    const eight = resumed(8)
+    check('#371 five resumed issues start at once with limit 500, shares at least 90', five.start.length === 5 && five.held.length === 0 && five.start.every(s => s.budget_share.agents >= 90), five)
+    check('#371 eight resumed issues: five start, three are held, and the held ones are not an end', eight.start.length === 5 && eight.held.length === 3 && eight.done === false && eight.waits.length === 0, eight)
+  }
+  {
+    // the total: a done flow with no real use counts its share for the left agents, not for used.run
+    const issues = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }]
+    const planned = (n, use) => ({ n, kind: 'plan', status: 'done', result: Object.assign({ n, result: 'planned', files: [`f${n}.js`], plan_comment_ids: [n] }, use ? { use } : {}) })
+    const base = flows => nextStep({ mode: 'default', append_only: [], budget: { max_usd: null, max_agents: 500 }, issues, flows })
+    const real = base([planned(1, { calls: 1, usd: 0 }), planned(2, { calls: 1, usd: 0 })])
+    const err = base([{ n: 1, kind: 'plan', status: 'done', share: { usd: null, agents: 100 }, result: { result: 'error' } }, planned(2, { calls: 1, usd: 0 })])
+    const noUse = base([planned(1, null), planned(2, { calls: 1, usd: 0 })])
+    const zero = base([{ n: 1, kind: 'plan', status: 'done', share: { usd: null, agents: 100 }, result: { result: 'error', use: { calls: 0, usd: null, minutes: 0 } } }, planned(2, { calls: 1, usd: 0 })])
+    const sum = r => r.start.reduce((a, s) => a + s.budget_share.agents, 0)
+    check('#371 total: with real use the two builds share 498',sum(real) === 498, real.start.map(s => s.budget_share))
+    check('#371 total: record --error (a result with no use) counts its share of 100 for the left agents, not zero', err.start.length === 1 && err.start[0].budget_share.agents === 399 && err.start[0].used.run.calls === 1, err.start.map(s => [s.budget_share, s.used]))
+    check('#371 total: a done flow with no share and no use counts an equal part, at least its minimum', noUse.start.length === 2 && noUse.start.every(s => s.budget_share.agents === 124) && noUse.start[0].used.run.calls === 1, noUse.start.map(s => s.budget_share))
+    check('#371 total: an error output with use calls 0 holds nothing: the left agents are 499', zero.start.length === 1 && zero.start[0].used.run.calls === 1 && zero.start[0].budget_share.agents === 499, zero.start.map(s => s.budget_share))
+    const rn = base([planned(1, { calls: 1, usd: 0 }), planned(2, { calls: 1, usd: 0 }), { n: 1, kind: 'build', status: 'running', share: { usd: null, agents: 'x' } }])
+    const rn2 = base([planned(1, { calls: 1, usd: 0 }), planned(2, { calls: 1, usd: 0 }), { n: 1, kind: 'build', status: 'running' }])
+    check('#371 total: a running flow with no share, or a share that is not a number, counts its equal part of 250 exactly', [rn, rn2].every(r => r.start.length === 1 && r.start[0].budget_share.agents === 248), [rn.start, rn2.start])
+    // The equal part (62 for 8 issues) is below the minimum (90): a missed record holds the minimum, so 4 bot workflows start and 50 are free.
+    const eightBot = nextStep({ mode: 'default', append_only: [], budget: { max_usd: null, max_agents: 500 }, issues: Array.from({ length: 8 }, (_, i) => ({ n: i + 1, start: 'bot' })), flows: [{ n: 1, kind: 'bot', status: 'running' }] })
+    check('#371 total: a running flow with no share holds its minimum of 90 when the equal part is below it', eightBot.start.length === 4 && eightBot.held.length === 3 && eightBot.held[0].line.includes('50 of 500 are free'), [eightBot.start.length, eightBot.held])
+    // A relaunch: the first flow is done with no use and the relaunched flow runs with that share. The share counts once.
+    const twice = base([{ n: 1, kind: 'plan', status: 'done', share: { usd: null, agents: 100 }, result: { result: 'error' } }, { n: 1, kind: 'plan', status: 'running', share: { usd: null, agents: 100 } }])
+    check('#371 total: a done flow with a later flow of the same issue does not count its share a second time', twice.start.length === 1 && twice.start[0].budget_share.agents === 400, twice.start.map(s => s.budget_share))
+    // A later flow of ANOTHER kind (a build after the plan) does not replace the share: the plan with no real use still counts 100.
+    const planThenBuild = base([{ n: 1, kind: 'plan', status: 'done', share: { usd: null, agents: 100 }, result: { result: 'planned', files: ['f1.js'], plan_comment_ids: [1], use: { calls: null, usd: 0 } } }, { n: 1, kind: 'build', status: 'running', share: { usd: null, agents: 100 } }, planned(2, { calls: 1, usd: 0 })])
+    check('#371 total: a plan with no real use still counts its share when the build of the same issue runs', planThenBuild.start.length === 1 && planThenBuild.start[0].budget_share.agents === 299, planThenBuild.start.map(s => s.budget_share))
+    // doneUse keeps a use with calls null (its usd counts); calls is not a whole number, so the share counts for the agents.
+    const nullCalls = base([{ n: 1, kind: 'plan', status: 'done', share: { usd: null, agents: 100 }, result: { result: 'planned', files: ['f1.js'], plan_comment_ids: [1], use: { calls: null, usd: 5 } } }, planned(2, { calls: 1, usd: 0 })])
+    check('#371 total: a use with calls null and usd 5 counts the 5 usd and the share of 100 agents (two builds of 199)', nullCalls.start.length === 2 && nullCalls.start.every(x => x.budget_share.agents === 199 && x.used.run.usd === 5), nullCalls.start.map(s => [s.budget_share, s.used]))
+    // --parallel: a workflow with plan and build needs 110, and it waits when fewer are free.
+    const par6 = nextStep({ mode: 'parallel', append_only: [], budget: { max_usd: null, max_agents: 500 }, issues: Array.from({ length: 6 }, (_, i) => ({ n: i + 1, start: 'plan' })), flows: [] })
+    check('#371 --parallel: 6 new issues at 500 start 4 workflows of at least 110 and hold 2 with the workflow line', par6.start.length === 4 && par6.start.every(s => s.kind === 'full' && s.budget_share.agents >= 110) && par6.held.length === 2 && par6.held.every(h => /^#\d+ → its workflow waits for agents: \d+ of 500 are free and it needs 110$/.test(h.line)) && par6.done === false, par6)
+    let rescueErr = ''
+    try { shareAgents([{ kind: 'build' }], 10, 10, 13, { rescue: true }) } catch (e) { rescueErr = e.message }
+    check('#371 shareAgents: rescue with no maxAgents throws', /opts\.rescue needs opts\.maxAgents/.test(rescueErr), rescueErr)
   }
 }
 // ---- #346: start, record, relaunch and quest_issue.mjs ----
@@ -668,12 +813,14 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const la = later.status === 0 ? await argsOf(later.out.start[0].launcher) : { issues: [{}], used: {} }
   const li = la.issues[0]
   check('relaunch: the build keeps the stamp, the accepted answers and the use of both plan flows', la.run_stamp === '20260101T1000' && same(li.answers, wantRl.issues[0].answers) && li.plan_ready === null && same(li.plan_comment_ids, [55]) && same(la.used.quest, { calls: 13, usd: 4, minutes: 2 }), [later, la])
-  const n = stopped(five, { budget: { max_usd: null, max_agents: 10, max_minutes: null }, mode: 'parallel' }, early([{ id: 'Q1', question: 'Which?', default: '' }]))
+  // #371: a limit below the minimum starts the first workflow with all that is left (30); the test then sets its share to 10.
+  const n = stopped(five, { budget: { max_usd: null, max_agents: 30, max_minutes: null }, mode: 'parallel' }, early([{ id: 'Q1', question: 'Which?', default: '' }]))
+  n.edit(s => { s.flows[0].share.agents = 10 })
   const noDef = n.relaunch(5, 'defaults')
   check('relaunch: a question with no default -> exit 2', noDef.status === 2, noDef)
   const none = n.relaunch(5, 'none')
   const na = none.status === 0 ? await argsOf(none.out.launcher) : {}
-  check('relaunch none --parallel: full with a null stop_after, the run-1 answers, ask_early false, null USD and minutes, a share never below 0', none.status === 0 && none.out.kind === 'full' && na.stop_after === null && na.ask_early === false && same(na.issues[0].answers, five[0].answers) && same(na.budget_share, { usd: null, agents: 0, minutes: null }) && n.load().budget.max_agents === 10, [none, na.budget_share])
+  check('relaunch none --parallel: full with a null stop_after, the run-1 answers, ask_early false, null USD and minutes, a share never below 0', none.status === 0 && none.out.kind === 'full' && na.stop_after === null && na.ask_early === false && same(na.issues[0].answers, five[0].answers) && same(na.budget_share, { usd: null, agents: 0, minutes: null }) && n.load().budget.max_agents === 30, [none, na.budget_share])
   const c = stopped(five, {}, early(qs))
   check('record --closed: then start works', c.cli('record', '--n', '5', '--closed').status === 0 && c.load().flows[0].closed === true && c.start().status === 0 && c.cli('record', '--n', '5', '--closed').status === 2)
 
@@ -756,6 +903,126 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     check(`quest_issue: ${name} -> exit 2, no write`, x.status === 2 && read(join(top, 'target')) === 'keep' && (name === 'a symlink target' || readdirSync(dir).length === 0), x)
   }
 
+  // ---- #371: the minimum, the wait and the warning through the CLI ----
+  {
+    const { loadPure } = await import(pathToFileURL(join(dirname(path), 'quest_pure.mjs')).href)
+    const { roundMix, mixCalls } = loadPure(['roundMix', 'mixCalls'])
+    const rv = CONTRACTS.review
+    const shipped = mixCalls(roundMix(Math.max(rv.council.plan.length, rv.council.build.length), rv.panel.max_in_loop))
+    check('#371 RESERVE_CALLS is the calls of one round of the shipped review contract', shipped === RESERVE_CALLS, [shipped, RESERVE_CALLS])
+    const shipRes = (n, calls) => ({ n, result: 'shipped', pr: 100 + n, branch: `fix/${n}`, head: H('1'), round_limit: false, trial, use: { calls, usd: 0, minutes: 1 } })
+    const plan = (b, n, files, calls) => b.record(n, { n, result: 'planned', files, plan_comment_ids: [n], use: { calls, usd: 0, minutes: 1 } })
+    const lim = max => ({ budget: { max_usd: null, max_agents: max, max_minutes: null } })
+    // two review.extra_angles raise the reserve to 15: a build with 91 free (it needs 92) is held, and the batch ends with one line
+    for (const [name, extra, want] of [['two extra angles', [{ key: 'x1', role: 'general-purpose', angle: 'a', stage: 'build' }, { key: 'x2', role: 'general-purpose', angle: 'b', stage: 'build' }], 92], ['no extra angle', [], 90]]) {
+      const b = batch([{ n: 1, start: 'plan' }], lim(100))
+      b.put('charter.json', Object.assign({}, CHARTER, { review: { extra_angles: extra } }))
+      b.start()
+      plan(b, 1, ['a.js'], 9)
+      const r = b.start()
+      if (want === 92) check(`#371 ${name}: 91 agents free, the build needs 92, so it is held and the batch ends`, r.status === 0 && r.out.start.length === 0 && r.out.done === true && r.out.held.length === 0 && r.out.waits.length === 1 && r.out.waits[0].line.includes('its build needs 92'), r)
+      else check(`#371 ${name}: 91 agents free, the build needs 90, so it starts`, r.status === 0 && r.out.start.length === 1 && r.out.start[0].kind === 'build' && r.out.done === false && r.out.held.length === 0, r)
+    }
+    // start holds one issue: no launcher and no flow for it; after a record the next start writes both
+    {
+      const b = batch([{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }], lim(150))
+      b.start()
+      plan(b, 1, ['a.js'], 5)
+      plan(b, 2, ['b.js'], 5)
+      const r = b.start()
+      const st = b.load()
+      check('#371 start CLI: one build starts, the other is held with a line; no launcher and no flow for it', r.status === 0 && r.out.start.length === 1 && r.out.start[0].n === 1 && r.out.held.length === 1 && r.out.held[0].n === 2 && /waits for agents: 50 of 150 are free and it needs 90$/.test(r.out.held[0].line) && b.launchers().length === 3 && st.flows.filter(f => f.n === 2).length === 1 && r.out.done === false, [r, b.launchers()])
+      b.record(1, { n: 1, result: 'handed-over', use: { calls: 30, usd: 0, minutes: 1 } })
+      const r2 = b.start()
+      const f2 = b.load().flows.filter(f => f.n === 2 && f.kind === 'build')
+      check('#371 start CLI: after the record the held issue starts with a share of at least 90, held is []', r2.status === 0 && r2.out.start.length === 1 && r2.out.start[0].n === 2 && r2.out.held.length === 0 && b.launchers().length === 4 && f2.length === 1 && f2[0].share.agents >= 90, [r2, f2])
+    }
+    // a held stacked child: the parent bot starts first; later the child starts with its stack_on and its stack.json
+    {
+      const b = batch([{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }], lim(170))
+      b.start()
+      plan(b, 1, ['a.js'], 5)
+      plan(b, 2, ['a.js'], 5)
+      const r1 = b.start()
+      check('#371 stacked: the parent builds with stop_after ship and the child waits for it', r1.status === 0 && J(r1.out.start.map(e => [e.n, e.kind, e.stop_after])) === J([[1, 'build', 'ship']]), r1)
+      b.record(1, shipRes(1, 26))
+      const r2 = b.start()
+      check('#371 stacked: the bot stage of the parent starts first and the build of the child is held, with no stack.json yet', r2.status === 0 && J(r2.out.start.map(e => [e.n, e.kind])) === J([[1, 'bot']]) && r2.out.held.length === 1 && r2.out.held[0].n === 2 && r2.out.done === false && !existsSync(join(b.work, 'issue-2', 'stack.json')), r2)
+      b.record(1, { n: 1, result: 'handed-over', use: { calls: 10, usd: 0, minutes: 1 } })
+      const r3 = b.start()
+      const a3 = r3.status === 0 && r3.out.start.length === 1 ? await argsOf(r3.out.start[0].launcher) : { issues: [{}] }
+      const sj = existsSync(join(b.work, 'issue-2', 'stack.json')) ? read(join(b.work, 'issue-2', 'stack.json')) : ''
+      check('#371 stacked: after the bot stage the child starts with stack_on in its args and a stack.json', r3.out && r3.out.start.length === 1 && r3.out.start[0].n === 2 && r3.out.held.length === 0 && a3.issues[0].stack_on && a3.issues[0].stack_on.pr === 101 && a3.issues[0].base === 'fix/1' && J(JSON.parse(sj || '{}')) === J({ n: 1, pr: 101, branch: 'fix/1', head: H('1') }), [r3, a3.issues[0].stack_on, sj])
+    }
+    // a batch that runs out: the last start returns done with the lines
+    {
+      const b = batch([{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }], lim(60))
+      b.start()
+      plan(b, 1, ['a.js'], 5)
+      plan(b, 2, ['b.js'], 5)
+      const r1 = b.start()
+      check('#371 limit 60: the first build starts with the 50 that are left', r1.status === 0 && r1.out.start.length === 1 && b.load().flows.find(f => f.n === 1 && f.kind === 'build').share.agents === 50 && r1.out.held.length === 1, r1)
+      b.record(1, { n: 1, result: 'handed-over', use: { calls: 40, usd: 0, minutes: 1 } })
+      const r2 = b.start()
+      check('#371 limit 60: the last start returns done with one waits line that says to raise the limit', r2.status === 0 && r2.out.done === true && r2.out.start.length === 0 && r2.out.held.length === 0 && r2.out.waits.length === 1 && r2.out.waits[0].line === '#2 → waits: 10 of 60 run agents are left and its build needs 90; raise budget.max_agents, then run /chaos:quest #2 again', r2)
+    }
+    // record: an --output with a top-level error counts 0 calls; --error stores no use
+    {
+      const b = batch([{ n: 1, start: 'plan' }], lim(200))
+      b.start()
+      const r = b.cli('record', '--n', '1', '--output', b.put('err.json', { version: 2, error: 'args bad', quests: [] }))
+      const f = b.load().flows[0]
+      check('#371 record: an --output with an error stores use calls 0, usd null, minutes 0', r.status === 0 && r.out.result === 'error' && J(f.result.use) === J({ calls: 0, usd: null, minutes: 0 }), [r, f])
+      const c = batch([{ n: 1, start: 'plan' }], lim(200))
+      c.start()
+      c.cli('record', '--n', '1', '--error')
+      check('#371 record: --error stores no use, so the share counts for the left agents', !('use' in c.load().flows[0].result) && c.load().flows[0].share.agents === 200, c.load().flows[0])
+    }
+    // the contracts file is checked before anything else: start and relaunch refuse a bad file and write nothing
+    {
+      const b = batch([{ n: 1, start: 'plan' }])
+      b.put('contracts.json', '{}')
+      const before = read(b.state)
+      const r = b.start()
+      check('#371 start: a bad contracts file -> exit 2, the line, no write', r.status === 2 && r.err.includes('the contracts file is not valid: ') && read(b.state) === before && b.launchers().length === 0, r)
+      const e = stopped(five, {}, early(qs))
+      e.put('contracts.json', '{}')
+      const eb = read(e.state)
+      const lc = e.launchers().length
+      const x = e.relaunch(5, 'defaults')
+      check('#371 relaunch: a bad contracts file -> exit 2, the line, no write', x.status === 2 && x.err.includes('the contracts file is not valid: ') && read(e.state) === eb && e.launchers().length === lc, x)
+      const q = batch([{ n: 1, start: 'plan' }], { mode: 'sequential' })
+      q.put('contracts.json', '{}')
+      const y = q.start()
+      check('#371 start --sequential: no check of the contracts, no start', y.status === 0 && y.out.single === true && y.out.start.length === 0 && J(y.out.held) === '[]', y)
+    }
+    // waits: the warning before the start
+    {
+      const w = (input, ...f) => spawnSync('node', [path, 'waits', '--state', J(input), ...f], { encoding: 'utf8' })
+      const mk = (k, start, extra = {}) => Object.assign({ mode: 'default', merge_allowed: false, append_only: [], issues: Array.from({ length: k }, (_, i) => ({ n: i + 1, start, files: start === 'plan' ? null : [`f${i + 1}.js`] })) }, extra)
+      const r8 = w(mk(8, 'capture', { max_agents: 500 }))
+      const first = r8.stdout.split('\n')[0]
+      check('#371 waits: 8 capture issues at 500 -> the warning is the first line, with the count and the raised limit', r8.status === 0 && first === 'Warning: 8 issues can need about 720 agents, and budget.max_agents is 500. Some issues can wait, or end before their build or bot stage. Run about 5 at a time, or raise budget.max_agents to 720 (at most 1000); this also raises the most that the run can cost.', r8.stdout)
+      check('#371 waits: 5 capture issues at 500 need 450 -> no warning', !w(mk(5, 'capture', { max_agents: 500 })).stdout.includes('Warning'))
+      const p5 = w(mk(5, 'plan', { max_agents: 500 })).stdout.split('\n')[0]
+      check('#371 waits: 5 new issues with a plan need 550 -> a warning that suggests 4', p5.startsWith('Warning: 5 issues can need about 550 agents') && p5.includes('Run about 4 at a time'), p5)
+      const sq = w(mk(8, 'capture', { max_agents: 500, mode: 'sequential' })).stdout.split('\n')
+      check('#371 waits: sequential -> the other second sentence, then the normal line', sq[0].includes('Later issues can stop with budget.') && !sq[0].includes('Some issues can wait') && sq[1].startsWith('Expected wait: each quest starts after'), sq)
+      const par = w(mk(8, 'capture', { max_agents: 500, mode: 'parallel' })).stdout.split('\n')
+      check('#371 waits: parallel -> the warning, then the normal line', par[0].startsWith('Warning: 8 issues') && par[1] === 'Expected wait: none (--parallel)', par)
+      check('#371 waits: no max_agents -> the output is the same as before, with no warning', w(mk(8, 'capture')).stdout === w(mk(8, 'capture', { max_agents: 5000 })).stdout && !w(mk(8, 'capture')).stdout.includes('Warning'))
+      for (const bad of [0, 'x', -3, 1.5]) {
+        const r = w(mk(2, 'capture', { max_agents: bad }))
+        check(`#371 waits: max_agents ${J(bad)} -> exit 2, the fixed line`, r.status === 2 && r.stdout === '' && r.stderr.trim() === 'waits: the input is not valid', r)
+      }
+      const big = w(mk(20, 'plan', { max_agents: 500 })).stdout.split('\n')[0]
+      check('#371 waits: a need above 1000 gives no raise advice, only the smaller batch', !big.includes('raise budget.max_agents') && big.includes('about 2200 agents') && big.includes('even 1000 agents (the most for budget.max_agents) are not enough'), big)
+      const rv = w(mk(8, 'capture', { max_agents: 500, reserve: 20 })).stdout.split('\n')[0]
+      check('#371 waits: a reserve of 20 in the input gives 8 x 97 = 776', rv.includes('about 776 agents'), rv)
+      check('#371 waits: a bad reserve -> exit 2, the fixed line', w(mk(2, 'capture', { max_agents: 500, reserve: 0 })).status === 2)
+    }
+  }
+
   // the command text; each rule must fail on a changed copy
   const RULES = [
     'pass its exact text as the `script` input', 'run `record --state <state file> --n <n> --closed`', 'change the same `args` object as sub-items 5 to 7 say',
@@ -767,6 +1034,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     '`#<n> → stopped: issue-read-failed (gh gave no issue:', 'run the item 3\n   privacy check on `<dir>` again', 'is a regular\n   file or does not exist',
     'When that line shows again, this is not a refusal of', 'exits non-zero with any other line',
     'Then run `chmod 600 <dir>/issue.json`', 'skip the issue as `issue-file-refused`, with the name',
+    '`{ mode, append_only, merge_allowed, max_agents, issues }`', 'A held issue is not an error', 'An issue with a `waits` line and no workflow result',
   ]
   const problems = text => RULES.filter(t => !text.includes(t)).concat(text.includes('<work_dir>/quest.js') ? ['copies quest.js'] : [], /quest_batch\.mjs"? next --state/.test(text) ? ['next as the start step'] : [])
   check('command text: the #346 rules', problems(questMd).length === 0, problems(questMd))

@@ -5705,6 +5705,30 @@ cases_.push(['#222: the script, not the wait agent, ends a bot wait', async () =
     const nonStk = await run([{ n: 1, stack_on: SO }], {}, [], { stop_after: 'ship' })
     check('#171 stack_on with the run base: no stacked body line (a retargeted child)', !nonStk.find(/ ship$/).prompt.includes('Stacked on #'), 1)
   }])
+  cases_.push(['#371 stacked build: the parent is read before the worktree', async () => {
+    const wt = r => r.find(/worktree$/).prompt
+    const merged = await run(STK, {}, [[/stack: parent$/, { pr_state: 'MERGED', branch_exists: false }]], { stop_after: 'ship' })
+    check('#371 parent merged and branch gone: stack: parent comes before the worktree call', merged.idx(/stack: parent$/) >= 0 && merged.idx(/stack: parent$/) < merged.idx(/worktree$/), merged.calls.map(c => c.label))
+    check('#371 parent merged and branch gone: the worktree fetches and branches from origin/main, not the parent branch', /fetch origin main/.test(wt(merged)) && /origin\/main/.test(wt(merged)) && !/issue-2-parent/.test(wt(merged)), wt(merged))
+    check('#371 parent merged: the builder note says the base holds the merged work, with the shared files', merged.find(/build: implement$/).prompt.includes('This branch starts from main, which holds the merged work of #2. The plan was written before #2 was built. Adapt the plan to its changes in src/a.js.'), merged.find(/build: implement$/).prompt)
+    const state = await run(STK, {}, [[/stack: parent$/, { pr_state: 'MERGED', branch_exists: true }]], { stop_after: 'ship' })
+    check('#371 parent with the MERGED state: the note says holds, and the worktree starts from origin/main', state.find(/build: implement$/).prompt.includes('which holds the merged work of #2') && /fetch origin main/.test(wt(state)) && !/issue-2-parent/.test(wt(state)), state.find(/build: implement$/).prompt)
+    const gone = await run(STK, {}, [[/stack: parent$/, { pr_state: 'OPEN', branch_exists: false }]], { stop_after: 'ship' })
+    check('#371 parent branch gone and no MERGED state: the note says should hold', gone.find(/build: implement$/).prompt.includes('which should hold the merged work of #2'), gone.find(/build: implement$/).prompt)
+    const open = await run(STK, {}, [], { stop_after: 'ship' })
+    check('#371 parent open: the worktree starts from the parent branch and the builder note is the old text', open.idx(/stack: parent$/) < open.idx(/worktree$/) && /fetch origin issue-2-parent/.test(wt(open)) && open.find(/build: implement$/).prompt.includes('This branch starts from the branch of #2 (PR #50).'), wt(open))
+    check('#371 parent open: the worktree and the stack sync each read the parent (two stack: parent calls)', open.calls.filter(c => /stack: parent$/.test(c.label)).length === 2, open.calls.map(c => c.label))
+    check('#371 parent merged and branch gone: the worktree prompt gives the parent as the reason, not an earlier quest', /the parent PR #50 merged or its branch is gone/.test(wt(merged)) && !/an earlier quest in this batch merged/.test(wt(merged)), wt(merged))
+    // recordCmd stores use calls 0 for a top-level error output: every such error comes before the first agent call.
+    for (const [name, extra] of [['sync_only', { sync_only: 'x' }], ['version', { version: 1 }]]) {
+      const er = await run(ONE, {}, [], extra)
+      check(`#371 top-level error (${name}): an error key and no agent call, so the batch counts 0 calls`, !!er.res.error && er.calls.length === 0, er.res)
+    }
+    const late = await run(STK, {}, [[/stack: parent$/, (p, k) => (k === 1 ? { pr_state: 'OPEN', branch_exists: true } : { pr_state: 'MERGED', branch_exists: false })]], { stop_after: 'ship' })
+    check('#371 parent open at the worktree, merged later: no prompt says the branch starts from main', late.calls.every(c => !c.prompt.includes('This branch starts from main, which')) && /fetch origin issue-2-parent/.test(wt(late)), wt(late))
+    const closed = await run(STK, {}, [[/stack: parent$/, { pr_state: 'CLOSED', branch_exists: false }]], { stop_after: 'ship' })
+    check('#371 parent closed with no merge and no branch: the quest stops before the worktree call', closed.q(1).result === 'merge-conflict' && !closed.has(/worktree$/), closed.calls.map(c => c.label))
+  }])
   cases_.push(['#171 stacked: stackSync merges the parent before the ship push, a conflict stops', async () => {
     const mv = await run(STK, {}, [[/stack: merge$/, STM({ from_base: ['src/z.js'] })]], { stop_after: 'ship' })
     check('#171 stackSync: parent read, merge before the ship push', mv.has(/stack: parent$/) && mv.idx(/stack: parent$/) < mv.idx(/stack: merge$/) && mv.idx(/stack: merge$/) < mv.idx(/ ship$/), mv.calls.map(c => c.label))

@@ -29,9 +29,13 @@
 //   waits_for    merges on only. Two or more unrelated parents: the issue is not stacked and waits for all of them
 //   after        merges on only. A plan with no file list: the issue runs after the issue before it, from the run base
 // waits prints the expected wait of a batch as text lines, before the plans run. Input:
-//   { mode, append_only, merge_allowed, issues: [{ n, start, files }] } (files is null when not known).
-// next prints { single, start, waits, done, order } for the state of the batch (see nextStep).
-// start prints { single, start: [{ n, kind, stop_after, launcher }], waits, done, order }.
+//   { mode, append_only, merge_allowed, max_agents, issues: [{ n, start, files }] } (files is null when not known).
+//   max_agents (optional, a whole number above 0): when the issues can need more agents than that, the first line is a warning (#371).
+//   reserve (optional, a whole number above 0): the calls of one loop round, as start computes them; RESERVE_CALLS when left out.
+// next prints { single, start, waits, done, held, order } for the state of the batch (see nextStep).
+// start prints { single, start: [{ n, kind, stop_after, launcher }], waits, done, held, order }.
+//   held (#371): [{ n, line }], the workflows that wait for free agents (a minimum for each build and bot workflow). A held entry gets no
+//   flow, so the next call looks at it again. When nothing runs and nothing can start, done is true, held is [] and waits has one line for each issue.
 // record prints { n, kind, result, line, pr, early, output }, or { n, kind, closed } with --closed.
 // relaunch prints { n, kind, stop_after, launcher }.
 // Exit 0 on success, 2 on bad input or a failed write (one line on stderr).
@@ -47,7 +51,7 @@ const PLUGIN_ROOT = dirname(dirname(dirname(SCRIPT)))
 
 let helpers = null
 function load() {
-  helpers ??= loadPure(['sharedPaths', 'isSafeRelPath', 'resolveCharter', 'resolveContracts', 'safeRef', 'schedArgsError', 'docsOnly', 'isProtected', 'normPath'])
+  helpers ??= loadPure(['roundMix', 'mixCalls', 'sharedPaths', 'isSafeRelPath', 'resolveCharter', 'resolveContracts', 'safeRef', 'schedArgsError', 'docsOnly', 'isProtected', 'normPath'])
   return helpers
 }
 
@@ -146,22 +150,43 @@ function waitLines(ord, issues, mergeAllowed) {
   })
 }
 
+// #371: the warning before the start. The need of an issue is the minimum of its workflow: a plan start uses the row of a full workflow
+// (plan and build), each other start the row of a bot or last build workflow. Returns [] or one line.
+const MAX_AGENTS_SUGGEST = 1000
+function agentsWarning(issues, maxAgents, mode, reserve = RESERVE_CALLS) {
+  const need = i => minAgents({ kind: i.start === 'plan' ? 'full' : 'bot' }, reserve)
+  const total = issues.reduce((a, i) => a + need(i), 0)
+  if (total <= maxAgents) return []
+  let fit = 0
+  let sum = 0
+  for (const i of issues) { if (sum + need(i) > maxAgents) break; sum += need(i); fit++ }
+  const second = mode === 'sequential' ? 'Later issues can stop with budget.' : 'Some issues can wait, or end before their build or bot stage.'
+  // A need above the most that the limit can be (1000) is not solved by a raise: the advice is the smaller batch only.
+  const advice = total > MAX_AGENTS_SUGGEST
+    ? `Run about ${Math.max(1, fit)} at a time: even ${MAX_AGENTS_SUGGEST} agents (the most for budget.max_agents) are not enough for all of them.`
+    : `Run about ${Math.max(1, fit)} at a time, or raise budget.max_agents to ${total} (at most ${MAX_AGENTS_SUGGEST}); this also raises the most that the run can cost.`
+  return [`Warning: ${issues.length} issues can need about ${total} agents, and budget.max_agents is ${maxAgents}. ${second} ${advice}`]
+}
+
 const WAIT_STARTS = ['plan', 'capture', 'review', 'bot']
 // The expected wait of a batch, before the plans run. Returns the text lines. A bad input throws one fixed line, which
 // never repeats the bad value.
 function expectedWait(input) {
   const { isSafeRelPath } = load()
-  const { mode, merge_allowed: merge, issues } = input || {}
+  const { mode, merge_allowed: merge, issues, max_agents: maxAgents, reserve } = input || {}
   // A charter can leave out batch.append_only: a missing or null value is an empty list.
   const appendOnly = (input && input.append_only) ?? []
   const goodFiles = i => i.files === undefined || i.files === null || (Array.isArray(i.files) && i.files.length <= 50 && i.files.every(isSafeRelPath))
   const good = ['default', 'parallel', 'sequential'].includes(mode) &&
     Array.isArray(appendOnly) && appendOnly.every(p => typeof p === 'string') &&
     Array.isArray(issues) && issues.every(i => i && isNum(i.n) && WAIT_STARTS.includes(i.start) && goodFiles(i)) &&
-    new Set(issues.map(i => i.n)).size === issues.length
+    new Set(issues.map(i => i.n)).size === issues.length &&
+    (maxAgents === undefined || isNum(maxAgents)) &&
+    (reserve === undefined || (Number.isInteger(reserve) && reserve > 0))
   if (!good) throw new Error('waits: the input is not valid')
-  if (mode === 'parallel') return ['Expected wait: none (--parallel)']
-  if (mode === 'sequential') return [`Expected wait: each quest starts after the one before it ends; about ${Math.max(0, issues.length - 1) * END_MINUTES} min for the last.`]
+  const warn = maxAgents === undefined ? [] : agentsWarning(issues, maxAgents, mode, reserve)
+  if (mode === 'parallel') return warn.concat(['Expected wait: none (--parallel)'])
+  if (mode === 'sequential') return warn.concat([`Expected wait: each quest starts after the one before it ends; about ${Math.max(0, issues.length - 1) * END_MINUTES} min for the last.`])
   const mergeAllowed = merge === true
   const wave = issues.filter(i => i.start === 'plan' || i.start === 'capture')
   // An issue with no file list yet never goes into orderPlan here, so it does not start the after rule.
@@ -176,7 +201,7 @@ function expectedWait(input) {
     lines.push(`Not known yet: ${refs(missing)} (no file list yet). The order prints when all plans are ready.` +
       (wave.length > 1 ? ` If every issue waits for the one before it: about ${worst} min after the plans.` : ''))
   }
-  return lines
+  return warn.concat(lines)
 }
 
 const lastDone = (flows, n) => flows.filter(f => f.n === n).every(f => f.status === 'done')
@@ -219,7 +244,7 @@ export function parentGreen(res) {
 //                not a number) counts as one equal part of the limit (max / number of issues)
 // }
 // Returns { single, start: [{ n, kind, stop_after, base, stack_on, trial_in, sync_resolved, used, budget_share, sweep }], waits: [{ n, line }], done,
-// order: [{ n, line }] }. order holds the order lines when every plan has returned, else [].
+// held: [{ n, line }], order: [{ n, line }] }. state.reserve (optional) is the calls of one loop round (RESERVE_CALLS by default). order holds the order lines when every plan has returned, else [].
 // With --sequential, single is true and nothing else is set: the command runs the one batch workflow.
 export function nextStep(state) {
   const flows = state.flows || []
@@ -228,7 +253,7 @@ export function nextStep(state) {
   // #345: an unknown mode must not run the default schedule, which builds.
   if (!['default', 'parallel', 'sequential', 'plan'].includes(mode)) throw new Error('state.mode must be default, parallel, sequential or plan')
   if (mode === 'plan' && issues.some(i => i.start === 'review' || i.start === 'bot')) throw new Error('mode plan cannot resume an open pull request or a branch')
-  if (mode === 'sequential') return { single: true, start: [], waits: [], done: false, order: [] }
+  if (mode === 'sequential') return { single: true, start: [], waits: [], done: false, held: [], order: [] }
   const mergeAllowed = state.merge_allowed === true
   const start = []
   const waits = []
@@ -245,7 +270,7 @@ export function nextStep(state) {
 
   const plans = flows.filter(f => f.kind === 'plan')
   const barrier = plans.some(f => f.status !== 'done') || start.some(s => s.kind === 'plan')
-  let pendingBuilds = 0
+  const pending = [] // [{ n, on, stacked }]: a build that waits for the end of another issue
   if (!barrier && plans.length && mode !== 'plan') {
     const planned = plans.filter(f => f.result && f.result.result === 'planned')
     const list = planned.map(f => ({ n: f.n, files: f.result.files }))
@@ -283,15 +308,15 @@ export function nextStep(state) {
       if (o.after !== null) {
         if (blocked.has(o.after)) block(o, `#${o.after} did not start`, blocked.get(o.after))
         else if (lastEnded(o.after)) launch(hint([o.after]))
-        else pendingBuilds++
+        else pending.push({ n: o.n, on: o.after, stacked: false })
       } else if (o.waits_for.length) {
         // A blocked parent never runs, so it counts as ended: the issue builds from the run base with the overlaps hint.
         if (o.waits_for.every(p => blocked.has(p) || lastEnded(p))) launch(hint(o.waits_for))
-        else pendingBuilds++
+        else pending.push({ n: o.n, on: o.waits_for.find(p => !blocked.has(p) && !lastEnded(p)), stacked: false })
       } else if (o.stack_on !== null) {
         if (blocked.has(o.stack_on)) { block(o, `#${o.stack_on} did not start`, blocked.get(o.stack_on)); continue }
         const pf = flowOf(flows, o.stack_on, 'build')
-        if (!pf || pf.status !== 'done') { pendingBuilds++; continue }
+        if (!pf || pf.status !== 'done') { pending.push({ n: o.n, on: o.stack_on, stacked: true }); continue }
         const res = pf.result
         if (!parentGreen(res)) {
           block(o, `#${o.stack_on} stopped before a green build`, o.stack_on)
@@ -320,30 +345,52 @@ export function nextStep(state) {
   // Limits across the workflows of the run (the charter max_usd and max_agents are kept by the command).
   const doneUse = flows.filter(f => f.status === 'done' && f.result && f.result.use)
   const usedUsd = doneUse.reduce((a, f) => a + money(f.result.use.usd), 0)
-  const usedCalls = doneUse.reduce((a, f) => a + (f.result.use.calls || 0), 0)
+  const realCalls = f => !!f.result && !!f.result.use && Number.isInteger(f.result.use.calls)
+  // doneUse (usd, useOf, runUse.usd) keeps any recorded use. realCalls is stricter on purpose: a use whose calls is not a whole number
+  // says nothing about the agents, so that flow counts its share below (a use of calls null with usd 5 counts its 5 usd and its share).
+  const usedCalls = flows.filter(f => f.status === 'done' && realCalls(f)).reduce((a, f) => a + f.result.use.calls, 0)
   // A running workflow without a recorded share (or with a field that is not a number) still holds budget: it counts as one equal
-  // part of the limit, so a missed record no longer counts as zero. This is an estimate: the real share can be larger when some
-  // issues have stopped, so the command must record every share.
+  // part of the limit, or its minimum when that is more, so a missed record no longer counts as zero. This is an estimate: the real share
+  // can be larger when some issues have stopped, so the command must record every share.
   const maxUsd = budget.max_usd === undefined ? null : budget.max_usd
   const maxAgents = agentsLimit(budget)
+  const reserve = Number.isInteger(state.reserve) && state.reserve > 0 ? state.reserve : RESERVE_CALLS
   // #165: the time left of the run is not split between workflows: each workflow gets the whole time left. The minutes of the issue
   // that earlier workflows used (use.minutes of each result, null counts as 0) are carried in used.quest.minutes.
   const leftMinutes = minutesLeft(budget, state.started_at, state.now, 'next needs valid --started-at and --now when budget.max_minutes is set')
   const equal = equalShare(budget, issues.length)
-  const running = flows.filter(f => f.status === 'running').map(f => {
+  const shareOf = f => {
     const s = f.share || {}
-    return { usd: Number.isFinite(s.usd) ? s.usd : equal.usd, agents: Number.isFinite(s.agents) ? s.agents : equal.agents }
-  })
+    return { usd: Number.isFinite(s.usd) ? s.usd : equal.usd, agents: Number.isFinite(s.agents) ? s.agents : Math.max(equal.agents, minAgents(f, reserve)) }
+  }
+  const running = flows.filter(f => f.status === 'running').map(shareOf)
   const heldUsd = running.reduce((a, s) => a + money(s.usd), 0)
-  const heldAgents = running.reduce((a, s) => a + (s.agents || 0), 0)
-  // The workflows that still need a share: these starts and the issues that wait for a start.
-  const needing = Math.max(1, start.length + pendingBuilds)
+  // #371: a done workflow with no real use.calls (record --error, or a result with no use) counts its share, not zero. used.run keeps the real calls.
+  // A done flow whose issue has a later flow of the same kind (a relaunch) is left out: the relaunch gets that share, so it would count twice.
+  // A later flow of another kind (a build after a plan) has its own share, so the earlier share still counts.
+  const unknown = flows.filter((f, k) => f.status === 'done' && !realCalls(f) && !flows.some((g, j) => g.n === f.n && g.kind === f.kind && j > k)).reduce((a, f) => a + shareOf(f).agents, 0)
+  const heldAgents = running.reduce((a, s) => a + (s.agents || 0), 0) + unknown
+  // The workflows that still need a share: these starts (held ones too) and the issues that wait for a start.
+  const needing = Math.max(1, start.length + pending.length)
   const leftUsd = maxUsd === null ? null : Math.max(0, maxUsd - usedUsd - heldUsd)
   const leftAgents = Math.max(0, maxAgents - usedCalls - heldAgents)
   // #354: the minutes of the run so far, also with no time limit. The floor of minutesBetween counts full minutes only.
   const runUse = { calls: usedCalls, usd: doneUse.length ? usedUsd : null, minutes: minutesBetween(state.started_at, state.now) }
+  // #371: a build or bot workflow gets at least its minimum, or it waits. The small-limit rule starts the first held entry with what is left.
+  const shared = shareAgents(start, leftAgents, Math.floor(leftAgents / needing), reserve, {
+    rescue: !flows.some(f => f.status === 'running') && !flows.some(f => f.kind !== 'plan'),
+    maxAgents,
+  })
+  const held = []
+  const kept = []
   start.forEach((s, k) => {
-    s.budget_share = { usd: leftUsd === null ? null : leftUsd / needing, agents: Math.floor(leftAgents / needing), minutes: leftMinutes }
+    if (shared.shares[k] === null) { held.push({ n: s.n, line: `#${s.n} → its ${stageName(s)} waits for agents: ${shared.lefts[k]} of ${maxAgents} are free and it needs ${minAgents(s, reserve)}`, entry: s, left: shared.lefts[k] }); return }
+    s.budget_share = { usd: leftUsd === null ? null : leftUsd / needing, agents: shared.shares[k], minutes: leftMinutes }
+    kept.push(s)
+  })
+  start.length = 0
+  start.push(...kept)
+  start.forEach((s, k) => {
     // The use of the earlier workflows of the same issue (each a delta, so the sum is the real count).
     s.used = { quest: useOf(doneUse.filter(f => f.n === s.n)), run: runUse }
     s.sweep = k === 0 && !flows.length
@@ -351,7 +398,61 @@ export function nextStep(state) {
   })
 
   const allDone = flows.length > 0 && flows.every(f => f.status === 'done')
-  return { single: false, start, waits, done: allDone && start.length === 0 && pendingBuilds === 0, order }
+  // #371: with an entry held, nothing started and nothing running, no agents come free: the batch ends with one line for each issue.
+  const stuck = held.length > 0 && start.length === 0 && flows.every(f => f.status === 'done')
+  if (stuck) {
+    for (const h of held) {
+      const s = h.entry
+      const need = minAgents(s, reserve)
+      const tail = s.kind === 'build' && s.stack_on && s.stack_on.pr ? ` after PR #${s.stack_on.pr} merges` : ''
+      waits.push({ n: s.n, line: `#${s.n} → waits: ${h.left} of ${maxAgents} run agents are left and its ${stageName(s)} needs ${need}; ${maxAgents < need ? 'raise budget.max_agents, then run' : 'run'} /chaos:quest #${s.n} again${tail}` })
+    }
+    for (const p of pending) {
+      waits.push({ n: p.n, line: `#${p.n} → waits: #${p.on} did not end; run /chaos:quest #${p.n} again after ${p.stacked ? `the PR of #${p.on} merges` : `#${p.on}`}` })
+    }
+  }
+  return { single: false, start, waits, done: stuck || (allDone && start.length === 0 && pending.length === 0 && held.length === 0), held: stuck ? [] : held.map(h => ({ n: h.n, line: h.line })), order }
+}
+
+// #371: the calls of a normal run of one workflow, and the reserve of one loop round that the limit keeps back. Source: the batches of
+// 21 and 22 December 2026 (docs/quest.md, "Agent, cost and time limits"). A plan has no minimum: its equal share covers it. A fixture
+// check compares RESERVE_CALLS with the shipped review contract.
+export const NORMAL_CALLS = { ship: 47, stage: 77, full: 97 }
+export const RESERVE_CALLS = 13
+// The least agents that one workflow needs: its row of NORMAL_CALLS plus the reserve. flow = { kind, stop_after }.
+export function minAgents(flow, reserve = RESERVE_CALLS) {
+  if (flow.kind === 'plan') return 0
+  if (flow.kind === 'full') return NORMAL_CALLS.full + reserve
+  if (flow.kind === 'build' && flow.stop_after === 'ship') return NORMAL_CALLS.ship + reserve
+  return NORMAL_CALLS.stage + reserve
+}
+const stageName = s => (s.kind === 'build' ? 'build' : s.kind === 'full' ? 'workflow' : 'bot workflow')
+
+// The agents of each start entry. Returns { shares, lefts }: a share for each entry (null: held) and the agents that were free
+// when it was looked at. Order: plans, then bot and resumed, then builds, so a pull request that is open ends before new work starts.
+// An entry with less free than its minimum is held; else it gets max(minimum, min(equal, left)). A share is never above what is left,
+// so the shares never go above the limit. opts.rescue: when nothing can start, the first held entry starts with all that is left,
+// if at least two reserves remain (a limit below the minimum would else never build).
+export function shareAgents(start, left, equal, reserve = RESERVE_CALLS, opts = {}) {
+  if (opts.rescue && !Number.isInteger(opts.maxAgents)) throw new Error('shareAgents: opts.rescue needs opts.maxAgents (a whole number)')
+  const group = s => (s.kind === 'plan' ? 0 : s.kind === 'build' || s.kind === 'full' ? 2 : 1)
+  const idx = start.map((s, k) => k).sort((a, b) => group(start[a]) - group(start[b]) || a - b)
+  const shares = start.map(() => null)
+  const lefts = start.map(() => 0)
+  let rest = left
+  for (const k of idx) {
+    const need = minAgents(start[k], reserve)
+    lefts[k] = rest
+    if (rest < need) continue
+    shares[k] = Math.max(need, Math.min(equal, rest))
+    rest -= shares[k]
+  }
+  if (opts.rescue && shares.every(x => x === null) && start.length && left >= 2 * reserve && opts.maxAgents < minAgents(start[idx[0]], reserve)) {
+    const k = idx[0]
+    shares[k] = left
+    rest = 0
+  }
+  return { shares, lefts }
 }
 
 // The budget rules that next and relaunch share.
@@ -488,14 +589,28 @@ function openState(file, { files = false } = {}) {
 const saveState = (file, state) => writeAtomic(resolve(file), JSON.stringify(state, null, 1) + '\n')
 
 // The state with the keys that next needs: budget and append_only come from the charter when the file has none.
-function scheduleState(state, charterRaw, times) {
+// contracts: the contracts file. Unless the mode is sequential (no shares), it is checked here and gives the reserve of one loop round.
+function scheduleState(state, charterRaw, times, contracts) {
   const c = load().resolveCharter(charterRaw).charter
-  return Object.assign({}, state, {
+  let reserve
+  if (state.mode !== 'sequential') {
+    const { roundMix, mixCalls } = load()
+    const rv = checkContracts(contracts).contracts.review
+    reserve = mixCalls(roundMix(Math.max(rv.council.plan.length, rv.council.build.length) + c.review.extra_angles.length, rv.panel.max_in_loop))
+  }
+  return Object.assign({}, state, reserve === undefined ? {} : { reserve }, {
     budget: state.budget === undefined ? { max_usd: c.budget.max_usd, max_agents: c.budget.max_agents, max_minutes: c.budget.max_minutes } : state.budget,
     append_only: state.append_only === undefined ? c.batch.append_only : state.append_only,
     started_at: state.run.started_at,
     now: times.now,
   })
+}
+
+// The one check of the contracts file: start, relaunch and launch use it. Returns what resolveContracts returns, or throws one line.
+function checkContracts(contracts) {
+  const rc = load().resolveContracts(contracts)
+  if (rc.errors.length) throw new Error(`the contracts file is not valid: ${rc.errors[0]}`)
+  return rc
 }
 
 function runFiles(state) {
@@ -504,9 +619,8 @@ function runFiles(state) {
 
 // Check the args, write the launchers and the stack files, add the running flows and save the state.
 function launch(file, state, entries, { charter, contracts }, launchDir) {
-  const { resolveContracts, schedArgsError } = load()
-  const bad = resolveContracts(contracts).errors
-  if (bad.length) throw new Error(`the contracts file is not valid: ${bad[0]}`)
+  const { schedArgsError } = load()
+  checkContracts(contracts)
   const all = entries.map(entry => ({ entry, args: buildArgs(state, entry, charter, contracts, PLUGIN_ROOT) }))
   for (const { entry, args } of all) {
     const e = schedArgsError(args)
@@ -554,10 +668,10 @@ function startCmd(file, { launchDir, now, planOnly }) {
   const open = state.issues.find(i => { const f = lastFlow(state, i.n); return isEarly(f) && f.closed !== true })
   if (open) throw new Error(`#${open.n} has early questions: run relaunch, or record --closed`)
   const files = runFiles(state)
-  const step = nextStep(scheduleState(state, files.charter, { now }))
+  const step = nextStep(scheduleState(state, files.charter, { now }, files.contracts))
   if (planOnly && step.start.some(s => s.kind !== 'plan' || s.stop_after !== 'plan')) throw new Error('--plan-only got a build entry: nothing more started')
   const start = step.single ? [] : launch(file, state, step.start, files, launchDir)
-  return { single: step.single, start, waits: step.waits, done: step.done, order: step.order }
+  return { single: step.single, start, waits: step.waits, done: step.done, held: step.held, order: step.order }
 }
 
 function recordCmd(file, n, { output, error, closed }) {
@@ -586,7 +700,7 @@ function recordCmd(file, n, { output, error, closed }) {
       if (!q) throw new Error(`--output holds no quest #${n}`)
       if (q.result === 'planned' && flow.kind !== 'plan') throw new Error(`--output is a plan result, and the running flow of #${n} is ${flow.kind}`)
       result = Object.fromEntries(RESULT_KEYS.filter(k => q[k] !== undefined).map(k => [k, q[k]]))
-    }
+    } else result = { result: 'error', use: { calls: 0, usd: null, minutes: 0 } } // quest.js returns a top-level error only for bad args, before its first agent call (the harness checks that: no agent call after each such error)
     flow.output = path
   }
   flow.status = 'done'
@@ -615,7 +729,7 @@ function relaunchCmd(file, n, { runStamp, startedAt, now, planSha, answers, laun
     issue.answers = (Array.isArray(issue.answers) ? issue.answers : []).concat(questions.map(q => ({ id: q.id, question: q.question, answer: q.default })))
   } else issue.ask_early = false
   const files = runFiles(state)
-  const sched = scheduleState(state, files.charter, { now })
+  const sched = scheduleState(state, files.charter, { now }, files.contracts)
   const first = state.flows.find(f => f.n === n)
   const use = (first.result && first.result.use) || {}
   const done = state.flows.filter(f => f.status === 'done' && f.result && f.result.use)
