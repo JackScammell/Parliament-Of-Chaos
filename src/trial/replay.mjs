@@ -261,7 +261,9 @@ async function run(td, rd, mode, url, allowCsv, workdir, asked) {
           try { text = await page.innerText('body') } catch { /* no text */ }
           let aria = ''
           try { aria = await page.locator('body').ariaSnapshot() } catch { /* an older library */ }
-          fs.writeFileSync(path.join(shots, `${id}.txt`), `url: ${page.url()}\n${text}\n${aria ? `${aria}\n` : ''}`)
+          const CAP = 200000 // bytes of page text kept for each step
+          const cut = x => (x.length > CAP ? `${x.slice(0, CAP)}\n[cut]` : x)
+          fs.writeFileSync(path.join(shots, `${id}.txt`), `url: ${page.url()}\n${cut(text)}\n${aria ? `${cut(aria)}\n` : ''}`)
         }
       } catch { result = 'fail' }
     } else if (result === 'fail' && !ext) {
