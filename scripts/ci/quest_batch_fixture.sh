@@ -617,7 +617,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     for (const d of [work, launchDir, ...issues.map(i => join(work, `issue-${i.n}`))]) mkdirSync(d, { mode: 0o700, recursive: true })
     issues = issues.map(i => Object.assign({ external: false }, i))
     const put = (name, value) => { const p = join(work, name); writeFileSync(p, typeof value === 'string' ? value : J(value), { mode: 0o600 }); chmodSync(p, 0o600); return p }
-    const runArgs = Object.assign({ repo: 'o/r', repo_path: '/src/r', base: 'trunk', work_dir: work, run_stamp: '20260101T0900', started_at: T0, plan_base_sha: H('a'), ask_early: true, accept_defaults: true, call_usd: USD, charter_file: put('charter.json', CHARTER), contracts_file: put('contracts.json', CONTRACTS) }, run)
+    const runArgs = Object.assign({ repo: 'o/r', repo_path: '/src/r', base: 'trunk', work_dir: work, run_stamp: '20260101T0900', started_at: T0, plan_base_sha: H('a'), ask_early: true, accept_defaults: true, call_usd: USD, cli_effort: 'xhigh', charter_file: put('charter.json', CHARTER), contracts_file: put('contracts.json', CONTRACTS) }, run)
     put('batch.json', Object.assign({ run: runArgs, mode: 'default', issues, flows: [] }, extra))
     const cli = (cmd, ...flags) => {
       const r = spawnSync('node', [path, cmd, '--state', state, ...flags], { encoding: 'utf8' })
@@ -654,7 +654,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const nasty = 'a "b" \'c\' `d` ${x}\n*/ }); process.exit(1) // \u2028'
   const one = { n: 1, start: 'plan', title: nasty, url: 'u1', plan_rev: 2, plan_parts: 3, answers: [{ question: 'q', answer: 'a' }], external: false, accepted_defaults: 2 }
   const two = { n: 2, start: 'plan', title: 'two', url: 'u2', external: true, accepted_defaults: null }
-  const base = (b, issue) => Object.assign({ version: 2, repo: 'o/r', repo_path: '/src/r', base: 'trunk', work_dir: b.work, run_stamp: '20260101T0900', lock_stamp: '20260101T0900', plan_base_sha: H('a'), plugin_root: pluginRoot, charter_raw: CHARTER, contracts: CONTRACTS, ask_early: true, sequential: false, parallel: false, accept_defaults: false, sync_only: false, call_usd: USD, issues: [issue], trial_in: null, sweep: false })
+  const base = (b, issue) => Object.assign({ version: 2, repo: 'o/r', repo_path: '/src/r', base: 'trunk', work_dir: b.work, run_stamp: '20260101T0900', lock_stamp: '20260101T0900', plan_base_sha: H('a'), plugin_root: pluginRoot, charter_raw: CHARTER, contracts: CONTRACTS, ask_early: true, sequential: false, parallel: false, accept_defaults: false, sync_only: false, call_usd: USD, cli_effort: 'xhigh', issues: [issue], trial_in: null, sweep: false })
   const issueArgs = o => Object.assign({ plan_comment_ids: [], plan_rev: null, plan_parts: null, branch: null, pr: null, pr_state: null, answers: [], plan_ready: null, base: null, stack_on: null, overlaps: null, fetch_base: false, sync_resolved: [], external: false, accepted_defaults: null, defaults_unconfirmed: false }, o)
   const ONE_ARGS = { n: 1, title: nasty, url: 'u1', plan_rev: 2, plan_parts: 3, answers: one.answers, accepted_defaults: 2 }
 
@@ -664,6 +664,10 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const st1 = b.load()
   check('start: two plan launchers, two running flows with shares, mode 0600', s1.status === 0 && s1.out.single === false && b.launchers().length === 2 && st1.flows.every(f => f.status === 'running' && f.share.usd === 30 && f.share.agents === 150 && f.share.minutes === 210) && s1.out.start.every(e => (statSync(e.launcher).mode & 0o777) === 0o600) && (statSync(b.state).mode & 0o777) === 0o600, [s1, st1.flows])
   check('start: no args in the output', !J(s1.out).includes('charter'), s1.out)
+  // #378: a state file with no cli_effort key gives null in the args
+  const nk = batch([one], {}, { cli_effort: undefined })
+  const nks = nk.start()
+  check('start: no cli_effort key gives cli_effort null', nks.status === 0 && (await argsOf(nks.out.start[0].launcher)).cli_effort === null, nks)
   for (const e of s1.out.start) {
     const text = read(e.launcher)
     const meta = new Function(`return ${text.split('\n')[0].replace('export const meta = ', '')}`)()
@@ -1036,6 +1040,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     '`#<n> → stopped: issue-read-failed (gh gave no issue:', 'run the item 3\n   privacy check on `<dir>` again', 'is a regular\n   file or does not exist',
     'When that line shows again, this is not a refusal of', 'exits non-zero with any other line',
     'Then run `chmod 600 <dir>/issue.json`', 'skip the issue as `issue-file-refused`, with the name',
+    'printf \'%s\\n\' "${CLAUDE_EFFORT:-}"', 'is not `low`, `medium`, `high`, `xhigh` or `max`', 'Print one line before the cost line: `Effort: <cli_effort> (from the CLI)', '`Effort: not known;', '  cli_effort: \'high\',', 'accept_defaults, call_usd, cli_effort, charter_file, contracts_file }`',
     '`{ mode, append_only, merge_allowed, max_agents, issues }`', 'A held issue is not an error', 'An issue with a `waits` line and no workflow result',
   ]
   const problems = text => RULES.filter(t => !text.includes(t)).concat(text.includes('<work_dir>/quest.js') ? ['copies quest.js'] : [], /quest_batch\.mjs"? next --state/.test(text) ? ['next as the start step'] : [])
