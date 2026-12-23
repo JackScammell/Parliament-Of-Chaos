@@ -13,7 +13,7 @@ set -uo pipefail
 CI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 W="$(mktemp -d)" || { echo "FAIL setup: mktemp"; exit 1; }
 trap 'rm -rf "$W"' EXIT
-WANT=62; RAN=0; FAILS=0
+WANT=66; RAN=0; FAILS=0
 bad() { FAILS=$((FAILS + 1)); echo "FAIL $1"; }
 
 # 1. Format pin: one RESULT_FMT line, single-quoted at column 0. Read as data, never run.
@@ -108,6 +108,10 @@ read -r rc p f s mode < "\$spec" || exit 99
 case "\$mode" in
   hang) echo \$\$ > "$W/hang.pid"; trap 'echo done > "$W/marker"' EXIT; trap 'exit 143' TERM
         echo "working in \$2"; while :; do sleep 0.25; done ;;
+  cnfok) echo "docker: command not found"; echo "x.sh: line 3: docker: not found"
+     IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
+     for x in \$sects; do echo "section \$x done"; done
+     printf "\$fmt\n" "\$p" "\$f" "\$s" 0 ;;
   nores) echo "plain line" ;;
   trail) IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
      for x in \$sects; do echo "section \$x done"; done
@@ -182,8 +186,15 @@ rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
 spec run "0 5 0 0 cnf"; runner "runner: a helper that does not exist" 1
 outhas "runner: command not found names the part" "FAIL part run: command not found"; last_not_clean "runner: command not found total"
 rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
+# 9b2. Output of a case with the words "command not found" but no "<file>: line <n>:" prefix is not a failure.
+spec run "0 5 0 0 cnfok"; runner "runner: command not found as case output" 0
+rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
+# 9b3. A part that runs past PART_SECONDS is stopped and fails.
+spec run "0 5 0 0 hang"; PART_SECONDS=1 runner "runner: a part over its time limit" 1
+outhas "runner: limit names the part" "FAIL part run: stopped after the limit of 1 s"; last_not_clean "runner: limit total"
+rm -f "$W"/spec.* "$W/marker" "$W/hang.pid"; spec default "0 5 0 0 ok"
 # 9c. The real file with --part: one part runs its own sections, with no set-up from another part.
-bash "$CI/trial_fixture.sh" --part report > "$W/real.out" 2>&1; RC=$?; OUT="$(cat "$W/real.out")"; LAST="$(printf '%s\n' "$OUT" | tail -n 1)"
+TRIAL_PORT_DIR="$W/real-ports" bash "$CI/trial_fixture.sh" --part report > "$W/real.out" 2>&1; RC=$?; OUT="$(cat "$W/real.out")"; LAST="$(printf '%s\n' "$OUT" | tail -n 1)"
 [ "$RC" -eq 0 ] || bad "real part: exit $RC, want 0"; RAN=$((RAN + 1))
 case "$LAST" in "trial fixture: passed="[1-9]*" failed=0 skipped="*) ;; *) bad "real part: last line [$LAST]";; esac; RAN=$((RAN + 1))
 outlacks "real part: no missing helper" "command not found"

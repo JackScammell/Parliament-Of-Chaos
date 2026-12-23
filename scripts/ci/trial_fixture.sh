@@ -32,8 +32,9 @@ PART_SCRIPT="${BASH_SOURCE[0]}"
 # bash 3.2: no associative arrays and no wait -n. All parts stay in the process group of the runner (no set -m).
 run_parts() {
   local D name rest i n=0 want got dup line rc why p f k tp=0 tf=0 tk=0 fails=0 live
-  local NM PD DN T0 SC sc
-  NM=(); PD=(); DN=(); T0=(); SC=()
+  local CNF_RE='^[^ :]+: line [0-9]+: .*: command not found$'
+  local NM PD DN T0 SC sc TO limit="${PART_SECONDS:-600}"
+  NM=(); PD=(); DN=(); T0=(); SC=(); TO=()
   # The table must name exactly the sect_ functions of this file (not of PART_SCRIPT), once each.
   want="$(grep -oE '^sect_[a-z_]+\(\)' "${BASH_SOURCE[0]}" | sed 's/()$//; s/^sect_//' | sort)"
   got="$(for p in $PARTS; do rest="${p#*:}"; printf '%s\n' ${rest//,/ }; done | sort)"
@@ -46,7 +47,7 @@ run_parts() {
   D="$(mktemp -d)" || return 1
   RUN_D="$D"
   for p in $PARTS; do
-    name="${p%%:*}"; NM[$n]="$name"; SC[$n]="${p#*:}"; DN[$n]=0; T0[$n]=$SECONDS
+    name="${p%%:*}"; NM[$n]="$name"; SC[$n]="${p#*:}"; DN[$n]=0; TO[$n]=0; T0[$n]=$SECONDS
     echo "part $name started"
     bash "$PART_SCRIPT" --part "$name" </dev/null >"$D/$name.log" 2>&1 & PD[$n]=$!
     RUN_PIDS="$RUN_PIDS ${PD[$n]}"
@@ -56,12 +57,18 @@ run_parts() {
   while [ "$live" -gt 0 ]; do
     i=0
     while [ "$i" -lt "$n" ]; do
+      # Time limit of one part (#375, PART_SECONDS, default 600 s): TERM at the limit, KILL 5 s later.
+      if [ "${DN[$i]}" = 0 ]; then
+        if [ "${TO[$i]}" = 0 ] && [ $((SECONDS - T0[i])) -gt "$limit" ]; then TO[$i]=$SECONDS; kill -TERM "${PD[$i]}" 2>/dev/null
+        elif [ "${TO[$i]}" != 0 ] && [ $((SECONDS - TO[i])) -gt 5 ]; then kill -KILL "${PD[$i]}" 2>/dev/null; fi
+      fi
       if [ "${DN[$i]}" = 0 ] && ! kill -0 "${PD[$i]}" 2>/dev/null; then
         name="${NM[$i]}"; wait "${PD[$i]}"; rc=$?; DN[$i]=1; live=$((live - 1))
         sed "s/^/[$name] /" "$D/$name.log"; RUN_PRINTED="$RUN_PRINTED $name"
         why=""; p=0; f=0; k=0
         line="$(tail -n 1 "$D/$name.log")"
         if [[ "$line" =~ $RESULT_RE ]]; then p="${BASH_REMATCH[1]}"; f="${BASH_REMATCH[2]}"; k="${BASH_REMATCH[3]}"; else why="no clean result line"; fi
+        if [ "${TO[$i]}" != 0 ]; then why="stopped after the limit of $limit s"; fi
         if [ -z "$why" ] && [ "$rc" -ne 0 ]; then why="exit $rc"; fi
         if [ -z "$why" ] && [ "$p" -eq 0 ]; then why="0 passed"; fi
         if [ -z "$why" ] && [ "$f" -ne 0 ]; then why="$f failed"; fi
@@ -71,8 +78,8 @@ run_parts() {
             grep -qxF "section $sc done" "$D/$name.log" || { why="section $sc did not run"; break; }
           done
         fi
-        # A call of a helper that no section of this part defines prints "command not found" and adds no case; that is a failure (#375).
-        if [ -z "$why" ] && grep -q ': command not found$' "$D/$name.log"; then why="command not found: $(grep -m 1 ': command not found$' "$D/$name.log")"; fi
+        # A call of a helper that no section of this part defines prints "<file>: line <n>: <name>: command not found" and adds no case; that is a failure (#375). Other lines with these words (output of a case) do not count.
+        if [ -z "$why" ] && grep -Eq "$CNF_RE" "$D/$name.log"; then why="command not found: $(grep -E -m 1 "$CNF_RE" "$D/$name.log")"; fi
         if [ -n "$why" ]; then
           echo "FAIL part $name: $why"; fails=$((fails + 1)); [ "$f" -eq 0 ] && f=1
         fi
