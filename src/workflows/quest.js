@@ -611,6 +611,41 @@ function readCorrections(raw, steps) {
 }
 function hostOk(h) { return /^[A-Za-z0-9._-]{1,253}$/.test(h) || /^\[[0-9A-Fa-f:.]+\]$/.test(h) }
 
+// The warning of a failed pictures step (#372). PICTURE_CODES maps each error code of
+// src/trial/pictures.sh (each finish error <code>) to a group; scripts/ci/quest_harness.mjs fails when
+// the two lists differ. Look up only the map's own keys: the note comes from an agent.
+const PICTURE_CODES = {
+  'repo-view': 'retry', 'read-pr': 'retry', 'read-user': 'retry', 'read-body': 'retry', 'read-comment': 'retry',
+  'release-create': 'retry', 'write-body': 'retry', 'write-comment': 'retry', 'mktemp': 'retry',
+  'head-mismatch': 'trial', 'run-mismatch': 'trial', 'no-markers': 'trial', 'no-run-dir': 'trial',
+  'not-a-run-dir': 'trial', 'no-trial-args': 'trial', 'no-report': 'trial',
+  'guard-rows': 'stop', 'guard-not-pass': 'stop', 'unsafe-trial-dir': 'stop',
+  'pr-not-ours': 'author', 'comment-not-on-pr': 'author',
+  'bad-repo': 'fault', 'bad-pr': 'fault', 'usage': 'fault'
+}
+// The command for a person to run by hand. Empty when the repository or the PR is not safe. Built only from
+// values that the script holds, never from an agent's note, and never through redact(): that hides the path.
+function picturesCommand(script, runDir, pr, repo) {
+  if (typeof script !== 'string' || typeof runDir !== 'string' || !script || !runDir) return ''
+  if (!/^[A-Za-z0-9._][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+$/.test(String(repo)) || !/^[1-9][0-9]*$/.test(String(pr))) return ''
+  return `bash ${shq(script)} publish ${shq(runDir)} ${pr} --repo ${shq(repo)}`
+}
+function picturesWarning(n, pr, note, command) {
+  const head = `#${n} trial pictures: ${note ? redact(String(note)).slice(0, 120) : 'no result'}`
+  const m = /PICTURES publish error ([A-Za-z0-9_-]+)/.exec(String(note || ''))
+  const group = !m ? 'retry' : Object.prototype.hasOwnProperty.call(PICTURE_CODES, m[1]) ? PICTURE_CODES[m[1]] : 'fault'
+  const prn = /^[1-9][0-9]*$/.test(String(pr)) ? String(pr) : '<pr>'
+  const sess = `Start a session in the repository folder, then run \`/chaos:trial ${prn} --post\`.`
+  switch (group) {
+    case 'retry':
+      return `${head}. The quest could not confirm that the pictures are in the pull request. Check the pull request, \`gh auth status\` and the network. ${command ? `To try again, run: ${command}` : sess}`
+    case 'trial': return `${head}. The script could not match these pictures to the pull request. ${sess}`
+    case 'stop': return `${head}. A safety check did not pass. Do not publish these pictures by hand.`
+    case 'author': return `${head}. The pull request or comment is not yours, so the script does not change it.`
+    default: return `${head}. The quest and the picture script do not agree. A second try gives the same error. Report this as a bug.`
+  }
+}
+
 // The announced refusal (section 4.4): one message for every refused host.
 function refusalAdvice(rows) {
   const out = []
@@ -1074,10 +1109,11 @@ const STAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/
 const TIMED_STAGES = ['plan', 'build', 'ship', 'bot', 'after']
 // The stage line (#142): the sentence that tells a stage agent to append the stage to the run log.
 // src/hooks/name_session.sh reads it (see its header comment). Empty when any value is not safe.
+// shq: one shell word in single quotes. A quote inside the text is closed, escaped and opened again.
+function shq(s) { return `'${String(s).replace(/'/g, "'\\''")}'` }
 function stageLogLine(dir, stamp, stage) {
   if (!TIMED_STAGES.includes(stage) || !/^\d{8}T\d{4}$/.test(String(stamp)) || typeof dir !== 'string' || !dir.startsWith('/')) return ''
-  const q = s => `'${String(s).replace(/'/g, "'\\''")}'`
-  return `Also run \`printf '%s\\n' ${q(stage)} >> ${q(`${dir}/run-${stamp}.log`)}\`.`
+  return `Also run \`printf '%s\\n' ${shq(stage)} >> ${shq(`${dir}/run-${stamp}.log`)}\`.`
 }
 function secs(stamp) {
   const m = STAMP.exec(String(stamp))
@@ -3363,7 +3399,7 @@ async function sweepStage() {
   // #171: the command sets sweep true for the first workflow of a batch only.
   if (A.sweep === false) return
   if (C.trial.mode !== 'full' || C.trial.screenshots !== 'release') return
-  const r = await call(`Run cd ${A.repo_path} && bash ${PICTURES_SH} sweep once (Bash timeout 600000). It deletes the trial screenshots of merged and closed PRs of ${A.repo}. Return ok true when its last line starts with "PICTURES sweep ok", and note = that last line. Change nothing else. ${NO_PUSH} ${ONE_STEP}`,
+  const r = await call(`Run bash ${PICTURES_SH} sweep --repo ${A.repo} once (Bash timeout 600000). It deletes the trial screenshots of merged and closed PRs of ${A.repo}. Return ok true when its last line starts with "PICTURES sweep ok", and note = that last line. Change nothing else. ${NO_PUSH} ${ONE_STEP}`,
   { label: 'trial: sweep', phase: 'Build', schema: S.ok, agentType: 'general-purpose', ...MECHANICS_OPTS })
   if (!r || !r.ok) warnings.push(`trial sweep: ${(r && r.note) ? redact(r.note).slice(0, 120) : 'no result'}`)
 }
@@ -3395,6 +3431,9 @@ When origin/${q.branchName} exists, compare the worktree HEAD with it: return ah
 // Set whenever the trial is active (the start-up check above).
 const ROOT = A.plugin_root || ''
 const TRIAL_SH = `${ROOT}/src/trial/trial.sh`
+// The prompts keep this path unquoted: it must match the permission rule
+// Bash(bash /<absolute plugin root>/src/trial/pictures.sh:*) in docs/quest.md. The quoted form
+// belongs only to picturesCommand(), the command for a person to run by hand.
 const PICTURES_SH = `${ROOT}/src/trial/pictures.sh`
 // The guard runs when the trial does: mode full, or mode checks with check commands (decision 2).
 function trialActive() { return C.trial.mode === 'full' || (C.trial.mode === 'checks' && C.checks.commands.length > 0) }
@@ -3970,9 +4009,9 @@ function hasShots(q) { return !!(q.trial && !q.trial.skipped && C.trial.mode ===
 async function picturesStep(q) {
   if (!hasShots(q) || !q.pr) return
   const r = await call(`${mechBrief(q)}
-Run bash ${PICTURES_SH} publish ${q.trial.run_dir} ${q.pr} (Bash timeout 600000). Return ok true when its last line starts with "PICTURES publish ok" or "PICTURES publish local", and note = that last line. Change nothing else.`,
+Run bash ${PICTURES_SH} publish ${q.trial.run_dir} ${q.pr} --repo ${A.repo} (Bash timeout 600000). Return ok true when its last line starts with "PICTURES publish ok" or "PICTURES publish local", and note = that last line. Change nothing else.`,
   qo(q, 'trial: pictures', { phase: q.stage === 'ship' ? 'Ship' : 'Bot', schema: S.ok, agentType: 'general-purpose', ...MECHANICS_OPTS }))
-  if (!r || !r.ok) warnings.push(`#${q.n} trial pictures: ${(r && r.note) ? redact(r.note).slice(0, 120) : 'no result'}`)
+  if (!r || !r.ok) warnings.push(picturesWarning(q.n, q.pr, r && r.note, picturesCommand(PICTURES_SH, q.trial.run_dir, q.pr, A.repo)))
 }
 // lead starts the step: a step number in a numbered prompt ('3b. Replace'), a word in prose ('Then replace').
 function trialBlockStep(q, lead) {
@@ -4297,7 +4336,7 @@ async function shipDraft(q, stop) {
   q.roundLimit = true
   if (block) {
     q.trialBlockHead = q.trial.head
-    try { await picturesStep(q) } catch (e) { warnings.push(`#${q.n} trial pictures: ${redact((e && e.message) || String(e)).slice(0, 120)}`) }
+    try { await picturesStep(q) } catch (e) { warnings.push(picturesWarning(q.n, q.pr, (e && e.message) || String(e), picturesCommand(PICTURES_SH, q.trial && q.trial.run_dir, q.pr, A.repo))) }
   }
   // pushed is the resolved SHA, the short read-back when the resolve fails, or the head at the round limit
   // when nothing was read back (then the stale test gets '' and a trial that ran is stale)
@@ -4930,7 +4969,7 @@ When head in its output is not ${q.head}, or fail or pending is above 0, or pass
 Merge PR #${q.pr} if it is safe. The expected head is ${q.head}.
 1. Check that the head SHA is still ${q.head} (else return head_changed true) and that the PR is mergeable.
 2. If the PR is behind origin/${q.base} or has conflicts, change nothing and return behind true.
-3. Else ${step3}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.${delPics ? `\n4. After a merge, run bash ${PICTURES_SH} delete ${q.pr} once; a failure is not a stop.` : ''}${putBlock ? `\n${POSTING_RULE}\nTrial block:\n${trialMarkdown(q.trial, C)}` : ''}`,
+3. Else ${step3}. If it fails because the head moved, return head_changed true. Never use --admin and never bypass branch protection.${delPics ? `\n4. After a merge, run bash ${PICTURES_SH} delete ${q.pr} --repo ${A.repo} once; a failure is not a stop.` : ''}${putBlock ? `\n${POSTING_RULE}\nTrial block:\n${trialMarkdown(q.trial, C)}` : ''}`,
     { label: L(q, 'after: merge'), phase: 'After', schema: S.merge, agentType: 'general-purpose' })
     if (!m) throw new Stop('merge-failed')
     if (m.closing_ok === false && !m.merged) return closingLost()
