@@ -429,6 +429,29 @@ screenshots.
   step that was wrong. Each step is asked once in a run. A refusal, or no proposal, sends the failed step to the
   fixer as before. The sync and after trials never correct a step. When a corrected step fails again (in the same
   round, in a later round, or after a resume), the quest stops with `trial-step-repeat`.
+- **Saved steps and step selection (#374).** In the first trial, the tester does each web step by hand, then saves a
+  small script for each step that passed and tests the scripts once (`docs/trial.md`, "Saved parts"). In a later
+  round, a fixed script runs the scripts that the trial-files step approved (by step id and file hash), the tester looks
+  at the pictures, and it does by hand only the steps that the script did not pass. The scribe gives each step a
+  `needs` list (the earlier steps that must run first).
+  - **Which steps run.** In a loop round after the first, the trial runs the steps that did not pass in the last
+    trial, the steps with a changed text, the steps that the fixer names in `trial_steps` and all steps that these
+    need. It runs all steps when the round is the first or the last round (round = cap), when the fixer gave no
+    answer, said `known: false` or named an unknown id, when the git file list holds a file that the fixer did not
+    report, when a `needs` field is missing or wrong, when the last trial gave no trusted verdict, when a floor
+    reviewer skips the round (#221), when more than half of the steps are selected, and when each other step has an
+    approved script (a second trial costs more than the replay). A correction of a wrong step (#370) runs a second
+    trial with the corrected steps, the steps that did not pass and their needs, also in round 1.
+  - **An empty selection.** All steps passed and the fix affects none: the trial runs the checks only, with no
+    app start. Each step shows its earlier result.
+  - **One full trial before a pass.** The trial result of a partial trial is `partial`: it never carries to a
+    docs-only head and never lets the quest merge. When the loop would pass and the last trial was partial or gave no
+    verdict, one trial of all steps runs on the head, then the trial-files step. The reviewers do not run again. A
+    failure goes to the fixer like any other finding. The loop result and the round log show the decision after this
+    trial.
+  - **Evidence.** The step table has a `Ran` column: `this round, script`, `this round, by hand` or
+    `run <k> on <7-character SHA>`. A partial trial says "Not all steps ran in this round." Only a pull request
+    block from a full trial can merge (`/chaos:quest-merge` reads that line).
 - **Refused.** When the guard refuses a setting, the quest stops with
   `trial-refused`. Before Ship, nothing was pushed; in the bot or after stage,
   the pull request stays open and is not merged. The result line names the hosts, and the
@@ -1405,7 +1428,8 @@ Each limit counts one run of the command. A local `--charter` file can change th
   `review.extra_angles`), the full panel, the panel choice, the trial runner or tester, the
   trial-files step, the diff and the fixer. With the default review contract (3 council
   angles and a panel of at most 5, `.claude/rules/review-contract.md`) and no
-  `review.extra_angles`, one round is 13 calls. Each extra angle adds one call. The quest
+  `review.extra_angles`, one round is 13 calls, and 15 in `trial.mode: full` (the final tester and its
+  files step, #374). Each extra angle adds one call. The quest
   limits (`budget.max_agents_per_quest`, `budget.max_usd_per_quest`) keep back one round.
   The run limits (`budget.max_agents`, `budget.max_usd`) keep back the same amount for each
   quest that runs at the time of the check, and at least one. A run-limit check can

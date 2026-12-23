@@ -130,7 +130,7 @@ export function readTrial(body) {
   let table = ''
   for (const line of lines) {
     if (line === '| Check | Result | Seconds |') table = 'check'
-    else if (line === '| Step | Action | Expect | Result |') table = 'step'
+    else if (line === '| Step | Action | Expect | Result |' || line === '| Step | Action | Expect | Result | Ran |') table = 'step' // #374: the Ran column
     else if (!line.startsWith('|')) table = ''
     else if (table && !line.startsWith('|---')) {
       const cells = line.split(/(?<!\\)\|/).slice(1, -1).map(c => c.trim())
@@ -138,9 +138,10 @@ export function readTrial(body) {
       if (table === 'check') {
         if (cells[cells.length - 2] !== 'pass') reasons.push(`trial check ${id} is not a pass`)
         if (cells[cells.length - 1] === '-') reasons.push(`trial check ${id} has no time (checks line unreadable)`)
-      } else if (cells[cells.length - 1] !== 'pass') reasons.push(`trial step ${id} is not a pass`)
+      } else if (cells[3] !== 'pass') reasons.push(`trial step ${id} is not a pass`)
     }
     if (line.startsWith('Flaky:')) reasons.push('flaky trial check')
+    if (line === 'Not all steps ran in this round.') reasons.push('trial: not all steps ran') // #374: only a full trial counts for a merge
   }
   return { status: reasons.length ? 'problem' : 'pass', head: carried || first, reasons }
 }
