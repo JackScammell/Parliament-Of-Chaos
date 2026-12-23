@@ -32,6 +32,7 @@ repository live in its **charter**, `.github/charter.yml`, which
 - [Accept a draft plan](#accept-a-draft-plan)
 - [A draft pull request at the build round limit](#a-draft-pull-request-at-the-build-round-limit)
 - [A second run continues](#a-second-run-continues)
+- [A stopped quest](#a-stopped-quest)
 - [Many issues in one run](#many-issues-in-one-run)
 - [Merge a batch](#merge-a-batch)
 - [Agent, cost and time limits](#agent-cost-and-time-limits)
@@ -978,6 +979,8 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `sync-needs-review` | `--sync-only` found a code conflict. A code conflict needs a bot round: run `/chaos:quest` again without `--sync-only`. Nothing was pushed. |
 | `unpushed-local` | `--sync-only` found local commits that were never pushed. Run `/chaos:quest` again without `--sync-only` to review and push the local commits. |
 | `no-open-pr` | `--sync-only` needs an open PR. |
+| `lock-lost` | The quest lock is gone or holds another run. Each workflow step that can write checks the lock first, and the quest stops at the first step that finds it lost (#376). Nothing more starts, and the worktree and the app are not touched, because they can belong to another run. Wait until no other run works on this issue, then run `/chaos:quest` again. See [A stopped quest](#a-stopped-quest). |
+| `merge-unpushed` | A merge commit of the base branch is in the worktree but not on GitHub (a step stopped after its commit). With a pull request, run `/chaos:quest` again: it reviews and pushes the commit. With no pull request yet, run it again: it builds and reviews on that branch, then opens the pull request. Do not reset the worktree. |
 | `sync-failed` | A sync result was not usable, or the worktree may hold an unpushed merge commit. Nothing is lost. Follow [Recover from `sync-failed`](#recover-from-sync-failed). |
 | `push-failed` | The push was rejected, or the new head is not on GitHub (for example, the remote moved). |
 | `diverged` | The local branch and the remote branch have both moved. |
@@ -1001,6 +1004,8 @@ on disk changed, or the lock is not the lock of run 1, while the quest waited fo
 quest posts no answers and does not relaunch. Run `/chaos:quest` again: the next run plans and asks again.
 
 ### Recover from `sync-failed`
+
+These steps are for `sync-failed` only. For `merge-unpushed`, do not reset: run `/chaos:quest <n>` again without `--sync-only`.
 
 Work in the worktree, not in your main checkout. Use the worktree path from the
 quest result. The default is `${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt`,
@@ -1151,10 +1156,24 @@ summary at the start of a run shows the start stage of each quest.
 The bot round count comes from GitHub, so a second run does not reset it. The
 issue folder is not timestamped, so a second run reuses it. A lock file in the
 folder stops two runs on one issue at the same time; a lock older than 12 hours
-counts as stale.
+counts as stale. The 12 hours count from the last checked step of the quest that holds the lock: each
+checked step refreshes the lock. See [A stopped quest](#a-stopped-quest).
 
 To answer open questions, reply on the issue (as an owner, member or
 collaborator) and run the command again. The capture stage reads the answers.
+
+## A stopped quest
+
+A quest can stop before it ends: the person stops the workflow, the session ends, or a step fails (#376).
+
+- Recommended: run `/chaos:quest <n>` again. It reads the state from GitHub and goes on from the branch, the pull request and the bot rounds.
+- A resume in `/workflows` (the `p` key) works only while the quest still holds its lock. The workflow checks the lock before each step that can write. When the lock is gone or belongs to another run, the quest stops with `lock-lost`. A resumed step posts no second comment: it looks for the comment that its first try posted, and uses it.
+- In a batch, always run the command again. The schedule of the batch is in the main session, not in the workflow, so a resume of one workflow does not go on with the others.
+- A killed session can leave its lock. Check that no other run works on the issue. Then remove `<dir>/lock`, or wait until the lock is 12 hours old.
+- In cloud and Remote Control sessions a workflow can continue by itself. The same lock check applies.
+- The command removes only its own lock: `bash <plugin root>/src/workflows/quest_lock.sh <dir> <stamp> --release` removes the lock only when it holds the stamp of the run.
+- A failed undo of a merge can leave a patch file `undo-<sha>-<n>.patch` in the issue folder. The undo saves uncommitted changes there before it resets, and the run warning names the file. Restore it with `git -C <worktree> apply <dir>/undo-<sha>-<n>.patch`. The cleanup removes the file with the issue folder after the pull request is merged or closed.
+- A person must run the real test of a resume: an agent cannot press `p` in `/workflows`. The steps are in the pull request of #376.
 
 ## Many issues in one run
 
@@ -1166,7 +1185,7 @@ collaborator) and run the command again. The capture stage reads the answers.
   pull request or a branch are in the same line as new issues. A quest starts after the quest before it has ended,
   merged or not. The plans of new issues still run first, all together, and an open pull request waits for them.
   A `--sequential` run takes the sum of the quest times, bot waits included. `budget.max_minutes` can stop the later
-  quests. All issues are locked at the start, and a lock older than 12 hours counts as stale. Do not start another
+  quests. All issues are locked at the start, and a lock older than 12 hours counts as stale (the 12 hours count from the last checked step of the quest that holds the lock; the lock of a quest that waits in the line is not refreshed). Do not start another
   run on the same issues while a long line runs. Split a very long list, or set `budget.max_minutes` below 720.
 - Append-only files do not count as shared. `CHANGELOG.md` (at any depth) is
   append-only by default, because the sync step joins two changelog edits safely.
@@ -1396,7 +1415,8 @@ each run. It needs `node` and git 2.40 or later.
 A new run does not use the old state file. It reads GitHub again and asks for each yes again. The pull
 requests that were merged count as merged, and the update commits of the old run count as reviewed. A
 killed session leaves its locks. The new run prints the path and text of each lock. Check that no other
-session runs, then remove the lock file, or wait for the 12 hours limit.
+session runs, then remove the lock file, or wait for the 12 hours limit. A resumed workflow of the killed
+session stops with `lock-lost` when the lock is gone, so it cannot run beside the new run.
 
 ## Agent, cost and time limits
 
@@ -2019,6 +2039,8 @@ that skips all permission checks.**
 | Bot waits and replies | `gh run list` (the run count command starts with variable values and a `gh pr view`, so in manual permission mode `Bash(gh run list:*)` does not cover it and the run can ask the person), `gh run watch`, `gh api` for reviews, review comments and the `resolveReviewThread` GraphQL call | `Bash(gh run list:*)`, `Bash(gh run watch:*)`, `Bash(gh api graphql:*)` |
 | After | `gh pr view` and `gh api` for the pull request head, changed-file count, file list and CI checks, `gh pr merge <pr> --<method> --match-head-commit <head>` | `Bash(gh pr view:*)`, `Bash(gh pr merge:*)` |
 | Merge a batch (`/chaos:quest-merge`) | `node <plugin>/src/workflows/quest_merge.mjs read\|approve\|step`, which runs `git` and `gh` itself, among them `gh pr edit --base`, `gh pr merge --match-head-commit` and `git push --force-with-lease` | `Bash(node /<absolute plugin root>/src/workflows/quest_merge.mjs read:*)`. `read` changes nothing on GitHub, but it fetches and writes a new `quest-merge-<run>.json` state file in a private folder. |
+| Lock check (#376: every checked agent step) | `bash '<plugin root>/src/workflows/quest_lock.sh' '<issue folder>' '<stamp>'`, alone or joined with `&&` in front of a `git` write or a `gh` write | `Bash(bash /<absolute plugin root>/src/workflows/quest_lock.sh:*)`. Pin the absolute path. A joined command needs this rule and the rule of its second command. |
+| Post-once read (#376) | `ME=$(gh api user --jq .login) SINCE='…' TEXT='…' gh api --paginate repos/<owner>/<repo>/issues/<n>/comments --jq '…'` | none: the command starts with variable values and uses `gh api`, so no narrow rule covers it, and manual permission mode asks the person |
 | Stage line (agents in plan, build, ship, bot and after) | `printf '%s\n' '<stage>' >> '<issue folder>/run-<stamp>.log'` (the stage for the session name) | none |
 | Quest log | `python3 <plugin>/src/workflows/quest_log.py extract …`, `python3 <plugin>/src/workflows/quest_log.py merge …`, `python3 <plugin>/src/workflows/quest_log.py recover …`, `python3 <plugin>/src/workflows/quest_log.py flags …`, `python3 <plugin>/src/workflows/quest_log.py render …`, `gh pr list`, `git -C <worktree> symbolic-ref`, `ls-remote`, `fetch origin` and `rev-list` (the person answers the `git -C` prompts), then `gh issue comment <n> --body-file` (also in the Plan stage row), and `gh pr comment <pr> --body-file` for a flagged quest (#298) | `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py render:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py extract:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py merge:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py recover:*)`, `Bash(python3 /<absolute plugin root>/src/workflows/quest_log.py flags:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs next:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs start:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs record:*)`, `Bash(node /<absolute plugin root>/src/workflows/quest_batch.mjs relaunch:*)`, `Bash(gh pr list:*)`, `Bash(gh issue comment:*)`, `Bash(gh pr comment:*)` |
 | Cleanup (main session) | `bash <plugin root>/src/workflows/quest_cleanup.sh …`, which runs `gh pr list`, `find`, `ls`, the lock write `( set -C; printf … > <lock> )` and `rm -f <lock>`, `git worktree list`, `git status`, `git rev-list`, `git rev-parse`, `git symbolic-ref`, `cat <lock>`, `git worktree remove`, `git worktree prune`, `git branch -d`/`-D` and `rm -rf <issue folder>` | `Bash(bash /<absolute plugin root>/src/workflows/quest_cleanup.sh:*)`: pin the rule to the absolute path, as for `trial.sh` |

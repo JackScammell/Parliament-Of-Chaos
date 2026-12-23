@@ -54,7 +54,7 @@ if (metaMatch) {
 check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
-const P = loadPure(['sharedPaths', 'nextPending', 'bumpVersion', 'conflictPlan', 'versionDiffOk', 'resolveOk', 'cleanMergeOk', 'DEFAULTS', 'CHARTER_KEYS', 'resolveCharter', 'loopDecision', 'lowOnly', 'matchesLimit', 'checkPaths', 'scopeLine', 'timeline', 'workOf', 'secs', 'stageLogLine', 'shq', 'picturesCommand', 'repoOk', 'picturesWarning', 'PICTURE_CODES', 'TIMED_STAGES', 'mergeDecision', 'botClass', 'trialVerdict', 'trialMarkdown', 'refusalAdvice', 'trialArgsText', 'botWaitRules', 'botRunsCommand', 'botRunsFilter', 'RUN_FAILED', 'rerunRefusal', 'draftRerunDue', 'notePost', 'waitNext', 'waitSliceCap', 'oldReview', 'oldWaitStep', 'OLD_REVIEW_WAITS', 'OLD_REVIEW_WAITS_MAX', 'OLD_WAIT_SECONDS', 'limitKey', 'argsBlock', 'logCode', 'logToken', 'logKey', 'logAgent', 'logReason', 'logStep', 'questStats', 'isSafeRelPath', 'groupQuests', 'reasonLine', 'isAppendOnly', 'redact', 'relFiles', 'wardFindings', 'wardTarget', 'findLimit', 'PLAN_DRAFT_MARK', 'trialModeBoolHint', 'fixScope', 'normPath', 'codeChange', 'scrubPaths', 'crashNotes', 'headCheck', 'isFullSha', 'fullShaForPrefix', 'SHORT_SHA', 'HEAD_READ', 'pushedHeadNote', 'staleHeadNote', 'CHECK_STATUSES', 'checkPassed', 'flakyIdx', 'checksWord', 'trialGateIn', 'ROUND_LIMIT_MARK', 'ROUND_LIMIT_END', 'roundLimitBanner', 'trialStale', 'readBackHead', 'wholeMinutes', 'draftTrialSuffix', 'UNREAD_HEAD_WARN', 'UNREAD_HEAD_LINE', 'STALE_HEAD_LINE', 'parseStash', 'stashDelta', 'stashDueSet', 'stashDueClear', 'callGroup', 'roundMix', 'mixCalls', 'mixUsd', 'limitHit', 'usageText', 'MECHANICS_OPTS', 'WAIT_OPTS', 'READ_OPTS', 'botRerunStep', 'AGENT_LIMIT', 'TOOL_RESERVE_MIN', 'TOOL_RESERVE_PER_QUEST', 'toolReserve', 'sameRev', 'ciCommand', 'ciState', 'ciWord', 'NO_GREEN_CI', 'CI_ENDED', 'validCorrections', 'sameScroll', 'guardSafe', 'validTrialIn', 'validParts', 'partPairs', 'trialPick', 'stepKey', 'gateStatus', 'fullPassOf'])
+const P = loadPure(['lockCommand', 'lockRule', 'postedCommand', 'postSince', 'undoCommand', 'schedArgsError', 'sharedPaths', 'nextPending', 'bumpVersion', 'conflictPlan', 'versionDiffOk', 'resolveOk', 'cleanMergeOk', 'DEFAULTS', 'CHARTER_KEYS', 'resolveCharter', 'loopDecision', 'lowOnly', 'matchesLimit', 'checkPaths', 'scopeLine', 'timeline', 'workOf', 'secs', 'stageLogLine', 'shq', 'picturesCommand', 'repoOk', 'picturesWarning', 'PICTURE_CODES', 'TIMED_STAGES', 'mergeDecision', 'botClass', 'trialVerdict', 'trialMarkdown', 'refusalAdvice', 'trialArgsText', 'botWaitRules', 'botRunsCommand', 'botRunsFilter', 'RUN_FAILED', 'rerunRefusal', 'draftRerunDue', 'notePost', 'waitNext', 'waitSliceCap', 'oldReview', 'oldWaitStep', 'OLD_REVIEW_WAITS', 'OLD_REVIEW_WAITS_MAX', 'OLD_WAIT_SECONDS', 'limitKey', 'argsBlock', 'logCode', 'logToken', 'logKey', 'logAgent', 'logReason', 'logStep', 'questStats', 'isSafeRelPath', 'groupQuests', 'reasonLine', 'isAppendOnly', 'redact', 'relFiles', 'wardFindings', 'wardTarget', 'findLimit', 'PLAN_DRAFT_MARK', 'trialModeBoolHint', 'fixScope', 'normPath', 'codeChange', 'scrubPaths', 'crashNotes', 'headCheck', 'isFullSha', 'fullShaForPrefix', 'SHORT_SHA', 'HEAD_READ', 'pushedHeadNote', 'staleHeadNote', 'CHECK_STATUSES', 'checkPassed', 'flakyIdx', 'checksWord', 'trialGateIn', 'ROUND_LIMIT_MARK', 'ROUND_LIMIT_END', 'roundLimitBanner', 'trialStale', 'readBackHead', 'wholeMinutes', 'draftTrialSuffix', 'UNREAD_HEAD_WARN', 'UNREAD_HEAD_LINE', 'STALE_HEAD_LINE', 'parseStash', 'stashDelta', 'stashDueSet', 'stashDueClear', 'callGroup', 'roundMix', 'mixCalls', 'mixUsd', 'limitHit', 'usageText', 'MECHANICS_OPTS', 'WAIT_OPTS', 'READ_OPTS', 'botRerunStep', 'AGENT_LIMIT', 'TOOL_RESERVE_MIN', 'TOOL_RESERVE_PER_QUEST', 'toolReserve', 'sameRev', 'ciCommand', 'ciState', 'ciWord', 'NO_GREEN_CI', 'CI_ENDED', 'validCorrections', 'sameScroll', 'guardSafe', 'validTrialIn', 'validParts', 'partPairs', 'trialPick', 'stepKey', 'gateStatus', 'fullPassOf'])
 
 // #370: a trial that gives no corrected count fails closed in mergeDecision. The older cases built their trial objects before that count existed,
 // so P.mergeDecision adds corrected: 0 when it is missing; P.mergeDecisionRaw keeps the input as it is.
@@ -1133,15 +1133,28 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
     throw new Error(`no fake answer for label ${label}`)
   }
   // #160: one sequence number for the start and the end of each call, so a test can order a start against an end.
+  // #376: a merge step that finds the branch current reports the real HEAD, which is the head that the quest last pushed (sync) or last checked
+  // (stack: merge). The stubs keep one fixed head, so this wrapper reads that head from the quest state through the test seam.
+  // A rule that sets exact_head true keeps its own head: the unpushed-merge cases.
+  let seam = null
   const agent = async (prompt, opts) => {
     calls.push({ label: opts.label, prompt, opts, seq: seq++ })
-    try { return await respond(opts.label, prompt) } finally { ends.push({ label: opts.label, seq: seq++ }) }
+    try {
+      const out = await respond(opts.label, prompt)
+      const m = /^#(\d+) (sync|stack): merge$/.exec(opts.label)
+      if (m && out && typeof out === 'object' && out.state === 'current' && out.exact_head !== true && seam) {
+        const q = seam.quests().find(x => x.n === Number(m[1]))
+        const known = q && (m[2] === 'sync' ? q.pushedHead : q.head)
+        if (known && /^[0-9a-f]{40}$/.test(known)) out.head = known
+      }
+      return out
+    } finally { ends.push({ label: opts.label, seq: seq++ }) }
   }
   const parallel = extra.parallelFn || (thunks => Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null))))
   const pipeline = (items, ...stages) => Promise.all(items.map(async (it, i) => { let r = it; for (const s of stages) r = await s(r, it, i); return r }))
   const args = Object.assign({
     version: 2, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
-    plugin_root: '/tmp/plugin', plan_base_sha: PBS, charter_raw: budgetDefault(charter), sequential: false, parallel: false, contracts: CC(),
+    plugin_root: '/tmp/plugin', lock_stamp: '20260101T0900', plan_base_sha: PBS, charter_raw: budgetDefault(charter), sequential: false, parallel: false, contracts: CC(),
     issues: issues.map(i => Object.assign({ title: `Issue ${i.n}`, url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, i)),
   }, extra, { main: undefined })
   const logs = []
@@ -1154,7 +1167,7 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   }
   Math.random = () => { throw new Error('Math.random() in the script') }
   try {
-    const res = await (extra.main || main)(args, agent, parallel, pipeline, m => { logs.push(String(m)); logAt.push(calls.length) }, () => {}, { total: null }, null)
+    const res = await (extra.main || mainMark(sm => { seam = sm }))(args, agent, parallel, pipeline, m => { logs.push(String(m)); logAt.push(calls.length) }, () => {}, { total: null }, null)
     // #320: the first start and the last end of the calls of quest n, plan calls left out.
     const ownLabel = (n, l) => l.startsWith(`#${n} `) && !/ plan/.test(l)
     const firstSeq = n => Math.min(...calls.filter(c => ownLabel(n, c.label)).map(c => c.seq))
@@ -1376,7 +1389,7 @@ const cases_ = [
     check('#291 an id that was not asked for is dropped; an id that the agent leaves out stays open', /raised #9/.test(pushOf(part)) && !/raised #11/.test(pushOf(part)) && (pushOf(part).match(/raised #\d/g) || []).length === 1, pushOf(part))
     const again = await base({ ticked: ['KL-1', 'KL-2'], raised: [{ id: 'KL-1', number: 9 }], limits, max_id: 2 })
     check('#291 the next run asks for the open id again, and only for that id', JSON.stringify((inputOf(again) || { followups: [] }).followups.map(f => f.id)) === '["KL-2"]', inputOf(again))
-    const noRoot = await run(RS, MERGE_KL, [[/bot: rebuild$/, { limits: [FU()], ticked: ['KL-1'], dropped: [], max_id: 1, round_limit: false, is_draft: false }]], { plugin_root: '' })
+    const noRoot = await run(RS, MERGE_KL, [[/bot: rebuild$/, { limits: [FU()], ticked: ['KL-1'], dropped: [], max_id: 1, round_limit: false, is_draft: false }]], { plugin_root: '', lock_stamp: undefined })
     check('#291 no plugin_root: one log line, no issue call, nothing raised', !noRoot.has(/follow-ups: raise$/) && noRoot.log.filter(l => /follow-up issues not raised: no plugin_root/.test(l)).length === 1, noRoot.log)
     const nul = await base({ ticked: ['KL-1'] }, [[/follow-ups: raise/, () => null]])
     check('#291 a null result: nothing raised and the quest goes on', nul.q(1).result === t.q(1).result && nul.has(/worktree$/), [nul.q(1).result, t.q(1).result])
@@ -1485,7 +1498,7 @@ const cases_ = [
     check('fallback: read-only tools only', fb && fb.prompt.includes('Use only Read, Grep and Glob'))
     check('fallback: recorded, result passes', JSON.stringify(r.q(1).fallbacks) === '[{"agent":"grumpy-security-nag","stage":"build","round":1}]' && !r.has(/build r2: /) && r.q(1).result === 'handed-over', r.q(1))
     check('fallback: result line and PR body say so', /Reviewer grumpy-security-nag fell back to general-purpose 1x\.$/.test(r.q(1).line) && /Reviewer fallbacks: Reviewer grumpy-security-nag/.test(r.find(/ ship$/).prompt), r.q(1).line)
-    const both = await run(ONE, {}, [[/build r1: grumpy-security-nag/, null]], { plugin_root: '' })
+    const both = await run(ONE, {}, [[/build r1: grumpy-security-nag/, null]], { plugin_root: '', lock_stamp: undefined })
     check('fallback null too: failed reviewer, another round runs', both.count(/build r1: grumpy-security-nag/) === 2 && both.has(/build r2: grumpy-security-nag$/))
     check('fallback: no plugin root -> names the role file', /agents\/grumpy-security-nag\.md of the Parliament of Chaos plugin/.test(both.find(/\(fallback\)$/).prompt))
     const two = await run(ONE, {}, [[/r1: grumpy-security-nag$/, null]])
@@ -2013,7 +2026,7 @@ jq -c "$jqf" "$STUB_PR"
     check('rerun path: the second wait looks after posted_at', wp[1].includes(`S="${PO}"`))
     // The wait prompt keeps the re-run comment text for the run search only, so the check is no POSTING_RULE text, not 'no sentinel'.
     check('wait prompts: no post rule, no post order, the --jq projection and the no-body rule', wp.every(t => !t.includes(POSTING_TEXT) && /Do not post anything/.test(t) && t.includes('Never print a review body or a comment body') && t.includes('never run gh pr comment, gh pr review, gh api -X POST/PATCH/PUT/DELETE or git push')))
-    check('rerun prompt: the comment exactly once, with the posting rule', (rp[0].prompt.match(/rerun-sentinel-134/g) || []).length === 1 && rp[0].prompt.includes(POSTING_TEXT))
+    check('rerun prompt: the comment exactly once, with the posting rule', (rp[0].prompt.match(/with exactly "\/?rerun-sentinel-134"/g) || []).length === 1 && rp[0].prompt.includes(POSTING_TEXT))
     for (const [n, x, why] of [['null', null, 'no result from the re-run step'], ['posted false', { posted: false }, 'the re-run comment was not posted']]) {
       const f = await run(ONE, C1, [[/bot wait 1$/, NR], [/bot rerun \d+$/, x]])
       check(`rerun ${n}: the log names the reason`, f.log.some(l => l.includes(`bot rerun: ${why}`)), f.log)
@@ -2380,7 +2393,7 @@ jq -c "$jqf" "$STUB_PR"
   }],
   ['trial mode off and mode checks with no commands: no trial agent, no guard line', async () => {
     for (const charter of [{ trial: { mode: 'off' }, checks: { commands: ['npm test'] } }, {}]) {
-      const r = await run(ONE, Object.assign({}, MERGE, charter))
+      const r = await run(ONE, Object.assign({}, MERGE, charter), [], { lock_stamp: undefined }) // the lock rule names trial.sh guard
       check(`trial ${JSON.stringify(charter)}: no trial agent`, !r.has(/trial|scribe/), r.calls.map(c => c.label))
       check(`trial ${JSON.stringify(charter)}: no guard line`, !/trial\.sh guard/.test(r.find(/build: implement$/).prompt) && !/trial\.sh guard/.test(r.find(/build r1: correctness$/).prompt))
       check(`trial ${JSON.stringify(charter)}: merged`, r.q(1).result === 'merged', r.q(1))
@@ -2817,7 +2830,7 @@ jq -c "$jqf" "$STUB_PR"
     check('guard error (runner): the prompt holds the guard-error rule', g1.find(/trial 1: runner$/).prompt.includes(G))
     const g4 = await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T }, [[/trial 1: tester$/, p => passReport(p, { guard: 'error', checks: [], steps: [], status_line: 'TRIAL guard error x' })]])
     check('guard error (tester): trial-guard-error and exactly one trial: down', g4.q(1).result === 'trial-guard-error' && g4.count(/trial: down$/) === 1, g4.q(1))
-    const nr = await run(ONE, CH, [], { plugin_root: '' })
+    const nr = await run(ONE, CH, [], { plugin_root: '', lock_stamp: undefined })
     check('no plugin root with an active trial: an error, no agent call', /no-plugin-root/.test(nr.res.error || '') && nr.calls.length === 0, nr.res)
     const PR = [{ n: 1, pr: 7, pr_state: 'OPEN', branch: 'issue-1-x' }]
     const up = await run(PR, CH, [[/worktree$/, { path: '/tmp/wt', head: H5, ahead: 2, behind: 0, diverged: false }]])
@@ -2884,7 +2897,7 @@ jq -c "$jqf" "$STUB_PR"
     const swImpl = sw.find(/build: implement$/)
     check('builder docs: a sentinel work rule appears once in the implement prompt', !!swImpl && swImpl.prompt.split(SENT).length === 2, swImpl && swImpl.label)
     check('builder docs: only the contract work rules reach the prompt', !!swImpl && CONTRACTS.build.work_rules.every(w => !swImpl.prompt.includes(w)), swImpl && swImpl.label)
-    const np = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]], { plugin_root: '' })
+    const np = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'docs' }]], { plugin_root: '', lock_stamp: undefined })
     check('builder docs: no plugin root -> names the role file', /agents\/doc-bard\.md of the Parliament of Chaos plugin/.test(np.find(/build: implement$/).prompt))
   }],
   ['builder: a resumed quest reads the kind back from the builder marker', async () => {
@@ -3834,9 +3847,9 @@ check('#154 normFile: a Windows absolute path keeps its basename only', normFile
 // A change to these prompts must be deliberate: record the fixtures again in the same commit.
 cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async () => {
   const dir = new URL('./fixtures/quest_prompts/', import.meta.url)
-  const shipOf = async c => { const r = await run(ONE, c); return r.has(/ ship$/) ? r.find(/ ship$/).prompt : '' }
+  const shipOf = async c => { const r = await run(ONE, c, [], { lock_stamp: undefined }); return r.has(/ ship$/) ? r.find(/ ship$/).prompt : '' }
   const planRej = [/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })]
-  const pd = await run(ONE, {}, [planRej])
+  const pd = await run(ONE, {}, [planRej], { lock_stamp: undefined })
   const got = {
     'ship_default.json': await shipOf({}),
     'ship_pr_draft.json': await shipOf({ pr: { draft: true } }),
@@ -3845,6 +3858,9 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     'ship_trial.json': await shipOf({ checks: { commands: ['npm test'] } }),
     'plan_draft.json': pd.has(/plan: draft$/) ? pd.find(/plan: draft$/).prompt : '',
   }
+  // #376: the ship prompt of a run with a lock stamp: the lock rule comes first, and the rest is the default ship prompt.
+  const lk = await run(ONE)
+  got['ship_lock.json'] = lk.has(/ ship$/) ? lk.find(/ ship$/).prompt : ''
   for (const [f, p] of Object.entries(got)) {
     let want = null
     try { want = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) } catch (e) { want = null }
@@ -7413,6 +7429,237 @@ cases_.push(['#345: the command text', async () => {
     check('#370 guardSafe: a backslash or a percent sign in an authority is refused', P.guardSafe('Open http://evil.example\\@localhost/x', [], []) === false && P.guardSafe('Open http://localhost%2f@evil.example/', [], []) === false && P.guardSafe('Open http://localhost:3000/a', [], []) === true)
     check('#370 sameScroll: other surface, preconditions or reason differ', !P.sameScroll({ surface: 'web', steps: [] }, { surface: 'api', steps: [] }) && !P.sameScroll({ preconditions: ['a'], steps: [] }, { preconditions: ['b'], steps: [] }) && !P.sameScroll({ no_steps_reason: 'a', steps: [] }, { no_steps_reason: 'b', steps: [] }))
     check('#370 the saved reason with an address is hidden', P.guardSafe('see postgres://db.example:5432/x', [], []) === false && P.guardSafe('plain reason', [], []) === true)
+  }])
+}
+
+
+// ---------- #376: the lock check, post once, merge-unpushed, the safe undo ----------
+{
+  const { mkdtempSync, mkdirSync, writeFileSync, existsSync, statSync, utimesSync, readdirSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const ST = '20260101T0900'
+  const LOCK_SH = fileURLToPath(new URL('../../src/workflows/quest_lock.sh', import.meta.url))
+  const lockSh = (...a) => spawnSync('bash', [LOCK_SH, ...a], { encoding: 'utf8' })
+  // Labels of the steps that write nothing: no lock rule and no lock_lost in their schema. Every other quest call has both.
+  const READ_ONLY = /(: resolve head|: panel|trial: head|trial: read scroll|trial \d+: files|stash: final|: triage|stack: parent|after: merge check)$|r\d+: grumpy-/
+  const lockCmd = P.lockCommand('/tmp/plugin', '/tmp/cq/issue-1', ST)
+  const SO376 = { n: 2, pr: 50, branch: 'issue-2-parent', head: H9, shared: ['src/a.js'] }
+  const STK376 = [{ n: 1, base: 'issue-2-parent', stack_on: SO376, plan_comment_ids: [5] }]
+  const FC376 = Object.assign({ checks: { commands: ['npm test'] }, trial: FULL_T }, MERGE)
+  const gapRej = [/build r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${k}`, where: { file: 'src/a.js', line: k + 10 } }] })]
+  const CAP2 = { contracts: CC(c => { c.review.loop.max_rounds = 2 }) }
+  // One scenario for each place: the extra rules come first, so they win over the default answers.
+  const SC = {
+    one: rules => run(ONE, {}, rules),
+    merge: rules => run(ONE, MERGE, rules),
+    botfix: rules => run(ONE, MERGE, rules.concat(ALL_FIX)),
+    full: rules => run(ONE, FC376, rules),
+    checks: rules => run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE), rules),
+    sync: rules => runS(RES370, {}, rules.concat([onceSync(SYM)])),
+    stack: rules => run(STK376, {}, rules.concat([[/stack: merge$/, STM({ from_base: ['src/z.js'] })]]), { stop_after: 'ship' }),
+    draft: rules => run(ONE, {}, rules.concat([gapRej]), CAP2),
+  }
+
+  cases_.push(['#376 quest_lock.sh in a real shell', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'quest-lock-'))
+    const dir = join(root, "a b'c")
+    mkdirSync(dir)
+    const lock = join(dir, 'lock')
+    check('lock sh: no lock fails and makes no lock', lockSh(dir, ST).status === 1 && !existsSync(lock))
+    writeFileSync(lock, `${ST}\n`)
+    utimesSync(lock, 1000, 1000)
+    check('lock sh: the own stamp passes and refreshes the age', lockSh(dir, ST).status === 0 && statSync(lock).mtimeMs > 1e12)
+    check('lock sh: another stamp fails', lockSh(dir, '20260101T0901').status === 1)
+    writeFileSync(lock, '')
+    check('lock sh: an empty lock fails', lockSh(dir, ST).status === 1)
+    writeFileSync(lock, 'x\n')
+    check('lock sh: --release keeps another stamp', lockSh(dir, ST, '--release').status === 0 && existsSync(lock))
+    writeFileSync(lock, `${ST}\n`)
+    check('lock sh: --release removes the own lock', lockSh(dir, ST, '--release').status === 0 && !existsSync(lock))
+    check('lock sh: --release with no lock is no error', lockSh(dir, ST, '--release').status === 0)
+    check('lock sh: bad arguments exit 2', lockSh(dir).status === 2 && lockSh(dir, 'bad').status === 2 && lockSh(dir, ST, '--other').status === 2 && lockSh('', ST).status === 2)
+    const md = readFileSync(new URL('../../commands/quest.md', import.meta.url), 'utf8')
+    check('lock sh: commands/quest.md releases with the script in the four places', (md.match(/quest_lock\.sh" <dir> <(?:lock|run-1) stamp> --release/g) || []).length >= 4 && !/run `rm -f <lock>`/.test(md))
+    check('lock sh: lockCommand quotes each value', P.lockCommand('/p', "/d x/it's", ST) === `bash '/p/src/workflows/quest_lock.sh' '/d x/it'\\''s' '${ST}'`, P.lockCommand('/p', "/d x/it's", ST))
+  }])
+
+  cases_.push(['#376 every quest call holds the lock rule, except a read-only step', async () => {
+    for (const [name, go] of Object.entries(SC)) {
+      const r = await go([])
+      const q = r.calls.filter(c => typeof c.opts.quest === 'number')
+      const bad = q.filter(c => {
+        const lost = !!(c.opts.schema && c.opts.schema.properties && c.opts.schema.properties.lock_lost)
+        return READ_ONLY.test(c.label) ? (c.prompt.includes('quest_lock.sh') || lost) : !(c.prompt.includes(lockCmd) && lost)
+      }).map(c => c.label)
+      check(`#376 lock rule (${name}): each call has the rule or is on the read-only list`, q.length > 3 && bad.length === 0, bad)
+    }
+    const sw = await SC.full([])
+    check('#376 lock rule: trial: sweep is no quest call and has no rule', sw.has(/trial: sweep$/) && !sw.find(/trial: sweep$/).prompt.includes('quest_lock.sh'))
+    const sp = (await SC.merge([])).find(/ ship$/).prompt
+    check('#376 lock rule: it lists the git and gh writes and the Skill case', /git commit, git merge \(also --abort\), git checkout, git pull, git worktree add, git reset and git push/.test(sp) && sp.includes('(gh pr, gh issue, gh api), trial.sh guard, trial.sh up, trial.sh down and pictures.sh') && /A Skill call cannot be joined/.test(sp))
+  }])
+
+  cases_.push(['#376 a lost lock stops the quest at the first checked step', async () => {
+    const table = [
+      [/plan: planner$/, 'one'], [/plan r1: correctness$/, 'one'], [/plan: post$/, 'one'],
+      [/build: implement$/, 'one'], [/build r1: diff$/, 'one'], [/build r1: correctness$/, 'one'], [/build r1: tests$/, 'one'],
+      [/build: scribe$/, 'full'], [/trial 1: tester$/, 'full'], [/trial 1: runner$/, 'checks'],
+      [/ ship$/, 'one'], [/ship: draft$/, 'draft'],
+      [/bot wait 1$/, 'one'], [/bot read 1$/, 'one'], [/after: hand over$/, 'one'], [/after: merge$/, 'merge'],
+      [/bot r1: push$/, 'botfix'], [/bot fix r1$/, 'botfix'], [/sync: merge$/, 'sync'], [/stack: merge$/, 'stack'],
+    ]
+    for (const [re, sc] of table) {
+      const r = await SC[sc]([[re, { lock_lost: true }]])
+      const hit = r.calls.find(c => re.test(c.label))
+      const after = hit ? r.calls.filter(c => c.seq > r.endSeq(re)) : [hit]
+      check(`#376 lost lock at ${re}: the result is lock-lost with the next step`, !!hit && r.q(1).result === 'lock-lost' && r.q(1).stop_reason === 'lock-lost' && r.q(1).line.includes('The quest lock is gone or belongs to another run. Wait until no other run works on this issue, then run /chaos:quest again.'), [r.q(1).result, r.q(1).line])
+      check(`#376 lost lock at ${re}: no call after it, no trial: down, no unpushed note`, after.length === 0 && !r.has(/trial: down$/) && !r.has(/stash: final$/) && (r.q(1).log || {}).unpushed_fixes === false && !/unpushed local commits/.test(r.q(1).line), [after.map(c => c && c.label), r.has(/trial: down$/), r.has(/stash: final$/), (r.q(1).log || {}).unpushed_fixes, r.q(1).line])
+    }
+    // A read-only step cannot lose the lock itself, but it starts no agent once the lock is lost.
+    const ro = await SC.one([[/build r1: correctness$/, { lock_lost: true }]])
+    check('#376 lost lock: the parliament reviewers of the same round do not change the result', ro.q(1).result === 'lock-lost')
+  }])
+
+  cases_.push(['#376 a resume gives the same prompts; lock_stamp absent or malformed', async () => {
+    const a = await SC.botfix([])
+    const b = await SC.botfix([])
+    check('#376 resume: two runs with the same saved results send identical prompts', JSON.stringify(a.calls.map(c => [c.label, c.prompt])) === JSON.stringify(b.calls.map(c => [c.label, c.prompt])))
+    const none = await run(ONE, {}, [], { lock_stamp: undefined })
+    check('#376 lock_stamp absent: one warning and no check', none.res.warnings.filter(w => /does not check its lock/.test(w)).length === 1 && !none.calls.some(c => c.prompt.includes('quest_lock.sh')) && none.q(1).result === 'handed-over', none.res.warnings)
+    for (const bad of ['x', '2026-01-01', 5, null, '20260101T09000']) {
+      const r = await run(ONE, {}, [], { lock_stamp: bad })
+      check(`#376 lock_stamp ${JSON.stringify(bad)}: an args error and no agent`, /lock_stamp must be a stamp \(YYYYMMDDTHHMM\)/.test(r.res.error || '') && r.calls.length === 0, r.res.error)
+    }
+    const np = await run(ONE, {}, [], { plugin_root: '' })
+    check('#376 lock_stamp without plugin_root: an args error and no agent', /lock_stamp needs plugin_root/.test(np.res.error || '') && np.calls.length === 0, np.res.error)
+  }])
+
+  cases_.push(['#376 postedCommand and postSince', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'quest-posted-'))
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    const pages = join(root, 'pages')
+    mkdirSync(pages)
+    writeFileSync(join(bin, 'gh'), '#!/usr/bin/env bash\nif [ "$1" = api ] && [ "$2" = user ]; then echo me; exit 0; fi\nfor f in "$PAGES"/page*.json; do jq -r "$5" "$f"; done\n', { mode: 0o755 })
+    const c = (id, login, at, body) => ({ id, user: { login }, created_at: at, html_url: `u${id}`, body })
+    const HOSTILE = "x'$(id)\"`$HOME"
+    writeFileSync(join(pages, 'page1.json'), JSON.stringify([
+      c(1, 'me', '2026-01-01T10:01:00Z', '/council'), c(2, 'other', '2026-01-01T10:02:00Z', '/council'), c(3, 'me', '2025-12-31T10:00:00Z', '/council'),
+      c(4, 'me', '2026-01-01T10:05:00Z', '/council --force')]))
+    writeFileSync(join(pages, 'page2.json'), JSON.stringify([
+      c(5, 'me', '2026-01-01T10:06:00Z', '<!-- chaos:quest plan rev=3 parts=3 -->\n**Plan**'), c(6, 'me', '2026-01-01T10:07:00Z', '## Technical detail (part 1 of 3)\nx'),
+      c(7, 'me', '2026-01-01T10:08:00Z', HOSTILE), c(8, 'me', '2026-01-01T10:09:00Z', '<!-- chaos:quest plan-draft rev=2 parts=1 -->\nd')]))
+    const found = (kind, text) => {
+      const cmd = P.postedCommand({ repo: 'o/r', number: 5, since: '2026-01-01T10:00:00Z', kind, text })
+      const r = spawnSync('bash', ['-c', cmd], { encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin:/opt/homebrew/bin`, PAGES: pages, HOME: '/nonexistent' } })
+      return r.stdout.split('\n').filter(Boolean).map(l => l.split('\t')[0]).join(',')
+    }
+    check('posted: exact finds the own newer comment only (not another user, an older one, or --force)', found('exact', '/council') === '1')
+    check('posted: exact with --force finds only the forced one', found('exact', '/council --force') === '4')
+    check('posted: prefix of comment 1, page 2', found('prefix', '<!-- chaos:quest plan rev=') === '5')
+    check('posted: prefix of the draft marker', found('prefix', '<!-- chaos:quest plan-draft rev=') === '8')
+    check('posted: prefix of a Technical detail part', found('prefix', '## Technical detail (part ') === '6')
+    check('posted: text with a quote, $ and $(id) stays data', found('exact', HOSTILE) === '7')
+    const line = spawnSync('bash', ['-c', P.postedCommand({ repo: 'o/r', number: 5, since: '2026-01-01T10:00:00Z', kind: 'prefix', text: '## Technical detail (part ' })], { encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin:/opt/homebrew/bin`, PAGES: pages } }).stdout.trim().split('\t')
+    check('posted: it prints id, created_at, url and the first line', line.length === 4 && line[1] === '2026-01-01T10:07:00Z' && line[2] === 'u6' && line[3].startsWith('## Technical detail'), line)
+    check('posted: a bad repo, number, since or kind gives no command', ['x', 0, 5.5].every(n => P.postedCommand({ repo: 'o/r', number: n, since: '2026-01-01T10:00:00Z', kind: 'exact', text: 'a' }) === '') && P.postedCommand({ repo: 'o r', number: 5, since: '2026-01-01T10:00:00Z', kind: 'exact', text: 'a' }) === '' && P.postedCommand({ repo: 'o/r', number: 5, since: 'x$(id)', kind: 'exact', text: 'a' }) === '' && P.postedCommand({ repo: 'o/r', number: 5, since: '2026-01-01T10:00:00Z', kind: 'any', text: 'a' }) === '')
+    const SI = '2026-01-01T09:30:00Z'
+    check('since: the later of the last stamp and the last post', P.postSince({ lastStamp: SI, lastPost: '2026-01-01T09:00:00Z', runStamp: '20260101T0800' }) === SI && P.postSince({ lastStamp: SI, lastPost: '2026-01-01T09:45:00Z', runStamp: '20260101T0800' }) === '2026-01-01T09:45:00Z')
+    check('since: a bad last post is not used; with neither, the run stamp', P.postSince({ lastStamp: SI, lastPost: 'x$(id)', runStamp: '20260101T0800' }) === SI && P.postSince({ lastStamp: null, lastPost: null, runStamp: '20260101T0800' }) === '2026-01-01T08:00:00Z' && P.postSince({ lastStamp: null, lastPost: null, runStamp: 'bad' }) === '')
+    // Through the workflow: the plan post step takes its since from the accepted end time of the last step, never from a stamp in a far year.
+    const T = (a, b) => ({ started_at: `2026-01-01T${a}Z`, at: `2026-01-01T${b}Z` })
+    const okPlan = await run(ONE, {}, [[/plan: planner$/, Object.assign({ files: ['src/a.js'], open_questions: 0, kind: 'code' }, T('09:10:00', '09:20:00'))]])
+    check('since: the plan post prompt uses the end time of the last accepted step', okPlan.find(/plan: post$/).prompt.includes("SINCE='2026-01-01T09:20:00Z'"), okPlan.find(/plan: post$/).prompt.slice(-900))
+    const farPlan = await run(ONE, {}, [[/plan: planner$/, { files: ['src/a.js'], open_questions: 0, kind: 'code', started_at: '2099-01-01T09:10:00Z', at: '2099-01-01T09:20:00Z' }]])
+    check('since: a stamp in a far year is not used; the run stamp is', farPlan.find(/plan: post$/).prompt.includes("SINCE='2026-01-01T09:00:00Z'"))
+    const pp = okPlan.find(/plan: post$/).prompt
+    check('post once: the plan post asks for the comments of the earlier try, by prefix and by part number', pp.includes("TEXT='<!-- chaos:quest plan rev='") && pp.includes("TEXT='## Technical detail (part '") && /match the comments by part number: edit a part that differs and post only the parts that are missing/.test(pp))
+  }])
+
+  cases_.push(['#376 the push and reply prompts hold the post-once rules', async () => {
+    const bf = await SC.botfix([])
+    const bp = bf.find(/bot r1: push$/).prompt
+    check('post once: the bot push prompt has the push rule with both comment texts and the reply rule', /Post once, push rule: before the push, compare git ls-remote/.test(bp) && bp.includes("TEXT='/council'") && bp.includes("TEXT='/council --force'") && bp.includes('Reply once: before you reply on a thread'), bp.slice(-1500))
+    const rr = await run(RES370, {}, [[/bot read \d+$/, bot(k => (k === 1 ? 'REJECT' : 'APPROVE'), k => (k === 1 ? [BF('Problem one', 'medium')] : []))], [/triage$/, triageAll('limit')]])
+    const rl = rr.calls.find(c => /bot r1: reply$/.test(c.label))
+    check('post once: the reply on a Known limit reads the thread first', !rl || /Reply once: before you reply on a thread/.test(rl.prompt), rr.calls.map(c => c.label))
+    const un = await run(RES370, {}, [[/worktree$/, { path: '/tmp/wt', head: H1, ahead: 1, behind: 0, diverged: false, stash: [] }]])
+    check('post once: the push of unpushed commits has the push rule', un.has(/bot: push unpushed$/) && /Post once, push rule/.test(un.find(/bot: push unpushed$/).prompt) && un.find(/bot: push unpushed$/).prompt.includes("TEXT='/council'"), un.calls.map(c => c.label))
+    const sy = await SC.sync([])
+    check('post once: the sync push has the push rule', sy.has(/sync: push$/) && /Post once, push rule/.test(sy.find(/sync: push$/).prompt))
+  }])
+
+  cases_.push(['#376 a merge commit that no push covers stops the quest', async () => {
+    const odd = { state: 'current', head: H5, exact_head: true }
+    const r = await runS(RES370, {}, [[/sync: merge$/, odd]])
+    check('merge-unpushed: sync: merge finds the branch current with another head', r.q(1).result === 'merge-unpushed' && !r.has(/sync: push$/) && !r.has(/bot rerun/) && r.q(1).line.includes('A merge commit is in the worktree but not on GitHub. Run /chaos:quest again to review and push it.'), [r.q(1).result, r.q(1).line])
+    const st = await run(STK376, {}, [[/stack: merge$/, odd]], { stop_after: 'ship' })
+    check('merge-unpushed: stack: merge with no pull request has its own next step, and no ship', st.q(1).result === 'merge-unpushed' && !st.has(/ ship$/) && st.q(1).line.includes('A merge commit is only on the local branch. Run /chaos:quest again: it builds and reviews on that branch, then opens the PR.'), [st.q(1).result, st.q(1).line])
+    const sp = await run([{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x', base: 'issue-2-parent', stack_on: SO376 }], {}, botRules([[/stack: merge$/, odd]]))
+    check('merge-unpushed: stack: merge with a pull request gives the PR text', sp.has(/stack: merge$/) && sp.q(1).result === 'merge-unpushed' && !sp.has(/bot r\d+: push$/) && sp.q(1).line.includes('A merge commit is in the worktree but not on GitHub.'), sp.q(1).line)
+    const short = await runS(RES370, {}, [[/sync: merge$/, { state: 'current', head: 'abc1234', exact_head: true }]])
+    check('merge-unpushed: a short head keeps the old behaviour', short.q(1).result !== 'merge-unpushed', short.q(1).result)
+    const same = await runS(RES370, {}, [])
+    check('merge-unpushed: the same head is current', same.q(1).result !== 'merge-unpushed', same.q(1).result)
+    check('merge-unpushed: NEXT text and the stop reason are in the docs', readFileSync(new URL('../../docs/quest.md', import.meta.url), 'utf8').includes('| `merge-unpushed` |') && readFileSync(new URL('../../docs/quest.md', import.meta.url), 'utf8').includes('| `lock-lost` |'))
+  }])
+
+  cases_.push(['#376 the undo command in a scratch git repository', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'quest-undo-'))
+    const wt = join(root, 'wt')
+    const dir = join(root, 'issue')
+    mkdirSync(wt)
+    mkdirSync(dir)
+    const g = (...a) => spawnSync('git', ['-C', wt, '-c', 'user.name=t', '-c', 'user.email=t@e.test', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' })
+    const rev = x => g('rev-parse', x).stdout.trim()
+    const commit = (f, text, msg) => { writeFileSync(join(wt, f), text); g('add', '-A'); g('commit', '-q', '-m', msg); return rev('HEAD') }
+    g('init', '-q', '-b', 'main')
+    const A = commit('a.txt', 'a\n', 'a')
+    g('checkout', '-q', '-b', 'base')
+    const B = commit('b.txt', 'b\n', 'b')
+    g('checkout', '-q', '-b', 'other', A)
+    const D = commit('d.txt', 'd\n', 'd')
+    g('checkout', '-q', 'main')
+    const undo = (o = {}) => spawnSync('bash', ['-c', P.undoCommand(Object.assign({ lock: 'true', wt, dir, oldHead: A, baseSha: B }, o))], { encoding: 'utf8' })
+    const patches = () => readdirSync(dir).filter(f => f.endsWith('.patch'))
+    // An own merge commit is undone.
+    g('merge', '--no-ff', '-q', '-m', 'merge', B)
+    check('undo: our own merge of old head and base_sha is undone', rev('HEAD') !== A && undo().status === 0 && rev('HEAD') === A && patches().length === 0)
+    // A foreign commit stays.
+    const C = commit('c.txt', 'c\n', 'c')
+    const f1 = undo()
+    check('undo: a foreign commit stays (exit 4)', f1.status === 4 && rev('HEAD') === C, f1)
+    g('reset', '-q', '--hard', A)
+    // A foreign merge with the same first parent stays.
+    g('merge', '--no-ff', '-q', '-m', 'foreign', D)
+    const M = rev('HEAD')
+    const f2 = undo()
+    check('undo: a foreign merge with the same first parent stays (exit 4)', f2.status === 4 && rev('HEAD') === M, f2)
+    check('undo: with no base_sha only the first case counts', undo({ baseSha: '' }).status === 4 && rev('HEAD') === M)
+    g('reset', '-q', '--hard', A)
+    // Uncommitted changes go into the patch file first.
+    writeFileSync(join(wt, 'a.txt'), 'changed\n')
+    const u1 = undo()
+    check('undo: uncommitted changes are saved to a patch file, and the reset runs', u1.status === 0 && new RegExp(`^saved undo-${A.slice(0, 12)}-1\\.patch$`, 'm').test(u1.stdout) && patches().length === 1 && statSync(join(dir, patches()[0])).size > 0 && rev('HEAD') === A && g('status', '--porcelain').stdout === '', [u1, patches()])
+    writeFileSync(join(wt, 'a.txt'), 'changed again\n')
+    check('undo: a second patch gets the next number', undo().stdout.includes('-2.patch') && patches().length === 2)
+    // A failed patch write changes nothing.
+    writeFileSync(join(wt, 'a.txt'), 'keep me\n')
+    const f3 = undo({ dir: join(root, 'no-such-folder') })
+    check('undo: a failed patch write changes nothing (exit 5)', f3.status === 5 && g('status', '--porcelain').stdout.includes('a.txt') && rev('HEAD') === A, f3)
+    // A lost lock changes nothing.
+    const f4 = undo({ lock: 'false' })
+    check('undo: a lost lock changes nothing (exit 3)', f4.status === 3 && g('status', '--porcelain').stdout.includes('a.txt'), f4)
+    // The quest side: a saved patch name of the exact form gives one run warning; any other name gives none.
+    const OFF = { trial: { mode: 'off' }, checks: { commands: ['npm test'] } }
+    const undoRule = saved => [/sync: undo$/, p => ({ head: (p.match(/reset --hard ([0-9a-f]{40})/) || [])[1], clean: true, saved })]
+    const ru = await runS(RES370, OFF, [[/sync: merge$/, SYM], [/sync: checks$/, { failed: ['npm test'] }], undoRule(`undo-${H1.slice(0, 12)}-1.patch`)])
+    check('undo: the run warning names the saved patch file', ru.q(1).result === 'sync-checks-failed' && ru.res.warnings.includes(`#1: uncommitted changes were saved to undo-${H1.slice(0, 12)}-1.patch in the issue folder before the undo`), [ru.q(1).result, ru.res.warnings])
+    const rh = await runS(RES370, OFF, [[/sync: merge$/, SYM], [/sync: checks$/, { failed: ['npm test'] }], undoRule('../../x.patch')])
+    check('undo: a patch name of another form gives no warning', rh.q(1).result === 'sync-checks-failed' && !rh.res.warnings.some(w => /saved to/.test(w)), rh.res.warnings)
+    const up = ru.find(/sync: undo$/).prompt
+    check('undo: the prompt holds the script and the old head, and the merge abort and reset are inside the script', up.includes('merge --abort') && up.includes('reset --hard') && up.includes(H1) && up.includes(H9) && up.includes('quest_lock.sh'))
   }])
 }
 
