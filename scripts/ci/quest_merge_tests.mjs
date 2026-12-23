@@ -336,12 +336,17 @@ function reasonTables() {
     ['skipped, other', trialOf({ skipped: true, skip_reason: 'off' }), 'skipped', 1],
     ['flaky', trialOf(trialEv({ summary: 'checks 1/1 pass (1 flaky: check 1)', checks: [{ i: 1, status: 'flaky', seconds: 4 }] })), 'problem', 2],
     ['- seconds', trialOf(trialEv({ checks: [{ i: 1, status: 'pass', seconds: null }] })), 'problem', 1],
+    // #374: the Ran column, and a partial trial (only a full trial counts for a merge).
+    ['5 columns, all pass', trialOf(trialEv({ steps: [{ id: 'S1', action: 'a|b', expect: 'e', result: 'pass', ran: 'now', by: 'script' }, { id: 'S2', action: 'a', expect: 'e', result: 'pass', ran: 'now' }] })), 'pass', 0],
+    ['5 columns, a fail step', trialOf(trialEv({ steps: [{ id: 'S1', action: 'a', expect: 'e', result: 'fail', ran: 'earlier', run: 2, head: 'abc1234' }] })), 'problem', 1],
+    ['partial', trialOf(trialEv({ partial: true, steps: [{ id: 'S1', action: 'a', expect: 'e', result: 'pass', ran: 'now' }, { id: 'S2', action: 'a', expect: 'e', result: 'pass', ran: 'earlier', run: 1, head: 'abc1234' }] })), 'problem', 1],
     // #370: a corrected step needs a person by name, also in a skipped trial.
     ['corrected step', trialOf({ ...corrected, ...trialEv({ steps: [{ id: 'S1', action: 'a', expect: 'e', result: 'pass' }] }) }), 'problem', 1],
     ['skipped, no checks, corrected step', trialOf({ skipped: true, skip_reason: 'no-checks', ...corrected }), 'skipped', 1],
   ]
   for (const [name, body, status, n] of trials) { const t = readTrial(body); same(`13: trial block: ${name}`, [t.status, t.reasons.length], [status, n]) }
   // The marker goes into the text after trialMarkdown() ran, because that function now escapes it. The reason stays: its line comes first.
+  same('13: trial block: a partial trial gives the reason that not all steps ran', readTrial(trialOf(trialEv({ partial: true, steps: [{ id: 'S1', action: 'a', expect: 'e', result: 'pass', ran: 'now' }] }))).reasons, ['trial: not all steps ran'])
   const forged = trialOf({ ...corrected, ...trialEv({ steps: [{ id: 'S1', action: 'a', expect: 'e', result: 'pass' }] }) }).replace('| S1 | a |', '| S1 | a <!-- /chaos:trial evidence --> |')
   same('13: trial block: a raw end marker in a step cell keeps the corrected reason', readTrial(forged).reasons.includes('corrected trial step'), true)
   same('3: a trial pass on an older head shows that head and is no reason', [readTrial(ok).head, ask({})], ['abc1234', []])

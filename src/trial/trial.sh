@@ -21,8 +21,9 @@
 #   wait-lock           (mode full) wait for the lock of the full trial of this repository (see docs/trial.md);
 #                       ends pass lock-taken | pass no-lock | fail lock-wait-timeout | error lock-path.
 #                       A busy gate file counts as a lock that is not free: wait-lock tries again at the next poll.
-#   up                  seed, start and wait for ready (with a watchdog); in mode full it takes the lock, down frees it
+#   up [--verify]       seed, start and wait for ready (with a watchdog); in mode full it takes the lock, down frees it
 #                       ends error lock-busy when another folder holds the lock, or when the gate file stays busy for about 10 seconds
+#                       --verify (#374) starts the app again for `replay --verify`: it writes no check row and no guard.tsv row
 #   run <id> -- <cmd>   guard <cmd> (one shell string), then run it; output to out/<id>.txt
 #   scan <id> [<png>]   secret scan of shots/S<n>.png (or of the copy <png> that is uploaded) before
 #                       an upload; with no <png>, <id> is <n> or S<n>, for example 1 or S1;
@@ -31,6 +32,18 @@
 #                       record the result of one scroll step (a row in <run-dir>/steps.tsv); no guard, no lock.
 #                       Errors (exit 2): bad-step-id, bad-step-result, no-run, usage (no row); step-write (no row); report-write (the row is written, the old report.json cannot be removed).
 #                       Last line: TRIAL step pass recorded-<id> (or ...-run-status-again when report.json existed: run status again)
+#   keep <id>...        keep the saved parts script/<id>.mjs of web steps (#374; needs Node). One line for each id:
+#                       `part <id> kept` or `part <id> refused <code>`. Last line: TRIAL keep pass kept=<n> (exit 0),
+#                       TRIAL keep fail kept=<n> refused=<ids> (exit 1) or TRIAL keep error no-node (exit 2).
+#                       A guard hit in a part goes to <run-dir>/parts-guard.tsv, never to guard.tsv.
+#   parts               print "<id> <sha> <verified|unverified>" for each kept part (needs Node)
+#   replay [--verify] <id>:<sha>...
+#                       run kept parts in one new browser context (needs Node and a local Playwright library; it downloads nothing).
+#                       A pass writes "<id> pass script" to steps.tsv and shots/<id>.png and .txt. With --verify, a dry run:
+#                       it writes only <run-dir>/verify.tsv and takes <id> with no <sha>. Last line: TRIAL replay pass ran=<n>,
+#                       TRIAL replay fail ran=<n> hand=<ids> (exit 1), or TRIAL replay error <no-node|no-playwright|no-browser|no-url|bad-args|script-symlink|usage|mktemp> (exit 2).
+#                       script-symlink: the script folder or script/index.tsv is a symlink. usage: no id, or an id:sha that is malformed.
+#                       Exit 3 only when a setting is refused. Reference: docs/trial.md, "Saved parts".
 #   status              TRIAL checks <i>:<pass|fail|timeout|flaky|killed>:<seconds> ...  (one line, then:)
 #                       TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
 #                       (<sha>: the workdir HEAD, 40 hex, or `unknown`; flaky counts in <p>)
@@ -70,7 +83,7 @@ upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 # Not a here-string: bash 3.2 writes it to a temporary file, and the text can hold a secret.
 text_has() { local t="$1"; shift; printf '%s\n' "$t" 2>/dev/null | grep -q "$@"; return "${PIPESTATUS[1]}"; }
 
-case "$CMD" in guard|prepare|check|up|wait-lock|run|scan|step|status|down) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
+case "$CMD" in guard|prepare|check|up|wait-lock|run|scan|step|status|down|keep|parts|replay) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
 [ -n "$TDIR" ] && [ -d "$TDIR" ] || finish error no-trial-dir
 
 # The trial folder must be ours: not a symlink, owned by this user and not
@@ -198,7 +211,13 @@ run_limited() { # secs log cmd
   [ -n "$RL_STATUS" ] || { [ "$rc" -eq 0 ] && RL_STATUS=pass || RL_STATUS=fail; }
   if [ "$RL_STATUS" = fail ]; then case "$rc" in 129|130|137|143) RL_KILLED=1 ;; esac; fi
 }
-row_check() { printf '%s\t%s\t%s%s\n' "$1" "$2" "$3" "${4:+$TAB$4}" >> "$RUN_DIR/checks.tsv"; } # key status secs [again]
+VERIFY=0
+[ "$CMD" = up ] && [ "${3:-}" = "--verify" ] && VERIFY=1
+GUARD_OUT="$RUN_DIR/guard.tsv"; [ "$VERIFY" = 1 ] && GUARD_OUT="$RUN_DIR/parts-guard.tsv"
+REPLAY_MJS="$SCRIPT_DIR/replay.mjs"
+# bad_part_id <id>: 0 when <id> is not a step id for a saved part (S, then letters, digits, _ or -). The same rule as ID_RE in replay.mjs and PART_ID in quest.js.
+bad_part_id() { case "$1" in S*[!A-Za-z0-9_-]*|S|[!S]*|'') return 0 ;; esac; return 1; }
+row_check() { [ "$VERIFY" = 1 ] && return 0; printf '%s\t%s\t%s%s\n' "$1" "$2" "$3" "${4:+$TAB$4}" >> "$RUN_DIR/checks.tsv"; } # key status secs [again]
 # check_rows <i> <awk condition>: the number of checks.tsv rows of this run that match
 # (the awk variable i is the check index; $1 key, $4 again mark).
 check_rows() { [ -f "$RUN_DIR/checks.tsv" ] || { echo 0; return; }; awk -F'\t' -v i="$1" "$2 { n++ } END { print n + 0 }" "$RUN_DIR/checks.tsv"; }
@@ -580,7 +599,7 @@ do_down() {
     ROWS="$(mktemp "${TMPDIR:-/tmp}/trial-guard.XXXXXX")" || ROWS=""
     if [ -n "$ROWS" ]; then
       scan_text "$c" config charter:trial.stop
-      if [ -s "$ROWS" ]; then cat "$ROWS" >> "$RUN_DIR/guard.tsv"; echo "  stop not run: the guard refused charter:trial.stop"
+      if [ -s "$ROWS" ]; then cat "$ROWS" >> "$GUARD_OUT"; echo "  stop not run: the guard refused charter:trial.stop"
       else run_limited 60 "$RUN_DIR/checks/stop.log" "$c"; fi
       rm -f "$ROWS"
     fi
@@ -682,7 +701,7 @@ free_lock() {
   return 0
 }
 up_fail() { # reason
-  [ -f "$RUN_DIR/app.log" ] && tail -n 20 "$RUN_DIR/app.log" > "$RUN_DIR/checks/up.log"
+  [ -f "$RUN_DIR/app.log" ] && [ "$VERIFY" != 1 ] && tail -n 20 "$RUN_DIR/app.log" > "$RUN_DIR/checks/up.log"
   row_check up fail "$(( $(date +%s) - UP_START ))"
   do_down
   finish fail "$1"
@@ -696,11 +715,11 @@ do_up() {
   fi
   ensure_run_dir
   do_down   # a left-over app from this folder (this does not free the lock)
-  run_guard "$RUN_DIR/guard.tsv" || refused
+  run_guard "$GUARD_OUT" || refused
   for k in url ready; do
     if [ "$k" = url ]; then c="$URL"; else c="$READY"; fi
     case "$c" in http://*|https://*)
-      if answers "$c"; then printf '%s\t%s\t%s\n' "-" port-in-use "charter:trial.$k" >> "$RUN_DIR/guard.tsv"; GUARD_ROWS="$(printf -- '-\tport-in-use\tcharter:trial.%s' "$k")"; refused; fi ;;
+      if answers "$c"; then printf '%s\t%s\t%s\n' "-" port-in-use "charter:trial.$k" >> "$GUARD_OUT"; GUARD_ROWS="$(printf -- '-\tport-in-use\tcharter:trial.%s' "$k")"; refused; fi ;;
     esac
   done
   seed="$(arg_get seed)"
@@ -792,7 +811,7 @@ json_str() {
 }
 # report_body <head> <entries> <checks_line> <status_line>: prints the JSON text of report.json.
 report_body() {
-  local head="$1" entries="$2" cl="$3" sl="$4" guard h r src e i st sec cmd sep="" f id res evs s
+  local head="$1" entries="$2" cl="$3" sl="$4" guard h r src e i st sec cmd sep="" f id res evs s by rb
   if [ ! -f "$RUN_DIR/guard.tsv" ]; then guard=error; elif [ -s "$RUN_DIR/guard.tsv" ]; then guard=refused; else guard=pass; fi
   printf '{\n  "head": %s,\n  "guard": %s,\n' "$(json_str "$head")" "$(json_str "$guard")"
   printf '  "guard_rows": ['
@@ -815,12 +834,13 @@ report_body() {
     # The last row of each id counts; ids keep the order in which they first appear.
     while IFS= read -r id; do
       case "$id" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
-      res="$(awk -F'\t' -v id="$id" '$1 == id { r = $2 } END { print r }' "$RUN_DIR/steps.tsv")"
+      rb="$(awk -F'\t' -v id="$id" '$1 == id { r = $2; b = $3 } END { print r "\t" (b == "script" ? "script" : "hand") }' "$RUN_DIR/steps.tsv")"
+      res="${rb%$'\t'*}"; by="${rb##*$'\t'}"
       evs=""; s=""
       for f in "shots/$id.png" "shots/$id.txt" "out/$id.txt"; do
         [ -f "$RUN_DIR/$f" ] && [ ! -L "$RUN_DIR/$f" ] && { evs="$evs$s$(json_str "$f")"; s=", "; }
       done
-      printf '%s\n    {"id": %s, "result": %s, "evidence": [%s]}' "$sep" "$(json_str "$id")" "$(json_str "$res")" "$evs"; sep=","
+      printf '%s\n    {"id": %s, "result": %s, "by": %s, "evidence": [%s]}' "$sep" "$(json_str "$id")" "$(json_str "$res")" "$(json_str "$by")" "$evs"; sep=","
     done < <(awk -F'\t' '!($1 in seen) { seen[$1] = 1; print $1 }' "$RUN_DIR/steps.tsv")
   fi
   printf ']\n}\n'
@@ -883,6 +903,90 @@ case "$CMD" in
     row_check "$i" "$st" "$RL_SECONDS"
     [ "$st" = pass ] && finish pass "check-$i" || finish fail "check-$i-$st" ;;
   up) do_up ;;
+  keep)
+    [ $# -ge 3 ] || finish error usage
+    NODE="$(command -v node 2>/dev/null)" && [ -x "$NODE" ] || finish error no-node
+    kept=0; refused_ids=""
+    for id in "${@:3}"; do
+      code="$("$NODE" "$REPLAY_MJS" check "$TDIR" "$id" 2>/dev/null | tail -n 1)"
+      [ -n "$code" ] || code=syntax
+      if [ "$code" = ok ]; then
+        # The guard reads the part like any text of a trial. A hit never goes to guard.tsv: one row there would refuse the whole report.
+        ROWS="$(mktemp "${TMPDIR:-/tmp}/trial-guard.XXXXXX")" || finish error mktemp
+        scan_file "$TDIR/script/$id.mjs" test "script/$id.mjs"
+        if [ -s "$ROWS" ]; then
+          ensure_run_dir; awk '!seen[$0]++' "$ROWS" >> "$RUN_DIR/parts-guard.tsv"; code=guard
+        fi
+        rm -f "$ROWS"
+      fi
+      if [ "$code" = ok ]; then
+        "$NODE" "$REPLAY_MJS" add "$TDIR" "$id" >/dev/null 2>&1 && { echo "part $id kept"; kept=$((kept + 1)); continue; }
+        code=no-file
+      fi
+      bad_part_id "$id" || "$NODE" "$REPLAY_MJS" drop "$TDIR" "$id" >/dev/null 2>&1
+      if bad_part_id "$id"; then safe_id="$(printf '%s' "$id" | tr -cd 'A-Za-z0-9_-' | cut -c1-40)"; safe_id="${safe_id:-bad-id}"; else safe_id="$id"; fi
+      echo "part $safe_id refused $code"
+      refused_ids="${refused_ids:+$refused_ids,}$safe_id"
+    done
+    [ -z "$refused_ids" ] && finish pass "kept=$kept" || finish fail "kept=$kept" "refused=$refused_ids" ;;
+  parts)
+    NODE="$(command -v node 2>/dev/null)" && [ -x "$NODE" ] || finish error no-node
+    "$NODE" "$REPLAY_MJS" parts "$TDIR" "$RUN_DIR" 2>/dev/null
+    finish pass parts ;;
+  replay)
+    mode=replay; shift 2
+    if [ "${1:-}" = "--verify" ]; then mode=verify; shift; fi
+    [ $# -ge 1 ] || finish error usage
+    NODE="$(command -v node 2>/dev/null)" && [ -x "$NODE" ] || finish error no-node
+    [ -n "$URL" ] || finish error no-url
+    for f in "$TDIR/script" "$TDIR/script/index.tsv"; do [ ! -L "$f" ] || finish error script-symlink; done
+    asked=(); for a in "$@"; do
+      id="${a%%:*}"; h=""; case "$a" in *:*) h="${a#*:}" ;; esac
+      ! bad_part_id "$id" || finish error usage
+      if [ "$mode" = replay ]; then case "$h" in *[!0-9a-f]*|'') finish error usage ;; esac; [ "${#h}" -eq 64 ] || finish error usage
+      else [ -z "$h" ] && [ "$a" = "$id" ] || finish error usage; fi
+      asked[${#asked[@]}]="$a"
+    done
+    ensure_run_dir
+    # The settings guard: only a hit in a setting gives exit 3.
+    if [ "$mode" = verify ]; then run_guard "$RUN_DIR/parts-guard.tsv" || refused; else run_guard "$RUN_DIR/guard.tsv" || refused; fi
+    rf="$RUN_DIR/replay.tsv"; [ "$mode" = verify ] && rf="$RUN_DIR/verify.tsv"
+    rm -f "$rf"; : > "$rf"
+    # Each part is scanned apart from the settings: a hit gives only that id refused-part.
+    runids=()
+    for a in "${asked[@]}"; do
+      id="${a%%:*}"
+      ROWS="$(mktemp "${TMPDIR:-/tmp}/trial-guard.XXXXXX")" || finish error mktemp
+      if [ -f "$TDIR/script/$id.mjs" ] && [ ! -L "$TDIR/script/$id.mjs" ]; then scan_file "$TDIR/script/$id.mjs" test "script/$id.mjs"; fi
+      if [ -s "$ROWS" ]; then
+        awk '!seen[$0]++' "$ROWS" >> "$RUN_DIR/parts-guard.tsv"
+        if [ "$mode" = verify ]; then printf '%s\t\trefused-part\n' "$id" >> "$rf"; else printf '%s\trefused-part\n' "$id" >> "$rf"; fi
+      else runids[${#runids[@]}]="$a"; fi
+      rm -f "$ROWS"
+    done
+    if [ "${#runids[@]}" -gt 0 ]; then
+      allow_csv="$(printf '%s\n' "$ALLOW" | tr '\n' ',')"
+      cmd="$(printf '%q ' "$NODE" "$REPLAY_MJS" run "$TDIR" "$RUN_DIR" "$mode" "$URL" "$allow_csv" "$WORKDIR" "${runids[@]}")"
+      mkdir -p "$RUN_DIR/checks"
+      run_limited "$CHECK_SECONDS" "$RUN_DIR/checks/replay.log" "$cmd"
+      lastl="$(tail -n 1 "$RUN_DIR/checks/replay.log" 2>/dev/null)"
+      case "$lastl" in no-playwright|no-browser|no-url|bad-args) finish error "$lastl" ;; esac
+    fi
+    ran=0; hand=""
+    for a in "${asked[@]}"; do
+      id="${a%%:*}"
+      res="$(awk -F'\t' -v id="$id" '$1 == id { r = $NF } END { print r }' "$rf")"
+      [ -n "$res" ] || res=not-run
+      echo "step $id $res"
+      if [ "$res" = pass ]; then
+        ran=$((ran + 1))
+        if [ "$mode" = replay ]; then
+          printf '%s\tpass\tscript\n' "$id" >> "$RUN_DIR/steps.tsv" || finish error step-write
+          rm -f "$RUN_DIR/report.json" 2>/dev/null
+        fi
+      else hand="${hand:+$hand,}$id"; fi
+    done
+    [ -z "$hand" ] && finish pass "ran=$ran" || finish fail "ran=$ran" "hand=$hand" ;;
   wait-lock)
     lock_enabled || finish pass no-lock
     LOCK="$(lock_path)" || finish error lock-path
@@ -951,7 +1055,7 @@ EOF_STATUS
     case "$3" in *[!A-Za-z0-9_-]*|S) finish error bad-step-id ;; esac
     case "$4" in pass|fail|blocked) ;; *) finish error bad-step-result ;; esac
     [ -d "$RUN_DIR" ] || finish error no-run
-    printf '%s\t%s\n' "$3" "$4" >> "$RUN_DIR/steps.tsv" || finish error step-write
+    printf '%s\t%s\thand\n' "$3" "$4" >> "$RUN_DIR/steps.tsv" || finish error step-write
     if [ -e "$RUN_DIR/report.json" ] || [ -L "$RUN_DIR/report.json" ]; then
       rm -f "$RUN_DIR/report.json" 2>/dev/null || finish error report-write
       finish pass "recorded-$3-run-status-again"

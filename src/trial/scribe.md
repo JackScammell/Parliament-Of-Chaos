@@ -36,7 +36,8 @@ both in the trial folder that your prompt names. Return the same object:
       "from": "issue: Done looks like 2",
       "action": "Open /reports and choose \"Leavers\"",
       "expect": "A table with the 3 seeded leavers",
-      "evidence": "screenshot"
+      "evidence": "screenshot",
+      "needs": []
     }
   ],
   "no_steps_reason": ""
@@ -61,6 +62,9 @@ Rules:
 - Trace each step to a "Done looks like" item or to a plan section in `from`.
 - `evidence`: `screenshot` for a web step, `output` for an api or cli step,
   `none` only when nothing can be recorded.
+- `needs`: the ids of the earlier steps that must run first (for example the
+  sign-in, or the step that makes the record), or `[]`. The trial runs a step
+  only after the steps in `needs` passed. Name only earlier ids.
 - Ids are `S1`, `S2`, ... in order. They never change after you write them.
 - Write no more steps than your prompt allows.
 - **Made-up data only.** Use names such as "Test Learner" and addresses under

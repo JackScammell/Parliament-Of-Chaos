@@ -14,6 +14,8 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { callScan } from './call_scan.mjs'
 import { maskJs } from './mask_js.mjs'
+import { createHash } from 'node:crypto'
+import { stepHash } from '../../src/trial/replay.mjs'
 import { loadPure } from '../../src/workflows/quest_pure.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../src/workflows/quest.js', import.meta.url))
@@ -52,7 +54,7 @@ if (metaMatch) {
 check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
-const P = loadPure(['sharedPaths', 'nextPending', 'bumpVersion', 'conflictPlan', 'versionDiffOk', 'resolveOk', 'cleanMergeOk', 'DEFAULTS', 'CHARTER_KEYS', 'resolveCharter', 'loopDecision', 'lowOnly', 'matchesLimit', 'checkPaths', 'scopeLine', 'timeline', 'workOf', 'secs', 'stageLogLine', 'shq', 'picturesCommand', 'repoOk', 'picturesWarning', 'PICTURE_CODES', 'TIMED_STAGES', 'mergeDecision', 'botClass', 'trialVerdict', 'trialMarkdown', 'refusalAdvice', 'trialArgsText', 'botWaitRules', 'botRunsCommand', 'botRunsFilter', 'RUN_FAILED', 'rerunRefusal', 'draftRerunDue', 'notePost', 'waitNext', 'waitSliceCap', 'oldReview', 'oldWaitStep', 'OLD_REVIEW_WAITS', 'OLD_REVIEW_WAITS_MAX', 'OLD_WAIT_SECONDS', 'limitKey', 'argsBlock', 'logCode', 'logToken', 'logKey', 'logAgent', 'logReason', 'logStep', 'questStats', 'isSafeRelPath', 'groupQuests', 'reasonLine', 'isAppendOnly', 'redact', 'relFiles', 'wardFindings', 'wardTarget', 'findLimit', 'PLAN_DRAFT_MARK', 'trialModeBoolHint', 'fixScope', 'normPath', 'codeChange', 'scrubPaths', 'crashNotes', 'headCheck', 'isFullSha', 'fullShaForPrefix', 'SHORT_SHA', 'HEAD_READ', 'pushedHeadNote', 'staleHeadNote', 'CHECK_STATUSES', 'checkPassed', 'flakyIdx', 'checksWord', 'trialGateIn', 'ROUND_LIMIT_MARK', 'ROUND_LIMIT_END', 'roundLimitBanner', 'trialStale', 'readBackHead', 'wholeMinutes', 'draftTrialSuffix', 'UNREAD_HEAD_WARN', 'UNREAD_HEAD_LINE', 'STALE_HEAD_LINE', 'parseStash', 'stashDelta', 'stashDueSet', 'stashDueClear', 'callGroup', 'roundMix', 'mixCalls', 'mixUsd', 'limitHit', 'usageText', 'MECHANICS_OPTS', 'WAIT_OPTS', 'READ_OPTS', 'botRerunStep', 'AGENT_LIMIT', 'TOOL_RESERVE_MIN', 'TOOL_RESERVE_PER_QUEST', 'toolReserve', 'sameRev', 'ciCommand', 'ciState', 'ciWord', 'NO_GREEN_CI', 'CI_ENDED', 'validCorrections', 'sameScroll', 'guardSafe', 'validTrialIn'])
+const P = loadPure(['sharedPaths', 'nextPending', 'bumpVersion', 'conflictPlan', 'versionDiffOk', 'resolveOk', 'cleanMergeOk', 'DEFAULTS', 'CHARTER_KEYS', 'resolveCharter', 'loopDecision', 'lowOnly', 'matchesLimit', 'checkPaths', 'scopeLine', 'timeline', 'workOf', 'secs', 'stageLogLine', 'shq', 'picturesCommand', 'repoOk', 'picturesWarning', 'PICTURE_CODES', 'TIMED_STAGES', 'mergeDecision', 'botClass', 'trialVerdict', 'trialMarkdown', 'refusalAdvice', 'trialArgsText', 'botWaitRules', 'botRunsCommand', 'botRunsFilter', 'RUN_FAILED', 'rerunRefusal', 'draftRerunDue', 'notePost', 'waitNext', 'waitSliceCap', 'oldReview', 'oldWaitStep', 'OLD_REVIEW_WAITS', 'OLD_REVIEW_WAITS_MAX', 'OLD_WAIT_SECONDS', 'limitKey', 'argsBlock', 'logCode', 'logToken', 'logKey', 'logAgent', 'logReason', 'logStep', 'questStats', 'isSafeRelPath', 'groupQuests', 'reasonLine', 'isAppendOnly', 'redact', 'relFiles', 'wardFindings', 'wardTarget', 'findLimit', 'PLAN_DRAFT_MARK', 'trialModeBoolHint', 'fixScope', 'normPath', 'codeChange', 'scrubPaths', 'crashNotes', 'headCheck', 'isFullSha', 'fullShaForPrefix', 'SHORT_SHA', 'HEAD_READ', 'pushedHeadNote', 'staleHeadNote', 'CHECK_STATUSES', 'checkPassed', 'flakyIdx', 'checksWord', 'trialGateIn', 'ROUND_LIMIT_MARK', 'ROUND_LIMIT_END', 'roundLimitBanner', 'trialStale', 'readBackHead', 'wholeMinutes', 'draftTrialSuffix', 'UNREAD_HEAD_WARN', 'UNREAD_HEAD_LINE', 'STALE_HEAD_LINE', 'parseStash', 'stashDelta', 'stashDueSet', 'stashDueClear', 'callGroup', 'roundMix', 'mixCalls', 'mixUsd', 'limitHit', 'usageText', 'MECHANICS_OPTS', 'WAIT_OPTS', 'READ_OPTS', 'botRerunStep', 'AGENT_LIMIT', 'TOOL_RESERVE_MIN', 'TOOL_RESERVE_PER_QUEST', 'toolReserve', 'sameRev', 'ciCommand', 'ciState', 'ciWord', 'NO_GREEN_CI', 'CI_ENDED', 'validCorrections', 'sameScroll', 'guardSafe', 'validTrialIn', 'validParts', 'partPairs', 'trialPick', 'stepKey', 'gateStatus', 'fullPassOf'])
 
 // #370: a trial that gives no corrected count fails closed in mergeDecision. The older cases built their trial objects before that count existed,
 // so P.mergeDecision adds corrected: 0 when it is missing; P.mergeDecisionRaw keeps the input as it is.
@@ -505,6 +507,16 @@ for (const st of ['fail', 'timeout']) {
   check(`trialVerdict: check ${st} -> REJECT trial:check:1`, v.verdict === 'REJECT' && secs(v) === 'trial:check:1' && v.findings[0].what === 'trial check fails: npm test' && v.findings[0].severity === 'high' && v.findings[0].source === 'trial', v)
   check(`trialVerdict: check ${st}: first_error only in fix, redacted`, !/hunter2|\/Users\/jo/.test(JSON.stringify(v)) && /DB_PASSWORD=…/.test(v.findings[0].fix), v.findings[0])
 }
+// #374: a partial trial: the scroll holds only the steps that run, and the report holds exactly these ids.
+const SC2 = { steps: [SC.steps[0], Object.assign({}, SC.steps[0], { id: 'S2' })], no_steps_reason: '' }
+const sOk = id => ({ id, result: 'pass', by: 'script', evidence: [`shots/${id}.png`, `shots/${id}.txt`] })
+check('#374 trialVerdict: a partial id list passes with exactly these ids', TV(rep_({ steps: [sOk('S2')] }), { steps: [SC2.steps[1]], no_steps_reason: '' }).verdict === 'APPROVE')
+const missing2 = TV(rep_({ steps: [sOk('S1')], status_line: 'TRIAL status pass checks=1/1 shots=1' }), SC2)
+check('#374 trialVerdict: one missing id is a trial:report finding', missing2.verdict === 'REJECT' && secs(missing2) === 'trial:report', missing2.findings)
+const extra2 = TV(rep_({ steps: [sOk('S1'), sOk('S2')], status_line: 'TRIAL status pass checks=1/1 shots=2' }), { steps: [SC2.steps[0]], no_steps_reason: '' })
+check('#374 trialVerdict: one extra id is a trial:report finding', extra2.verdict === 'REJECT' && secs(extra2) === 'trial:report', extra2.findings)
+const fullOnPartial = TV(rep_({ steps: [sOk('S1')], status_line: 'TRIAL status pass checks=1/1 shots=1' }), SC2)
+check('#374 trialVerdict: a full trial with only the partial ids is a trial:report finding', fullOnPartial.verdict === 'REJECT' && secs(fullOnPartial) === 'trial:report')
 const sf = TV(rep_({ steps: [{ id: 'S1', result: 'fail', observed: 'An empty page', evidence: ['shots/S1.png', 'shots/S1.txt'] }] }))
 check('trialVerdict: step fail -> REJECT trial:S1', sf.verdict === 'REJECT' && secs(sf) === 'trial:S1' && sf.findings[0].what === 'trial step S1 fails' && /An empty page/.test(sf.findings[0].fix))
 const sb = TV(rep_({ steps: [{ id: 'S1', result: 'blocked', code: 'no-browser' }], status_line: 'TRIAL status pass checks=1/1 shots=0' }))
@@ -2615,6 +2627,111 @@ jq -c "$jqf" "$STUB_PR"
     const app = await run(ONE, FC, [[/trial \d+: tester$/, (p, k) => passReport(p, k === 1 ? { up: 'fail', steps: [{ id: 'S1', result: 'blocked', code: 'app-down' }], status_line: 'TRIAL status pass checks=1/1 shots=0' } : {})]])
     const afx = app.find(/build fix r1$/).prompt
     check('full: app-down gives only trial:up', /trial app not ready/.test(afx) && !/blocked: app-down/.test(afx))
+  }],
+  ['#374: saved parts: the first tester writes them, the files step approves, the next tester replays', async () => {
+    const FC = Object.assign({ checks: { commands: ['npm test'] }, trial: FULL_T }, MERGE)
+    const SHA = 'a'.repeat(64)
+    const RJ = [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]]
+    const approve = [/trial 1: files$/, { verdict: 'APPROVE', findings: [], parts_ok: [{ id: 'S1', sha: 'b'.repeat(64) }, { id: 'S1;rm -rf x', sha: SHA }, { id: 'S9', sha: SHA }, { id: 'S1', sha: 'zz' }, { id: 'S1', sha: SHA }] }]
+    const r = await run(ONE, FC, RJ.concat([approve, [/trial 2: files$/, { verdict: 'APPROVE', findings: [] }]]))
+    const t1 = r.find(/trial 1: tester$/).prompt, t2 = r.find(/trial 2: tester$/).prompt
+    check('#374 parts: trial 1 asks for parts and has no replay list', /Write parts:/.test(t1) && !/Saved parts: right after up/.test(t1), t1.slice(-600))
+    check('#374 parts: trial 1 files step is asked for parts_ok and never for a finding', /trial\.sh parts/.test(r.find(/trial 1: files$/).prompt) && /never a finding/.test(r.find(/trial 1: files$/).prompt))
+    check('#374 parts: trial 2 replays only the valid approved pair (the last valid pair of an id)', new RegExp(`trial\\.sh replay \\S+ S1:${SHA}( |$)`, 'm').test(t2) && !/S1;rm|S9|zz|bbbb/.test(t2.split('Saved parts:')[1] || ''), t2.slice(-900))
+    check('#374 parts: the scroll in the prompt holds needs', /"needs": null/.test(t1))
+    const none = await run(ONE, Object.assign({}, FC, { trial: Object.assign({}, FULL_T, { browser: 'none' }) }), RJ.concat([approve]))
+    check('#374 parts: browser none gives no replay text and no request for parts', !/Saved parts|Write parts/.test(none.find(/trial 1: tester$/).prompt) && !/trial\.sh parts/.test(none.find(/trial 1: files$/).prompt))
+    const err = await run(ONE, FC, RJ.concat([approve, [/trial 1: tester$/, p => passReport(p, { replay: 'error' })]]))
+    check('#374 parts: after replay error, neither the list nor the request again', !/Saved parts|Write parts/.test(err.find(/trial 2: tester$/).prompt), err.find(/trial 2: tester$/).prompt.slice(-500))
+    const P1 = P.validParts([{ id: 'S1', sha: SHA }, { id: 'S2', sha: SHA }, { id: 'S3', sha: SHA }, null, { id: 'S1 x', sha: SHA }], [{ id: 'S1' }, { id: 'S2' }])
+    check('#374 validParts: only ids of the scroll with a 64-character hash', P1.map(x => x.id).join() === 'S1,S2', P1)
+    check('#374 partPairs: scroll order, id:sha', P.partPairs([{ id: 'S2', sha: SHA }, { id: 'S1', sha: SHA }], [{ id: 'S1' }, { id: 'S2' }]).join(' ') === `S1:${SHA} S2:${SHA}`)
+  }],
+  ['#374: step selection runs only the steps that need it, then one full trial before the pass', async () => {
+    const FC = Object.assign({ checks: { commands: ['npm test'] }, trial: FULL_T }, MERGE)
+    const mk = (id, needs) => ({ id, from: 'issue: Done looks like 1', action: `Do ${id}`, expect: `See ${id}`, evidence: 'screenshot', needs })
+    const SC = { surface: 'web', preconditions: [], steps: [mk('S1', []), mk('S2', ['S1']), mk('S3', []), mk('S4', ['S3'])], no_steps_reason: '' }
+    const fixer = steps => [/build fix r1$/, p => ({ head: H2, outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'fixed' })), files_touched: ['src/a.js'], trial_steps: steps })]
+    const failS4 = [/trial 1: tester$/, p => passReport(p, { steps: ['S1', 'S2', 'S3'].map(id => ({ id, result: 'pass', evidence: [`shots/${id}.png`, `shots/${id}.txt`] })).concat([{ id: 'S4', result: 'fail', observed: 'empty', evidence: ['shots/S4.png', 'shots/S4.txt'] }]), status_line: 'TRIAL status pass checks=1/1 shots=4' })]
+    const ids = pr => [...pr.matchAll(/"id": "(S\d+)"/g)].map(m => m[1]).join()
+    const r = await run(ONE, FC, [[/build: scribe$/, SC], failS4, fixer({ known: true, ids: [] })])
+    check('#374 pick: the fixer names no step: trial 2 runs the failed step and its needs only', ids(r.find(/trial 2: tester$/).prompt) === 'S3,S4', ids(r.find(/trial 2: tester$/).prompt))
+    check('#374 pick: the fixer is asked for trial_steps with the step list', /trial_steps/.test(r.find(/build fix r1$/).prompt) && /"id": "S4"/.test(r.find(/build fix r1$/).prompt))
+    check('#374 pick: a full trial of all steps runs before the pass', ids(r.find(/trial 3: tester$/).prompt) === 'S1,S2,S3,S4' && r.idx(/trial 3: tester$/) < r.idx(/ ship$/), r.calls.map(c => c.label).filter(l => /trial|ship/.test(l)))
+    check('#374 pick: the final full trial does not ask for parts', !/Write parts:/.test(r.find(/trial 3: tester$/).prompt))
+    check('#374 pick: the pull request block has the Ran column and the earlier results', /\| Step \| Action \| Expect \| Result \| Ran \|/.test(r.find(/ ship$/).prompt) && /this round, by hand/.test(r.find(/ ship$/).prompt) && !/Not all steps ran/.test(r.find(/ ship$/).prompt))
+    check('#374 pick: the quest merged on the full trial', r.q(1).result === 'merged', r.q(1).result)
+    const unk = await run(ONE, FC, [[/build: scribe$/, SC], failS4, fixer({ known: false, ids: [] })])
+    check('#374 pick: known false runs all steps in trial 2 and no extra full trial before the ship', ids(unk.find(/trial 2: tester$/).prompt) === 'S1,S2,S3,S4' && unk.idx(/trial 3: tester$/) > unk.idx(/trial: pictures$/), unk.calls.map(c => c.label).filter(l => /trial/.test(l)))
+    const big = await run(ONE, FC, [[/build: scribe$/, SC], failS4, fixer({ known: true, ids: ['S1'] })])
+    check('#374 pick: more than half of the steps selected runs all steps', ids(big.find(/trial 2: tester$/).prompt) === 'S1,S2,S3,S4', ids(big.find(/trial 2: tester$/).prompt))
+    const none = await run(ONE, FC, [[/build: scribe$/, Object.assign({}, SC, { steps: SC.steps.map(x => Object.assign({}, x, { needs: undefined })) })], failS4, fixer({ known: true, ids: [] })])
+    check('#374 pick: a step with no needs field runs all steps', ids(none.find(/trial 2: tester$/).prompt) === 'S1,S2,S3,S4', ids(none.find(/trial 2: tester$/).prompt))
+    const noFiles = await run(ONE, FC, [[/build: scribe$/, SC], failS4, [/build fix r1$/, p => ({ head: H2, outcomes: [...p.matchAll(/"id": "([^"]+)"/g)].map(m => ({ finding_id: m[1], action: 'fixed' })), files_touched: [], trial_steps: { known: true, ids: [] } })]])
+    check('#374 pick: a fix file that the fixer did not report runs all steps', ids(noFiles.find(/trial 2: tester$/).prompt) === 'S1,S2,S3,S4', ids(noFiles.find(/trial 2: tester$/).prompt))
+    const bad = await run(ONE, FC, [[/build: scribe$/, SC], failS4, fixer({ known: true, ids: ['S9'] })])
+    check('#374 pick: an unknown id from the fixer runs all steps', ids(bad.find(/trial 2: tester$/).prompt) === 'S1,S2,S3,S4')
+    // The full trial before the pass fails: no ship, the fixer runs, the round log shows the trial as rejected.
+    const stepRows = fail => ['S1', 'S2', 'S3', 'S4'].map(id => id === fail ? { id, result: 'fail', observed: 'empty', evidence: [`shots/${id}.png`, `shots/${id}.txt`] } : { id, result: 'pass', evidence: [`shots/${id}.png`, `shots/${id}.txt`] })
+    const finalFail = await run(ONE, FC, [[/build: scribe$/, SC], failS4, fixer({ known: true, ids: [] }), [/trial 3: tester$/, p => passReport(p, { steps: stepRows('S2'), status_line: 'TRIAL status pass checks=1/1 shots=4' })]])
+    check('#374 pick: a failed full trial sends the fixer before any ship', finalFail.has(/build fix r2$/) && (!finalFail.has(/ ship$/) || finalFail.idx(/build fix r2$/) < finalFail.idx(/ ship$/)), finalFail.calls.map(c => c.label).filter(l => /trial|ship|fix/.test(l)))
+    check('#374 pick: the round log shows the failed full trial and the verdicts keep it', finalFail.log.some(l => /build r1: .*trial=REJECT/.test(l)), finalFail.log.filter(l => /build r1/.test(l)))
+    // The last trial gave no trusted verdict (the app was down): the next trial runs all steps although the fixer names none.
+    const down = await run(ONE, FC, [[/build: scribe$/, SC], [/trial 1: tester$/, p => passReport(p, { up: 'fail', steps: [{ id: 'S1', result: 'blocked', code: 'app-down' }], status_line: 'TRIAL status pass checks=1/1 shots=0' })], fixer({ known: true, ids: [] })])
+    check('#374 pick: after a trial with no trusted verdict, trial 2 runs all steps', ids(down.find(/trial 2: tester$/).prompt) === 'S1,S2,S3,S4', ids(down.find(/trial 2: tester$/).prompt))
+    // A selected step that the tester did not report is never shown as a pass: blocked, this round.
+    const miss = await run(ONE, FC, [[/build: scribe$/, SC], failS4, fixer({ known: true, ids: [] }), [/trial 2: tester$/, p => passReport(p, { steps: [{ id: 'S4', result: 'pass', evidence: ['shots/S4.png', 'shots/S4.txt'] }], status_line: 'TRIAL status pass checks=1/1 shots=1' })]])
+    const f2 = (miss.find(/trial 2: files$/) || { prompt: '' }).prompt
+    check('#374 pick: a selected step with no tester row shows as blocked in the evidence, never as a pass', /"id": "S3"[^}]*"result": "blocked"/.test(f2) && !/"id": "S3"[^}]*"result": "pass"/.test(f2), f2.slice(0, 1500))
+    const chk = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))
+    check('#374 pick: mode checks does not ask the fixer for steps', !/trial_steps/.test((chk.find(/build fix r1$/) || { prompt: '' }).prompt) && chk.count(/trial \d+: runner$/) >= 1)
+  }],
+  ['#374: trialPick table and the partial block', async () => {
+    const steps = [{ id: 'S1', needs: [], action: 'a', expect: 'e' }, { id: 'S2', needs: ['S1'], action: 'a', expect: 'e' }, { id: 'S3', needs: [], action: 'a', expect: 'e' }, { id: 'S4', needs: ['S3'], action: 'a', expect: 'e' }, { id: 'S5', needs: [], action: 'a', expect: 'e' }, { id: 'S6', needs: [], action: 'a', expect: 'e' }]
+    const kStep = { id: 'K', action: 'go', expect: 'see', needs: ['S1'] }, kScroll = { surface: 'web', preconditions: ['p1'] }
+    check('#374: stepKey in quest.js and stepHash in replay.mjs build the same five fields', createHash('sha256').update(P.stepKey(kStep, kScroll)).digest('hex') === stepHash(kStep, kScroll))
+    const last = Object.fromEntries(steps.map(s => [s.id, { result: 'pass', text: P.stepKey(s) }]))
+    const base = { loop: true, round: 2, cap: 6, steps, last, fix: { known: true, ids: [] }, fixOk: true, noVerdict: false, floorSkip: false, replay: false, approved: [] }
+    const cases = [
+      ['all passed and the fix affects none: empty list', {}, { all: false, ids: [] }],
+      ['one failed step and its need: the ids in scroll order', { last: Object.assign({}, last, { S4: { result: 'fail', text: P.stepKey(steps[3]) } }) }, { all: false, ids: ['S3', 'S4'] }],
+      ['indirect needs: a step names a need that has its own need', { steps: steps.map(s => s.id === 'S2' ? Object.assign({}, s, { needs: ['S1'] }) : s.id === 'S4' ? Object.assign({}, s, { needs: ['S2'] }) : s), fix: { known: true, ids: ['S4'] } }, { all: false, ids: ['S1', 'S2', 'S4'] }],
+      ['the fixer names a step', { fix: { known: true, ids: ['S5'] } }, { all: false, ids: ['S5'] }],
+      ['not a loop round', { loop: false }, { all: true }],
+      ['a full trial is asked', { final: true }, { all: true }],
+      ['the first round of a loop', { round: 1 }, { all: true }],
+      ['the first round after a correction is partial', { round: 1, afterCorrection: true, fix: null, fixOk: false }, { all: false, ids: [] }],
+      ['the last round (round = cap)', { round: 6 }, { all: true }],
+      ['a trial with no verdict between two fixes', { noVerdict: true }, { all: true }],
+      ['the fixer gave no answer', { fix: null }, { all: true }],
+      ['known false', { fix: { known: false, ids: [] } }, { all: true }],
+      ['an unknown id', { fix: { known: true, ids: ['S9'] } }, { all: true }],
+      ['the git file list disagrees', { fixOk: false }, { all: true }],
+      ['a floor reviewer skips the round', { floorSkip: true }, { all: true }],
+      ['a needs field is missing', { steps: steps.map(s => s.id === 'S2' ? { id: 'S2', action: 'a', expect: 'e' } : s) }, { all: true }],
+      ['a need that is a later step', { steps: steps.map(s => s.id === 'S1' ? Object.assign({}, s, { needs: ['S2'] }) : s) }, { all: true }],
+      ['no result for any step', { last: {} }, { all: true }],
+      ['a changed step text is selected', { steps: steps.map(s => s.id === 'S5' ? Object.assign({}, s, { action: 'new' }) : s) }, { all: false, ids: ['S5'] }],
+      ['exactly half of the steps is partial', { fix: { known: true, ids: ['S1', 'S2', 'S5'] } }, { all: false, ids: ['S1', 'S2', 'S5'] }],
+      ['one more than half runs all steps', { fix: { known: true, ids: ['S1', 'S2', 'S5', 'S6'] } }, { all: true }],
+      ['3 of 12 selected and the other 9 approved: all steps', { replay: true, approved: ['S1', 'S2', 'S3', 'S4', 'S6'], fix: { known: true, ids: ['S5'] } }, { all: true }],
+      ['only the preconditions of the scroll changed: every step is selected, so all steps', { scroll: { surface: 'web', preconditions: ['new'] } }, { all: true }],
+      ['an approved rest but replay is off: partial', { replay: false, approved: ['S1', 'S2', 'S3', 'S4', 'S6'], fix: { known: true, ids: ['S5'] } }, { all: false, ids: ['S5'] }],
+    ]
+    for (const [name, over, want] of cases) {
+      const got = P.trialPick(Object.assign({}, base, over))
+      check(`#374 trialPick: ${name}`, got.all === want.all && (want.all || JSON.stringify(got.ids) === JSON.stringify(want.ids)), got)
+    }
+    // #374: a partial pass never merges and never counts as a pass that a docs-only head may carry.
+    const HF = 'a'.repeat(40)
+    check('#374 gateStatus: a partial pass is partial, a full pass is pass, a skipped trial is skipped, a fail stays fail', P.gateStatus({ status: 'pass', partial: true }) === 'partial' && P.gateStatus({ status: 'pass' }) === 'pass' && P.gateStatus({ skipped: true, status: 'pass' }) === 'skipped' && P.gateStatus({ status: 'fail', partial: true }) === 'fail')
+    check('#374 mergeDecision: a trial with the status partial gives no merge, and the same trial as a full pass merges', MC({ status: 'partial', head: HF, flaky: 0, lineOk: true }).merge === false && MC({ status: 'pass', head: HF, flaky: 0, lineOk: true }).merge === true, [MC({ status: 'partial', head: HF, flaky: 0, lineOk: true }), MC({ status: 'pass', head: HF, flaky: 0, lineOk: true })])
+    check('#374 fullPassOf: a partial pass, a head-blocked pass and a short head are no full pass', P.fullPassOf({ status: 'pass', head: HF }) === true && P.fullPassOf({ status: 'pass', head: HF, partial: true }) === false && P.fullPassOf({ status: 'pass', head: HF, headBlocked: true }) === false && P.fullPassOf({ status: 'pass', head: 'abc1234' }) === false && P.fullPassOf({ status: 'fail', head: HF }) === false)
+    const ev = { kind: 'trial', head: H1, mode: 'full', status: 'pass', summary: 'checks 1/1 pass; scroll 1 of 1 steps pass; 1 results from earlier rounds', checks: [{ i: 1, status: 'pass', seconds: 3 }], partial: true,
+      steps: [{ id: 'S1', action: 'a', expect: 'e', result: 'pass', by: 'script', ran: 'now' }, { id: 'S2', action: 'a', expect: 'e', result: 'pass', by: 'hand', ran: 'earlier', run: 2, head: H2 }], scroll: [], shots: ['S1'] }
+    const md = P.trialMarkdown({ status: 'pass', head: H1, evidence: [ev] }, { trial: { mode: 'full' }, checks: { commands: ['npm test'] } })
+    check('#374 trialMarkdown: Ran column, script, earlier result and the partial line', /\| S1 \| a \| e \| pass \| this round, script \|/.test(md) && new RegExp(`\\| S2 \\| a \\| e \\| pass \\| run 2 on ${H2.slice(0, 7)} \\|`).test(md) && /Not all steps ran in this round\./.test(md), md)
+    check('#374 roundMix: a third argument adds review calls; the default keeps the number', P.roundMix(3, 5, 2).review === 13 && P.roundMix(3, 5).review === 11 && P.mixCalls(P.roundMix(3, 5, 2)) === 15 && P.mixCalls(P.roundMix(3, 5)) === 13, P.roundMix(3, 5, 2))
   }],
   ['trial: user_paths skips the scribe and tester; the late scroll', async () => {
     const FC = { checks: { commands: ['npm test'] }, trial: Object.assign({}, FULL_T, { user_paths: ['src/app'] }) }
@@ -7139,6 +7256,16 @@ cases_.push(['#345: the command text', async () => {
     check('#370 corrected: a step blocked with sign-in is corrected the same way', sg.has(/trial: save scroll$/) && sg.has(/trial 2: tester$/) && !sg.has(/ fix r\d+$/) && /corrected trial step/.test(sg.q(1).line), sg.calls.map(c => c.label))
   }])
 
+  cases_.push(['#374 a corrected step: trial 2 runs the corrected step only, and its saved part is dropped', async () => {
+    const SCN = Object.assign(SC(4), { steps: SC(4).steps.map(x => Object.assign(x, { needs: [] })) })
+    const SHA1 = 'c'.repeat(64)
+    const tr1 = k => (k === 1 ? flist(['S1', 'fail', { observed: 'no rows' }], ['S2', 'pass'], ['S3', 'pass'], ['S4', 'pass']) : null)
+    const r = await run(ONE, FCT, [[/build: scribe$/, SCN], T(tr1), PROP([NEW1]), REV(true), [/trial 1: files$/, { verdict: 'APPROVE', findings: [], parts_ok: [{ id: 'S1', sha: SHA1 }] }]])
+    const t2 = r.find(/trial 2: tester$/).prompt
+    const ids2 = [...t2.matchAll(/"id": "(S\d+)"/g)].map(m => m[1]).join()
+    check('#374 corrected pick: trial 2 lists the corrected step only', ids2 === 'S1', ids2)
+    check('#374 corrected pick: the corrected step has no replay pair in trial 2', !new RegExp(`S1:${SHA1}`).test(t2), t2.slice(-500))
+  }])
   cases_.push(['#370 a refused or empty correction goes to the fixer, and the step is asked once', async () => {
     const f = k => (k <= 2 ? flist(['S1', 'fail', { observed: 'no rows' }]) : null)
     const r = await run(ONE, FCT, [T(f), PROP([NEW1]), REV(false, 'the old text is right')])

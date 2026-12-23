@@ -23,6 +23,7 @@ it inside its build loop; `/chaos:trial` runs it on its own.
 - [How a result counts](#how-a-result-counts)
 - [A wrong step](#a-wrong-step)
 - [The report file](#the-report-file)
+- [Saved parts](#saved-parts)
 - [A failed check runs once more](#a-failed-check-runs-once-more)
 - [The pull request block](#the-pull-request-block)
 - [Screenshots](#screenshots)
@@ -274,11 +275,28 @@ A pull request with a corrected step is never merged by the quest, also when the
 | `guard_rows` | The rows of `guard.tsv` (`host`, `rule`, `source`) |
 | `status_line`, `checks_line` | The same two strings that `status` prints |
 | `checks` | One row for each entry of the `TRIAL checks` line: `i`, `command`, `status`, `seconds` (`null` when `x`). A check that did not run has no row |
-| `steps` | The last row for each id in `steps.tsv`, in first-seen order: `id`, `result`, `evidence` (only files that exist: `shots/<id>.png`, `shots/<id>.txt`, `out/<id>.txt`) |
+| `steps` | The last row for each id in `steps.tsv`, in first-seen order: `id`, `result`, `by` (`script` when the row has a third column `script`, else `hand`), `evidence` (only files that exist: `shots/<id>.png`, `shots/<id>.txt`, `out/<id>.txt`) |
 
-`trial.sh step <trial-dir> <id> <pass|fail|blocked>` adds one row to `<run-dir>/steps.tsv`. It runs no command, takes no guard run and no lock. The id must match `^S[A-Za-z0-9_-]+$`. The last line is `TRIAL step pass recorded-<id>`, also for a failed step. When `report.json` already exists, `step` removes it and the last line is `TRIAL step pass recorded-<id>-run-status-again`: run `status` again. The error codes are `bad-step-id`, `bad-step-result`, `no-run` and `usage` (exit 2, no row). `no-run` means that the run folder does not exist: run `guard --new-run` first. `step-write` (exit 2, no row) means that `steps.tsv` cannot be written. `report-write` (exit 2) means that the old `report.json` cannot be removed; the row is already written.
+`trial.sh step <trial-dir> <id> <pass|fail|blocked>` adds one row (`<id>`, the result and `hand`) to `<run-dir>/steps.tsv`. It runs no command, takes no guard run and no lock. The id must match `^S[A-Za-z0-9_-]+$`. The last line is `TRIAL step pass recorded-<id>`, also for a failed step. When `report.json` already exists, `step` removes it and the last line is `TRIAL step pass recorded-<id>-run-status-again`: run `status` again. The error codes are `bad-step-id`, `bad-step-result`, `no-run` and `usage` (exit 2, no row). `no-run` means that the run folder does not exist: run `guard --new-run` first. `step-write` (exit 2, no row) means that `steps.tsv` cannot be written. `report-write` (exit 2) means that the old `report.json` cannot be removed; the row is already written.
 
 When `status` cannot write the file, it ends `TRIAL status error report-write` (exit 2) and prints neither of the two lines. With no run folder it writes no file. A trial that stops at a guard refusal or a guard error has no `report.json`. When the guard refuses only one `trial.sh run` step, `status` still runs, and the file has `guard` `refused` and the rows.
+
+## Saved parts
+
+In the first trial of a quest, the tester does each web step by hand (#374). It then saves a small part (a Playwright file) for each step that passed, and tests the parts once. In a later round, a fixed script runs the saved parts, so the tester only looks at the pictures and does by hand the steps that the script did not pass. This needs Node and a local Playwright library (in `node_modules` of the worktree, in the global npm folder, or in `~/.npm/_npx`; the folder must hold the package that was asked for, and replay writes the path that it used to `checks/replay.log`). It downloads nothing. With no library or browser, each step stays by hand, as before.
+
+A part is `<trial-dir>/script/<id>.mjs`, one for each `web` step, outside `runs/`, so it stays between rounds. Its form is `export default async ({ ui, t }) => { ... }`. It gets no Playwright `page`: `ui` has `goto(path)` (one `/` path only), `click`, `fill`, `select`, `check` and `press`, and `t` has the only checks that count: `see`, `notSee`, `count`, `value` and `path`. A target is `{ role, name }`, `{ label }`, `{ text }` or `{ css }`. Each check waits at most 10 seconds. One step runs at most 45 seconds. A call with no `await` still counts: the replay waits for every call, and a failed call fails the step. A step that runs out of time closes the browser, and the steps after it get `not-run`.
+
+| Command | What it does |
+|---|---|
+| `keep <id>...` | Checks and keeps parts. Per id: `part <id> kept` or `part <id> refused <code>`. Codes: `bad-id`, `no-file`, `symlink`, `syntax`, `no-check`, `not-local`, `not-allowed`, `guard`. `bad-id` also means that the scroll is not a `web` scroll, or that `scroll.json` cannot be read. The last line is `TRIAL keep pass kept=<n>`, `TRIAL keep fail kept=<n> refused=<ids>` or `TRIAL keep error no-node` (exit 2). A guard hit goes to `<run-dir>/parts-guard.tsv`, never to `guard.tsv`, because one row there refuses the whole report |
+| `parts` | Prints `<id> <sha> <verified\|unverified>` for each kept part. `verified` means that `verify.tsv` of this run has a pass for the same hash |
+| `replay <id>:<sha>...` | Runs the parts in scroll order in one new browser context. A pass writes `<id> pass script` to `steps.tsv`, `shots/<id>.png` and `shots/<id>.txt`. Other results: `fail`, `stale`, `no-check`, `need-failed`, `external-redirect`, `not-run`, `refused-part`. The last line is `TRIAL replay pass ran=<n>`, `TRIAL replay fail ran=<n> hand=<ids>` (exit 1), or `TRIAL replay error <code>` (exit 2). Codes: `no-node`, `no-playwright`, `no-browser`, `no-url`, `bad-args`, `script-symlink` (the script folder or `index.tsv` is a symlink), `usage` (no id, or a malformed `<id>:<sha>`) and `mktemp`. Exit 3 only when a setting is refused |
+| `replay --verify <id>...` | A dry run. It writes only `<run-dir>/verify.tsv`, never a step row, a picture or a `guard.tsv` row. `up --verify` starts the app again for it and writes no check row |
+
+A kept part has one row in `script/index.tsv`: the id, the SHA-256 of the step text (`action`, `expect`, `needs`, the surface and the preconditions) and the SHA-256 of the part. `replay` gives `stale`, and does not run the part, when the text, the file or the asked hash differs. A step runs only when each step in its `needs` passed in the same replay. The browser tries the bundled Chromium, then the installed Chrome. A page may only open `localhost`, `127.0.0.1`, `::1` and the `allow_hosts`: a request to another host is stopped, and a later hop of a redirect closes the context. The step gets `external-redirect`, the steps after it get `not-run`, and no evidence is saved.
+
+In `/chaos:quest`, the trial-files step reads each verified part and approves it (`parts_ok`: the id and the hash) only when its checks test the whole `expect` text. Only approved pairs go into the replay list. A step with no approved part stays by hand, so a weak part is never a finding. A resumed quest does the first trial by hand again: the approvals are in the memory of the run.
 
 ## A failed check runs once more
 
@@ -634,3 +652,13 @@ of the process), and it is safe to run twice.
     always merges a pull request with a corrected step. The quest asks once for
     each step in a run. The check on a new text is a check before the guard.
     It is not a replacement for it.
+23. The word list of `keep` stops mistakes. It also refuses a backslash escape, a
+    bracket, `this`, `Reflect`, `global`, property-descriptor calls and
+    `getBuiltinModule`. The final full trial asks for no parts. It is not a sandbox: a part that hides
+    its purpose can still use Node. The dry run starts a part before the
+    trial-files step reads it. The outside-host rule covers page navigation. A
+    request inside a page (for example a picture from another host) is not
+    stopped, as before. The first request of a server redirect can also leave
+    before the script closes the browser.
+24. A resumed quest does the first trial by hand again: the approvals of the parts
+    are in the memory of the run, not in a file.
