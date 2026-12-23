@@ -548,6 +548,7 @@ BOM_SCAN_GLOBS = (
     "src/hooks/**/*.sh",
     # #120: the /chaos:trial scripts, agent instructions and scan patterns.
     "src/trial/*.sh",
+    "src/trial/*.mjs",
     "src/trial/*.md",
     "src/trial/*.txt",
     ".github/workflows/*.yml",

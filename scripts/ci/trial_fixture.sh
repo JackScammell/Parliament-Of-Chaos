@@ -1035,7 +1035,7 @@ pj "report: quotes, backslash, tab and a non-ASCII letter give valid JSON" 'd["c
 new_case; arg check=true; mkdir -p "$(R1)"; expect "report: no guard.tsv" 1 status; pj "report: no guard.tsv gives error" 'd["guard"] == "error"'
 new_case; arg check=true; arg mode=checks; expect "report: guard --new-run" 0 guard --new-run
 expect "report: a refused run" 3 run S1 -- 'echo postgres://u:p@db.example.test/x'; expect "report: step S1 blocked" 0 step S1 blocked; expect "report: status after a refusal" 1 status
-pj "report: a guard row gives refused, the row and the S1 step" 'd["guard"] == "refused" and any(r["host"] == "db.example.test" and r["rule"] == "data-store" and r["source"] == "run:S1" for r in d["guard_rows"]) and d["steps"] == [{"id": "S1", "result": "blocked", "evidence": []}]'
+pj "report: a guard row gives refused, the row and the S1 step" 'd["guard"] == "refused" and any(r["host"] == "db.example.test" and r["rule"] == "data-store" and r["source"] == "run:S1" for r in d["guard_rows"]) and d["steps"] == [{"id": "S1", "result": "blocked", "by": "hand", "evidence": []}]'
 # 9: step: the last row counts, evidence lists only files that exist
 new_case; expect "report: guard for step" 0 guard --new-run
 expect "step: S1 fail" 0 step S1 fail; has "step: last line" "TRIAL step pass recorded-S1"
@@ -1087,6 +1087,135 @@ rmdir "$(R1)/report.json"
 # 13: no run folder
 new_case; expect "norun: status" 0 status; has "norun: lines" "TRIAL status pass checks=0/0"
 [ ! -e "$C/t/runs" ] && ok || bad "norun: status makes no folder"
+
+
+# ---------- saved parts: keep, parts, replay (#374) ----------
+# The stub playwright package (scripts/ci/fixtures/stub_playwright.js) is the only library: CI has no browser.
+# Node is linked into NODEBIN, which is on PATH only for these cases. NOTOOL holds the tools without Node.
+command -v node >/dev/null 2>&1 || { echo "FAIL saved parts: node is needed"; exit 1; }
+NODEBIN="$WORK/nodebin"; mkdir -p "$NODEBIN"; ln -s "$(command -v node)" "$NODEBIN/node"
+NOTOOL="$WORK/notool"; mkdir -p "$NOTOOL"
+for tool in bash awk sed tr grep cut mktemp date ps curl git id find uname dirname basename cat tail head rm mkdir chmod sleep kill printf touch env wc sort; do p="$(command -v "$tool" 2>/dev/null)"; [ -n "$p" ] && [ -x "$p" ] && ln -sf "$p" "$NOTOOL/$tool"; done
+cat > "$WORK/app.js" <<'JS'
+const http = require('http'); const port = Number(process.argv[2])
+http.createServer((q, r) => {
+  const to = u => { r.writeHead(302, { Location: u }); r.end() }
+  if (q.url === '/redir') return to('http://other.example.test/x')
+  if (q.url === '/hop') return to('/redir')
+  const b = { '/': '<h1>Welcome</h1><a href="/list">Go list</a>', '/list': '<ul><li class="item">A</li><li class="item">B</li><li class="item">C</li></ul>', '/about': '<p>About us</p>' }[q.url]
+  r.writeHead(b ? 200 : 404, { 'Content-Type': 'text/html' }); r.end(b || 'none')
+}).listen(port, '127.0.0.1')
+JS
+SP="$(pick_port)" || SP="$(free_port)"; P2="$(pick_port)" || P2="$(free_port)"
+node "$WORK/app.js" "$SP" & PIDS="$PIDS $!"
+for _ in 1 2 3 4 5 6 7 8 9 10; do curl -s --noproxy '*' -o /dev/null "http://127.0.0.1:$SP/" && break; sleep 0.3; done
+pcase() { # a case with a scroll of 3 web steps, the stub library and the app address
+  new_case; EXTRA="PATH=$STUB:$NODEBIN:/usr/bin:/bin:/usr/sbin"
+  arg "url=http://127.0.0.1:$SP/"; arg check_seconds=20
+  cat > "$C/t/scroll.json" <<EOS
+{"surface":"web","preconditions":["seed"],"steps":[
+{"id":"S1","action":"Open home","expect":"Welcome","evidence":"screenshot","needs":[]},
+{"id":"S2","action":"Open the list","expect":"3 items","evidence":"screenshot","needs":["S1"]},
+{"id":"S3","action":"Open about","expect":"About us","evidence":"screenshot","needs":[]}]}
+EOS
+  mkdir -p "$C/wt/node_modules/playwright" "$C/t/script"; cp "$ROOT/scripts/ci/fixtures/stub_playwright.js" "$C/wt/node_modules/playwright/index.js"
+  echo '{"name":"playwright","main":"index.js"}' > "$C/wt/node_modules/playwright/package.json"
+  part S1 "export default async ({ ui, t }) => { await ui.goto('/'); await t.see('Welcome') }"
+  part S2 "export default async ({ ui, t }) => { await ui.goto('/list'); await t.count({ css: '.item' }, 3) }"
+  part S3 "export default async ({ ui, t }) => { await ui.goto('/about'); await t.see('About us') }"
+}
+part() { printf '%s\n' "$2" > "$C/t/script/$1.mjs"; }
+pairs() { tr_run parts "$C/t" | awk 'NF == 3 && $1 ~ /^S/ { print $1 ":" $2 }'; }
+tsv_has() { if grep -q "$2" "$C/t/runs/1/$1" 2>/dev/null; then ok; else bad "$3" "$(cat "$C/t/runs/1/$1" 2>/dev/null | tr '\n' '|')"; fi; }
+# keep: two good parts in one call
+pcase; expect "keep: two good parts" 0 keep S1 S2; has "keep: S1 kept" "part S1 kept"; has "keep: last line" "TRIAL keep pass kept=2"
+[ "$(wc -l < "$C/t/script/index.tsv" | tr -d ' ')" -eq 2 ] && ok || bad "keep: two index rows"
+# keep: one table of refused parts; none adds a row to guard.tsv
+KEEP_BAD=(
+  "no-check|export default async ({ ui }) => { await ui.goto('/') }"
+  "not-local|export default async ({ ui, t }) => { await ui.goto('/'); await t.see('http://example.test/') }"
+  "not-local|export default async ({ ui, t }) => { await ui.goto('/'); await t.see('//host') }"
+  "not-allowed|import x from 'node:fs'; export default async ({ t }) => { await t.see('a') }"
+  "not-allowed|export default async ({ ui, t }) => { await ui.goto('/'); await t.see('a'); ui.request() }"
+  "syntax|export default async ({ t }) => { await t.see('a' }"
+  "guard|export default async ({ t }) => { const address = page.getByLabel('Address'); await t.see('a') }"
+)
+for row in "${KEEP_BAD[@]}"; do
+  pcase; part S1 "${row#*|}"; expect "keep: refused ${row%%|*}" 1 keep S1; has "keep: code ${row%%|*}" "part S1 refused ${row%%|*}"
+  [ ! -s "$C/t/runs/1/guard.tsv" ] && ok || bad "keep: ${row%%|*} adds no guard.tsv row"
+  if grep -q "S1" "$C/t/script/index.tsv" 2>/dev/null; then bad "keep: ${row%%|*} leaves no index row"; else ok; fi
+done
+pcase; rm "$C/t/script/S1.mjs"; expect "keep: a missing file" 1 keep S1; has "keep: no-file" "part S1 refused no-file"
+pcase; mv "$C/t/script/S1.mjs" "$C/x.mjs"; ln -s "$C/x.mjs" "$C/t/script/S1.mjs"; expect "keep: a symlink" 1 keep S1; has "keep: symlink" "part S1 refused symlink"
+pcase; expect "keep: ../x" 1 keep ../x; has "keep: bad-id" "refused bad-id"
+pcase; expect "keep: an id that is not a step" 1 keep S9; has "keep: bad-id for S9" "part S9 refused bad-id"
+pcase; EXTRA="PATH=$NOTOOL"; expect "keep: no node" 2 keep S1; has "keep: no-node" "TRIAL keep error no-node"
+# replay: a pass writes the row, the PNG and the text
+pcase; expect "replay: keep" 0 keep S1 S2 S3; PA="$(pairs)"
+expect "replay: pass" 0 replay $PA; has "replay: ran=3" "TRIAL replay pass ran=3"
+tsv_has steps.tsv "S1	pass	script" "replay: pass row with by script"
+[ -f "$C/t/runs/1/shots/S1.png" ] && head -n 1 "$C/t/runs/1/shots/S1.txt" | grep -q '^url: http' && ok || bad "replay: png and a text that starts with url:"
+expect "replay: scan accepts the text" 0 scan S1
+expect "replay: status" 0 status; pj "replay: report.json has by script" '[x["by"] for x in d["steps"]] == ["script", "script", "script"]'
+expect "replay: step by hand after a script pass" 0 step S2 fail; expect "replay: status again" 0 status
+pj "replay: the later hand row wins" '[(x["id"], x["result"], x["by"]) for x in d["steps"] if x["id"] == "S2"] == [("S2", "fail", "hand")]'
+# replay: a failed check gives hand=<id> and no steps.tsv row; a part that only clicks gives no-check
+pcase; part S3 "export default async ({ ui, t }) => { await ui.goto('/about'); await t.see('Nothing here') }"; expect "keep: S1 S3" 0 keep S1 S3; PA="$(pairs)"
+expect "replay: a failed check" 1 replay $PA; has "replay: hand=S3" "hand=S3"; tsv_has steps.tsv "S1" "replay: S1 has a row"
+grep -q "^S3" "$C/t/runs/1/steps.tsv" && bad "replay: no steps.tsv row for a failed step" || ok
+pcase; part S1 "export default async ({ ui, t }) => { await ui.goto('/'); await ui.click({ text: 'Go list' }); await t.path('/list') }"; expect "keep: click part" 0 keep S1; PA="$(pairs)"
+expect "replay: click then path" 0 replay $PA
+pcase; part S1 "export default async ({ ui, t }) => { await ui.goto('/'); if (false) await t.see('x') }"; expect "keep: dead check" 0 keep S1; PA="$(pairs)"
+expect "replay: no-check" 1 replay $PA; tsv_has replay.tsv "S1	no-check" "replay: no-check result"
+# replay: stale for changed step text, a changed part, and a part changed together with its index row
+pcase; expect "stale: keep" 0 keep S1 S2 S3; PA="$(pairs)"
+sed -i.bak 's/Open home/Open the home page/' "$C/t/scroll.json"; expect "stale: changed step text" 1 replay $PA; tsv_has replay.tsv "S1	stale" "stale: S1 step text"
+tsv_has replay.tsv "S2	need-failed" "stale: S2 needs S1"
+pcase; expect "stale: keep" 0 keep S1 S2 S3; PA="$(pairs)"; part S3 "export default async ({ ui, t }) => { await ui.goto('/'); await t.see('Welcome') }"
+expect "stale: changed part" 1 replay $PA; tsv_has replay.tsv "S3	stale" "stale: S3 part changed"; tsv_has replay.tsv "S1	pass" "stale: S1 still passes"
+pcase; expect "stale: keep" 0 keep S1 S2 S3; PA="$(pairs)"; part S3 "export default async ({ ui, t }) => { await ui.goto('/'); await t.see('Welcome') }"; expect "stale: keep the new S3" 0 keep S3
+expect "stale: the old pair with a new index row" 1 replay $PA; tsv_has replay.tsv "S3	stale" "stale: the approved hash is not the new hash"
+# replay: need-failed for a failed need and for a need outside the list
+pcase; part S1 "export default async ({ ui, t }) => { await ui.goto('/'); await t.see('Nothing') }"; expect "need: keep" 0 keep S1 S2 S3; PA="$(pairs)"
+expect "need: failed need" 1 replay $PA; tsv_has replay.tsv "S2	need-failed" "need: S2 after a failed S1"; tsv_has replay.tsv "S3	pass" "need: S3 still runs"
+pcase; expect "need: keep" 0 keep S1 S2; PA="$(pairs | grep '^S2')"; expect "need: outside the list" 1 replay $PA; tsv_has replay.tsv "S2	need-failed" "need: a need outside the list"
+# replay: one refused part does not stop the others; a refused setting gives exit 3
+pcase; expect "refuse: keep" 0 keep S1 S3
+printf '%s\n' "export default async ({ t }) => { await t.see('About us') } // curl https://api.example.test/ postgres://u:p@db.example.test/x" > "$C/t/script/S3.mjs"
+node "$ROOT/src/trial/replay.mjs" add "$C/t" S3; PA="$(pairs)"
+expect "refuse: one refused part" 1 replay $PA; tsv_has replay.tsv "S3	refused-part" "refuse: S3 is refused-part"; tsv_has replay.tsv "S1	pass" "refuse: S1 still runs"
+[ ! -s "$C/t/runs/1/guard.tsv" ] && ok || bad "refuse: a part hit never goes to guard.tsv"
+pcase; expect "refuse: keep" 0 keep S1 S3; PA="$(pairs)"; arg "check=curl -s https://api.example.test/x"; expect "refuse: a refused setting" 3 replay $PA
+# replay: a time-out keeps the finished rows and lists the other ids
+pcase; arg check_seconds=2; part S2 "export default async ({ ui, t }) => { await ui.goto('/list'); await t.count({ css: '.item' }, 3); await new Promise(() => {}) }"
+expect "time: keep" 0 keep S1 S2 S3; PA="$(pairs)"; expect "time: the time-out" 1 replay $PA
+has "time: the other ids are listed" "hand=S2,S3"; tsv_has replay.tsv "S1	pass" "time: the finished row is kept"
+# replay: no library and no browser give exit 2; the second browser choice is used when the first fails
+pcase; expect "env: keep" 0 keep S1; PA="$(pairs)"; rm -rf "$C/wt/node_modules"; expect "env: no library" 2 replay $PA; has "env: no-playwright" "TRIAL replay error no-playwright"
+pcase; expect "env: keep" 0 keep S1; PA="$(pairs)"; echo nobrowser > "$C/wt/node_modules/playwright/mode"; expect "env: no browser" 2 replay $PA; has "env: no-browser" "TRIAL replay error no-browser"
+echo bundled-missing > "$C/wt/node_modules/playwright/mode"; expect "env: the installed Chrome" 0 replay $PA
+pcase; expect "env: keep" 0 keep S1; PA="$(pairs)"; EXTRA="PATH=$NOTOOL"; expect "env: replay with no node" 2 replay $PA; has "env: replay no-node" "TRIAL replay error no-node"
+# replay: a server redirect and a new tab to an outside host: external-redirect, no evidence
+pcase; part S1 "export default async ({ ui, t }) => { await ui.goto('/redir'); await t.see('x') }"; expect "ext: keep" 0 keep S1 S3; PA="$(pairs)"
+expect "ext: a redirect" 1 replay $PA; tsv_has replay.tsv "S1	external-redirect" "ext: S1"; tsv_has replay.tsv "S3	not-run" "ext: the step after it is not run"
+[ -e "$C/t/runs/1/shots/S1.png" ] && bad "ext: no evidence" || ok
+pcase; part S1 "export default async ({ ui, t }) => { await ui.goto('/hop'); await t.see('x') }"; expect "ext: keep hop" 0 keep S1; PA="$(pairs)"
+expect "ext: a later hop" 1 replay $PA; tsv_has replay.tsv "S1	external-redirect" "ext: a hop after a local request"
+# replay: a trial folder with a space in its path
+pcase; expect "space: keep" 0 keep S1; PA="$(pairs)"; mkdir -p "$C/a b"; cp -R "$C/t/." "$C/a b/"; mv "$C/t" "$C/t0"; mv "$C/a b" "$C/t"
+expect "space: replay" 0 replay $PA
+# --verify changes no step row, screenshot or guard.tsv row, also when it fails; parts prints verified only for the same hash
+pcase; expect "verify: keep" 0 keep S1 S3; expect "verify: first parts" 0 parts; has "verify: unverified" "unverified"
+expect "verify: dry run" 0 replay --verify S1 S3; has "verify: ran=2" "ran=2"
+[ ! -e "$C/t/runs/1/steps.tsv" ] && [ ! -e "$C/t/runs/1/shots/S1.png" ] && [ ! -s "$C/t/runs/1/guard.tsv" ] 2>/dev/null && ok || bad "verify: no step row, screenshot or guard.tsv row"
+expect "verify: parts after" 0 parts; has "verify: verified" " verified"
+part S3 "export default async ({ ui, t }) => { await ui.goto('/about'); await t.see('About us'); await t.see('also') }"; expect "verify: keep the new S3" 0 keep S3
+expect "verify: a failed dry run" 1 replay --verify S3; [ ! -e "$C/t/runs/1/steps.tsv" ] && ok || bad "verify: a failed dry run changes no step row"
+tr_run parts "$C/t" | grep '^S3' | grep -q ' unverified' && ok || bad "verify: a failed part is unverified"
+# up --verify writes no check row and no guard.tsv row
+new_case; arg "start=python3 -m http.server --bind 127.0.0.1 $P2"; arg "ready=http://127.0.0.1:$P2/"; arg "url=http://127.0.0.1:$P2/"
+expect "upv: first up" 0 up; expect "upv: second up with --verify" 0 up --verify; expect "upv: down" 0 down
+[ "$(grep -c '^up' "$C/t/runs/1/checks.tsv")" -eq 1 ] && ok || bad "upv: one up row only"
 
 # Self-check (#174): every sleep of 3 s or more in this file must carry the run token (tname),
 # and no pkill or pgrep may return. A deliberate shared name carries the marker kept in MARK.

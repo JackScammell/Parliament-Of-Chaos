@@ -27,7 +27,7 @@ for `trial.args`.
    `checks_line`) and `trial.sh down`.
    When the last line of a `step` call ends with `run-status-again`, run
    `status` again.
-   Exit 3 from any call, except a `trial.sh run` call (rule 5), means **refused**: run nothing more except `down`,
+   Exit 3 from any call, except a `trial.sh run` call (rule 5) and a `trial.sh replay --verify` call (see "Saved parts"), means **refused**: run nothing more except `down`,
    and return `guard: "refused"` with the rows of `<run-dir>/guard.tsv`.
    On a guard exit other than 0 or 3, run nothing more except trial.sh
    down, and return guard "error", status_line set to the last line of
@@ -85,6 +85,60 @@ for `trial.args`.
     `evidence`. Output steps list `out/S<n>.txt`.
 12. A tool error you cannot get past → `blocked` with code `tool-error`.
 
+## Saved parts
+
+A saved part is a small script for one web step. A fixed script runs it, so a
+later round does not repeat the clicks. This section applies only when your
+prompt asks for it. `trial.sh keep`, `parts` and `replay` need Node and a local
+Playwright library; they download nothing. In a trial with `browser: none`, or
+after a `replay` that ended with exit 2, do all steps by hand.
+
+**When your prompt gives a replay list.** Run `trial.sh replay <trial-dir>
+<id>:<sha>...` once, right after `up`.
+
+- Replay records each pass itself (`<id> pass script` in `steps.tsv`). Record no
+  `step` call for it, take no screenshot and write no part for it.
+- Look at the picture of each scripted pass, all in one batch, and add the
+  `seen:` line to its `shots/<id>.txt`. When the picture does not agree with
+  `expect`, do the step by hand.
+- Do each other step by hand, in scroll order, and do the steps in its `needs`
+  list first. When `replay` started a browser, run `trial.sh up <trial-dir>`
+  once more before the first hand step: it stops the app, loads the seed again
+  and keeps the lock.
+- A needed step that has a scripted pass is only setup here. Record no `step`
+  row for it. When it fails by hand (after its retry), record `fail` for it.
+- A failed script is the first try of the step. One failed try by hand after it
+  gives `fail`. A script failure alone never fails a step: the part can be old.
+- Exit 2 from `replay`: do the whole list by hand. Exit 3 from `replay` with a
+  list means that a setting is refused: stop the trial as for the guard.
+
+**Write the parts at the end,** only when your prompt asks for it:
+
+1. After the last step, write `<trial-dir>/script/S<n>.mjs` for each web step
+   that passed by hand in this run, all in one turn. A part is
+   `export default async ({ ui, t }) => { ... }`. It gets no `page`.
+   - `ui.goto(path)` takes a path that starts with one `/`. `ui.click(target)`,
+     `ui.fill(target, text)`, `ui.select(target, value)`, `ui.check(target, on)`
+     and `ui.press(target, key)` take a target: `{ role, name }`, `{ label }`,
+     `{ text }` or `{ css }`.
+   - The checks are `t.see(text)`, `t.notSee(text)`, `t.count(target, n)`,
+     `t.value(target, text)` and `t.path(path)`. Each waits at most 10 seconds
+     and throws on a miss. The part must check the `expect` text of its step,
+     not only click.
+   - No import, no network call, no address, no `process`. A step that needs
+     another action (for example an upload) gets no part.
+2. Run one `trial.sh keep <trial-dir> <id>...` call with all the ids. It prints
+   `part <id> kept` or `part <id> refused <code>` for each id.
+3. Run `trial.sh status`. This is the status of the report.
+4. Run `trial.sh up <trial-dir> --verify` once, then `trial.sh replay
+   <trial-dir> --verify <id>...` with the kept ids and the steps that they need.
+5. Repair a part that failed once, then run steps 2 and 4 once more for it.
+   After that, leave it: the step stays by hand.
+6. Run `trial.sh down`. When `replay --verify` ends with exit 2, skip step 5.
+
+A failed `keep` or `--verify` call never changes a step result or the report.
+Exit 3 from a `--verify` call ends only the dry run.
+
 ## The report
 
 Return this object. `trial.sh status` writes `<run-dir>/report.json` from the
@@ -108,7 +162,9 @@ files of the run; you never write or change that file.
 - `checks_line` is the `TRIAL checks` line from `trial.sh status`, verbatim.
   Leave `seconds` out of each `checks` row; the quest ignores it and reads the
   times from `checks_line`. `first_error` is `""` for a check that passed.
-- One `steps` row for each scroll step, with the scroll's id. No other ids.
+- One `steps` row for each scroll step, with the scroll's id. No other ids. `by` is
+  `script` when `replay` recorded the pass, else `hand`. `replay` is the result of
+  your last `replay` call (`pass`, `fail` or `error`), or `none`.
 - `first_error` and `observed` are one short line each, with no values,
   passwords, hosts or user paths.
 - The script checks this report against the scroll and the status line, and
