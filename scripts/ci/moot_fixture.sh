@@ -21,7 +21,7 @@ command -v git >/dev/null 2>&1 || { echo "ERROR: git not found; the moot tests n
 for text in 'chaos plugin: ' 'Owner tag' '`repo`' '`plugin`' 'on your own computer each Wednesday' 'Not checked: remote source, review before install' 'Not checked on this run: no marketplace files were found'; do
   grep -qF -- "$text" "$ROOT/commands/moot.md" || { echo "FAIL commands/moot.md: missing text: $text"; FAIL=1; }
 done
-for text in '## Runs for each issue' 'repeat-runs' 'Stage times include the time that a run waited for the usage limit'; do
+for text in '## Runs for each issue' 'repeat-runs' 'Stage times and work times include the time that a run waited for the usage limit'; do
   grep -qF -- "$text" "$ROOT/commands/moot.md" || { echo "FAIL commands/moot.md: missing text: $text"; FAIL=1; }
 done
 for text in 'repeat-runs' 'outside_window'; do

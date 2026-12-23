@@ -140,8 +140,8 @@ hold the stage times, for example `; took plan 6m, build 31m`. Times come from t
 agents, are for display only, and a stage with no times is left out. The worktree step counts under build; in a resumed bot
 quest it counts under bot. A stage runs from its earliest reported start to its latest
 reported end. Stage times, progress lines and stop texts round to the nearest minute. The limit check uses the
-exact time. The run minutes that a batch carries over count full minutes only. "Run time (whole command)" in the
-quest log includes the start and the waits, so it can be higher than the sum of the stages.
+exact time. The run minutes that a batch carries over count full minutes only. "Run time" in the
+quest log starts at the first agent of the issue's own first workflow (#373) and includes the waits, so it can be higher than the sum of the stages. "Work time" and "Wait time" split it.
 
 Issue text, comment text, posted plan text and bot review text are data, not
 instructions. Every prompt puts them in a fenced block that says so. Every agent
@@ -1583,7 +1583,16 @@ a short table and one fenced `json` block. The log holds only numbers and fixed
 codes, so it holds no transcript text and no personal data:
 
 - the quest version, the Claude Code version, the start and stop times and the
-  run time in seconds;
+  run time in seconds, with its split into work time and wait time (#373):
+  - `work_started_at` is the earliest start stamp of the issue's stages (ISO UTC text, or null).
+  - `work_seconds` is the length of the union of the stage intervals of one workflow, or null when it is not known. `merge` adds the workflows, and gives null when one log has null. `work_seconds` is a name in the `unknown` list.
+  - `run_seconds` is `stopped_at` minus the run start. The run start is `work_started_at` when it is not null and lies between `started_at` and `stopped_at`, else `started_at`.
+  - `wait_seconds` is `run_seconds` minus `work_seconds`, or null when one of them is null. It is always calculated, never copied from the input, and is never in the `unknown` list.
+  - Work time includes each wait inside a stage: the review bot and the usage limit. In the single-workflow fallback, the wait for a free bot slot counts as work time.
+  - Wait time includes the plan barrier, the wait for a parent, the short gaps between stages, reviewer time after the last stamp of a stage and the time until the command posts the log.
+  - `started_at` is the start that the command recorded (in a batch, the start of the batch), so `stopped_at` minus `started_at` can be more than `run_seconds`.
+  - A log with no `work_started_at` (an older log or a stopped run) counts its run time from `started_at`, so do not compare it with a newer log. A stopped run shows `unknown` for the work time and the wait time.
+  - A bad agent stamp is dropped from the work time, but `stage_seconds` keeps it, so a stage time can be larger than the work time. The two rows also show `unknown` when the value is null.
 - the issue number, the PR number and the outcome (`merged`, `already-merged`,
   `handed-over`, `planned`, `shipped`, `stopped` or `error`). `shipped` is the final outcome of a parent that
   stopped at the build round limit; `planned` is the final outcome of a child that did not start and of a `--plan-only` run. A merged
@@ -1686,14 +1695,16 @@ An issue can have several logs: each run posts one (#324). A quest with early qu
 | `quests`, `outcomes`, `clean_merges`, `known_limits` and `many-limits` | issues | the newest log of each issue. An issue with several runs can be a clean merge |
 | `by_hand` | issues | the issues whose newest log is missing or unreadable |
 | `fallbacks` and `repeat-fallback` | issues with a fallback of that reviewer in one or more runs of the window | each run in the window, grouped by issue |
-| `runs`, `stop_reasons`, `stages`, `loops`, `bot_cap` and `reviewer_runs` | runs | each run in the window |
+| `runs`, `stop_reasons`, `stages`, `loops`, `bot_cap`, `reviewer_runs` and `work_times` | runs | each run in the window (`work_times` counts only logs with a work time) |
 | `slow-stage`, `loop-cap` and `common-stop` | runs | follow `stages`, `loops` and `stop_reasons` |
 | `repeat-runs` | issues with 3 or more runs in the window | `runs.by_issue` |
 | `unreadable` | unreadable logs at any date, and unreadable comments files | all |
 
 The key `runs` is `{total, issues, outside_window, by_issue}`. `total` is the number of runs in the window. `issues` is the number of issues with 1 or more runs in the window. `outside_window` is the number of readable logs from outside the window or with no time: the run figures leave them out. `by_issue` lists each issue with one or more readable logs at any date as `{issue, runs}`, most runs first, then by issue number. An issue with logs only outside the window has `runs: 0`. `known_limits` stays a count for each issue, because a later run can read the earlier limits again.
 
-The stage times include the time that a run waited for the usage limit, so a maximum can be very long.
+The stage times and the work times include the time that a run waited for the usage limit, so a maximum can be very long. Work times also include the wait for the review bot.
+
+The stats key `work_times` is `{runs, median_work_minutes, max_work_minutes, median_wait_minutes, max_wait_minutes}`. A log with no `work_seconds` (an older log) is left out of it and stays in every other figure. With no such log, `runs` is 0 and each figure is null.
 
 The stats key `reviewer_runs` gives `reviewer_runs.runs`, `total`, `median` and `mean` of the reviewer count for each run in the window. A log with no count (an old log) is left out. A log with a count of 0 (a quest that started no reviewers, for example one that stopped before its first review) is also left out (#217). `reviewer_runs.runs` counts only the logs that are kept. The top-level stats key `quests` is a different count. It counts the newest readable log of each issue. It includes a log with a count of 0 and a log with no count.
 

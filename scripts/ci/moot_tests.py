@@ -194,8 +194,8 @@ check("stop_log: every UNKNOWABLE name is listed", sorted(sl["unknown"]) == sort
 check("stop_log: stopped-by-person gives outcome stopped", sl["outcome"] == "stopped" and sl["stop_reason"] == "stopped-by-person" and ql.stop_log("workflow-error")["outcome"] == "error")
 st = cli("--stop", "stopped-by-person", "--started", T0, "--stopped", T1, "--quest-version", QV, "--cc-version", CV).stdout
 rows = dict(l.strip("| ").split(" | ", 1) for l in st.split("\n") if l.startswith("| ") and not l.startswith("| Item"))
-loose = {k: v for k, v in rows.items() if k not in ("Outcome", "Stop reason", "Run time (whole command)")}
-check("render CLI: --stop marks every recoverable row unknown", loose and all(v.strip(" |") == "unknown" for v in loose.values()) and rows["Run time (whole command)"].strip(" |") == "90m", rows)
+loose = {k: v for k, v in rows.items() if k not in ("Outcome", "Stop reason", "Run time")}
+check("render CLI: --stop marks every recoverable row unknown", loose and all(v.strip(" |") == "unknown" for v in loose.values()) and rows["Run time"].strip(" |") == "90m", rows)
 hu = block(render(dict(ok, unknown=["../etc/x", "pr", 5, "crashes"])))
 check("render: unknown keeps only allow-listed names", hu["unknown"] == ["crashes", "pr"], hu["unknown"])
 okt = render(ok)
@@ -430,6 +430,12 @@ sz2, _ = summarise("rrz", {1: L(1, runs=10), 2: L(2, runs=5), 3: L(3, runs=2), 4
 check("summarise: reviewer_runs 0 logs do not change the median or the mean", sz2["reviewer_runs"] == sr["reviewer_runs"], sz2["reviewer_runs"])
 sz0, _ = summarise("rrz0", {1: L(1, runs=0)})
 check("summarise: only reviewer_runs 0 logs give no value", sz0["reviewer_runs"] == {"runs": 0, "total": 0, "median": None, "mean": None}, sz0["reviewer_runs"])
+# #373
+LW = lambda n, sec: dict(L(n), work_seconds=sec, work_started_at=T0)
+sw, _ = summarise("wt", {1: LW(1, 600), 2: LW(2, 1800), 3: LW(3, 3600), 4: L(4)})
+check("summarise: work_times counts only logs with a work time", sw["work_times"] == {"runs": 3, "median_work_minutes": 30.0, "max_work_minutes": 60.0, "median_wait_minutes": 60.0, "max_wait_minutes": 80.0}, sw["work_times"])
+so, _ = summarise("wt0", {1: L(1), 2: L(2)})
+check("summarise: only old logs give runs 0 and null figures", so["work_times"] == {"runs": 0, "median_work_minutes": None, "max_work_minutes": None, "median_wait_minutes": None, "max_wait_minutes": None}, so["work_times"])
 sv, _ = summarise("rrev", {1: L(1, runs=7), 2: L(2, runs=8)})
 check("summarise: an even count gives the float median", sv["reviewer_runs"]["median"] == 7.5, sv["reviewer_runs"])
 check("summarise: quests and by_hand", s["quests"] == 9 and s["by_hand"] == [9, 11], s)
@@ -664,5 +670,45 @@ for bad_arg in ("nofile", "x=" + a1, "=" + a1, "1="):
 
 j, raw = fjson("1=" + outf("f10.json", {"logs": ["[quest] " + fl("#1 ship"), "[quest] #1: a plain line"]}))
 check("flags: a line from a launcher loses its [quest] prefix (#346)", j.get("flagged") == {"1": ["ship"]} and j.get("no_issue") == [], raw)
+
+# #373: work time and wait time
+W = lambda raw, **kw: block(render(raw, **kw))
+H = lambda h, m: "2026-01-01T%02d:%02d:00Z" % (h, m)
+pl = dict(ok, n=5, work_seconds=360, work_started_at=H(0, 10), stage_seconds={"plan": 360})
+bl = dict(ok, n=5, work_seconds=1800, work_started_at=H(4, 0), stage_seconds={"build": 1800})
+mg, why = ql.merge_logs([pl, bl])
+check("merge: work_seconds is the sum and work_started_at the earliest", mg["work_seconds"] == 2160 and mg["work_started_at"] == H(0, 10), (mg, why))
+w = W(mg, started=H(0, 0), stopped=H(4, 30))
+wt = render(mg, started=H(0, 0), stopped=H(4, 30)).split("```json")[0]
+check("an issue that waits (separate workflows): run 270 from its first stamp is 260, work 36, wait 224", w["run_seconds"] == 15600 and w["work_seconds"] == 2160 and w["wait_seconds"] == 13440, w)
+check("an issue that waits: the three table rows", "| Run time | 260m |" in wt and "| Work time | 36m |" in wt and "| Wait time | 224m |" in wt, wt)
+check("run time never starts before the first stamp, started_at keeps the batch start", w["started_at"] == H(0, 0), w["started_at"])
+for name, ws in (("before --started", H(0, 0)), ("3 days early", "2025-12-29T00:00:00Z"), ("after --stopped", H(5, 0)), ("3 days ahead", "2026-01-05T00:00:00Z"), ("bad form", "yesterday"), ("minute 99", "2026-01-01T00:99:00Z"), ("second 99", "2026-01-01T03:99:99Z")):
+    started = H(0, 5) if name == "before --started" else H(0, 0)
+    r = W(dict(ok, work_seconds=60, work_started_at=ws), started=started, stopped=H(4, 30))
+    check("rejected work_started_at (%s): the run starts at --started, work and wait are null" % name,
+          r["run_seconds"] == (15900 if name == "before --started" else 16200) and r["work_started_at"] is None and r["work_seconds"] is None and r["wait_seconds"] is None, r)
+r = W(dict(ok, work_seconds=60, work_started_at="2026-02-30T00:00:00Z"), started="2026-02-28T00:00:00Z", stopped="2026-03-01T00:00:00Z")
+check("an impossible date for work_started_at is rejected", r["run_seconds"] == 86400 and r["work_started_at"] is None, r)
+r = W(dict(ok, work_seconds=999999, work_started_at=H(0, 0)))
+check("work_seconds above run_seconds gives null work and wait, and two unknown rows", r["work_seconds"] is None and r["wait_seconds"] is None and render(dict(ok, work_seconds=999999, work_started_at=H(0, 0))).split("```json")[0].count("| unknown |") >= 2, r)
+r = W(dict(ok, work_seconds=5400, work_started_at=T0))
+check("work_seconds equal to run_seconds gives wait 0", r["wait_seconds"] == 0 and r["work_seconds"] == 5400, r)
+r = W(dict(ok, work_seconds="x", wait_seconds=77))
+check("a bad work_seconds gives null, and an input wait_seconds is ignored", r["work_seconds"] is None and r["wait_seconds"] is None, r)
+r = W(dict(ok, work_seconds=60, wait_seconds=77))
+check("an input wait_seconds is ignored when work is good", r["wait_seconds"] == 5340, r)
+mn, _ = ql.merge_logs([pl, dict(bl, work_seconds=None)])
+check("merge: one log with null work gives null work", mn["work_seconds"] is None, mn)
+check("merge: the earliest work_started_at wins in any order, an impossible time is ignored",
+      ql.merge_logs([bl, pl])[0]["work_started_at"] == H(0, 10) and ql.merge_logs([pl, dict(bl, work_started_at="2026-01-01T00:99:00Z")])[0]["work_started_at"] == H(0, 10))
+rr = block(render(dict(ok, work_seconds=600)))
+back = ql.parse_log(render(dict(ok, work_seconds=600)))
+check("render then parse_log: the times are equal", back is not None and all(back[k] == rr[k] for k in ("run_seconds", "work_seconds", "wait_seconds", "work_started_at")), (back, rr))
+old = {k: v for k, v in ok.items() if k not in ("work_seconds", "work_started_at")}
+ro = block(render(old))
+check("an old log with neither key still parses, keeps run_seconds, and has null work and wait", ro["run_seconds"] == 5400 and ro["work_seconds"] is None and ro["wait_seconds"] is None and ql.parse_log(render(old)) is not None, ro)
+sk = render(ql.stop_log("stopped-by-person"))
+check("a stopped run: run time from --started, work and wait unknown", "| Work time | unknown |" in sk and "| Wait time | unknown |" in sk and "| Run time | 90m |" in sk, sk)
 
 sys.exit(1 if fails else 0)

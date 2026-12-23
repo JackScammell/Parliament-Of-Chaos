@@ -326,8 +326,8 @@ For each issue that is not skipped:
 
 1. `work_dir` = `${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>` (no trailing slash).
 2. `run_stamp` = the output of `date -u +%Y%m%dT%H%M`. The script has no clock.
-   Also keep `started_at` = the output of `date -u +%Y-%m-%dT%H:%M:%SZ` (the
-   quest log in step 9 uses it).
+   Also keep `started_at` = the output of `date -u +%Y-%m-%dT%H:%M:%SZ` (the start of the run;
+   the quest log in step 9 uses it only when the log has no usable first agent time, #373).
 3. For each issue that is not skipped, the folder is `<work_dir>/issue-<n>`.
    It is not timestamped, so a second run reuses it. Run
    `mkdir -m 700 -p "${TMPDIR:-/tmp}/chaos-quest" <work_dir> <dir> <dir>/plans <dir>/reviews <dir>/bot`.
@@ -1230,7 +1230,7 @@ same for the whole run. Display only (#183).
       workflow to `<dir>/quest-log-<k>.json`, then run
       `python3 "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_log.py" merge --logs <dir>/quest-log-1.json <dir>/quest-log-2.json --out <dir>/quest-log.json`
       (in workflow order), and go on with sub-item 2. Leave out a workflow whose log was already posted (run 1 of
-      an early-questions quest, item 0 sub-item 3). `merge` adds the counts, joins the flagged step labels and the
+      an early-questions quest, item 0 sub-item 3). `merge` adds the counts and the work time, keeps the earliest `work_started_at`, joins the flagged step labels and the
       names in `unknown`, and takes the outcome, the stop reason, the pull request and `last_stage`
       of the last log; it exits 2 for logs of two issues. When an `extract` or `merge` exits 2, do not read
       any old file: go to sub-item 5 for this issue.
@@ -1250,6 +1250,7 @@ same for the whole run. Display only (#183).
       single quotes: a label has spaces and can have parentheses.
       `render` checks every value again; a value that does not fit its rule is
       dropped, and a step label that does not fit becomes `unknown`.
+      `--started` stays the start of the run. `render` starts the run time at `work_started_at` (the first agent of the issue's own first workflow, #373).
       With `--expect-stop`, `render` exits 2 when the log is not the log of this
       result. Then treat it like a failed `extract`.
    4. Run `gh issue comment <n> --body-file <dir>/quest-log.md`. A failed post
