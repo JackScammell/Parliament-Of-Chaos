@@ -36,6 +36,7 @@ is_trial_path() {
     scripts/ci/trial_needed_fixture.sh) return 1 ;;
     scripts/ci/trial_*.sh) return 0 ;;
     scripts/ci/fixtures/trial_*) return 0 ;;
+    scripts/ci/fixtures/stub_playwright.js) return 0 ;;
     src/workflows/quest.js) return 0 ;;
     .github/workflows/gate.yml) return 0 ;;
     scripts/ci/pictures_fixture.sh) return 0 ;;
