@@ -3372,9 +3372,12 @@ async function worktreeStage(q, fetchBase) {
   // A resumed bot quest has no stage yet: its worktree time counts under bot.
   if (q.start === 'plan' || q.start === 'capture' || q.start === 'review') setStage(q, 'build')
   else if (!q.stage) setStage(q, 'bot')
+  // #371: a stacked child can start long after its parent shipped. Read the parent first: a merged parent, or a branch that is gone, moves the base to the run base.
+  if (isStacked(q) && !q.pr) await parentCheck(q)
+  const fetchRun = fetchBase || (q.stackMerged && !q.pr)
   const t0 = STASH.tick
   const r = await serial(() => timed(q, `${brief(q)}
-Make the worktree for quest #${q.n}. Path: ${q.dir}/wt. Branch: ${q.branchName}. Work from ${A.repo_path}.${fetchBase ? ` First run git -C ${A.repo_path} fetch origin ${q.base}: an earlier quest in this batch merged.` : (isStacked(q) && !q.pr ? ` First run git -C ${A.repo_path} fetch origin ${q.base}: this branch starts from the branch of its parent quest.` : '')}
+Make the worktree for quest #${q.n}. Path: ${q.dir}/wt. Branch: ${q.branchName}. Work from ${A.repo_path}.${fetchRun ? ` First run git -C ${A.repo_path} fetch origin ${q.base}: an earlier quest in this batch merged.` : (isStacked(q) && !q.pr ? ` First run git -C ${A.repo_path} fetch origin ${q.base}: this branch starts from the branch of its parent quest.` : '')}
 If git worktree list --porcelain shows the branch, reuse that path. Otherwise git worktree add ${q.dir}/wt ${q.branchName} when the branch exists (local or origin/${q.branchName}), else git worktree add -b ${q.branchName} ${q.dir}/wt origin/${q.base}.
 When origin/${q.branchName} exists, compare the worktree HEAD with it: return ahead and behind counts. If only behind, pull with --ff-only; if both, set diverged true and change nothing. Also return mid_merge true when MERGE_HEAD exists in the worktree (git rev-parse -q --verify MERGE_HEAD succeeds). ${STASH_READ} ${NO_PUSH}`,
   { label: L(q, 'worktree'), phase: 'Build', schema: S.worktree, agentType: 'general-purpose', ...MECHANICS_OPTS }))
@@ -4060,6 +4063,7 @@ Read the parent PR #${so.pr} of ${A.repo}. Run gh pr view ${so.pr} --json state 
   if (st === 'CLOSED' && r.branch_exists === false) throw new Stop('merge-conflict', { files: [], note: `the parent PR #${so.pr} was closed without a merge: needs a person` })
   if (st === 'MERGED' || (r.branch_exists === false && st !== 'CLOSED')) {
     q.stackMerged = true
+    q.stackParentMerged = st === 'MERGED'
     if (isStacked(q)) q.base = A.base
     log(`#${q.n}: the parent PR #${so.pr} is merged or its branch is gone; the quest takes updates from ${A.base}`)
   }
@@ -4128,9 +4132,11 @@ async function syncFor(q, opts) {
 
 // #171: the plan of a stacked child was written before the parent was built.
 function stackBuildNote(q) {
-  if (!isStacked(q)) return ''
   const so = q.stackOn
-  const sh = (so.shared || []).length ? so.shared.join(', ') : 'the files that both issues change'
+  const sh = so && (so.shared || []).length ? so.shared.join(', ') : 'the files that both issues change'
+  // #371: the parent merged (or its branch is gone) before the child started, so the child builds from the run base.
+  if (so && q.stackMerged && q.base === A.base) return `\nThis branch starts from ${A.base}, which ${q.stackParentMerged ? 'holds' : 'should hold'} the merged work of ${stackName(so)}. The plan was written before ${stackName(so)} was built. Adapt the plan to its changes in ${sh}.`
+  if (!isStacked(q)) return ''
   return `\nThis branch starts from the branch of ${stackName(so)} (PR #${so.pr}). The plan was written before ${stackName(so)} was built. Adapt the plan to the changes of ${stackName(so)} in ${sh}.`
 }
 function shipBlock(q) { return trialActive() && q.trial ? trialMarkdown(q.trial, C) : '' }
