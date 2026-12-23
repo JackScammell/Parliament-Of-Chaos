@@ -413,7 +413,7 @@ screenshots.
   does the same: the pull request block holds a `Corrected:` line with the old and the new text, and a
   person merges. This also holds when the list of corrected steps could not be read in full, and for a
   skipped trial.
-- **A wrong step (#370).** The scribe also reads `trial.tester_notes`, never the code. When a step fails (or is
+- **A wrong step (#370).** The scribe also reads `trial.tester_notes`. It never reads the code. When a step fails (or is
   blocked with `sign-in`) in a loop round, the scribe can propose a new text for it, and a separate reviewer must
   agree that the step is wrong and the app is right (`docs/trial.md`, "A wrong step"). The script then saves the
   new `scroll.json` (checked by a read back) and runs the trial once more in the same round, so no fixer runs for a
@@ -431,7 +431,7 @@ screenshots.
   change outside `trial.user_paths`) can run at the same time. The runner and the pictures agent
   run on Sonnet at effort low. The scribe and the tester run on the session model.
   A round with a corrected step runs the checks twice: the correction adds up to three calls (the proposal, the review and the
-  save; four when a save fails) and one full trial on the same head. A steps-only trial is not part of #370.
+  save; four when a save fails) and one full trial on the same head.
 
 ## Behind or in conflict with the base branch
 

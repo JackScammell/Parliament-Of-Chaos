@@ -248,14 +248,14 @@ is not local, with the key name.
 
 ## A wrong step
 
-A scribe writes the steps without the code, so a step can ask for something that the app is right not to do (for example an exact message that the issue never gave). Before #370, such a step failed the trial in every round. `/chaos:quest` now has one path for it. `/chaos:trial` has no loop, so it has no such path.
+A scribe writes the steps without the code, so a step can ask for something that the app is right not to do (for example an exact message that the issue never gave). Such a step would fail the trial in every round. `/chaos:quest` now has one path for it. `/chaos:trial` has no loop, so it has no such path.
 
 The scribe reads the tester notes of the charter (`trial.tester_notes`) and three rules: do not invent an account, do not guess an exact message, and do not write a step that waits for a scheduler.
 
 In the loop of a quest (a build, bot or bot-fix round, not the sync and after trials):
 
 1. A step has failed, or is blocked with the code `sign-in`. Another blocked code (for example `no-browser`) is not a fault of the step text. A trial with a `trial:report`, `trial:prepare`, `trial:up` or `trial:scroll` finding, a skipped, port-busy or head-blocked trial, or a trial with no report, cannot be trusted for this decision: no correction runs.
-2. The scribe proposes a new `action` and `expect` for the failed step, or none. The script keeps a text only when it is short (500 characters), differs from the old text, has no control character, and holds no address that the guard would refuse.
+2. The scribe proposes a new `action` and `expect` for the failed step, or none. The script keeps a text only when it is short (500 characters), differs from the old text, has no control character, and holds no address with a scheme whose host is not local (a check before the guard, not a replacement for it).
 3. A separate reviewer agrees only when the old text asks for something that the issue and the plan do not ask for, the files of the run show behaviour that meets the issue and the plan, the new text is not weaker and tests the same item, and the account has the same rights or fewer. In doubt it refuses.
 4. When it agrees, the script saves the new scroll to `scroll.json` (a temporary file, a rename, a read back and a comparison) and the trial runs once more in the same round. The old text and the new text go to `corrections` in `scroll.json`.
 5. A refusal, or no entry for the step, sends the failed step to the fixer as before. The quest asks once for each step in a run.
@@ -537,10 +537,6 @@ of the process), and it is safe to run twice.
    line is not a guard: only the status line counts and head protect the result.
 3. The scribe is told not to read the code, but it can. In `/chaos:trial` it
    runs in the repository folder.
-   A correction of a wrong step (`/chaos:quest`) depends on a reviewer agent that
-   judges text. It can agree to a text that hides a bug. For this reason a person
-   always merges a pull request with a corrected step. The quest asks once for
-   each step in a run.
 4. On a public repository, anyone can see the screenshots; the gates are the
    guard and the scan.
 5. One trial at a time in a run; a batch in mode `full` takes longer.
@@ -611,3 +607,8 @@ of the process), and it is safe to run twice.
     program that ends with one of these codes by itself, or a check that uses
     too much memory, also counts as `killed`. A signal that stops only a child
     of a wrapper command, which then exits with another code, counts as `fail`.
+22. A correction of a wrong step (`/chaos:quest`) depends on a reviewer agent that
+    judges text. It can agree to a text that hides a bug. For this reason a person
+    always merges a pull request with a corrected step. The quest asks once for
+    each step in a run. The check on a new text is a check before the guard.
+    It is not a replacement for it.

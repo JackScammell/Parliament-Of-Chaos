@@ -838,7 +838,7 @@ starts no agent:
   stop_after: null,                  // 'plan' (end after the plan; --plan-only also sets it), 'ship' (end after the PR is open) or null (the whole quest); one issue only
   used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null, minutes: 0 } },  // the use of the earlier workflows of this issue / of the run
   budget_share: { usd: null, agents: 500, minutes: null },  // this workflow's part of budget.max_usd and budget.max_agents; minutes = the run time left (budget.max_minutes), not split (#165)
-  trial_in: null,                    // { status, skipped, head, skip_reason, flaky, line_ok, corrected } from the build workflow of this issue (corrected: the count of corrected trial steps; null = unknown)
+  trial_in: null,                    // { status, skipped, head, skip_reason, flaky, line_ok, corrected } from the build workflow of this issue (corrected: the count of corrected trial steps; null or missing = unknown, so a person merges)
   sweep: true,                       // false for every workflow of a batch but the first
   batch_branches: [],                // the branches of the other issues of the batch
 }
