@@ -440,11 +440,31 @@ shows it.
   it. `pictures.sh sweep` deletes the screenshots of merged and closed pull
   requests; it runs at the start of each quest run (one call of its own; a
   failure is a warning), before `/chaos:trial --post`, and with
-  `/chaos:trial --sweep`. `pictures.sh delete <pr>` deletes only the
+  `/chaos:trial --sweep`. When `sweep` cannot read the repository, it ends with
+  `error repo-view`, also from `/chaos:trial`; it never reports a false `ok`. `pictures.sh delete <pr>` deletes only the
   screenshots of a pull request that the signed-in user wrote. `sweep` has no
   author check: it deletes the screenshots of every author, but only for merged
   and closed pull requests. A deleted screenshot is not gone everywhere: see
   known limit 19.
+- **`--repo`.** `publish`, `delete` and `sweep` take `--repo <owner>/<name>`
+  at any place after the command. The script then works from any folder, also
+  from a folder that is not a Git repository. Without `--repo`, the script
+  uses the repository of the current folder. A quest always gives `--repo`.
+- **A failed publish.** The quest prints a warning with the reason. When a
+  second try can work, the warning holds the exact command, for example
+  `bash '<plugin root>/src/trial/pictures.sh' publish '<run folder>' <pr> --repo '<owner>/<name>'`.
+  The command needs the trial folder, which the clean-up of a merged or
+  closed quest removes. `/chaos:trial <pr> --post` must run in the repository
+  folder.
+
+  | Group | Codes | Next step |
+  |---|---|---|
+  | Try again | `repo-view`, `read-pr`, `read-user`, `read-body`, `read-comment`, `release-create`, `write-body`, `write-comment`, `mktemp` | Check the pull request, `gh auth status` and the network. Run the command in the warning. |
+  | Match | `head-mismatch`, `run-mismatch`, `no-markers`, `no-run-dir`, `not-a-run-dir`, `no-trial-args`, `no-report` | The script could not match the pictures to the pull request. Start a session in the repository folder, then run `/chaos:trial <pr> --post`. |
+  | Stop | `guard-rows`, `guard-not-pass`, `unsafe-trial-dir` | A safety check did not pass. Do not publish the pictures by hand. |
+  | Not yours | `pr-not-ours`, `comment-not-on-pr` | The pull request or comment is not yours, so the script does not change it. |
+  | Fault | `bad-repo`, `bad-pr`, `usage` | The quest and the script do not agree. A second try gives the same error. Report a bug. |
+
 - **Private and internal repositories** get text only, until a test shows
   that GitHub shows release assets inline there.
 - **Webhooks.** A webhook or GitHub App that reacts to new releases sees the
