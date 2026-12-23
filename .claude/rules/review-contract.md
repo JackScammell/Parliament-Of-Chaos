@@ -175,7 +175,7 @@ the agent total.
    mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`,
    except the panel choice, the trial tester, the trial-files step, the merge check and `sync: resolve`, which use the
    session model; bot wait, bot rerun and the CI wait run on Haiku at effort low, and bot read runs on Opus at
-   the session effort).
+   the CLI effort level in `/chaos:quest`, #378).
 2. Price them with the `/cost-report estimate` rules (`commands/cost-report.md`, "Price
    lookup", and its static defaults when there is no telemetry).
 3. Show two figures: **expected** (one loop for each stage, council and panel together, `min(3, cap)` loop

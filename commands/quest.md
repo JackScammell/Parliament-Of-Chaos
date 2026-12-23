@@ -98,11 +98,11 @@ repository, `<base>` is its default branch, and `<n>` is an issue number.
    `/chaos:quest` from the other repository for `<arg>`." Start nothing.
 4. If there are no issue arguments, print the usage block and stop.
 5. Read the effort level of the CLI once: run `printf '%s\n' "${CLAUDE_EFFORT:-}"` in Bash and keep the output as `cli_effort`. Keep `null` when it is empty or is not `low`, `medium`, `high`, `xhigh` or `max`. A later `/effort` does not change a run that has started.
-5. If both `--parallel` and `--sequential` are present, stop with one line:
+6. If both `--parallel` and `--sequential` are present, stop with one line:
    "Use `--parallel` or `--sequential`, not both." Start nothing.
-6. If `--accept-defaults` is present without `--plan-only`, stop with one line:
+7. If `--accept-defaults` is present without `--plan-only`, stop with one line:
    "Use `--accept-defaults` only with `--plan-only`." Start nothing.
-7. If `--plan-only` is present with `--sequential`, `--parallel` or `--sync-only`,
+8. If `--plan-only` is present with `--sequential`, `--parallel` or `--sync-only`,
    stop with one line: "Use `--plan-only` without `--sequential`, `--parallel` or
    `--sync-only`." Start nothing. `--dry-run`, `--charter`, `--allow-external`,
    `--accept-plan` and `--no-cleanup` still work, and `batch.max_issues` (step 2
@@ -482,7 +482,7 @@ default builder in `contracts` (the planner picks the real builder later), and t
 calls at the session model. Price the mechanics agent calls (Sonnet at effort low in
 `/chaos:quest`, except the panel choice, the trial tester, the trial-files step, the merge check and `sync: resolve`,
 which use the session model), the bot wait, bot rerun and CI wait calls on Haiku, and the bot read calls on Opus, as
-`review-contract.md` steps 1 and 4 say. Print one line before the cost line: `Effort: <cli_effort> (from the CLI) for the reviews, the fixer and the bot read.` For `null`, print `Effort: not known; the reviews, the fixer and the bot read use the level of the launch turn or the agent file.` At `low`, print one more line: `Warning: effort low also applies to the security review and to the bot verdict that a merge trusts.` At `xhigh` or `max`, add to the `Effort:` line: `about <r>x the cost of medium for these calls (unmeasured)`, where `<r>` is the multiplier in `commands/cost-report.md`. `--dry-run` prints these lines too. Price the council angles, the reviewers, the fixers and the bot read at `cli_effort` (the ratio rule in `commands/cost-report.md`: normalise each past run by its recorded effort, then multiply by the multiplier of `cli_effort`), and compute `call_usd` from these figures. Price `build: implement` at the effort in the builder agent file. When `cli_effort` is `null`, price the named reviewers and the code fixers at the agent-file level, price the other calls at the level of the launch turn, and mark the cost line `low confidence`.
+`review-contract.md` steps 1 and 4 say. Print one line before the cost line: `Effort: <cli_effort> (from the CLI) for the reviews, the fixer and the bot read.` For `null`, print `Effort: not known; the reviews, the fixer and the bot read use the level of the launch turn or the agent file.` At `low`, print one more line: `Warning: effort low also applies to the security review and to the bot verdict that a merge trusts.` At `xhigh` or `max`, add to the `Effort:` line: `about <r>x the cost of medium for these calls (unmeasured)`, and name the code fixers as a separate item: `the code fixers run at <cli_effort>, not at the effort of the builder agent file`, where `<r>` is the multiplier in `commands/cost-report.md`. `--dry-run` prints these lines too. Price the council angles, the reviewers, the fixers and the bot read at `cli_effort` (the ratio rule in `commands/cost-report.md`: normalise each past run by its recorded effort, then multiply by the multiplier of `cli_effort`), and compute `call_usd` from these figures. Price `build: implement` at the effort in the builder agent file. When `cli_effort` is `null`, price the named reviewers and the code fixers at the agent-file level, price the other calls at the level of the launch turn, and mark the cost line `low confidence`.
 Count one inquisitor call (Step 7c) for each quest
 that starts with the inquisition, priced at the session model with the review calls. This is
 an upper bound when `Explore` runs on a smaller model. The estimate is advisory and never a hard block.

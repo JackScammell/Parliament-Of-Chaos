@@ -530,7 +530,7 @@ export function buildArgs(state, entry, charter, contracts, pluginRoot) {
     accept_defaults: run.accept_defaults === true && entry.stop_after === 'plan' && !external,
     sync_only: false,
     call_usd: run.call_usd === undefined ? null : run.call_usd,
-    cli_effort: run.cli_effort === undefined ? null : run.cli_effort,
+    cli_effort: ['low', 'medium', 'high', 'xhigh', 'max'].includes(run.cli_effort) ? run.cli_effort : null,
     issues: [{
       n: entry.n, title: issue.title || '', url: issue.url || '',
       plan_comment_ids: ids, plan_rev: own('plan_rev', null), plan_parts: own('plan_parts', null),
