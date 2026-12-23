@@ -366,8 +366,9 @@ export function nextStep(state) {
   const running = flows.filter(f => f.status === 'running').map(shareOf)
   const heldUsd = running.reduce((a, s) => a + money(s.usd), 0)
   // #371: a done workflow with no real use.calls (record --error, or a result with no use) counts its share, not zero. used.run keeps the real calls.
-  // A done flow whose issue has a later flow (a relaunch) is left out: the relaunch gets that share, so it would count twice.
-  const unknown = flows.filter((f, k) => f.status === 'done' && !realCalls(f) && !flows.some((g, j) => g.n === f.n && j > k)).reduce((a, f) => a + shareOf(f).agents, 0)
+  // A done flow whose issue has a later flow of the same kind (a relaunch) is left out: the relaunch gets that share, so it would count twice.
+  // A later flow of another kind (a build after a plan) has its own share, so the earlier share still counts.
+  const unknown = flows.filter((f, k) => f.status === 'done' && !realCalls(f) && !flows.some((g, j) => g.n === f.n && g.kind === f.kind && j > k)).reduce((a, f) => a + shareOf(f).agents, 0)
   const heldAgents = running.reduce((a, s) => a + (s.agents || 0), 0) + unknown
   // The workflows that still need a share: these starts (held ones too) and the issues that wait for a start.
   const needing = Math.max(1, start.length + pending.length)
@@ -428,7 +429,7 @@ export function minAgents(flow, reserve = RESERVE_CALLS) {
 }
 const stageName = s => (s.kind === 'build' ? 'build' : s.kind === 'full' ? 'workflow' : 'bot workflow')
 
-// The agents of each start entry. Returns { shares, lefts, left }: a share for each entry (null: held) and the agents that were free
+// The agents of each start entry. Returns { shares, lefts }: a share for each entry (null: held) and the agents that were free
 // when it was looked at. Order: plans, then bot and resumed, then builds, so a pull request that is open ends before new work starts.
 // An entry with less free than its minimum is held; else it gets max(minimum, min(equal, left)). A share is never above what is left,
 // so the shares never go above the limit. opts.rescue: when nothing can start, the first held entry starts with all that is left,
@@ -452,7 +453,7 @@ export function shareAgents(start, left, equal, reserve = RESERVE_CALLS, opts = 
     shares[k] = left
     rest = 0
   }
-  return { shares, lefts, left: rest }
+  return { shares, lefts }
 }
 
 // The budget rules that next and relaunch share.

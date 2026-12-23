@@ -511,13 +511,16 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     check('#371 8 issues with no shared file: five builds start with at least 90, three are held', !r.fail && r.first.start.length === 5 && r.first.start.every(s => s.kind === 'build' && s.budget_share.agents >= 90) && r.first.held.length === 3 && r.first.held.every(x => /waits for agents: \d+ of 500 are free and it needs 90$/.test(x.line)), r.fail || [r.first.start.length, r.first.held])
     check('#371 8 issues with no shared file, real use: all 8 end, shares and limit kept', !r.fail && r.ended.size === 8 && r.minOk && r.sumOk && r.stops === 0 && r.r.waits.length === 0, r.fail || [[...r.ended], r.r.waits])
     const h = replay(NO_SHARE, f => (f.kind === 'build' ? 77 : 16))
-    check('#371 8 issues with no shared file, 77 calls for each build: some end, each other issue gets a line, no stop with budget', !h.fail && J([...h.ended].sort()) === '[1,2]' && J(h.r.waits.map(w => w.n).sort()) === '[3,4,5,6,7,8]' && new Set([...h.ended, ...h.r.waits.map(w => w.n)]).size === 8 && h.stops === 0 && h.sumOk && h.minOk, h.fail || [[...h.ended], h.r.waits])
+    const bots = new Set(h.state.flows.filter(f => f.kind === 'bot').map(f => f.n))
+    const noBot = h.fail ? [] : h.state.flows.filter(f => f.kind === 'build' && f.status === 'done' && !bots.has(f.n)).map(f => f.n).sort()
+    const builtN = h.fail ? [] : [...new Set(h.state.flows.filter(f => f.kind === 'build').map(f => f.n))].sort()
+    check('#371 8 issues with no shared file, 77 calls for each build: two end, #3 to #5 keep shipped PRs with no bot stage, #6 to #8 never build, each of them gets a line, no stop with budget', !h.fail && J([...h.ended].sort()) === '[1,2]' && J(noBot) === '[3,4,5]' && J(builtN) === '[1,2,3,4,5]' && J(h.r.waits.map(w => w.n).sort()) === '[3,4,5,6,7,8]' && new Set([...h.ended, ...h.r.waits.map(w => w.n)]).size === 8 && h.stops === 0 && h.sumOk && h.minOk, h.fail || [[...h.ended], noBot, builtN, h.r.waits])
   }
   {
     // shareAgents: the pure function
     const e = (kind, stop_after = null) => ({ kind, stop_after })
     const s1 = shareAgents([e('build'), e('plan', 'plan'), e('bot')], 200, 50)
-    check('#371 shareAgents: plans first, then bot, then builds; the order of the entries is kept; the build is held', J(s1.shares) === '[null,50,90]' && s1.left === 60, s1)
+    check('#371 shareAgents: plans first, then bot, then builds; the order of the entries is kept; the build is held', J(s1.shares) === '[null,50,90]' && J(s1.lefts) === '[60,200,150]', s1)
     check('#371 shareAgents: with every minimum below the equal part, each share is the equal part (the same as before)', J(shareAgents([e('build'), e('build')], 600, 300).shares) === '[300,300]')
     check('#371 shareAgents: a share never goes above what is left', shareAgents([e('build'), e('build'), e('build')], 250, 100).shares.reduce((a, x) => a + (x || 0), 0) <= 250)
     check('#371 minAgents: ship 60, bot and last build 90, full 110, plan 0, and a bigger reserve adds to it', minAgents(e('build', 'ship')) === 60 && minAgents(e('bot')) === 90 && minAgents(e('resumed')) === 90 && minAgents(e('build')) === 90 && minAgents(e('full')) === 110 && minAgents(e('plan', 'plan')) === 0 && minAgents(e('bot'), 15) === 92, 1)
@@ -580,6 +583,9 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     // A relaunch: the first flow is done with no use and the relaunched flow runs with that share. The share counts once.
     const twice = base([{ n: 1, kind: 'plan', status: 'done', share: { usd: null, agents: 100 }, result: { result: 'error' } }, { n: 1, kind: 'plan', status: 'running', share: { usd: null, agents: 100 } }])
     check('#371 total: a done flow with a later flow of the same issue does not count its share a second time', twice.start.length === 1 && twice.start[0].budget_share.agents === 400, twice.start.map(s => s.budget_share))
+    // A later flow of ANOTHER kind (a build after the plan) does not replace the share: the plan with no real use still counts 100.
+    const planThenBuild = base([{ n: 1, kind: 'plan', status: 'done', share: { usd: null, agents: 100 }, result: { result: 'planned', files: ['f1.js'], plan_comment_ids: [1], use: { calls: null, usd: 0 } } }, { n: 1, kind: 'build', status: 'running', share: { usd: null, agents: 100 } }, planned(2, { calls: 1, usd: 0 })])
+    check('#371 total: a plan with no real use still counts its share when the build of the same issue runs', planThenBuild.start.length === 1 && planThenBuild.start[0].budget_share.agents === 299, planThenBuild.start.map(s => s.budget_share))
     // doneUse keeps a use with calls null (its usd counts); calls is not a whole number, so the share counts for the agents.
     const nullCalls = base([{ n: 1, kind: 'plan', status: 'done', share: { usd: null, agents: 100 }, result: { result: 'planned', files: ['f1.js'], plan_comment_ids: [1], use: { calls: null, usd: 5 } } }, planned(2, { calls: 1, usd: 0 })])
     check('#371 total: a use with calls null and usd 5 counts the 5 usd and the share of 100 agents (two builds of 199)', nullCalls.start.length === 2 && nullCalls.start.every(x => x.budget_share.agents === 199 && x.used.run.usd === 5), nullCalls.start.map(s => [s.budget_share, s.used]))

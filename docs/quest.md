@@ -94,6 +94,7 @@ agents, and budget.max_agents is 500. Some issues can wait, or end before their 
 or raise budget.max_agents to 720 (at most 1000); this also raises the most that the run can cost.` With `--sequential`, the
 second sentence is `Later issues can stop with budget.`, because that mode has no shares and no wait. The warning asks nothing
 and stops nothing. At 500, 5 issues that have a plan need 450 and give no warning. 5 new issues need 550 and give a warning.
+When the need is above 1000, the warning gives no raise advice. It says `Run about <k> at a time: even 1000 agents (the most for budget.max_agents) are not enough for all of them.`
 When an issue must wait, a line names the issue to run again and, for a stacked issue, the pull request that must merge first.
 
 After the summary and the cost line, for a quest with no plan, branch or pull
@@ -1431,16 +1432,22 @@ Each limit counts one run of the command. A local `--charter` file can change th
   to more than the limit. Reviewer retries in a last round can pass a share by a few calls. Bot workflows get agents
   before builds.
 
-  When nothing runs and nothing can start, no agents come free: the batch ends, and each issue that did not start gets one line,
-  for example `#346 → waits: 56 of 500 run agents are left and its bot workflow needs 90; run /chaos:quest #346 again`. For a
-  stacked build the line ends with `again after PR #<parent PR> merges`. A build that waits for another issue to end says
-  `#347 → waits: #346 did not end; run /chaos:quest #347 again after the PR of #346 merges`. A build that is not stacked and waits for another issue says `#347 → waits: #346 did not end; run /chaos:quest #347 again after #346`. One exception: when
-  `budget.max_agents` itself is below the minimum, the first workflow of a new run starts with all that is left (at least two
-  reserves), so a small limit can still build. The cost of this design: a large batch does not always finish in one run. In a
-  replay of the 22 December batch (8 issues, limit 500), 7 issues finished and 1 got a line to run again. With heavy use, 4
-  finished and 4 got a line. No workflow stopped with `budget`. The running shares and the use are kept at or below the limit.
-  A running workflow with no recorded share counts as one equal part, or its minimum when that is more. A finished workflow
-  with no recorded use (`record --error`) counts its share for the agents that are left. A `record --output` with a top-level `error` stores 0 calls, because `quest.js` returns that error only for bad args, before its first agent call, so it holds no agents. A relaunch after early questions gets the share of the first workflow minus its use, and `--parallel` does not hold it again: a relaunched workflow can start below 110 (known limit). The warning before the start uses the default reserve of 13 unless the input has `reserve`; `start` uses the reserve of the contracts and `review.extra_angles`, so the two can differ by a few agents.
+  - **End lines.** When nothing runs and nothing can start, no agents come free: the batch ends, and each issue that did not start gets one line,
+    for example `#346 → waits: 56 of 500 run agents are left and its bot workflow needs 90; run /chaos:quest #346 again`. For a
+    stacked build the line ends with `again after PR #<parent PR> merges`. A build that waits for another issue to end says
+    `#347 → waits: #346 did not end; run /chaos:quest #347 again after the PR of #346 merges`. A build that is not stacked and waits for another issue says `#347 → waits: #346 did not end; run /chaos:quest #347 again after #346`.
+  - **Small limit.** When `budget.max_agents` itself is below the minimum, the first workflow of a new run starts with all that is left (at least two
+    reserves), so a small limit can still build.
+  - **The cost of this design.** A large batch does not always finish in one run. In a
+    replay of the 22 December batch (8 issues, limit 500), 7 issues finished and 1 got a line to run again. With heavy use, 4
+    finished and 4 got a line. No workflow stopped with `budget`. The running shares and the use are kept at or below the limit.
+    Another case: 8 issues with no shared file and 77 calls for each build. Five builds start at once. Two issues end. Three
+    (#3 to #5) keep a shipped pull request with no bot stage, because each finished build holds back the 90 agents that a bot stage
+    needs. Three (#6 to #8) never build. Each of the six gets a line to run again.
+  - **Counts when the use is not known.** A running workflow with no recorded share counts as one equal part, or its minimum when that is more. A finished workflow
+    with no recorded use (`record --error`) counts its share for the agents that are left. A later workflow of the same issue and kind (a relaunch) replaces that share; a later workflow of another kind (a build after a plan) does not. A `record --output` with a top-level `error` stores 0 calls, because `quest.js` returns that error only for bad args, before its first agent call, so it holds no agents.
+  - **Relaunch (known limit).** A relaunch after early questions gets the share of the first workflow minus its use, and `--parallel` does not hold it again: a relaunched workflow can start below 110.
+  - **Reserve.** The warning before the start uses the default reserve of 13 unless the input has `reserve`; `start` uses the reserve of the contracts and `review.extra_angles`, so the two can differ by a few agents.
 - **The cost.** The cost is an estimate. Step 7a of the command prices one call of each of
   five groups (builder, review, mechanics, wait and read) with the `/cost-report estimate`
   rules, and passes the prices to the run as `call_usd`
