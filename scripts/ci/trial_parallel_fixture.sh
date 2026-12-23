@@ -16,7 +16,6 @@ FIXTURE="${FIXTURE:-$SCRIPT_DIR/trial_fixture.sh}"
 D="$(mktemp -d)"
 PID_A=""; PID_B=""; TAIL_PID=""
 cleanup() {
-  [ -n "$TAIL_PID" ] && kill "$TAIL_PID" 2>/dev/null
   local g
   for g in "$PID_A" "$PID_B"; do [ -n "$g" ] && kill -TERM -- "-$g" 2>/dev/null; done
   for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -26,6 +25,8 @@ cleanup() {
     sleep 0.5
   done
   for g in "$PID_A" "$PID_B"; do [ -n "$g" ] && kill -KILL -- "-$g" 2>/dev/null; done
+  # tail stops last (#375): the text that a stopped runner prints on a signal must reach the output first.
+  if [ -n "$TAIL_PID" ]; then sleep 1; kill -KILL "$TAIL_PID" 2>/dev/null; fi
   rm -rf "$D"
 }
 trap cleanup EXIT
@@ -40,14 +41,15 @@ TRIAL_COPY=b TRIAL_PORT_DIR="$D/ports" bash "$FIXTURE" </dev/null >"$D/b.log" 2>
 set +m
 echo "copy a pid=$PID_A, copy b pid=$PID_B"
 # Live output, so a hang still shows what the copies printed.
-tail -n +1 -f "$D/a.log" "$D/b.log" & TAIL_PID=$!
+# tail ignores INT and TERM (#375): a signal to the whole group then leaves it alive until cleanup() reads the last lines, and cleanup() stops it with KILL.
+( trap '' INT TERM; exec tail -n +1 -f "$D/a.log" "$D/b.log" ) & TAIL_PID=$!
 
 # Wait by PID: a bare wait (or wait -n) also waits for tail -f, which never ends.
 wait "$PID_A"; RC_A=$?
 wait "$PID_B"; RC_B=$?
 PID_A=""; PID_B=""
 sleep 1
-kill "$TAIL_PID" 2>/dev/null; wait "$TAIL_PID" 2>/dev/null; TAIL_PID=""
+kill -KILL "$TAIL_PID" 2>/dev/null; wait "$TAIL_PID" 2>/dev/null; TAIL_PID=""
 
 FAILS=0
 bad() { FAILS=$((FAILS + 1)); echo "FAIL $1"; }
