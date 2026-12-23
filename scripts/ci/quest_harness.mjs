@@ -328,15 +328,17 @@ check('questStats: a hyphenated stage gives error-bot-fix', P.questStats(hyphenQ
 const badMarks = Object.assign(fakeQ(), { marks: [{ stage: 'plan', start: 'bad', end: 'worse' }] })
 check('questStats: malformed marks give stage_seconds {}', JSON.stringify(P.questStats(badMarks).stage_seconds) === '{}')
 // #373: work_seconds is the union of the stage intervals; bad marks, no marks and malformed marks give null.
-check('questStats: overlapping stages count one time, and the first stamp is work_started_at', st.work_seconds === 3360 && st.work_started_at === '2026-01-01T00:00:00Z', [st.work_seconds, st.work_started_at])
+check('questStats: overlapping marks in one stage count one time, and the first stamp is work_started_at', st.work_seconds === 3360 && st.work_started_at === '2026-01-01T00:00:00Z', [st.work_seconds, st.work_started_at])
+const ovQ = Object.assign(fakeQ(), { marks: [Object.assign(MK('00:00:00', '00:20:00'), { stage: 'plan' }), Object.assign(MK('00:10:00', '00:30:00'), { stage: 'build' }), Object.assign(MK('00:40:00', '00:50:00'), { stage: 'bot' })] })
+check('questStats: two stages that overlap count one time (2400, not 3000)', P.questStats(ovQ).work_seconds === 2400, P.questStats(ovQ).work_seconds)
 const nullWork = q => { const s = P.questStats(q); return s.work_seconds === null && s.work_started_at === null }
 check('questStats: malformed marks, no marks and only bad marks give null work', nullWork(badMarks) && nullWork(Object.assign(fakeQ(), { marks: [] })) && nullWork(Object.assign(fakeQ(), { marks: fakeQ().marks.map(m => Object.assign(m, { bad: true })) })))
 const botQ = Object.assign(fakeQ(), { marks: [Object.assign(MK('01:00:00', '01:10:00'), { stage: 'bot' }), Object.assign(MK('03:00:00', '03:10:00'), { stage: 'bot' })] })
 check('questStats: two bot marks 01:00-01:10 and 03:00-03:10 give 7800 seconds (a queue inside a stage is work)', P.questStats(botQ).work_seconds === 7800, P.questStats(botQ).work_seconds)
 const farQ = Object.assign(fakeQ(), { marks: fakeQ().marks.concat([Object.assign({ stage: 'after', start: '2099-01-01T00:00:00Z', end: '2099-01-01T00:10:00Z' }, { bad: true })]) })
 check('questStats: a bad stamp in 2099 does not change work_seconds', P.questStats(farQ).work_seconds === 3360 && P.questStats(farQ).stage_seconds.after === 600, P.questStats(farQ))
-const lateQ = Object.assign(fakeQ(), { marks: [Object.assign({ stage: 'plan', start: '2026-01-04T00:00:00Z', end: '2026-01-04T00:06:00Z' })] })
-check('questStats: a first stamp 3 days after the run stamp is work_started_at', P.questStats(lateQ).work_started_at === '2026-01-04T00:00:00Z' && P.questStats(lateQ).work_seconds === 360, P.questStats(lateQ))
+const lateQ = Object.assign(fakeQ(), { marks: [{ stage: 'plan', start: '2026-01-04T00:00:00Z', end: '2026-01-04T00:06:00Z' }, { stage: 'build', start: '2026-01-04T00:10:00Z', end: '2026-01-04T00:40:00Z' }] })
+check('questStats: a first stamp 3 days after the run stamp is work_started_at, and later good stamps count', P.questStats(lateQ).work_started_at === '2026-01-04T00:00:00Z' && P.questStats(lateQ).work_seconds === 2160, P.questStats(lateQ))
 const manyV = Object.assign(fakeQ(), { roundVerdicts: Array.from({ length: 70 }, (_, i) => ({ stage: 'plan', bot_round: 0, round: i + 1, verdicts: {} })) })
 check('questStats: only the last 60 verdict entries stay', P.questStats(manyV).verdicts.length === 60 && P.questStats(manyV).verdicts[0].round === 11)
 check('questStats: the stage bot-fix goes under bot_fix, with its bot_round', st.loops.bot_fix[0].bot_round === 1 && st.loops.bot_fix.length === 1)
@@ -3542,10 +3544,10 @@ jq -c "$jqf" "$STUB_PR"
     try { r = await run(ONE, {}, rules) } finally { globalThis.Date = RealDate }
     check('times: stages and minutes', JSON.stringify(r.q(1).timings.stages.map(s => [s.stage, s.minutes])) === '[["plan",6],["build",31]]', r.q(1).timings)
     // #373: an issue that waits for another issue in one workflow: its work time leaves out the wait.
-    const waitRules = [[/#2 plan: planner$/, Object.assign({ files: ['src/a.js'], open_questions: 0, kind: 'code' }, T('00:00:00', '00:06:00'))], [/#2 build: implement$/, Object.assign({ ok: true, head_sha: H1 }, T('04:00:00', '04:30:00'))]]
+    const waitRules = [[/#2 plan: planner$/, Object.assign({ files: ['src/a.js'], open_questions: 0, kind: 'code' }, T('02:00:00', '02:06:00'))], [/#2 build: implement$/, Object.assign({ ok: true, head_sha: H1 }, T('04:00:00', '04:30:00'))]]
     const waited = await run([{ n: 1 }, { n: 2 }], {}, waitRules, { sequential: true })
     const wl = waited.q(2).log || {}
-    check('times #373: an issue that waits (--sequential) has work 2160 seconds from its own first stamp', wl.work_seconds === 2160 && wl.work_started_at === '2026-01-01T00:00:00Z' && JSON.stringify(wl.stage_seconds) === '{"plan":360,"build":1800}', wl)
+    check('times #373: an issue that waits (--sequential) has work 2160 seconds from its own first stamp', wl.work_seconds === 2160 && wl.work_started_at === '2026-01-01T02:00:00Z' && (waited.q(1).log || {}).work_started_at !== wl.work_started_at && JSON.stringify(wl.stage_seconds) === '{"plan":360,"build":1800}', wl)
     check('times: the result line shows them', r.q(1).line.endsWith('; took plan 6m, build 31m'), r.q(1).line)
     const stop = await run(ONE, {}, [[/plan r\d+: correctness$/, (p, k) => ({ verdict: 'REJECT', findings: [{ severity: 'medium', what: `Gap ${'abcdefghij'[k]}`, where: { section: 'x' } }] })], rules[0]])
     const wt = await run(ONE, {}, rules.concat([[/worktree$/, Object.assign({ path: '/tmp/wt', head: H1, ahead: 0, behind: 0, diverged: false }, T('00:08:00', '00:09:00'))]]))
@@ -6754,6 +6756,7 @@ cases_.push(['#172: draft PR at the build round limit carries the section', asyn
   cases_.push(['#165 clock: a stamp out of range never moves the clock', async () => {
     const r = await run(ONE, MIN30, [[/build: implement$/, { ok: true, head_sha: H1, started_at: '2099-01-01T00:00:00Z', at: '2099-01-01T00:10:00Z' }]])
     check('#165 clock: the quest is not stopped by a 2099 stamp, and the run warns once', r.q(1).result === 'handed-over' && r.res.warnings.filter(w => /out of range/.test(w)).length === 1, [r.q(1).result, r.res.warnings])
+    check('#373: a 2099 agent stamp is left out of work_seconds and work_started_at', !/^2099/.test((r.q(1).log || {}).work_started_at || '') && ((r.q(1).log || {}).work_seconds === null || (r.q(1).log || {}).work_seconds < 86400), r.q(1).log)
   }])
   cases_.push(['#165 clock: a wrong first stamp of a batch workflow does not switch the limits off', async () => {
     const share = { budget_share: { usd: null, agents: 1000, minutes: 30 } }

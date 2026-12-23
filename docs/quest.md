@@ -1586,7 +1586,7 @@ codes, so it holds no transcript text and no personal data:
   run time in seconds, with its split into work time and wait time (#373):
   - `work_started_at` is the earliest start stamp of the issue's stages (ISO UTC text, or null).
   - `work_seconds` is the length of the union of the stage intervals of one workflow, or null when it is not known. `merge` adds the workflows, and gives null when one log has null. `work_seconds` is a name in the `unknown` list.
-  - `run_seconds` is `stopped_at` minus the run start. The run start is `work_started_at` when it is not null and lies between `started_at` and `stopped_at`, else `started_at`.
+  - `run_seconds` is `stopped_at` minus the run start. The run start is `work_started_at` when it is not null and lies between `started_at` and `stopped_at`, else `started_at`. When `work_started_at` is rejected (bad form, impossible date or outside `started_at`..`stopped_at`), or when `work_seconds` is more than `run_seconds`, `work_seconds` and `wait_seconds` are null.
   - `wait_seconds` is `run_seconds` minus `work_seconds`, or null when one of them is null. It is always calculated, never copied from the input, and is never in the `unknown` list.
   - Work time includes each wait inside a stage: the review bot and the usage limit. In the single-workflow fallback, the wait for a free bot slot counts as work time.
   - Wait time includes the plan barrier, the wait for a parent, the short gaps between stages, reviewer time after the last stamp of a stage and the time until the command posts the log.
@@ -1631,7 +1631,7 @@ codes, so it holds no transcript text and no personal data:
   The table shows `unknown` for each of them, never `none` or `no`. The names are `pr`,
   `unpushed_fixes`, `last_stage`, `loops_plan`, `loops_build`, `loops_bot_fix`,
   `bot_rounds`, `fallbacks`, `crashes`, `known_limits`, `flaky_checks`, `failed_checks`, `reviewer_runs`,
-  `flagged_results`, `stage_seconds`, `trial_seconds`, `files_seconds`, `round_seconds`, `verdicts`,
+  `flagged_results`, `stage_seconds`, `work_seconds`, `trial_seconds`, `files_seconds`, `round_seconds`, `verdicts`,
   `bot_verdicts` and `low_limits`. A log without the key reads as an empty list.
 
 There is no `tokens` key: the Workflow result gives no token counts today.

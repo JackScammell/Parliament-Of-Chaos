@@ -152,14 +152,15 @@ def summarise(issues_path, comments_dir, since, until):
     # #217: None (an old log with no count) and 0 (a quest that started no reviewers) are both left out.
     reviewer_counts = [q["reviewer_runs"] for q in window_logs if q["reviewer_runs"] is not None and q["reviewer_runs"] > 0]
     # #373: old logs have no work time and are left out here, as reviewer_runs does it.
-    worked = [q for q in window_logs if q["work_seconds"] is not None]
-    waits = [q["wait_seconds"] for q in worked if q["wait_seconds"] is not None]
+    # build() gives wait_seconds a number whenever work_seconds is a number, so the two lists have the same length.
+    worked = [q for q in window_logs if q["work_seconds"] is not None and q["wait_seconds"] is not None]
+    waits = [q["wait_seconds"] for q in worked]
     work_times = {
         "runs": len(worked),
         "median_work_minutes": _round(statistics.median(q["work_seconds"] for q in worked) / 60) if worked else None,
         "max_work_minutes": _round(max(q["work_seconds"] for q in worked) / 60) if worked else None,
-        "median_wait_minutes": _round(statistics.median(waits) / 60) if waits else None,
-        "max_wait_minutes": _round(max(waits) / 60) if waits else None,
+        "median_wait_minutes": _round(statistics.median(waits) / 60) if worked else None,
+        "max_wait_minutes": _round(max(waits) / 60) if worked else None,
     }
     problems = []
     for stage, s in stages.items():

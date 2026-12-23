@@ -143,7 +143,7 @@ and its `## Data` rule. Write these sections, in this order:
    numbers as links), one row for each number of runs, highest first. The 0 row
    holds the issues whose readable logs are all outside the window or have no time.
    After the run-count line (and its `outside_window` line), add this line, and leave it out when `work_times.runs` is 0:
-   `Work time: median <median_work_minutes> min, longest <max_work_minutes> min. Wait time: median <median_wait_minutes> min, longest <max_wait_minutes> min (<work_times.runs> runs with a work time).`
+   `Work time: median <median_work_minutes> min, longest <max_work_minutes> min. Wait time: median <median_wait_minutes> min, longest <max_wait_minutes> min (<work_times.runs> runs with a work time).` When `median_wait_minutes` is null, write `Wait time: unknown` for that part.
 4. `## Problems`: one sub-section for each problem code, with its count, the
    proposed change and its owner tag. For `repeat-runs`, name each issue with its
    number of runs. For `window-truncated`, write: "The window

@@ -14,7 +14,7 @@ Usage:
 render prints the comment that quest posts on an issue when a run stops: the
 marker line, a short table and one fenced json block. The run time starts at work_started_at
 (the first agent of the issue's own first workflow, #373) when it lies between --started and
---stopped, else at --started. wait_seconds = run_seconds - work_seconds, always calculated. The parse() function reads
+--stopped, else at --started. wait_seconds = run_seconds - work_seconds, always calculated (null when either is null). The parse() function reads
 a flat JSON list of issue comments and returns the newest valid log; read_logs()
 returns every readable log (#324); moot.py imports both.
 
@@ -293,8 +293,7 @@ def clean_log(raw):
 
 def _seconds(a, b):
     try:
-        fmt = "%Y-%m-%dT%H:%M:%SZ"
-        return max(0, int((datetime.strptime(b, fmt) - datetime.strptime(a, fmt)).total_seconds()))
+        return max(0, int((datetime.strptime(b, STAMP_FORMAT) - datetime.strptime(a, STAMP_FORMAT)).total_seconds()))
     except (TypeError, ValueError):
         return None
 
@@ -303,15 +302,15 @@ def build(raw, started, stopped, quest_version, cc_version):
     """The whole object of a comment: meta keys first, then the allow-listed log."""
     started, stopped = _text(STAMP, started), _text(STAMP, stopped)
     log = clean_log(raw)
-    # #373: the run starts at the first agent of the issue's own first workflow when that stamp is inside the run.
+    # #373: run_seconds counts from work_started_at (the first agent of the issue's own first workflow) when that
+    # stamp is inside the run, else from started_at. Older logs counted from started_at: do not compare the two kinds.
     whole = _seconds(started, stopped) if started and stopped else None
     first = log["work_started_at"]
-    if whole is None or first is None or not (started <= first <= stopped):
+    if whole is None or not first or not (started <= first <= stopped):
         first = None
-    begin = first if first is not None else started
-    run = _seconds(begin, stopped) if begin and stopped and whole is not None else None
+    run = whole if whole is None or first is None else _seconds(first, stopped)
     work = log["work_seconds"]
-    if first is None or run is None or work is None or work > run:
+    if first is None or work is None or work > run:
         work = None
     out = {
         "v": 1,

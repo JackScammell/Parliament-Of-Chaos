@@ -1152,23 +1152,36 @@ function timeline(marks) {
   return { stages }
 }
 
-// #373: the work time of an issue. It skips the marks that mark() flags as bad, but stage_seconds keeps them.
+// #373: the one rule for a usable mark: mark() did not flag it as bad, both stamps parse, and the end is not before the start.
+// A mark with no bad flag (an old or test mark) gets the same end >= start check here. Returns copies with stage, start and end.
+function goodMarks(marks) {
+  const out = []
+  for (const m of marks || []) {
+    if (!m || m.bad === true) continue
+    const start = secs(m.start)
+    const end = secs(m.end)
+    if (start !== null && end !== null && end >= start) out.push({ stage: m.stage, start: m.start, end: m.end })
+  }
+  return out
+}
+
+// #373: the work time of an issue. stage_seconds uses the raw marks on purpose (it shows a bad stamp), so it can be more than the work time.
 // use.minutes is the clock of the time limits and is not the work time. A stage interval goes from its earliest
 // start to its latest end (timeline()); overlapping stages count one time. Returns { work_started_at, work_seconds }.
 function workOf(marks) {
-  const none = { work_started_at: null, work_seconds: null }
-  const good = (marks || []).filter(m => m && m.bad !== true && secs(m.start) !== null && secs(m.end) !== null && secs(m.end) >= secs(m.start))
-  const iv = timeline(good).stages.map(s => ({ a: secs(s.start), b: secs(s.end), s: s.start })).sort((x, y) => x.a - y.a)
-  if (!iv.length) return none
+  const spans = timeline(goodMarks(marks)).stages
+    .map(s => ({ start: secs(s.start), end: secs(s.end), stamp: s.start }))
+    .sort((x, y) => x.start - y.start)
+  if (!spans.length) return { work_started_at: null, work_seconds: null }
   let total = 0
-  let curA = iv[0].a
-  let curB = iv[0].b
-  for (const x of iv.slice(1)) {
-    if (x.a <= curB) curB = Math.max(curB, x.b)
-    else { total += curB - curA; curA = x.a; curB = x.b }
+  let curStart = spans[0].start
+  let curEnd = spans[0].end
+  for (const x of spans.slice(1)) {
+    if (x.start <= curEnd) curEnd = Math.max(curEnd, x.end)
+    else { total += curEnd - curStart; curStart = x.start; curEnd = x.end }
   }
-  total += curB - curA
-  return { work_started_at: iv[0].s, work_seconds: total }
+  total += curEnd - curStart
+  return { work_started_at: spans[0].stamp, work_seconds: total }
 }
 
 // ---- quest log (#131) ----
