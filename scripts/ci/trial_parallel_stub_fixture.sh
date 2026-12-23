@@ -190,15 +190,15 @@ rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
 # 9b2. Output of a case with the words "command not found" but no "<file>: line <n>:" prefix is not a failure.
 spec run "0 5 0 0 cnfok"; runner "runner: command not found as case output" 0
 rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
-# 9b3. A part that runs past PART_SECONDS is stopped and fails.
-spec run "0 5 0 0 hang"; PART_SECONDS=1 runner "runner: a part over its time limit" 1
-outhas "runner: limit names the part" "FAIL part run: stopped after the limit of 1 s"; last_not_clean "runner: limit total"
+# 9b3. A part that runs past PART_SECONDS is stopped and fails. The runner counts whole seconds (SECONDS), so the limit is 2 s and the KILL bound is wide: a loaded runner must not fail these cases.
+spec run "0 5 0 0 hang"; PART_SECONDS=2 runner "runner: a part over its time limit" 1
+outhas "runner: limit names the part" "FAIL part run: stopped after the limit of 2 s"; last_not_clean "runner: limit total"
 [ -f "$W/marker" ] || bad "limit: the stopped part did not clean up"; RAN=$((RAN + 1))
 outhas "limit: prints the part log" "[run] working in run"
 # 9b4. A part that ignores TERM is stopped by KILL.
-rm -f "$W/marker" "$W/hang.pid"; spec run "0 5 0 0 hangterm"; T1=$SECONDS; PART_SECONDS=1 runner "runner: a part that ignores TERM" 1
-outhas "runner: KILL names the part" "FAIL part run: stopped after the limit of 1 s"; last_not_clean "runner: KILL total"
-[ $((SECONDS - T1)) -lt 20 ] || bad "limit: KILL took $((SECONDS - T1)) s"; RAN=$((RAN + 1))
+rm -f "$W/marker" "$W/hang.pid"; spec run "0 5 0 0 hangterm"; T1=$SECONDS; PART_SECONDS=2 runner "runner: a part that ignores TERM" 1
+outhas "runner: KILL names the part" "FAIL part run: stopped after the limit of 2 s"; last_not_clean "runner: KILL total"
+[ $((SECONDS - T1)) -lt 40 ] || bad "limit: KILL took $((SECONDS - T1)) s"; RAN=$((RAN + 1))
 if kill -0 "$(cat "$W/hang.pid" 2>/dev/null)" 2>/dev/null; then bad "limit: the part that ignores TERM still runs"; fi; RAN=$((RAN + 1))
 # 9b5. PART_SECONDS that is not a number is refused.
 rm -f "$W"/spec.* "$W/marker" "$W/hang.pid"; spec default "0 5 0 0 ok"
