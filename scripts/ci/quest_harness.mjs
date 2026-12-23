@@ -2622,6 +2622,11 @@ jq -c "$jqf" "$STUB_PR"
     check('full: a failed sweep is a warning, not a stop', swFail.q(1).result === 'merged' && swFail.res.warnings.some(w => /trial sweep: PICTURES sweep error repo-view/.test(w)), swFail.res.warnings)
     const swNull = await run(ONE, FC, [[/^trial: sweep$/, null]])
     check('full: a sweep with no result is a warning', swNull.res.warnings.some(w => /trial sweep: no result/.test(w)), swNull.res.warnings)
+    // #372: a repository name that is not safe for a command skips the sweep and the pictures step, each with a warning.
+    const unsafe = await run(ONE, FC, [], { repo: 'a b;rm' })
+    check('full: an unsafe repository name skips the sweep with a warning and no call', !unsafe.has(/^trial: sweep$/) && unsafe.res.warnings.some(w => /^trial sweep: the repository name is not safe for a command, so the sweep did not run\.$/.test(w)), unsafe.res.warnings)
+    check('full: an unsafe repository name skips the pictures step with a warning and no call', !unsafe.has(/trial: pictures$/) && unsafe.res.warnings.some(w => /^#1 trial pictures: the repository name is not safe for a command/.test(w)), unsafe.res.warnings)
+    check('full: an unsafe repository name puts no delete command in the merge prompt', unsafe.q(1).result === 'merged' && unsafe.has(/after: merge$/) && !/pictures\.sh delete/.test(unsafe.find(/after: merge$/).prompt), unsafe.calls.map(c => c.label))
     const chk = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))
     check('checks mode: no sweep call', !chk.has(/sweep/))
     const bad = await run(ONE, FC, [[/trial: pictures$/, { ok: false, note: 'PICTURES publish error head-mismatch' }]])
