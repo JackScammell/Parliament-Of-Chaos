@@ -1260,7 +1260,7 @@ a fast plan can wait for the slowest plan. After that:
   when it is missing. When it is still missing, the run gets a warning.
 - A stacked child reads its parent before it makes its worktree (#371). A child can start long after its parent shipped. When the
   parent merged or its branch is gone, the child builds from the base branch, and its builder prompt says that the base holds the
-  merged work of the parent. A parent that was closed without a merge, with its branch gone, stops the child.
+  merged work of the parent. A parent that was closed without a merge, with its branch gone, stops the child. A child whose parent is still open reads the parent again before the ship push, so it makes one more `stack: parent` call than the 47 of a normal run; the reserve covers it.
 - A child that did not start must wait until the pull request of its parent merges (#371). A held child has no branch, no pull
   request and no `stack.json`, so a new run builds it from the base branch, and the base must hold the work of the parent. The
   line names the pull request. If a person runs the issue earlier, its pull request can conflict.
@@ -1425,22 +1425,22 @@ Each limit counts one run of the command. A local `--charter` file can change th
   | bot, and a resumed workflow | 18 to 42; #345 needed 73 | 77 | 90 |
   | build to the end | 20 to 74 | 77 | 90 |
   | full (`--parallel`) | plan 12 to 22, plus the build row | 97 | 110 |
-  | plan | 1 or 12 to 22 | none | none: an equal share, as before |
+  | plan | 1 or 12 to 22 | none | none: an equal share |
 
   The numbers cover a normal run, not each possible run. An unusual issue can still stop with `budget`. The shares never add up
-  to more than the limit. Reviewer retries in a last round can pass a share by a few calls, as today. Bot workflows get agents
+  to more than the limit. Reviewer retries in a last round can pass a share by a few calls. Bot workflows get agents
   before builds.
 
   When nothing runs and nothing can start, no agents come free: the batch ends, and each issue that did not start gets one line,
   for example `#346 → waits: 56 of 500 run agents are left and its bot workflow needs 90; run /chaos:quest #346 again`. For a
   stacked build the line ends with `again after PR #<parent PR> merges`. A build that waits for another issue to end says
-  `#347 → waits: #346 did not end; run /chaos:quest #347 again after the PR of #346 merges`. One exception: when
+  `#347 → waits: #346 did not end; run /chaos:quest #347 again after the PR of #346 merges`. A build that is not stacked and waits for another issue says `#347 → waits: #346 did not end; run /chaos:quest #347 again after #346`. One exception: when
   `budget.max_agents` itself is below the minimum, the first workflow of a new run starts with all that is left (at least two
   reserves), so a small limit can still build. The cost of this design: a large batch does not always finish in one run. In a
   replay of the 22 December batch (8 issues, limit 500), 7 issues finished and 1 got a line to run again. With heavy use, 4
   finished and 4 got a line. No workflow stopped with `budget`. The running shares and the use are kept at or below the limit.
   A running workflow with no recorded share counts as one equal part, or its minimum when that is more. A finished workflow
-  with no recorded use (`record --error`) counts its share for the agents that are left.
+  with no recorded use (`record --error`) counts its share for the agents that are left. A `record --output` with a top-level `error` stores 0 calls, because `quest.js` returns that error only for bad args, before its first agent call, so it holds no agents. A relaunch after early questions gets the share of the first workflow minus its use, and `--parallel` does not hold it again: a relaunched workflow can start below 110 (known limit). The warning before the start uses the default reserve of 13 unless the input has `reserve`; `start` uses the reserve of the contracts and `review.extra_angles`, so the two can differ by a few agents.
 - **The cost.** The cost is an estimate. Step 7a of the command prices one call of each of
   five groups (builder, review, mechanics, wait and read) with the `/cost-report estimate`
   rules, and passes the prices to the run as `call_usd`

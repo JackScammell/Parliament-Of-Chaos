@@ -948,8 +948,8 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`, an
 2. **The loop.**
    1. Run `start` (above). It prints `{ single, start, waits, done, held, order }`, writes one launcher for each entry of `start`, adds
       the flows with status `running` to the state file and writes `stack.json` for a stacked child. `held` is a list of
-      `{ n, line }` (#371): the build or bot workflows that wait for free agents. Print each held line one time for each issue
-      and stage. A held issue is not an error: it has no launcher and no flow, and the next `start` looks at it again. Call
+      `{ n, line }` (#371): the build or bot workflows that wait for free agents. Print a held line only the first time that `start` returns it for that issue
+      and stage. Do not print it again on later `start` calls. A held issue is not an error: it has no launcher and no flow, and the next `start` looks at it again. Call
       `start` again when the next workflow returns, as for any other result.
    2. Before you make the call of a `build` entry, run the step 5 item 5 helper again, so that the plan comments that
       the plan workflow posted are in `<dir>/issue.json`.

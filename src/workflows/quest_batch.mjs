@@ -31,6 +31,7 @@
 // waits prints the expected wait of a batch as text lines, before the plans run. Input:
 //   { mode, append_only, merge_allowed, max_agents, issues: [{ n, start, files }] } (files is null when not known).
 //   max_agents (optional, a whole number above 0): when the issues can need more agents than that, the first line is a warning (#371).
+//   reserve (optional, a whole number above 0): the calls of one loop round, as start computes them; RESERVE_CALLS when left out.
 // next prints { single, start, waits, done, held, order } for the state of the batch (see nextStep).
 // start prints { single, start: [{ n, kind, stop_after, launcher }], waits, done, held, order }.
 //   held (#371): [{ n, line }], the workflows that wait for free agents (a minimum for each build and bot workflow). A held entry gets no
@@ -152,15 +153,19 @@ function waitLines(ord, issues, mergeAllowed) {
 // #371: the warning before the start. The need of an issue is the minimum of its workflow: a plan start uses the row of a full workflow
 // (plan and build), each other start the row of a bot or last build workflow. Returns [] or one line.
 const MAX_AGENTS_SUGGEST = 1000
-function agentsWarning(issues, maxAgents, mode) {
-  const need = i => minAgents({ kind: i.start === 'plan' ? 'full' : 'bot' })
+function agentsWarning(issues, maxAgents, mode, reserve = RESERVE_CALLS) {
+  const need = i => minAgents({ kind: i.start === 'plan' ? 'full' : 'bot' }, reserve)
   const total = issues.reduce((a, i) => a + need(i), 0)
   if (total <= maxAgents) return []
   let fit = 0
   let sum = 0
   for (const i of issues) { if (sum + need(i) > maxAgents) break; sum += need(i); fit++ }
   const second = mode === 'sequential' ? 'Later issues can stop with budget.' : 'Some issues can wait, or end before their build or bot stage.'
-  return [`Warning: ${issues.length} issues can need about ${total} agents, and budget.max_agents is ${maxAgents}. ${second} Run about ${Math.max(1, fit)} at a time, or raise budget.max_agents to ${Math.min(MAX_AGENTS_SUGGEST, total)} (at most ${MAX_AGENTS_SUGGEST}); this also raises the most that the run can cost.`]
+  // A need above the most that the limit can be (1000) is not solved by a raise: the advice is the smaller batch only.
+  const advice = total > MAX_AGENTS_SUGGEST
+    ? `Run about ${Math.max(1, fit)} at a time: even ${MAX_AGENTS_SUGGEST} agents (the most for budget.max_agents) are not enough for all of them.`
+    : `Run about ${Math.max(1, fit)} at a time, or raise budget.max_agents to ${total} (at most ${MAX_AGENTS_SUGGEST}); this also raises the most that the run can cost.`
+  return [`Warning: ${issues.length} issues can need about ${total} agents, and budget.max_agents is ${maxAgents}. ${second} ${advice}`]
 }
 
 const WAIT_STARTS = ['plan', 'capture', 'review', 'bot']
@@ -168,7 +173,7 @@ const WAIT_STARTS = ['plan', 'capture', 'review', 'bot']
 // never repeats the bad value.
 function expectedWait(input) {
   const { isSafeRelPath } = load()
-  const { mode, merge_allowed: merge, issues, max_agents: maxAgents } = input || {}
+  const { mode, merge_allowed: merge, issues, max_agents: maxAgents, reserve } = input || {}
   // A charter can leave out batch.append_only: a missing or null value is an empty list.
   const appendOnly = (input && input.append_only) ?? []
   const goodFiles = i => i.files === undefined || i.files === null || (Array.isArray(i.files) && i.files.length <= 50 && i.files.every(isSafeRelPath))
@@ -176,9 +181,10 @@ function expectedWait(input) {
     Array.isArray(appendOnly) && appendOnly.every(p => typeof p === 'string') &&
     Array.isArray(issues) && issues.every(i => i && isNum(i.n) && WAIT_STARTS.includes(i.start) && goodFiles(i)) &&
     new Set(issues.map(i => i.n)).size === issues.length &&
-    (maxAgents === undefined || isNum(maxAgents))
+    (maxAgents === undefined || isNum(maxAgents)) &&
+    (reserve === undefined || (Number.isInteger(reserve) && reserve > 0))
   if (!good) throw new Error('waits: the input is not valid')
-  const warn = maxAgents === undefined ? [] : agentsWarning(issues, maxAgents, mode)
+  const warn = maxAgents === undefined ? [] : agentsWarning(issues, maxAgents, mode, reserve)
   if (mode === 'parallel') return warn.concat(['Expected wait: none (--parallel)'])
   if (mode === 'sequential') return warn.concat([`Expected wait: each quest starts after the one before it ends; about ${Math.max(0, issues.length - 1) * END_MINUTES} min for the last.`])
   const mergeAllowed = merge === true
@@ -340,6 +346,8 @@ export function nextStep(state) {
   const doneUse = flows.filter(f => f.status === 'done' && f.result && f.result.use)
   const usedUsd = doneUse.reduce((a, f) => a + money(f.result.use.usd), 0)
   const realCalls = f => !!f.result && !!f.result.use && Number.isInteger(f.result.use.calls)
+  // doneUse (usd, useOf, runUse.usd) keeps any recorded use. realCalls is stricter on purpose: a use whose calls is not a whole number
+  // says nothing about the agents, so that flow counts its share below (a use of calls null with usd 5 counts its 5 usd and its share).
   const usedCalls = flows.filter(f => f.status === 'done' && realCalls(f)).reduce((a, f) => a + f.result.use.calls, 0)
   // A running workflow without a recorded share (or with a field that is not a number) still holds budget: it counts as one equal
   // part of the limit, or its minimum when that is more, so a missed record no longer counts as zero. This is an estimate: the real share
@@ -358,7 +366,8 @@ export function nextStep(state) {
   const running = flows.filter(f => f.status === 'running').map(shareOf)
   const heldUsd = running.reduce((a, s) => a + money(s.usd), 0)
   // #371: a done workflow with no real use.calls (record --error, or a result with no use) counts its share, not zero. used.run keeps the real calls.
-  const unknown = flows.filter(f => f.status === 'done' && !realCalls(f)).reduce((a, f) => a + shareOf(f).agents, 0)
+  // A done flow whose issue has a later flow (a relaunch) is left out: the relaunch gets that share, so it would count twice.
+  const unknown = flows.filter((f, k) => f.status === 'done' && !realCalls(f) && !flows.some((g, j) => g.n === f.n && j > k)).reduce((a, f) => a + shareOf(f).agents, 0)
   const heldAgents = running.reduce((a, s) => a + (s.agents || 0), 0) + unknown
   // The workflows that still need a share: these starts (held ones too) and the issues that wait for a start.
   const needing = Math.max(1, start.length + pending.length)
@@ -425,6 +434,7 @@ const stageName = s => (s.kind === 'build' ? 'build' : s.kind === 'full' ? 'work
 // so the shares never go above the limit. opts.rescue: when nothing can start, the first held entry starts with all that is left,
 // if at least two reserves remain (a limit below the minimum would else never build).
 export function shareAgents(start, left, equal, reserve = RESERVE_CALLS, opts = {}) {
+  if (opts.rescue && !Number.isInteger(opts.maxAgents)) throw new Error('shareAgents: opts.rescue needs opts.maxAgents (a whole number)')
   const group = s => (s.kind === 'plan' ? 0 : s.kind === 'build' || s.kind === 'full' ? 2 : 1)
   const idx = start.map((s, k) => k).sort((a, b) => group(start[a]) - group(start[b]) || a - b)
   const shares = start.map(() => null)
@@ -690,7 +700,7 @@ function recordCmd(file, n, { output, error, closed }) {
       if (!q) throw new Error(`--output holds no quest #${n}`)
       if (q.result === 'planned' && flow.kind !== 'plan') throw new Error(`--output is a plan result, and the running flow of #${n} is ${flow.kind}`)
       result = Object.fromEntries(RESULT_KEYS.filter(k => q[k] !== undefined).map(k => [k, q[k]]))
-    } else result = { result: 'error', use: { calls: 0, usd: null, minutes: 0 } } // quest.js returns this error only for bad args, before its first agent call
+    } else result = { result: 'error', use: { calls: 0, usd: null, minutes: 0 } } // quest.js returns a top-level error only for bad args, before its first agent call (the harness checks that: no agent call after each such error)
     flow.output = path
   }
   flow.status = 'done'

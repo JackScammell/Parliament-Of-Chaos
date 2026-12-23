@@ -511,7 +511,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     check('#371 8 issues with no shared file: five builds start with at least 90, three are held', !r.fail && r.first.start.length === 5 && r.first.start.every(s => s.kind === 'build' && s.budget_share.agents >= 90) && r.first.held.length === 3 && r.first.held.every(x => /waits for agents: \d+ of 500 are free and it needs 90$/.test(x.line)), r.fail || [r.first.start.length, r.first.held])
     check('#371 8 issues with no shared file, real use: all 8 end, shares and limit kept', !r.fail && r.ended.size === 8 && r.minOk && r.sumOk && r.stops === 0 && r.r.waits.length === 0, r.fail || [[...r.ended], r.r.waits])
     const h = replay(NO_SHARE, f => (f.kind === 'build' ? 77 : 16))
-    check('#371 8 issues with no shared file, 77 calls for each build: some end, each other issue gets a line, no stop with budget', !h.fail && h.ended.size >= 1 && h.ended.size < 8 && new Set([...h.ended, ...h.r.waits.map(w => w.n)]).size === 8 && h.stops === 0 && h.sumOk && h.minOk, h.fail || [[...h.ended], h.r.waits])
+    check('#371 8 issues with no shared file, 77 calls for each build: some end, each other issue gets a line, no stop with budget', !h.fail && J([...h.ended].sort()) === '[1,2]' && J(h.r.waits.map(w => w.n).sort()) === '[3,4,5,6,7,8]' && new Set([...h.ended, ...h.r.waits.map(w => w.n)]).size === 8 && h.stops === 0 && h.sumOk && h.minOk, h.fail || [[...h.ended], h.r.waits])
   }
   {
     // shareAgents: the pure function
@@ -573,7 +573,22 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     check('#371 total: an error output with use calls 0 holds nothing: the left agents are 499', zero.start.length === 1 && zero.start[0].used.run.calls === 1 && zero.start[0].budget_share.agents === 499, zero.start.map(s => s.budget_share))
     const rn = base([planned(1, { calls: 1, usd: 0 }), planned(2, { calls: 1, usd: 0 }), { n: 1, kind: 'build', status: 'running', share: { usd: null, agents: 'x' } }])
     const rn2 = base([planned(1, { calls: 1, usd: 0 }), planned(2, { calls: 1, usd: 0 }), { n: 1, kind: 'build', status: 'running' }])
-    check('#371 total: a running flow with no share, or a share that is not a number, counts at least its minimum', [rn, rn2].every(r => r.start.length === 1 && r.start[0].budget_share.agents <= 500 - 2 - 250), [rn.start, rn2.start])
+    check('#371 total: a running flow with no share, or a share that is not a number, counts its equal part of 250 exactly', [rn, rn2].every(r => r.start.length === 1 && r.start[0].budget_share.agents === 248), [rn.start, rn2.start])
+    // The equal part (62 for 8 issues) is below the minimum (90): a missed record holds the minimum, so 4 bot workflows start and 50 are free.
+    const eightBot = nextStep({ mode: 'default', append_only: [], budget: { max_usd: null, max_agents: 500 }, issues: Array.from({ length: 8 }, (_, i) => ({ n: i + 1, start: 'bot' })), flows: [{ n: 1, kind: 'bot', status: 'running' }] })
+    check('#371 total: a running flow with no share holds its minimum of 90 when the equal part is below it', eightBot.start.length === 4 && eightBot.held.length === 3 && eightBot.held[0].line.includes('50 of 500 are free'), [eightBot.start.length, eightBot.held])
+    // A relaunch: the first flow is done with no use and the relaunched flow runs with that share. The share counts once.
+    const twice = base([{ n: 1, kind: 'plan', status: 'done', share: { usd: null, agents: 100 }, result: { result: 'error' } }, { n: 1, kind: 'plan', status: 'running', share: { usd: null, agents: 100 } }])
+    check('#371 total: a done flow with a later flow of the same issue does not count its share a second time', twice.start.length === 1 && twice.start[0].budget_share.agents === 400, twice.start.map(s => s.budget_share))
+    // doneUse keeps a use with calls null (its usd counts); calls is not a whole number, so the share counts for the agents.
+    const nullCalls = base([{ n: 1, kind: 'plan', status: 'done', share: { usd: null, agents: 100 }, result: { result: 'planned', files: ['f1.js'], plan_comment_ids: [1], use: { calls: null, usd: 5 } } }, planned(2, { calls: 1, usd: 0 })])
+    check('#371 total: a use with calls null and usd 5 counts the 5 usd and the share of 100 agents (two builds of 199)', nullCalls.start.length === 2 && nullCalls.start.every(x => x.budget_share.agents === 199 && x.used.run.usd === 5), nullCalls.start.map(s => [s.budget_share, s.used]))
+    // --parallel: a workflow with plan and build needs 110, and it waits when fewer are free.
+    const par6 = nextStep({ mode: 'parallel', append_only: [], budget: { max_usd: null, max_agents: 500 }, issues: Array.from({ length: 6 }, (_, i) => ({ n: i + 1, start: 'plan' })), flows: [] })
+    check('#371 --parallel: 6 new issues at 500 start 4 workflows of at least 110 and hold 2 with the workflow line', par6.start.length === 4 && par6.start.every(s => s.kind === 'full' && s.budget_share.agents >= 110) && par6.held.length === 2 && par6.held.every(h => /^#\d+ → its workflow waits for agents: \d+ of 500 are free and it needs 110$/.test(h.line)) && par6.done === false, par6)
+    let rescueErr = ''
+    try { shareAgents([{ kind: 'build' }], 10, 10, 13, { rescue: true }) } catch (e) { rescueErr = e.message }
+    check('#371 shareAgents: rescue with no maxAgents throws', /opts\.rescue needs opts\.maxAgents/.test(rescueErr), rescueErr)
   }
 }
 // ---- #346: start, record, relaunch and quest_issue.mjs ----
@@ -995,7 +1010,10 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
         check(`#371 waits: max_agents ${J(bad)} -> exit 2, the fixed line`, r.status === 2 && r.stdout === '' && r.stderr.trim() === 'waits: the input is not valid', r)
       }
       const big = w(mk(20, 'plan', { max_agents: 500 })).stdout.split('\n')[0]
-      check('#371 waits: the suggested limit is at most 1000', big.includes('raise budget.max_agents to 1000 (at most 1000)') && big.includes('about 2200 agents'), big)
+      check('#371 waits: a need above 1000 gives no raise advice, only the smaller batch', !big.includes('raise budget.max_agents') && big.includes('about 2200 agents') && big.includes('even 1000 agents (the most for budget.max_agents) are not enough'), big)
+      const rv = w(mk(8, 'capture', { max_agents: 500, reserve: 20 })).stdout.split('\n')[0]
+      check('#371 waits: a reserve of 20 in the input gives 8 x 97 = 776', rv.includes('about 776 agents'), rv)
+      check('#371 waits: a bad reserve -> exit 2, the fixed line', w(mk(2, 'capture', { max_agents: 500, reserve: 0 })).status === 2)
     }
   }
 
