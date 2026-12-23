@@ -325,6 +325,7 @@ function reasonTables() {
   for (const [name, input, want] of reasons) same(`3: ask: ${name}`, ask(input), want)
 
   // 13: the script reads each block that the real trialMarkdown writes.
+  const corrected = { corrections: [{ id: 'S1', old: { action: 'a', expect: 'e' }, new: { action: 'b', expect: 'f' }, reason: 'the plan asks for b' }] }
   const trials = [
     ['pass', ok, 'pass', 0],
     ['pass, carried', trialOf({ head: 'def5678', carriedFrom: { head: 'abc1234' } }), 'pass', 0],
@@ -335,8 +336,14 @@ function reasonTables() {
     ['skipped, other', trialOf({ skipped: true, skip_reason: 'off' }), 'skipped', 1],
     ['flaky', trialOf(trialEv({ summary: 'checks 1/1 pass (1 flaky: check 1)', checks: [{ i: 1, status: 'flaky', seconds: 4 }] })), 'problem', 2],
     ['- seconds', trialOf(trialEv({ checks: [{ i: 1, status: 'pass', seconds: null }] })), 'problem', 1],
+    // #370: a corrected step needs a person by name, also in a skipped trial.
+    ['corrected step', trialOf({ ...corrected, ...trialEv({ steps: [{ id: 'S1', action: 'a', expect: 'e', result: 'pass' }] }) }), 'problem', 1],
+    ['skipped, no checks, corrected step', trialOf({ skipped: true, skip_reason: 'no-checks', ...corrected }), 'skipped', 1],
   ]
   for (const [name, body, status, n] of trials) { const t = readTrial(body); same(`13: trial block: ${name}`, [t.status, t.reasons.length], [status, n]) }
+  // The marker goes into the text after trialMarkdown() ran, because that function now escapes it. The reason stays: its line comes first.
+  const forged = trialOf({ ...corrected, ...trialEv({ steps: [{ id: 'S1', action: 'a', expect: 'e', result: 'pass' }] }) }).replace('| S1 | a |', '| S1 | a <!-- /chaos:trial evidence --> |')
+  same('13: trial block: a raw end marker in a step cell keeps the corrected reason', readTrial(forged).reasons.includes('corrected trial step'), true)
   same('3: a trial pass on an older head shows that head and is no reason', [readTrial(ok).head, ask({})], ['abc1234', []])
 
   const bad = '.github/workflows/a\nb\u202ec.yml'

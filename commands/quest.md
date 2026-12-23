@@ -838,7 +838,7 @@ starts no agent:
   stop_after: null,                  // 'plan' (end after the plan; --plan-only also sets it), 'ship' (end after the PR is open) or null (the whole quest); one issue only
   used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null, minutes: 0 } },  // the use of the earlier workflows of this issue / of the run
   budget_share: { usd: null, agents: 500, minutes: null },  // this workflow's part of budget.max_usd and budget.max_agents; minutes = the run time left (budget.max_minutes), not split (#165)
-  trial_in: null,                    // { status, skipped, head, skip_reason, flaky, line_ok } from the build workflow of this issue
+  trial_in: null,                    // { status, skipped, head, skip_reason, flaky, line_ok, corrected } from the build workflow of this issue (corrected: the count of corrected trial steps; null or missing = unknown, so a person merges)
   sweep: true,                       // false for every workflow of a batch but the first
   batch_branches: [],                // the branches of the other issues of the batch
 }
@@ -1354,6 +1354,22 @@ same for the whole run. Display only (#183).
    hosts of the `unknown` rows only. Never offer a `data-store` host. A host
    added this way counts only after a person merges the charter pull request;
    then run `/chaos:quest` again.
+   **Trial step repeat (#370).** For each quest whose `result` is `trial-step-repeat`, print
+   for each entry of `detail.steps` the step `id`, its old text (`old.action`, `old.expect`), its new
+   text (`new.action`, `new.expect`) and what the tester saw (`observed`). Then give the person three choices:
+   1. **The new text is right and the app is wrong.** Fix the app, then run `/chaos:quest <n>` again.
+   2. **The old text was right and the app is wrong.** Fix the app, delete `<issue folder>/trial/scroll.json`, then run `/chaos:quest <n>` again.
+   3. **Both texts are wrong.** When a fact is missing, add it to `trial.tester_notes`. A charter change counts
+      only after a person merges it to the base branch, so merge it first. Then delete `scroll.json` and run
+      `/chaos:quest <n>` again.
+
+   Say where to fix the app. With no pull request yet: commit in the worktree `<issue folder>/wt`. The next run
+   starts at Capture, builds the issue again in the same worktree, and the scribe writes a new scroll. With an open
+   pull request: commit in the worktree `<issue folder>/wt` and do not push. The next run starts at Bot and finds
+   the local commits. It reviews and tries them in the bot-fix loop, and then pushes them. It reads `scroll.json`;
+   when the file is gone, the scribe writes a new one. Do not push from another checkout: the worktree already
+   holds unpushed commits of the fixer, so the next run would stop with `diverged`. A push from the worktree skips
+   the bot-fix loop, so no loop trial would test the step again.
 5. Print each entry of `warnings` (charter warnings), then each entry of
    `batch_warnings`, then the `line` of each entry of `order_reasons` as it is
    (for example `#2 runs after #1 (shares a.js)`; it names why quests run in order).
@@ -1392,6 +1408,7 @@ same for the whole run. Display only (#183).
    - `#129 → needs answers: 2 open questions before review (no plan posted).` (interactive session; step 9 item 0 asks)
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.` (no stage reported times, so no `took` part)
    - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`
+   - `#131 → stopped: trial-step-repeat: step S2 failed again after its correction (PR #140): needs a person`
    - `#123 → stopped: merge-conflict with main in src/a.js (PR #132). Merge main into the branch by hand, then run /chaos:quest again.`
    - `#124 → stopped: checks fail after a merge of main (npm test) (PR #133). Needs a person.`
    - `#128 → stopped: budget: the quest agent limit (250 agents) was reached after 241 agents, about $38.10 (PR #137). Run /chaos:quest again for this issue. To allow more, raise budget.max_agents_per_quest in the charter.`

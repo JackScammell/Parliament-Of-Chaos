@@ -286,8 +286,8 @@ recommendation.
     address).
 17. Full: "Which paths hold user-facing code? A change outside them gets
     checks only." → `trial.user_paths`
-18. Full: "Does the tester need a note, for example how to sign in with a test
-    account? Made-up accounts only." → `trial.tester_notes`
+18. Full: "Does the scribe or the tester need a note, for example how to sign in
+    with a test account? Both read it. Made-up accounts only." → `trial.tester_notes`
 19. Full: "Where should screenshots go: `release` (a `chaos-trial`
     pre-release, shown in the pull request) or `local`?" Recommended: release
     on a public repository; local on a private one. On a public repository,

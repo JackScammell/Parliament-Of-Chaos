@@ -111,10 +111,10 @@ The script runs these stages for each quest:
 
 | Model | Steps |
 |---|---|
-| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over`, `sync: merge`, `sync: checks`, `sync: undo`, `sync: push`, `stash: final` |
+| Sonnet, effort low | `<stage> r<k>: diff`, `trial: sweep`, `worktree`, `trial: read scroll`, `trial: save scroll`, `trial <k>: runner`, `trial: down`, `trial: pictures`, `bot r<k>: reply`, `after: hand over`, `sync: merge`, `sync: checks`, `sync: undo`, `sync: push`, `stash: final` |
 | Haiku, effort low | `bot wait <k>`, `bot wait <k>: slice <s>`, `bot rerun <k>`, `after: ci`, `after: ci: slice <s>` |
 | Opus, session effort | `bot read <k>` |
-| Session model | `panel`, `trial <k>: tester`, `after: merge check`, `sync: resolve`, and the judgement steps |
+| Session model | `panel`, `trial <k>: tester`, `trial <k>: step corrections`, `trial <k>: step review`, `after: merge check`, `sync: resolve`, and the judgement steps |
 
 The panel step sets the personal-data flag, and a miss drops the privacy reviewer. The tester
 judges each scroll step. The merge check copies the file list that the protected-path check
@@ -409,7 +409,17 @@ screenshots.
   (#343). A head
   that moved since the last trial gets one more trial before the merge. A
   flaky check in that trial, or a `TRIAL checks` line that the quest cannot
-  read, stops the automatic merge: a person merges.
+  read, stops the automatic merge: a person merges. A corrected trial step (#370)
+  does the same: the pull request block holds a `Corrected:` line with the old and the new text, and a
+  person merges. This also holds when the list of corrected steps could not be read in full, and for a
+  skipped trial.
+- **A wrong step (#370).** The scribe also reads `trial.tester_notes`. It never reads the code. When a step fails (or is
+  blocked with `sign-in`) in a loop round, the scribe can propose a new text for it, and a separate reviewer must
+  agree that the step is wrong and the app is right (`docs/trial.md`, "A wrong step"). The script then saves the
+  new `scroll.json` (checked by a read back) and runs the trial once more in the same round, so no fixer runs for a
+  step that was wrong. Each step is asked once in a run. A refusal, or no proposal, sends the failed step to the
+  fixer as before. The sync and after trials never correct a step. When a corrected step fails again (in the same
+  round, in a later round, or after a resume), the quest stops with `trial-step-repeat`.
 - **Refused.** When the guard refuses a setting, the quest stops with
   `trial-refused`. Before Ship, nothing was pushed; in the bot or after stage,
   the pull request stays open and is not merged. The result line names the hosts, and the
@@ -420,6 +430,8 @@ screenshots.
   run one at a time in a repository (a lock, see `docs/trial.md`, "The lock"); the trials of two quests that do not start the app (mode `checks`, or a
   change outside `trial.user_paths`) can run at the same time. The runner and the pictures agent
   run on Sonnet at effort low. The scribe and the tester run on the session model.
+  A round with a corrected step runs the checks twice: the correction adds up to three calls (the proposal, the review and the
+  save; four when a save fails) and one full trial on the same head.
 
 ## Behind or in conflict with the base branch
 
@@ -781,6 +793,8 @@ In the bot loop, after each bot review, in this order:
   needs a person") and has a readable `TRIAL checks` line ("trial checks line
   unreadable: needs a person"; a charter with no check commands needs no line).
   A trial with no record of a readable line counts as unreadable;
+- no trial step was corrected (#370): "corrected trial step: needs a person". A count that the quest cannot read
+  gives "corrected trial steps unread: needs a person". Both hold also for a skipped trial;
 - the pull request body holds `pr.closing_line` as a whole line (#295). The merge check reads the body again just before a merge, and a check that gives no answer counts as a lost line. This also applies to a resumed pull request that uses other words, for example "Fixes #<n>".
 
 `merge.when: [known_limits]` alone never merges a plain approve: list
@@ -831,6 +845,8 @@ for a reason, the result line gives that reason:
 | `no merge without green CI: needs a person` | The CI checks of the head are red, unfinished, unreadable or absent (#343). With red checks the stop reason is `checks-failed`. |
 | `CI ended after the merge decision: needs a person` | The CI checks blocked the merge, and they were green when the quest read them again after it marked the draft ready. |
 | `stopped at the build round limit: needs a person` | The pull request body holds the round-limit note `<!-- chaos:quest round-limit -->` (#164). The merge check reads the body again just before a merge; a check that gives no answer counts as a note that is there. |
+| `corrected trial step: needs a person` | A reviewer agreed that a trial step was wrong, and its text changed (#370). A person must read the old and the new text in the pull request block. |
+| `corrected trial steps unread: needs a person` | The list of corrected steps could not be read in full (a bad `scroll.json`, a save that was not confirmed, or a `trial_in` with no count) (#370). |
 | `trial not passed on the PR head: needs a person` | `trial.mode` is not `off`, and the last trial did not pass on the pull request head (and was not skipped with `no-checks` or `no-user-paths`). |
 | `the PR body lost its closing line: needs a person` | The pull request body does not hold `pr.closing_line` as a whole line just before the merge (#295). This also applies to a resumed pull request that uses other words, for example "Fixes #<n>". Put the line back in the body and run `/chaos:quest <n>` again, or merge by hand. |
 | `not mergeable: needs a person` | The merge agent did not merge, for a reason other than the ones above (or it said the pull request was behind and the sync step found it current). |
@@ -937,6 +953,7 @@ Other stop reasons that the script reports (the `stop_reason` of the quest):
 | `checks-failed` | A red CI check blocked an automatic merge. The quest hands over, and the result line says `CI red (<names>)`. |
 | `budget` | The quest or the run reached an agent or cost limit, or the Workflow tool cap of 1,000 agents. The line names the limit. |
 | `time` | The quest or the run reached a time limit (`budget.max_minutes_per_quest` or `budget.max_minutes`). The line names the limit. In the build stage a reviewed head opens a draft pull request, unless a push is refused; run the command again to continue. |
+| `trial-step-repeat` | A trial step failed again after its text was corrected (#370). The line names the step. The command prints the old text, the new text and what the tester saw, with three choices: (1) the new text is right and the app is wrong: fix the app, then run `/chaos:quest <n>` again; (2) the old text was right and the app is wrong: fix the app, delete `<issue folder>/trial/scroll.json`, then run again; (3) both texts are wrong: add the missing fact to `trial.tester_notes` (a charter change counts only after a person merges it to the base branch), delete `scroll.json` and run again. To fix the app with no pull request, commit in the worktree `<issue folder>/wt`; the next run starts at Capture and builds again in the same worktree. With an open pull request, commit in the worktree and do not push: the next run starts at Bot, finds the local commits, reviews them in the bot-fix loop and pushes them. The quest opens no draft pull request for this stop. |
 | `trial-refused` | The trial guard refused a setting that points to another computer (`/chaos:trial`). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. The line names the hosts; follow the advice, then run the command again. |
 | `trial-guard-error` | The trial guard stopped with an error (for example, a bad `trial.args` line). Before Ship, nothing was pushed; in the bot or after stage, the pull request stays open and is not merged. Read the last guard line (for a runner or tester stop, `detail.status_line` in the quest output), fix the cause, then run the command again. |
 | `closed-pr: needs a person` | The pull request for the branch is closed. The result line says `closed-pr: needs a person`. |
@@ -1305,6 +1322,7 @@ each run. It needs `node` and git 2.40 or later.
 | No protected file | Ask by name. |
 | No resolved conflict in a protected file | Ask by name. |
 | No serious or blocking known limit | Ask by name. |
+| No corrected trial step | Ask by name (`corrected trial step`). |
 | Trial passed, no flaky check, readable checks line | Ask by name when it did not. A pass on an older head is shown in the list. The checks on GitHub must pass on the current head. |
 | Closing line in the body | Same rule: not ready. |
 | Parent merged, base is the run base | Same rule. The command merges the parent first and changes the target. |
