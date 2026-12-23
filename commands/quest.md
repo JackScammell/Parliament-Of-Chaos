@@ -606,16 +606,18 @@ the existing step numbers stable.
       `files: null`.
    3. Check each path: it matches `^[A-Za-z0-9._@+/-]+$`, has no leading `/` and
       no `..`. One bad path, or more than 50 paths, gives `files: null`.
-   4. Write `{ mode, append_only, merge_allowed, issues }` with the Write tool to
+   4. Write `{ mode, append_only, merge_allowed, max_agents, issues }` with the Write tool to
       `<dir>/waits-<run_stamp>.json`, then run `chmod 600` on it. `mode` is
       `default`, `parallel` or `sequential`. `append_only` is the charter
-      `batch.append_only`, or `[]` when the charter has none. `merge_allowed` is the value of step 8 item 1. `<dir>`
+      `batch.append_only`, or `[]` when the charter has none. `merge_allowed` is the value of step 8 item 1. `max_agents` is the
+      resolved `budget.max_agents` (#371). `<dir>`
       is the issue folder of the first issue that is not skipped. It passed the
       privacy check of step 5 item 3, also with `--dry-run`. Do not use
       `<work_dir>`: a dry run does not check it. Never put paths in the shell
       command.
    5. Run `node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_batch.mjs" waits --state <dir>/waits-<run_stamp>.json`
-      and print its lines at the place that item 8 gives.
+      and print its lines at the place that item 8 gives. When the batch can need more agents than `max_agents`, its first
+      line starts with `Warning:`. Print it with the wait lines, before the start. It asks nothing and stops nothing.
    6. Run `rm -f` on the file on every path, also when the helper fails.
    7. When `node` is missing or the helper fails, print
       `Expected wait: not known (quest_batch.mjs cannot run)` and go on.
@@ -944,8 +946,11 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`, an
      `accepted_defaults`.
    - `flows`: `[]`.
 2. **The loop.**
-   1. Run `start` (above). It prints `{ single, start, waits, done, order }`, writes one launcher for each entry of `start`, adds
-      the flows with status `running` to the state file and writes `stack.json` for a stacked child.
+   1. Run `start` (above). It prints `{ single, start, waits, done, held, order }`, writes one launcher for each entry of `start`, adds
+      the flows with status `running` to the state file and writes `stack.json` for a stacked child. `held` is a list of
+      `{ n, line }` (#371): the build or bot workflows that wait for free agents. Print each held line one time for each issue
+      and stage. A held issue is not an error: it has no launcher and no flow, and the next `start` looks at it again. Call
+      `start` again when the next workflow returns, as for any other result.
    2. Before you make the call of a `build` entry, run the step 5 item 5 helper again, so that the plan comments that
       the plan workflow posted are in `<dir>/issue.json`.
    3. Make one Workflow call for each entry, in the background: `scriptPath` = its `launcher`, and no `args`. Print the
@@ -989,12 +994,17 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`, an
    `merge_allowed` true, it waits for them to end. Else it builds at once from the base branch and can conflict. A parent that is not green (any stop, `round_limit` true, or a trial that did not pass) does not start its child. An
    issue below a child that did not start gets a `waits` line too, and `start` returns `done` when nothing runs. Print
    `waits` lines from `start` in the final summary.
-5. **Limits.** `start` computes `budget_share` and `used`. The sum of the shares never goes above the charter limit.
+5. **Limits.** `start` computes `budget_share` and `used`. Each build and bot workflow gets at least a minimum (#371): 60
+   agents for a build that stops after the ship step, 90 for a bot workflow, a resumed workflow and a build to the end, and 110
+   for a `--parallel` workflow (each is a normal run plus the reserve of one loop round). A plan has no minimum. When fewer
+   agents are free, the workflow is held until another workflow ends. Bot workflows go before builds, so an open pull request
+   ends before new work starts. When nothing runs and nothing can start, `start` returns `done` with one `waits` line for each
+   issue that did not start: print the lines in the final summary. The sum of the shares plus the agents used never goes above the charter limit.
    The time is not split: `budget_share.minutes` is `budget.max_minutes` minus the whole minutes from `run.started_at` to `--now`
    (null with no limit), and each workflow of the run gets that whole time left. `used.quest.minutes` is the sum of the
    `use.minutes` of the earlier workflows of the same issue (a null counts as 0). `used.run.minutes` is the whole
    minutes from `--started-at` to `--now`, also with no time limit (null when a time is not valid).
-6. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack.
+6. `--parallel`: one workflow for each issue, all from the base branch, with no barrier and no stack. The workflows start at once only while enough agents are free (item 5).
 
 With `--plan-only`, item 4 (Builds) and item 6 (`--parallel`) do not apply, and no issue starts at `review` or `bot`
 (step 4 item 5 skips it). Two rules still apply: every workflow of an issue gets the same `answers` and
@@ -1026,6 +1036,8 @@ has `files`, `head`, `round_limit`, `sync_resolved`, `plan_comment_ids`, `use`, 
 A quest has `defaults_unconfirmed: true` only when the script could not confirm the "built on defaults" marker (#314); `start` copies it to the bot workflow.
 A `shipped` result with `round_limit` true is final: `start` starts no `bot` workflow for it, so do items 1 to 7 for it now.
 A `planned` result is final when its line is in `waits`: do items 1 to 7 for it when `start` returns `done`.
+A `planned` or `shipped` result is also final when its issue has a line in `waits` and `start` returns `done` (#371): the workflow that was held did not start.
+An issue with a `waits` line and no workflow result (a held `resumed` or `full` workflow) gets no quest log: print its line, remove its lock and clear its session name.
 In a batch, the state file keeps only part of each result. Read the other keys (`log`, `ward`, `fallbacks`, ...) from the
 `output` file that the flow names.
 With `--plan-only`, a `planned` result is also final when no relaunch follows.

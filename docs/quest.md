@@ -88,6 +88,14 @@ example `#13 → stacks on #11: waits about 40 min`. An issue with no file list 
 estimate, and the exact order prints when all plans are ready. The minutes come from typical build times
 (40 minutes for a build and ship, 50 with the bot stage). They are not a limit.
 
+Before these lines, the command prints a warning when the batch can need more agents than `budget.max_agents` (#371). Each
+issue that starts at `plan` can need 110 agents, and each other issue 90. Example: `Warning: 8 issues can need about 720
+agents, and budget.max_agents is 500. Some issues can wait, or end before their build or bot stage. Run about 5 at a time,
+or raise budget.max_agents to 720 (at most 1000); this also raises the most that the run can cost.` With `--sequential`, the
+second sentence is `Later issues can stop with budget.`, because that mode has no shares and no wait. The warning asks nothing
+and stops nothing. At 500, 5 issues that have a plan need 450 and give no warning. 5 new issues need 550 and give a warning.
+When an issue must wait, a line names the issue to run again and, for a stacked issue, the pull request that must merge first.
+
 After the summary and the cost line, for a quest with no plan, branch or pull
 request, the main session runs the inquisition (Step 7c of the command): it asks
 the person the open points of the issue before the workflow starts. It runs in
@@ -1250,9 +1258,18 @@ a fast plan can wait for the slowest plan. After that:
   sync. The block for a protected file also holds in a later workflow and, through the note, in a later run (see "Behind or in conflict
   with the base branch"). The ship step reads the line `Stacked on #<parent PR>` back from the body, and adds it once
   when it is missing. When it is still missing, the run gets a warning.
+- A stacked child reads its parent before it makes its worktree (#371). A child can start long after its parent shipped. When the
+  parent merged or its branch is gone, the child builds from the base branch, and its builder prompt says that the base holds the
+  merged work of the parent. A parent that was closed without a merge, with its branch gone, stops the child.
+- A child that did not start must wait until the pull request of its parent merges (#371). A held child has no branch, no pull
+  request and no `stack.json`, so a new run builds it from the base branch, and the base must hold the work of the parent. The
+  line names the pull request. If a person runs the issue earlier, its pull request can conflict.
 - Limits: `budget.max_agents_per_quest` and `budget.max_usd_per_quest` count the whole issue (the command
   carries the use of the earlier workflows). `budget.max_agents` and `budget.max_usd` are shared out: each new
-  workflow gets an equal part of what is left and not held by running workflows, so the total never goes above the limit.
+  workflow gets an equal part of what is left and not held by running workflows, but a build or bot workflow gets at least its
+  minimum (60 agents for a build that stops after the ship step, 90 for a bot workflow or a build to the end, 110 for a
+  `--parallel` workflow; see "Agent, cost and time limits"). Bot workflows get agents before builds, so a pull request that is
+  open ends before new work starts.
 - Full app trials take a lock (see `docs/trial.md`, "The lock"), so two quests never use the one trial address at the same time.
 
 **How a workflow starts** (#346). `quest_batch.mjs start` and `relaunch` build the args of each workflow from the batch
@@ -1363,7 +1380,7 @@ Six charter keys limit the agent calls, the estimated cost and the time (#183, #
 
 | Key | Default | What it limits |
 |---|---|---|
-| `budget.max_agents` | `500` | Agent calls in one run of the command. At most 1,000, the cap of the Workflow tool. |
+| `budget.max_agents` | `500` | Agent calls in one run of the command. At most 1,000, the cap of the Workflow tool. At 500, about 4 new issues or 5 issues with a plan fit; a larger batch gives a warning. A higher value also raises the most that a run can cost. |
 | `budget.max_agents_per_quest` | `250` | Agent calls for one issue. At most 1,000. |
 | `budget.max_usd` | `null` | Estimated USD for one run. `null` = no cost limit. A number must be above 0. |
 | `budget.max_usd_per_quest` | `null` | Estimated USD for one issue. `null` = no cost limit. A number must be above 0. |
@@ -1398,6 +1415,32 @@ Each limit counts one run of the command. A local `--charter` file can change th
   at least 40 calls, or 12 for each running quest when that is more. The limits are soft: a
   round can pass a limit by its reviewer retries, and the last stash read after a stop is
   one more call.
+- **The minimum share and the wait** (#371). A build or bot workflow gets at least a minimum number of agents: the calls of a
+  normal run plus the reserve of one round (13 with the default contract). When fewer agents are free, the workflow waits for
+  another workflow to end. The calls of a normal run come from the batches of 21 and 22 December 2026:
+
+  | Workflow | Calls seen | Normal calls | Minimum |
+  |---|---|---|---|
+  | build with `stop_after: 'ship'` (the parent of a stack) | 21 to 34 | 47 | 60 |
+  | bot, and a resumed workflow | 18 to 42; #345 needed 73 | 77 | 90 |
+  | build to the end | 20 to 74 | 77 | 90 |
+  | full (`--parallel`) | plan 12 to 22, plus the build row | 97 | 110 |
+  | plan | 1 or 12 to 22 | none | none: an equal share, as before |
+
+  The numbers cover a normal run, not each possible run. An unusual issue can still stop with `budget`. The shares never add up
+  to more than the limit. Reviewer retries in a last round can pass a share by a few calls, as today. Bot workflows get agents
+  before builds.
+
+  When nothing runs and nothing can start, no agents come free: the batch ends, and each issue that did not start gets one line,
+  for example `#346 → waits: 56 of 500 run agents are left and its bot workflow needs 90; run /chaos:quest #346 again`. For a
+  stacked build the line ends with `again after PR #<parent PR> merges`. A build that waits for another issue to end says
+  `#347 → waits: #346 did not end; run /chaos:quest #347 again after the PR of #346 merges`. One exception: when
+  `budget.max_agents` itself is below the minimum, the first workflow of a new run starts with all that is left (at least two
+  reserves), so a small limit can still build. The cost of this design: a large batch does not always finish in one run. In a
+  replay of the 22 December batch (8 issues, limit 500), 7 issues finished and 1 got a line to run again. With heavy use, 4
+  finished and 4 got a line. No workflow stopped with `budget`. The running shares and the use are kept at or below the limit.
+  A running workflow with no recorded share counts as one equal part, or its minimum when that is more. A finished workflow
+  with no recorded use (`record --error`) counts its share for the agents that are left.
 - **The cost.** The cost is an estimate. Step 7a of the command prices one call of each of
   five groups (builder, review, mechanics, wait and read) with the `/cost-report estimate`
   rules, and passes the prices to the run as `call_usd`
@@ -1824,7 +1867,7 @@ is reserved for a later command. The `trial` keys are in
 | `dungeon_master.ready_label` | `ready` | The label that `/chaos:dungeon-master` looks for. A label name: letters, digits, spaces and `. _ : / -`, 1 to 50 characters, the first is a letter or a digit and the last is not a space. A bad value gives a warning and the default. |
 | `dungeon_master.mark_planned` | `false` | Mark an issue as ready when a run ends with a finished plan and no build: add the ready label and assign you when nobody is assigned (#347). Only the boolean `true` turns it on. |
 | `batch.append_only` | `[]` | Exact repo-relative paths that quests only add to. They add to the built-in `CHANGELOG.md` rule and do not make quests wait for each other. |
-| `budget.max_agents` | `500` | Most agent calls in one run; at most 1,000. See [Agent, cost and time limits](#agent-cost-and-time-limits). |
+| `budget.max_agents` | `500` | Most agent calls in one run; at most 1,000. At 500, about 4 new issues or 5 issues with a plan fit; a larger batch gives a warning. A higher value also raises the most that a run can cost. See [Agent, cost and time limits](#agent-cost-and-time-limits). |
 | `budget.max_agents_per_quest` | `250` | Most agent calls for one issue; at most 1,000. |
 | `budget.max_usd` | `null` | Most estimated USD for one run. `null` = no cost limit. A number must be above 0. |
 | `budget.max_usd_per_quest` | `null` | Most estimated USD for one issue. `null` = no cost limit. A number must be above 0. |
