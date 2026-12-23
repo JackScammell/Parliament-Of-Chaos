@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================================
 # Parliament of Chaos — test for scripts/ci/trial_parallel_fixture.sh (#186)
+# and for the part runner of scripts/ci/trial_fixture.sh (#375)
 #
 # Runs the two-copy trial test against stub copies, so each case takes about
 # 1 s. A stub copy prints the RESULT_FMT line of scripts/ci/trial_fixture.sh and
@@ -12,7 +13,7 @@ set -uo pipefail
 CI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 W="$(mktemp -d)" || { echo "FAIL setup: mktemp"; exit 1; }
 trap 'rm -rf "$W"' EXIT
-WANT=13; RAN=0; FAILS=0
+WANT=50; RAN=0; FAILS=0
 bad() { FAILS=$((FAILS + 1)); echo "FAIL $1"; }
 
 # 1. Format pin: one RESULT_FMT line, single-quoted at column 0. Read as data, never run.
@@ -85,6 +86,114 @@ run "no copy makes the port folder" 1 "0 5 0 0 - none" "0 5 0 0 - none" \
   "FAIL ports: no copy made the reservation folder"
 run "a copy leaves a reservation" 1 "0 5 0 0 - leave" "0 5 0 0 - make" \
   "FAIL ports: a copy left a reservation behind"
+
+# ---------- The part runner of trial_fixture.sh (#375) ----------
+# A copy of trial_fixture.sh in $W, with its PART_SCRIPT line replaced by a stub part. No variable of the environment
+# is read by a real run: the line is one line at column 0 that the file always sets.
+if [ "$(grep -c '^PART_SCRIPT=' "$CI/trial_fixture.sh")" -ne 1 ] || [ "$(grep '^PART_SCRIPT=' "$CI/trial_fixture.sh")" != 'PART_SCRIPT="${BASH_SOURCE[0]}"' ]; then
+  echo "FAIL format: want one PART_SCRIPT=\"\${BASH_SOURCE[0]}\" line at column 0 in trial_fixture.sh"; exit 1
+fi
+RAN=$((RAN + 1))
+PARTLIST="$(sed -n 's/^PARTS="\(.*\)"$/\1/p' "$CI/trial_fixture.sh")"
+NPARTS="$(printf '%s\n' $PARTLIST | grep -c .)"
+# The stub part: reads "rc pass fail skip mode" from $W/spec.<part>. Mode ok prints the RESULT_FMT line, nores prints
+# one plain line, hang records its PID, prints a line and waits; its EXIT trap writes $W/marker.
+cat > "$W/part.sh" <<EOF
+#!/usr/bin/env bash
+set -u
+[ "\$1" = --part ] || exit 96
+spec="$W/spec.\$2"; [ -f "\$spec" ] || spec="$W/spec.default"
+read -r rc p f s mode < "\$spec" || exit 99
+case "\$mode" in
+  hang) echo \$\$ > "$W/hang.pid"; trap 'echo done > "$W/marker"' EXIT; trap 'exit 143' TERM
+        echo "working in \$2"; while :; do sleep 0.25; done ;;
+  nores) echo "plain line" ;;
+  *) IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
+     printf "\$fmt\n" "\$p" "\$f" "\$s" 0 ;;
+esac
+exit "\$rc"
+EOF
+sed "s|^PART_SCRIPT=.*|PART_SCRIPT=\"$W/part.sh\"|" "$CI/trial_fixture.sh" > "$W/fix.sh"
+spec() { echo "$2" > "$W/spec.$1"; }
+rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
+# runner <name> <want exit> [args]: runs the copy, keeps OUT and LAST.
+runner() {
+  local name="$1" want="$2"; shift 2
+  OUT="$(bash "${FIX:-$W/fix.sh}" "$@" 2>&1)"; RC=$?; LAST="$(printf '%s\n' "$OUT" | tail -n 1)"
+  [ "$RC" -eq "$want" ] || bad "$name: exit $RC, want $want"
+  RAN=$((RAN + 1))
+}
+outhas() { case "$OUT" in *"$2"*) ;; *) bad "$1: output lacks [$2]";; esac; RAN=$((RAN + 1)); }
+outlacks() { case "$OUT" in *"$2"*) bad "$1: output holds [$2]";; *) ;; esac; RAN=$((RAN + 1)); }
+last_is() { [ "$(printf '%s' "$LAST" | sed -E 's/seconds=[0-9]+/seconds=N/')" = "$2" ] || bad "$1: last line [$LAST], want [$2]"; RAN=$((RAN + 1)); }
+last_not_clean() { case "$LAST" in *"failed=0 "*) bad "$1: the last line has failed=0: $LAST";; esac; RAN=$((RAN + 1)); }
+
+# 1. Every part passes.
+runner "runner: every part passes" 0
+last_is "runner: total" "trial fixture: passed=$((5 * NPARTS)) failed=0 skipped=0 seconds=N"
+# 2. One part reports a failed case.
+spec run "1 5 1 0 ok"; runner "runner: a failed case" 1
+outhas "runner: names the failed part" "FAIL part run:"; last_not_clean "runner: failed case total"
+# 3. One part ends with no result line.
+spec run "0 0 0 0 nores"; runner "runner: no result line" 1
+outhas "runner: no result names the part" "FAIL part run: no clean result line"; last_not_clean "runner: no result total"
+# 4. One part exits non-zero after a clean result line.
+spec run "3 5 0 0 ok"; runner "runner: non-zero exit" 1
+outhas "runner: exit names the part" "FAIL part run: exit 3"; last_not_clean "runner: exit total"
+# 5. One part has 0 passed.
+spec run "0 0 0 0 ok"; runner "runner: 0 passed" 1
+outhas "runner: 0 passed names the part" "FAIL part run: 0 passed"; last_not_clean "runner: 0 passed total"
+# 6. Skipped cases are added up.
+spec run "0 5 0 1 ok"; spec guard "0 5 0 2 ok"; runner "runner: skipped" 0
+last_is "runner: skipped total" "trial fixture: passed=$((5 * NPARTS)) failed=0 skipped=3 seconds=N"
+rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
+# 7. --part with an unknown name, with no name, and another argument.
+runner "runner: unknown part" 2 --part nope
+runner "runner: --part with no name" 2 --part
+runner "runner: another argument" 2 --other
+# 8. The table and the sect_ functions must agree. No part starts.
+{ cat "$W/fix.sh"; echo 'sect_extra() { :; }'; } > "$W/fix-extra.sh"
+FIX="$W/fix-extra.sh" runner "runner: an extra sect_ function" 1; outhas "runner: extra section named" "extra"; outlacks "runner: extra starts no part" "started"
+sed 's/report:report,args,selfcheck/report:report,args,selfcheck,scan/' "$W/fix.sh" > "$W/fix-twice.sh"
+FIX="$W/fix-twice.sh" runner "runner: a section listed twice" 1; outhas "runner: twice section named" "scan"; outlacks "runner: twice starts no part" "started"
+sed 's/^sect_wrapper() {/sect_wrapperx() {/' "$W/fix.sh" > "$W/fix-nofn.sh"
+FIX="$W/fix-nofn.sh" runner "runner: a section with no function" 1; outhas "runner: missing function named" "wrapper"; outlacks "runner: missing starts no part" "started"
+# wait_for <file> <text> <count>: waits with a wall-clock limit of 40 s until the file holds the text <count> times.
+wait_for() {
+  local end=$(( $(date +%s) + 40 ))
+  while [ "$(grep -c "$2" "$1" 2>/dev/null)" -lt "$3" ]; do
+    [ "$(date +%s)" -ge "$end" ] && return 1
+    sleep 0.25
+  done
+  return 0
+}
+# 9. TERM to the runner while the first part hangs and the others have finished.
+spec guard "0 5 0 0 hang"; rm -f "$W/marker" "$W/hang.pid"
+bash "$W/fix.sh" > "$W/term.out" 2>&1 & TP=$!
+if wait_for "$W/term.out" " ended after " $((NPARTS - 1)); then
+  kill -TERM "$TP"; wait "$TP"; RC=$?; OUT="$(cat "$W/term.out")"
+  [ "$RC" -eq 143 ] || bad "term: exit $RC, want 143"; RAN=$((RAN + 1))
+  [ "$(printf '%s\n' "$OUT" | grep -c 'did not finish')" -eq 1 ] || bad "term: want one 'did not finish' line"; RAN=$((RAN + 1))
+  outhas "term: names the hanging part" "part guard did not finish"
+  outhas "term: prints its last line" "[guard] working in guard"
+  [ -f "$W/marker" ] && [ -s "$W/hang.pid" ] || bad "term: the hanging part did not clean up"; RAN=$((RAN + 1))
+  if kill -0 "$(cat "$W/hang.pid" 2>/dev/null)" 2>/dev/null; then bad "term: the hanging part still runs"; fi; RAN=$((RAN + 1))
+else
+  kill -KILL "$TP" 2>/dev/null; bad "term: the other parts did not finish in 40 s"; RAN=$((RAN + 1))
+fi
+# 10. TERM to the whole group of the two-copy test, with the copy of case 9 as FIXTURE.
+rm -f "$W/marker" "$W/hang.pid"
+set -m
+FIXTURE="$W/fix.sh" bash "$CI/trial_parallel_fixture.sh" > "$W/term2.out" 2>&1 & TP=$!
+set +m
+if wait_for "$W/term2.out" " ended after " $((2 * (NPARTS - 1))); then
+  kill -TERM -- "-$TP"; wait "$TP"; RC=$?; OUT="$(cat "$W/term2.out")"
+  [ "$RC" -eq 143 ] || bad "term2: exit $RC, want 143"; RAN=$((RAN + 1))
+  outhas "term2: names the hanging part" "part guard did not finish"
+else
+  kill -KILL -- "-$TP" 2>/dev/null; bad "term2: the parts did not finish in 40 s"; RAN=$((RAN + 1))
+fi
+rm -f "$W"/spec.*
 
 if [ "$FAILS" -eq 0 ] && [ "$RAN" -eq "$WANT" ]; then
   echo "trial parallel stub fixture: $RAN cases pass"; exit 0
