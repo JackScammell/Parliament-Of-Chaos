@@ -41,7 +41,8 @@
 #                       run kept parts in one new browser context (needs Node and a local Playwright library; it downloads nothing).
 #                       A pass writes "<id> pass script" to steps.tsv and shots/<id>.png and .txt. With --verify, a dry run:
 #                       it writes only <run-dir>/verify.tsv and takes <id> with no <sha>. Last line: TRIAL replay pass ran=<n>,
-#                       TRIAL replay fail ran=<n> hand=<ids> (exit 1), or TRIAL replay error <no-node|no-playwright|no-browser|no-url> (exit 2).
+#                       TRIAL replay fail ran=<n> hand=<ids> (exit 1), or TRIAL replay error <no-node|no-playwright|no-browser|no-url|bad-args|script-symlink|usage|mktemp> (exit 2).
+#                       script-symlink: the script folder or script/index.tsv is a symlink. usage: no id, or an id:sha that is malformed.
 #                       Exit 3 only when a setting is refused. Reference: docs/trial.md, "Saved parts".
 #   status              TRIAL checks <i>:<pass|fail|timeout|flaky|killed>:<seconds> ...  (one line, then:)
 #                       TRIAL status <pass|fail> checks=<p>/<t> shots=<n> head=<sha>
@@ -214,6 +215,8 @@ VERIFY=0
 [ "$CMD" = up ] && [ "${3:-}" = "--verify" ] && VERIFY=1
 GUARD_OUT="$RUN_DIR/guard.tsv"; [ "$VERIFY" = 1 ] && GUARD_OUT="$RUN_DIR/parts-guard.tsv"
 REPLAY_MJS="$SCRIPT_DIR/replay.mjs"
+# bad_part_id <id>: 0 when <id> is not a step id for a saved part (S, then letters, digits, _ or -). The same rule as ID_RE in replay.mjs and PART_ID in quest.js.
+bad_part_id() { case "$1" in S*[!A-Za-z0-9_-]*|S|[!S]*|'') return 0 ;; esac; return 1; }
 row_check() { [ "$VERIFY" = 1 ] && return 0; printf '%s\t%s\t%s%s\n' "$1" "$2" "$3" "${4:+$TAB$4}" >> "$RUN_DIR/checks.tsv"; } # key status secs [again]
 # check_rows <i> <awk condition>: the number of checks.tsv rows of this run that match
 # (the awk variable i is the check index; $1 key, $4 again mark).
@@ -831,8 +834,8 @@ report_body() {
     # The last row of each id counts; ids keep the order in which they first appear.
     while IFS= read -r id; do
       case "$id" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
-      res="$(awk -F'\t' -v id="$id" '$1 == id { r = $2; b = $3 } END { print r }' "$RUN_DIR/steps.tsv")"
-      by="$(awk -F'\t' -v id="$id" '$1 == id { b = $3 } END { print (b == "script" ? "script" : "hand") }' "$RUN_DIR/steps.tsv")"
+      rb="$(awk -F'\t' -v id="$id" '$1 == id { r = $2; b = $3 } END { print r "\t" (b == "script" ? "script" : "hand") }' "$RUN_DIR/steps.tsv")"
+      res="${rb%$'\t'*}"; by="${rb##*$'\t'}"
       evs=""; s=""
       for f in "shots/$id.png" "shots/$id.txt" "out/$id.txt"; do
         [ -f "$RUN_DIR/$f" ] && [ ! -L "$RUN_DIR/$f" ] && { evs="$evs$s$(json_str "$f")"; s=", "; }
@@ -920,7 +923,7 @@ case "$CMD" in
         "$NODE" "$REPLAY_MJS" add "$TDIR" "$id" >/dev/null 2>&1 && { echo "part $id kept"; kept=$((kept + 1)); continue; }
         code=no-file
       fi
-      case "$id" in S*[!A-Za-z0-9_-]*|S|[!S]*|'') ;; *) "$NODE" "$REPLAY_MJS" drop "$TDIR" "$id" >/dev/null 2>&1 ;; esac
+      bad_part_id "$id" || "$NODE" "$REPLAY_MJS" drop "$TDIR" "$id" >/dev/null 2>&1
       echo "part $id refused $code"
       refused_ids="${refused_ids:+$refused_ids,}$(printf '%s' "$id" | tr -cd 'A-Za-z0-9_-' | cut -c1-40)"
     done
@@ -938,7 +941,7 @@ case "$CMD" in
     for f in "$TDIR/script" "$TDIR/script/index.tsv"; do [ ! -L "$f" ] || finish error script-symlink; done
     asked=(); for a in "$@"; do
       id="${a%%:*}"; h=""; case "$a" in *:*) h="${a#*:}" ;; esac
-      case "$id" in S*[!A-Za-z0-9_-]*|S|[!S]*|'') finish error usage ;; esac
+      ! bad_part_id "$id" || finish error usage
       if [ "$mode" = replay ]; then case "$h" in *[!0-9a-f]*|'') finish error usage ;; esac; [ "${#h}" -eq 64 ] || finish error usage
       else [ -z "$h" ] && [ "$a" = "$id" ] || finish error usage; fi
       asked[${#asked[@]}]="$a"

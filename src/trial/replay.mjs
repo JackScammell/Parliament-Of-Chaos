@@ -13,7 +13,7 @@
 //
 // Results: <run-dir>/replay.tsv (id, result) or <run-dir>/verify.tsv (id, sha, result).
 // A pass in replay mode also writes shots/<id>.png and shots/<id>.txt.
-// Exit: 0, or 2 with the code on the last line (no-library, no-browser, no-url, bad-args).
+// Exit: 0, or 2 with the code on the last line (no-playwright, no-browser, no-url, bad-args).
 // Reference: docs/trial.md, "Saved parts".
 // ============================================================================
 import fs from 'node:fs'
@@ -54,7 +54,8 @@ function writeIndex(td, m) {
 }
 
 // The words that a part may not hold. A false hit only means that the step stays by hand. This is not a sandbox.
-const WORDS = /\b(import|require|process|globalThis|eval|Function|constructor|__proto__|fetch|XMLHttpRequest|WebSocket)\b|\.request|\.context\(|\.evaluate|\.route/
+// Also refused: a backslash escape (\u0070rocess reads as process), a bracket (a computed member such as x['constr'+'uctor']), this and Reflect.
+const WORDS = /\b(import|require|process|globalThis|eval|Function|constructor|__proto__|fetch|XMLHttpRequest|WebSocket|this|Reflect)\b|\.request|\.context\(|\.evaluate|\.route|\\[ux]|\[/
 export function checkPart(td, id) {
   if (!ID_RE.test(id)) return 'bad-id'
   const sc = readScroll(td)
@@ -100,25 +101,33 @@ function listParts(td, run) {
 }
 
 // ---------- the library and the browser ----------
+const LIBS = ['playwright', '@playwright/test', 'playwright-core']
+// One library folder: <nm>/<name> with a package.json whose name is the name that was asked for. Never a search in the parent folders.
+function fromNodeModules(nm, name) {
+  try {
+    const dir = path.join(nm, name)
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+    if (!pkg || pkg.name !== name) return null
+    return createRequire(path.join(dir, 'package.json')).resolve(dir)
+  } catch { return null }
+}
 function candidates(workdir) {
   const found = []
-  const tryRes = (name, base) => { try { found.push(createRequire(path.join(base, 'x.js')).resolve(name)) } catch { /* not there */ } }
-  for (const n of ['playwright', '@playwright/test', 'playwright-core']) tryRes(n, workdir)
+  const add = (nm) => { for (const n of LIBS) { const f = fromNodeModules(nm, n); if (f) found.push(f) } }
+  add(path.join(workdir, 'node_modules'))
   const g = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' })
-  const roots = []
-  if (g.status === 0 && g.stdout.trim()) roots.push(g.stdout.trim())
-  for (const r of roots) for (const n of ['playwright', '@playwright/test', 'playwright-core']) if (fs.existsSync(path.join(r, n))) tryRes(n, r + '/')
+  if (g.status === 0 && g.stdout.trim()) add(g.stdout.trim())
   const npx = path.join(os.homedir(), '.npm', '_npx')
   if (fs.existsSync(npx)) {
     const dirs = fs.readdirSync(npx).map(d => path.join(npx, d, 'node_modules')).filter(d => fs.existsSync(d))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
-    for (const d of dirs) for (const n of ['playwright', '@playwright/test', 'playwright-core']) if (fs.existsSync(path.join(d, n))) tryRes(n, d + '/')
+      .sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs)
+    for (const d of dirs) add(d)
   }
   return found
 }
 async function loadChromium(workdir) {
   for (const f of candidates(workdir)) {
-    try { const m = await import(pathToFileURL(f).href); const c = (m.chromium || (m.default && m.default.chromium)); if (c) return c } catch { /* next */ }
+    try { const m = await import(pathToFileURL(f).href); const c = (m.chromium || (m.default && m.default.chromium)); if (c) { process.stderr.write(`replay library: ${f}\n`); return c } } catch { /* next */ }
   }
   return null
 }
@@ -148,7 +157,10 @@ function locator(page, tg) {
 }
 function makeApi(page, origin) {
   let checks = 0
-  const ui = {
+  // Every call of a part is kept, so that a call with no await cannot pass the step before its check ran: run() waits for all of them.
+  const pending = []
+  const track = o => Object.fromEntries(Object.entries(o).map(([k, fn]) => [k, (...a) => { const p = Promise.resolve(fn(...a)); p.catch(() => {}); pending.push(p); return p }]))
+  const rawUi = {
     async goto(p) {
       if (typeof p !== 'string' || !/^\/(?![\/\\])[^\u0000-\u0020\\]*$/.test(p)) throw new Error('goto takes a path that starts with one /')
       await page.goto(origin + p)
@@ -159,14 +171,14 @@ function makeApi(page, origin) {
     check: (tg, on) => locator(page, tg).first().setChecked(on !== false, { timeout: CHECK_MS }),
     press: (tg, key) => locator(page, tg).first().press(String(key), { timeout: CHECK_MS }),
   }
-  const t = {
+  const rawT = {
     async see(text) { checks++; await poll(async () => (await page.getByText(String(text)).count()) > 0, `see "${String(text).slice(0, 40)}"`) },
     async notSee(text) { checks++; await poll(async () => (await page.getByText(String(text)).count()) === 0, `notSee "${String(text).slice(0, 40)}"`) },
     async count(tg, n) { checks++; await poll(async () => (await locator(page, tg).count()) === Number(n), `count ${n}`) },
     async value(tg, text) { checks++; await poll(async () => (await locator(page, tg).first().inputValue()) === String(text), 'value') },
     async path(p) { checks++; await poll(async () => new URL(page.url()).pathname === String(p), `path ${p}`) },
   }
-  return { ui, t, checks: () => checks }
+  return { ui: track(rawUi), t: track(rawT), checks: () => checks, pending: () => pending.length, settle: from => Promise.allSettled(pending.slice(from)) }
 }
 
 // ---------- the commands ----------
@@ -194,6 +206,7 @@ async function run(td, rd, mode, url, allowCsv, workdir, asked) {
   const results = new Map()
   const record = (id, r, h) => { results.set(id, r); fs.appendFileSync(resFile, mode === 'verify' ? `${id}\t${h || ''}\t${r}\n` : `${id}\t${r}\n`) }
   let ext = false
+  let dead = false
   const context = await browser.newContext()
   const guardPage = p => {
     const trip = () => { if (!ext) { ext = true; context.close().catch(() => {}) } }
@@ -212,7 +225,7 @@ async function run(td, rd, mode, url, allowCsv, workdir, asked) {
   guardPage(page)
   const api = makeApi(page, origin)
   for (const id of order) {
-    if (ext) { record(id, 'not-run'); continue }
+    if (ext || dead) { record(id, 'not-run'); continue }
     const step = sc.steps.find(s => s.id === id)
     if ((Array.isArray(step.needs) ? step.needs : []).some(n => results.get(n) !== 'pass')) { record(id, 'need-failed'); continue }
     const f = path.join(td, 'script', `${id}.mjs`)
@@ -222,13 +235,21 @@ async function run(td, rd, mode, url, allowCsv, workdir, asked) {
     const h = sha(bytes)
     if (row.part !== h || row.step !== stepHash(step, sc) || (mode !== 'verify' && askMap.get(id) !== h)) { record(id, 'stale', h); continue }
     let result = 'pass'
-    const before = api.checks()
+    const before = api.checks(), from = api.pending()
+    let timedOut = false
     try {
       const mod = await import('data:text/javascript;base64,' + bytes.toString('base64'))
       let timer
-      await Promise.race([mod.default({ ui: api.ui, t: api.t }), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('step time')), STEP_SECONDS * 1000) })]).finally(() => clearTimeout(timer))
+      const work = (async () => {
+        await mod.default({ ui: api.ui, t: api.t })
+        // A call with no await still counts: wait for every call, and fail the step when one failed.
+        if ((await api.settle(from)).some(x => x.status === 'rejected')) throw new Error('a call failed')
+      })()
+      await Promise.race([work, new Promise((_, rej) => { timer = setTimeout(() => { timedOut = true; rej(new Error('step time')) }, STEP_SECONDS * 1000) })]).finally(() => clearTimeout(timer))
       if (api.checks() === before) result = 'no-check'
     } catch { result = ext ? 'external-redirect' : 'fail' }
+    // A step that ran out of time may still act on the page: close the context, so that it cannot touch the next step. The steps after it did not run.
+    if (timedOut) { dead = true; await context.close().catch(() => {}) }
     if (ext) result = 'external-redirect'
     if (result === 'pass' && mode !== 'verify') {
       try {

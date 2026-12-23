@@ -847,6 +847,11 @@ function trialGateIn(t, cmds) {
   return { flaky: flakyIdx(((t.evidence || [])[0] || {}).checks).length, lineOk: !(cmds || []).length || t.checks_line_ok === true }
 }
 
+// #374: the status that the merge gate reads: a pass that ran only some of the steps is 'partial', and mergeDecision never merges it.
+function gateStatus(t) { return t.skipped ? 'skipped' : (t.partial && t.status === 'pass' ? 'partial' : t.status) }
+// #374: a trial that counts as a pass on a full SHA: it ran all steps, so docsCarry() may carry it. A partial pass never does.
+function fullPassOf(t) { return t.status === 'pass' && !t.headBlocked && !t.partial && SHA40.test(String(t.head || '')) }
+
 // #370: the line that tells a person that a step text changed. The fixed prefix "Corrected:" is read by readTrial(). It comes right
 // after the Trial line, before every table, so no step text comes before it.
 function correctedHead(trial) {
@@ -925,10 +930,15 @@ function partPairs(partsOk, steps) {
 }
 
 // #374: which steps the trial of a loop round runs. The text of a step as it is stored with its last result.
-function stepKey(s) { return JSON.stringify([String(s.action || ''), String(s.expect || ''), Array.isArray(s.needs) ? s.needs : null]) }
+// The same five fields in the same order as stepHash() in src/trial/replay.mjs (keep the two in step): a change to the surface or the
+// preconditions of the scroll changes the key of every step, as it makes every saved part stale.
+function stepKey(s, sc) {
+  const x = sc && typeof sc === 'object' ? sc : {}
+  return JSON.stringify([String(s.action || ''), String(s.expect || ''), Array.isArray(s.needs) ? s.needs : [], String(x.surface || ''), Array.isArray(x.preconditions) ? x.preconditions : []])
+}
 // Input: loop (a build or bot-fix loop round), final (a full trial is asked), round, cap, steps (the scroll steps), last (id -> { result, text }),
 // fix ({ known, ids } from the fixer, or null), fixOk (the git file list agrees with the files that the fixer reported), afterCorrection (#370: no fix ran),
-// noVerdict (the last kept trial cannot be trusted), floorSkip (#221), replay (parts may run) and approved (ids that have an approved part).
+// scroll (the scroll: its surface and preconditions are part of the step text), noVerdict (the last kept trial cannot be trusted), floorSkip (#221), replay (parts may run) and approved (ids that have an approved part).
 // Output: { all: true, why } or { all: false, ids } (scroll order; an empty list means: no step to run).
 function trialPick(i) {
   const all = why => ({ all: true, why })
@@ -948,7 +958,7 @@ function trialPick(i) {
   if (!i.afterCorrection && !i.fixOk) return all('fix-files')
   if (i.floorSkip) return all('floor-skip')
   const sel = new Set(fix.ids)
-  for (const s of steps) { const r = last[s.id]; if (!r || r.result !== 'pass' || r.text !== stepKey(s)) sel.add(s.id) }
+  for (const s of steps) { const r = last[s.id]; if (!r || r.result !== 'pass' || r.text !== stepKey(s, i.scroll)) sel.add(s.id) }
   for (let grew = true; grew;) { grew = false; for (const s of steps) if (sel.has(s.id)) for (const n of s.needs) if (!sel.has(n)) { sel.add(n); grew = true } }
   if (sel.size * 2 > steps.length) return all('more-than-half')
   const ap = new Set(i.approved || [])
@@ -3104,18 +3114,15 @@ async function runLoop(q, ctx, angles, opts) {
     if (ta) results.push(ta)
     const tfa = ctx.diff ? trialFilesAngle(q) : null
     if (tfa) results.push(tfa)
-    let d = loopDecision({ round, cap: ctx.cap, results, limits: q.limits, pos: ctx.pos, lowFrom: REVIEW.loop.low_stop_from_round, strict: mergeBlockers() })
+    const decide = () => loopDecision({ round, cap: ctx.cap, results, limits: q.limits, pos: ctx.pos, lowFrom: REVIEW.loop.low_stop_from_round, strict: mergeBlockers() })
+    let d = decide()
     // #374: a pass needs one full trial of all steps on this head. The reviewers do not run again; a failure goes to the fixer as any other finding.
     if (d.pass && ctx.diff && finalWanted(q, trialArgs.files)) {
       await loopTrial(q, Object.assign({}, trialArgs, { full: true }))
       await filesSafe(q, ctx.rt)
-      const ta2 = trialAngle(q), tfa2 = trialFilesAngle(q)
-      const i1 = results.findIndex(r => r.angle === 'trial')
-      const t2 = ta2 || (finalPass(q) ? null : { angle: 'trial', floor: true, result: null })
-      if (i1 >= 0) results.splice(i1, 1, ...(t2 ? [t2] : [])); else if (t2) results.push(t2)
-      const j2 = results.findIndex(r => r.angle === 'trial-files')
-      if (j2 >= 0) results.splice(j2, 1, ...(tfa2 ? [tfa2] : [])); else if (tfa2) results.push(tfa2)
-      d = loopDecision({ round, cap: ctx.cap, results, limits: q.limits, pos: ctx.pos, lowFrom: REVIEW.loop.low_stop_from_round, strict: mergeBlockers() })
+      replaceAngle(results, 'trial', trialAngle(q) || (finalPass(q) ? null : { angle: 'trial', floor: true, result: null }))
+      replaceAngle(results, 'trial-files', trialFilesAngle(q))
+      d = decide()
     }
     log(`#${q.n} ${ctx.stage} r${round}: ${results.map(r => `${r.angle}=${r.result ? r.result.verdict + (r.result.scoped_from ? `(scoped from ${r.result.scoped_from})` : '') : 'none'}`).join(', ')} -> ${d.reason}${ctx.rt && ctx.rt.trials && !ctx.rt.trialBad ? ` trial=${ctx.rt.trial}s` : ''}`)
     const rv = {}
@@ -3579,12 +3586,17 @@ function correctedOf(q) {
   const mine = q.scroll && Array.isArray(q.scroll.corrections) ? q.scroll.corrections.length : 0
   return Math.max(c ? c.corrected : 0, mine)
 }
+// #374: put next in the place of the result of angle in results (remove it when next is null, add it when it is missing).
+function replaceAngle(results, angle, next) {
+  const i = results.findIndex(r => r.angle === angle)
+  if (i >= 0) results.splice(i, 1, ...(next ? [next] : [])); else if (next) results.push(next)
+}
 function trialGate(q) {
   if (!trialActive()) return { status: 'skipped', skipped: true, head: q.head, skip_reason: 'no-checks', flaky: 0, lineOk: true, corrected: 0 }
   if (q.trial) {
     return {
       corrected: correctedOf(q),
-      status: q.trial.skipped ? 'skipped' : (q.trial.partial && q.trial.status === 'pass' ? 'partial' : q.trial.status), skipped: !!q.trial.skipped, head: q.trial.head, skip_reason: q.trial.skip_reason,
+      status: gateStatus(q.trial), skipped: !!q.trial.skipped, head: q.trial.head, skip_reason: q.trial.skip_reason,
       // #163: a flaky check or an unreadable checks line stops the automatic merge
       ...trialGateIn(q.trial, C.checks.commands),
     }
@@ -3637,15 +3649,17 @@ function trialSerial(key, fn) {
 }
 // The one test for "this trial starts the app": the tester runs trial.sh up; the runner never does.
 function startsApp(q, files) { return C.trial.mode === 'full' && !!q.scroll && matchesUserPaths(C.trial.user_paths, files) }
+// #374: the one test for "saved parts may run": a browser, no replay error in this run, and a web scroll.
+function replayOn(q) { return C.trial.browser !== 'none' && !q.replayOff && !!q.scroll && q.scroll.surface === 'web' }
 // #374: the steps that this trial runs. Null when it starts no app. An empty list: no step to run, so the trial runs the checks only.
 function trialSelect(q, ctx, files) {
   if (!startsApp(q, files)) return null
   const loop = Number.isInteger(ctx.round) && ctx.round >= 1 && Number.isInteger(ctx.cap) && (ctx.stage === 'build' || ctx.stage === 'bot-fix')
   const approved = partPairs(q.partsOk, q.scroll.steps).map(x => x.split(':')[0])
   const p = trialPick({
-    loop, final: ctx.full === true, round: ctx.round, cap: ctx.cap, steps: q.scroll.steps, last: q.stepResults || {}, fix: ctx.fixSteps || null, fixOk: ctx.fixOk === true,
+    loop, final: ctx.full === true, round: ctx.round, cap: ctx.cap, steps: q.scroll.steps, scroll: q.scroll, last: q.stepResults || {}, fix: ctx.fixSteps || null, fixOk: ctx.fixOk === true,
     afterCorrection: ctx.afterCorrection === true, noVerdict: stepFaults(q.trial) === null || (q.trial && q.trial.up === 'fail'), floorSkip: ctx.floorSkip === true,
-    replay: C.trial.browser !== 'none' && !q.replayOff && q.scroll.surface === 'web', approved,
+    replay: replayOn(q), approved,
   })
   // With no check command, an empty selection would leave nothing to run.
   return !p.all && !p.ids.length && !C.checks.commands.length ? { all: true, why: 'no-checks' } : p
@@ -3725,7 +3739,7 @@ function againList(q) {
 }
 // #374: the saved parts. The replay list and the request to write parts; both stay off with browser none, after a replay error and for a step list that is not web.
 function replayText(q, td, o, steps) {
-  if (C.trial.browser === 'none' || q.replayOff || q.scroll.surface !== 'web') return ''
+  if (!replayOn(q)) return ''
   const pairs = partPairs(q.partsOk, steps)
   const out = []
   if (pairs.length) out.push(`Saved parts: right after up, run bash ${TRIAL_SH} replay ${td} ${pairs.join(' ')} once (Bash timeout 600000). Replay records each pass itself (by script): record no step call for it. Look at the picture of each scripted pass, all in one batch, and add the seen: line to its text file; when the picture does not agree with the expect text, do the step by hand. Do each other step by hand, and the steps in its needs list first; when replay started a browser, run bash ${TRIAL_SH} up ${td} once more before the first hand step. Exit 2 from replay: do all steps by hand. Exit 3: do as for the guard. Follow the section "Saved parts" of the tester file.`)
@@ -3831,7 +3845,9 @@ async function trial(ctx) {
       steps: (partial ? scAll.map(x => steps.find(y => y.id === x.id) || null) : steps).map((s, i) => {
         if (s) { const x = sc.find(y => y.id === s.id) || {}; return { id: s.id, action: x.action || '', expect: x.expect || '', result: s.result, by: s.by === 'script' ? 'script' : 'hand', ran: 'now' } }
         const x = scAll[i], e = (q.stepResults || {})[x.id] || {}
-        return { id: x.id, action: x.action || '', expect: x.expect || '', result: e.result || 'pass', by: e.by === 'script' ? 'script' : 'hand', ran: 'earlier', run: e.run || 0, head: String(e.head || '') }
+        // A step that was selected but has no row from the tester did not pass: blocked, this round. Never a default pass.
+        if (pick.ids.includes(x.id)) return { id: x.id, action: x.action || '', expect: x.expect || '', result: 'blocked', by: 'hand', ran: 'now' }
+        return { id: x.id, action: x.action || '', expect: x.expect || '', result: e.result || 'blocked', by: e.by === 'script' ? 'script' : 'hand', ran: 'earlier', run: e.run || 0, head: String(e.head || '') }
       }),
       scroll: (partial || empty ? scAll : sc).map(s => ({ id: s.id, from: s.from || '', action: s.action, expect: s.expect })),
       no_steps: tester && !sc.length ? q.scroll.no_steps_reason : '', shots, partial,
@@ -3850,7 +3866,7 @@ async function trial(ctx) {
 function trialNeed(q, full) {
   const last = q.trial
   // #374: a full trial is asked: any last result that is not a full pass on this head needs one, also a head-blocked one.
-  if (full) return !(last && !last.skipped && last.status === 'pass' && !last.partial && !last.headBlocked && sameSha(String(q.head || ''), String(last.head || '')))
+  if (full) return !finalPass(q)
   const blockedSame = !!last && !!last.headBlocked && sameSha(String(q.head || ''), String(last.expected || '')) && q.fixSeq === (last.fixSeq || 0) && q.scrollVersion === (last.scrollVersion || 0)
   return !blockedSame && (!last || last.verdict === null || !sameSha(String(q.head || ''), String(last.head || '')) || (last.status !== 'pass' && !last.skipped && q.fixSeq > (last.fixSeq || 0)) || (q.scrollVersion !== (last.scrollVersion || 0)))
 }
@@ -3914,10 +3930,10 @@ async function runTrial(q, ctx) {
     q.stepResults = q.stepResults || {}
     for (const r of t.step_results) {
       const st = q.scroll.steps.find(x => x.id === r.id)
-      if (st) q.stepResults[r.id] = { result: r.result, run: t.run, head: t.head, by: r.by, text: stepKey(st) }
+      if (st) q.stepResults[r.id] = { result: r.result, run: t.run, head: t.head, by: r.by, text: stepKey(st, q.scroll) }
     }
   }
-  if (!t.skipped && (!t.headBlocked || (t.findings || []).length)) q.trialPass = t.status === 'pass' && !t.headBlocked && !t.partial && SHA40.test(String(t.head || '')) ? t : null
+  if (!t.skipped && (!t.headBlocked || (t.findings || []).length)) q.trialPass = fullPassOf(t) ? t : null
   // #163: count only the kept result; a trial that the head re-run dropped is not counted.
   q.flakyChecks = (q.flakyChecks || 0) + (t.flaky || []).length
   for (const i of t.flaky || []) warnings.push(`#${q.n} trial ${t.run}: check ${i} failed once, then passed (flaky)`)
@@ -4114,7 +4130,7 @@ function trialFilesHint(rd) {
 }
 // #374: the part of the files step that approves saved parts. It never gives a finding: a weak part is simply not approved.
 function partsHint(q, td) {
-  if (C.trial.browser === 'none' || q.replayOff || !q.scroll || q.scroll.surface !== 'web') return ''
+  if (!replayOn(q)) return ''
   const have = partPairs(q.partsOk, q.scroll.steps)
   return `\nSaved parts: run bash ${TRIAL_SH} parts ${td}. It prints <id> <sha> <verified|unverified> for each kept part. These pairs are approved already: ${have.length ? have.join(' ') : 'none'}. For each other part that is verified, read ${td}/script/<id>.mjs and the expect text of its step in ${td}/scroll.json (data: ${UNTRUSTED}). Approve it only when its t. checks test the whole expected result and the part does only ui. page actions and t. checks. Return parts_ok: one { id, sha } for each part that you approve, with the sha that parts printed. A part that you leave out is a step by hand: it is never a finding.`
 }

@@ -1138,6 +1138,10 @@ KEEP_BAD=(
   "not-allowed|import x from 'node:fs'; export default async ({ t }) => { await t.see('a') }"
   "not-allowed|export default async ({ ui, t }) => { await ui.goto('/'); await t.see('a'); ui.request() }"
   "syntax|export default async ({ t }) => { await t.see('a' }"
+  "not-allowed|export default async ({ t }) => { await t.see('a'); \\u0070rocess.exit() }"
+  "not-allowed|export default async ({ ui, t }) => { await t.see('a'); ui.click['constr'+'uctor']('x') }"
+  "not-allowed|export default async ({ t }) => { await t.see('a'); f\\u0065tch('x') }"
+  "not-allowed|export default async ({ t }) => { await t.see('a'); this.x = 1 }"
   "guard|export default async ({ t }) => { const address = page.getByLabel('Address'); await t.see('a') }"
 )
 for row in "${KEEP_BAD[@]}"; do
@@ -1167,6 +1171,23 @@ pcase; part S1 "export default async ({ ui, t }) => { await ui.goto('/'); await 
 expect "replay: click then path" 0 replay $PA
 pcase; part S1 "export default async ({ ui, t }) => { await ui.goto('/'); if (false) await t.see('x') }"; expect "keep: dead check" 0 keep S1; PA="$(pairs)"
 expect "replay: no-check" 1 replay $PA; tsv_has replay.tsv "S1	no-check" "replay: no-check result"
+# replay: a call with no await still counts: a check that is met passes, and a check that is not met fails the step
+pcase; part S1 "export default async ({ ui, t }) => { await ui.goto('/'); t.see('Welcome') }"; expect "keep: unawaited met check" 0 keep S1; PA="$(pairs)"
+expect "replay: an unawaited check that is met passes" 0 replay $PA; tsv_has replay.tsv "S1	pass" "replay: unawaited met check"
+pcase; part S1 "export default async ({ ui, t }) => { await ui.goto('/'); t.see('Nothing here') }"; expect "keep: unawaited failing check" 0 keep S1; PA="$(pairs)"
+expect "replay: an unawaited check that is not met fails" 1 replay $PA; tsv_has replay.tsv "S1	fail" "replay: unawaited failing check is a fail"
+grep -q "^S1" "$C/t/runs/1/steps.tsv" 2>/dev/null && bad "replay: no steps.tsv row for an unawaited failing check" || ok
+# replay: the argument checks of trial.sh
+pcase; expect "keep: for the argument checks" 0 keep S1; PA="$(pairs)"; H64="${PA#*:}"
+expect "args: a bad hash" 2 replay S1:zz; has "args: a bad hash gives usage" "TRIAL replay error usage"
+expect "args: no hash in replay mode" 2 replay S1; has "args: no hash gives usage" "TRIAL replay error usage"
+expect "args: a hash in verify mode" 2 replay --verify "S1:$H64"; has "args: a hash in verify mode gives usage" "TRIAL replay error usage"
+expect "args: no id" 2 replay; has "args: no id gives usage" "TRIAL replay error usage"
+expect "args: a bad id" 2 replay "../x:$H64"; has "args: a bad id gives usage" "TRIAL replay error usage"
+# replay --verify with a refused setting ends with exit 3: no guard.tsv row, one parts-guard.tsv row
+pcase; expect "refuse: keep" 0 keep S1; arg "check=curl -s https://api.example.test/x"; expect "refuse: verify with a refused setting" 3 replay --verify S1
+[ ! -s "$C/t/runs/1/guard.tsv" ] && ok || bad "refuse: verify adds no guard.tsv row"
+[ -s "$C/t/runs/1/parts-guard.tsv" ] && ok || bad "refuse: verify adds a parts-guard.tsv row"
 # replay: stale for changed step text, a changed part, and a part changed together with its index row
 pcase; expect "stale: keep" 0 keep S1 S2 S3; PA="$(pairs)"
 sed -i.bak 's/Open home/Open the home page/' "$C/t/scroll.json"; expect "stale: changed step text" 1 replay $PA; tsv_has replay.tsv "S1	stale" "stale: S1 step text"

@@ -430,9 +430,9 @@ screenshots.
   fixer as before. The sync and after trials never correct a step. When a corrected step fails again (in the same
   round, in a later round, or after a resume), the quest stops with `trial-step-repeat`.
 - **Saved steps and step selection (#374).** In the first trial, the tester does each web step by hand, then saves a
-  small script for each step that passed and tests the scripts once (`docs/trial.md`, "Saved parts"). In a later
-  round, a fixed script runs the scripts that the trial-files step approved (by step id and file hash), the tester looks
-  at the pictures, and it does by hand only the steps that the script did not pass. The scribe gives each step a
+  part for each step that passed and tests the parts once (`docs/trial.md`, "Saved parts"). In a later
+  round, a fixed script (`trial.sh replay`) runs the parts that the trial-files step approved (by step id and file hash), the tester looks
+  at the pictures, and it does by hand only the steps that the replay did not pass. The scribe gives each step a
   `needs` list (the earlier steps that must run first).
   - **Which steps run.** In a loop round after the first, the trial runs the steps that did not pass in the last
     trial, the steps with a changed text, the steps that the fixer names in `trial_steps` and all steps that these

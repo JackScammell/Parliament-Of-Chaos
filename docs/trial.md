@@ -283,15 +283,15 @@ When `status` cannot write the file, it ends `TRIAL status error report-write` (
 
 ## Saved parts
 
-In the first trial of a quest, the tester does each web step by hand (#374). It then saves a small script for each step that passed (a part), and tests the parts once. In a later round, a fixed script runs the saved parts, so the tester only looks at the pictures and does by hand the steps that the script did not pass. This needs Node and a local Playwright library (in the worktree, in the global npm folder, or in `~/.npm/_npx`). It downloads nothing. With no library or browser, each step stays by hand, as before.
+In the first trial of a quest, the tester does each web step by hand (#374). It then saves a small part (a Playwright file) for each step that passed, and tests the parts once. In a later round, a fixed script runs the saved parts, so the tester only looks at the pictures and does by hand the steps that the script did not pass. This needs Node and a local Playwright library (in `node_modules` of the worktree, in the global npm folder, or in `~/.npm/_npx`; the folder must hold the package that was asked for, and replay writes the path that it used to `checks/replay.log`). It downloads nothing. With no library or browser, each step stays by hand, as before.
 
-A part is `<trial-dir>/script/<id>.mjs`, one for each `web` step, outside `runs/`, so it stays between rounds. Its form is `export default async ({ ui, t }) => { ... }`. It gets no Playwright `page`: `ui` has `goto(path)` (one `/` path only), `click`, `fill`, `select`, `check` and `press`, and `t` has the only checks that count: `see`, `notSee`, `count`, `value` and `path`. A target is `{ role, name }`, `{ label }`, `{ text }` or `{ css }`. Each check waits at most 10 seconds. One step runs at most 45 seconds.
+A part is `<trial-dir>/script/<id>.mjs`, one for each `web` step, outside `runs/`, so it stays between rounds. Its form is `export default async ({ ui, t }) => { ... }`. It gets no Playwright `page`: `ui` has `goto(path)` (one `/` path only), `click`, `fill`, `select`, `check` and `press`, and `t` has the only checks that count: `see`, `notSee`, `count`, `value` and `path`. A target is `{ role, name }`, `{ label }`, `{ text }` or `{ css }`. Each check waits at most 10 seconds. One step runs at most 45 seconds. A call with no `await` still counts: the replay waits for every call, and a failed call fails the step. A step that runs out of time closes the browser, and the steps after it get `not-run`.
 
 | Command | What it does |
 |---|---|
-| `keep <id>...` | Checks and keeps parts. Per id: `part <id> kept` or `part <id> refused <code>`. Codes: `bad-id`, `no-file`, `symlink`, `syntax`, `no-check`, `not-local`, `not-allowed`, `guard`. The last line is `TRIAL keep pass kept=<n>`, `TRIAL keep fail kept=<n> refused=<ids>` or `TRIAL keep error no-node` (exit 2). A guard hit goes to `<run-dir>/parts-guard.tsv`, never to `guard.tsv`, because one row there refuses the whole report |
+| `keep <id>...` | Checks and keeps parts. Per id: `part <id> kept` or `part <id> refused <code>`. Codes: `bad-id`, `no-file`, `symlink`, `syntax`, `no-check`, `not-local`, `not-allowed`, `guard`. `bad-id` also means that the scroll is not a `web` scroll, or that `scroll.json` cannot be read. The last line is `TRIAL keep pass kept=<n>`, `TRIAL keep fail kept=<n> refused=<ids>` or `TRIAL keep error no-node` (exit 2). A guard hit goes to `<run-dir>/parts-guard.tsv`, never to `guard.tsv`, because one row there refuses the whole report |
 | `parts` | Prints `<id> <sha> <verified\|unverified>` for each kept part. `verified` means that `verify.tsv` of this run has a pass for the same hash |
-| `replay <id>:<sha>...` | Runs the parts in scroll order in one new browser context. A pass writes `<id> pass script` to `steps.tsv`, `shots/<id>.png` and `shots/<id>.txt`. Other results: `fail`, `stale`, `no-check`, `need-failed`, `external-redirect`, `not-run`, `refused-part`. The last line is `TRIAL replay pass ran=<n>`, `TRIAL replay fail ran=<n> hand=<ids>` (exit 1), or `TRIAL replay error <no-node\|no-playwright\|no-browser\|no-url>` (exit 2). Exit 3 only when a setting is refused |
+| `replay <id>:<sha>...` | Runs the parts in scroll order in one new browser context. A pass writes `<id> pass script` to `steps.tsv`, `shots/<id>.png` and `shots/<id>.txt`. Other results: `fail`, `stale`, `no-check`, `need-failed`, `external-redirect`, `not-run`, `refused-part`. The last line is `TRIAL replay pass ran=<n>`, `TRIAL replay fail ran=<n> hand=<ids>` (exit 1), or `TRIAL replay error <code>` (exit 2). Codes: `no-node`, `no-playwright`, `no-browser`, `no-url`, `bad-args`, `script-symlink` (the script folder or `index.tsv` is a symlink), `usage` (no id, or a malformed `<id>:<sha>`) and `mktemp`. Exit 3 only when a setting is refused |
 | `replay --verify <id>...` | A dry run. It writes only `<run-dir>/verify.tsv`, never a step row, a picture or a `guard.tsv` row. `up --verify` starts the app again for it and writes no check row |
 
 A kept part has one row in `script/index.tsv`: the id, the SHA-256 of the step text (`action`, `expect`, `needs`, the surface and the preconditions) and the SHA-256 of the part. `replay` gives `stale`, and does not run the part, when the text, the file or the asked hash differs. A step runs only when each step in its `needs` passed in the same replay. The browser tries the bundled Chromium, then the installed Chrome. A page may only open `localhost`, `127.0.0.1`, `::1` and the `allow_hosts`: a request to another host is stopped, and a later hop of a redirect closes the context. The step gets `external-redirect`, the steps after it get `not-run`, and no evidence is saved.
@@ -652,9 +652,12 @@ of the process), and it is safe to run twice.
     always merges a pull request with a corrected step. The quest asks once for
     each step in a run. The check on a new text is a check before the guard.
     It is not a replacement for it.
-23. The word list of `keep` stops mistakes. It is not a sandbox: a part that hides
+23. The word list of `keep` stops mistakes. It also refuses a backslash escape, a
+    bracket, `this` and `Reflect`. It is not a sandbox: a part that hides
     its purpose can still use Node. The dry run starts a part before the
     trial-files step reads it. The outside-host rule covers page navigation. A
     request inside a page (for example a picture from another host) is not
     stopped, as before. The first request of a server redirect can also leave
     before the script closes the browser.
+24. A resumed quest does the first trial by hand again: the approvals of the parts
+    are in the memory of the run, not in a file.

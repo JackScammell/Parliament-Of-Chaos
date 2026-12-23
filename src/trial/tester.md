@@ -87,7 +87,7 @@ for `trial.args`.
 
 ## Saved parts
 
-A saved part is a small script for one web step. A fixed script runs it, so a
+A saved part is a small file of code for one web step. A fixed script (`trial.sh replay`) runs it, so a
 later round does not repeat the clicks. This section applies only when your
 prompt asks for it. `trial.sh keep`, `parts` and `replay` need Node and a local
 Playwright library; they download nothing. In a trial with `browser: none`, or
