@@ -434,6 +434,8 @@ check("summarise: only reviewer_runs 0 logs give no value", sz0["reviewer_runs"]
 LW = lambda n, sec: dict(L(n), work_seconds=sec, work_started_at=T0)
 sw, _ = summarise("wt", {1: LW(1, 600), 2: LW(2, 1800), 3: LW(3, 3600), 4: L(4)})
 check("summarise: work_times counts only logs with a work time", sw["work_times"] == {"runs": 3, "median_work_minutes": 30.0, "max_work_minutes": 60.0, "median_wait_minutes": 60.0, "max_wait_minutes": 80.0}, sw["work_times"])
+sn, _ = summarise("wtn", {1: LW(1, 600), 2: dict(L(2), work_seconds=900), 3: dict(LW(3, 999999))})
+check("summarise: logs that build() nulls (no first stamp, or work above run) are left out of work_times", sn["work_times"]["runs"] == 1 and sn["work_times"]["median_work_minutes"] == 10.0, sn["work_times"])
 so, _ = summarise("wt0", {1: L(1), 2: L(2)})
 check("summarise: only old logs give runs 0 and null figures", so["work_times"] == {"runs": 0, "median_work_minutes": None, "max_work_minutes": None, "median_wait_minutes": None, "max_wait_minutes": None}, so["work_times"])
 sv, _ = summarise("rrev", {1: L(1, runs=7), 2: L(2, runs=8)})
@@ -698,6 +700,13 @@ r = W(dict(ok, work_seconds="x", wait_seconds=77))
 check("a bad work_seconds gives null, and an input wait_seconds is ignored", r["work_seconds"] is None and r["wait_seconds"] is None, r)
 r = W(dict(ok, work_seconds=60, wait_seconds=77))
 check("an input wait_seconds is ignored when work is good", r["wait_seconds"] == 5340, r)
+mw, _ = ql.merge_logs([dict(pl, work_started_at=None), bl])
+check("merge: work_seconds without a work_started_at in one log is summed, and the first stamp comes from the other",
+      mw["work_seconds"] == 2160 and mw["work_started_at"] == H(4, 0), mw)
+mw2, _ = ql.merge_logs([dict(pl, work_started_at=None), dict(bl, work_started_at=None)])
+rw = W(mw2, started=H(0, 0), stopped=H(4, 30))
+check("merge: no first stamp in any log keeps the sum, and build() makes work and wait null",
+      mw2["work_seconds"] == 2160 and mw2["work_started_at"] is None and rw["work_seconds"] is None and rw["wait_seconds"] is None and rw["run_seconds"] == 16200, (mw2, rw))
 mn, _ = ql.merge_logs([pl, dict(bl, work_seconds=None)])
 check("merge: one log with null work gives null work", mn["work_seconds"] is None, mn)
 check("merge: the earliest work_started_at wins in any order, an impossible time is ignored",
