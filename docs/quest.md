@@ -1466,13 +1466,16 @@ Each limit counts one run of the command. A local `--charter` file can change th
   normal run plus the reserve of one round (13 with the default contract). When fewer agents are free, the workflow waits for
   another workflow to end. The calls of a normal run come from the batches of 21 and 22 December 2026:
 
-  | Workflow | Calls seen | Normal calls | Minimum |
+  | Workflow | Calls seen | Normal calls | Minimum (reserve of 13) |
   |---|---|---|---|
   | build with `stop_after: 'ship'` (the parent of a stack) | 21 to 34 | 47 | 60 |
   | bot, and a resumed workflow | 18 to 42; #345 needed 73 | 77 | 90 |
   | build to the end | 20 to 74 | 77 | 90 |
   | full (`--parallel`) | plan 12 to 22, plus the build row | 97 | 110 |
   | plan | 1 or 12 to 22 | none | none: an equal share |
+
+  The minimum column uses the default reserve of 13. The normal calls are fixed, but the reserve is computed for each run. With
+  `review.extra_angles` or a larger review contract, every minimum rises by the same amount.
 
   The numbers cover a normal run, not each possible run. An unusual issue can still stop with `budget`. The shares never add up
   to more than the limit. Reviewer retries in a last round can pass a share by a few calls. Bot workflows get agents
