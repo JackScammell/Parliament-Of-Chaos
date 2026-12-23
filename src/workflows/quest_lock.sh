@@ -5,6 +5,7 @@
 #   no flag   exit 0 when <issue-dir>/lock holds exactly <stamp>, and refresh its age (touch -c). Else exit 1.
 #             It never makes a lock.
 #   --release remove the lock only when it holds exactly <stamp>. Exit 0 also when there is no lock or another stamp.
+#             Exit 1 when the removal fails (the message names the lock path).
 # Bad arguments exit 2. A workflow agent runs this script before each step that can write; commands/quest.md
 # runs it with --release in place of a plain rm. A permission rule can pin its absolute path.
 set -u
@@ -30,7 +31,9 @@ if [ -f "$lock" ] && [ ! -L "$lock" ]; then
   if [ "$text" = "$stamp" ]; then held=1; fi
 fi
 if [ "$mode" = "--release" ]; then
-  [ "$held" = 1 ] && rm -f "$lock"
+  if [ "$held" = 1 ]; then
+    rm -f "$lock" || { echo "quest_lock.sh: could not remove $lock" >&2; exit 1; }
+  fi
   exit 0
 fi
 if [ "$held" = 1 ]; then

@@ -7137,7 +7137,7 @@ cases_.push(['#345: the command text', async () => {
   const s9flat = s9.replace(/\s+/g, ' ')
   check('#345 command: Step 9 keeps the zero-width spaces', s9flat.includes('each zero-width space (U+200B)') && !s9flat.includes('Apply the post scrub of Step 7c item 6.2. Write the text to `<dir>/answers.md`'))
   for (const want of ['answers comment not posted: the defaults are not recorded.', 'With `--plan-only`, a `planned` result is also final when no relaunch follows.']) check(`#345 command Step 9: ${want}`, s9flat.includes(want))
-  check('#345 command: Step 9 item 0a comes before item 1', s9.indexOf('0a. **Post the accepted defaults**') > 0 && s9.indexOf('0a. **Post the accepted defaults**') < s9.indexOf('1. **Remove the locks.**'))
+  check('#345 command: Step 9 item 0a comes before item 1', s9.indexOf('0a. **Post the accepted defaults**') > 0 && s9.indexOf('0a. **Post the accepted defaults**') < s9.indexOf('1. **Release the locks.**'))
   // The jq program of the command, on made-up comments.
   const prog = (cmd.match(/```jq\n([\s\S]*?)\n```/) || [])[1]
   const jq = bodies => String(spawnSync('jq', ['-c', prog], { input: JSON.stringify({ comments: bodies.map(body => ({ body })) }), encoding: 'utf8' }).stdout).trim()
@@ -7435,7 +7435,7 @@ cases_.push(['#345: the command text', async () => {
 
 // ---------- #376: the lock check, post once, merge-unpushed, the safe undo ----------
 {
-  const { mkdtempSync, mkdirSync, writeFileSync, existsSync, statSync, utimesSync, readdirSync } = await import('node:fs')
+  const { mkdtempSync, mkdirSync, writeFileSync, existsSync, statSync, utimesSync, readdirSync, symlinkSync, rmSync } = await import('node:fs')
   const { join } = await import('node:path')
   const { tmpdir } = await import('node:os')
   const ST = '20260101T0900'
@@ -7477,6 +7477,14 @@ cases_.push(['#345: the command text', async () => {
     check('lock sh: --release keeps another stamp', lockSh(dir, ST, '--release').status === 0 && existsSync(lock))
     writeFileSync(lock, `${ST}\n`)
     check('lock sh: --release removes the own lock', lockSh(dir, ST, '--release').status === 0 && !existsSync(lock))
+    const tgt = join(dir, 'target')
+    writeFileSync(tgt, `${ST}\n`)
+    symlinkSync(tgt, lock)
+    check('lock sh: a symlinked lock fails and --release keeps it and its target', lockSh(dir, ST).status === 1 && lockSh(dir, ST, '--release').status === 0 && existsSync(lock) && existsSync(tgt))
+    rmSync(lock)
+    writeFileSync(lock, `${ST}\r\n`)
+    check('lock sh: a lock with a CR fails (strict match)', lockSh(dir, ST).status === 1)
+    rmSync(lock)
     check('lock sh: --release with no lock is no error', lockSh(dir, ST, '--release').status === 0)
     check('lock sh: bad arguments exit 2', lockSh(dir).status === 2 && lockSh(dir, 'bad').status === 2 && lockSh(dir, ST, '--other').status === 2 && lockSh('', ST).status === 2)
     const md = readFileSync(new URL('../../commands/quest.md', import.meta.url), 'utf8')
@@ -7516,6 +7524,11 @@ cases_.push(['#345: the command text', async () => {
       check(`#376 lost lock at ${re}: the result is lock-lost with the next step`, !!hit && r.q(1).result === 'lock-lost' && r.q(1).stop_reason === 'lock-lost' && r.q(1).line.includes('The quest lock is gone or belongs to another run. Wait until no other run works on this issue, then run /chaos:quest again.'), [r.q(1).result, r.q(1).line])
       check(`#376 lost lock at ${re}: no call after it, no trial: down, no unpushed note`, after.length === 0 && !r.has(/trial: down$/) && !r.has(/stash: final$/) && (r.q(1).log || {}).unpushed_fixes === false && !/unpushed local commits/.test(r.q(1).line), [after.map(c => c && c.label), r.has(/trial: down$/), r.has(/stash: final$/), (r.q(1).log || {}).unpushed_fixes, r.q(1).line])
     }
+    const OFFC = { trial: { mode: 'off' }, checks: { commands: ['npm test'] } }
+    const lu = await runS(RES370, OFFC, [[/sync: merge$/, SYM], [/sync: checks$/, { failed: ['npm test'] }], [/sync: undo$/, { lock_lost: true }]])
+    check('#376 lost lock in sync: undo: the result is lock-lost and no call follows', lu.q(1).result === 'lock-lost' && lu.calls.filter(c => c.seq > lu.endSeq(/sync: undo$/)).length === 0, [lu.q(1).result])
+    const uf = await runS(RES370, OFFC, [[/sync: merge$/, SYM], [/sync: checks$/, { failed: ['npm test'] }], [/sync: undo$/, { head: '', clean: false }]])
+    check('#376 a failed undo stops with sync-failed', uf.q(1).result === 'sync-failed', uf.q(1).result)
     // A read-only step cannot lose the lock itself, but it starts no agent once the lock is lost.
     const ro = await SC.one([[/build r1: correctness$/, { lock_lost: true }]])
     check('#376 lost lock: the parliament reviewers of the same round do not change the result', ro.q(1).result === 'lock-lost')
@@ -7600,6 +7613,12 @@ cases_.push(['#345: the command text', async () => {
     check('merge-unpushed: stack: merge with a pull request gives the PR text', sp.has(/stack: merge$/) && sp.q(1).result === 'merge-unpushed' && !sp.has(/bot r\d+: push$/) && sp.q(1).line.includes('A merge commit is in the worktree but not on GitHub.'), sp.q(1).line)
     const short = await runS(RES370, {}, [[/sync: merge$/, { state: 'current', head: 'abc1234', exact_head: true }]])
     check('merge-unpushed: a short head keeps the old behaviour', short.q(1).result !== 'merge-unpushed', short.q(1).result)
+    const behind = await runS(RES370, {}, [[/sync: merge$/, { state: 'current', head: H5, head_parents: `${H5} ${H1}`, exact_head: true }]])
+    check('merge-unpushed: a head that is not a merge commit keeps the current path', behind.q(1).result !== 'merge-unpushed', behind.q(1).result)
+    const foreign = await runS(RES370, {}, [[/sync: merge$/, { state: 'current', head: H5, head_parents: `${H5} ${H9} ${H1}`, exact_head: true }]])
+    check('merge-unpushed: a merge whose first parent is not the pushed head keeps the current path', foreign.q(1).result !== 'merge-unpushed', foreign.q(1).result)
+    const own = await runS(RES370, {}, [[/sync: merge$/, { state: 'current', head: H5, head_parents: `${H5} ${H1} ${H9}`, exact_head: true }]])
+    check('merge-unpushed: a merge whose first parent is the pushed head stops', own.q(1).result === 'merge-unpushed', own.q(1).result)
     const same = await runS(RES370, {}, [])
     check('merge-unpushed: the same head is current', same.q(1).result !== 'merge-unpushed', same.q(1).result)
     check('merge-unpushed: NEXT text and the stop reason are in the docs', readFileSync(new URL('../../docs/quest.md', import.meta.url), 'utf8').includes('| `merge-unpushed` |') && readFileSync(new URL('../../docs/quest.md', import.meta.url), 'utf8').includes('| `lock-lost` |'))
@@ -7660,6 +7679,33 @@ cases_.push(['#345: the command text', async () => {
     check('undo: a patch name of another form gives no warning', rh.q(1).result === 'sync-checks-failed' && !rh.res.warnings.some(w => /saved to/.test(w)), rh.res.warnings)
     const up = ru.find(/sync: undo$/).prompt
     check('undo: the prompt holds the script and the old head, and the merge abort and reset are inside the script', up.includes('merge --abort') && up.includes('reset --hard') && up.includes(H1) && up.includes(H9) && up.includes('quest_lock.sh'))
+    const script = pr => (pr.split('Run this command in one Bash call: ')[1] || '').split('\n')[0]
+    check('undo: the script starts with the shell-quoted lock command and the exit guard', script(up).includes(P.shq(`${P.lockCommand('/tmp/plugin', '/tmp/cq/issue-1', ST)} || exit 3`).slice(1, 60)), script(up).slice(0, 200))
+    const nl = await run(RES370, OFF, [[/sync: merge$/, SYM], [/sync: checks$/, { failed: ['npm test'] }], undoRule('')], { lock_stamp: undefined })
+    check('undo: with no lock_stamp the script starts with true || exit 3', script((nl.find(/sync: undo$/) || { prompt: '' }).prompt).includes('true || exit 3'), script((nl.find(/sync: undo$/) || { prompt: '' }).prompt).slice(0, 200))
+    // A merge in progress with a conflict: the patch holds only the person's own change, and the merge is aborted.
+    g('reset', '-q', '--hard', A)
+    g('checkout', '-q', 'base')
+    commit('a.txt', 'base side\n', 'base a')
+    const B2 = rev('HEAD')
+    g('checkout', '-q', 'main')
+    commit('a.txt', 'main side\n', 'main a')
+    commit('z.txt', 'z\n', 'main z')
+    const A2 = rev('HEAD')
+    writeFileSync(join(wt, 'z.txt'), 'mine\n')
+    const mg = g('merge', '--no-commit', 'base')
+    check('undo: a conflicted merge is in progress (setup)', mg.status !== 0 && g('rev-parse', '-q', '--verify', 'MERGE_HEAD').status === 0, mg)
+    const before = patches().length
+    const uc = undo({ oldHead: A2, baseSha: B2 })
+    const pf = patches().filter(f => f.startsWith(`undo-${A2.slice(0, 12)}`))
+    const body = pf.length ? readFileSync(join(dir, pf[0]), 'utf8') : ''
+    check('undo: a conflicted merge is aborted, HEAD is the old head, the patch holds only the own file', uc.status === 0 && g('rev-parse', '-q', '--verify', 'MERGE_HEAD').status !== 0 && rev('HEAD') === A2 && patches().length === before + 1 && body.includes('z.txt') && !body.includes('base side') && !body.includes('<<<<<<<'), [uc, body])
+    // An own merge commit plus an uncommitted edit: a patch is saved and HEAD is the old head.
+    g('reset', '-q', '--hard', A2)
+    g('merge', '--no-ff', '-q', '-m', 'merge2', 'other')
+    writeFileSync(join(wt, 'a.txt'), 'edit after merge\n')
+    const uo = undo({ oldHead: A2, baseSha: D })
+    check('undo: an own merge commit with an uncommitted edit saves a patch and resets', uo.status === 0 && uo.stdout.includes('saved ') && rev('HEAD') === A2, uo)
   }])
 }
 

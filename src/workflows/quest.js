@@ -1375,7 +1375,7 @@ function stampIso(stamp) {
 // The lower time bound of "a comment of this step": the later of the newest accepted end time and the last post time that
 // is valid. With neither, the run stamp. All three come from saved results, so the prompt is the same after a resume.
 function postSince({ lastStamp, lastPost, runStamp }) {
-  const list = [lastStamp, validPost(lastPost) ? lastPost : null].filter(timeOk)
+  const list = [lastStamp, lastPost].filter(timeOk)
   if (!list.length) return stampIso(runStamp)
   return list.reduce((a, b) => (isoSecs(b) > isoSecs(a) ? b : a))
 }
@@ -1400,8 +1400,8 @@ function postOnceText(cmd, what, found) {
   return `Post once: before you post ${what}, run this read-only command: ${cmd}. When it prints a line, that comment is already there from an earlier try: ${found}`
 }
 // The undo of a local merge as one bash script. It stops at the first failure, and changes nothing before the checks pass:
-// the lock, then HEAD must be the old head (or a merge of exactly the old head and the base_sha), then the uncommitted changes
-// go into a patch file in the issue folder, and only then the merge abort and the reset. Exit 3: lock lost, 4: not our commit, 5: patch failed.
+// the lock, then HEAD must be the old head (or a merge of exactly the old head and the base_sha), then a merge in progress is aborted (so the patch holds only the person's own changes, not the merge), the uncommitted changes
+// go into a patch file in the issue folder, and only then the reset. Exit 3: lock lost, 4: not our commit, 5: patch failed.
 function undoCommand({ lock, wt, dir, oldHead, baseSha }) {
   const base = isFullSha(baseSha) ? baseSha : ''
   const script = [
@@ -1412,6 +1412,7 @@ function undoCommand({ lock, wt, dir, oldHead, baseSha }) {
     'if [ "$head" = "$old" ]; then own=1',
     'elif [ -n "$base" ] && [ "$(git -C "$wt" rev-list --parents -n 1 HEAD | wc -w | tr -d " ")" = 3 ] && [ "$(git -C "$wt" rev-parse HEAD^1)" = "$old" ] && [ "$(git -C "$wt" rev-parse HEAD^2)" = "$base" ]; then own=1; fi',
     '[ "$own" = 1 ] || exit 4',
+    'if git -C "$wt" rev-parse -q --verify MERGE_HEAD > /dev/null; then git -C "$wt" merge --abort || exit 5; fi',
     'git -C "$wt" diff --quiet --no-ext-diff HEAD; rc=$?',
     'if [ "$rc" = 1 ]; then',
     '  n=1; while [ -e "$dir/undo-${old:0:12}-$n.patch" ]; do n=$((n + 1)); done',
@@ -1420,7 +1421,6 @@ function undoCommand({ lock, wt, dir, oldHead, baseSha }) {
     '  [ -s "$f" ] || exit 5',
     '  echo "saved undo-${old:0:12}-$n.patch"',
     'elif [ "$rc" != 0 ]; then exit 5; fi',
-    'if git -C "$wt" rev-parse -q --verify MERGE_HEAD > /dev/null; then git -C "$wt" merge --abort || exit 5; fi',
     'git -C "$wt" reset --hard "$old"',
   ].join('\n')
   return `bash -c ${shq(script)}`
@@ -2159,7 +2159,7 @@ const S = {
     versions: { type: 'array', items: { type: 'object', properties: { path: STR, fork: STR, ours: STR, theirs: STR, only_version: BOOL }, required: ['path'] } },
     pr_files: STRS, base_files: STRS, resolved: STRS, from_base: STRS,
     version_diff: { type: 'array', items: { type: 'object', properties: { path: STR, lines: STRS }, required: ['path', 'lines'] } },
-    changelog_removed: STRS, changed_vs_ours: STRS, changed_vs_base: STRS, clean: BOOL, pr_state: STR,
+    changelog_removed: STRS, changed_vs_ours: STRS, changed_vs_base: STRS, clean: BOOL, pr_state: STR, head_parents: STR,
   }, required: ['state'] },
   syncChecks: { type: 'object', properties: { failed: STRS }, required: ['failed'] },
   stackParent: { type: 'object', properties: { pr_state: STR, branch_exists: BOOL }, required: [] },
@@ -2435,7 +2435,7 @@ function mark(q, r) {
   const far = clock.now === null && clock.start === null ? FIRST_STAMP_RANGE : MINUTES_CEILING * 60
   const bad = a !== null && b !== null && (b < a || (ref !== null && (Math.abs(a - ref) > far || Math.abs(b - ref) > far)))
   if (bad) entry.bad = true // #373: workOf() skips it
-  if (!bad && a !== null && b !== null) { const e = b >= a ? r.at : r.started_at; if (!q.lastStamp || secs(e) > secs(q.lastStamp)) q.lastStamp = e }
+  if (!bad && a !== null && b !== null && (!q.lastStamp || b > secs(q.lastStamp))) q.lastStamp = r.at
   if (bad && !clock.badWarned) { clock.badWarned = true; launchWarn('a time stamp from an agent is out of range; the time limits ignore it') }
   if (a !== null && b !== null && !bad) {
     clock.now = clock.now === null ? Math.max(a, b) : Math.max(clock.now, a, b)
@@ -4446,13 +4446,13 @@ async function stackSync(q) {
   const b = q.base
   const s = await serial(() => timed(q, `${brief(q)}
 Bring the branch ${q.branchName} up to date with origin/${b} in ${q.wt}. Never rebase and never reset a pushed commit.
-1. Run git -C ${q.wt} fetch origin ${b}. Record base_sha (git rev-parse origin/${b}) and old_head (git rev-parse HEAD, the full 40-character SHA). If git merge-base --is-ancestor <base_sha> HEAD succeeds, return state "current" and head, and stop.
+1. Run git -C ${q.wt} fetch origin ${b}. Record base_sha (git rev-parse origin/${b}) and old_head (git rev-parse HEAD, the full 40-character SHA). If git merge-base --is-ancestor <base_sha> HEAD succeeds, return state "current", head and head_parents (the output of git rev-list --parents -n 1 HEAD, one line), and stop.
 ${mergeSteps()}
 ${NO_PUSH}`,
   { label: L(q, 'stack: merge'), phase: q.pr ? 'Bot' : 'Build', schema: S.sync, agentType: 'general-purpose', ...MECHANICS_OPTS }, { retry: false }))
   if (!s) throw new Stop('sync-failed')
   // #376: "current" with a head that is not the last checked head: a merge commit of an earlier try that no push covered.
-  if (s.state === 'current') { if (unpushedMerge(s.head, q.head)) throw new Stop('merge-unpushed'); return }
+  if (s.state === 'current') { if (unpushedMerge(s.head, q.head, s.head_parents)) throw new Stop('merge-unpushed'); return }
   const oldHead = String(s.old_head || '')
   if (s.state === 'merged') {
     if (!FULL_SHA.test(String(s.head || '')) || !FULL_SHA.test(oldHead)) throw new Stop('sync-failed', { note: UNPUSHED_NOTE })
@@ -5028,14 +5028,20 @@ const MID_NOTE = 'worktree left mid-merge: needs a person'
 const UNPUSHED_NOTE = 'the worktree may hold an unpushed merge commit: needs a person'
 const VERSION_RULE = `A version value is the file's own release version only: in package.json and plugin.json the top-level "version" key; in marketplace.json metadata.version and the "version" of the plugin entry whose name is the name in .claude-plugin/plugin.json; in pyproject.toml [project].version or [tool.poetry].version; in Cargo.toml [package].version; in VERSION and version.txt the whole file. A dependency pin, another plugin entry or any other line is not a version value.`
 // #376: both heads are full SHAs and differ: the worktree holds a commit that was not pushed (a merge that a stopped try made).
-function unpushedMerge(head, known) { return isFullSha(head) && isFullSha(known) && !sameHead(String(head).toLowerCase(), String(known).toLowerCase()) }
+// parents: the line of git rev-list --parents -n 1 HEAD. When it is given, HEAD must be a merge commit whose first parent is the known head; a worktree that is behind or beside it takes the old "current" path. Without it the old rule holds.
+function unpushedMerge(head, known, parents) {
+  if (!(isFullSha(head) && isFullSha(known) && !sameHead(String(head).toLowerCase(), String(known).toLowerCase()))) return false
+  if (typeof parents !== 'string' || !parents.trim()) return true
+  const w = parents.trim().toLowerCase().split(/\s+/)
+  return w.length === 3 && sameHead(w[1], String(known).toLowerCase())
+}
 function syncPhase(q) { return q.stage === 'after' ? 'After' : 'Bot' }
 function pathsOf(list) { const c = checkPaths(list); return c.files || [] }
 async function undoSync(q, oldHead, baseSha) {
   const cmd = undoCommand({ lock: LOCK_ON ? lockCommand(A.plugin_root, q.dir, A.lock_stamp) : 'true', wt: q.wt, dir: q.dir, oldHead, baseSha })
   const u = await timed(q, `${brief(q)}
 Undo the local merge in ${q.wt}. Run this command in one Bash call: ${cmd}
-It does these steps and stops at the first failure: it checks the lock; it goes on only when HEAD is ${oldHead}, or a merge of exactly ${oldHead} and the base commit; it saves uncommitted changes to a patch file in ${q.dir} and prints "saved <file name>"; then it runs git merge --abort when MERGE_HEAD exists, and git reset --hard ${oldHead}: the merge commit is local and was never pushed. When it exits with a code other than 0, run nothing more and change nothing. Return head (git rev-parse HEAD, the full 40-character SHA), clean (git status --porcelain is empty and MERGE_HEAD does not exist; false when the command failed) and saved (the patch file name that the command printed after "saved ", else ""). ${NO_PUSH}`,
+It does these steps and stops at the first failure: it checks the lock; it goes on only when HEAD is ${oldHead}, or a merge of exactly ${oldHead} and the base commit; it runs git merge --abort when MERGE_HEAD exists; it saves uncommitted changes to a patch file in ${q.dir} and prints "saved <file name>"; then it runs git reset --hard ${oldHead}: the merge commit is local and was never pushed. When it exits with a code other than 0, run nothing more and change nothing. Return head (git rev-parse HEAD, the full 40-character SHA), clean (git status --porcelain is empty and MERGE_HEAD does not exist; false when the command failed) and saved (the patch file name that the command printed after "saved ", else ""). ${NO_PUSH}`,
   { label: L(q, 'sync: undo'), phase: syncPhase(q), schema: S.undo, agentType: 'general-purpose', ...MECHANICS_OPTS }, { retry: false })
   // #376: a patch name must have the exact form; the file is in the issue folder. One run warning names it.
   if (u && typeof u.saved === 'string' && UNDO_PATCH.test(u.saved.trim())) warnings.push(`#${q.n}: uncommitted changes were saved to ${u.saved.trim()} in the issue folder before the undo`)
@@ -5128,7 +5134,7 @@ async function syncStage(q, opts = {}) {
     return timed(q, `${brief(q)}
 Bring the branch ${q.branchName} of PR #${q.pr} up to date with ${q.base} in ${q.wt}. Never rebase and never reset a pushed commit.
 ${prStateStep(q, 'and state "current", change nothing')}
-1. Run git -C ${q.wt} fetch origin ${q.base}. Record base_sha (git rev-parse origin/${q.base}) and old_head (git rev-parse HEAD, the full 40-character SHA). If git merge-base --is-ancestor <base_sha> HEAD succeeds, return state "current" and head, and stop.
+1. Run git -C ${q.wt} fetch origin ${q.base}. Record base_sha (git rev-parse origin/${q.base}) and old_head (git rev-parse HEAD, the full 40-character SHA). If git merge-base --is-ancestor <base_sha> HEAD succeeds, return state "current", head and head_parents (the output of git rev-list --parents -n 1 HEAD, one line), and stop.
 ${capped ? `2. Else do not merge anything: return state "conflict", old_head, base_sha, files [] and clean true, and stop.
 ${NO_PUSH}` : `${mergeSteps()}
 ${NO_PUSH}`}`,
@@ -5137,7 +5143,7 @@ ${NO_PUSH}`}`,
   if (!s) throw new Stop('sync-failed')
   prGone(q, s, 'sync: merge')
   if (prStateOdd(s)) throw new Stop('sync-failed')
-  if (s.state === 'current') { if (unpushedMerge(s.head, q.pushedHead)) throw new Stop('merge-unpushed'); q.seenSeq = seq; return 'current' }
+  if (s.state === 'current') { if (unpushedMerge(s.head, q.pushedHead, s.head_parents)) throw new Stop('merge-unpushed'); q.seenSeq = seq; return 'current' }
   if (capped) {
     // The prompt is check-only; undo a merge that an agent made anyway.
     if (s.state === 'merged') { if (!FULL_SHA.test(String(s.old_head || ''))) throw new Stop('sync-failed', { note: UNPUSHED_NOTE }); await undoSync(q, String(s.old_head), s.base_sha) }
@@ -5350,10 +5356,11 @@ const NEXT = {
   'ship-failed': 'Run /chaos:quest again to continue from the pushed branch.',
   'worktree-moved': 'Check the worktree branch and HEAD, then run /chaos:quest again.',
   'lock-lost': 'The quest lock is gone or belongs to another run. Wait until no other run works on this issue, then run /chaos:quest again.',
-  'merge-unpushed': 'A merge commit is in the worktree but not on GitHub. Run /chaos:quest again to review and push it.',
+  'merge-unpushed': { pr: 'A merge commit is in the worktree but not on GitHub. Run /chaos:quest again to review and push it.', no_pr: 'A merge commit is only on the local branch. Run /chaos:quest again: it builds and reviews on that branch, then opens the PR.' },
   'pr-closed': 'A person closed the PR while the quest ran. Reopen it and run /chaos:quest again to continue, or leave it closed.',
 }
-const NEXT_MERGE_UNPUSHED_NO_PR = 'A merge commit is only on the local branch. Run /chaos:quest again: it builds and reviews on that branch, then opens the PR.'
+// A NEXT entry is a string, or { pr, no_pr } when the text depends on whether the quest has a PR.
+function nextText(r, q) { const n = NEXT[r]; if (n && typeof n === 'object') return q.pr ? n.pr : n.no_pr; return n || 'Needs a person.' }
 // #183: the limit of a budget stop (detail.limit): its name in the result line and its charter key.
 const LIMIT_TEXT = {
   tool: ['Workflow tool agent', ''], 'quest-agents': ['quest agent', 'max_agents_per_quest'], 'run-agents': ['run agent', 'max_agents'],
@@ -5475,7 +5482,7 @@ function resultLineCore(q) {
     const hosts = [...new Set(((q.detail && q.detail.guard) || []).map(g => g.host).filter(h => h && h !== '-'))]
     return `${head} stopped: trial-refused: needs a person${hosts.length ? ` (hosts: ${hosts.join(', ')})` : ''}`
   }
-  return `${head} stopped: ${r}${q.pr ? ` (PR #${q.pr})` : ''}. ${r === 'merge-unpushed' && !q.pr ? NEXT_MERGE_UNPUSHED_NO_PR : (NEXT[r] || 'Needs a person.')}${overlap}`
+  return `${head} stopped: ${r}${q.pr ? ` (PR #${q.pr})` : ''}. ${nextText(r, q)}${overlap}`
 }
 
 // ---------- the run ----------

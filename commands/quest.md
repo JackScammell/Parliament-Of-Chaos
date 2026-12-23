@@ -1180,9 +1180,9 @@ same for the whole run. Display only (#183).
    4. When the post fails, add this text to the result line and go on:
       `; answers comment not posted: the defaults are not recorded. Run /chaos:quest <n> --plan-only --accept-defaults again.`
       That run starts at Capture and makes no new plan.
-1. **Remove the locks.** For each quest in the result, run `bash "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_lock.sh" <dir> <lock stamp> --release` (`<dir>` is the folder of the
+1. **Release the locks.** For each quest in the result, run `bash "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_lock.sh" <dir> <lock stamp> --release` (`<dir>` is the folder of the
    `lock` field; `<lock stamp>` is the `run_stamp` of step 5). The script removes only the lock that holds this stamp,
-   so a run never removes the lock of a second run. Also release the lock of every issue that you locked in
+   so a run never removes the lock of a second run. When the script exits with a code other than 0, print the lock path from its message so that a person can remove the lock. Also release the lock of every issue that you locked in
    step 5 when the run fails or returns an `error`. The script cannot remove
    the locks itself, because it has no file access and does not know which
    agent is the last one.
