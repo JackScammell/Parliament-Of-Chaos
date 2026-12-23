@@ -20,6 +20,8 @@ TRIAL_PORT_SRC=""
 
 # The result line format. trial_parallel_fixture.sh reads the line, and trial_parallel_stub_fixture.sh reads this value.
 RESULT_FMT='trial fixture: passed=%d failed=%d skipped=%d seconds=%d'
+# The same line as a regex with one group for each number. run_parts and run_signal both use it.
+RESULT_RE="^${RESULT_FMT//%d/([0-9]+)}\$"
 # The parts (#375): <part>:<section>,<section>. A part runs in its own process (--part <part>); with no argument every part runs at once.
 PARTS="guard:guard,scan,wrapper run:run,ports,checks app:app saved:saved saved_more:saved_more again:again,again_more killed:killed timing:controls,gone,status_caps report:report,args,selfcheck"
 # The file that runs one part. Tests only (trial_parallel_stub_fixture.sh) replace this line in a copy. One line, at column 0.
@@ -29,10 +31,9 @@ PART_SCRIPT="${BASH_SOURCE[0]}"
 # and ends with one total in RESULT_FMT. A part fails when it exits non-zero, has no clean result line, or has 0 passed.
 # bash 3.2: no associative arrays and no wait -n. All parts stay in the process group of the runner (no set -m).
 run_parts() {
-  local D name rest i n=0 want got dup RE line rc why p f k tp=0 tf=0 tk=0 fails=0 live
-  local NM PD DN T0
-  NM=(); PD=(); DN=(); T0=()
-  RE="^${RESULT_FMT//%d/([0-9]+)}\$"
+  local D name rest i n=0 want got dup line rc why p f k tp=0 tf=0 tk=0 fails=0 live
+  local NM PD DN T0 SC sc
+  NM=(); PD=(); DN=(); T0=(); SC=()
   # The table must name exactly the sect_ functions of this file (not of PART_SCRIPT), once each.
   want="$(grep -oE '^sect_[a-z_]+\(\)' "${BASH_SOURCE[0]}" | sed 's/()$//; s/^sect_//' | sort)"
   got="$(for p in $PARTS; do rest="${p#*:}"; printf '%s\n' ${rest//,/ }; done | sort)"
@@ -45,7 +46,7 @@ run_parts() {
   D="$(mktemp -d)" || return 1
   RUN_D="$D"
   for p in $PARTS; do
-    name="${p%%:*}"; NM[$n]="$name"; DN[$n]=0; T0[$n]=$SECONDS
+    name="${p%%:*}"; NM[$n]="$name"; SC[$n]="${p#*:}"; DN[$n]=0; T0[$n]=$SECONDS
     echo "part $name started"
     bash "$PART_SCRIPT" --part "$name" </dev/null >"$D/$name.log" 2>&1 & PD[$n]=$!
     RUN_PIDS="$RUN_PIDS ${PD[$n]}"
@@ -60,10 +61,18 @@ run_parts() {
         sed "s/^/[$name] /" "$D/$name.log"; RUN_PRINTED="$RUN_PRINTED $name"
         why=""; p=0; f=0; k=0
         line="$(tail -n 1 "$D/$name.log")"
-        if [[ "$line" =~ $RE ]]; then p="${BASH_REMATCH[1]}"; f="${BASH_REMATCH[2]}"; k="${BASH_REMATCH[3]}"; else why="no clean result line"; fi
+        if [[ "$line" =~ $RESULT_RE ]]; then p="${BASH_REMATCH[1]}"; f="${BASH_REMATCH[2]}"; k="${BASH_REMATCH[3]}"; else why="no clean result line"; fi
         if [ -z "$why" ] && [ "$rc" -ne 0 ]; then why="exit $rc"; fi
         if [ -z "$why" ] && [ "$p" -eq 0 ]; then why="0 passed"; fi
         if [ -z "$why" ] && [ "$f" -ne 0 ]; then why="$f failed"; fi
+        # Every section of the part must have printed its "section <s> done" line (#375).
+        if [ -z "$why" ]; then
+          for sc in ${SC[$i]//,/ }; do
+            grep -qxF "section $sc done" "$D/$name.log" || { why="section $sc did not run"; break; }
+          done
+        fi
+        # A call of a helper that no section of this part defines prints "command not found" and adds no case; that is a failure (#375).
+        if [ -z "$why" ] && grep -q ': command not found$' "$D/$name.log"; then why="command not found: $(grep -m 1 ': command not found$' "$D/$name.log")"; fi
         if [ -n "$why" ]; then
           echo "FAIL part $name: $why"; fails=$((fails + 1)); [ "$f" -eq 0 ] && f=1
         fi
@@ -85,7 +94,7 @@ run_signal() {
   trap '' INT TERM
   for name in $(ls "$RUN_D" 2>/dev/null | sed -n 's/\.log$//p'); do
     case " $RUN_PRINTED " in *" $name "*) continue;; esac
-    if ! tail -n 1 "$RUN_D/$name.log" | grep -qE "^${RESULT_FMT//%d/[0-9]+}\$"; then echo "part $name did not finish"; fi
+    if ! tail -n 1 "$RUN_D/$name.log" | grep -qE "$RESULT_RE"; then echo "part $name did not finish"; fi
     tail -n 20 "$RUN_D/$name.log" | sed "s/^/[$name] /"
   done
   for p in $RUN_PIDS; do kill -TERM "$p" 2>/dev/null; done
@@ -158,10 +167,10 @@ expect() {
 has() { if [[ "$OUT" == *"$2"* ]]; then ok; else bad "$1" "output lacks '$2': $(printf '%s' "$OUT" | tail -n 2 | tr '\n' '|')"; fi; }
 lacks() { if [[ "$OUT" == *"$2"* ]]; then bad "$1" "output holds a planted value"; else ok; fi; }
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
-# #185: a copy reserves its app port with a symlink in PORT_DIR named by the port; the link
-# target is the PID of the copy. ln -s is atomic, so only one copy can hold a port.
-# A copy removes only links that name its own PID; it never removes a link of another live copy. Removal after readlink is a race.
-# Links from a copy stopped with KILL stay until removed by hand. This is expected and harmless:
+# #185: a part reserves its app port with a symlink in PORT_DIR named by the port; the link
+# target is the PID of the part. ln -s is atomic, so only one part can hold a port.
+# A part removes only links that name its own PID; it never removes a link of another live part. Removal after readlink is a race.
+# Links from a part stopped with KILL stay until removed by hand. This is expected and harmless:
 # a later pick that meets one skips it, which costs one try.
 PORT_DIR="${TRIAL_PORT_DIR:-${TMPDIR:-/tmp}/chaos-trial-ports-$(id -u)}"
 PORT_TRIES=20
@@ -169,8 +178,8 @@ PORT_TRIES=20
 # mode to 700 with chmod, because mkdir -m sets the mode only when it makes the folder.
 port_dir_ok() { [ ! -L "$1" ] && mkdir -p -m 700 "$1" 2>/dev/null && [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] && chmod 700 "$1"; }
 PORT_OK=0; port_dir_ok "$PORT_DIR" && PORT_OK=1
-reserve_port() { [ "$PORT_OK" = 1 ] && ln -s "$$" "$PORT_DIR/$1" 2>/dev/null; } # port -> 0 when this copy now holds it
-# pick_port: prints a port that this copy holds. Exit 1: no free port after PORT_TRIES tries.
+reserve_port() { [ "$PORT_OK" = 1 ] && ln -s "$$" "$PORT_DIR/$1" 2>/dev/null; } # port -> 0 when this part now holds it
+# pick_port: prints a port that this part holds. Exit 1: no free port after PORT_TRIES tries.
 # Exit 2: the folder is not safe (PORT_OK=0), so no reservation is used.
 # TRIAL_PORT_SRC (tests only) names a function that prints the next candidate port.
 pick_port() {
@@ -182,7 +191,7 @@ pick_port() {
   done
   return 1
 }
-# release_ports: removes every link of this copy (link target = this PID) from PORT_DIR.
+# release_ports: removes every link of this part (link target = this PID) from PORT_DIR.
 release_ports() {
   local l
   [ "$PORT_OK" = 1 ] || return 0
@@ -194,11 +203,11 @@ release_ports() {
 alive() { kill -0 "$1" 2>/dev/null; }
 # app_token <port> [secs]: prints what the app on <port> serves at copy.<token> (#185). Time limit: secs, default 3.
 app_token() { curl -s --noproxy '*' --max-time "${2:-3}" "http://127.0.0.1:$1/copy.$TOK" 2>/dev/null; }
-# own_app <port>: the app on <port> serves copy.<token> with this copy's token (#185).
+# own_app <port>: the app on <port> serves copy.<token> with this part's token (#185).
 own_app() { [ "$(app_token "$1")" = "$TOK" ]; }
 # pj <name> <python expression on d>: the expression is true for the parsed <run-dir>/report.json of case $C (#328).
 pj() { if python3 -c 'import json,sys; d = json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$C/t/runs/1/report.json" "$2" 2>/dev/null; then ok; else bad "$1" "$(head -c 400 "$C/t/runs/1/report.json" 2>/dev/null)"; fi; }
-# tname <secs>: the name of a test process of this copy ("sleep <secs>.<token>").
+# tname <secs>: the name of a test process of this part ("sleep <secs>.<token>").
 # Every test sleep of 3 s or more must use tname; the self-check at the end fails on a fixed name.
 # A deliberate shared name carries the shared-name marker comment (see MARK at the end).
 tname() { printf 'sleep %s.%s' "$1" "$TOK"; }
@@ -242,6 +251,19 @@ gone() {
 reap() { local p c; for p in $(matches "$1"); do c="$(ps -o command= -p "$p" 2>/dev/null)"; case "$c" in "$1"|"$1 "*) kill -TERM "$p" 2>/dev/null;; esac; done; }
 rows() { awk -F'\t' '{ printf "%s:%s:%s:%s,", $1, $2, NF, $4 }' "$C/t/runs/1/checks.tsv" 2>/dev/null; }
 same_rows() { if cmp -s "$C/t/runs/1/checks.tsv" "$C/rows.copy"; then ok; else bad "$1" "$(cat "$C/t/runs/1/checks.tsv")"; fi; }
+# Helpers of more than one part live here, outside every sect_ function, so every part has them (#375).
+last_line() { if [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "$2" ]; then ok; else bad "$1" "$OUT"; fi; }
+want_rows() { if [ "$(rows)" = "$2" ]; then ok; else bad "$1" "$(rows)"; fi; }
+# bad_line_case <secs> <label>: starts the app, records the watchdog pid, then adds two bad lines.
+bad_line_case() {
+  S="$(tname "$1")"; new_case; arg "start=$S & wait"; arg ready=true
+  expect "args: up before a bad line ($2)" 0 up
+  WD_PID="$(cut -f1 "$C/t/watchdog.pid")"
+  if [ -n "$WD_PID" ]; then ok; else bad "args: the watchdog pid is recorded ($2)"; fi
+  arg hello; arg bogus_key=1
+}
+# with_port_dir <dir> <cmd...>: runs <cmd> with the reservation folder <dir>, so cases 1-4 never touch the shared folder.
+with_port_dir() { local PORT_DIR="$1" PORT_OK=0; shift; port_dir_ok "$PORT_DIR" && PORT_OK=1; "$@"; }
 png() { # file [tEXt text]
   python3 - "$@" <<'PY'
 import struct, sys, zlib
@@ -554,8 +576,6 @@ has "status: the line ends with the workdir HEAD" "TRIAL status pass checks=1/1 
 
 sect_ports() {
 # ---------- port reservation (#185) ----------
-# with_port_dir <dir> <cmd...>: runs <cmd> with the reservation folder <dir>, so cases 1-4 never touch the shared folder.
-with_port_dir() { local PORT_DIR="$1" PORT_OK=0; shift; port_dir_ok "$PORT_DIR" && PORT_OK=1; "$@"; }
 # seq_set <port...> sets the candidate list; seq_src prints the next one. A counter file keeps the
 # place, because pick_port calls the source in a subshell.
 seq_set() { printf '%s\n' "$@" > "$WORK/seq.list"; rm -f "$WORK/seq.n"; }
@@ -664,9 +684,9 @@ kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null
 
 sect_checks() {
 # The watchdog counts from the app start, which lies between T0 (before `up`) and
-# T1 (after `up`). Alive at T0+WD_EARLY (its time minus 4), dead by T1+WD_LATE (its time
-# plus 15, room for a loaded runner; 20 s, not 15 s, so the parts that run at the same time
-# do not make it fail, #375). If `up` itself takes WD_EARLY s or more, the alive
+# T1 (after `up`). WD is the watchdog time: 20 s (it was 15 s before #375, so the parts
+# that run at the same time do not make the check fail). Alive at T0+WD-4; dead by T1+WD+15
+# (room for a loaded runner). If `up` itself takes WD_EARLY s or more, the alive
 # check is skipped, so it gives no false FAIL. Both checks use the app PID, not a
 # ps pattern, so another job on the same host cannot change the result.
 WD=20; WD_EARLY=$((WD - 4)); WD_LATE=$((WD + 15))
@@ -684,7 +704,7 @@ else
   if alive "$APP_PID"; then ok; else bad "watchdog: not before its time"; fi
 fi
 while alive "$APP_PID" && [ $(( $(date +%s) - T1 )) -lt "$WD_LATE" ]; do sleep 0.5; done
-if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus 15 s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
+if alive "$APP_PID"; then bad "watchdog: stops the app by its time plus $((WD_LATE - WD)) s"; kill -- "-$APP_PID" 2>/dev/null; else ok; fi
 
 S="$(tname 37)" # outlives check_seconds 5 + the gone wait 20 + 10
 new_case; arg check=true; arg check=false; arg "check=$S & wait"; arg check_seconds=5
@@ -772,14 +792,6 @@ expect "again: an empty again value" 2 check 1; has "again: empty again reason" 
 
 sect_args() {
 # #197: down skips the trial.args line and key checks, also for the watchdog; other commands still stop.
-# bad_line_case <secs> <label>: starts the app, records the watchdog pid, then adds two bad lines.
-bad_line_case() {
-  S="$(tname "$1")"; new_case; arg "start=$S & wait"; arg ready=true
-  expect "args: up before a bad line ($2)" 0 up
-  WD_PID="$(cut -f1 "$C/t/watchdog.pid")"
-  if [ -n "$WD_PID" ]; then ok; else bad "args: the watchdog pid is recorded ($2)"; fi
-  arg hello; arg bogus_key=1
-}
 bad_line_case 70 plain
 expect "args: down with a bad trial.args line" 0 down; has "args: down is not stopped by a bad line" "TRIAL down pass down"
 if gone "$S"; then ok; else bad "args: down stopped the app despite a bad line"; reap "$S"; fi
@@ -843,8 +855,6 @@ expect "again usage: a 5th argument" 2 check 1 --again extra; has "again usage: 
 sect_killed() {
 # ---------- killed: a signal from outside stops a check (#353) ----------
 # A check signals only its own shell (kill on $$, which the check's own bash expands).
-last_line() { if [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "$2" ]; then ok; else bad "$1" "$OUT"; fi; }
-want_rows() { if [ "$(rows)" = "$2" ]; then ok; else bad "$1" "$(rows)"; fi; }
 # The case of the report: check 1 is killed, check 2 passes, then check 1 runs once more.
 new_case; arg "check=test -f $C/flag || { touch $C/flag; kill -TERM \$\$; }"; arg check=true
 expect "killed: check 1 is killed" 1 check 1; last_line "killed: last line" "TRIAL check fail check-1-killed"
@@ -900,7 +910,7 @@ expect "killed prepare: stays a fail" 1 prepare; last_line "killed prepare: reas
 sect_gone() {
 # ---------- gone: waits by the clock (#163) ----------
 # Each control runs in a subshell with a fresh budget, so an earlier time-out cannot shorten it and
-# the shared budget of this copy does not change.
+# the shared budget of this part does not change.
 # T0 is read before the start, so a slow start cannot shrink the time that gone must wait.
 S="$(tname 12)"; T0=$(date +%s); $S & GPID=$!; PIDS="$PIDS $GPID"
 for _ in $(seq 1 20); do left "$S" && break; sleep 0.25; done
@@ -1392,7 +1402,7 @@ NAMEKILL="$(grep -nE '^[^#]*[p](kill|grep)[ ]' "${BASH_SOURCE[0]}")"
 }
 
 # Run the sections of this part (#375).
-for s in ${PART_SECTS//,/ }; do "sect_$s"; done
+for s in ${PART_SECTS//,/ }; do "sect_$s"; echo "section $s done"; done
 # The result line: trial_parallel_fixture.sh reads it with SUM_RE. Change RESULT_FMT and SUM_RE together; trial_parallel_stub_fixture.sh fails when they differ.
 printf "$RESULT_FMT\n" "$PASS" "$FAIL" "$SKIP" "$SECONDS"
 [ "$FAIL" -eq 0 ]

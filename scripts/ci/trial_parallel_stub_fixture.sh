@@ -4,7 +4,7 @@
 # and for the part runner of scripts/ci/trial_fixture.sh (#375)
 #
 # Runs the two-copy trial test against stub copies, so each case takes about
-# 1 s. A stub copy prints the RESULT_FMT line of scripts/ci/trial_fixture.sh and
+# 1 s. The TERM cases of the part runner (#375) wait up to 40 s each. A stub copy prints the RESULT_FMT line of scripts/ci/trial_fixture.sh and
 # exits. Each failure rule of the two-copy test fails at least once, and a good
 # pair passes. Needs only bash, grep, sed and tail.
 # ============================================================================
@@ -13,7 +13,7 @@ set -uo pipefail
 CI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 W="$(mktemp -d)" || { echo "FAIL setup: mktemp"; exit 1; }
 trap 'rm -rf "$W"' EXIT
-WANT=50; RAN=0; FAILS=0
+WANT=62; RAN=0; FAILS=0
 bad() { FAILS=$((FAILS + 1)); echo "FAIL $1"; }
 
 # 1. Format pin: one RESULT_FMT line, single-quoted at column 0. Read as data, never run.
@@ -103,18 +103,32 @@ cat > "$W/part.sh" <<EOF
 set -u
 [ "\$1" = --part ] || exit 96
 spec="$W/spec.\$2"; [ -f "\$spec" ] || spec="$W/spec.default"
+sects=""; [ -f "$W/sects.\$2" ] && sects="\$(cat "$W/sects.\$2")"
 read -r rc p f s mode < "\$spec" || exit 99
 case "\$mode" in
   hang) echo \$\$ > "$W/hang.pid"; trap 'echo done > "$W/marker"' EXIT; trap 'exit 143' TERM
         echo "working in \$2"; while :; do sleep 0.25; done ;;
   nores) echo "plain line" ;;
+  trail) IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
+     for x in \$sects; do echo "section \$x done"; done
+     printf "\$fmt\n" "\$p" "\$f" "\$s" 0; echo "late noise" ;;
+  cnf) IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
+     for x in \$sects; do echo "section \$x done"; done
+     echo "part.sh: line 9: no_such_helper_375: command not found"
+     printf "\$fmt\n" "\$p" "\$f" "\$s" 0 ;;
+  nosect) IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
+     set -- \$sects; n=\$#; i=0; for x in \$sects; do i=\$((i + 1)); [ "\$i" -lt "\$n" ] && echo "section \$x done"; done
+     printf "\$fmt\n" "\$p" "\$f" "\$s" 0 ;;
   *) IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
+     for x in \$sects; do echo "section \$x done"; done
      printf "\$fmt\n" "\$p" "\$f" "\$s" 0 ;;
 esac
 exit "\$rc"
 EOF
 sed "s|^PART_SCRIPT=.*|PART_SCRIPT=\"$W/part.sh\"|" "$CI/trial_fixture.sh" > "$W/fix.sh"
 spec() { echo "$2" > "$W/spec.$1"; }
+# The sections of each part, read from the PARTS line of the real file, for the "section <s> done" lines.
+for pp in $PARTLIST; do printf '%s\n' "${pp#*:}" | tr ',' ' ' > "$W/sects.${pp%%:*}"; done
 rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
 # runner <name> <want exit> [args]: runs the copy, keeps OUT and LAST.
 runner() {
@@ -158,6 +172,21 @@ sed 's/report:report,args,selfcheck/report:report,args,selfcheck,scan/' "$W/fix.
 FIX="$W/fix-twice.sh" runner "runner: a section listed twice" 1; outhas "runner: twice section named" "scan"; outlacks "runner: twice starts no part" "started"
 sed 's/^sect_wrapper() {/sect_wrapperx() {/' "$W/fix.sh" > "$W/fix-nofn.sh"
 FIX="$W/fix-nofn.sh" runner "runner: a section with no function" 1; outhas "runner: missing function named" "wrapper"; outlacks "runner: missing starts no part" "started"
+# 9a. A result line that is followed by more output is not clean. A part that skips its last section fails.
+spec run "0 5 0 0 trail"; runner "runner: output after the result line" 1
+outhas "runner: late noise names the part" "FAIL part run: no clean result line"; last_not_clean "runner: late noise total"
+spec run "0 5 0 0 nosect"; runner "runner: a section that did not run" 1
+outhas "runner: missing section names the part" "FAIL part run: section"; last_not_clean "runner: missing section total"
+rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
+# 9b. A part that calls a helper that does not exist prints "command not found": a failure, not a lost case.
+spec run "0 5 0 0 cnf"; runner "runner: a helper that does not exist" 1
+outhas "runner: command not found names the part" "FAIL part run: command not found"; last_not_clean "runner: command not found total"
+rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
+# 9c. The real file with --part: one part runs its own sections, with no set-up from another part.
+bash "$CI/trial_fixture.sh" --part report > "$W/real.out" 2>&1; RC=$?; OUT="$(cat "$W/real.out")"; LAST="$(printf '%s\n' "$OUT" | tail -n 1)"
+[ "$RC" -eq 0 ] || bad "real part: exit $RC, want 0"; RAN=$((RAN + 1))
+case "$LAST" in "trial fixture: passed="[1-9]*" failed=0 skipped="*) ;; *) bad "real part: last line [$LAST]";; esac; RAN=$((RAN + 1))
+outlacks "real part: no missing helper" "command not found"
 # wait_for <file> <text> <count>: waits with a wall-clock limit of 40 s until the file holds the text <count> times.
 wait_for() {
   local end=$(( $(date +%s) + 40 ))

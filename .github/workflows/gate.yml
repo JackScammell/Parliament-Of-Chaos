@@ -498,9 +498,10 @@ jobs:
 
       # #186: scripts/ci/trial_parallel_fixture.sh against stub copies. Each failure rule
       # fails at least once, a good pair passes, and the stubs print the RESULT_FMT line of trial_fixture.sh.
+      # It also runs one real part (report) of trial_fixture.sh, about 1 minute, and the TERM cases wait up to 40 s each, so the limit is 2 minutes.
       - name: Test the two-copy trial test with stub copies
         if: steps.need.outputs.decision == 'run'
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: bash scripts/ci/trial_parallel_stub_fixture.sh
 
       # #120: src/trial/trial.sh refuses the non-local hosts it can find (URLs, connection
@@ -511,7 +512,7 @@ jobs:
       # of quest.js), so a change to src/workflows/quest.js can fail this step.
       # The step runs two copies of the test at the same time (#174), so the test processes
       # of one copy must not disturb the other. Each copy runs its parts at the same time (#375):
-      # the longest part takes about 1 minute, and the two copies share the CPU. Its own time
+      # the longest part takes about 1 minute, and the two copies share the CPU (budget: about 1 minute plus room for the shared CPU and the gone wait, so 6 minutes). Keep this limit below the job limit, so the run gets TERM, not KILL, and prints the log of a part that hangs. Its own time
       # limit: the app and time-out cases sleep, so a hang shows here, not as the job limit.
       # The log names the part that hangs (a start line with no end line).
       # Each copy reserves its app port in a shared folder before it starts the app, and checks
