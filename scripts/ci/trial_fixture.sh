@@ -1311,8 +1311,14 @@ done
 pcase; rm "$C/t/script/S1.mjs"; expect "keep: a missing file" 1 keep S1; has "keep: no-file" "part S1 refused no-file"
 pcase; mv "$C/t/script/S1.mjs" "$C/x.mjs"; ln -s "$C/x.mjs" "$C/t/script/S1.mjs"; expect "keep: a symlink" 1 keep S1; has "keep: symlink" "part S1 refused symlink"
 pcase; expect "keep: ../x" 1 keep ../x; has "keep: bad-id" "refused bad-id"
+pcase; expect "keep: a bad id with symbols" 1 keep 'a b;$(x)'; has "keep: filtered id in the line" "part abx refused bad-id"; has "keep: finish names the filtered id" "refused=abx"
+pcase; expect "keep: an id with no allowed character" 1 keep '$$$'; has "keep: empty id becomes bad-id" "part bad-id refused bad-id"; has "keep: fail not pass" "refused=bad-id"
 pcase; expect "keep: an id that is not a step" 1 keep S9; has "keep: bad-id for S9" "part S9 refused bad-id"
 pcase; EXTRA="PATH=$NOTOOL"; expect "keep: no node" 2 keep S1; has "keep: no-node" "TRIAL keep error no-node"
+# replay: page text over the cap is cut and marked
+pcase; expect "replay: keep for the cap" 0 keep S1; PA="$(pairs)"; : > "$C/wt/node_modules/playwright/long"
+expect "replay: long text" 0 replay $PA
+[ "$(tail -n 1 "$C/t/runs/1/shots/S1.txt")" = "[cut]" ] && [ "$(wc -c < "$C/t/runs/1/shots/S1.txt")" -lt 200100 ] && ok || bad "replay: long page text ends with [cut] near the cap" "$(wc -c < "$C/t/runs/1/shots/S1.txt")"
 # replay: a pass writes the row, the PNG and the text
 pcase; expect "replay: keep" 0 keep S1 S2 S3; PA="$(pairs)"
 expect "replay: pass" 0 replay $PA; has "replay: ran=3" "TRIAL replay pass ran=3"

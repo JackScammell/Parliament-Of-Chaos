@@ -27,6 +27,8 @@ import { spawnSync } from 'node:child_process'
 export const ID_RE = /^S[A-Za-z0-9_-]+$/
 export const SHA_RE = /^[0-9a-f]{64}$/
 const STEP_SECONDS = 45
+const TEXT_CAP = 200000 // characters (UTF-16 units) of page text, and of the snapshot, kept for each step
+const cut = x => (x.length > TEXT_CAP ? `${x.slice(0, TEXT_CAP)}\n[cut]` : x)
 const CHECK_MS = 10000
 
 const sha = b => crypto.createHash('sha256').update(b).digest('hex')
@@ -261,7 +263,7 @@ async function run(td, rd, mode, url, allowCsv, workdir, asked) {
           try { text = await page.innerText('body') } catch { /* no text */ }
           let aria = ''
           try { aria = await page.locator('body').ariaSnapshot() } catch { /* an older library */ }
-          fs.writeFileSync(path.join(shots, `${id}.txt`), `url: ${page.url()}\n${text}\n${aria ? `${aria}\n` : ''}`)
+          fs.writeFileSync(path.join(shots, `${id}.txt`), `url: ${page.url()}\n${cut(text)}\n${aria ? `${cut(aria)}\n` : ''}`)
         }
       } catch { result = 'fail' }
     } else if (result === 'fail' && !ext) {

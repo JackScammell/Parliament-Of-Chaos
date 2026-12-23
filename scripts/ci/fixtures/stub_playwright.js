@@ -38,7 +38,7 @@ class Page {
   getByRole(r, o) { return this.loc('text', (o && o.name) || r) }
   locator(c) { return this.loc('css', c) }
   async screenshot(o) { fs.writeFileSync(o.path, PNG) }
-  async innerText() { return this.text() }
+  async innerText() { return fs.existsSync(path.join(__dirname, 'long')) ? this.text() + ' ' + 'x'.repeat(250000) : this.text() }
 }
 class Loc {
   constructor(p, kind, arg) { this.p = p; this.kind = kind; this.arg = arg }

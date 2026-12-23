@@ -924,8 +924,9 @@ case "$CMD" in
         code=no-file
       fi
       bad_part_id "$id" || "$NODE" "$REPLAY_MJS" drop "$TDIR" "$id" >/dev/null 2>&1
-      echo "part $id refused $code"
-      refused_ids="${refused_ids:+$refused_ids,}$(printf '%s' "$id" | tr -cd 'A-Za-z0-9_-' | cut -c1-40)"
+      if bad_part_id "$id"; then safe_id="$(printf '%s' "$id" | tr -cd 'A-Za-z0-9_-' | cut -c1-40)"; safe_id="${safe_id:-bad-id}"; else safe_id="$id"; fi
+      echo "part $safe_id refused $code"
+      refused_ids="${refused_ids:+$refused_ids,}$safe_id"
     done
     [ -z "$refused_ids" ] && finish pass "kept=$kept" || finish fail "kept=$kept" "refused=$refused_ids" ;;
   parts)
