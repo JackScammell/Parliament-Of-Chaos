@@ -3858,7 +3858,7 @@ def quest_early_errors(text: str) -> list[str]:
     flat9 = re.sub(r"\s+", " ", step9)
     # #301: the plan check. The relaunch item must carry plan_sha; a Step 9-wide needle cannot see that.
     for needle in ("git hash-object", "plan-changed", "touch <dir>/lock",
-                   "only when `cat <dir>/lock` equals the run-1 stamp",
+                   "only when the lock holds the run-1 stamp",
                    "do sub-items 3 and 4, then sub-item 6",
                    "keep the output as `plan_sha`. Do this before the person answers."):
         if needle not in flat9:
@@ -3908,7 +3908,7 @@ def check_quest_early_questions(root: Path, rep: Report) -> None:
     chk_after_rl = tail.replace("Check the plan", "CHKX", 1).replace("Relaunch:", "Relaunch: Check the plan", 1)
     chk_after_ans = tail.replace("Check the plan", "CHKX", 1).replace("<!-- chaos:quest answers -->", "<!-- chaos:quest answers --> Check the plan", 1)
     no_touch = tail.replace("touch <dir>/lock", "refresh the lock")
-    plain_rm = re.sub(r"only when\s+`cat <dir>/lock`\s+equals\s+the\s+run-1\s+stamp", "always", tail, count=1)
+    plain_rm = re.sub(r"only\s+when\s+the\s+lock\s+holds\s+the\s+run-1\s+stamp", "always", tail, count=1)
     no_cmp = tail.replace("the hash equals", "the hash exists", 1)
     no_stop = tail.replace("Do not post the answers comment.", "Post the answers comment.", 1)
     no_ptr = tail.replace("do sub-items 3 and 4, then sub-item 6", "do sub-item 6", 1)

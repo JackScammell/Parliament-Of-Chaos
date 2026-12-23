@@ -345,7 +345,10 @@ For each issue that is not skipped:
    If that write fails, skip the issue as `already-running`. With `--dry-run`,
    do not write the lock. The lock age limit is 12 hours (`LOCK_MAX_MINUTES=720`
    in `src/workflows/quest_cleanup.sh`). The item 8 sweep uses the same limit.
-   Change all three together.
+   Change all three together. The lock age counts from the last time that the
+   quest touched the lock (#376): a workflow step runs `quest_lock.sh`, which
+   refreshes it with `touch -c`. The lock of a quest that waits in a line is not
+   refreshed, so keep the `--sequential` advice for long lists.
 5. Write `<dir>/issue.json` with the helper, never by hand (#346):
    `set -o pipefail; gh issue view <n> --json number,title,body,author,comments,url,state | node "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_issue.mjs" --association <A> --dir <dir>`.
    `<A>` is the author association of step 3 item 2. The helper keeps only the
@@ -813,6 +816,7 @@ starts no agent:
   repo: '<owner>/<repo>', repo_path: '<repo_path>', base: '<base>',
   work_dir: '<work_dir>',            // issue folders are <work_dir>/issue-<n>
   run_stamp: '<run_stamp>',
+  lock_stamp: '<run-1 stamp>',        // #376: the exact text of <dir>/lock (the run_stamp of step 5). A relaunch has a new run_stamp and keeps this value
   plan_base_sha: '<40 hex>',         // optional; step 5 item 8
   plugin_root: '<CLAUDE_PLUGIN_ROOT>',
   charter_raw: { /* step 2, as parsed */ },
@@ -871,8 +875,8 @@ and print `#<n>: defaults not accepted (external issue).`
   Add `--plan-only` to every `quest_batch.mjs start` call, and call `start` until it returns `done`.
 - Start only an entry with `kind` `plan` and `stop_after` `'plan'`. On any other entry, start nothing and stop with:
   "`--plan-only` got a build entry: nothing more started." Wait for the workflows that already run, and do step 9 for them.
-- When `quest_batch.mjs` cannot run, do **not** use the single-workflow call, because it would build. Remove the locks
-  and stop with: "quest_batch.mjs cannot run: `--plan-only` started nothing." If some plan workflows already run,
+- When `quest_batch.mjs` cannot run, do **not** use the single-workflow call, because it would build. Release the locks
+  (`bash "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_lock.sh" <dir> <lock stamp> --release`) and stop with: "quest_batch.mjs cannot run: `--plan-only` started nothing." If some plan workflows already run,
   wait for them, do step 9 for them, and start nothing more.
 
 **Interactive session** (#226). The session is interactive when the
@@ -882,7 +886,7 @@ and print `#<n>: defaults not accepted (external issue).`
 in an interactive session; otherwise send `ask_early: false`.
 
 If the Workflow tool is not in your tool list, load it with ToolSearch
-(`select:Workflow`). If it is still missing, remove the locks from step 5 and
+(`select:Workflow`). If it is still missing, release the locks from step 5 (as in step 9 item 1) and
 stop with: "/chaos:quest needs the Workflow tool, which this Claude Code
 session does not have."
 
@@ -1015,11 +1019,16 @@ request is open. The pull request body says which pull request it is stacked on.
 person changes the target of the stacked pull request to the base branch. A later `/chaos:quest` run finds the stack
 again from the pull request target (step 4 item 3).
 
+**The lock stamp** (#376). Send `lock_stamp` with the `run_stamp` of step 5 in every workflow call. A relaunch (step 9 item 0 sub-item 7)
+makes a new `run_stamp` but keeps the `lock_stamp`, because the lock keeps the run-1 stamp. In a batch, `quest_batch.mjs` sends it. The workflow
+runs `quest_lock.sh <dir> <lock_stamp>` before each step that can write. When the lock is gone or holds another stamp, the quest
+stops with `lock-lost`. The 12 hours of the lock age limit count from the last checked step of the quest that holds the lock.
+
 **When the Workflow tool refuses a script** (#346). Do not copy a script to another folder.
 1. The tool refuses a launcher path: read the launcher file and pass its exact text as the `script` input, with no
    `scriptPath`.
 2. The tool refuses the plugin path of a run with one workflow, or a launcher fails because it cannot read `quest.js`: in
-   a batch, run `record --error` for the flow. Remove the locks and stop with: "The Workflow tool cannot read the plugin
+   a batch, run `record --error` for the flow. Release the locks (`bash "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_lock.sh" <dir> <lock stamp> --release`) and stop with: "The Workflow tool cannot read the plugin
    folder. Run `/add-dir <CLAUDE_PLUGIN_ROOT>/src/workflows`, then run the quest again."
 
 Print the run id that each Workflow call returns.
@@ -1093,8 +1102,8 @@ same for the whole run. Display only (#183).
       1. Do not post the answers comment. Do not relaunch this quest. Skip
          sub-items 5 to 7 for it on every path, including the no-default stop path.
          In a batch with a state file, run `record --state <state file> --n <n> --closed`.
-      2. Lock: run `rm -f <dir>/lock` only when `cat <dir>/lock` equals the run-1
-         stamp. Otherwise leave the lock: it belongs to another run.
+      2. Lock: run `bash "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_lock.sh" <dir> <run-1 stamp> --release`. It removes the lock only
+         when the lock holds the run-1 stamp. Otherwise it leaves the lock: it belongs to another run.
       3. Do not post the quest log again: sub-item 3 has already posted the run-1
          quest log.
       4. Do not run the step 8 session-name command (`--set`) for it. Item 10
@@ -1171,8 +1180,9 @@ same for the whole run. Display only (#183).
    4. When the post fails, add this text to the result line and go on:
       `; answers comment not posted: the defaults are not recorded. Run /chaos:quest <n> --plan-only --accept-defaults again.`
       That run starts at Capture and makes no new plan.
-1. **Remove the locks.** For each quest in the result, run `rm -f <lock>` (the
-   `lock` field). Also remove the lock of every issue that you locked in
+1. **Remove the locks.** For each quest in the result, run `bash "${CLAUDE_PLUGIN_ROOT}/src/workflows/quest_lock.sh" <dir> <lock stamp> --release` (`<dir>` is the folder of the
+   `lock` field; `<lock stamp>` is the `run_stamp` of step 5). The script removes only the lock that holds this stamp,
+   so a run never removes the lock of a second run. Also release the lock of every issue that you locked in
    step 5 when the run fails or returns an `error`. The script cannot remove
    the locks itself, because it has no file access and does not know which
    agent is the last one.
@@ -1398,6 +1408,8 @@ same for the whole run. Display only (#183).
    When item 2, sub-item 0 found flagged steps for the quest, add
    `; flagged by auto mode: <k> (<labels>)` to its line (for example
    `; flagged by auto mode: 2 (bot wait 3, trial: sweep)`), before any `took` part.
+   For each quest with the code `stopped-by-person` (step 9 item 2 sub-item 5), print
+   `#<n> → stopped: stopped-by-person. To continue, run /chaos:quest <n> again.` In a batch, print one such line for each issue.
    A line can also hold an overlaps part. It comes before any
    `took` part. There are two forms. The `(merged)` form shows only when a
    `--parallel` batch runs as the single-workflow fallback and every quest that shares a path has merged (the quest
@@ -1421,6 +1433,8 @@ same for the whole run. Display only (#183).
    - `#129 → needs answers: 2 open questions before review (no plan posted).` (interactive session; step 9 item 0 asks)
    - `#121 → needs answers: plan posted with 2 open questions. Answer on the issue, then run /chaos:quest again.` (no stage reported times, so no `took` part)
    - `#122 → stopped: trial-refused: needs a person (hosts: api.example.test)`
+   - `#132 → stopped: stopped-by-person. To continue, run /chaos:quest 132 again.` (the person stopped the Workflow task; a resume with `p` works only while the quest holds its lock, so run the command again)
+   - `#133 → stopped: lock-lost. The quest lock is gone or belongs to another run. Wait until no other run works on this issue, then run /chaos:quest again.`
    - `#131 → stopped: trial-step-repeat: step S2 failed again after its correction (PR #140): needs a person`
    - `#123 → stopped: merge-conflict with main in src/a.js (PR #132). Merge main into the branch by hand, then run /chaos:quest again.`
    - `#124 → stopped: checks fail after a merge of main (npm test) (PR #133). Needs a person.`

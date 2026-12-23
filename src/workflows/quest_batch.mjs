@@ -518,6 +518,8 @@ export function buildArgs(state, entry, charter, contracts, pluginRoot) {
     repo: run.repo, repo_path: run.repo_path, base: run.base,
     work_dir: run.work_dir,
     run_stamp: issue.run_stamp || run.run_stamp,
+    // #376: the text of the lock (the run-1 stamp). A relaunch has a new run_stamp but keeps this value.
+    lock_stamp: run.run_stamp,
     plan_base_sha: run.plan_base_sha === undefined ? null : run.plan_base_sha,
     plugin_root: pluginRoot,
     charter_raw: charter,
