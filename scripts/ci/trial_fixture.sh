@@ -30,10 +30,14 @@ PART_SCRIPT="${BASH_SOURCE[0]}"
 # Runner: no argument. Starts every part as bash "$PART_SCRIPT" --part <part>, prints each log with [<part>] before each line,
 # and ends with one total in RESULT_FMT. A part fails when it exits non-zero, has no clean result line, or has 0 passed.
 # bash 3.2: no associative arrays and no wait -n. All parts stay in the process group of the runner (no set -m).
+# Sends a signal to the direct children of one PID (by parent PID, not by name).
+kill_kids() { local k; for k in $(ps -A -o pid= -o ppid= | awk -v p="$2" '$2 == p {print $1}'); do kill "-$1" "$k" 2>/dev/null; done; }
 run_parts() {
   local D name rest i n=0 want got dup line rc why p f k tp=0 tf=0 tk=0 fails=0 live
-  local CNF_RE='^[^ :]+: line [0-9]+: .*: command not found$'
-  local NM PD DN T0 SC sc TO limit="${PART_SECONDS:-600}"
+  local CNF_RE='^.+: line [0-9]+: [^ ]+: command not found$'
+  local NM PD DN T0 SC sc TO limit="${PART_SECONDS:-240}"
+  # The default is below the 6-minute step limit in gate.yml, so a hung part stops before the step does.
+  case "$limit" in ""|*[!0-9]*) echo "FAIL setup: PART_SECONDS must be a whole number of seconds: $limit"; return 2;; esac
   NM=(); PD=(); DN=(); T0=(); SC=(); TO=()
   # The table must name exactly the sect_ functions of this file (not of PART_SCRIPT), once each.
   want="$(grep -oE '^sect_[a-z_]+\(\)' "${BASH_SOURCE[0]}" | sed 's/()$//; s/^sect_//' | sort)"
@@ -57,10 +61,13 @@ run_parts() {
   while [ "$live" -gt 0 ]; do
     i=0
     while [ "$i" -lt "$n" ]; do
-      # Time limit of one part (#375, PART_SECONDS, default 600 s): TERM at the limit, KILL 5 s later.
-      if [ "${DN[$i]}" = 0 ]; then
-        if [ "${TO[$i]}" = 0 ] && [ $((SECONDS - T0[i])) -gt "$limit" ]; then TO[$i]=$SECONDS; kill -TERM "${PD[$i]}" 2>/dev/null
-        elif [ "${TO[$i]}" != 0 ] && [ $((SECONDS - TO[i])) -gt 5 ]; then kill -KILL "${PD[$i]}" 2>/dev/null; fi
+      # Time limit of one part (#375, PART_SECONDS, default 240 s): TERM at the limit, KILL 5 s later. The children of the part get the same signal.
+      if [ "${DN[$i]}" = 0 ] && kill -0 "${PD[$i]}" 2>/dev/null; then
+        if [ "${TO[$i]}" = 0 ] && [ $((SECONDS - T0[i])) -gt "$limit" ]; then
+          TO[$i]=$SECONDS; kill_kids TERM "${PD[$i]}"; kill -TERM "${PD[$i]}" 2>/dev/null
+        elif [ "${TO[$i]}" != 0 ] && [ $((SECONDS - TO[i])) -gt 5 ]; then
+          kill_kids KILL "${PD[$i]}"; kill -0 "${PD[$i]}" 2>/dev/null && kill -KILL "${PD[$i]}" 2>/dev/null
+        fi
       fi
       if [ "${DN[$i]}" = 0 ] && ! kill -0 "${PD[$i]}" 2>/dev/null; then
         name="${NM[$i]}"; wait "${PD[$i]}"; rc=$?; DN[$i]=1; live=$((live - 1))

@@ -13,7 +13,7 @@ set -uo pipefail
 CI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 W="$(mktemp -d)" || { echo "FAIL setup: mktemp"; exit 1; }
 trap 'rm -rf "$W"' EXIT
-WANT=66; RAN=0; FAILS=0
+WANT=77; RAN=0; FAILS=0
 bad() { FAILS=$((FAILS + 1)); echo "FAIL $1"; }
 
 # 1. Format pin: one RESULT_FMT line, single-quoted at column 0. Read as data, never run.
@@ -116,9 +116,10 @@ case "\$mode" in
   trail) IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
      for x in \$sects; do echo "section \$x done"; done
      printf "\$fmt\n" "\$p" "\$f" "\$s" 0; echo "late noise" ;;
+  hangterm) echo \$\$ > "$W/hang.pid"; trap '' TERM; echo "working in \$2"; while :; do sleep 0.25; done ;;
   cnf) IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
      for x in \$sects; do echo "section \$x done"; done
-     echo "part.sh: line 9: no_such_helper_375: command not found"
+     no_such_helper_375
      printf "\$fmt\n" "\$p" "\$f" "\$s" 0 ;;
   nosect) IFS= read -r fmt < "$W/fmt" || [ -n "\$fmt" ] || exit 97
      set -- \$sects; n=\$#; i=0; for x in \$sects; do i=\$((i + 1)); [ "\$i" -lt "\$n" ] && echo "section \$x done"; done
@@ -192,6 +193,22 @@ rm -f "$W"/spec.*; spec default "0 5 0 0 ok"
 # 9b3. A part that runs past PART_SECONDS is stopped and fails.
 spec run "0 5 0 0 hang"; PART_SECONDS=1 runner "runner: a part over its time limit" 1
 outhas "runner: limit names the part" "FAIL part run: stopped after the limit of 1 s"; last_not_clean "runner: limit total"
+[ -f "$W/marker" ] || bad "limit: the stopped part did not clean up"; RAN=$((RAN + 1))
+outhas "limit: prints the part log" "[run] working in run"
+# 9b4. A part that ignores TERM is stopped by KILL.
+rm -f "$W/marker" "$W/hang.pid"; spec run "0 5 0 0 hangterm"; T1=$SECONDS; PART_SECONDS=1 runner "runner: a part that ignores TERM" 1
+outhas "runner: KILL names the part" "FAIL part run: stopped after the limit of 1 s"; last_not_clean "runner: KILL total"
+[ $((SECONDS - T1)) -lt 20 ] || bad "limit: KILL took $((SECONDS - T1)) s"; RAN=$((RAN + 1))
+if kill -0 "$(cat "$W/hang.pid" 2>/dev/null)" 2>/dev/null; then bad "limit: the part that ignores TERM still runs"; fi; RAN=$((RAN + 1))
+# 9b5. PART_SECONDS that is not a number is refused.
+rm -f "$W"/spec.* "$W/marker" "$W/hang.pid"; spec default "0 5 0 0 ok"
+PART_SECONDS=abc runner "runner: PART_SECONDS not a number" 2
+outhas "runner: names PART_SECONDS" "FAIL setup: PART_SECONDS must be a whole number of seconds: abc"
+# 9b6. A part script path with a space: the missing helper is still found.
+mkdir -p "$W/sp ace"; cp "$W/part.sh" "$W/sp ace/part.sh"; sed "s|^PART_SCRIPT=.*|PART_SCRIPT=\"$W/sp ace/part.sh\"|" "$CI/trial_fixture.sh" > "$W/fix.sh"
+spec run "0 5 0 0 cnf"; runner "runner: a helper that does not exist, path with a space" 1
+outhas "runner: space path names the part" "FAIL part run: command not found"
+sed "s|^PART_SCRIPT=.*|PART_SCRIPT=\"$W/part.sh\"|" "$CI/trial_fixture.sh" > "$W/fix.sh"
 rm -f "$W"/spec.* "$W/marker" "$W/hang.pid"; spec default "0 5 0 0 ok"
 # 9c. The real file with --part: one part runs its own sections, with no set-up from another part.
 TRIAL_PORT_DIR="$W/real-ports" bash "$CI/trial_fixture.sh" --part report > "$W/real.out" 2>&1; RC=$?; OUT="$(cat "$W/real.out")"; LAST="$(printf '%s\n' "$OUT" | tail -n 1)"
