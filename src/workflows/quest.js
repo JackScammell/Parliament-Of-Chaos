@@ -1152,6 +1152,38 @@ function timeline(marks) {
   return { stages }
 }
 
+// #373: the one rule for a usable mark: mark() did not flag it as bad, both stamps parse, and the end is not before the start.
+// A mark with no bad flag (an old or test mark) gets the same end >= start check here. Returns copies with stage, start and end.
+function goodMarks(marks) {
+  const out = []
+  for (const m of marks || []) {
+    if (!m || m.bad === true) continue
+    const start = secs(m.start)
+    const end = secs(m.end)
+    if (start !== null && end !== null && end >= start) out.push({ stage: m.stage, start: m.start, end: m.end })
+  }
+  return out
+}
+
+// #373: the work time of an issue. stage_seconds uses the raw marks on purpose (it shows a bad stamp), so it can be more than the work time.
+// use.minutes is the clock of the time limits and is not the work time. A stage interval goes from its earliest
+// start to its latest end (timeline()); overlapping stages count one time. Returns { work_started_at, work_seconds }.
+function workOf(marks) {
+  const spans = timeline(goodMarks(marks)).stages
+    .map(s => ({ start: secs(s.start), end: secs(s.end), stamp: s.start }))
+    .sort((x, y) => x.start - y.start)
+  if (!spans.length) return { work_started_at: null, work_seconds: null }
+  let total = 0
+  let curStart = spans[0].start
+  let curEnd = spans[0].end
+  for (const x of spans.slice(1)) {
+    if (x.start <= curEnd) curEnd = Math.max(curEnd, x.end)
+    else { total += curEnd - curStart; curStart = x.start; curEnd = x.end }
+  }
+  total += curEnd - curStart
+  return { work_started_at: spans[0].stamp, work_seconds: total }
+}
+
 // ---- quest log (#131) ----
 // The log holds numbers and fixed codes only. Every rule matches the whole value (RegExp.test
 // with no m flag, so $ does not take a trailing newline) and only ASCII digits. quest_log.py
@@ -1233,6 +1265,8 @@ function questStats(q) {
     for (const s of timeline(q.marks).stages) m[s.stage] = Math.max(0, secs(s.end) - secs(s.start))
     stageSeconds = m
   } catch (e) { /* malformed marks: no stage times */ }
+  let work = { work_started_at: null, work_seconds: null }
+  try { work = workOf(q.marks) } catch (e) { /* malformed marks: no work time */ }
   // #160: trial, trial-files and round times: integer seconds, oldest first, at most LOG_TIME_MAX each.
   const secList = l => (l || []).map(logInt).filter(v => v !== null).slice(-LOG_TIME_MAX)
   const rounds = []
@@ -1254,6 +1288,7 @@ function questStats(q) {
     fallbacks, crashes, unpushed_fixes: q.unpushedFixes === true, known_limits: (q.limits || []).length,
     low_limits: (q.limits || []).filter(l => l.auto_low === true).length, flaky_checks: logInt(q.flakyChecks) || 0, failed_checks: logInt(q.failedChecks) || 0, reviewer_runs: logInt(q.reviewerRuns) || 0,
     trial_seconds: secList(q.trialTimes), files_seconds: secList(q.filesTimes), round_seconds: rounds.slice(-LOG_TIME_MAX), stage_seconds: stageSeconds,
+    work_seconds: work.work_seconds, work_started_at: work.work_started_at,
   }
 }
 
@@ -2230,7 +2265,8 @@ function noteTrialTime(q, ctx, report) {
 }
 function mark(q, r) {
   if (!r || !STAMP.test(String(r.started_at)) || !STAMP.test(String(r.at))) return
-  q.marks.push({ stage: q.stage, start: r.started_at, end: r.at })
+  const entry = { stage: q.stage, start: r.started_at, end: r.at }
+  q.marks.push(entry)
   // #165: the run clock moves forward with the latest stamp; the start moves back with the earliest.
   const a = secs(r.started_at)
   const b = secs(r.at)
@@ -2239,6 +2275,7 @@ function mark(q, r) {
   const ref = clock.now !== null ? clock.now : clock.start !== null ? clock.start : stampSecs
   const far = clock.now === null && clock.start === null ? FIRST_STAMP_RANGE : MINUTES_CEILING * 60
   const bad = a !== null && b !== null && (b < a || (ref !== null && (Math.abs(a - ref) > far || Math.abs(b - ref) > far)))
+  if (bad) entry.bad = true // #373: workOf() skips it
   if (bad && !clock.badWarned) { clock.badWarned = true; launchWarn('a time stamp from an agent is out of range; the time limits ignore it') }
   if (a !== null && b !== null && !bad) {
     clock.now = clock.now === null ? Math.max(a, b) : Math.max(clock.now, a, b)

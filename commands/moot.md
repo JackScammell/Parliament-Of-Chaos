@@ -105,7 +105,7 @@ and does not count under `by_hand`.
 
 It prints a stats JSON: `quests`, `by_hand` (issues with no readable newest log),
 `outcomes`, `clean_merges`, `stages`, `loops`, `bot_cap`, `fallbacks`, `stop_reasons`,
-`known_limits`, `runs` (`total`, `issues`, `outside_window` and `by_issue`), `reviewer_runs` (`runs`, `total`, `median` and `mean` of the logs with a count above 0; see docs/quest.md, "Reviewer count") and `problems`. A problem is `{ code, detail }`. The codes and
+`known_limits`, `runs` (`total`, `issues`, `outside_window` and `by_issue`), `reviewer_runs` (`runs`, `total`, `median` and `mean` of the logs with a count above 0; see docs/quest.md, "Reviewer count"), `work_times` (`runs`, `median_work_minutes`, `max_work_minutes`, `median_wait_minutes` and `max_wait_minutes`; logs with no work time are left out) and `problems`. A problem is `{ code, detail }`. The codes and
 thresholds are in `docs/quest.md`, "Moot". Some figures count issues and some count runs: see the figures table in `docs/quest.md`, "Moot". The limit for a slow stage is the
 constant `SLOW_STAGE_MINUTES` at the top of `moot.py`.
 
@@ -142,6 +142,8 @@ and its `## Data` rule. Write these sections, in this order:
    Then a table with the columns "Runs", "Number of issues" and "Issues" (issue
    numbers as links), one row for each number of runs, highest first. The 0 row
    holds the issues whose readable logs are all outside the window or have no time.
+   After the run-count line (and its `outside_window` line), add this line, and leave it out when `work_times.runs` is 0:
+   `Work time: median <median_work_minutes> min, longest <max_work_minutes> min. Wait time: median <median_wait_minutes> min, longest <max_wait_minutes> min (<work_times.runs> runs with a work time).` When `median_wait_minutes` is null, write `Wait time: unknown` for that part.
 4. `## Problems`: one sub-section for each problem code, with its count, the
    proposed change and its owner tag. For `repeat-runs`, name each issue with its
    number of runs. For `window-truncated`, write: "The window
@@ -155,7 +157,7 @@ and its `## Data` rule. Write these sections, in this order:
    envelope with the stats under `stats`:
    `{"v": 1, "producer": "moot", "subject": "moot", "date": "<until>", "stats": {...}}`.
 
-When the report shows a stage time, write this note one time, below the first stage time and never after `## Data`: Stage times include the time that a run waited for the usage limit.
+When the report shows a stage time or a work time, write this note one time, below the first one and never after `## Data`: Stage times and work times include the time that a run waited for the usage limit. Work times also include the wait for the review bot.
 
 After the write, run `python3 "${CLAUDE_PLUGIN_ROOT}/src/findings/findings.py" check <file>`.
 When it fails, print its one line and go on: the moot run does not stop.

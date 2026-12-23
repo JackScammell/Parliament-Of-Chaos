@@ -87,5 +87,7 @@
     "plan": 360,
     "build": 2400,
     "bot": 600
-  }
+  },
+  "work_seconds": 3360,
+  "work_started_at": "2026-01-01T00:00:00Z"
 }
