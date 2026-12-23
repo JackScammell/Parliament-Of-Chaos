@@ -42,7 +42,7 @@ END='<!-- /chaos:trial evidence -->'
 finish() { echo "PICTURES ${CMD:-none} $1 $2"; [ "$1" = error ] && exit 1; exit 0; }
 # Read --repo once and keep the other arguments in their order (bash 3.2: no empty-array tricks).
 # A case pattern, not grep: grep reads one line at a time and would accept a value with a newline.
-# The same rule as repoOk() in src/workflows/quest.js (scripts/ci/quest_harness.mjs runs both on one list).
+# The same rule as repoOk() in src/workflows/quest.js (the quest harness runs both on one list).
 # A command that is not ours stops here with usage, also when --repo is bad.
 case "$CMD" in publish|delete|sweep) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
 REPO_ARG=""; HAVE_REPO=0; ARGS=()
