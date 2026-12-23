@@ -1,6 +1,5 @@
 ---
 description: Take one or more issues from plan to pull request, then through the review bot, under the repository charter
-effort: high
 argument-hint: "<issue links or numbers...> [--sequential] [--parallel] [--dry-run] [--charter <path>] [--allow-external <n>] [--accept-plan [<n>]] [--no-cleanup] [--sync-only] [--plan-only [--accept-defaults]]"
 ---
 
@@ -98,6 +97,7 @@ repository, `<base>` is its default branch, and `<n>` is an issue number.
    "All issues in one quest run must be in this repository (`<repo>`). Run
    `/chaos:quest` from the other repository for `<arg>`." Start nothing.
 4. If there are no issue arguments, print the usage block and stop.
+5. Read the effort level of the CLI once: run `printf '%s\n' "${CLAUDE_EFFORT:-}"` in Bash and keep the output as `cli_effort`. Keep `null` when it is empty or is not `low`, `medium`, `high`, `xhigh` or `max`. A later `/effort` does not change a run that has started.
 5. If both `--parallel` and `--sequential` are present, stop with one line:
    "Use `--parallel` or `--sequential`, not both." Start nothing.
 6. If `--accept-defaults` is present without `--plan-only`, stop with one line:
@@ -482,7 +482,8 @@ default builder in `contracts` (the planner picks the real builder later), and t
 calls at the session model. Price the mechanics agent calls (Sonnet at effort low in
 `/chaos:quest`, except the panel choice, the trial tester, the trial-files step, the merge check and `sync: resolve`,
 which use the session model), the bot wait, bot rerun and CI wait calls on Haiku, and the bot read calls on Opus, as
-`review-contract.md` steps 1 and 4 say. Count one inquisitor call (Step 7c) for each quest
+`review-contract.md` steps 1 and 4 say. Print one line before the cost line: `Effort: <cli_effort> (from the CLI) for the reviews, the fixer and the bot read.` For `null`, print `Effort: not known; the reviews, the fixer and the bot read use the level of the launch turn or the agent file.` At `low`, print one more line: `Warning: effort low also applies to the security review and to the bot verdict that a merge trusts.` At `xhigh` or `max`, add to the `Effort:` line: `about <r>x the cost of medium for these calls (unmeasured)`, where `<r>` is the multiplier in `commands/cost-report.md`. `--dry-run` prints these lines too. Price the council angles, the reviewers, the fixers and the bot read at `cli_effort` (the ratio rule in `commands/cost-report.md`: normalise each past run by its recorded effort, then multiply by the multiplier of `cli_effort`), and compute `call_usd` from these figures. Price `build: implement` at the effort in the builder agent file. When `cli_effort` is `null`, price the named reviewers and the code fixers at the agent-file level, price the other calls at the level of the launch turn, and mark the cost line `low confidence`.
+Count one inquisitor call (Step 7c) for each quest
 that starts with the inquisition, priced at the session model with the review calls. This is
 an upper bound when `Explore` runs on a smaller model. The estimate is advisory and never a hard block.
 
@@ -827,6 +828,7 @@ starts no agent:
   accept_defaults: false,            // true only with --accept-defaults; needs stop_after: 'plan'
   sync_only: false,                  // true with --sync-only (a boolean; an issue with an open PR still has start stage `bot`, the only stage the script accepts)
   call_usd: { builder, review, mechanics, wait, read }, // review-contract.md Cost estimate step 6; null when the USD is n/a
+  cli_effort: 'high',                // Step 1 item 5; null when not known
   issues: [{
     n: 118, title: '...', url: '...',
     plan_comment_ids: [], plan_rev: null, plan_parts: null,
@@ -938,7 +940,7 @@ For a batch of more than one issue, without `--sequential` and `--sync-only`, an
 
 1. **State file.** Write
    `<work_dir>/batch-<run_stamp>.json` one time (with `umask 077`, then `chmod 600`):
-   - `run`: `{ repo, repo_path, base, work_dir, run_stamp, started_at, plan_base_sha, ask_early, accept_defaults, call_usd, charter_file, contracts_file }`
+   - `run`: `{ repo, repo_path, base, work_dir, run_stamp, started_at, plan_base_sha, ask_early, accept_defaults, call_usd, cli_effort, charter_file, contracts_file }`
      (the two files of step 5 item 8a, as absolute paths). `started_at` is the value of Step 5, not the value that is
      set again after Step 7c. `start` and `relaunch` count `budget.max_minutes` from it (#165).
    - `mode`, `append_only` from the charter `batch.append_only`, `budget` = `{ max_usd, max_agents, max_minutes }` from the charter.

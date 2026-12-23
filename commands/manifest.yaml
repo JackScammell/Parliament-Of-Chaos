@@ -10,7 +10,8 @@
 #   status         — active | deprecated | experimental | orphaned
 #   owner          — primary agent or subsystem responsible
 #   skill_surface  — true if the command should appear in the `/chaos:` skill list
-#   effort         — must match the effort declared in the command's frontmatter
+#   effort         — must match the effort declared in the command's frontmatter;
+#                    leave it out when the command has none (quest, dungeon-master)
 #   category       — grouping used by /list-commands
 #   notes          — optional free-text annotations
 #
@@ -23,7 +24,7 @@
 #     the toolset-gaps plan — see .project-files/toolset-gaps-debate.md.
 
 version: 1
-updated: 2026-12-14
+updated: 2026-12-23
 
 categories:
   - id: project-planning
@@ -202,7 +203,6 @@ commands:
     status: experimental
     owner: senior-council
     skill_surface: true
-    effort: high
     category: developer-workflow
     notes: "Plan → build → PR → review-bot loop per issue via the shipped workflow script; pushes and opens PRs, merges only when the repo charter allows it (unlike /commit-and-push, which never pushes)."
   - name: quest-merge
@@ -230,7 +230,6 @@ commands:
     status: experimental
     owner: senior-council
     skill_surface: true
-    effort: medium
     category: developer-workflow
     notes: "Lists the open issues assigned to you with the ready label and proposes the next batch for /chaos:quest in a safe order; starts nothing without your yes (#125)."
 

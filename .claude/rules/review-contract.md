@@ -171,7 +171,7 @@ the agent total.
 
 1. Count the planned agent calls by role (a bot-fix loop: `panel.bot_fix_max_in_loop` reviewers in all, the floor
    included, plus the 3 council angles, counted as a code fix in both figures): builders and code fixers (the model in each builder's
-   agent file, `build-contract.md`), council angles, reviewers and the plan fixer (the session model), and
+   agent file, `build-contract.md`), council angles, reviewers and the plan fixer (the session model; in `/chaos:quest` they run at the CLI effort level, with the fixers and the bot read, #378), and
    mechanics agents (the session model, effort low; Sonnet at effort low in `/chaos:quest`,
    except the panel choice, the trial tester, the trial-files step, the merge check and `sync: resolve`, which use the
    session model; bot wait, bot rerun and the CI wait run on Haiku at effort low, and bot read runs on Opus at
@@ -214,7 +214,7 @@ the agent total.
    small-run size threshold.
 6. `/chaos:quest` also passes the expected USD of one call for each of the five call groups
    (builder, review, mechanics, wait, read) to the run as `call_usd`. For each group, divide the
-   group's expected USD by its expected calls, with the same price lookup as step 2. A group with
+   group's expected USD by its expected calls, with the same price lookup as step 2 (in `/chaos:quest`, at the CLI effort level for the council angles, reviewers, fixers and bot read; Step 7a of `commands/quest.md` gives the rule). A group with
    no expected calls uses its worst-case figures; with none there, 0. When the expected USD is
    `n/a`, pass `call_usd: null`. The five groups are `callGroup()` in `src/workflows/quest.js`:
    builder = the builders and code fixers, wait = the Haiku calls, read = the Opus bot reads,
