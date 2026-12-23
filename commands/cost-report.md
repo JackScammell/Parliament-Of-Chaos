@@ -38,7 +38,7 @@ Addresses the Tier 3 gap flagged by `grumpy-budget-hawk` in the toolset-gaps deb
 
 A Parliament command does not run at one effort level. The command's own work (the **main
 thread**) runs at one level, and each agent that the command starts runs at the level in its
-own file. `/cost-report estimate` therefore resolves the effort in two parts and applies it per
+own file (in `/chaos:quest`, the council angles, the reviewers, the fixers and the bot read run at the CLI level instead, #378). `/cost-report estimate` therefore resolves the effort in two parts and applies it per
 agent. It never scales a whole command by the session effort (#73).
 
 ### Main-thread effort
@@ -82,16 +82,17 @@ multipliers* below describes the check that settles this rule.
 ### Agent effort
 
 Each agent that the target starts runs at its own level. `--effort` changes only the
-main-thread effort, not agent effort.
+main-thread effort, not agent effort. Exception (#378): in `/chaos:quest`, the council angles, the reviewers, the fixers and the bot read run at the CLI level, and the mechanical steps run at `low`.
 
 | Resolution order | Source |
 |------------------|--------|
-| 1 | The agent's `effort:` frontmatter |
-| 2 | `CLAUDE_CODE_SUBAGENT_EFFORT` (v2.1.316: applies only "when nothing else names one") |
-| 3 | The saved effort or default of the agent's model (v2.1.317) |
+| 1 | The `effort` that the workflow call names |
+| 2 | The agent's `effort:` frontmatter |
+| 3 | `CLAUDE_CODE_SUBAGENT_EFFORT` (v2.1.316: applies only "when nothing else names one") |
+| 4 | The saved effort or default of the agent's model (v2.1.317) |
 
-Every Parliament agent declares `effort:` (conformance enforces it), so step 1 applies to every
-Parliament agent. Local records prove this order: the grumpy reviewers declared `effort: low`
+Every Parliament agent declares `effort:` (conformance enforces it), so step 2 applies to every
+Parliament agent that a call starts with no `effort`. Local records prove this order: the grumpy reviewers declared `effort: low`
 before #100, and 1,661 of their runs ran at `low` in sessions at `medium`.
 
 A managed `maxEffortLevel` (v2.1.267) or `lockedEffortLevel` (v2.1.340) setting can cap or

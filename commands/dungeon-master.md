@@ -1,6 +1,5 @@
 ---
 description: Propose the next batch of ready issues for /chaos:quest, in a safe order; starts nothing without your yes
-effort: medium
 argument-hint: "[--dry-run] [--max <k>]"
 ---
 

@@ -40,7 +40,7 @@ advice and do not build. system-architect is read-only (`agent-standards.md`).
 ## Model and effort
 
 This file does not state a model. Each builder runs on the `model:` and `effort:` in its own
-agent file. `agent-standards.md` (Model Selection) and `MODEL_PINS` in `conformance.py` keep
+agent file. Exception (#378): in `/chaos:quest`, a fixer runs on the model in the builder's agent file at the effort level of the CLI (`cli_effort`); `build: implement` keeps the effort in the agent file. `agent-standards.md` (Model Selection) and `MODEL_PINS` in `conformance.py` keep
 those values in step. A third copy here would drift.
 
 ## Work rules

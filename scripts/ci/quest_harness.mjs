@@ -1154,7 +1154,7 @@ async function run(issues, charter = {}, rules = [], extra = {}) {
   const pipeline = (items, ...stages) => Promise.all(items.map(async (it, i) => { let r = it; for (const s of stages) r = await s(r, it, i); return r }))
   const args = Object.assign({
     version: 2, repo: 'example/repo', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900',
-    plugin_root: '/tmp/plugin', lock_stamp: '20260101T0900', plan_base_sha: PBS, charter_raw: budgetDefault(charter), sequential: false, parallel: false, contracts: CC(),
+    plugin_root: '/tmp/plugin', lock_stamp: '20260101T0900', cli_effort: 'xhigh', plan_base_sha: PBS, charter_raw: budgetDefault(charter), sequential: false, parallel: false, contracts: CC(),
     issues: issues.map(i => Object.assign({ title: `Issue ${i.n}`, url: '', plan_comment_ids: [], answers: [], branch: null, pr: null, pr_state: null }, i)),
   }, extra, { main: undefined })
   const logs = []
@@ -3155,11 +3155,11 @@ jq -c "$jqf" "$STUB_PR"
     const seen = new Set()
     for (const [merge, r] of shapes) for (const c of r.calls) {
       if (FIXER.test(c.label)) continue
-      // #134: bot wait and bot rerun run on haiku at effort low; bot read runs on opus with the session effort
+      // #134: bot wait and bot rerun run on haiku at effort low; bot read runs on opus at the CLI effort (#378)
       if (WAIT.test(c.label) || READ.test(c.label)) {
         const w = WAIT.test(c.label)
         seen.add(c.label.replace(/^#\d+ /, '').replace(/\d+/g, 'k').replace(/ \(retry\)$/, ''))
-        check(`models: ${c.label} on ${w ? 'haiku at effort low' : 'opus'}`, w ? c.opts.model === 'haiku' && c.opts.effort === 'low' : c.opts.model === 'opus' && !('effort' in c.opts), c.opts)
+        check(`models: ${c.label} on ${w ? 'haiku at effort low' : 'opus'}`, w ? c.opts.model === 'haiku' && c.opts.effort === 'low' : c.opts.model === 'opus' && c.opts.effort === 'xhigh', c.opts)
         continue
       }
       const hit = SONNET.findIndex(a => re([a]).test(c.label))
@@ -3197,6 +3197,43 @@ jq -c "$jqf" "$STUB_PR"
     }
     const pf = r.find(/plan fix r1$/)
     check('plan fix r1: no model and no sentinel', !!pf && !('model' in pf.opts) && !pf.prompt.includes(SENT))
+  }],
+  ['#378: the reviews, the fixers and the bot read run at the CLI effort; the other steps do not change', async () => {
+    const X = { review: { extra_angles: [{ key: 'xtra', role: 'xtra', angle: 'Extra.', stage: 'build', floor: false }] } }
+    const r = await run(ONE, X, [[/plan r1: correctness$/, rejOnce], ...ALL_FIX])
+    const b = CONTRACTS.build.builders[CONTRACTS.build.default_kind]
+    for (const re of [/plan fix r1$/, ...BUILDER_FIXERS]) { const c = r.find(re); check(`#378 ${re}: xhigh`, !!c && c.opts.effort === 'xhigh', c && c.opts) }
+    check('#378 precondition: the default builder is not at xhigh', b.effort !== 'xhigh', b)
+    const im = r.find(/build: implement$/)
+    check('#378 build: implement keeps the agent file level', !!im && im.opts.effort === b.effort, im && im.opts)
+    for (const st of ['plan', 'build', 'bot-fix']) for (const [what, re] of [['council angle', new RegExp(` ${st} r\\d+: correctness$`)], ['reviewer', new RegExp(` ${st} r\\d+: grumpy-[a-z-]+$`)], ['extra angle', new RegExp(` ${st} r\\d+: xtra$`)]]) {
+      if (what === 'extra angle' && st !== 'build') continue
+      const cs = r.calls.filter(c => re.test(c.label))
+      check(`#378 ${st} ${what}: a call was seen and all at xhigh`, cs.length > 0 && cs.every(c => c.opts.effort === 'xhigh'), cs.map(c => [c.label, c.opts.effort]))
+    }
+    const lowCs = r.calls.filter(c => /: panel$|after: merge check$/.test(c.label))
+    check('#378 out of scope: the planner and the trial tester name no level, the panel and the merge check name low', !('effort' in r.find(/plan: planner$/).opts) && lowCs.length > 0 && lowCs.every(c => c.opts.effort === 'low'), lowCs.map(c => [c.label, c.opts.effort]))
+    const nolvl = r.calls.filter(c => /: (triage|scribe)$|capture/.test(c.label))
+    check('#378 out of scope: the capture, triage and scribe calls that run name no level', nolvl.every(c => !('effort' in c.opts)), nolvl.map(c => [c.label, c.opts.effort]))
+    const lo = await run(ONE, {}, ALL_FIX, { cli_effort: 'low' })
+    const loCs = [lo.find(/bot read \d+$/), lo.find(/build r1: correctness$/), lo.calls.find(c => /build r1: grumpy-[a-z-]+$/.test(c.label)), lo.find(/build fix r1$/)]
+    check('#378 cli_effort low: the read, a council angle, a reviewer and the fixer run at low, no warning', loCs.every(c => !!c && c.opts.effort === 'low') && !lo.res.warnings.some(w => /args\.cli_effort/.test(w)), loCs.map(c => c && [c.label, c.opts.effort]))
+    const t = await run(ONE, { checks: { commands: ['npm test'] }, trial: FULL_T })
+    check('#378 out of scope: trial tester and files step name no level', t.calls.filter(c => /trial \d+: (tester|files)$/.test(c.label)).length > 0 && t.calls.filter(c => /trial \d+: (tester|files)$/.test(c.label)).every(c => !('effort' in c.opts)))
+    const once = (p, k) => { if (k === 1) throw new Error('boom'); return { verdict: 'APPROVE', findings: [] } }
+    const rt = await run(ONE, {}, [[/build r1: correctness$/, once], [/build r1: grumpy-security-nag$/, once]])
+    const rc = rt.find(/build r1: correctness \(retry\)$/), fb = rt.find(/build r1: grumpy-security-nag \(fallback\)$/)
+    check('#378 a retry and a fallback keep xhigh', !!rc && rc.opts.effort === 'xhigh' && !!fb && fb.opts.effort === 'xhigh', [rc && rc.opts, fb && fb.opts])
+    for (const bad of [undefined, null, 'turbo', '']) {
+      const w = await run(ONE, {}, [[/plan r1: correctness$/, rejOnce], ...ALL_FIX], { cli_effort: bad })
+      const warns = w.res.warnings.filter(x => /args\.cli_effort/.test(x))
+      const rv = w.calls.filter(c => /(r\d+: (correctness|grumpy-[a-z-]+)|bot read \d+)$/.test(c.label))
+      const bf = w.find(/build fix r1$/), pf = w.find(/plan fix r1$/)
+      check(`#378 cli_effort ${bad}: the plan fixer names no level, the code fixers use the agent file level`, !!pf && !('effort' in pf.opts) && BUILDER_FIXERS.every(re => { const f = w.find(re); return !!f && f.opts.effort === b.effort }))
+      check(`#378 cli_effort ${bad}: one warning, no effort key, the run completes`, warns.length === 1 && rv.length > 0 && rv.every(c => !('effort' in c.opts)) && !!bf && bf.opts.effort === b.effort && !w.res.error, [warns, w.res.error])
+    }
+    const fm = f => (readFileSync(new URL(`../../commands/${f}.md`, import.meta.url), 'utf8').split('\n---')[0])
+    check('#378 quest and dungeon-master have no effort line in the frontmatter', !/^effort:/m.test(fm('quest')) && !/^effort:/m.test(fm('dungeon-master')))
   }],
   ['review: council prompts carry the contract angle text', async () => {
     const r = await run(ONE, {}, [], { contracts: CC(c => { c.review.council.plan[0].angle = 'ANGLE SENTINEL on origin/BASE.' }) })
@@ -7009,8 +7046,9 @@ cases_.push(['#346: the plan post file line, and the args of the batch helper', 
   const draft = await run(ONE, {}, [[/plan: planner$/, Object.assign({}, PLAN346, { files: ['src/a.js'] })], [/plan r\d+: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Gap', where: { file: 'src/a.js', line: 1 } }] }]])
   check('#346 plan post: a draft plan has no file line', draft.has(/plan: draft$/) && !draft.find(/plan: draft$/).prompt.includes('chaos:quest files'), draft.calls.map(c => c.label))
   const { buildArgs } = await import('../../src/workflows/quest_batch.mjs')
-  const state = { run: { repo: 'o/r', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900', plan_base_sha: PBS, ask_early: false, call_usd: null }, mode: 'default', issues: [{ n: 1, title: 't', url: '', accepted_defaults: 0 }], flows: [] }
+  const state = { run: { repo: 'o/r', repo_path: '/tmp/repo', base: 'main', work_dir: '/tmp/cq', run_stamp: '20260101T0900', plan_base_sha: PBS, ask_early: false, call_usd: null, cli_effort: 'xhigh' }, mode: 'default', issues: [{ n: 1, title: 't', url: '', accepted_defaults: 0 }], flows: [] }
   const args = buildArgs(state, { n: 1, kind: 'plan', stop_after: 'plan', used: { quest: { calls: 0, usd: null, minutes: 0 }, run: { calls: 0, usd: null } }, budget_share: { usd: null, agents: 500, minutes: null }, sweep: true }, {}, CC(), '/tmp/plugin')
+  check('#346 buildArgs passes cli_effort', args.cli_effort === 'xhigh', args)
   const r = await run(ONE, {}, [[/plan: planner$/, PLAN346], POST345], { main: undefined, ...args })
   check('#346 quest.js takes the args of buildArgs: no error and no warning about args', !r.res.error && r.q(1).result === 'planned' && !r.res.warnings.some(w => /args\./.test(w)), [r.res.error, r.res.warnings, r.q(1)])
 }])
