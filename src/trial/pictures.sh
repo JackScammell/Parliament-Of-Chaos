@@ -2,9 +2,11 @@
 # ============================================================================
 # Parliament of Chaos — /chaos:trial screenshots in the pull request (#120)
 #
-# Use:  bash pictures.sh publish <run-dir> <pr> [--comment <id>]
-#       bash pictures.sh delete <pr>
-#       bash pictures.sh sweep
+# Use:  bash pictures.sh publish <run-dir> <pr> [--comment <id>] [--repo <owner>/<name>]
+#       bash pictures.sh delete <pr> [--repo <owner>/<name>]
+#       bash pictures.sh sweep [--repo <owner>/<name>]
+# With --repo (at any place after the command), the script works from any folder.
+# Without it, the script uses the repository of the current folder.
 # The last line is always  PICTURES <command> <ok|local|error> <reason>
 #
 # With --comment, the comment must be on PR <pr> and written by the signed-in
@@ -36,7 +38,32 @@ CMD="${1:-}"
 START='<!-- chaos:trial evidence -->'
 END='<!-- /chaos:trial evidence -->'
 
+# Each error code must also be in PICTURE_CODES in src/workflows/quest.js.
 finish() { echo "PICTURES ${CMD:-none} $1 $2"; [ "$1" = error ] && exit 1; exit 0; }
+# Read --repo once and keep the other arguments in their order (bash 3.2: no empty-array tricks).
+# A case pattern, not grep: grep reads one line at a time and would accept a value with a newline.
+# The same rule as repoOk() in src/workflows/quest.js (the quest harness runs both on one list).
+# A command that is not ours stops here with usage, also when --repo is bad.
+case "$CMD" in publish|delete|sweep) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
+REPO_ARG=""; HAVE_REPO=0; ARGS=()
+[ $# -gt 0 ] && shift
+while [ $# -gt 0 ]; do
+  if [ "$1" = --repo ]; then
+    [ "$HAVE_REPO" = 0 ] && [ $# -ge 2 ] || finish error bad-repo
+    HAVE_REPO=1; REPO_ARG="$2"; shift 2
+  else ARGS+=("$1"); shift; fi
+done
+if [ "$HAVE_REPO" = 1 ]; then
+  case "$REPO_ARG" in
+    ''|-*|/*|*/|*/*/*|*[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-]*) finish error bad-repo ;;
+    */*) ;;
+    *) finish error bad-repo ;;
+  esac
+  # An owner has letters, digits and hyphens only; a name is never . or ..
+  case "${REPO_ARG%%/*}" in *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-]*) finish error bad-repo ;; esac
+  case "${REPO_ARG#*/}" in .|..) finish error bad-repo ;; esac
+  export GH_REPO="$REPO_ARG"
+fi
 need_pr() { case "$1" in ''|*[!0-9]*) finish error bad-pr ;; esac; }
 # text_has <text> <grep options and pattern>: 0 when a line of the text matches. It returns the status of
 # grep alone: under pipefail, a SIGPIPE to printf would turn a match into a miss (#316).
@@ -64,7 +91,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/chaos-pictures.XXXXXX")" || finish error mkte
 trap 'rm -rf "$WORK"' EXIT
 
 repo_info() {
-  INFO="$(gh repo view --json nameWithOwner,visibility,defaultBranchRef --jq '.nameWithOwner + " " + .visibility + " " + .defaultBranchRef.name' 2>/dev/null)" || finish error repo-view
+  INFO="$(gh repo view ${REPO_ARG:+"$REPO_ARG"} --json nameWithOwner,visibility,defaultBranchRef --jq '.nameWithOwner + " " + .visibility + " " + .defaultBranchRef.name' 2>/dev/null)" || finish error repo-view
   REPO="${INFO%% *}"; rest="${INFO#* }"; VIS="${rest%% *}"; DEFAULT="${rest#* }"
   case "$REPO" in */*) ;; *) finish error repo-view ;; esac
 }
@@ -212,18 +239,18 @@ write_back() {
 }
 
 case "$CMD" in
-  publish) publish "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
+  publish) publish "${ARGS[0]:-}" "${ARGS[1]:-}" "${ARGS[2]:-}" "${ARGS[3]:-}" ;;
   delete)
-    need_pr "${2:-}"; repo_info
+    need_pr "${ARGS[0]:-}"; repo_info
     # Only a PR written by the signed-in user, the same rule as for publish.
-    owner="$(gh pr view "$2" --json author --jq .author.login 2>/dev/null)" || finish error read-pr
+    owner="$(gh pr view "${ARGS[0]}" --json author --jq .author.login 2>/dev/null)" || finish error read-pr
     me="$(gh api user --jq .login 2>/dev/null)" || finish error read-user
     [ -n "$me" ] && [ "$owner" = "$me" ] || finish error pr-not-ours
-    delete_matching "^pr${2}-[0-9a-f]{7}-"; finish ok deleted ;;
+    delete_matching "^pr${ARGS[0]}-[0-9a-f]{7}-"; finish ok deleted ;;
   sweep)
+    repo_info
     for p in $(asset_names | sed -nE 's/^pr([0-9]+)-[0-9a-f]{7}-.*/\1/p' | sort -u); do
       case "$(gh pr view "$p" --json state --jq .state 2>/dev/null)" in MERGED|CLOSED) delete_matching "^pr$p-[0-9a-f]{7}-" ;; esac
     done
     finish ok swept ;;
-  *) CMD="${CMD:-none}"; finish error usage ;;
 esac

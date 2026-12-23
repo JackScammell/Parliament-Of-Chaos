@@ -52,7 +52,7 @@ if (metaMatch) {
 check('script: has the quest main marker', text.includes(MARKER))
 
 // ---------- pure helpers ----------
-const P = loadPure(['sharedPaths', 'nextPending', 'bumpVersion', 'conflictPlan', 'versionDiffOk', 'resolveOk', 'cleanMergeOk', 'DEFAULTS', 'CHARTER_KEYS', 'resolveCharter', 'loopDecision', 'lowOnly', 'matchesLimit', 'checkPaths', 'scopeLine', 'timeline', 'secs', 'stageLogLine', 'TIMED_STAGES', 'mergeDecision', 'botClass', 'trialVerdict', 'trialMarkdown', 'refusalAdvice', 'trialArgsText', 'botWaitRules', 'botRunsCommand', 'botRunsFilter', 'RUN_FAILED', 'rerunRefusal', 'draftRerunDue', 'notePost', 'waitNext', 'waitSliceCap', 'oldReview', 'oldWaitStep', 'OLD_REVIEW_WAITS', 'OLD_REVIEW_WAITS_MAX', 'OLD_WAIT_SECONDS', 'limitKey', 'argsBlock', 'logCode', 'logToken', 'logKey', 'logAgent', 'logReason', 'logStep', 'questStats', 'isSafeRelPath', 'groupQuests', 'reasonLine', 'isAppendOnly', 'redact', 'relFiles', 'wardFindings', 'wardTarget', 'findLimit', 'PLAN_DRAFT_MARK', 'trialModeBoolHint', 'fixScope', 'normPath', 'codeChange', 'scrubPaths', 'crashNotes', 'headCheck', 'isFullSha', 'fullShaForPrefix', 'SHORT_SHA', 'HEAD_READ', 'pushedHeadNote', 'staleHeadNote', 'CHECK_STATUSES', 'checkPassed', 'flakyIdx', 'checksWord', 'trialGateIn', 'ROUND_LIMIT_MARK', 'ROUND_LIMIT_END', 'roundLimitBanner', 'trialStale', 'readBackHead', 'wholeMinutes', 'draftTrialSuffix', 'UNREAD_HEAD_WARN', 'UNREAD_HEAD_LINE', 'STALE_HEAD_LINE', 'parseStash', 'stashDelta', 'stashDueSet', 'stashDueClear', 'callGroup', 'roundMix', 'mixCalls', 'mixUsd', 'limitHit', 'usageText', 'MECHANICS_OPTS', 'WAIT_OPTS', 'READ_OPTS', 'botRerunStep', 'AGENT_LIMIT', 'TOOL_RESERVE_MIN', 'TOOL_RESERVE_PER_QUEST', 'toolReserve', 'sameRev', 'ciCommand', 'ciState', 'ciWord', 'NO_GREEN_CI', 'CI_ENDED', 'validCorrections', 'sameScroll', 'guardSafe', 'validTrialIn'])
+const P = loadPure(['sharedPaths', 'nextPending', 'bumpVersion', 'conflictPlan', 'versionDiffOk', 'resolveOk', 'cleanMergeOk', 'DEFAULTS', 'CHARTER_KEYS', 'resolveCharter', 'loopDecision', 'lowOnly', 'matchesLimit', 'checkPaths', 'scopeLine', 'timeline', 'secs', 'stageLogLine', 'shq', 'picturesCommand', 'repoOk', 'picturesWarning', 'PICTURE_CODES', 'TIMED_STAGES', 'mergeDecision', 'botClass', 'trialVerdict', 'trialMarkdown', 'refusalAdvice', 'trialArgsText', 'botWaitRules', 'botRunsCommand', 'botRunsFilter', 'RUN_FAILED', 'rerunRefusal', 'draftRerunDue', 'notePost', 'waitNext', 'waitSliceCap', 'oldReview', 'oldWaitStep', 'OLD_REVIEW_WAITS', 'OLD_REVIEW_WAITS_MAX', 'OLD_WAIT_SECONDS', 'limitKey', 'argsBlock', 'logCode', 'logToken', 'logKey', 'logAgent', 'logReason', 'logStep', 'questStats', 'isSafeRelPath', 'groupQuests', 'reasonLine', 'isAppendOnly', 'redact', 'relFiles', 'wardFindings', 'wardTarget', 'findLimit', 'PLAN_DRAFT_MARK', 'trialModeBoolHint', 'fixScope', 'normPath', 'codeChange', 'scrubPaths', 'crashNotes', 'headCheck', 'isFullSha', 'fullShaForPrefix', 'SHORT_SHA', 'HEAD_READ', 'pushedHeadNote', 'staleHeadNote', 'CHECK_STATUSES', 'checkPassed', 'flakyIdx', 'checksWord', 'trialGateIn', 'ROUND_LIMIT_MARK', 'ROUND_LIMIT_END', 'roundLimitBanner', 'trialStale', 'readBackHead', 'wholeMinutes', 'draftTrialSuffix', 'UNREAD_HEAD_WARN', 'UNREAD_HEAD_LINE', 'STALE_HEAD_LINE', 'parseStash', 'stashDelta', 'stashDueSet', 'stashDueClear', 'callGroup', 'roundMix', 'mixCalls', 'mixUsd', 'limitHit', 'usageText', 'MECHANICS_OPTS', 'WAIT_OPTS', 'READ_OPTS', 'botRerunStep', 'AGENT_LIMIT', 'TOOL_RESERVE_MIN', 'TOOL_RESERVE_PER_QUEST', 'toolReserve', 'sameRev', 'ciCommand', 'ciState', 'ciWord', 'NO_GREEN_CI', 'CI_ENDED', 'validCorrections', 'sameScroll', 'guardSafe', 'validTrialIn'])
 
 // #370: a trial that gives no corrected count fails closed in mergeDecision. The older cases built their trial objects before that count existed,
 // so P.mergeDecision adds corrected: 0 when it is missing; P.mergeDecisionRaw keeps the input as it is.
@@ -150,6 +150,55 @@ check('stageLogLine: a path with a quote is quoted', P.stageLogLine("/tmp/it's/i
 check('stageLogLine: an unknown stage gives an empty string', P.stageLogLine('/tmp/x', '20261211T1000', 'capture') === '')
 check('stageLogLine: a bad stamp gives an empty string', P.stageLogLine('/tmp/x', '2026-12-11', 'build') === '' && P.stageLogLine('/tmp/x', undefined, 'build') === '')
 check('stageLogLine: a relative path gives an empty string', P.stageLogLine('tmp/x', '20261211T1000', 'build') === '')
+check('shq: a quote is closed, escaped and opened again', P.shq("a'b c") === `'a'\\''b c'`)
+// ---------- the pictures warning and the hand command (#372) ----------
+{
+  const PS = '/tmp/pl ug\'in/src/trial/pictures.sh', RD = '/tmp/r un\'x/trial/runs/1'
+  const cmd = P.picturesCommand(PS, RD, 101, 'example/repo')
+  const sh = spawnSync('sh', ['-c', cmd.replace(/^bash/, "printf '%s\\n'")], { encoding: 'utf8' })
+  check('pictures command: a real shell reads the paths whole', sh.stdout === [PS, 'publish', RD, '101', '--repo', 'example/repo', ''].join('\n'), sh.stdout)
+  for (const bad of ['a;b/c', 'a/b$(x)', 'a/b;c', 'a b/c', '-x/y', 'a', 'a/b/c', '', undefined, 'a/b\nc', '../x', '.x/y', '_x/y', 'a/..', 'a/.'])
+    check(`pictures command: no command for the repository ${JSON.stringify(bad)}`, P.picturesCommand(PS, RD, 101, bad) === '')
+  for (const badPr of [0, -1, '1;x', 'x', undefined, '01'])
+    check(`pictures command: no command for the PR ${JSON.stringify(badPr)}`, P.picturesCommand(PS, RD, badPr, 'example/repo') === '')
+  for (const [a, b] of [[PS, undefined], [PS, ''], [undefined, RD], ['', RD], [PS, 5]])
+    check(`pictures command: no command for the script ${JSON.stringify(a)} and the run folder ${JSON.stringify(b)}`, P.picturesCommand(a, b, 101, 'example/repo') === '')
+  check('pictures warning: with no run folder the warning ends with the repository folder advice', P.picturesWarning(1, 101, 'boom', P.picturesCommand(PS, undefined, 101, 'example/repo')).endsWith('Start a session in the repository folder, then run `/chaos:trial 101 --post`.'))
+  // The repository rule of pictures.sh and repoOk() must agree on every value.
+  const picSh0 = fileURLToPath(new URL('../../src/trial/pictures.sh', import.meta.url))
+  for (const v of ['a/b', 'example/repo', 'a-b/c.d_e', 'o/.github', '.x/y', '_x/y', 'a/-x', '-x/y', 'a/b/c', 'a b/c', 'a/b\nc', '../x', 'a/..', 'a/.', 'a;b/c', 'a', '']) {
+    const sh2 = spawnSync('bash', [picSh0, 'sweep', '--repo', v], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent' } })
+    const last = (sh2.stdout || '').trim().split('\n').pop()
+    check(`pictures repo rule: script and repoOk agree on ${JSON.stringify(v)}`, P.repoOk(v) === (last !== 'PICTURES sweep error bad-repo'), last)
+  }
+  const TXT = { retry: 'could not confirm that the pictures are in the pull request', match: 'could not match these pictures', stop: 'Do not publish these pictures by hand', author: 'is not yours', fault: 'Report this as a bug' }
+  const words = w => w.replace(/^#1 trial pictures: [^.]*\. /, '')
+  for (const [code, group] of Object.entries(P.PICTURE_CODES)) {
+    const w = P.picturesWarning(1, 101, `PICTURES publish error ${code}`, cmd)
+    const others = Object.keys(TXT).filter(g => g !== group)
+    check(`pictures warning: ${code} gives the ${group} text`, w.startsWith(`#1 trial pictures: PICTURES publish error ${code}. `) && words(w).includes(TXT[group]) && others.every(g => !w.includes(TXT[g])), w)
+    check(`pictures warning: ${code}: only the retry group holds the command`, w.includes(cmd) === (group === 'retry'), w)
+    if (group === 'match') check(`pictures warning: ${code} names the repository folder`, /Start a session in the repository folder, then run `\/chaos:trial 101 --post`/.test(w), w)
+  }
+  const none = P.picturesWarning(1, 101, '', cmd), nocode = P.picturesWarning(1, 101, 'boom', cmd), unknown = P.picturesWarning(1, 101, 'PICTURES publish error new-code', cmd)
+  check('pictures warning: no result gives the retry text and the command', none.startsWith('#1 trial pictures: no result. ') && none.includes(TXT.retry) && none.includes(cmd), none)
+  check('pictures warning: a note with no code gives the retry text and the command', nocode.includes(TXT.retry) && nocode.includes(cmd), nocode)
+  check('pictures warning: an unknown code gives the fault text and no command', unknown.includes(TXT.fault) && !unknown.includes('bash '), unknown)
+  check('pictures warning: a key of Object.prototype is an unknown code', P.picturesWarning(1, 101, 'PICTURES publish error constructor', cmd).includes(TXT.fault))
+  const noCmd = P.picturesWarning(1, 101, 'PICTURES publish error repo-view', '')
+  check('pictures warning: with no command, retry ends with the repository folder advice', noCmd.endsWith('Start a session in the repository folder, then run `/chaos:trial 101 --post`.') && !noCmd.includes('To try again'), noCmd)
+  const sec = P.picturesWarning(1, 101, 'PICTURES publish error repo-view GITHUB_TOKEN=abc123secret; rm -rf /', cmd)
+  check('pictures warning: a secret in the note does not show, and the command is the same', !sec.includes('abc123secret') && sec.endsWith(`To try again, run: ${cmd}`), sec)
+  const picSh = readFileSync(fileURLToPath(new URL('../../src/trial/pictures.sh', import.meta.url)), 'utf8')
+  const trialMd = readFileSync(fileURLToPath(new URL('../../docs/trial.md', import.meta.url)), 'utf8')
+  const inScript = new Set([...picSh.matchAll(/finish error ([a-z-]+)/g)].map(m => m[1]))
+  const inMap = Object.keys(P.PICTURE_CODES)
+  check('pictures codes: the error codes of pictures.sh equal the keys of PICTURE_CODES', inScript.size === inMap.length && inMap.every(c => inScript.has(c)), [[...inScript].filter(c => !inMap.includes(c)), inMap.filter(c => !inScript.has(c))])
+  // Each table row of docs/trial.md is "| Label (`group`) | `code`, ... | next step |": every code sits in the row of its group.
+  const docGroup = {}
+  for (const m of trialMd.matchAll(/^ {2}\| [A-Za-z ]+ \(`([a-z]+)`\) \| ([^|]*) \|/gm)) for (const c of m[2].matchAll(/`([a-z-]+)`/g)) docGroup[c[1]] = m[1]
+  check('pictures codes: docs/trial.md puts each code in the row of its group', inMap.every(c => docGroup[c] === P.PICTURE_CODES[c]) && Object.keys(docGroup).length === inMap.length, inMap.filter(c => docGroup[c] !== P.PICTURE_CODES[c]))
+}
 {
   const sn = P.resolveCharter({ session: { naming: false } })
   check('resolveCharter: session.naming false is kept with no warning', sn.charter.session.naming === false && sn.warnings.length === 0, sn.warnings)
@@ -2525,9 +2574,10 @@ jq -c "$jqf" "$STUB_PR"
     check('full: the trial-args block lines are exactly P.trialArgsText for run 1', !!tfWd && !!tfm && tfm[2] === P.trialArgsText(tfChecks, tfWd, 1, [1, 2]), tfm && tfm[2])
     check('full: one pictures call after the ship', r.count(/trial: pictures$/) === 1 && r.idx(/trial: pictures$/) > r.idx(/ ship$/))
     check('full: the ship prompt holds the screenshot placeholder', /<!-- chaos:pic S1 -->/.test(r.find(/ ship$/).prompt))
-    check('full: merged, the merge agent deletes the pictures', r.q(1).result === 'merged' && /pictures\.sh delete 100/.test(r.find(/after: merge$/).prompt))
+    check('full: merged, the merge agent deletes the pictures', r.q(1).result === 'merged' && /pictures\.sh delete 100 --repo example\/repo once/.test(r.find(/after: merge$/).prompt))
+    check('full: the publish prompt holds --repo and the unquoted script path', /Run bash \/tmp\/plugin\/src\/trial\/pictures\.sh publish \S+ 100 --repo example\/repo \(Bash/.test(r.find(/trial: pictures$/).prompt), r.find(/trial: pictures$/).prompt)
     const sw = r.find(/^trial: sweep$/)
-    check('full: one sweep call of its own, before the first worktree, low effort', r.count(/^trial: sweep$/) === 1 && r.idx(/^trial: sweep$/) < r.idx(/worktree$/) && sw.opts.effort === 'low' && /cd \/tmp\/repo && bash \/tmp\/plugin\/src\/trial\/pictures\.sh sweep/.test(sw.prompt), r.calls.map(c => c.label))
+    check('full: one sweep call of its own, before the first worktree, low effort', r.count(/^trial: sweep$/) === 1 && r.idx(/^trial: sweep$/) < r.idx(/worktree$/) && sw.opts.effort === 'low' && /Run bash \/tmp\/plugin\/src\/trial\/pictures\.sh sweep --repo example\/repo once/.test(sw.prompt) && !/cd \/tmp\/repo/.test(sw.prompt), r.calls.map(c => c.label))
     check('full: the worktree prompt holds no sweep', !/pictures\.sh sweep/.test(r.find(/worktree$/).prompt))
     const two = await run([{ n: 1 }, { n: 2 }], FC, [[/#1 worktree$/, () => null]])
     check('full: two quests, one sweep', two.count(/^trial: sweep$/) === 1, two.calls.map(c => c.label))
@@ -2535,10 +2585,17 @@ jq -c "$jqf" "$STUB_PR"
     check('full: a failed sweep is a warning, not a stop', swFail.q(1).result === 'merged' && swFail.res.warnings.some(w => /trial sweep: PICTURES sweep error repo-view/.test(w)), swFail.res.warnings)
     const swNull = await run(ONE, FC, [[/^trial: sweep$/, null]])
     check('full: a sweep with no result is a warning', swNull.res.warnings.some(w => /trial sweep: no result/.test(w)), swNull.res.warnings)
+    // #372: a repository name that is not safe for a command skips the sweep and the pictures step, each with a warning.
+    const unsafe = await run(ONE, FC, [], { repo: 'a b;rm' })
+    check('full: an unsafe repository name skips the sweep with a warning and no call', !unsafe.has(/^trial: sweep$/) && unsafe.res.warnings.some(w => /^trial sweep: the repository name is not safe for a command, so the sweep did not run\.$/.test(w)), unsafe.res.warnings)
+    check('full: an unsafe repository name skips the pictures step with a warning and no call', !unsafe.has(/trial: pictures$/) && unsafe.res.warnings.some(w => /^#1 trial pictures: the repository name is not safe for a command/.test(w)), unsafe.res.warnings)
+    check('full: an unsafe repository name puts no delete command in the merge prompt', unsafe.q(1).result === 'merged' && unsafe.has(/after: merge$/) && !/pictures\.sh delete/.test(unsafe.find(/after: merge$/).prompt), unsafe.calls.map(c => c.label))
     const chk = await run(ONE, Object.assign({ checks: { commands: ['npm test'] } }, MERGE))
     check('checks mode: no sweep call', !chk.has(/sweep/))
     const bad = await run(ONE, FC, [[/trial: pictures$/, { ok: false, note: 'PICTURES publish error head-mismatch' }]])
-    check('full: a pictures failure is a warning, not a stop', bad.q(1).result === 'merged' && bad.res.warnings.some(w => /trial pictures: PICTURES publish error head-mismatch/.test(w)), bad.res.warnings)
+    check('full: a pictures failure is a warning, not a stop', bad.q(1).result === 'merged' && bad.res.warnings.some(w => /trial pictures: PICTURES publish error head-mismatch\. .*could not match these pictures/.test(w)), bad.res.warnings)
+    const retry = await run(ONE, FC, [[/trial: pictures$/, { ok: false, note: 'PICTURES publish error write-body' }]])
+    check('full: a retry failure gives the hand command', retry.res.warnings.some(w => /To try again, run: bash '\/tmp\/plugin\/src\/trial\/pictures\.sh' publish '[^']+' 100 --repo 'example\/repo'/.test(w)), retry.res.warnings)
     const r2 = await run(ONE, FC, [[/build r1: correctness$/, { verdict: 'REJECT', findings: [{ severity: 'medium', what: 'Bug', where: { file: 'src/a.js', line: 2 } }] }]])
     check('full: the second trial runs after writeDiff', r2.idx(/trial 2: tester$/) > r2.idx(/build r2: diff$/) && r2.idx(/trial 2: tester$/) < r2.idx(/build r2: correctness$/))
     const step = await run(ONE, FC, [[/trial \d+: tester$/, (p, k) => passReport(p, k === 1 ? { steps: [{ id: 'S1', result: 'fail', observed: 'empty', evidence: ['shots/S1.png', 'shots/S1.txt'] }] } : {})]])
@@ -4024,6 +4081,8 @@ cases_.push(['#164 golden: the ship and plan-draft prompts do not change', async
     const r = await run(ONE, FC, [capRej, [/trial: pictures$/, () => { throw new Error('pics boom /tmp/wt/x GITHUB_TOKEN=abc123') }]], C2)
     const w = r.res.warnings.filter(x => /trial pictures/.test(x))
     check('#164 T-1: the draft stands, the warning has no secret, the limits stay', r.q(1).result === 'build-not-converged' && r.has(/trial: pictures$/) && r.q(1).detail.draft.pr === 100 && /draft PR #100 opened at the round limit/.test(r.q(1).line) && w.length > 0 && w.every(x => !x.includes('abc123')) && JSON.stringify(r.q(1).known_limits) === '["KL-1"]', [r.q(1).result, w, r.q(1).known_limits])
+    const r2 = await run(ONE, FC, [capRej, [/trial: pictures$/, () => { throw new Error('boom') }]], C2)
+    check('#372 draft: a throwing pictures step gives the reason and the hand command', r2.res.warnings.some(x => /^#1 trial pictures: boom\. .*To try again, run: bash '\/tmp\/plugin\/src\/trial\/pictures\.sh' publish '[^']+' 100 --repo 'example\/repo'$/.test(x)), r2.res.warnings)
   }])
   cases_.push(['#164 review fixes: a failed pre-wait re-run', async () => {
     // T-2: no re-run comment before the first wait; the wait has no post time and a later no-run still re-runs.
