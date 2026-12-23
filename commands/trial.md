@@ -217,6 +217,7 @@ a failure (`trial:report`). See `docs/trial.md`, "How a result counts".
 With `--post` and a PR:
 
 1. Run `bash <plugin_root>/src/trial/pictures.sh sweep`.
+   A sweep error is a warning: print its last line and continue with step 2.
 2. Post the trial block as a PR comment (`gh pr comment <p> --body-file <file>`).
    Take the comment id from the end of the URL that `gh pr comment` prints
    (`#issuecomment-<id>`).

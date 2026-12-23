@@ -7,6 +7,8 @@
 # python3 (to write the PNG files).
 # ============================================================================
 set -uo pipefail
+# A Git hook can export these; they would send git init and the Git probe to another repository.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PICS="$ROOT/src/trial/pictures.sh"
@@ -279,6 +281,14 @@ for v in '' a a/b/c -x/y /y x/ 'ex ample/repo' 'example/re;po' $'example/repo\nx
   [ ! -s "$G/log" ] && ok || bad "bad --repo value: no gh call"
 done
 new_case; nogit "$PICS" publish "$R" 12 --repo; last_is "--repo with no value" "PICTURES publish error bad-repo"
+for v in '../x' '.x/y' '_x/y' 'a/..' 'a/.'; do
+  new_case; nogit "$PICS" publish "$R" 12 --repo "$v"; last_is "bad --repo owner or name" "PICTURES publish error bad-repo"
+  [ ! -s "$G/log" ] && ok || bad "bad --repo owner or name: no gh call"
+done
+new_case; seed_assets; nogit "$PICS" delete 13 --repo 'a;b/c'; last_is "delete: bad --repo" "PICTURES delete error bad-repo"
+[ ! -s "$G/log" ] && ok || bad "delete: bad --repo makes no gh call"
+[ "$(wc -l < "$G/assets" | tr -d ' ')" = 3 ] && ok || bad "delete: bad --repo keeps the assets"
+new_case; nogit "$PICS" bogus --repo bad; last_is "unknown command with a bad --repo" "PICTURES bogus error usage"
 new_case; nogit "$PICS" sweep --repo a/b --repo c/d; last_is "--repo twice" "PICTURES sweep error bad-repo"
 [ ! -s "$G/log" ] && ok || bad "--repo: bad values make no gh call"
 # From another Git repository, every pr and release call names the --repo repository.

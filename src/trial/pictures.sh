@@ -42,6 +42,9 @@ END='<!-- /chaos:trial evidence -->'
 finish() { echo "PICTURES ${CMD:-none} $1 $2"; [ "$1" = error ] && exit 1; exit 0; }
 # Read --repo once and keep the other arguments in their order (bash 3.2: no empty-array tricks).
 # A case pattern, not grep: grep reads one line at a time and would accept a value with a newline.
+# The same rule as repoOk() in src/workflows/quest.js (scripts/ci/quest_harness.mjs runs both on one list).
+# A command that is not ours stops here with usage, also when --repo is bad.
+case "$CMD" in publish|delete|sweep) ;; *) CMD="${CMD:-none}"; finish error usage ;; esac
 REPO_ARG=""; HAVE_REPO=0; ARGS=()
 [ $# -gt 0 ] && shift
 while [ $# -gt 0 ]; do
@@ -56,6 +59,9 @@ if [ "$HAVE_REPO" = 1 ]; then
     */*) ;;
     *) finish error bad-repo ;;
   esac
+  # An owner has letters, digits and hyphens only; a name is never . or ..
+  case "${REPO_ARG%%/*}" in *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-]*) finish error bad-repo ;; esac
+  case "${REPO_ARG#*/}" in .|..) finish error bad-repo ;; esac
   export GH_REPO="$REPO_ARG"
 fi
 need_pr() { case "$1" in ''|*[!0-9]*) finish error bad-pr ;; esac; }
@@ -247,5 +253,4 @@ case "$CMD" in
       case "$(gh pr view "$p" --json state --jq .state 2>/dev/null)" in MERGED|CLOSED) delete_matching "^pr$p-[0-9a-f]{7}-" ;; esac
     done
     finish ok swept ;;
-  *) CMD="${CMD:-none}"; finish error usage ;;
 esac
