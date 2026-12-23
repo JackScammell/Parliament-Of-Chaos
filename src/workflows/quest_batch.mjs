@@ -382,10 +382,9 @@ export function nextStep(state) {
     maxAgents,
   })
   const held = []
-  const heldFull = []
   const kept = []
   start.forEach((s, k) => {
-    if (shared.shares[k] === null) { heldFull.push(s); held.push({ n: s.n, line: `#${s.n} → its ${stageName(s)} waits for agents: ${shared.lefts[k]} of ${maxAgents} are free and it needs ${minAgents(s, reserve)}`, entry: s, left: shared.lefts[k] }); return }
+    if (shared.shares[k] === null) { held.push({ n: s.n, line: `#${s.n} → its ${stageName(s)} waits for agents: ${shared.lefts[k]} of ${maxAgents} are free and it needs ${minAgents(s, reserve)}`, entry: s, left: shared.lefts[k] }); return }
     s.budget_share = { usd: leftUsd === null ? null : leftUsd / needing, agents: shared.shares[k], minutes: leftMinutes }
     kept.push(s)
   })
