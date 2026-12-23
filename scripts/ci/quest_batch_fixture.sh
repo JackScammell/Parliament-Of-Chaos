@@ -654,7 +654,7 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const nasty = 'a "b" \'c\' `d` ${x}\n*/ }); process.exit(1) // \u2028'
   const one = { n: 1, start: 'plan', title: nasty, url: 'u1', plan_rev: 2, plan_parts: 3, answers: [{ question: 'q', answer: 'a' }], external: false, accepted_defaults: 2 }
   const two = { n: 2, start: 'plan', title: 'two', url: 'u2', external: true, accepted_defaults: null }
-  const base = (b, issue) => Object.assign({ version: 2, repo: 'o/r', repo_path: '/src/r', base: 'trunk', work_dir: b.work, run_stamp: '20260101T0900', plan_base_sha: H('a'), plugin_root: pluginRoot, charter_raw: CHARTER, contracts: CONTRACTS, ask_early: true, sequential: false, parallel: false, accept_defaults: false, sync_only: false, call_usd: USD, issues: [issue], trial_in: null, sweep: false })
+  const base = (b, issue) => Object.assign({ version: 2, repo: 'o/r', repo_path: '/src/r', base: 'trunk', work_dir: b.work, run_stamp: '20260101T0900', lock_stamp: '20260101T0900', plan_base_sha: H('a'), plugin_root: pluginRoot, charter_raw: CHARTER, contracts: CONTRACTS, ask_early: true, sequential: false, parallel: false, accept_defaults: false, sync_only: false, call_usd: USD, issues: [issue], trial_in: null, sweep: false })
   const issueArgs = o => Object.assign({ plan_comment_ids: [], plan_rev: null, plan_parts: null, branch: null, pr: null, pr_state: null, answers: [], plan_ready: null, base: null, stack_on: null, overlaps: null, fetch_base: false, sync_resolved: [], external: false, accepted_defaults: null, defaults_unconfirmed: false }, o)
   const ONE_ARGS = { n: 1, title: nasty, url: 'u1', plan_rev: 2, plan_parts: 3, answers: one.answers, accepted_defaults: 2 }
 
@@ -807,6 +807,8 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
   const ra = rl.status === 0 ? await argsOf(rl.out.launcher) : {}
   const wantRl = Object.assign(base(e, issueArgs({ n: 5, title: '', url: '', accepted_defaults: 0, answers: [five[0].answers[0], { id: 'Q1', question: 'Which?', answer: 'this' }], plan_ready: { files: ['a.js'], kind: 'code', questions: qs, plan_sha: H('c') } })), { run_stamp: '20260101T1000', accept_defaults: true, stop_after: 'plan', used: { quest: { calls: 12, usd: 3, minutes: 0 }, run: { calls: 12, usd: 3, minutes: 60 } }, budget_share: { usd: 57, agents: 288, minutes: 180 }, batch_branches: [] })
   check('relaunch defaults: the args, with the time from the first start of the batch', same(ra, wantRl), [rl, diff(ra, wantRl)])
+  // #376: lock_stamp is the run-1 stamp in every workflow (the text of the lock); a relaunch has a new run_stamp and keeps it.
+  check('relaunch: lock_stamp keeps the run-1 stamp while run_stamp is new', ra.run_stamp === '20260101T1000' && ra.lock_stamp === '20260101T0900', [ra.run_stamp, ra.lock_stamp])
   check('relaunch: after it, start works and nothing more starts', e.start().status === 0 && e.load().flows.length === 2)
   e.record(5, planRes(5, [55], { calls: 1, usd: 1, minutes: 2 }))
   const later = e.start()
