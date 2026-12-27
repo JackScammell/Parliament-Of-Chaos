@@ -4,6 +4,9 @@ Unit tests for enhanced Parliament of Chaos features.
 
 import unittest
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import shutil
 from pathlib import Path
@@ -267,6 +270,26 @@ class TestConstraints(unittest.TestCase):
         is_valid, violations = validator.validate_debate_config(5)
         self.assertFalse(is_valid)  # Exceeds max_rounds
 
+    def test_load_utf8_constraint_file_under_ascii_locale(self):
+        """A UTF-8 constraint file loads the same when the system encoding is not UTF-8."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = Path(d) / "c.yaml"
+        path.write_bytes('constraints:\n  disallowed_patterns: ["caf\u00e9"]\n'.encode("utf-8"))
+        # A child process, because the default encoding of open() is fixed when Python starts.
+        code = (
+            "import sys\n"
+            "from reference.deliberation.constraints import ConstraintLoader\n"
+            "print(ascii(ConstraintLoader().load_from_file(sys.argv[1]).disallowed_patterns[0]))\n"
+        )
+        child = subprocess.run(
+            [sys.executable, "-c", code, str(path)],
+            cwd=Path(__file__).resolve().parents[2],
+            env=dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0"),
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        self.assertEqual(child.stdout.strip(), "'caf\\xe9'", child.stderr)
+
 
 class TestGovernance(unittest.TestCase):
     """Test governance and voting features."""
@@ -408,6 +431,20 @@ class TestSessionManagement(unittest.TestCase):
         # Create chained session
         session2 = manager.create_session("session-2", previous_sessions=["session-1"])
         self.assertIn("session-1", session2.previous_sessions)
+
+    def test_session_non_ascii_round_trip(self):
+        """A session with non-ASCII text is saved as UTF-8 and reads back the same."""
+        summary = "caf\u00e9 \u201cok\u201d"
+        manager = SessionManager(self.temp_dir)
+        manager.create_session("s-utf8")
+        self.assertTrue(manager.update_session(context={}, conflicts=[], summary=summary))
+
+        loaded = manager.load_session("s-utf8")
+        self.assertEqual(loaded.session_summaries["s-utf8"], summary)
+        files = list(Path(self.temp_dir).rglob("*.json"))
+        self.assertGreater(len(files), 0)
+        for file in files:
+            file.read_bytes().decode("utf-8")
 
 
 class TestSelfImprovement(unittest.TestCase):

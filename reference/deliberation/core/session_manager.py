@@ -122,7 +122,7 @@ class SessionManager:
         if not session_file.exists():
             return None
         
-        with open(session_file, 'r') as f:
+        with open(session_file, 'r', encoding="utf-8") as f:
             data = json.load(f)
         
         return SessionState(**data)
@@ -136,7 +136,7 @@ class SessionManager:
         """
         session_file = self.session_path / f"{session.session_id}.json"
         
-        with open(session_file, 'w') as f:
+        with open(session_file, 'w', encoding="utf-8") as f:
             json.dump(session.model_dump(), f, indent=2)
         
         # Save context manager state if available
@@ -168,7 +168,7 @@ class SessionManager:
             "current_round": self.context_manager._current_round
         }
         
-        with open(context_file, 'w') as f:
+        with open(context_file, 'w', encoding="utf-8") as f:
             json.dump(context_data, f, indent=2)
     
     def _load_context_manager_state(self, session_id: str):
@@ -187,7 +187,7 @@ class SessionManager:
         if not self.context_manager:
             self.context_manager = ContextManager()
         
-        with open(context_file, 'r') as f:
+        with open(context_file, 'r', encoding="utf-8") as f:
             context_data = json.load(f)
         
         # Restore historical summaries

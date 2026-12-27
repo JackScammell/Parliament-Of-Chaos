@@ -29,7 +29,7 @@ class SelfImprovementEngine:
     def _load_strategies(self):
         """Load existing meta-learning strategies."""
         for strategy_file in self.learning_path.glob("*.json"):
-            with open(strategy_file, 'r') as f:
+            with open(strategy_file, 'r', encoding="utf-8") as f:
                 data = json.load(f)
                 strategy = MetaLearning(**data)
                 self.strategies[strategy.strategy_id] = strategy
@@ -139,7 +139,7 @@ class SelfImprovementEngine:
             strategy: Meta-learning strategy
         """
         strategy_file = self.learning_path / f"{strategy.strategy_id}.json"
-        with open(strategy_file, 'w') as f:
+        with open(strategy_file, 'w', encoding="utf-8") as f:
             json.dump(strategy.model_dump(), f, indent=2)
     
     def get_learning_summary(self) -> Dict:

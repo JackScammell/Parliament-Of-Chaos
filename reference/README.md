@@ -37,6 +37,11 @@ pip install -r reference/requirements.txt pytest
 python -m pytest reference/tests/ -q   # from the repository root
 ```
 
+Every text `open()` under `reference/` passes `encoding="utf-8"`.
+`reference/tests/test_open_encoding.py` fails on a call with no `encoding` in
+`deliberation/`, `examples/` and `tests/`. An accepted exception goes into the
+`ALLOWED` set of that file, with its reason.
+
 Dependencies: see `requirements.txt` in this directory. `pytest` is needed to
 run the tests. `sentence-transformers` is an **optional** extra used by
 `deliberation/core/vector_memory.py`; without it, vector memory falls back to a
