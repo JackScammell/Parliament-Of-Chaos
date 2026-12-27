@@ -19,6 +19,20 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      description: The system that Claude Code runs on. If you are not sure whether Git for Windows (Git Bash) is installed, choose "Other or not sure".
+      options:
+        - macOS
+        - Linux (not WSL)
+        - Windows, with Git for Windows (Git Bash)
+        - Windows, without Git for Windows
+        - Windows Subsystem for Linux (WSL)
+        - 'Other or not sure (say which under "What happened")'
+    validations:
+      required: true
+  - type: dropdown
     id: area
     attributes:
       label: Area
@@ -36,7 +50,7 @@ body:
     id: what-happened
     attributes:
       label: What happened
-      description: What you ran, what you expected, and what you got. Paste exact output in a code block.
+      description: What you ran, what you expected, and what you got. Paste exact output in a code block. Replace your user name in paths with `<name>`.
     validations:
       required: true
   - type: textarea
