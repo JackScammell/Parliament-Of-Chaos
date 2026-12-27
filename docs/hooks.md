@@ -454,7 +454,7 @@ Hook scripts live in `src/hooks/` (so they survive plugin cache refreshes). As o
 | `name_session.sh` | `src/hooks/` | Session names: the terminal tab name, and the `--set` and `--clear` calls of `/chaos:quest` (see "Session names") |
 | `name_session_tool.sh` | `src/hooks/` | The `PostToolUse` entry for session names: exits at once when no quest is running |
 | `_session_dir.sh` | `src/hooks/` | Sourced by both session-name scripts: the one rule for the state folder (not executable) |
-| `_paths.sh` | `src/hooks/` | Sourced by `_common.sh`: the test for an absolute path, also a drive-letter path on Git Bash (not executable) |
+| `_paths.sh` | `src/hooks/` | Sourced by `_common.sh`, `_session_dir.sh` and `name_session.sh`: the test for an absolute path, also a drive-letter path on Git Bash (not executable) |
 | `log_debate_completion.sh` | `src/hooks/` | Debate completion logging — wired as `deliberation-conductor`'s agent-level Stop hook |
 
 Before v1.9.0 these were separate scripts (`log_agent_activity.sh`, `handle_stop_failure.sh`, `handle_post_compact.sh`, `handle_instructions_loaded.sh`). They have been removed; add a new logged event by adding a case to `log_event.sh`.
@@ -512,7 +512,7 @@ The first words of a request can reach the tab title, and a terminal such as cmu
 
 ### State folder
 
-State is in `<base>/session-name/`, where `<base>` is `CLAUDE_PLUGIN_DATA`, else `$CLAUDE_PROJECT_DIR/.project-files/.telemetry`. With neither, no file is written and the quest stage relay is off. Hook mode writes `<session id>.json`. The quest command writes `<session id>.relay.json`. The file holds the name (which can hold up to 5 plain words of a request, see "Privacy"), the stage and the stage files. It never holds the full prompt. The data folder must exist: the scripts create only the last folder, `session-name`, and refuse a symlink there or a folder that another user owns. A file older than 12 hours is ignored and removed. The state folder is private (mode 700).
+State is in `<base>/session-name/`, where `<base>` is `CLAUDE_PLUGIN_DATA`, else `$CLAUDE_PROJECT_DIR/.project-files/.telemetry`. The base must be an absolute path with no `..`; on Git Bash a drive-letter path (`C:/...` or `C:\...`) is absolute. With neither, no file is written and the quest stage relay is off. Hook mode writes `<session id>.json`. The quest command writes `<session id>.relay.json`. The file holds the name (which can hold up to 5 plain words of a request, see "Privacy"), the stage and the stage files. It never holds the full prompt. The data folder must exist: the scripts create only the last folder, `session-name`, and refuse a symlink there or a folder that another user owns. A file older than 12 hours is ignored and removed. The state folder is private (mode 700).
 
 `PostToolUse` runs on every `Bash` call, so `name_session_tool.sh` exits after one shell glob when the folder holds no `*.relay.json` file. It reads no stdin and runs no `jq` and no `git`.
 
