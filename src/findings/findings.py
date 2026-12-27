@@ -112,6 +112,8 @@ def report_path(root, parts, name, sep=os.sep):
 def cmd_name(a):
     today = check_date(a.today) if a.today else utc_today()
     need(a.root and os.path.isdir(a.root), "bad --root")
+    # On Windows "C:" is the current folder of that drive, but "C:/docs" is at its top.
+    need(os.name != "nt" or not re.fullmatch(r"[A-Za-z]:", a.root), "bad --root")
     d = a.dir.replace("\\", "/")
     parts = [p for p in d.split("/") if p not in ("", ".")]
     need(parts and not d.startswith("/")

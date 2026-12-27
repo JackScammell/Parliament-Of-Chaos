@@ -244,6 +244,10 @@ for args, kw, want in (
         (("/r/a\\b", ["docs", "findings"], "x.md"), {"sep": "/"}, "/r/a\\b/docs/findings/x.md")):
     got = findings.report_path(*args, **kw) if hasattr(findings, "report_path") else "no report_path"
     check("report_path %r" % (args,), got == want, got)
+if os.name == "nt":
+    drive = os.path.splitdrive(os.getcwd())[0]
+    code, out, err = name("x", root_=drive)
+    check("name: a bare drive as --root refused", code == 2 and out == "" and "bad --root" in err, (code, out, err))
 p = subprocess.run([sys.executable, "-W", "error", "-c", "import ast, sys\nwith open(sys.argv[1], encoding='utf-8') as f: ast.parse(f.read())", PY], capture_output=True, text=True)
 check("findings.py: no invalid escape", p.returncode == 0 and p.stdout + p.stderr == "", p.stderr)
 S = tmp(); out_ = tmp()
