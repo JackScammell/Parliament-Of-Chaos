@@ -47,7 +47,7 @@ Closes the `feedback_hooks_location.md` footgun — if a hook script has drifted
 - Each hook wired in `hooks/hooks.json` must resolve to an existing file under `src/hooks/`
 - Each hook script must be executable
 - Each hook script must have a valid shebang (`#!/usr/bin/env bash` or language-appropriate)
-- `_common.sh` must be sourced correctly
+- `_common.sh` must be sourced correctly, and `src/hooks/_paths.sh`, which it sources, must exist (without that file the log hooks exit with no message)
 - `CLAUDE_PLUGIN_DATA` fallback must be present in scripts that log — check for the pattern `${CLAUDE_PLUGIN_DATA:-`
 
 ### Hook-config resilience (Claude Code v2.1.121 / v2.1.122)
@@ -210,10 +210,11 @@ to see if any auto-installed companions can be removed cleanly.
 OK   — ${CLAUDE_PLUGIN_DATA} = /Users/jack/Library/Claude/plugin-data/chaos (writable)
 OK   — .project-files/.telemetry/ is gitignored
 
-## Hook scripts (2 wired in hooks/hooks.json; _common.sh sourced, log_debate_completion.sh agent-level)
+## Hook scripts (2 wired in hooks/hooks.json; _common.sh and _paths.sh sourced, log_debate_completion.sh agent-level)
 OK   — src/hooks/log_event.sh (executable, valid shebang)
 OK   — src/hooks/notify_teams.sh (executable, valid shebang)
 OK   — src/hooks/_common.sh (not directly wired; sourced by others)
+OK   — src/hooks/_paths.sh (not directly wired; sourced by _common.sh)
 OK   — src/hooks/log_debate_completion.sh (executable, valid shebang)
 FAIL — src/hooks/log_event.sh does not contain CLAUDE_PLUGIN_DATA fallback pattern
        expected: ${CLAUDE_PLUGIN_DATA:-...}

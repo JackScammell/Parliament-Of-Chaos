@@ -21,6 +21,8 @@
 #     class — reached one line at a time as readily as in one burst)
 #   - degraded environment: an UNWRITABLE data dir must not turn telemetry
 #     failure into session noise
+#   - drive-letter project folders (#395): accepted on Git Bash, refused on other
+#     systems, for log_event.sh and log_debate_completion.sh
 #
 # Also covers src/hooks/notify_teams.sh, with `curl` replaced by a stub on
 # PATH — this suite makes NO network calls of any kind, and must not start.
@@ -451,6 +453,132 @@ at_case "escaped-key" \
   "$(printf '{"hook_event_name":"SubagentStart","session_id":"fixture-session","cwd":%s,"agent_id":"afixture0agent1","agent_typ\\u0065":"chaos:fixture-agent"}' "$(jq -n --arg c "$REPO_ROOT" '$c')")" \
   '(has("agent_type") | not) and .agent_id == "afixture0agent1"'
 
+# --- Drive-letter project folders (#395) ------------------------------------
+# On Windows the project folder is C:/... (CLAUDE_PROJECT_DIR) or C:\... (payload
+# cwd). The hook must accept both on Git Bash, and must still refuse C:/... on
+# other systems, where it is a relative path. OSTYPE is given in the environment
+# to reach both branches on every system: bash keeps an OSTYPE that it inherits.
+kept="$(env -i OSTYPE=msys "$BASH" -c 'echo "$OSTYPE"' 2>/dev/null)" || kept=""
+if [ "$kept" = "msys" ]; then
+  pass "bash keeps an inherited OSTYPE"
+else
+  fail "bash does not keep an inherited OSTYPE (got '$kept'): the drive-letter cases below prove nothing"
+fi
+
+DRV_CWD="$BASE_TMP/drv"
+mkdir -p "$DRV_CWD"
+# drive_form <posix path under BASE_TMP>: print its C:/... form. On Git Bash it is
+# the real path. On other systems C: is a symlink in DRV_CWD to BASE_TMP, so the
+# value names the same folder, but only while DRV_CWD is the current folder.
+drive_form() {
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) cygpath -m "$1" ;;
+    *) [ -L "$DRV_CWD/C:" ] || ln -s "$BASE_TMP" "$DRV_CWD/C:"
+       printf 'C:%s\n' "${1#"$BASE_TMP"}" ;;
+  esac
+}
+
+# drv_case <label> <OSTYPE> <CLAUDE_PROJECT_DIR> <payload cwd> <exit code> <records>
+#          [folder] [script]
+# "-" leaves a value out. With [folder], CLAUDE_PLUGIN_DATA is not set and the
+# records are looked for under that folder. The payload is built with printf,
+# because Git Bash rewrites a path that is given to jq.exe as an argument (#438).
+drv_case() {
+  local label="drive-path $1" ostype="$2" proj="$3" cwd="$4" want_rc="$5" want_n="$6"
+  local folder="${7:-}" script="${8:-$LOG_EVENT}" dir out rc n payload log
+  local -a envs
+  dir="$BASE_TMP/DrivePath-$1-$ostype"
+  out="$dir.out"
+  mkdir -p "$dir"
+  payload='{"hook_event_name":"SessionStart","session_id":"fixture-session","source":"startup"'
+  [ "$cwd" = "-" ] || payload="$payload,\"cwd\":\"${cwd//\\/\\\\}\""
+  payload="$payload}"
+  envs=(env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_DATA -u OSTYPE)
+  [ "$ostype" = "-" ] || envs+=("OSTYPE=$ostype")
+  [ "$proj" = "-" ] || envs+=("CLAUDE_PROJECT_DIR=$proj")
+  if [ -n "$folder" ]; then dir="$folder"; else envs+=("CLAUDE_PLUGIN_DATA=$dir"); fi
+  cd "$DRV_CWD"
+  set +e
+  printf '%s' "$payload" | "${envs[@]}" bash "$script" >"$out" 2>&1
+  rc=$?
+  set -e
+  cd "$REPO_ROOT"
+  assert_output_silent "$label ($ostype)" "$out" || true
+  [ "$rc" -eq "$want_rc" ] || { fail "$label ($ostype): log_event.sh exited $rc, expected $want_rc"; return 0; }
+  if [ "$want_n" -eq 0 ]; then
+    n="$(find "$dir" -type f | wc -l | tr -d ' ')"
+  else
+    log="$dir/agent-logs/activity.jsonl"
+    n=0
+    if jq -e '.type == "heartbeat"' "$log" >/dev/null 2>&1; then n="$(wc -l < "$log" | tr -d ' ')"; fi
+  fi
+  if [ "$n" -eq "$want_n" ]; then
+    pass "$label ($ostype): exit $rc, $n record(s)"
+  else
+    fail "$label ($ostype): found $n record(s) or file(s), expected $want_n"
+  fi
+}
+
+mkdir -p "$BASE_TMP/fixture/proj" "$BASE_TMP/fallback" "$BASE_TMP/nohelper/src"
+drv_fwd="$(drive_form "$BASE_TMP/fixture/proj")"
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) drv_back="$(cygpath -w "$BASE_TMP/fixture/proj")" ;;
+  *) drv_back='C:\fixture\proj' ;;
+esac
+drv_case "forward" msys "$drv_fwd" - 0 1
+drv_case "backslash-cwd" msys - "$drv_back" 0 1
+# The one case with no CLAUDE_PLUGIN_DATA: the record goes under the project folder.
+drv_case "fallback" msys "$(drive_form "$BASE_TMP/fallback")" - 0 1 \
+  "$BASE_TMP/fallback/.project-files/.telemetry"
+drv_case "not-msys" linux-gnu "$drv_fwd" - 1 0
+drv_case "relative" msys "fixture/proj" - 1 0
+drv_case "relative" linux-gnu "fixture/proj" - 1 0
+drv_case "drive-relative" msys "C:foo" - 1 0
+drv_case "dotdot" msys 'C:\a\..\b' - 1 0
+drv_case "no-folder" msys - "" 0 0
+# A broken install without _paths.sh: silent, and no record.
+cp -R "$REPO_ROOT/src/hooks" "$BASE_TMP/nohelper/src/hooks"
+rm -f "$BASE_TMP/nohelper/src/hooks/_paths.sh"
+drv_case "helper-missing" - "$BASE_TMP/fixture/proj" - 0 0 "" "$BASE_TMP/nohelper/src/hooks/log_event.sh"
+
+# The second script that sources _common.sh. Its record spans several lines, so it is
+# parsed, not counted.
+debate_dir="$BASE_TMP/DrivePath-debate"
+mkdir -p "$debate_dir"
+debate_rc=0
+cd "$DRV_CWD"
+printf '%s' '{"hook_event_name":"Stop","session_id":"fixture-session"}' \
+  | env OSTYPE=msys "CLAUDE_PROJECT_DIR=$drv_fwd" "CLAUDE_PLUGIN_DATA=$debate_dir" \
+    bash "$REPO_ROOT/src/hooks/log_debate_completion.sh" >"$debate_dir.out" 2>&1 || debate_rc=$?
+cd "$REPO_ROOT"
+assert_output_silent "drive-path debate-completion (msys)" "$debate_dir.out" || true
+if [ "$debate_rc" -eq 0 ] && jq -e '.type == "debate_completion" and .session == "fixture-session"' \
+     "$debate_dir/debate-logs/completions.jsonl" >/dev/null 2>&1; then
+  pass "drive-path debate-completion (msys): exit 0, 1 record"
+else
+  fail "drive-path debate-completion (msys): exit $debate_rc, or no debate_completion record"
+fi
+
+# hook_abs_path itself: one digit for each input, 0 = absolute, 1 = refused.
+paths_table() {
+  local ostype="$1" want="$2" got
+  got="$(
+    OSTYPE="$ostype"
+    # shellcheck source=../../src/hooks/_paths.sh
+    . "$REPO_ROOT/src/hooks/_paths.sh" 2>/dev/null || exit 0
+    for p in 'C:/x' 'C:\x' 'c:/x' 'C:foo' 'C:' '1:/x' 'CC:/x' '\\server\share' 'rel/x' '/x' '//server/share'; do
+      if hook_abs_path "$p"; then printf 0; else printf 1; fi
+    done
+  )"
+  if [ "$got" = "$want" ]; then
+    pass "hook_abs_path table ($ostype)"
+  else
+    fail "hook_abs_path table ($ostype): got '$got', expected '$want'"
+  fi
+}
+paths_table msys 00011111100
+paths_table linux-gnu 11111111100
+
 # --- Allowlist rejection: unknown event writes nothing, exits 0 -------------
 reject_dir="$BASE_TMP/RejectUnknown"
 mkdir -p "$reject_dir"
@@ -765,11 +893,11 @@ if [ "$SKIPPED" -gt 0 ]; then
   echo "hook-fixture: PASSED WITH SKIPS — $SKIPPED case group(s) NOT run: $SKIP_LABELS" \
        "(see the SKIP line(s) above for why). Everything that ran passed:" \
        "${#EVENTS[@]} events, allowlist rejection, rotation, permissions, output silence on" \
-       "healthy paths, session names. This is NOT full coverage; CI (ubuntu-latest, non-root, no .env)" \
+       "healthy paths, drive-letter project folders, session names. This is NOT full coverage; CI (ubuntu-latest, non-root, no .env)" \
        "runs every case group."
   exit 0
 fi
 echo "hook-fixture: PASSED (${#EVENTS[@]} events, allowlist rejection, rotation, permissions," \
      "silent output on healthy paths and <= ${MAX_HOOK_OUTPUT_BYTES}B on degraded ones," \
-     "unwritable-dir degradation, notify_teams via stubbed curl incl. curl invocation shape," \
+     "unwritable-dir degradation, drive-letter project folders, notify_teams via stubbed curl incl. curl invocation shape," \
      "session names via session_name_fixture.sh; 0 skipped)"
