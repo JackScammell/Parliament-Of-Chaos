@@ -72,7 +72,8 @@ class TestOpenEncoding(unittest.TestCase):
             "open(p, 'r', -1, None)", "p.read_text(None)", "p.write_text(s)"])
         good = "\n".join([
             "open(p, 'rb')", "open(p, 'r', encoding='utf-8')", "open(p, 'r', -1, 'utf-8')",
-            "p.read_text('utf-8')", "p.write_text(s, 'utf-8')", "os.open(p, 0)", "gzip.open(p)", "open(p, mode='wb')"])
+            "p.read_text('utf-8')", "p.write_text(s, 'utf-8')",
+            "os.open(p, 0)", "gzip.open(p)", "open(p, mode='wb')"])
         self.assertEqual(len(offenders(bad, "bad.py")), 8)
         self.assertEqual(offenders(good, "good.py"), [])
 
