@@ -103,7 +103,7 @@ check("collision excluded", o and o["skipped"]["out_of_scope"] >= 1, o)
 proj = home("p2b")
 put(proj, "C--work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "no, the widget cache is wrong", cwd="C:/work/demo")])
 wt_drive = os.path.join(work, "wt-drive.txt")
-open(wt_drive, "w").write("C:/work/demo\n")
+open(wt_drive, "wb").write(b"C:/work/demo\r\n")  # CRLF, as a text-mode write on Windows gives
 wt_rel = os.path.join(work, "wt-rel.txt")
 open(wt_rel, "w").write("relative/path\nC:relative\n")
 for cmd in (["search", "--subject", "widget cache"], ["corrections", "--until", "2026-12-02"]):
