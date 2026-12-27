@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of src/notes/notes_checklist.py (#229). Run by notes_checklist_fixture.sh: notes_checklist_tests.py ROOT."""
 
+import io
 import json
 import os
 import re
@@ -307,12 +308,12 @@ check("quest-input: an already raised id is left out", len(o4["items"]) == 1 and
 script = os.path.join(root, "src", "notes", "notes_checklist.py")
 
 
-def run_cli(data):
+def run_cli(data, text=True, env=None):
     with tempfile.TemporaryDirectory() as d:
         f = os.path.join(d, "in.json")
         with open(f, "w") as fh:
             fh.write(data if isinstance(data, str) else json.dumps(data))
-        return subprocess.run([sys.executable, script, "--in", f], capture_output=True, text=True)
+        return subprocess.run([sys.executable, script, "--in", f], capture_output=True, text=text, env=env)
 
 
 r = run_cli(base(reviews=[review(1, rowl)]))
@@ -321,6 +322,28 @@ r = run_cli("[1]")
 check("cli-bad-input: a non-object gives exit 2", r.returncode == 2, r.returncode)
 r = run_cli(base(round_regex="("))
 check("cli-bad-regex: a regex that does not compile gives exit 2", r.returncode == 2, (r.returncode, r.stderr))
+
+# A cp1252 stdout (a Windows pipe) must still give UTF-8 JSON (#450)
+E1252 = dict(os.environ, PYTHONIOENCODING="cp1252:strict")
+p = subprocess.run([sys.executable, "-c", "import sys; print(sys.stdout.encoding, sys.stdin.encoding)"], capture_output=True, env=E1252)
+check("cli-cp1252-stdout: the child really has a cp1252 stdout", p.stdout.split() == [b"cp1252", b"cp1252"], p.stdout)
+r = run_cli(base(followups=[dict(fm, severity="low", ticked=True, what="Fix the thing, ask @bob")]), text=False, env=E1252)
+body = json.loads(r.stdout.decode("utf-8"))["body"] if r.returncode == 0 else ""
+check("cli-cp1252-stdout: exit 0, UTF-8 JSON, and the mention stays broken", r.returncode == 0 and "@\u200bbob" in body and "@bob" not in body, r.stderr)
+check("cli-cp1252-stdout: no CR byte", r.returncode == 0 and b"\r" not in r.stdout)
+# An in-process caller with a replaced stdout (no reconfigure) must still work (#450)
+with tempfile.TemporaryDirectory() as d_:
+    f_ = os.path.join(d_, "in.json")
+    with open(f_, "w", encoding="utf-8") as fh:
+        json.dump(base(reviews=[review(1, rowl)]), fh)
+    keep, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        rc = N.main(["--in", f_]); got = sys.stdout.getvalue()
+    except Exception as e:  # a missing guard raises AttributeError here
+        rc, got = None, repr(e)
+    finally:
+        sys.stdout = keep
+check("cli-stringio-stdout: main() works with a replaced stdout", rc == 0 and "action" in json.loads(got), got)
 
 print("notes checklist tests: %s" % ("all passed" if not FAILS else "%d failed" % len(FAILS)))
 sys.exit(1 if FAILS else 0)
