@@ -474,7 +474,19 @@ for name, flag in (("real flag", real_flag), ("no O_NOFOLLOW", 0)):
             os.symlink(target, os.path.join(ld, link))
         check("%s: write_out refuses a symlink" % name, refused(lore.write_out, os.path.join(ld, "out"), "x") and open(target).read() == "keep")
         check("%s: open_lock refuses a symlink" % name, refused(lore.open_lock, os.path.join(ld, "m.json")) and open(target).read() == "keep")
-        check("%s: open_regular refuses a symlink" % name, lore.open_regular(os.path.join(ld, "out")) is None)
+        # The link appears after the first check of open_regular, so the open itself must refuse it.
+        late = os.path.join(ld, "late"); open(late, "w").write("plain"); real_lstat, seen = os.lstat, []
+        def swap_late(path, *a, **k):
+            st = real_lstat(path, *a, **k)
+            if path == late and not seen:
+                seen.append(1); os.remove(late); os.symlink(target, late)
+            return st
+        os.lstat = swap_late
+        try:
+            got = lore.open_regular(late)
+        finally:
+            os.lstat = real_lstat
+        check("%s: open_regular refuses a link that appears after its check" % name, seen and got is None)
     finally:
         lore._ward.NOFOLLOW = real_flag
 proj = home("p0b")
@@ -482,6 +494,12 @@ put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cac
 for name, fn in (("real flag", run), ("no O_NOFOLLOW", run_no_flag)):
     code, so, se = fn("search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--since", "2026-11-01", "--out", os.path.join(ld, "out"))
     check("%s: search refuses a symlinked --out" % name, code == 2 and open(target).read() == "keep", (code, se[-300:]))
+if os.name != "nt":
+    nl = home("plugin-data-no-flag-lock"); nf = ("--repo", "acme/demo", "--data-dir", nl)
+    first = run_no_flag("marker", "set", "--until", "2026-12-04T10:00:00Z", *nf)[0]
+    lk = os.path.join(nl, "reckoning", "acme", "demo.json.lock"); os.remove(lk); os.symlink(target, lk)
+    code, so, se = run_no_flag("marker", "set", "--until", "2026-12-05T10:00:00Z", *nf)
+    check("no O_NOFOLLOW: marker set refuses a symlinked lock file", first == 0 and code == 2 and open(target).read() == "keep", (first, code, se[-300:]))
 shutil.rmtree(os.path.join(data, "reckoning", "acme")); os.symlink(work, os.path.join(data, "reckoning", "acme"))
 check("symlinked folder refused", marker("get")[0] == 2 and marker("set", "--until", "2026-12-05T10:00:00Z")[0] == 2)
 for bad in ("../foo", "./x", "a/..", "a b/c"):

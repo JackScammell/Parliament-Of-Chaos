@@ -89,7 +89,8 @@ def link_like(st):
 def open_nofollow(path, flags, mode=0o600):
     """os.open that does not follow a link at the last part of the path.
     Known limits: the folders above the last part are not checked here, and without
-    O_NOFOLLOW the compare rests on st_dev and st_ino (os.path.samestat)."""
+    O_NOFOLLOW the compare rests on st_dev and st_ino (os.path.samestat).
+    Callers must not pass O_EXCL: the fallback does not keep it."""
     if NOFOLLOW:
         return os.open(path, flags | NOFOLLOW, mode)
     # No O_NOFOLLOW (Windows): check; make a new file with O_EXCL; open a file that exists

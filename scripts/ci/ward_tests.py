@@ -130,6 +130,21 @@ with no_flag():
         raise FileNotFoundError(errno.ENOENT, "made after the check", p)
     with first_lstat(p, other_run): e = open_error(p, os.O_WRONLY | os.O_CREAT)
     check("fallback (d): a plain file that another run made first is opened", e is None, e)
+    # (f) the path names another plain file after the open: only the compare of the two sees it
+    d = fresh(); p = os.path.join(d, "p"); other = os.path.join(d, "other"); open(p, "w").write("old"); open(other, "w").write("other")
+    real_lstat, calls = os.lstat, []
+    def second_differs(path, *a, **k):
+        if path == p:
+            calls.append(1)
+            if len(calls) == 2:
+                return real_lstat(other)
+        return real_lstat(path, *a, **k)
+    os.lstat = second_differs
+    try:
+        e = open_error(p, WRITE)
+    finally:
+        os.lstat = real_lstat
+    check("fallback (f): a path that names another file after the open is refused and nothing is cut", e is not None and e.errno == errno.ELOOP and open(p).read() == "old", e)
     if SYMLINKS:
         # (a) a link to a missing target appears at a new path
         d = fresh(); p = os.path.join(d, "p"); real_ = os.path.join(d, "real")
@@ -287,6 +302,15 @@ if SYMLINKS:
         check("no O_NOFOLLOW: a symlinked lock file is refused", rec(d, "pr:1", [row()])[0] == 2 and store(d) is None and open(real).read() == "keep")
         d = fresh(); real = os.path.join(d, "real.txt"); open(real, "w").write("keep"); os.symlink(real, os.path.join(d, "out.md"))
         check("no O_NOFOLLOW: scrub refuses a symlinked --out", W(d, "scrub", "--in", jf(d, "in.md", "x"), "--out", os.path.join(d, "out.md"))[0] == 2 and open(real).read() == "keep")
+    # The same with the attribute removed: a caller that does not use open_nofollow fails here.
+    d = fresh(); real = os.path.join(d, "real.txt"); open(real, "w").write("keep"); os.symlink(real, os.path.join(d, "out.md"))
+    p = W_no_flag("scrub", "--repo", "o/r", "--in", jf(d, "in.md", "x"), "--out", os.path.join(d, "out.md"))
+    check("attribute removed: scrub refuses a symlinked --out", p.returncode == 2 and open(real).read() == "keep", (p.returncode, p.stderr[-300:]))
+    if fcntl is not None:
+        d = fresh(); os.makedirs(os.path.join(d, "ward", "o"), 0o700); real = os.path.join(d, "real.lock"); open(real, "w").write("keep")
+        os.chmod(os.path.join(d, "ward"), 0o700); os.symlink(real, os.path.join(d, "ward", "o", "r.json.lock"))
+        p = W_no_flag("record", "--repo", "o/r", "--data-dir", d, "--target", "pr:1", "--in", jf(d, "in.json", [row()]), "--visibility", "PRIVATE")
+        check("attribute removed: a symlinked lock file is refused", p.returncode == 2 and "lock file is a symlink" in p.stderr and open(real).read() == "keep", (p.returncode, p.stderr[-300:]))
 d = fresh(); act(d, "pr:1", [row()])
 check("the history folder holds a .gitignore with *", open(os.path.join(d, "ward", ".gitignore")).read() == "*\n")
 d = fresh(); os.makedirs(os.path.join(d, "ward", "o")); badf = os.path.join(d, "ward", "o", "r.json"); open(badf, "w").write("{not json")
