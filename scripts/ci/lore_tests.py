@@ -491,6 +491,7 @@ for name, flag in (("real flag", real_flag), ("no O_NOFOLLOW", 0)):
         lore._ward.NOFOLLOW = real_flag
 proj = home("p0b")
 put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache question")])
+ld = home("links-search"); target = os.path.join(ld, "target"); open(target, "w").write("keep"); os.symlink(target, os.path.join(ld, "out"))
 for name, fn in (("real flag", run), ("no O_NOFOLLOW", run_no_flag)):
     code, so, se = fn("search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--since", "2026-11-01", "--out", os.path.join(ld, "out"))
     check("%s: search refuses a symlinked --out" % name, code == 2 and open(target).read() == "keep", (code, se[-300:]))
