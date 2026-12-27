@@ -128,7 +128,7 @@ Next:
 - git commit -am "v1.14.0: ..."
 - git tag v1.14.0                                   (skip if --tag was used)
 - git push
-- git push --tags
+- git push --tags                                   # only after git push succeeded
 ```
 
 When invoked with `--tag`, the post-conditions block additionally reports:
