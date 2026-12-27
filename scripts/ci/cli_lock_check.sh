@@ -80,7 +80,7 @@ else
   # #429: no control character (a carriage return, a line feed) in a package name or a
   # version. jq.exe ends each line with \r\n and the read loops below remove one \r, so a \r
   # in the data itself must be refused here first.
-  jq -e '[.packages | keys[], (.[] | (.optionalDependencies // {}) | to_entries[] | .key, (.value | tostring))]
+  jq -e '[.packages | keys[], (.[] | (.version // "" | tostring), ((.optionalDependencies // {}) | to_entries[] | .key, (.value | tostring)))]
          | all(explode | all(. >= 32 and . != 127))' "$LOCK" >/dev/null \
     || err "$LOCK has a control character (for example a carriage return) in a package name or a version, or its .packages object does not have the expected shape"
 

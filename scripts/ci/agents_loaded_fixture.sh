@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Parliament of Chaos — fixture for check_agents_loaded.sh (#66).
 # Breaks temp copies on purpose; each break must exit EXACTLY 1 with the named cause.
-# One more case, base-crlf, runs the good copy with a jq that writes CRLF and must pass (#429).
+# Two more cases (#429): base-crlf runs the good copy with a jq that writes CRLF and must pass;
+# cr-name runs it with a fake claude whose report has a carriage return in one agent name.
 set -euo pipefail
 exec 0</dev/null
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
@@ -39,5 +40,14 @@ copy nofm;   edit nofm api-keeper.md '$_ = "" if $. == 1'
              expect nofm 1 "api-keeper.md"
 copy yaml;   edit yaml api-keeper.md 's/^description: >-$/description: [unclosed/'
              expect yaml 1 "no .provides.agents" "api-keeper.md"
+FAKE_CLI="$ROOT/fake-cli"; mkdir -p "$FAKE_CLI"
+printf '#!/usr/bin/env bash\ncat "%s"\n' "$ROOT/report.json" > "$FAKE_CLI/claude"; chmod +x "$FAKE_CLI/claude"
+report() { # report <text after the first agent name>: the report of a good load, as JSON
+  for f in "$REPO"/agents/*.md; do f="${f##*/}"; echo "chaos:${f%.md}"; done \
+    | jq -Rn --arg t "$1" '[inputs | rtrimstr("\r")] | .[0] += $t | {success: true, provides: {agents: .}}' > "$ROOT/report.json"; }
+copy cr-name; report ""
+             PATH="$FAKE_CLI:$PATH" expect cr-name 0 "agents loaded = agents/*.md"
+             report $'\r'
+             PATH="$FAKE_CLI:$PATH" expect cr-name 1 "control character"
 [ "$FAILS" -eq 0 ] || { echo "agents-loaded fixture: FAILED ($FAILS)" >&2; exit 1; }
 echo "agents-loaded fixture: PASSED"

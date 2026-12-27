@@ -124,8 +124,8 @@ report has no agent list. Measured: 2.1.323 has no agent list and 2.1.326 has on
 2.1.325 were not measured.
 
 **`jq` on Windows.** The official `jq.exe` ends each output line with CRLF. A script in
-`scripts/ci` that reads a list from `jq -r` (a `read` loop, `sort`, `comm`) removes the
-carriage return: `v="${v%$'\r'}"` in a loop, or `| tr -d '\r'` in a pipe. Where the list
+`scripts/ci` that reads a list from `jq -r` (a `read` loop, `sort`, `comm`) and compares or
+reuses the values removes the carriage return: `v="${v%$'\r'}"` in a loop, or `| tr -d '\r'` in a pipe. Where the list
 comes from a file that is checked for safety, a `jq -e` test refuses a control character in
 the data first (see `cli_lock_check.sh`). A single value read with `$(jq -r …)` needs
 nothing: Git Bash drops the final CRLF.

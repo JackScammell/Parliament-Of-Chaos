@@ -65,6 +65,7 @@
 #   crlf-jq-drift    optdep-drift; the message has no CR        -> FAIL
 #   crlf-jq-extra    two extra packages; the name has no CR     -> FAIL
 #   cr-spec          a carriage return in a version             -> FAIL
+#   lf-version       a line feed at the end of a package version -> FAIL
 #   cr-key           a package key that is a carriage return    -> FAIL
 #   lf-key           a package key that is a line feed          -> FAIL
 # ============================================================================
@@ -227,6 +228,8 @@ d="$(new_case crlf-jq-extra)"; edit "$d/package-lock.json" '.packages["node_modu
 # A control character in the data itself, with the real jq.
 d="$(new_case cr-spec)";      edit "$d/package-lock.json" '.packages[$k].optionalDependencies[$n] = ($p + "\r")' --arg k "$K_MAIN" --arg n "$MAIN-linux-arm64" --arg p "$PIN"
                               expect cr-spec "$d" 1 "control character"
+d="$(new_case lf-version)";   edit "$d/package-lock.json" '.packages[$k].version = ($p + "\n")' --arg k "$K_X64" --arg p "$PIN"
+                              expect lf-version "$d" 1 "control character"
 d="$(new_case cr-key)";       edit "$d/package-lock.json" '.packages["\r"] = {}'
                               expect cr-key "$d" 1 "control character"
 d="$(new_case lf-key)";       edit "$d/package-lock.json" '.packages["\n"] = {}'
