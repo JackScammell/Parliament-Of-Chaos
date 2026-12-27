@@ -31,6 +31,8 @@
 #     have "optional": true, and have non-empty "os" and "cpu" lists that
 #     leave out the runner (linux + x64) with no negated ("!") value, so
 #     npm ci never downloads it;
+#   - a package name or a version in the lockfile has a control character, or
+#     the "packages" object does not have the expected shape;
 #   - the lockfile has any package entry other than the main package and the
 #     platform packages in its optionalDependencies;
 #   - install-cjs.sha256 (the reviewed hash of the setup script) is missing,
@@ -75,6 +77,13 @@ if ! jq -e . "$PKG" >/dev/null 2>&1; then
 elif ! jq -e . "$LOCK" >/dev/null 2>&1; then
   err "$LOCK is missing or is not valid JSON"
 else
+  # #429: no control character (a carriage return, a line feed) in a package name or a
+  # version. jq.exe ends each line with \r\n and the read loops below remove one \r, so a \r
+  # in the data itself must be refused here first.
+  jq -e '[.packages | keys[], (.[] | (.version // "" | tostring), ((.optionalDependencies // {}) | to_entries[] | .key, (.value | tostring)))]
+         | all(explode | all(. >= 32 and . != 127))' "$LOCK" >/dev/null \
+    || err "$LOCK has a control character (for example a carriage return) in a package name or a version, or its .packages object does not have the expected shape"
+
   dep="$(jq -r --arg m "$MAIN" '.dependencies[$m] // "(missing)"' "$PKG")"
   [ "$dep" = "$WANT" ] || err "$PKG pins $MAIN at '$dep'; the Gate pin is '$WANT' (exact version, no range)"
 
@@ -145,6 +154,7 @@ else
         '.packages[$k].optionalDependencies | has($r)' "$LOCK" >/dev/null \
         || err "$LOCK entry $MAIN does not list $RUNNER_PLATFORM in its optionalDependencies"
       while IFS=$'\t' read -r name spec; do
+        spec="${spec%$'\r'}"
         [ -n "$name" ] || continue
         case "$name" in
           "$MAIN-"?*) ;;
@@ -166,6 +176,7 @@ else
   # No other package may be in the lockfile: npm ci would install it unchecked.
   while IFS= read -r extra; do
     [ -n "$extra" ] || continue
+    extra="${extra%$'\r'}"
     err "$LOCK has an entry '$extra' that is not $MAIN or one of its platform packages"
   done < <(jq -r --arg m "$MAIN" \
     '(.packages["node_modules/" + $m].optionalDependencies // {} | keys

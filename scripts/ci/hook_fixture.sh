@@ -225,7 +225,7 @@ extra_assertion() {
 # (while-read loop, not mapfile: macOS system bash 3.2 lacks mapfile and this
 # script is dual-use for local runs)
 EVENTS=()
-while IFS= read -r e; do EVENTS+=("$e"); done < <(jq -r '
+while IFS= read -r e; do e="${e%$'\r'}"; EVENTS+=("$e"); done < <(jq -r '
   .hooks | to_entries[]
   | select([.value[].hooks[].command] | any(contains("log_event.sh")))
   | .key' "$HOOKS_JSON")
