@@ -40,11 +40,9 @@ def offenders(source, path):
         else:
             continue
         if message is None:
-            named = any(
-                k.arg == "encoding"
-                and not (isinstance(k.value, ast.Constant) and k.value.value is None)
-                for k in node.keywords)
-            if named or len(node.args) > encoding_at:
+            given = [k.value for k in node.keywords if k.arg == "encoding"]
+            given += node.args[encoding_at:encoding_at + 1]
+            if any(not (isinstance(v, ast.Constant) and v.value is None) for v in given):
                 continue
             message = "%s() without encoding=" % kind
         out.append((path, node.lineno, ast.get_source_segment(source, node), message))
@@ -70,11 +68,12 @@ class TestOpenEncoding(unittest.TestCase):
     def test_checker_finds_bad_calls_only(self):
         """The checker reports the bad calls and accepts the good ones."""
         bad = "\n".join([
-            "open(p)", "open(p, 'w')", "open(p, m)", "p.read_text()", "open(p, encoding=None)"])
+            "open(p)", "open(p, 'w')", "open(p, m)", "p.read_text()", "open(p, encoding=None)",
+            "open(p, 'r', -1, None)", "p.read_text(None)", "p.write_text(s)"])
         good = "\n".join([
             "open(p, 'rb')", "open(p, 'r', encoding='utf-8')", "open(p, 'r', -1, 'utf-8')",
-            "p.read_text('utf-8')", "os.open(p, 0)", "gzip.open(p)", "open(p, mode='wb')"])
-        self.assertEqual(len(offenders(bad, "bad.py")), 5)
+            "p.read_text('utf-8')", "p.write_text(s, 'utf-8')", "os.open(p, 0)", "gzip.open(p)", "open(p, mode='wb')"])
+        self.assertEqual(len(offenders(bad, "bad.py")), 8)
         self.assertEqual(offenders(good, "good.py"), [])
 
 
