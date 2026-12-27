@@ -330,7 +330,7 @@ check("cli-cp1252-stdout: the child really has a cp1252 stdout", p.stdout.split(
 r = run_cli(base(followups=[dict(fm, severity="low", ticked=True, what="Fix the thing, ask @bob")]), text=False, env=E1252)
 body = json.loads(r.stdout.decode("utf-8"))["body"] if r.returncode == 0 else ""
 check("cli-cp1252-stdout: exit 0, UTF-8 JSON, and the mention stays broken", r.returncode == 0 and "@\u200bbob" in body and "@bob" not in body, r.stderr)
-check("cli-cp1252-stdout: no CR byte", b"\r" not in r.stdout)
+check("cli-cp1252-stdout: no CR byte", r.returncode == 0 and b"\r" not in r.stdout)
 # An in-process caller with a replaced stdout (no reconfigure) must still work (#450)
 with tempfile.TemporaryDirectory() as d_:
     f_ = os.path.join(d_, "in.json")
