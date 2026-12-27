@@ -36,6 +36,10 @@ claude plugin marketplace add https://github.com/JackScammell/Parliament-Of-Chao
 claude plugin install chaos@chaos
 ```
 
+On Windows the plugin needs Git for Windows, `jq`, Python 3 and Node.js: see [Windows requirements](docs/installation.md#windows).
+
+Built and used on macOS. The full automated checks (the Gate) run on Linux. Windows 11 support, with Git for Windows, is in progress: see [known Windows problems (#464)](https://github.com/JackScammell/Parliament-Of-Chaos/issues/464).
+
 ### Start With These Five
 
 There are 76 commands. You do not need most of them on day one. These five cover the common cases and are safe to try on any repository.
