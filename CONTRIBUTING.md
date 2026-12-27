@@ -41,7 +41,8 @@ Thank you for your interest in contributing to Parliament of Chaos! This documen
 
 **Windows: a clone made before `.gitattributes` was added.** Such a clone keeps its CRLF
 files. Warning: the second command below removes every change that is not committed. Commit
-or save your work first. Then write the files again with LF, or make a new clone:
+or save your work first. Get this change into your branch, and run the commands from the
+root of the repository. Then write the files again with LF, or make a new clone:
 
 ```bash
 git rm --cached -r -q .
