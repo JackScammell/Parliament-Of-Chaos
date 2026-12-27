@@ -13,7 +13,8 @@
 #   be $CLAUDE_PROJECT_DIR/.project-files/.telemetry, so a symlink in
 #   .project-files or .telemetry is refused. The state folder must not be a
 #   symlink, and an existing state folder must belong to the user (a cloned
-#   repository cannot redirect it).
+#   repository cannot redirect it). On Git Bash every file counts as the user's
+#   own, so there the owner check has no effect (#475).
 
 # shellcheck source=_paths.sh
 . "${BASH_SOURCE[0]%/*}/_paths.sh" 2>/dev/null || true

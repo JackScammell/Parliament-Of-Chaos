@@ -384,16 +384,17 @@ if on_git_bash; then
   named "22b hook: a C:\\ cwd gets a name" "proj22 $SEP #135"
 else na "22b hook: a C:\\ cwd"; fi
 # 22c. Still refused. Each base folder exists, so only the path test can stop the write.
+no_state_in() { [ -d "$1" ] && [ ! -e "$1/session-name" ]; }
 D22c="$TMP/data22c"; mkdir -p "$DRV/relative/x" "$D22c"
 ENVX=(OSTYPE=msys); runc --set --data-dir relative/x c22c "a $SEP b" plan --hold; ENVX=()
-check "22c set: a relative data dir that exists is refused" test ! -e "$DRV/relative/x/session-name"
+check "22c set: a relative data dir that exists is refused" no_state_in "$DRV/relative/x"
 if on_git_bash; then na "22c set: a folder named C:foo"
 else
   mkdir "$DRV/C:foo"; ENVX=(OSTYPE=msys); runc --set --data-dir C:foo c22c "a $SEP b" plan --hold; ENVX=()
-  check "22c set: C:foo (no separator) is refused" test ! -e "$DRV/C:foo/session-name"
+  check "22c set: C:foo (no separator) is refused" no_state_in "$DRV/C:foo"
 fi
 ENVX=(OSTYPE=linux-gnu); runc --set --data-dir "$(drive_form "$D22c")" c22c "a $SEP b" plan --hold; ENVX=()
-check "22c set: a drive-letter data dir is refused when the OS is not Git Bash" test ! -e "$D22c/session-name"
+check "22c set: a drive-letter data dir is refused when the OS is not Git Bash" no_state_in "$D22c"
 SEALED_PATH="$SP22" run "$HOOK" "$(payload_raw SessionStart c22c relative/x)" OSTYPE=msys
 silent "22c hook: a relative cwd renames nothing"
 # 22d. The relay state is read as a relay when the state folder has a colon in its path.
@@ -410,21 +411,23 @@ W22="$TMP/gitwrap22"; mkdir -p "$W22" "$TMP/other22/.git"
 printf '#!/bin/bash\ncase " $* " in *" --git-common-dir "*) echo "%s"; exit 0 ;; esac\nexec "%s" "$@"\n' "$(drive_form "$TMP/other22/.git")" "$GIT22" > "$W22/git"; chmod +x "$W22/git"
 SEALED_PATH="$W22:$SP22" run "$HOOK" "$(payload_raw SessionStart c22e "$R22")" OSTYPE=msys
 named "22e worktree: a drive-letter common folder gives the repository name" "other22 $SEP #135"
-# 22f. A broken install without _paths.sh: both scripts are silent and write no state.
+# 22f. A broken install without _paths.sh: both scripts are silent and write no state. The hook gets a
+# /... cwd, which every path test accepts, so only the missing file can silence it.
 H22="$TMP/hooks22f"; cp -R "$REPO_ROOT/src/hooks" "$H22"; rm -f "$H22/_paths.sh"
 D22f="$TMP/data22f"; S22f="$D22f/session-name"; mkdir -p "$S22f"
 jq -n '{name: "x", stage: "plan", start: "plan", hold: true, stage_files: [], sent: ""}' > "$S22f/c22f.relay.json"
 cp "$S22f/c22f.relay.json" "$TMP/c22f.before"
 run "$H22/name_session_tool.sh" "$(payload_raw PostToolUse c22f "$R22")" CLAUDE_PLUGIN_DATA="$D22f" OSTYPE=msys
 silent "22f tool: no _paths.sh, no output"
-SEALED_PATH="$SP22" run "$H22/name_session.sh" "$(payload_raw SessionStart c22g "$R22")" CLAUDE_PLUGIN_DATA="$D22f" OSTYPE=msys
+SEALED_PATH="$SP22" run "$H22/name_session.sh" "$(payload_raw SessionStart c22g "$TMP/proj22")" CLAUDE_PLUGIN_DATA="$D22f" OSTYPE=msys
 silent "22f hook: no _paths.sh, no output"
 check "22f no _paths.sh: the state folder does not change" bash -c '[ "$(ls -A "$1")" = c22f.relay.json ] && cmp -s "$1/c22f.relay.json" "$2"' _ "$S22f" "$TMP/c22f.before"
 cd "$OLD22" || exit 2
+on_git_bash || check "22 only one case is N/A on this OS" test "$NA" -eq 1
 
 echo
 if [ "$FAILS" -gt 0 ]; then
-  echo "session-name-fixture: FAILED ($FAILS failed, $PASS passed, $SKIPS skipped)" >&2
+  echo "session-name-fixture: FAILED ($FAILS failed, $PASS passed, $SKIPS skipped; $NA case(s) not applicable on this OS)" >&2
   exit 1
 fi
 if [ "$SKIPS" -gt 0 ]; then echo "session-name-fixture: PASSED WITH SKIPS ($PASS passed, $SKIPS skipped: see SKIP lines; $NA case(s) not applicable on this OS)"; exit 0; fi
