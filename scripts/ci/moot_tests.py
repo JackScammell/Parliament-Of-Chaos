@@ -386,6 +386,20 @@ check("filter-comments: only the log comment stays, with 3 keys", fo is not None
 check("filter-comments: an untrusted marker comment is not kept", fo is not None and "free text" not in fc.stdout, fc.stdout)
 check("filter-comments: the output summarises as one log", ql.parse([c for pg in fo for c in pg])[1] == 1 if fo else False, fo)
 check("filter-comments: bad input exits 2", subprocess.run([sys.executable, os.path.join(root, "src", "moot", "moot.py"), "filter-comments"], input="{x", capture_output=True, text=True).returncode == 2)
+# A UTF-8 pipe must be read as UTF-8 whatever the locale says (#452)
+E1252 = dict(os.environ, PYTHONIOENCODING="cp1252:strict")
+FC = [sys.executable, os.path.join(root, "src", "moot", "moot.py"), "filter-comments"]
+p = subprocess.run([sys.executable, "-c", "import sys; print(sys.stdout.encoding, sys.stdin.encoding)"], capture_output=True, env=E1252)
+check("filter-comments: the child really has a cp1252 stdin", p.stdout.split() == [b"cp1252", b"cp1252"], p.stdout)
+q_body = ql.MARKER + "\n\u201chi\u201d"
+q_in = json.dumps([[dict(fc_in[1][0], body=q_body)]], ensure_ascii=False).encode("utf-8")
+q = subprocess.run(FC, input=q_in, capture_output=True, env=E1252)
+q_out = json.loads(q.stdout) if q.returncode == 0 else None
+check("filter-comments: curly quotes come back the same on a cp1252 stdin",
+      q_out == [[{"author_association": "OWNER", "created_at": "2026-01-03T00:00:00Z", "body": q_body}]], q.stdout + q.stderr)
+x = subprocess.run(FC, input=b'[[{"author_association":"OWNER","body":"\x93hi\x94"}]]', capture_output=True)
+check("filter-comments: bytes that are not UTF-8 exit 2 with one line",
+      x.returncode == 2 and x.stdout == b"" and len(x.stderr.splitlines()) == 1, x.stdout + x.stderr)
 
 def L(n, outcome="merged", stop="approved", loops=None, fallbacks=None, limits=0, stages=None, low=0, runs=None):
     return dict(n=n, pr=n, outcome=outcome, stop_reason=stop, bot_rounds=1, known_limits=limits, low_limits=low, fallbacks=fallbacks or {},
