@@ -22,6 +22,7 @@ whatever the repository visibility. It keeps the key, the guard, the severity
 and the counts.
 
 Exit codes: 0 done, 1 check failed, 2 bad input (nothing written).
+Stdout is always UTF-8 with LF line ends, whatever the locale (#451).
 
 Standard library only, Python 3.8 or later. It imports the text rules of
 src/ward/ward.py and src/shared/textrules.py (one copy of redact, cell,
@@ -416,6 +417,10 @@ def build_parser():
 
 
 def main(argv=None):
+    # Windows gives a redirected stdout cp1252 and CRLF; the report is read back as UTF-8 (#451).
+    # The guard is for an in-process caller that replaced sys.stdout with a plain text object.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     a = build_parser().parse_args(argv)
     try:
         a.fn(a)

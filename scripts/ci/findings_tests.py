@@ -25,8 +25,8 @@ def tmp():
     d = os.path.join(work, "f%d" % n[0]); os.makedirs(d)
     return d
 
-def run(*args, env=None):
-    p = subprocess.run([sys.executable, PY] + [str(a) for a in args], capture_output=True, text=True, env=env)
+def run(*args, env=None, text=True):
+    p = subprocess.run([sys.executable, PY] + [str(a) for a in args], capture_output=True, text=text, env=env)
     return p.returncode, p.stdout, p.stderr
 
 def row(key="a-key", file="a.py", line=3, summary="x is not checked", severity="low", source="bot", title="Missing check", **kw):
@@ -198,6 +198,22 @@ for vis in ("PUBLIC", "unknown"):
     check("draft %s: not drafted" % vis, "Not drafted: the repository is not confirmed private." in o and ward.marker_keys(o) == [])
 o = render([row("Bad_Key"), row("Bad_Key", file="b.py", summary="2")])[1]
 check("draft: bad key no draft", ward.marker_keys(o) == [] and "Not drafted" in o)
+
+# 8b. stdout encoding (#451): a cp1252 stdout must still give UTF-8 with LF
+E1252 = dict(os.environ, PYTHONIOENCODING="cp1252:strict")
+p = subprocess.run([sys.executable, "-c", "import sys; print(sys.stdout.encoding, sys.stdin.encoding)"], capture_output=True, env=E1252)
+check("utf8: the child really has a cp1252 stdout", p.stdout.split() == [b"cp1252", b"cp1252"], p.stdout)
+d = tmp(); f = os.path.join(d, "rows.json")
+with open(f, "w", encoding="utf-8") as fh:
+    json.dump([row(summary="x \u2014 y \U0001F600")], fh)
+code, out, err = run("render", "--in", f, "--producer", "scry", "--subject", "demo", "--target", "src",
+                     "--visibility", "PRIVATE", "--today", "2026-01-02", env=E1252, text=False)
+check("utf8: render exits 0 on a cp1252 stdout", code == 0, err)
+check("utf8: the em dash and the emoji are UTF-8 bytes, with no CR", "x \u2014 y \U0001F600".encode("utf-8") in out and b"\r" not in out)
+r = os.path.join(d, "r.md")
+with open(r, "wb") as fh:
+    fh.write(out)
+check("utf8: check passes on the rendered bytes", run("check", r, env=E1252)[0] == 0)
 
 # 9. name
 R = tmp()
