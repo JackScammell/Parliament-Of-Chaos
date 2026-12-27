@@ -99,6 +99,27 @@ ids = sorted(s["id"] for s in o["sessions"]) if o else None
 check("only the worktree session is read", ids == ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"], o)
 check("collision excluded", o and o["skipped"]["out_of_scope"] >= 1, o)
 
+# Drive paths (#446): git on Windows prints C:/... lines. This block makes no symlink, so it runs on every host.
+proj = home("p2b")
+put(proj, "C--work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "no, the widget cache is wrong", cwd="C:/work/demo")])
+wt_drive = os.path.join(work, "wt-drive.txt")
+open(wt_drive, "wb").write(b"C:/work/demo\r\n")  # CRLF, as a text-mode write on Windows gives
+wt_rel = os.path.join(work, "wt-rel.txt")
+open(wt_rel, "w").write("relative/path\nC:relative\n")
+for cmd in (["search", "--subject", "widget cache"], ["corrections", "--until", "2026-12-02"]):
+    rest = ["--since", "2026-11-01", "--root", proj, "--out", out]
+    code, so, se = run(*cmd, "--worktrees", wt_drive, *rest)
+    check("drive path: %s exits 0" % cmd[0], code == 0, se)
+    o = json.load(open(out)) if code == 0 else {}
+    n = len(o.get("sessions", [])) if cmd[0] == "search" else o.get("sessions_read")
+    check("drive path: %s reads 1 session" % cmd[0], n == 1, o)
+    code, so, se = run(*cmd, "--worktrees", wt_rel, *rest)
+    check("no absolute path: %s exits 2" % cmd[0], code == 2 and "holds no path" in se, (code, se))
+for line, kind in (("C:/a", "nt"), ("c:\\a", "nt"), ("//server/share", "nt"), ("\\\\server\\share", "nt"),
+                   ("/a", "posix"), ("a/b", None), ("C:rel", None), ("", None)):
+    check("tree_kind %r" % line, lore.tree_kind(line) == kind)
+print("NOTE lore: the drive-path block ran")
+
 # 4 Bad files: FIFO, symlink, long line, bad JSON, non-UTF-8. Skipped and counted, exit 0, no hang.
 proj = home("p3")
 d = os.path.join(proj, "-work-demo"); os.makedirs(d)
