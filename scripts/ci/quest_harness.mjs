@@ -1739,12 +1739,16 @@ const cases_ = [
       const r = await run(ONE, CH, [read(verdict, findings, files)])
       check(`#352 ${name}: triage, a fix and a second bot wait, as before`, r.has(/bot r1: triage$/) && r.has(/bot fix r1$/) && r.has(/bot wait 2$/), after(r))
     }
+    // An unread file list is not a protected one: the loop goes on.
+    const noList = await run(ONE, CH, [[/bot read \d+$/, (p, k) => ({ found: true, round: k, verdict: k === 1 ? 'APPROVE-WITH-NOTES' : 'APPROVE', findings: k === 1 ? [LOW] : [], head: H1 })]])
+    check('#352 an unread file list: triage, a fix and a second bot wait, as before', noList.has(/bot r1: triage$/) && noList.has(/bot fix r1$/) && noList.has(/bot wait 2$/), after(noList))
     const RS = [{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x' }]
     const rebuilt = [/bot: rebuild$/, { limits: [{ id: 'KL-1', severity: 'low', what: 'Name is unclear', file: 'src/a.js', line: 12, kind: 'known-limit', reason: 'r', stage: 'build', round: 1 }], dropped: [], max_id: 1, round_limit: false }]
     for (const [name, issues, rules] of [
       ['the bot round cap', ONE, [read('APPROVE-WITH-NOTES', [LOW], undefined, 4)]],
       ['the path is only in the build diff', ONE, [read('APPROVE-WITH-NOTES', [LOW], ['src/a.js']), [/build r\d+: diff$/, { files: ['src/a.js', GATE], stash: [] }]]],
       ['the path is only in sync_resolved', [{ n: 1, sync_resolved: [GATE] }], [read('APPROVE-WITH-NOTES', [LOW], ['src/a.js'])]],
+      ['a resumed PR, a notes verdict with no findings', RS, [read('APPROVE-WITH-NOTES', [])]],
       ['a resumed PR with no trial result', RS, [read('APPROVE-WITH-NOTES', [LOW])]],
       ['a resumed PR, the only Low repeats a Known limit', RS, [read('APPROVE-WITH-NOTES', [LOW]), rebuilt]],
     ]) stops(name, await run(issues, CH, rules))

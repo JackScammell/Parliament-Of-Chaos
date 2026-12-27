@@ -803,11 +803,13 @@ In the bot loop, after each bot review, in this order:
    with no new commit, also stops here: the quest posts no rerun comment,
    because the bot skips a request for a commit it already reviewed. A
    change-request verdict with no readable findings does not stop here (the
-   quest re-runs the bot with `--force`).
+   quest re-runs the bot with `--force`). On a pull request that touches
+   protected files, a notes verdict that stops here also runs no base sync and
+   no extra trial (#352).
 4. A notes verdict with only Low open findings, on a pull request that touches
    protected files → record each Low as a Known limit ("Low, after round N; not
    checked by the quest (protected files): a person decides"), reply on each
-   thread, then `known-limits`. This applies from bot round 1 and also at
+   thread and resolve it, then `known-limits`. This applies from bot round 1 and also at
    `bot.max_rounds`. No triage, fix, rerun comment, base sync or extra trial
    runs. A person merges (#352).
 5. Bot round ≥ `bot.max_rounds` → `bot-cap: needs a person`.
