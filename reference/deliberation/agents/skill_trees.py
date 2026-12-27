@@ -101,7 +101,7 @@ class SkillTreeManager:
         
         # Save to file
         tree_path = self.skills_path / f"{skill_tree.agent_id}.json"
-        with open(tree_path, 'w') as f:
+        with open(tree_path, 'w', encoding="utf-8") as f:
             json.dump(skill_tree.model_dump(), f, indent=2)
         
         return True

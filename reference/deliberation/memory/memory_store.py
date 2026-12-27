@@ -33,14 +33,14 @@ class MemoryStore:
     def _load_index(self):
         """Load memory index."""
         if self.index_path.exists():
-            with open(self.index_path, 'r') as f:
+            with open(self.index_path, 'r', encoding="utf-8") as f:
                 self.index = json.load(f)
         else:
             self.index = {"entries": [], "version": "1.0"}
     
     def _save_index(self):
         """Save memory index."""
-        with open(self.index_path, 'w') as f:
+        with open(self.index_path, 'w', encoding="utf-8") as f:
             json.dump(self.index, f, indent=2)
     
     def store(self, entry: MemoryEntry) -> str:
@@ -57,7 +57,7 @@ class MemoryStore:
         entry_path = self.storage_path / f"{entry_id}.json"
         
         # Save entry
-        with open(entry_path, 'w') as f:
+        with open(entry_path, 'w', encoding="utf-8") as f:
             json.dump(entry.model_dump(), f, indent=2)
         
         # Update index
@@ -86,7 +86,7 @@ class MemoryStore:
         if not entry_path.exists():
             return None
         
-        with open(entry_path, 'r') as f:
+        with open(entry_path, 'r', encoding="utf-8") as f:
             data = json.load(f)
         
         return MemoryEntry(**data)

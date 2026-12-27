@@ -35,10 +35,10 @@ class ConstraintLoader:
         
         # Load based on extension
         if path.suffix in ['.yaml', '.yml']:
-            with open(path, 'r') as f:
+            with open(path, 'r', encoding="utf-8") as f:
                 data = yaml.safe_load(f)
         elif path.suffix == '.json':
-            with open(path, 'r') as f:
+            with open(path, 'r', encoding="utf-8") as f:
                 data = json.load(f)
         else:
             raise ValueError(f"Unsupported file format: {path.suffix}")

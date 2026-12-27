@@ -39,7 +39,7 @@ class PluginRegistry:
     def _load_registry(self):
         """Load plugin registry index."""
         if self.index_path.exists():
-            with open(self.index_path, 'r') as f:
+            with open(self.index_path, 'r', encoding="utf-8") as f:
                 data = json.load(f)
                 self.plugins = {
                     name: PluginMetadata(**meta) 
@@ -58,7 +58,7 @@ class PluginRegistry:
                 for name, plugin in self.plugins.items()
             }
         }
-        with open(self.index_path, 'w') as f:
+        with open(self.index_path, 'w', encoding="utf-8") as f:
             json.dump(data, f, indent=2)
     
     def register_plugin(self, plugin: PluginMetadata) -> bool:
