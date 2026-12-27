@@ -223,12 +223,29 @@ CASES = json.load(open(os.path.join(root, "scripts", "ci", "fixtures", "findings
 for s in CASES["name_subjects"]:
     code, out, _ = name(s)
     p = out.strip()
-    check("name %r: safe path" % s[:10], code == 0 and p.startswith(R + "/docs/findings/2026-01-02-") and re.fullmatch(r"[a-z0-9-]+\.md", os.path.basename(p)) and len(os.path.basename(p)) <= 60, (code, out))
+    check("name %r: safe path" % s[:10], code == 0 and p.startswith(R.replace(os.sep, "/") + "/docs/findings/2026-01-02-") and re.fullmatch(r"[a-z0-9-]+\.md", os.path.basename(p)) and len(os.path.basename(p)) <= 60, (code, out))
 check("name: bad today exits 2", name("x", today="2026-13-01")[0] == 2)
 os.makedirs(os.path.join(R, "docs", "findings"))
 p1 = name("x")[1].strip()
 open(p1, "w").write("a")
 check("name: second call gets -2", name("x")[1].strip().endswith("2026-01-02-x-2.md"))
+# --dir and the printed path (#457): one text rule on every OS; before the symlink cases, which some Windows machines cannot run
+for d_ in ("C:/Windows/Temp", "C:\\Windows\\Temp", "C:", "C:rel", "docs/a:b", "\\tmp", "\\\\server\\share\\x", "docs./findings", "docs /findings", "docs/.. /x", "docs/x\ny"):
+    code, out, err = name("x", dir=d_, root_=tmp())
+    check("name: --dir %r refused" % d_, code == 2 and out == "" and "bad --dir" in err, (code, out, err))
+for d_ in (".project-files/plans", "new/place"):
+    r_ = tmp()
+    code, out, err = name("x", dir=d_, root_=r_)
+    check("name: --dir %r accepted, path with / only" % d_, code == 0 and out == "%s/%s/2026-01-02-x.md\n" % (r_.replace(os.sep, "/"), d_), (code, out, err))
+for args, kw, want in (
+        (("C:\\r", ["docs", "findings"], "x.md"), {"sep": "\\"}, "C:/r/docs/findings/x.md"),
+        (("C:\\r\\", ["docs"], "x.md"), {"sep": "\\"}, "C:/r/docs/x.md"),
+        (("/", ["docs", "findings"], "x.md"), {}, "/docs/findings/x.md"),
+        (("/r/a\\b", ["docs", "findings"], "x.md"), {"sep": "/"}, "/r/a\\b/docs/findings/x.md")):
+    got = findings.report_path(*args, **kw) if hasattr(findings, "report_path") else "no report_path"
+    check("report_path %r" % (args,), got == want, got)
+p = subprocess.run([sys.executable, "-W", "error", "-c", "import ast, sys\nwith open(sys.argv[1], encoding='utf-8') as f: ast.parse(f.read())", PY], capture_output=True, text=True)
+check("findings.py: no invalid escape", p.returncode == 0 and p.stdout + p.stderr == "", p.stderr)
 S = tmp(); out_ = tmp()
 os.makedirs(os.path.join(S, "docs"))
 os.symlink(out_, os.path.join(S, "docs", "findings"))
