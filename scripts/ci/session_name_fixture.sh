@@ -14,10 +14,12 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 command -v jq >/dev/null 2>&1 || { echo "ERROR: jq is required" >&2; exit 2; }
 
-PASS=0; FAILS=0; SKIPS=0
+PASS=0; FAILS=0; SKIPS=0; NA=0
 ok() { PASS=$((PASS + 1)); echo "  ok: $*"; }
 bad() { FAILS=$((FAILS + 1)); echo "FAIL: $*" >&2; }
 check() { local label="$1"; shift; if "$@"; then ok "$label"; else bad "$label"; fi; }
+# na: a check that has no meaning on this OS. It is not a skip: CI does not turn it into a failure.
+na() { NA=$((NA + 1)); echo "N/A: $* (not applicable on this OS)"; }
 
 FAKEBIN="$TMP/fakebin"; mkdir -p "$FAKEBIN"
 cat > "$FAKEBIN/.fake" <<'EOS'
@@ -44,6 +46,23 @@ mkrepo() {
 payload() {
   jq -nc --arg e "$1" --arg s "$2" --arg c "$3" --arg p "${4:-}" --arg n "${5:-}" --arg a "${6:-}" \
     '{hook_event_name: $e, session_id: $s, cwd: $c, prompt: $p, command_name: $n, command_args: $a}'
+}
+
+# payload_raw <event> <sid> <cwd> [source]: built with printf, because Git Bash rewrites a path
+# that is given to jq.exe as an argument (#438). For the drive-letter cases.
+payload_raw() {
+  printf '{"hook_event_name":"%s","session_id":"%s","cwd":"%s","source":"%s"}' "$1" "$2" "${3//\\/\\\\}" "${4:-startup}"
+}
+
+on_git_bash() { case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) return 0 ;; esac; return 1; }
+DRV="$TMP/drv"; mkdir -p "$DRV"
+# drive_form <posix path under TMP>: print its C:/... form. On Git Bash it is the real path. On other
+# systems C: is a symlink in $DRV to $TMP, so the value names the same folder, but only while $DRV is
+# the current folder.
+drive_form() {
+  if on_git_bash; then cygpath -m "$1"; return; fi
+  [ -L "$DRV/C:" ] || ln -s "$TMP" "$DRV/C:"
+  printf 'C:%s\n' "${1#"$TMP"}"
 }
 
 # sealed <VAR=value ...> <cmd...>: the one sealed env prefix. Callers pass CLAUDE_PLUGIN_DATA themselves.
@@ -347,10 +366,69 @@ D21b="$TMP/data21b"; mkdir -p "$D21b/session-name"; : > "$D21b/session-name/.tmp
 touch -t "$(date -v-13H +%Y%m%d%H%M 2>/dev/null || date -d '13 hours ago' +%Y%m%d%H%M)" "$D21b/session-name/.tmp.abc123"
 run "$HOOK" "$(payload SessionStart c21e "$R")" CLAUDE_PLUGIN_DATA="$D21b"; check "21 sweep: an old .tmp file is removed" test ! -e "$D21b/session-name/.tmp.abc123"
 
+# 22. Drive-letter paths (#396). On Windows CLAUDE_PLUGIN_DATA is C:/... and the payload cwd is C:\...
+# OSTYPE is given in the environment to reach both branches on every OS (bash keeps an inherited value).
+# The current folder is $DRV (see drive_form); git is not in /usr/bin on Git Bash, so SP22 names its folder.
+OLD22="$PWD"; cd "$DRV" || exit 2
+GIT22="$(command -v git)"; SP22="$FAKEBIN:$(dirname "$GIT22"):/usr/bin:/bin"
+D22="$TMP/data22"; mkdir -p "$D22"; D22D="$(drive_form "$D22")"
+mkrepo "$TMP/proj22" fix/135-x; R22="$(drive_form "$TMP/proj22")"
+# 22a. --set with a drive-letter data folder.
+ENVX=(OSTYPE=msys); runc --set --data-dir "$D22D" c22 "proj $SEP quest #1" plan --hold; ENVX=()
+check "22a set: a drive-letter data dir gets the relay state" test -f "$D22/session-name/c22.relay.json"
+# 22b. A drive-letter cwd.
+SEALED_PATH="$SP22" run "$HOOK" "$(payload_raw SessionStart c22b "$R22")" OSTYPE=msys
+named "22b hook: a C:/ cwd gets a name" "proj22 $SEP #135"
+if on_git_bash; then
+  SEALED_PATH="$SP22" run "$HOOK" "$(payload_raw SessionStart c22b2 "$(cygpath -w "$TMP/proj22")")" OSTYPE=msys
+  named "22b hook: a C:\\ cwd gets a name" "proj22 $SEP #135"
+else na "22b hook: a C:\\ cwd"; fi
+# 22c. Still refused. Each base folder exists, so only the path test can stop the write.
+no_state_in() { [ -d "$1" ] && [ ! -e "$1/session-name" ]; }
+D22c="$TMP/data22c"; mkdir -p "$DRV/relative/x" "$D22c"
+ENVX=(OSTYPE=msys); runc --set --data-dir relative/x c22c "a $SEP b" plan --hold; ENVX=()
+check "22c set: a relative data dir that exists is refused" no_state_in "$DRV/relative/x"
+if on_git_bash; then na "22c set: a folder named C:foo"
+else
+  mkdir "$DRV/C:foo"; ENVX=(OSTYPE=msys); runc --set --data-dir C:foo c22c "a $SEP b" plan --hold; ENVX=()
+  check "22c set: C:foo (no separator) is refused" no_state_in "$DRV/C:foo"
+fi
+ENVX=(OSTYPE=linux-gnu); runc --set --data-dir "$(drive_form "$D22c")" c22c "a $SEP b" plan --hold; ENVX=()
+check "22c set: a drive-letter data dir is refused when the OS is not Git Bash" no_state_in "$D22c"
+SEALED_PATH="$SP22" run "$HOOK" "$(payload_raw SessionStart c22c relative/x)" OSTYPE=msys
+silent "22c hook: a relative cwd renames nothing"
+# 22d. The relay state is read as a relay when the state folder has a colon in its path.
+F22="$SF/run-20261211T1023.log"; : > "$F22"
+ENVX=(OSTYPE=msys); runc --set --data-dir "$D22D" c22k "proj $SEP quest #1" plan --hold --stage-file "$F22"; ENVX=()
+printf 'ship\n' >> "$F22"
+run "$TOOL" "$(payload_raw PostToolUse c22k "$R22")" CLAUDE_PLUGIN_DATA="$D22D" OSTYPE=msys
+named "22d tool: the stage shows with a drive-letter state folder" "proj $SEP quest #1 $SEP ship"
+SEALED_PATH="$SP22" run "$HOOK" "$(payload_raw SessionStart c22k "$R22" compact)" CLAUDE_PLUGIN_DATA="$D22D" OSTYPE=msys
+named "22d compact: the quest name stays" "proj $SEP quest #1 $SEP ship"
+check "22d compact: the relay state stays" bash -c '[ -f "$1" ] && [ "$(jq -r .hold "$1")" = true ]' _ "$D22/session-name/c22k.relay.json"
+# 22e. In a linked worktree git prints an absolute C:/... common folder on Windows.
+W22="$TMP/gitwrap22"; mkdir -p "$W22" "$TMP/other22/.git"
+printf '#!/bin/bash\ncase " $* " in *" --git-common-dir "*) echo "%s"; exit 0 ;; esac\nexec "%s" "$@"\n' "$(drive_form "$TMP/other22/.git")" "$GIT22" > "$W22/git"; chmod +x "$W22/git"
+SEALED_PATH="$W22:$SP22" run "$HOOK" "$(payload_raw SessionStart c22e "$R22")" OSTYPE=msys
+named "22e worktree: a drive-letter common folder gives the repository name" "other22 $SEP #135"
+# 22f. A broken install without _paths.sh: both scripts are silent and write no state. The hook gets a
+# /... cwd, which every path test accepts, so only the missing file can silence it.
+H22="$TMP/hooks22f"; cp -R "$REPO_ROOT/src/hooks" "$H22"; rm -f "$H22/_paths.sh"
+D22f="$TMP/data22f"; S22f="$D22f/session-name"; mkdir -p "$S22f"
+jq -n '{name: "x", stage: "plan", start: "plan", hold: true, stage_files: [], sent: ""}' > "$S22f/c22f.relay.json"
+cp "$S22f/c22f.relay.json" "$TMP/c22f.before"
+run "$H22/name_session_tool.sh" "$(payload_raw PostToolUse c22f "$R22")" CLAUDE_PLUGIN_DATA="$D22f" OSTYPE=msys
+silent "22f tool: no _paths.sh, no output"
+SEALED_PATH="$SP22" run "$H22/name_session.sh" "$(payload_raw SessionStart c22g "$TMP/proj22")" CLAUDE_PLUGIN_DATA="$D22f" OSTYPE=msys
+silent "22f hook: no _paths.sh, no output"
+check "22f no _paths.sh: the state folder does not change" bash -c '[ "$(ls -A "$1")" = c22f.relay.json ] && cmp -s "$1/c22f.relay.json" "$2"' _ "$S22f" "$TMP/c22f.before"
+cd "$OLD22" || exit 2
+on_git_bash || check "22 only one case is N/A on this OS" test "$NA" -eq 1
+
 echo
 if [ "$FAILS" -gt 0 ]; then
-  echo "session-name-fixture: FAILED ($FAILS failed, $PASS passed, $SKIPS skipped)" >&2
+  echo "session-name-fixture: FAILED ($FAILS failed, $PASS passed, $SKIPS skipped; $NA case(s) not applicable on this OS)" >&2
   exit 1
 fi
-if [ "$SKIPS" -gt 0 ]; then echo "session-name-fixture: PASSED WITH SKIPS ($PASS passed, $SKIPS skipped: see SKIP lines)"; exit 0; fi
-echo "session-name-fixture: PASSED ($PASS checks, all cases ran, none skipped)"
+if [ "$SKIPS" -gt 0 ]; then echo "session-name-fixture: PASSED WITH SKIPS ($PASS passed, $SKIPS skipped: see SKIP lines; $NA case(s) not applicable on this OS)"; exit 0; fi
+echo "session-name-fixture: PASSED ($PASS checks, none skipped; $NA case(s) not applicable on this OS)"

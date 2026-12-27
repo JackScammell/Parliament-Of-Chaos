@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by _common.sh (#395). Not executable.
+# Sourced by _common.sh, _session_dir.sh and name_session.sh (#395, #396). Not executable.
 # It reads no stdin and never exits: it only defines functions.
 #
 # The hooks test $OSTYPE and not `uname -s` (as src/trial/trial.sh does): uname is a

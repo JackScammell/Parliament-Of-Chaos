@@ -723,7 +723,8 @@ MARKER_TS = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 def marker_dirs(given, create):
     """(reckoning folder, base) of the marker store. Rules ported from src/hooks/_session_dir.sh and
     src/ward/ward.py (there are three copies): an absolute base with no "..", no symlink in the
-    fallback path, no symlink or foreign owner in the store folders. Returns None when the base is absent."""
+    fallback path, no symlink or foreign owner in the store folders. Returns None when the base is absent.
+    The shell copy accepts a drive-letter base on Git Bash since #396; this copy does not (#448)."""
     env = os.environ.get
     fallback = False
     if given:
