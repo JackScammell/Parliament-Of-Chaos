@@ -90,6 +90,11 @@ request. Do not apply the PR round table to a loop round.
   (`low-only`). The quest writes each of those Lows to Known limits with the reason
   "Low, after round N". With a cap below 2, the stop starts at the cap. A `REJECT` never
   triggers it, even when all its findings are Low.
+- `/chaos:quest` bot stage only: on a pull request that touches protected files, a notes verdict with
+  only Low open findings stops the loop, from bot round 1 and also at the bot cap. The quest writes
+  each of those Lows to Known limits with the reason "Low, after round N; not checked by the quest
+  (protected files): a person decides", replies on each thread and hands over. A `REJECT` never
+  triggers it.
 - From loop round 2, a reviewer re-checks only the fixes and its own earlier findings. From loop
   round 2 (`rerun_from_round`), only a reviewer with an open High or Critical finding, a `REJECT`,
   or no usable result runs again, plus the floor. The floor re-checks the fixes of the round.
@@ -153,7 +158,8 @@ stop that here.
 First, a note that is not fixed becomes a Known limit, and a repeat of an earlier Known limit no
 longer keeps the loop open. Only a new finding at the same or a higher severity can. Second, the
 round cap stops the loop and gives the decision to a person. So the loop ends at all-approve, at
-known-limits-only, at low-only (from round 2, only Low findings are open), or at the cap.
+known-limits-only, at low-only (from round 2, only Low findings are open), at the
+protected-file stop of the `/chaos:quest` bot stage (from round 1), or at the cap.
 A limit made in this loop round does not count yet, so each
 new limit gets one more loop round to confirm it.
 

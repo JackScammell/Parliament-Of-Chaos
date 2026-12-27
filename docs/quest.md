@@ -204,6 +204,8 @@ repository, so no charter key changes it. In short:
 - From round 2, the loop stops when every open finding is Low (`low-only`). The quest writes each
   Low to Known limits with the reason "Low, after round N". A `REJECT` never triggers this stop.
   With a cap below 2, the stop starts at the cap.
+- In the bot stage, on a pull request that touches protected files, a notes verdict with only Low open
+  findings stops the loop from bot round 1 (#352). See the stop rules of the bot stage.
 - After a fix round for Low findings only, a floor reviewer that approved skips the next round
   (build and bot-fix loops only). Its result is `CLOSED`, never an approval, so the loop ends
   `closed-approve`. The skip needs a trial that passed on the fixed head, no protected file in
@@ -475,7 +477,9 @@ The sync step (#140) runs before a merge decision when `merge.allowed` is true. 
 another bot round on a pull request that a person merges. It also runs when a bot wait times out
 and at the start of a second run on an open pull request, whatever `merge.allowed` says. A
 hand-over at the bot round limit (`bot-cap`) does not sync, because a sync starts another bot
-round.
+round. The protected-file stop of the bot stage (#352) does not sync either, even when the branch
+is behind or has a conflict. To update the branch, run `/chaos:quest <n> --sync-only`, which also asks
+the bot for one more review. A conflict in code needs a normal `/chaos:quest <n>` run.
 
 1. The step first reads the pull request state. A merged or closed pull request stops the quest
    (see [A pull request that a person merges or closes](#a-pull-request-that-a-person-merges-or-closes)).
@@ -800,9 +804,15 @@ In the bot loop, after each bot review, in this order:
    because the bot skips a request for a commit it already reviewed. A
    change-request verdict with no readable findings does not stop here (the
    quest re-runs the bot with `--force`).
-4. Bot round ≥ `bot.max_rounds` → `bot-cap: needs a person`.
-5. A fixed finding that returns a third time → `fix-not-working: needs a person`.
-6. Else: fix, push, reply, rerun comment (plain after a new commit, `--force` when a fix made no commit but left findings open), next round. If every fix became a known limit and there is no new commit, stop with `known-limits` and post no rerun comment.
+4. A notes verdict with only Low open findings, on a pull request that touches
+   protected files → record each Low as a Known limit ("Low, after round N; not
+   checked by the quest (protected files): a person decides"), reply on each
+   thread, then `known-limits`. This applies from bot round 1 and also at
+   `bot.max_rounds`. No triage, fix, rerun comment, base sync or extra trial
+   runs. A person merges (#352).
+5. Bot round ≥ `bot.max_rounds` → `bot-cap: needs a person`.
+6. A fixed finding that returns a third time → `fix-not-working: needs a person`.
+7. Else: fix, push, reply, rerun comment (plain after a new commit, `--force` when a fix made no commit but left findings open), next round. If every fix became a known limit and there is no new commit, stop with `known-limits` and post no rerun comment.
 
 **Merge** happens only when all of these hold:
 
@@ -1780,7 +1790,7 @@ changes quest and never installs a plugin.
 | `repeat-fallback` | a reviewer fell back in 2 or more issues (the count is per issue, over every run in the window) |
 | `common-stop` | a stop reason other than `approved`, `known-limits`, `no-bot` and `stopped-by-person` appears in 2 or more runs that stopped, were handed over or failed. A `needs-answers` stop does not count when the issue has a later readable log |
 | `repeat-runs` | one or more issues have 3 or more readable logs in the window (`REPEAT_RUNS`, a constant in `src/moot/moot.py`) |
-| `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0. A log with `known_limits` in `unknown` is left out |
+| `many-limits` | the median of known limits for each quest, minus `low_limits` (the count of limits that carry the `auto_low` flag, which the loop wrote on its own at a low-only stop, or at the protected-file stop of the bot stage (#352)), is 3 or more. The subtraction is clamped for each quest: `min(low_limits, known_limits)`, so a quest never counts below 0. A log with `known_limits` in `unknown` is left out |
 | `unreadable-log` | one or more logs have bad JSON, a missing block or an unknown `v`, or the comments of an issue could not be read |
 | `window-truncated` | the list of closed issues has 200 entries |
 
@@ -1919,7 +1929,7 @@ is reserved for a later command. The `trial` keys are in
 | `bot.verdict_regex` | `\*\*Verdict:\*\*[^A-Za-z\n]*([A-Z][A-Z-]+)` | A hint for the agent that reads the bot review. The script checks the token that the agent returns, exactly, against `bot.approve_token` and `bot.notes_tokens`. A built-in rule counts `NO-FINDINGS` with an empty findings list as approve; a charter token wins over it (#321). With `--charter` and no base charter, the default applies. |
 | `bot.approve_token` | `APPROVE` | The approve verdict. `NO-FINDINGS` with an empty findings list is also approve, unless the charter names `NO-FINDINGS` as a token (#321). |
 | `bot.notes_tokens` | `[APPROVE-WITH-NOTES]` | Notes verdicts. Only these (or approve) may merge with known limits. |
-| `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. |
+| `bot.fix_policy` | `""` | Triage policy. Empty = fix every real finding above Low, and real Lows that are cheap and safe. Not used when a notes verdict has only Low findings on a pull request with protected files: the quest records them as Known limits and hands over (#352). |
 | `bot.rerun_comment` | `/council` | The comment that starts the bot again. A `/` and then lowercase letters, digits and hyphens; any other value gives a warning and the default. The quest appends ` --force` to this comment when it must re-review the same head, and after a failed bot run; the bot must accept that suffix. |
 | `bot.wait_minutes` | `60` | Longest wait for one bot review. |
 | `bot.max_rounds` | `4` | Bot round limit. |
