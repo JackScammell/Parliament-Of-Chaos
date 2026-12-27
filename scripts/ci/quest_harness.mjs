@@ -1714,6 +1714,45 @@ const cases_ = [
       check(`not protected ${f}: merge`, r.has(/after: merge$/) && !/touches protected files/.test(r.q(1).line), r.q(1).line)
     }
   }],
+  ['#352 only Low bot notes on a pull request with protected files -> stop and hand over', async () => {
+    const GATE = '.github/workflows/gate.yml'
+    const CH = Object.assign({}, MERGE_KL, CHK(['npm test']), { trial: { mode: 'checks' } })
+    const LOW = BF()
+    // The first bot review gives the verdict and the findings; a later one approves.
+    const read = (verdict, findings, files = ['src/a.js', GATE], round = 1) => [/bot read \d+$/, (p, k) => ({ found: true, round: round + k - 1, verdict: k === 1 ? verdict : 'APPROVE', findings: k === 1 ? findings : [], files, head: H1 })]
+    const after = r => r.calls.slice(r.idx(/bot read 1$/) + 1).map(c => c.label)
+    // Count only the calls after bot read 1: a resumed quest always syncs once at its start.
+    const stops = (name, r) => check(`#352 ${name}: stops with known-limits, a person must merge, no more work`, r.idx(/bot read 1$/) >= 0 && r.q(1).stop_reason === 'known-limits' && /touches protected files/.test(r.q(1).line) && !after(r).some(l => /triage| fix r\d|bot-fix|trial|bot wait|bot rerun|sync: |after: merge/.test(l)), [r.q(1).line, after(r)])
+    const main = await run(ONE, CH, [read('APPROVE-WITH-NOTES', [LOW])])
+    stops('one Low', main)
+    const pp = (main.find(/bot r1: push$/) || { prompt: '' }).prompt
+    check('#352 one Low: low_limits is 1', main.q(1).log.low_limits === 1, main.q(1).log)
+    check('#352 one Low: the push step replies with the reason, pushes nothing and posts no re-run comment', pp.includes('Low, after round 1; not checked by the quest (protected files): a person decides') && pp.includes('do not push') && pp.includes('Post no re-run comment'), pp)
+    for (const [name, verdict, findings, files] of [
+      ['no protected file', 'APPROVE-WITH-NOTES', [LOW], ['src/a.js']],
+      ['one Low and one Medium', 'APPROVE-WITH-NOTES', [LOW, BF('Problem two', 'medium')]],
+      ['an empty severity', 'APPROVE-WITH-NOTES', [BF('Name is unclear', '')]],
+      ['REJECT with one Low', 'REJECT', [LOW]],
+      ['NO-FINDINGS with one Low', 'NO-FINDINGS', [LOW]],
+      ['an empty verdict with one Low', '', [LOW]],
+    ]) {
+      const r = await run(ONE, CH, [read(verdict, findings, files)])
+      check(`#352 ${name}: triage, a fix and a second bot wait, as before`, r.has(/bot r1: triage$/) && r.has(/bot fix r1$/) && r.has(/bot wait 2$/), after(r))
+    }
+    const RS = [{ n: 1, pr: 100, pr_state: 'OPEN', branch: 'issue-1-x' }]
+    const rebuilt = [/bot: rebuild$/, { limits: [{ id: 'KL-1', severity: 'low', what: 'Name is unclear', file: 'src/a.js', line: 12, kind: 'known-limit', reason: 'r', stage: 'build', round: 1 }], dropped: [], max_id: 1, round_limit: false }]
+    for (const [name, issues, rules] of [
+      ['the bot round cap', ONE, [read('APPROVE-WITH-NOTES', [LOW], undefined, 4)]],
+      ['the path is only in the build diff', ONE, [read('APPROVE-WITH-NOTES', [LOW], ['src/a.js']), [/build r\d+: diff$/, { files: ['src/a.js', GATE], stash: [] }]]],
+      ['the path is only in sync_resolved', [{ n: 1, sync_resolved: [GATE] }], [read('APPROVE-WITH-NOTES', [LOW], ['src/a.js'])]],
+      ['a resumed PR with no trial result', RS, [read('APPROVE-WITH-NOTES', [LOW])]],
+      ['a resumed PR, the only Low repeats a Known limit', RS, [read('APPROVE-WITH-NOTES', [LOW]), rebuilt]],
+    ]) stops(name, await run(issues, CH, rules))
+    const mix = await run(RS, CH, [read('APPROVE-WITH-NOTES', [LOW, Object.assign(BF('Typo in a comment'), { comment_id: 'c2' })]), rebuilt])
+    stops('a repeated limit and a new Low', mix)
+    const mp = (mix.find(/bot r1: push$/) || { prompt: '' }).prompt
+    check('#352 a repeated limit and a new Low: the push step answers both threads', mp.includes('{"comment_id":"c1","limit":"KL-1"}') && mp.includes('{"comment_id":"c2","limit":"KL-2"}'), mp)
+  }],
   ['merge check: fresh PR file list and head decide again; the merge is pinned to the head', async () => {
     const ok_ = await run(ONE, MERGE)
     check('merge check: runs before the merge, merge pins the head', ok_.idx(/after: merge check$/) >= 0 && ok_.idx(/after: merge check$/) < ok_.idx(/after: merge$/) && new RegExp(`--match-head-commit ${H1}`).test(ok_.find(/after: merge$/).prompt))
