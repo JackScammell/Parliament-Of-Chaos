@@ -395,6 +395,7 @@ When installed via the marketplace, Parliament of Chaos hook scripts are stored 
   name_session.sh           # Session names: terminal tab name
   name_session_tool.sh      # Session names: PostToolUse entry
   _session_dir.sh           # Session names: state folder helper (sourced)
+  _paths.sh                 # Path tests for the log and session-name hooks (sourced)
 ```
 
 ### Configuration Files
@@ -453,6 +454,7 @@ Hook scripts live in `src/hooks/` (so they survive plugin cache refreshes). As o
 | `name_session.sh` | `src/hooks/` | Session names: the terminal tab name, and the `--set` and `--clear` calls of `/chaos:quest` (see "Session names") |
 | `name_session_tool.sh` | `src/hooks/` | The `PostToolUse` entry for session names: exits at once when no quest is running |
 | `_session_dir.sh` | `src/hooks/` | Sourced by both session-name scripts: the one rule for the state folder (not executable) |
+| `_paths.sh` | `src/hooks/` | Sourced by `_common.sh`: the test for an absolute path, also a drive-letter path on Git Bash (not executable) |
 | `log_debate_completion.sh` | `src/hooks/` | Debate completion logging — wired as `deliberation-conductor`'s agent-level Stop hook |
 
 Before v1.9.0 these were separate scripts (`log_agent_activity.sh`, `handle_stop_failure.sh`, `handle_post_compact.sh`, `handle_instructions_loaded.sh`). They have been removed; add a new logged event by adding a case to `log_event.sh`.

@@ -47,7 +47,7 @@ Closes the `feedback_hooks_location.md` footgun — if a hook script has drifted
 - Each hook wired in `hooks/hooks.json` must resolve to an existing file under `src/hooks/`
 - Each hook script must be executable
 - Each hook script must have a valid shebang (`#!/usr/bin/env bash` or language-appropriate)
-- `_common.sh` must be sourced correctly
+- `_common.sh` must be sourced correctly, and `src/hooks/_paths.sh`, which it sources, must exist (without that file the log hooks exit with no message)
 - `CLAUDE_PLUGIN_DATA` fallback must be present in scripts that log — check for the pattern `${CLAUDE_PLUGIN_DATA:-`
 
 ### Hook-config resilience (Claude Code v2.1.121 / v2.1.122)

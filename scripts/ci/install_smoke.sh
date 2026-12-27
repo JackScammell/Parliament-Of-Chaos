@@ -161,6 +161,12 @@ if [ "$SOURCE_IS_LOCAL" -eq 1 ]; then
     pass "plugin.json has no 'hooks' field (hooks/hooks.json auto-load only)"
   fi
 
+  # A missing helper is silent in the hooks themselves, so it is checked here (#395).
+  for f in _common.sh _session_dir.sh _paths.sh; do
+    [ -f "$SOURCE/src/hooks/$f" ] || fail "sourced hook helper missing: src/hooks/$f"
+  done
+  pass "sourced hook helper check done (_common.sh, _session_dir.sh, _paths.sh)"
+
   # RELEASE_INSTRUCTIONS gotcha: hook scripts must be executable.
   # Exemption: _-prefixed files (e.g. _common.sh) are SOURCED helpers, never
   # executed by the harness, so the executable bit is not required on them.
