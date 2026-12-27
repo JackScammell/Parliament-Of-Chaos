@@ -127,7 +127,8 @@ Next:
 - /release-notes-draft --apply --version 1.14.0     (if CHANGELOG was left as stub; in entry-file mode the join has already run)
 - git commit -am "v1.14.0: ..."
 - git tag v1.14.0                                   (skip if --tag was used)
-- git push && git push --tags
+- git push
+- git push --tags
 ```
 
 When invoked with `--tag`, the post-conditions block additionally reports:
