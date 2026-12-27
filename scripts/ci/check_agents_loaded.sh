@@ -38,9 +38,13 @@ fi
 if ! jq -e '.provides.agents | type == "array"' <<<"$OUT" >/dev/null; then
   echo "FAIL: report has no .provides.agents list" >&2; exit 1
 fi
+# #429: jq.exe ends each line with \r\n; the read below removes \r, so refuse it in a name.
+if ! jq -e '.provides.agents | all(type == "string" and (explode | all(. >= 32 and . != 127)))' <<<"$OUT" >/dev/null; then
+  echo "FAIL: an agent name in the report is not text or has a control character" >&2; exit 1
+fi
 want="$(for f in "$DIR"/agents/*.md; do [ -e "$f" ] || continue; b="${f##*/}"; echo "$PLUGIN:${b%.md}"; done | LC_ALL=C sort)"
 [ -n "$want" ] || { echo "FAIL: no agents/*.md in $DIR" >&2; exit 1; }
-got="$(jq -r '.provides.agents[]' <<<"$OUT" | LC_ALL=C sort)"
+got="$(jq -r '.provides.agents[]' <<<"$OUT" | tr -d '\r' | LC_ALL=C sort)"
 missing="$(LC_ALL=C comm -23 <(echo "$want") <(echo "$got"))"
 extra="$(LC_ALL=C comm -13 <(echo "$want") <(echo "$got"))"
 [ -z "$missing" ] || { echo "FAIL: shipped but not loaded:" >&2; printf '%s\n' "$missing" | san >&2; bad=1; }

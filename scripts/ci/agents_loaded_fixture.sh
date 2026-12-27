@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Parliament of Chaos — negative fixture for check_agents_loaded.sh (#66).
+# Parliament of Chaos — fixture for check_agents_loaded.sh (#66).
 # Breaks temp copies on purpose; each break must exit EXACTLY 1 with the named cause.
+# One more case, base-crlf, runs the good copy with a jq that writes CRLF and must pass (#429).
 set -euo pipefail
 exec 0</dev/null
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
@@ -21,7 +22,13 @@ expect() { # expect <case> <rc> <text>...
   [ "$rc" -eq "$want_rc" ] || { echo "FAIL: $c: exit $rc, want $want_rc"$'\n'"$err" >&2; FAILS=$((FAILS+1)); return; }
   for t in "$@"; do grep -qF -- "$t" <<<"$err" || { echo "FAIL: $c: no '$t' in output" >&2; FAILS=$((FAILS+1)); return; }; done
   echo "  ok: $c"; }
+REAL_JQ="$(command -v jq)" || { echo "FAIL: required tool not found: jq" >&2; exit 1; }; export REAL_JQ   # before PATH changes
+STUB_BIN="$ROOT/stub-bin"; mkdir -p "$STUB_BIN"
+cp "$HERE/fixtures/jq_crlf_stub.sh" "$STUB_BIN/jq"
+chmod +x "$STUB_BIN/jq"
 copy base;   expect base 0 "agents loaded = agents/*.md"
+copy base-crlf
+             PATH="$STUB_BIN:$PATH" expect base-crlf 0 "agents loaded = agents/*.md"
 copy dup;    edit dup backend-goblin.md 's/^name: backend-goblin$/name: api-keeper/'
              expect dup 1 "chaos:backend-goblin" "duplicate name"
 copy rename; edit rename api-keeper.md 's/^name: api-keeper$/name: api-keepr/'

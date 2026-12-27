@@ -2,7 +2,7 @@
 # ============================================================================
 # Parliament of Chaos — test for scripts/ci/cli_lock_check.sh (#84)
 #
-# Pure bash + jq; no npm, no network, no claude CLI. Each case copies the real
+# Pure bash, jq and awk; no npm, no network, no claude CLI. Each case copies the real
 # lock folder (scripts/ci/claude-cli) to a throwaway directory. A placeholder-*
 # case (except placeholder-runner) first adds the synthetic placeholder below.
 # Most cases then change package.json, package-lock.json or install-cjs.sha256.
@@ -59,6 +59,14 @@
 #   extra-package    a package that is not claude-code(-*)      -> FAIL
 #   dup-record       install-cjs.sha256 with a second, wrong    -> pass
 #                    version and sha256 line (first match counts)
+#   The crlf-jq* cases run the check with fixtures/jq_crlf_stub.sh as `jq`
+#   (#429: jq.exe on Windows ends each line with CRLF).
+#   crlf-jq          the committed lock folder                  -> pass
+#   crlf-jq-drift    optdep-drift; the message has no CR        -> FAIL
+#   crlf-jq-extra    two extra packages; the name has no CR     -> FAIL
+#   cr-spec          a carriage return in a version             -> FAIL
+#   cr-key           a package key that is a carriage return    -> FAIL
+#   lf-key           a package key that is a line feed          -> FAIL
 # ============================================================================
 set -uo pipefail
 
@@ -203,6 +211,26 @@ d="$(new_case extra-package)"; edit "$d/package-lock.json" '.packages["node_modu
                               expect extra-package "$d" 1 "entry 'node_modules/left-pad' that is not $MAIN"
 d="$(new_case dup-record)";   printf 'version 0.0.1\nsha256 abc\n' >> "$d/install-cjs.sha256"
                               expect dup-record "$d" 0 'with sha512 integrity'
+
+# jq output with CRLF (#429). The stub is on PATH only for the script under test.
+REAL_JQ="$(command -v jq)"; export REAL_JQ          # before PATH changes, so the stub cannot call itself
+STUB_BIN="$WORK/stub-bin"; mkdir -p "$STUB_BIN"
+cp "$SCRIPT_DIR/fixtures/jq_crlf_stub.sh" "$STUB_BIN/jq"
+chmod +x "$STUB_BIN/jq"
+d="$(new_case crlf-jq)";      PATH="$STUB_BIN:$PATH" expect crlf-jq "$d" 0 'with sha512 integrity'
+d="$(new_case crlf-jq-drift)"; edit "$d/package-lock.json" '.packages[$k].optionalDependencies[$r] = "0.0.1"' --arg k "$K_MAIN" --arg r "$MAIN-linux-arm64"
+                              PATH="$STUB_BIN:$PATH" expect crlf-jq-drift "$d" 1 "wants $MAIN-linux-arm64 at '0.0.1'; expected '$PIN'"
+# Two packages: the last line of the stub's output has no carriage return, so one would prove nothing.
+d="$(new_case crlf-jq-extra)"; edit "$d/package-lock.json" '.packages["node_modules/a-pad"] = .packages[$k]' --arg k "$K_X64"
+                              edit "$d/package-lock.json" '.packages["node_modules/left-pad"] = .packages[$k]' --arg k "$K_X64"
+                              PATH="$STUB_BIN:$PATH" expect crlf-jq-extra "$d" 1 "entry 'node_modules/a-pad' that is not $MAIN"
+# A control character in the data itself, with the real jq.
+d="$(new_case cr-spec)";      edit "$d/package-lock.json" '.packages[$k].optionalDependencies[$n] = ($p + "\r")' --arg k "$K_MAIN" --arg n "$MAIN-linux-arm64" --arg p "$PIN"
+                              expect cr-spec "$d" 1 "control character"
+d="$(new_case cr-key)";       edit "$d/package-lock.json" '.packages["\r"] = {}'
+                              expect cr-key "$d" 1 "control character"
+d="$(new_case lf-key)";       edit "$d/package-lock.json" '.packages["\n"] = {}'
+                              expect lf-key "$d" 1 "control character"
 
 echo "cli lock fixture: $CASES case(s), $FAILURES failure(s)"
 [ "$FAILURES" -eq 0 ]
