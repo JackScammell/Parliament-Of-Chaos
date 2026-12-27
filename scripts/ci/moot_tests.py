@@ -397,6 +397,8 @@ q = subprocess.run(FC, input=q_in, capture_output=True, env=E1252)
 q_out = json.loads(q.stdout) if q.returncode == 0 else None
 check("filter-comments: curly quotes come back the same on a cp1252 stdin",
       q_out == [[{"author_association": "OWNER", "created_at": "2026-01-03T00:00:00Z", "body": q_body}]], q.stdout + q.stderr)
+q2 = subprocess.run(FC, input=b"\xef\xbb\xbf" + q_in, capture_output=True, env=E1252)
+check("filter-comments: a UTF-8 byte order mark is accepted", q2.returncode == 0 and q2.stdout == q.stdout, q2.stdout + q2.stderr)
 x = subprocess.run(FC, input=b'[[{"author_association":"OWNER","body":"\x93hi\x94"}]]', capture_output=True)
 check("filter-comments: bytes that are not UTF-8 exit 2 with one line",
       x.returncode == 2 and x.stdout == b"" and len(x.stderr.splitlines()) == 1, x.stdout + x.stderr)
