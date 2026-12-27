@@ -14,7 +14,7 @@ Built and used on macOS. The full automated checks (the Gate) run on Linux. Wind
 On Windows the plugin needs these tools. Open a new terminal after each install.
 
 - **Git for Windows** is required. It gives Git Bash, which the plugin hooks (bash scripts) need.
-- **`jq`** is required for the hooks. Without it the hooks do nothing: no activity log, no session name and no notification. Install:
+- **`jq`** is required for the hooks. Without it the hooks do nothing: no activity log, no session name and no notification. `/chaos:quest` also uses it. Install:
 
   ```
   winget install --id jqlang.jq -e --source winget
@@ -36,7 +36,7 @@ On Windows the plugin needs these tools. Open a new terminal after each install.
   winget install --id OpenJS.NodeJS.LTS -e --source winget
   ```
 
-- **PyYAML or Ruby**: `/chaos:quest` in a repository with a charter, and `/chaos:setup-charter`, need PyYAML or Ruby to read the charter. Install PyYAML for the Python 3 of this computer (`py -3 -m pip install pyyaml` or `python -m pip install pyyaml`), or install Ruby.
+- **PyYAML or Ruby**: `/chaos:quest`, `/chaos:quest-merge` and `/chaos:dungeon-master` in a repository with a charter, and `/chaos:setup-charter`, need PyYAML or Ruby to read the charter. Install PyYAML for the Python 3 of this computer (`py -3 -m pip install pyyaml` or `python -m pip install pyyaml`), or install Ruby.
 
 Two notes for these docs:
 
