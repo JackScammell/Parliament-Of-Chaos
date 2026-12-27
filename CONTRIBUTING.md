@@ -39,6 +39,15 @@ Thank you for your interest in contributing to Parliament of Chaos! This documen
    git checkout -b feature/your-feature-name
    ```
 
+**Windows: a clone made before `.gitattributes` was added.** Such a clone keeps its CRLF
+files. Warning: the second command below removes every change that is not committed. Commit
+or save your work first. Then write the files again with LF, or make a new clone:
+
+```bash
+git rm --cached -r -q .
+git reset --hard
+```
+
 ---
 
 ## Development Setup
