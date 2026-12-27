@@ -294,6 +294,30 @@ def folder_prefix(path):
     return re.sub(r"[^A-Za-z0-9]", "-", path)
 
 
+TREE_DRIVE = re.compile(r"[A-Za-z]:[\\/]")
+
+
+def tree_kind(line):
+    """The kind of a worktree line: "nt" (a drive path, or a share that starts with // or \\\\),
+    "posix" (starts with one /) or None (not an absolute path).
+    The kind follows the line, not the host: worktree lines and cwd values are data to compare,
+    never opened. So the Windows cases give the same answer on Linux, where the Gate runs, and
+    on every Python version (ntpath.isabs changed in Python 3.13). Do not change this to os.path."""
+    if TREE_DRIVE.match(line) or line.startswith(("//", "\\\\")):
+        return "nt"
+    return "posix" if line.startswith("/") else None
+
+
+def read_trees(path):
+    try:
+        lines = Path(path).read_text(encoding="utf-8").split("\n")
+    except (OSError, UnicodeDecodeError):
+        raise Bad("cannot read the worktrees file")
+    trees = [l for l in lines if tree_kind(l)]
+    need(trees, "the worktrees file holds no path")
+    return trees
+
+
 def new_stats():
     return {"in_scope": 0, "unreadable": 0, "bad_lines": 0, "long_lines": 0, "unknown_records": 0,
             "records": 0, "old_mtime": 0, "out_of_scope": 0, "excluded": 0, "over_budget": 0}
@@ -433,11 +457,7 @@ def cmd_search(a):
         time.strftime("%Y-%m-%d", time.gmtime(time.time() - DEFAULT_DAYS * 86400))
     excl = a.exclude_session
     need(excl is None or SESSION_ID.fullmatch(excl) is not None, "--exclude-session is not a session id")
-    try:
-        trees = [l for l in Path(a.worktrees).read_text(encoding="utf-8").split("\n") if l.startswith("/")]
-    except (OSError, UnicodeDecodeError):
-        raise Bad("cannot read the worktrees file")
-    need(trees, "the worktrees file holds no path")
+    trees = read_trees(a.worktrees)
     root = Path(a.root).expanduser() if a.root else Path.home() / ".claude" / "projects"
     since_ts = since + "T00:00:00"
     since_epoch = calendar.timegm(time.strptime(since, "%Y-%m-%d")) - 86400
@@ -643,11 +663,7 @@ def cmd_corrections(a):
         time.strftime("%Y-%m-%dT%H:%M:%S", start), time.strftime("%Y-%m-%d", start))
     until_ts, until_day = check_when(a.until, "--until", end=True) if a.until else (utc_now(), utc_now()[:10])
     need(since_ts < until_ts, "--since must be before --until")
-    try:
-        trees = [l for l in Path(a.worktrees).read_text(encoding="utf-8").split("\n") if l.startswith("/")]
-    except (OSError, UnicodeDecodeError):
-        raise Bad("cannot read the worktrees file")
-    need(trees, "the worktrees file holds no path")
+    trees = read_trees(a.worktrees)
     root = Path(a.root).expanduser() if a.root else Path.home() / ".claude" / "projects"
     since_epoch = calendar.timegm(time.strptime(since_ts, "%Y-%m-%dT%H:%M:%S")) - 86400
     stats, found, label, seen = new_stats(), [], 0, set()
