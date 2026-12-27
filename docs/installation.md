@@ -7,6 +7,42 @@ This guide covers installing Parliament of Chaos as a Claude Code plugin.
 - Claude Code CLI installed and authenticated
 - Git available for cloning repositories
 
+### Windows
+
+Built and used on macOS. The full automated checks (the Gate) run on Linux. Windows 11 support, with Git for Windows, is in progress: see [known Windows problems (#464)](https://github.com/JackScammell/Parliament-Of-Chaos/issues/464).
+
+On Windows the plugin needs these tools. Open a new terminal after each install.
+
+- **Git for Windows** is required. It gives Git Bash, which the plugin hooks (bash scripts) need.
+- **`jq`** is required for the hooks. Without it the hooks do nothing: no activity log, no session name and no notification. `/chaos:quest` also uses it. Install:
+
+  ```
+  winget install --id jqlang.jq -e --source winget
+  ```
+
+- **Python 3** is required for these commands: `/chaos:cut-release`, `/chaos:dungeon-master`, `/chaos:legend-lore`, `/chaos:log-notes`, `/chaos:moot`, `/chaos:parliament-review`, `/chaos:plugin-upgrade`, `/chaos:quest`, `/chaos:reckoning`, `/chaos:release-notes-draft` and `/chaos:scry`. Install:
+
+  ```
+  winget install --id Python.Python.3.<minor> -e --source winget
+  ```
+
+  Replace `<minor>` with a minor version that `winget search --id Python.Python.3 --source winget` lists. The line does not run before you do that: a shell reads `<` as a special character.
+
+  On Windows, `python3` often does not run Python: it prints a Microsoft Store message and exits with an error. Run `python --version` and `py -3 --version`, and use the first command that prints a version number. The commands in the list above still start `python3` by name, so they can fail on such a computer until #412 is done.
+
+- **Node.js** is required for `/chaos:quest-merge`. `/chaos:quest`, `/chaos:setup-charter` and `/chaos:trial` also use it, and skip or stop a part without it. Install:
+
+  ```
+  winget install --id OpenJS.NodeJS.LTS -e --source winget
+  ```
+
+- **PyYAML or Ruby**: `/chaos:quest`, `/chaos:quest-merge` and `/chaos:dungeon-master` in a repository with a charter, and `/chaos:setup-charter`, need PyYAML or Ruby to read the charter. Install PyYAML for the Python 3 of this computer (`py -3 -m pip install pyyaml` or `python -m pip install pyyaml`), or install Ruby. Use the same Python command that printed a version number above.
+
+Two notes for these docs:
+
+- `~/.claude` is normally `%USERPROFILE%\.claude`. Use `~/.claude` in Git Bash, and the `%USERPROFILE%` form in File Explorer.
+- Run the shell commands in Git Bash, not in PowerShell or CMD.
+
 ## Installation
 
 ### Quick Install
