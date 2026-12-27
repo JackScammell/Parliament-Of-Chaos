@@ -364,7 +364,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "filter-comments":
         try:
-            pages = json.load(sys.stdin)
+            # Bytes, so json decodes UTF-8 itself; a text stdin on Windows is cp1252 (#452).
+            pages = json.load(getattr(sys.stdin, "buffer", sys.stdin))
         except ValueError:
             print("moot: the comments are not valid JSON", file=sys.stderr)
             return 2
