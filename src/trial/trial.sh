@@ -69,6 +69,7 @@ SCAN_PATTERNS="$SCRIPT_DIR/picture-scan.txt"
 CMD="${1:-}"
 TDIR="${2:-}"
 TAB="$(printf '\t')"
+CR="$(printf '\r')"
 
 finish() { # status reason [extra]; prints the last line and exits
   local st="$1" reason="$2" extra="${3:-}" code
@@ -226,16 +227,21 @@ check_rows() { [ -f "$RUN_DIR/checks.tsv" ] || { echo 0; return; }; awk -F'\t' -
 ROWS=""      # file of host<TAB>rule<TAB>source rows
 add_row() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$ROWS"; }
 
-scan_hit() { # text -> category of the first picture-scan.txt pattern it matches
-  local text="$1" cat re
+scan_hit() { # text -> category of the first picture-scan.txt pattern it matches; "no-patterns" when the file is missing or holds no pattern line; nothing when clean
+  local text="$1" cat re n=0
   [ -f "$SCAN_PATTERNS" ] || { echo "no-patterns"; return; }
   while IFS="$TAB" read -r cat re; do
+    # A CRLF pattern file leaves a carriage return on the pattern, and then nothing matches (#453).
+    re="${re%"$CR"}"
     case "$cat" in ''|'#'*) continue ;; esac
     [ -n "$re" ] || continue
+    n=$((n + 1))
     if [ "$cat" = email ]; then
       if [ -n "$(printf '%s\n' "$text" | grep -oE -- "$re" | grep -viE '@([A-Za-z0-9-]+\.)*(example\.(com|org|net)|[A-Za-z0-9-]+\.(test|example|invalid|localhost))$')" ]; then echo email; return; fi
     elif text_has "$text" -E -- "$re"; then echo "$cat"; return; fi
   done < "$SCAN_PATTERNS"
+  # A file with no pattern line (empty, or comments only) is refused like a missing file (#453).
+  [ "$n" -gt 0 ] || echo "no-patterns"
 }
 printable() { # host -> the host, or <hidden>
   local h="$1"

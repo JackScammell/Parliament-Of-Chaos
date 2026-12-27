@@ -278,6 +278,8 @@ bad_line_case() {
 }
 # with_port_dir <dir> <cmd...>: runs <cmd> with the reservation folder <dir>, so cases 1-4 never touch the shared folder.
 with_port_dir() { local PORT_DIR="$1" PORT_OK=0; shift; port_dir_ok "$PORT_DIR" && PORT_OK=1; "$@"; }
+# with_trial <script> <cmd...>: runs <cmd> against another copy of trial.sh (#453).
+with_trial() { local TRIAL="$1"; shift; "$@"; }
 png() { # file [tEXt text]
   python3 - "$@" <<'PY'
 import struct, sys, zlib
@@ -1131,6 +1133,34 @@ expect "scan: an upload of SSO passes the bare id SO" 0 scan SO "$C/copy.png"
 new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/SS1.png"; cp "$C/t/runs/1/shots/SS1.png" "$C/copy.png"
 printf 'url: http://localhost/\n' > "$C/t/runs/1/shots/S1.txt"; printf 'url: http://localhost/\ntoken %s\n' "$FAKE_SLACK" > "$C/t/runs/1/shots/SS1.txt"
 expect "scan: the text of SS1 is scanned, not the text of S1" 3 scan S1 "$C/copy.png"; has "scan: SS1 token" "held-token"
+# ---------- #453: a CRLF or empty pattern file ----------
+# trial.sh reads picture-scan.txt from its own folder, so a copy of the script gets its own pattern file.
+CP="$WORK/crlf"; mkdir -p "$CP"; cp "$ROOT/src/trial/trial.sh" "$CP/trial.sh"
+tr -d '\r' < "$ROOT/src/trial/picture-scan.txt" > "$CP/lf.txt"
+awk '{ printf "%s\r\n", $0 }' "$CP/lf.txt" > "$CP/crlf.txt"
+grep '^#' "$CP/lf.txt" > "$CP/comments.txt"
+crlf_shot() { new_case; mkdir -p "$C/t/runs/1/shots"; png "$C/t/runs/1/shots/S1.png"; printf 'url: http://localhost/\n%s\n' "$1" > "$C/t/runs/1/shots/S1.txt"; } # page text
+crlf_guard() { # name: a secret-shaped host is hidden in the guard output
+  new_case; envfile "API_ENDPOINT=$FAKE_GH"
+  with_trial "$CP/trial.sh" expect "$1" 3 guard; has "$1: hidden" "<hidden> (unknown)"; lacks "$1: no planted value" "$FAKE_GH"
+}
+if [ "$(tr -cd '\r' < "$CP/crlf.txt" | wc -c)" -eq "$(wc -l < "$CP/lf.txt")" ] && [ "$(tr -cd '\r' < "$CP/lf.txt" | wc -c)" -eq 0 ]; then ok; else bad "scan crlf: every line of the CRLF copy ends in CR"; fi
+cp "$CP/lf.txt" "$CP/picture-scan.txt"
+crlf_shot "$FAKE_GH"; with_trial "$CP/trial.sh" expect "scan crlf: LF control" 3 scan 1; has "scan crlf: LF control: category" "TRIAL scan refused held-token"
+cp "$CP/crlf.txt" "$CP/picture-scan.txt"
+crlf_shot "$FAKE_GH"; with_trial "$CP/trial.sh" expect "scan crlf: a token is held" 3 scan 1; has "scan crlf: a token is held: category" "TRIAL scan refused held-token"
+lacks "scan crlf: a token is held: no planted value" "$FAKE_GH"
+if [ "$(cat "$C/t/runs/1/shots/S1.scan")" = "held token" ]; then ok; else bad "scan crlf: a token is held: .scan file"; fi
+crlf_shot "mail jo@acme-example.co.uk"; with_trial "$CP/trial.sh" expect "scan crlf: an outside e-mail is held" 3 scan 1; has "scan crlf: an outside e-mail is held: category" "held-email"
+crlf_shot "Leavers: 3 rows"; with_trial "$CP/trial.sh" expect "scan crlf: a clean page passes" 0 scan 1; has "scan crlf: a clean page passes: result" "TRIAL scan pass clean"
+crlf_guard "scan crlf: guard hides a secret-shaped host"
+cp "$CP/comments.txt" "$CP/picture-scan.txt"
+crlf_shot "Leavers: 3 rows"; with_trial "$CP/trial.sh" expect "scan crlf: a comment-only pattern file is refused" 3 scan 1; has "scan crlf: a comment-only pattern file is refused: category" "TRIAL scan refused held-no-patterns"
+crlf_guard "scan crlf: a comment-only pattern file is refused: guard"
+rm "$CP/picture-scan.txt"
+crlf_shot "Leavers: 3 rows"; with_trial "$CP/trial.sh" expect "scan crlf: a missing pattern file is refused" 3 scan 1; has "scan crlf: a missing pattern file is refused: category" "TRIAL scan refused held-no-patterns"
+# sect_wrapper runs next in this process, so the copy must not stay in TRIAL.
+if [ "$TRIAL" = "$ROOT/src/trial/trial.sh" ]; then ok; else bad "scan crlf: TRIAL still names the real script"; fi
 }
 
 sect_wrapper() {
