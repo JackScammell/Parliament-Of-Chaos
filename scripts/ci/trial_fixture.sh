@@ -1157,6 +1157,8 @@ crlf_guard "scan crlf: guard hides a secret-shaped host"
 cp "$CP/comments.txt" "$CP/picture-scan.txt"
 crlf_shot "Leavers: 3 rows"; with_trial "$CP/trial.sh" expect "scan crlf: a comment-only pattern file is refused" 3 scan 1; has "scan crlf: a comment-only pattern file is refused: category" "TRIAL scan refused held-no-patterns"
 crlf_guard "scan crlf: a comment-only pattern file is refused: guard"
+: > "$CP/picture-scan.txt"
+crlf_shot "Leavers: 3 rows"; with_trial "$CP/trial.sh" expect "scan crlf: an empty pattern file is refused" 3 scan 1; has "scan crlf: an empty pattern file is refused: category" "TRIAL scan refused held-no-patterns"
 rm "$CP/picture-scan.txt"
 crlf_shot "Leavers: 3 rows"; with_trial "$CP/trial.sh" expect "scan crlf: a missing pattern file is refused" 3 scan 1; has "scan crlf: a missing pattern file is refused: category" "TRIAL scan refused held-no-patterns"
 # sect_wrapper runs next in this process, so the copy must not stay in TRIAL.
