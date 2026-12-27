@@ -26,9 +26,9 @@ On Windows the plugin needs these tools. Open a new terminal after each install.
   winget install --id Python.Python.3.<minor> -e --source winget
   ```
 
-  Replace `<minor>` with a minor version that `winget search --id Python.Python.3 --source winget` lists.
+  Replace `<minor>` with a minor version that `winget search --id Python.Python.3 --source winget` lists. The line does not run before you do that: a shell reads `<` as a special character.
 
-  On Windows, `python3` often does not run Python: it prints a Microsoft Store message and exits with an error. Run `python --version` and `py -3 --version`, and use the first command that prints a version number.
+  On Windows, `python3` often does not run Python: it prints a Microsoft Store message and exits with an error. Run `python --version` and `py -3 --version`, and use the first command that prints a version number. The commands in the list above still start `python3` by name, so they can fail on such a computer until #412 is done.
 
 - **Node.js** is required for `/chaos:quest-merge`. `/chaos:quest`, `/chaos:setup-charter` and `/chaos:trial` also use it, and skip or stop a part without it. Install:
 
@@ -36,7 +36,7 @@ On Windows the plugin needs these tools. Open a new terminal after each install.
   winget install --id OpenJS.NodeJS.LTS -e --source winget
   ```
 
-- **PyYAML or Ruby**: `/chaos:quest`, `/chaos:quest-merge` and `/chaos:dungeon-master` in a repository with a charter, and `/chaos:setup-charter`, need PyYAML or Ruby to read the charter. Install PyYAML for the Python 3 of this computer (`py -3 -m pip install pyyaml` or `python -m pip install pyyaml`), or install Ruby.
+- **PyYAML or Ruby**: `/chaos:quest`, `/chaos:quest-merge` and `/chaos:dungeon-master` in a repository with a charter, and `/chaos:setup-charter`, need PyYAML or Ruby to read the charter. Install PyYAML for the Python 3 of this computer (`py -3 -m pip install pyyaml` or `python -m pip install pyyaml`), or install Ruby. Use the same Python command that printed a version number above.
 
 Two notes for these docs:
 
