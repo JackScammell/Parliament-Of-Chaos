@@ -8,8 +8,12 @@ Usage:
                      --visibility V [--in-short FILE] [--files-capped] [--today YYYY-MM-DD]
   findings.py check FILE
 
-The format is in src/findings/TEMPLATE.md. The procedure that calls this script
-is commands/scry.md.
+--dir is a folder below --root: parts of letters, digits, `.`, `_` and `-`, none
+ending with `.`; no drive, no leading slash or backslash. name prints the path
+with `/` on every system.
+
+The format is in src/findings/TEMPLATE.md. The procedures that call this script
+are commands/scry.md and commands/reckoning.md.
 
 Input of render (a JSON list of rows, or an object with "rows" and an optional
 "not_checked" list of {file, reason}). A row has: key, title, guard (lint, hook,
@@ -99,11 +103,21 @@ def safe(text, limit=200):
 
 # ---- name -----------------------------------------------------------------
 
+def report_path(root, parts, name, sep=os.sep):
+    """The path that name prints, always with "/". sep is a parameter only so that a test on Linux can pass "\\"."""
+    r = root.replace(sep, "/") if sep != "/" else root
+    return "/".join([r.rstrip("/")] + list(parts) + [name])
+
+
 def cmd_name(a):
     today = check_date(a.today) if a.today else utc_today()
     need(a.root and os.path.isdir(a.root), "bad --root")
-    parts = [p for p in a.dir.replace("\\", "/").split("/") if p not in ("", ".")]
-    need(parts and not a.dir.startswith("/") and ".." not in parts, "bad --dir")
+    # On Windows "C:" is the current folder of that drive, but "C:/docs" is at its top.
+    need(os.name != "nt" or not re.fullmatch(r"[A-Za-z]:", a.root), "bad --root")
+    d = a.dir.replace("\\", "/")
+    parts = [p for p in d.split("/") if p not in ("", ".")]
+    need(parts and not d.startswith("/")
+         and all(re.fullmatch(r"[A-Za-z0-9._-]+", p) and not p.endswith(".") for p in parts), "bad --dir")
     cur = os.path.realpath(a.root)
     for p in parts:
         cur = os.path.join(cur, p)
@@ -111,11 +125,10 @@ def cmd_name(a):
             need(not os.path.islink(cur), "refused: a symlink at %s" % p)
             need(os.path.isdir(cur), "refused: %s is not a folder" % p)
     base = slug(a.subject)
-    folder = os.path.join(a.root.rstrip("/") or "/", *parts)
     for n in range(1, 1000):
         name = "%s-%s%s.md" % (today, base, "" if n == 1 else "-%d" % n)
         if not os.path.lexists(os.path.join(cur, name)):
-            print(os.path.join(folder, name))
+            print(report_path(a.root, parts, name))
             return
     raise Bad("too many reports with this name")
 
