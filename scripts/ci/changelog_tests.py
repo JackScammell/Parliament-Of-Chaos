@@ -53,12 +53,12 @@ def snap(d):
             continue
         for f in files:
             p = os.path.join(base, f)
-            out[os.path.relpath(p, d)] = b"<link>" if os.path.islink(p) else open(p, "rb").read()
+            out[os.path.relpath(p, d).replace(os.sep, "/")] = b"<link>" if os.path.islink(p) else open(p, "rb").read()
     return out
 
 
 def run(d, *args):
-    p = subprocess.run(["python3", TOOL] + list(args) + ["--root", d], capture_output=True, text=True)
+    p = subprocess.run([sys.executable, TOOL] + list(args) + ["--root", d], capture_output=True, text=True)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -236,9 +236,9 @@ ok(c == 0 and snap(d) == b and "1.fixed.md" in o and "## [1.2.0]" in o, "dry run
 
 d = R(entries={"1.fixed.md": "- x\n"}); c, o, e = run(d, "check")
 ok(c == 0 and "ok" in o and not e, "check: clean folder", "exit %s, %r, %r" % (c, o, e))
-p2 = subprocess.run(["python3", TOOL, "join", "--version", "1.2.0"], capture_output=True, text=True)
+p2 = subprocess.run([sys.executable, TOOL, "join", "--version", "1.2.0"], capture_output=True, text=True)
 ok(p2.returncode == 2 and "Traceback" not in p2.stderr, "bad command line: join without a date", "exit %s" % p2.returncode)
-p2 = subprocess.run(["python3", TOOL, "bogus"], capture_output=True, text=True)
+p2 = subprocess.run([sys.executable, TOOL, "bogus"], capture_output=True, text=True)
 ok(p2.returncode == 2 and "Traceback" not in p2.stderr, "bad command line: unknown command", "exit %s" % p2.returncode)
 if os.geteuid() != 0:
     d = R(entries={"1.fixed.md": "- x\n"}); os.chmod(d + "/changelog.d/1.fixed.md", 0)
