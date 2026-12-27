@@ -26,9 +26,10 @@ With no new notes the action is none and the body is returned unchanged. An
 old "N more notes did not fit" line stays until a run has new notes. Then the line is
 removed, or it gets the new count when none of the new notes fit.
 
-Stdout (JSON): {action: create|update|none, number, title, body, items,
-possible, skipped, earlier, overflow, followup_ids}. The script reads no network and writes
-no file. Exit codes: 0 done, 2 bad input.
+Stdout (JSON, always UTF-8 with LF line ends, whatever the locale): {action:
+create|update|none, number, title, body, items, possible, skipped, earlier, overflow,
+followup_ids}. The script reads no network and writes no file. Exit codes: 0 done,
+2 bad input.
   items: [str], the new checklist lines
   possible: [{what, candidate, score?}], notes that weakly match a Known limit
   skipped: [{what, reason, score?}], notes left out and why
@@ -403,6 +404,10 @@ def build_issue(inp):
 
 
 def main(argv=None):
+    # Windows gives a piped stdout cp1252; the body holds U+200B after each "@" (#450).
+    # The guard is for an in-process caller that replaced sys.stdout with a plain text object.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     ap = argparse.ArgumentParser()
     ap.add_argument("--in", dest="inp", required=True)
     a = ap.parse_args(argv)
