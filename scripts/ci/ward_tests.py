@@ -3,7 +3,7 @@
 
 Run by ward_fixture.sh: ward_tests.py ROOT WORK. Made-up data only, no network.
 """
-import contextlib, io, json, os, re, subprocess, sys, time
+import contextlib, errno, io, json, os, re, stat, subprocess, sys, time, types
 root, work = sys.argv[1:]
 sys.path.insert(0, os.path.join(root, "src", "ward"))
 import ward
@@ -55,6 +55,109 @@ def store(d, repo="o/r"):
 
 def jf(d, name, obj):
     p = os.path.join(d, name); json.dump(obj, open(p, "w")); return p
+
+def can_symlink():
+    d = fresh()
+    try:
+        os.symlink(os.path.join(d, "none"), os.path.join(d, "probe"))
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+@contextlib.contextmanager
+def no_flag():
+    """Run ward as on a system with no O_NOFOLLOW."""
+    old = ward.NOFOLLOW; ward.NOFOLLOW = 0
+    try:
+        yield
+    finally:
+        ward.NOFOLLOW = old
+
+@contextlib.contextmanager
+def first_lstat(p, act):
+    """The first os.lstat call for p runs act(the real os.lstat); every other call is real."""
+    real, seen = os.lstat, []
+    def lstat(path, *a, **k):
+        if path == p and not seen:
+            seen.append(1)
+            return act(real)
+        return real(path, *a, **k)
+    os.lstat = lstat
+    try:
+        yield
+    finally:
+        os.lstat = real
+
+def open_error(p, flags):
+    """The OSError of ward.open_nofollow, or None when it returned a file."""
+    try:
+        os.close(ward.open_nofollow(p, flags))
+    except OSError as e:
+        return e
+    return None
+
+# 0. no O_NOFOLLOW (Windows). This block is first, so it also runs where section 1 stops.
+SYMLINKS = can_symlink()
+for src_ in ("src/lore/lore.py", "src/ward/ward.py"):
+    check("%s does not use the O_NOFOLLOW attribute directly" % src_, "os.O_NOFOLLOW" not in open(os.path.join(root, src_), encoding="utf-8").read())
+NO_FLAG = "import os, sys, runpy; os.__dict__.pop('O_NOFOLLOW', None); sys.argv = ['ward.py'] + sys.argv[1:]; runpy.run_path(%r, run_name='__main__')" % WARD
+def W_no_flag(*args):
+    return subprocess.run([sys.executable, "-c", NO_FLAG] + list(args), capture_output=True, text=True)
+d = fresh(); src = os.path.join(d, "in.txt"); dst = os.path.join(d, "out.txt"); open(src, "w").write("short text")
+p = W_no_flag("scrub", "--repo", "o/r", "--in", src, "--out", dst)
+check("no O_NOFOLLOW: scrub exits 0 and writes the file", p.returncode == 0 and os.path.exists(dst) and open(dst).read() == "short text", p.stderr[-300:])
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+if fcntl is not None:
+    d = fresh()
+    p = W_no_flag("record", "--repo", "o/r", "--data-dir", d, "--target", "pr:1", "--in", jf(d, "in.json", [row()]), "--visibility", "PRIVATE")
+    check("no O_NOFOLLOW: record exits 0 and writes the store", p.returncode == 0 and store(d) is not None and os.path.exists(os.path.join(d, "ward", ".gitignore")), p.stderr[-300:])
+for tag, want in ((0xA0000003, True), (0xA000000C, True), (0, False), (0x9000001A, False)):
+    check("link_like is %s for the reparse tag %#x" % (want, tag), ward.link_like(types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_reparse_tag=tag)) is want)
+
+WRITE = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+with no_flag():
+    # (c) an existing longer file is cut
+    d = fresh(); src = os.path.join(d, "in.txt"); dst = os.path.join(d, "out"); open(src, "w").write("short text"); open(dst, "w").write("x" * 100)
+    c = W(d, "scrub", "--in", src, "--out", dst)[0]
+    check("fallback (c): scrub cuts an existing longer file", c == 0 and open(dst).read() == "short text", c)
+    # (d) another run makes the plain file between the check and the open
+    d = fresh(); p = os.path.join(d, "p")
+    def other_run(real):
+        open(p, "w").close()
+        raise FileNotFoundError(errno.ENOENT, "made after the check", p)
+    with first_lstat(p, other_run): e = open_error(p, os.O_WRONLY | os.O_CREAT)
+    check("fallback (d): a plain file that another run made first is opened", e is None, e)
+    if SYMLINKS:
+        # (a) a link to a missing target appears at a new path
+        d = fresh(); p = os.path.join(d, "p"); real_ = os.path.join(d, "real")
+        def swap_new(real):
+            os.symlink(real_, p)
+            raise FileNotFoundError(errno.ENOENT, "swapped after the check", p)
+        with first_lstat(p, swap_new): e = open_error(p, WRITE)
+        if os.name == "nt":
+            check("fallback (a): a link swapped in at a new path is refused", e is not None)
+            print("NOTE ward: swap case (a) on Windows: real exists = %s" % os.path.exists(real_))
+        else:
+            check("fallback (a): a link swapped in at a new path is refused and its target is not made", e is not None and e.errno == errno.ELOOP and not os.path.exists(real_), e)
+        # (b) and (e) a link replaces a plain file; the target exists, then does not
+        def swap_old(real):
+            st = real(p)
+            os.remove(p); os.symlink(real_, p)
+            return st
+        d = fresh(); p = os.path.join(d, "p"); real_ = os.path.join(d, "real"); open(p, "w").write("old"); open(real_, "w").write("keep")
+        with first_lstat(p, swap_old): e = open_error(p, WRITE)
+        check("fallback (b): a link swapped in for a file is refused and its target keeps its text", e is not None and e.errno == errno.ELOOP and open(real_).read() == "keep", e)
+        d = fresh(); p = os.path.join(d, "p"); real_ = os.path.join(d, "real"); open(p, "w").write("old")
+        with first_lstat(p, swap_old): e = open_error(p, WRITE)
+        check("fallback (e): a link swapped in for a file does not make a missing target", e is not None and not os.path.exists(real_), e)
+if not SYMLINKS:
+    if os.name == "nt":
+        print("NOTE ward: this host cannot make symlinks: the swap cases (a), (b) and (e) did not run")
+    else:
+        check("this host can make symlinks", False)
 
 # 1. threshold
 d = fresh()
@@ -177,6 +280,13 @@ check("a symlinked store folder is refused", rec(d, "pr:1", [row()])[0] == 2 and
 d = fresh(); real = os.path.join(d, "real.txt"); open(real, "w").write("keep"); os.symlink(real, os.path.join(d, "out.md"))
 src = jf(d, "in.md", "x")
 check("scrub refuses a symlinked --out", W(d, "scrub", "--in", src, "--out", os.path.join(d, "out.md"))[0] == 2 and open(real).read() == "keep")
+if SYMLINKS:
+    with no_flag():
+        d = fresh(); os.makedirs(os.path.join(d, "ward", "o")); real = os.path.join(d, "real.lock"); open(real, "w").write("keep")
+        os.symlink(real, os.path.join(d, "ward", "o", "r.json.lock"))
+        check("no O_NOFOLLOW: a symlinked lock file is refused", rec(d, "pr:1", [row()])[0] == 2 and store(d) is None and open(real).read() == "keep")
+        d = fresh(); real = os.path.join(d, "real.txt"); open(real, "w").write("keep"); os.symlink(real, os.path.join(d, "out.md"))
+        check("no O_NOFOLLOW: scrub refuses a symlinked --out", W(d, "scrub", "--in", jf(d, "in.md", "x"), "--out", os.path.join(d, "out.md"))[0] == 2 and open(real).read() == "keep")
 d = fresh(); act(d, "pr:1", [row()])
 check("the history folder holds a .gitignore with *", open(os.path.join(d, "ward", ".gitignore")).read() == "*\n")
 d = fresh(); os.makedirs(os.path.join(d, "ward", "o")); badf = os.path.join(d, "ward", "o", "r.json"); open(badf, "w").write("{not json")

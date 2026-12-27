@@ -41,11 +41,12 @@ import tempfile
 import time
 from pathlib import Path
 
-# redact() comes from ward.py, loaded from an explicit file path. The import fails loudly when
-# that file is missing or when another module named "ward" is already loaded. Known limit:
-# findings.py imports ward through sys.path and this loader registers "ward" too, so the plugin
-# has two loaders for one module (they share the module object only when both run in one process).
-# Follow-up: one shared loader for ward.py (to be filed as its own issue).
+# lore takes redact and open_nofollow from ward.py, which is loaded from an explicit file
+# path. The import fails loudly when that file is missing or when another module named "ward"
+# is already loaded. Known limit: findings.py imports ward through sys.path and this loader
+# registers "ward" too, so the plugin has two loaders for one module (they share the module
+# object only when both run in one process). Follow-up: one shared loader for ward.py (to be
+# filed as its own issue).
 def _load_ward():
     path = Path(__file__).resolve().parent.parent / "ward" / "ward.py"
     loaded = sys.modules.get("ward")
@@ -66,7 +67,8 @@ def _load_ward():
     return mod
 
 
-redact = _load_ward().redact
+_ward = _load_ward()
+redact = _ward.redact
 
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_LINE_BYTES = 1024 * 1024
@@ -196,7 +198,7 @@ def open_regular(path):
         st = os.lstat(path)
         if not stat.S_ISREG(st.st_mode):
             return None
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        fd = _ward.open_nofollow(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     except OSError:
         return None
     try:
@@ -729,7 +731,7 @@ def marker_dirs(given, create):
         os.makedirs(base, mode=0o700, exist_ok=True)
         if not os.path.lexists(top):
             os.mkdir(top, 0o700)
-            fd = os.open(os.path.join(top, ".gitignore"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            fd = _ward.open_nofollow(os.path.join(top, ".gitignore"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
             with os.fdopen(fd, "w") as g:     # the fallback folder can sit inside a repository
                 g.write("*\n")
     if fallback:
@@ -785,7 +787,7 @@ def open_lock(path):
     except ImportError:
         return None
     try:
-        fd = os.open(path + ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = _ward.open_nofollow(path + ".lock", os.O_WRONLY | os.O_CREAT)
     except OSError as e:
         raise Bad("cannot lock the marker: %s" % e.strerror)
     fh = os.fdopen(fd, "w")
@@ -986,7 +988,7 @@ def cmd_check_report(a):
 
 def write_out(path, text):
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        fd = _ward.open_nofollow(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
     except OSError as e:
