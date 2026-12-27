@@ -21,6 +21,8 @@
 #     class — reached one line at a time as readily as in one burst)
 #   - degraded environment: an UNWRITABLE data dir must not turn telemetry
 #     failure into session noise
+#   - drive-letter project folders (#395): accepted on Git Bash, refused on other
+#     systems, for log_event.sh and log_debate_completion.sh
 #
 # Also covers src/hooks/notify_teams.sh, with `curl` replaced by a stub on
 # PATH — this suite makes NO network calls of any kind, and must not start.
@@ -539,6 +541,24 @@ cp -R "$REPO_ROOT/src/hooks" "$BASE_TMP/nohelper/src/hooks"
 rm -f "$BASE_TMP/nohelper/src/hooks/_paths.sh"
 drv_case "helper-missing" - "$BASE_TMP/fixture/proj" - 0 0 "" "$BASE_TMP/nohelper/src/hooks/log_event.sh"
 
+# The second script that sources _common.sh. Its record spans several lines, so it is
+# parsed, not counted.
+debate_dir="$BASE_TMP/DrivePath-debate"
+mkdir -p "$debate_dir"
+debate_rc=0
+cd "$DRV_CWD"
+printf '%s' '{"hook_event_name":"Stop","session_id":"fixture-session"}' \
+  | env OSTYPE=msys "CLAUDE_PROJECT_DIR=$drv_fwd" "CLAUDE_PLUGIN_DATA=$debate_dir" \
+    bash "$REPO_ROOT/src/hooks/log_debate_completion.sh" >"$debate_dir.out" 2>&1 || debate_rc=$?
+cd "$REPO_ROOT"
+assert_output_silent "drive-path debate-completion (msys)" "$debate_dir.out" || true
+if [ "$debate_rc" -eq 0 ] && jq -e '.type == "debate_completion" and .session == "fixture-session"' \
+     "$debate_dir/debate-logs/completions.jsonl" >/dev/null 2>&1; then
+  pass "drive-path debate-completion (msys): exit 0, 1 record"
+else
+  fail "drive-path debate-completion (msys): exit $debate_rc, or no debate_completion record"
+fi
+
 # hook_abs_path itself: one digit for each input, 0 = absolute, 1 = refused.
 paths_table() {
   local ostype="$1" want="$2" got
@@ -873,11 +893,11 @@ if [ "$SKIPPED" -gt 0 ]; then
   echo "hook-fixture: PASSED WITH SKIPS — $SKIPPED case group(s) NOT run: $SKIP_LABELS" \
        "(see the SKIP line(s) above for why). Everything that ran passed:" \
        "${#EVENTS[@]} events, allowlist rejection, rotation, permissions, output silence on" \
-       "healthy paths, session names. This is NOT full coverage; CI (ubuntu-latest, non-root, no .env)" \
+       "healthy paths, drive-letter project folders, session names. This is NOT full coverage; CI (ubuntu-latest, non-root, no .env)" \
        "runs every case group."
   exit 0
 fi
 echo "hook-fixture: PASSED (${#EVENTS[@]} events, allowlist rejection, rotation, permissions," \
      "silent output on healthy paths and <= ${MAX_HOOK_OUTPUT_BYTES}B on degraded ones," \
-     "unwritable-dir degradation, notify_teams via stubbed curl incl. curl invocation shape," \
+     "unwritable-dir degradation, drive-letter project folders, notify_teams via stubbed curl incl. curl invocation shape," \
      "session names via session_name_fixture.sh; 0 skipped)"
