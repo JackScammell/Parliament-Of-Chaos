@@ -77,6 +77,55 @@ PATH_RE = re.compile(r"[A-Za-z0-9._/@+ \[\]()~,=-]{0,200}")
 MARKER = "<!-- chaos:ward key=%s v1 -->"
 MARKER_RE = re.compile(r"<!-- chaos:ward key=([a-z][a-z0-9-]{2,60}) v1 -->")
 
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_LINK_TAGS = (0xA0000003, 0xA000000C)   # Windows reparse tags: junction, symbolic link
+
+
+def link_like(st):
+    """True for a symlink and, on Windows, for a junction. st is an os.lstat result."""
+    return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) in _LINK_TAGS
+
+
+def open_nofollow(path, flags, mode=0o600):
+    """os.open that does not follow a link at the last part of the path.
+    Known limits: the folders above the last part are not checked here, and without
+    O_NOFOLLOW the compare rests on st_dev and st_ino (os.path.samestat).
+    Callers must not pass O_EXCL: the fallback does not keep it."""
+    if NOFOLLOW:
+        return os.open(path, flags | NOFOLLOW, mode)
+    # No O_NOFOLLOW (Windows): check; make a new file with O_EXCL; open a file that exists
+    # without O_CREAT and without truncating. Every open file is compared with the path
+    # before a byte is written or cut, so the refusal does not rest on what O_EXCL does.
+    try:
+        before = os.lstat(path)
+    except FileNotFoundError:
+        before = None
+    if before is not None and link_like(before):
+        raise OSError(errno.ELOOP, "the path is a link", path)
+    fd = None
+    if before is None and flags & os.O_CREAT:
+        try:
+            fd = os.open(path, flags | os.O_EXCL, mode)
+        except FileExistsError:
+            # Something was put there after the check: a link is refused, a plain file
+            # (another run made it first) is opened below.
+            if link_like(os.lstat(path)):
+                raise OSError(errno.ELOOP, "the path is a link", path)
+    if fd is None:
+        # The file is known to exist here, so no O_CREAT: a link that was swapped in cannot
+        # make its target. A file that has gone gives FileNotFoundError.
+        fd = os.open(path, flags & ~(os.O_TRUNC | os.O_CREAT), mode)
+    try:
+        now = os.lstat(path)
+        if link_like(now) or not os.path.samestat(os.fstat(fd), now):
+            raise OSError(errno.ELOOP, "the path is a link", path)
+        if flags & os.O_TRUNC:
+            os.ftruncate(fd, 0)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
 
 class Bad(Exception):
     pass
@@ -176,7 +225,7 @@ def prepare_dirs(a, create):
             os.mkdir(d, 0o700)
             if d == top:
                 # The fallback folder can sit inside a repository: keep git away from the history.
-                fd = os.open(os.path.join(d, ".gitignore"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                fd = open_nofollow(os.path.join(d, ".gitignore"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
                 with os.fdopen(fd, "w") as g:
                     g.write("*\n")
         check_dir(d)
@@ -230,7 +279,7 @@ class locked:
             raise Skip()
         self.path = prepare_dirs(self.a, True)
         try:
-            self.fd = os.open(self.path + ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            self.fd = open_nofollow(self.path + ".lock", os.O_WRONLY | os.O_CREAT)
         except OSError as e:
             if e.errno in (errno.ELOOP, errno.EMLINK):
                 raise Bad("the lock file is a symlink: refused")
@@ -490,7 +539,7 @@ def cmd_scrub(a):
             text = f.read()
     except OSError:
         raise Bad("cannot read --in")
-    fd = os.open(a.outfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    fd = open_nofollow(a.outfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(scrub_text(text, a.keep_assign))
 

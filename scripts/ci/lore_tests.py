@@ -54,6 +54,20 @@ def search(proj, *extra, subject="widget cache #42"):
                        "--since", "2026-11-01", "--out", out, *extra)
     return code, (json.load(open(out)) if code == 0 else None), se
 
+# No O_NOFOLLOW (Windows): the commands still work, and no source file uses the attribute directly.
+for src_ in ("src/lore/lore.py", "src/ward/ward.py"):
+    check("%s does not use the O_NOFOLLOW attribute directly" % src_, "os.O_NOFOLLOW" not in open(os.path.join(root, src_), encoding="utf-8").read())
+NO_FLAG = "import os, sys, runpy; os.__dict__.pop('O_NOFOLLOW', None); sys.argv = ['lore.py'] + sys.argv[1:]; runpy.run_path(%r, run_name='__main__')" % LORE
+def run_no_flag(*args, cwd=None):
+    r = subprocess.run([sys.executable, "-c", NO_FLAG] + list(args), cwd=cwd, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+    return r.returncode, r.stdout, r.stderr
+proj = home("p0")
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache question")])
+code, so, se = run_no_flag("search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--since", "2026-11-01", "--out", out)
+o = json.load(open(out)) if code == 0 else None
+check("no O_NOFOLLOW: search reads one session", o and len(o["sessions"]) == 1 and o["skipped"]["unreadable"] == 0, se[-300:] or o)
+
 # 1 Redaction is the shared function, and the shared vectors pass.
 check("redact is ward.redact", lore.redact is ward.redact)
 vec = json.load(open(os.path.join(root, "scripts", "ci", "fixtures", "ward_vectors.json")))
@@ -267,6 +281,8 @@ check("repo key", code == 0 and so.strip() == "acme/demo", (so, se))
 check("repo worktree list", os.path.realpath(g) in [os.path.realpath(l) for l in open(os.path.join(work, "trees.txt")).read().split()])
 code, _, _ = run("repo", "--out", os.path.join(work, "trees2.txt"), cwd=work)
 check("outside a repository exits 2", code == 2)
+code, so, se = run_no_flag("repo", "--out", os.path.join(work, "trees3.txt"), cwd=g)
+check("no O_NOFOLLOW: repo writes the worktree list", code == 0 and os.path.exists(os.path.join(work, "trees3.txt")) and open(os.path.join(work, "trees3.txt")).read().strip() != "", se[-300:])
 
 # ============================ corrections, marker, report check ============================
 # Field names pinned from Claude Code 2.1.x records: type, message.content, cwd, sessionId, timestamp,
@@ -407,6 +423,11 @@ code, so, se = marker("set", "--until", "2026-12-05T10:00:00Z")
 check("set writes", code == 0 and marker("get")[1].strip() == "2026-12-05T10:00:00Z")
 marker("set", "--until", "2026-12-01T10:00:00Z")
 check("set moves forward only", marker("get")[1].strip() == "2026-12-05T10:00:00Z")
+if os.name != "nt":
+    nf = ("--repo", "acme/demo", "--data-dir", home("plugin-data-no-flag"))
+    codes = [run_no_flag("marker", "set", "--until", "2026-12-0%dT10:00:00Z" % n, *nf)[0] for n in (4, 5)]
+    code, so, se = run_no_flag("marker", "get", *nf)
+    check("no O_NOFOLLOW: marker set two times, then get", codes == [0, 0] and code == 0 and so.strip() == "2026-12-05T10:00:00Z", (codes, code, so, se[-300:]))
 mp = os.path.join(data, "reckoning", "acme", "demo.json")
 check("modes 600 and 700", oct(os.stat(mp).st_mode & 0o777) == "0o600" and oct(os.stat(os.path.dirname(mp)).st_mode & 0o777) == "0o700" and json.load(open(mp)) == {"v": 1, "until": "2026-12-05T10:00:00Z"})
 check("marker lock file is mode 600", oct(os.stat(mp + ".lock").st_mode & 0o777) == "0o600")
@@ -437,6 +458,49 @@ check("set refuses a future time", code == 2)
 os.remove(mp); os.symlink("/etc/hostname", mp)
 check("symlinked marker file refused", marker("get")[0] == 2 and marker("set", "--until", "2026-12-05T10:00:00Z")[0] == 2)
 os.remove(mp)
+# every file that lore opens refuses a symlink, with the O_NOFOLLOW flag and without it
+def refused(fn, *args):
+    try:
+        fn(*args)
+    except lore.Bad:
+        return True
+    return False
+real_flag = lore._ward.NOFOLLOW
+for name, flag in (("real flag", real_flag), ("no O_NOFOLLOW", 0)):
+    lore._ward.NOFOLLOW = flag
+    try:
+        ld = home("links"); target = os.path.join(ld, "target"); open(target, "w").write("keep")
+        for link in ("out", "m.json.lock"):
+            os.symlink(target, os.path.join(ld, link))
+        check("%s: write_out refuses a symlink" % name, refused(lore.write_out, os.path.join(ld, "out"), "x") and open(target).read() == "keep")
+        check("%s: open_lock refuses a symlink" % name, refused(lore.open_lock, os.path.join(ld, "m.json")) and open(target).read() == "keep")
+        # The link appears after the first check of open_regular, so the open itself must refuse it.
+        late = os.path.join(ld, "late"); open(late, "w").write("plain"); real_lstat, seen = os.lstat, []
+        def swap_late(path, *a, **k):
+            st = real_lstat(path, *a, **k)
+            if path == late and not seen:
+                seen.append(1); os.remove(late); os.symlink(target, late)
+            return st
+        os.lstat = swap_late
+        try:
+            got = lore.open_regular(late)
+        finally:
+            os.lstat = real_lstat
+        check("%s: open_regular refuses a link that appears after its check" % name, seen and got is None)
+    finally:
+        lore._ward.NOFOLLOW = real_flag
+proj = home("p0b")
+put(proj, "-work-demo", SID + ".jsonl", [rec("2026-12-01T09:00:00Z", "widget cache question")])
+ld = home("links-search"); target = os.path.join(ld, "target"); open(target, "w").write("keep"); os.symlink(target, os.path.join(ld, "out"))
+for name, fn in (("real flag", run), ("no O_NOFOLLOW", run_no_flag)):
+    code, so, se = fn("search", "--subject", "widget cache", "--worktrees", wt, "--root", proj, "--since", "2026-11-01", "--out", os.path.join(ld, "out"))
+    check("%s: search refuses a symlinked --out" % name, code == 2 and open(target).read() == "keep", (code, se[-300:]))
+if os.name != "nt":
+    nl = home("plugin-data-no-flag-lock"); nf = ("--repo", "acme/demo", "--data-dir", nl)
+    first = run_no_flag("marker", "set", "--until", "2026-12-04T10:00:00Z", *nf)[0]
+    lk = os.path.join(nl, "reckoning", "acme", "demo.json.lock"); os.remove(lk); os.symlink(target, lk)
+    code, so, se = run_no_flag("marker", "set", "--until", "2026-12-05T10:00:00Z", *nf)
+    check("no O_NOFOLLOW: marker set refuses a symlinked lock file", first == 0 and code == 2 and open(target).read() == "keep", (first, code, se[-300:]))
 shutil.rmtree(os.path.join(data, "reckoning", "acme")); os.symlink(work, os.path.join(data, "reckoning", "acme"))
 check("symlinked folder refused", marker("get")[0] == 2 and marker("set", "--until", "2026-12-05T10:00:00Z")[0] == 2)
 for bad in ("../foo", "./x", "a/..", "a b/c"):
