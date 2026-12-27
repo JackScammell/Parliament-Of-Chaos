@@ -54,6 +54,8 @@ STAGES="plan capture build ship bot after"
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=_session_dir.sh
 . "$SELF_DIR/_session_dir.sh"
+# shellcheck source=_paths.sh
+. "$SELF_DIR/_paths.sh"
 
 # Globals (each is set by the function named):
 #   PIDS        bg, run_bounded        SDIR       hook_main, command_main
@@ -116,7 +118,7 @@ valid_sid() { [[ "$1" =~ ^[A-Za-z0-9-]{1,64}$ ]]; }
 repo_label() {
   local dir="${1:-.}" common
   common="$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null)" || { basename "$(cd "$dir" 2>/dev/null && pwd -P || echo "$dir")"; return; }
-  case "$common" in /*) ;; *) common="$dir/$common" ;; esac
+  hook_abs_path "$common" || common="$dir/$common"
   common="$(cd "$common" 2>/dev/null && pwd -P)" || { basename "$dir"; return; }
   basename "$(dirname "$common")"
 }
@@ -211,7 +213,7 @@ state_read() {
 $line
 EOF
     ST_FILES="$(jq -r '.stage_files[]? // empty' "${f%:*}" 2>/dev/null)"
-    ST_FILE="${f%:*}"; ST_KIND="${f#*:}"
+    ST_FILE="${f%:*}"; ST_KIND="${f##*:}"
     return 0
   done
   return 1
@@ -419,7 +421,7 @@ hook_main() {
   case "$EVENT" in SessionStart | UserPromptSubmit | UserPromptExpansion | Stop) ;; *) return 0 ;; esac
   command -v git >/dev/null 2>&1 || return 0
   [ -n "$CWD" ] || CWD="$PWD"
-  case "$CWD" in /*) ;; *) return 0 ;; esac
+  hook_abs_path "$CWD" || return 0
   top="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)"
   if [ -n "$top" ] && charter_off "$top"; then return 0; fi
   if [ "$EVENT" = Stop ]; then ev_stop; return 0; fi
