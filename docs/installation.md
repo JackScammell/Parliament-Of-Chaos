@@ -29,6 +29,7 @@ On Windows the plugin needs these tools. Open a new terminal after each install.
   Replace `<minor>` with a minor version that `winget search --id Python.Python.3 --source winget` lists.
 
   On Windows, `python3` often does not run Python: it prints a Microsoft Store message and exits with an error. Run `python --version` and `py -3 --version`, and use the first command that prints a version number.
+
 - **Node.js** is required for `/chaos:quest-merge`. `/chaos:quest`, `/chaos:setup-charter` and `/chaos:trial` also use it, and skip or stop a part without it. Install:
 
   ```
@@ -39,7 +40,7 @@ On Windows the plugin needs these tools. Open a new terminal after each install.
 
 Two notes for these docs:
 
-- `~/.claude` is normally `%USERPROFILE%\.claude`.
+- `~/.claude` is normally `%USERPROFILE%\.claude`. Use `~/.claude` in Git Bash, and the `%USERPROFILE%` form in File Explorer.
 - Run the shell commands in Git Bash, not in PowerShell or CMD.
 
 ## Installation
