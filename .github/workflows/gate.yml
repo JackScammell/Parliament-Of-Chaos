@@ -640,7 +640,7 @@ jobs:
             printf '%s\n' "$bad"
             exit 1
           fi
-          echo "LF checkout: $(printf '%s\n' "$eol" | wc -l | tr -d ' ') files, none with CRLF"
+          echo "LF checkout: $(printf '%s\n' "$eol" | wc -l | tr -d ' ') files, none with CRLF (files with -text are not checked)"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 — SHA-pinned (security review)
         with:
