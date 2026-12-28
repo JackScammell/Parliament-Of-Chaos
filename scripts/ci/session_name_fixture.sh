@@ -525,9 +525,10 @@ exit "\$rc"
 EOS
 chmod +x "$C24/jq"
 # 24a. The file with the earliest stage is the first one: only the last line comes without a CR.
+# The start stage is another one, so the title can only come from a file.
 S24="$TMP/chaos-quest/c24"; mkdir -p "$S24"; G1="$S24/run-1.log"; G2="$S24/run-2.log"
 printf 'plan\n' > "$G1"; printf 'ship\n' > "$G2"
-runc --set --data-dir "$DATA" c24 "proj $SEP quest #1 +1" plan --hold --stage-file "$G1" --stage-file "$G2"
+runc --set --data-dir "$DATA" c24 "proj $SEP quest #1 +1" capture --hold --stage-file "$G1" --stage-file "$G2"
 SEALED_PATH="$C24:$FAKEBIN:/usr/bin:/bin" run "$TOOL" "$(payload PostToolUse c24 "$R")"
 named "24a tool: the earliest stage of two files with a jq that writes CRLF" "proj $SEP quest #1 +1 $SEP plan"
 # 24b. A second run still reads both files.
