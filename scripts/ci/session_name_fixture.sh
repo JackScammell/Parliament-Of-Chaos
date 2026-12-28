@@ -515,6 +515,29 @@ rm -rf "$L23"
 cd "$OLD23" || exit 2
 on_git_bash || check "23 three cases are N/A on this OS" test "$NA" -eq 3
 
+# 24. jq.exe ends each line with CRLF (#398). This jq puts CRLF between the lines, on every OS.
+C24="$TMP/crlf"; mkdir -p "$C24"
+cat > "$C24/jq" <<EOS
+#!/bin/bash
+out="\$("$(command -v jq)" "\$@")"; rc=\$?
+[ -z "\$out" ] || printf '%s\n' "\${out//\$'\n'/\$'\r\n'}"
+exit "\$rc"
+EOS
+chmod +x "$C24/jq"
+# 24a. The file with the earliest stage is the first one: only the last line comes without a CR.
+S24="$TMP/chaos-quest/c24"; mkdir -p "$S24"; G1="$S24/run-1.log"; G2="$S24/run-2.log"
+printf 'plan\n' > "$G1"; printf 'ship\n' > "$G2"
+runc --set --data-dir "$DATA" c24 "proj $SEP quest #1 +1" plan --hold --stage-file "$G1" --stage-file "$G2"
+SEALED_PATH="$C24:$FAKEBIN:/usr/bin:/bin" run "$TOOL" "$(payload PostToolUse c24 "$R")"
+named "24a tool: the earliest stage of two files with a jq that writes CRLF" "proj $SEP quest #1 +1 $SEP plan"
+# 24b. A second run still reads both files.
+printf 'build\n' >> "$G1"
+SEALED_PATH="$C24:$FAKEBIN:/usr/bin:/bin" run "$TOOL" "$(payload PostToolUse c24 "$R")"
+named "24b tool: the first file is read again on the next run" "proj $SEP quest #1 +1 $SEP build"
+# 24c. Read as JSON: the raw file can hold CR bytes as white space.
+if jq -e '.stage_files | length == 2 and all(test("\r") | not)' "$DATA/session-name/c24.relay.json" > /dev/null
+then ok "24c the stored stage file paths hold no CR"; else bad "24c the stored stage file paths hold no CR"; fi
+
 echo
 if [ "$FAILS" -gt 0 ]; then
   echo "session-name-fixture: FAILED ($FAILS failed, $PASS passed, $SKIPS skipped; $NA case(s) not applicable on this OS)" >&2
