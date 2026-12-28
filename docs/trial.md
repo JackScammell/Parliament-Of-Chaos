@@ -441,9 +441,11 @@ shows it.
   `example.org`, `example.net`, `*.test`, `*.example`, `*.invalid` and
   `*.localhost`, a URL with a password, a database address, a connection
   string or a deny host. A held screenshot stays in the local trial folder.
-  The patterns are in `src/trial/picture-scan.txt`. `pictures.sh` copies each
-  screenshot first and scans that copy, so the scanned bytes are the uploaded
-  bytes.
+  The patterns are in `src/trial/picture-scan.txt`. When that file is missing
+  or holds no pattern line, every screenshot is held (`held-no-patterns`) and
+  the guard shows every host as `<hidden>`. The file may have LF or CRLF line
+  ends. `pictures.sh` copies each screenshot first and scans that copy, so the
+  scanned bytes are the uploaded bytes.
 - **Whose pull request.** `pictures.sh` edits only a pull request body, or a
   comment, that the signed-in user wrote (`pr-not-ours`,
   `comment-not-on-pr`).
