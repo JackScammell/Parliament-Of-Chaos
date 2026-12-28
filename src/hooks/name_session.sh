@@ -223,6 +223,7 @@ state_read() {
 $line
 EOF
     ST_FILES="$(jq -r '.stage_files[]? // empty' "${f%:*}" 2>/dev/null)"
+    ST_FILES="${ST_FILES//$'\r'/}"  # jq.exe ends each line with CRLF (#398)
     ST_FILE="${f%:*}"; ST_KIND="${f##*:}"
     return 0
   done
