@@ -207,7 +207,7 @@ to see if any auto-installed companions can be removed cleanly.
 # Env Doctor Report
 
 ## Plugin data directory
-OK   — ${CLAUDE_PLUGIN_DATA} = /Users/jack/Library/Claude/plugin-data/chaos (writable)
+OK   — ${CLAUDE_PLUGIN_DATA} = /Users/<name>/Library/Claude/plugin-data/chaos (writable)
 OK   — .project-files/.telemetry/ is gitignored
 
 ## Hook scripts (2 wired in hooks/hooks.json; _common.sh and _paths.sh sourced, log_debate_completion.sh agent-level)

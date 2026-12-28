@@ -702,8 +702,13 @@ Build review or Bot already have a plan. Skip the step when:
    1. apply the rules of Step 7b item 7 for copied text (no control characters,
       no Unicode format characters, no line breaks; a link becomes its text, a
       bare URL or an autolink becomes `[link]`);
-   2. also remove e-mail addresses and local user paths (absolute paths and
-      paths that start with `~`). Keep repository-relative paths, because a
+   2. also remove e-mail addresses and local user paths (absolute paths, and
+      paths that start with `~`, `$HOME` or `%USERPROFILE%`). An absolute path
+      can have any of these forms: `/Users/<name>/…`, `/home/<name>/…`,
+      `C:\Users\<name>\…` (any drive letter, upper or lower case, also with
+      each backslash doubled as in JSON), `C:/Users/<name>/…`,
+      `/c/Users/<name>/…`, `/mnt/c/Users/<name>/…` and
+      `\\<server>\<share>\…`. Keep repository-relative paths, because a
       decision can name a file;
    3. cut each question and each definition to 25 words with `…`;
    4. in a term and a definition, replace each `|` with `/` and remove backticks.
@@ -730,7 +735,8 @@ Build review or Bot already have a plan. Skip the step when:
       the issue whose pull request adds it (item 8).
    2. Apply step 1 of item 4 (control and format characters, line breaks, links)
       to every line of the file, but keep the comment URLs of item 6.1. Then remove secrets, tokens, private host names,
-      local user paths and e-mail addresses (the **post scrub**).
+      local user paths (for example `/Users/<name>` and `C:\Users\<name>`; all the forms of item 4 step 2)
+      and e-mail addresses (the **post scrub**).
    3. Print the file and ask: `Post this on #<n>? (yes/no)`. To change a line,
       the person answers `no` and posts a comment by hand. When there is at least one pair, every pair came
       from `decided`, and no term was accepted, post nothing and ask
@@ -1169,7 +1175,8 @@ same for the whole run. Display only (#183).
       of run 2 only.
 0a. **Post the accepted defaults** (#345). Do this before item 1, while the lock
    is held, for each quest whose `answers_body` is not null:
-   1. Remove secrets, tokens, private host names, local user paths and e-mail addresses
+   1. Remove secrets, tokens, private host names, local user paths (for example `/Users/<name>`
+      and `C:\Users\<name>`; all the forms of Step 7c item 4 step 2) and e-mail addresses
       from the text. Keep the two marker lines, the line breaks and each zero-width space
       (U+200B): the script put them there so that no mention or issue reference is live.
       Write the text to `<dir>/answers.md`
