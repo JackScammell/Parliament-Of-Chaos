@@ -330,7 +330,7 @@ For each issue that is not skipped:
    the quest log in step 9 uses it only when the log has no usable first agent time, #373).
 3. For each issue that is not skipped, the folder is `<work_dir>/issue-<n>`.
    It is not timestamped, so a second run reuses it. Run
-   `mkdir -m 700 -p "${TMPDIR:-/tmp}/chaos-quest" <work_dir> <dir> <dir>/plans <dir>/reviews <dir>/bot`.
+   `( umask 077; mkdir -p "${TMPDIR:-/tmp}/chaos-quest" "<work_dir>" "<dir>" "<dir>/plans" "<dir>/reviews" "<dir>/bot" )`.
    `mkdir -p` accepts a folder that another user made first, for example on a
    shared `/tmp`. So check the folder: run `[ -O <dir> ] && [ ! -L <dir> ]`
    and check that `find <dir> -maxdepth 0 \( -perm -020 -o -perm -002 \) -print`
@@ -931,7 +931,7 @@ The old call: call the **Workflow** tool with:
 - `args`: the object above.
 
 **Launch folder** (#346). `<launch dir>` is `<session scratchpad>/quest` when the session names a scratchpad folder, else
-`<work_dir>/launch`. Make it with `mkdir -m 700 -p <launch dir>`, then run the privacy check of step 5 item 3 on it. If the
+`<work_dir>/launch`. Make it with `( umask 077; mkdir -p "<launch dir>" )`, then run the privacy check of step 5 item 3 on it. If the
 check fails, use the old call for the whole batch (with `--plan-only`, stop as above). The Workflow tool can refuse a
 launcher in `<work_dir>/launch` (`docs/quest.md`, "How a workflow starts"). Then use the inline form in "When the
 Workflow tool refuses a script".

@@ -666,6 +666,8 @@ const flat = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').r
 const testerMd = flat('src/trial/tester.md')
 const trialMd = flat('commands/trial.md')
 check('GUARD_ERROR_RULE: the same sentence in tester.md and commands/trial.md', !!G && testerMd.includes(G) && trialMd.includes(G))
+// #415: in Git Bash `mkdir -m` makes the folder and then exits 1.
+check('commands/trial.md step 5: makes the trial folder with umask 077, not with mkdir -m (#415)', trialMd.includes('( umask 077; mkdir -p "<trial folder>" )') && !trialMd.includes('mkdir -m'))
 const AG = (text.match(/const AGAIN_RULE = '([^']+)'/) || [])[1]
 check('AGAIN_RULE: the same sentence in tester.md and commands/trial.md', !!AG && testerMd.includes(AG) && trialMd.includes(AG) && AG.includes('unless trial.args has again lines'), AG)
 // Step 7b: the step sits between 7a and 8, and its start table and skip tokens match docs/quest.md.

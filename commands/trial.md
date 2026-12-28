@@ -98,8 +98,8 @@ rev. No plan → use the issue only; the report says so.
 ### Step 5 — Run
 
 The run folder is `${TMPDIR:-/tmp}/chaos-trial/<owner>-<repo>/<branch-or-pr>/`
-(the trial folder). Make each part of the path that does not exist with
-`mkdir -m 700`. Stop with "refused: the trial folder is not yours" when a part
+(the trial folder). Make the folder with
+`( umask 077; mkdir -p "<trial folder>" )`. Stop with "refused: the trial folder is not yours" when a part
 exists and is not owned by you, or another user can write to it.
 `trial.sh` and `pictures.sh` refuse such a folder too (`unsafe-trial-dir`).
 Write `issue.json` (the issue and the trusted comments)

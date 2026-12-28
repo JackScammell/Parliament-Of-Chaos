@@ -1042,11 +1042,18 @@ const issues3 = [{ n: 1, start: 'plan' }, { n: 2, start: 'plan' }, { n: 3, start
     'Then run `chmod 600 <dir>/issue.json`', 'skip the issue as `issue-file-refused`, with the name',
     'printf \'%s\\n\' "${CLAUDE_EFFORT:-}"', 'is not `low`, `medium`, `high`, `xhigh` or `max`', 'Print one line before the cost line: `Effort: <cli_effort> (from the CLI)', '`Effort: not known;', '  cli_effort: \'high\',', 'accept_defaults, call_usd, cli_effort, charter_file, contracts_file }`',
     '`{ mode, append_only, merge_allowed, max_agents, issues }`', 'A held issue is not an error', 'An issue with a `waits` line and no workflow result',
+    '( umask 077; mkdir -p "${TMPDIR:-/tmp}/chaos-quest" "<work_dir>" "<dir>" "<dir>/plans" "<dir>/reviews" "<dir>/bot" )', '( umask 077; mkdir -p "<launch dir>" )',
   ]
-  const problems = text => RULES.filter(t => !text.includes(t)).concat(text.includes('<work_dir>/quest.js') ? ['copies quest.js'] : [], /quest_batch\.mjs"? next --state/.test(text) ? ['next as the start step'] : [])
-  check('command text: the #346 rules', problems(questMd).length === 0, problems(questMd))
+  // [test, label, a line that must make a copy fail]
+  const FORBIDDEN = [
+    [t => t.includes('<work_dir>/quest.js'), 'copies quest.js', '<work_dir>/quest.js'],
+    [t => /quest_batch\.mjs"? next --state/.test(t), 'next as the start step', 'quest_batch.mjs next --state x'],
+    [t => t.includes('mkdir -m'), 'mkdir -m', 'mkdir -m 700 -p x'],
+  ]
+  const problems = text => RULES.filter(t => !text.includes(t)).concat(FORBIDDEN.filter(([test]) => test(text)).map(([, label]) => label))
+  check('command text: the pinned rules of commands/quest.md', problems(questMd).length === 0, problems(questMd))
   for (const t of RULES) check(`command text: a copy without "${t.slice(0, 40)}" fails`, problems(questMd.split(t).join('')).length > 0)
-  check('command text: a copy with the old fallback or with next fails', problems(`${questMd}\n<work_dir>/quest.js`).length > 0 && problems(`${questMd}\nquest_batch.mjs next --state x`).length > 0)
+  for (const [, label, bad] of FORBIDDEN) check(`command text: a copy with "${label}" fails`, problems(`${questMd}\n${bad}`).length > 0)
   for (const t of tmps) rmSync(t, { recursive: true, force: true })
 }
 console.log(`quest batch fixture: ${n - fails}/${n} checks passed`)
