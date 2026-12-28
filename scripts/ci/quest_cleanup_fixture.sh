@@ -5,6 +5,8 @@
 # Runs the cleanup script offline on a temporary repository with a fake gh.
 # Run A: one work folder, one folder for each case (see the case labels). Run B: --skip and --only.
 # Run D: races and failures with a fake git and rm. Run C: usage errors.
+# Run W: the Windows path forms (Git Bash only). Run W-sim: the Windows branches with a fake
+# uname and pwd (every other OS). QUEST_CLEANUP_ONLY=W runs only run W. #406
 # Then a drift check between the script and commands/quest.md.
 # Needs bash, git and jq (the fake gh runs the script's real --jq expression).
 # ============================================================================
@@ -18,7 +20,12 @@ QUEST_MD="$ROOT/commands/quest.md"
 command -v jq >/dev/null 2>&1 || { echo "ERROR: jq not found; the cleanup fixture needs jq for the fake gh" >&2; exit 2; }
 
 WORK="$(mktemp -d)"
-trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
+# Run W may leave a junction: remove the junction itself before the recursive delete.
+JUNCTION=""
+drop_junction() { [ -z "$JUNCTION" ] || cmd //c rmdir "$(cygpath -w "$JUNCTION")"; JUNCTION=""; }
+trap 'drop_junction; chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
+GIT_BASH=0
+case "$(uname -s)" in MINGW*|MSYS*) GIT_BASH=1;; esac
 FAIL=0
 fail() { echo "FAIL quest_cleanup: $*"; FAIL=1; }
 
@@ -28,9 +35,11 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GI
 G() { git -c init.defaultBranch=main "$@"; }
 
 mkdir -p "$WORK/real" "$WORK/bin" "$WORK/gh"
-ln -s "$WORK/real" "$WORK/link"
-WD="$WORK/link/chaos-quest/o-r"
-mkdir -p "$WD"; chmod 755 "$WORK/link/chaos-quest" "$WD"
+if [ "${QUEST_CLEANUP_ONLY:-}" != W ]; then
+  ln -s "$WORK/real" "$WORK/link"
+  WD="$WORK/link/chaos-quest/o-r"
+  mkdir -p "$WD"; chmod 755 "$WORK/link/chaos-quest" "$WD"
+fi
 
 G init -q --bare "$WORK/origin.git"
 G clone -q "$WORK/origin.git" "$WORK/repo" 2>/dev/null
@@ -38,6 +47,8 @@ REPO="$WORK/repo"
 echo base > "$REPO/f.txt"; G -C "$REPO" add f.txt; G -C "$REPO" commit -qm base
 G -C "$REPO" push -q origin main 2>/dev/null
 MAIN_SHA="$(G -C "$REPO" rev-parse HEAD)"
+# Cases 28, W-sim 4 and W 11 put a link with this name in a worktree: git ignores it.
+mkdir -p "$REPO/.git/info"; echo ext-link >> "$REPO/.git/info/exclude"
 G init -q "$WORK/repo2"; G -C "$WORK/repo2" commit -q --allow-empty -m base
 
 # The fake gh takes exactly the call the script makes, and runs its --jq text.
@@ -93,7 +104,7 @@ chmod +x "$WORK/bin/git" "$WORK/bin/rm"
 # mk <n> [nopush]: folder issue-<n>, worktree wt on branch b<n> with one commit.
 mk() {
   local d="$WD/issue-$1"
-  mkdir -m 700 -p "$d"
+  ( umask 077; mkdir -p "$d" )
   G -C "$REPO" worktree add -q -b "b$1" "$d/wt" main
   echo "$1" > "$d/wt/c$1.txt"; G -C "$d/wt" add .; G -C "$d/wt" commit -qm "c$1"
   [ "${2:-}" = nopush ] || G -C "$d/wt" push -q -u origin "b$1" 2>/dev/null
@@ -104,9 +115,10 @@ pr() {
   jq -n --argjson n "$((100 + $1))" --arg s "$2" --arg h "$3" --argjson c "${4:-false}" \
     '[{number:$n,state:$s,headRefOid:$h,isCrossRepository:$c}]' > "$WORK/gh/b$1.json"
 }
-# runclean <args...>: output in $OUT, exit code in $CODE.
+# runclean <args...>: output in $OUT, exit code in $CODE. RUN_TMP: another TMPDIR. RUN_BIN: a
+# folder in front of PATH.
 runclean() {
-  OUT="$(TMPDIR="$WORK/link" GHDIR="$WORK/gh" JQ_EXPR="$JQ_EXPR" PATH="$WORK/bin:$PATH" bash "$CLEAN" --repo-path "$REPO" "$@" 2>"$WORK/err")"
+  OUT="$(TMPDIR="${RUN_TMP:-$WORK/link}" GHDIR="$WORK/gh" JQ_EXPR="$JQ_EXPR" PATH="${RUN_BIN:+$RUN_BIN:}$WORK/bin:$PATH" bash "$CLEAN" --repo-path "$REPO" "$@" 2>"$WORK/err")"
   CODE=$?
 }
 # line <n> <text>: the output line for issue-<n> holds the text.
@@ -115,6 +127,88 @@ gone() { [ ! -e "$1" ] || fail "$2: $1 still exists"; }
 there() { [ -e "$1" ] || fail "$2: $1 is gone"; }
 wt_listed() { grep -qF -- "$1" <<<"$(G -C "$REPO" worktree list --porcelain)"; }
 branch_exists() { G -C "$REPO" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
+
+# removed <n> <name>: the pass removed the worktree, the branch and the folder.
+removed() {
+  [ "$CODE" = 0 ] && [ ! -s "$WORK/err" ] || fail "$2: exit $CODE or stderr ($(head -c 300 "$WORK/err"))"
+  line "$1" "removed issue-$1: worktree, branch b$1, folder (PR #$((100 + $1)) merged)" "$2"
+  gone "$WD/issue-$1" "$2"; branch_exists "b$1" && fail "$2: branch b$1 still exists"
+  wt_listed "issue-$1/wt" && fail "$2: wt still listed"
+}
+# refused <n> <text> <name>: exit 2, stderr holds the text, and issue-<n> is still there.
+refused() {
+  [ "$CODE" = 2 ] || fail "$3: exit $CODE, expected 2"
+  grep -qF -- "$2" "$WORK/err" || fail "$3: stderr lacks '$2' (got: $(head -c 300 "$WORK/err"))"
+  there "$WD/issue-$1/wt" "$3"; wt_listed "issue-$1/wt" || fail "$3: worktree record is gone"
+}
+# outside <name>: a new folder outside the work folders with one file, for the link cases.
+outside() { mkdir -p "$WORK/$1"; echo keep > "$WORK/$1/marker"; }
+
+# ---------- Run W: Windows path forms (Git Bash only) ----------
+if [ "$GIT_BASH" = 1 ]; then
+  # A real folder. The upper-case letters in its name are for cases 12 and 13.
+  W_TMP="$(mktemp -d "$WORK/RunW.XXXXXX")"
+  W_MIX="$(cygpath -m -l "$W_TMP")"                                       # C:/…
+  W_DRV="/$(printf '%s' "${W_MIX%%:*}" | tr '[:upper:]' '[:lower:]')${W_MIX#*:}"  # /c/…
+  W_MSYS="$(cygpath -u "$W_MIX")"                                         # /tmp/… under the mount
+  WD="$W_TMP/chaos-quest/o-r"; mkdir -p "$WD"
+  c=0
+  for form in drv msys mix win; do
+    case "$form" in
+      drv) w="$W_DRV/chaos-quest/o-r";;
+      msys) w="$W_MSYS/chaos-quest/o-r";;
+      mix) w="$W_MIX/chaos-quest/o-r";;
+      win) w="$(cygpath -w "$W_MIX/chaos-quest/o-r")";;
+    esac
+    for t in "$W_DRV" "$W_MIX"; do
+      c=$((c + 1)); n=$((60 + c))
+      if [ "$form" = msys ] && [[ "$w" != /tmp/* ]]; then
+        echo "NOTE quest_cleanup: run W case $c skipped: the temp folder is not under the /tmp mount"; continue
+      fi
+      mk "$n"; pr "$n" MERGED "$(sha "$n")"
+      RUN_TMP="$t" runclean --work-dir "$w"
+      removed "$n" "run W case $c (--work-dir $form, TMPDIR ${t%%/*}/…)"
+    done
+  done
+  mk 69; pr 69 MERGED "$(sha 69)"
+  mkdir -p "$WORK/elsewhere/chaos-quest/o-r"
+  RUN_TMP="$W_MIX" runclean --work-dir "$(cygpath -m -l "$WORK/elsewhere/chaos-quest/o-r")"
+  refused 69 "must be under" "run W case 9 (outside the temp folder)"
+  USERPROFILE="$(cygpath -m -l "$WORK/elsewhere")" RUN_TMP="$W_MIX" runclean --work-dir "$W_MIX/chaos-quest/o-r"
+  refused 69 "not inside your user folder" "run W case 10 (another user folder)"
+  LOW="$(printf '%s' "$W_MIX" | tr '[:upper:]' '[:lower:]')"
+  if [ "$(cd "$LOW" && pwd -W)" = "$W_MIX" ]; then
+    echo "NOTE quest_cleanup: run W case 12 skipped: the lower-case temp folder gives the stored letter case"
+  else
+    RUN_TMP="$LOW" runclean --work-dir "$W_MIX/chaos-quest/o-r"
+    removed 69 "run W case 12 (TMPDIR in lower case)"
+  fi
+  mk 73; pr 73 MERGED "$(sha 73)"
+  USERPROFILE="$(printf '%s' "$USERPROFILE" | tr '[:upper:]' '[:lower:]')" RUN_TMP="$W_MIX" \
+    runclean --work-dir "$W_MIX/chaos-quest/o-r" --only 73
+  removed 73 "run W case 13 (USERPROFILE in lower case)"
+  # Case 11: git would delete the files behind the junction.
+  mk 71; pr 71 MERGED "$(sha 71)"; outside outW
+  JUNCTION="$WD/issue-71/wt/ext-link"
+  cmd //c mklink //J "$(cygpath -w "$JUNCTION")" "$(cygpath -w "$WORK/outW")" >/dev/null
+  [ -L "$JUNCTION" ] && [ -e "$JUNCTION/marker" ] || fail "setup run W case 11: no junction"
+  RUN_TMP="$W_DRV" runclean --work-dir "$W_DRV/chaos-quest/o-r"
+  line 71 "kept issue-71: the worktree holds a link" "run W case 11"
+  there "$WD/issue-71/wt" "run W case 11"; gone "$WD/issue-71/lock" "run W case 11"
+  there "$WORK/outW/marker" "run W case 11"
+  drop_junction
+  RUN_TMP="$W_DRV" runclean --work-dir "$W_DRV/chaos-quest/o-r"
+  removed 71 "run W case 11 (second pass, no junction)"
+  there "$WORK/outW/marker" "run W case 11 (second pass)"
+  if [ "${QUEST_CLEANUP_ONLY:-}" = W ]; then
+    [ "$FAIL" = 0 ] && echo "quest_cleanup_fixture: run W passed"
+    exit "$FAIL"
+  fi
+  WD="$WORK/link/chaos-quest/o-r"
+else
+  echo "NOTE quest_cleanup: run W (Windows path forms, 13 cases) skipped: not Git Bash. Run it by hand in Git Bash: QUEST_CLEANUP_ONLY=W bash scripts/ci/quest_cleanup_fixture.sh"
+  [ "${QUEST_CLEANUP_ONLY:-}" != W ] || exit 2
+fi
 
 # ---------- Run A ----------
 mk 1; pr 1 MERGED "$(sha 1)"
@@ -146,6 +240,10 @@ mkdir -m 700 "$WD/issue-41"; ln -s "$WORK/other41" "$WD/issue-41/wt"
 mk 16; pr 16 MERGED "$(sha 16)"; mkdir -p "$WD/issue-16/sub"; echo z > "$WD/issue-16/sub/f"; chmod 500 "$WD/issue-16/sub"
 mk 24; jq -n --arg h "$(sha 24)" '[{number:224,state:"CLOSED",headRefOid:$h,isCrossRepository:false},{number:124,state:"MERGED",headRefOid:$h,isCrossRepository:false}]' > "$WORK/gh/b24.json"
 mk 25; jq -n --arg h "$(sha 25)" '[{number:125,state:"MERGED",headRefOid:$h,isCrossRepository:false},{number:225,state:"OPEN",headRefOid:$h,isCrossRepository:false}]' > "$WORK/gh/b25.json"
+# Case 28: a link in the worktree does not stop the removal. The link rule is for Git Bash only.
+if [ "$GIT_BASH" = 0 ]; then
+  mk 28; pr 28 MERGED "$(sha 28)"; outside out28; ln -s "$WORK/out28" "$WD/issue-28/wt/ext-link"
+fi
 
 runclean --work-dir "$WD"
 [ "$CODE" = 0 ] || fail "run A: exit $CODE ($(head -c 300 "$WORK/err"))"
@@ -184,6 +282,10 @@ grep -qE 'issue-abc|notes' <<<"$OUT" && fail "case 42: names that are not issue-
 there "$WD/issue-abc" "case 42"; there "$WD/notes" "case 42"
 line 24 "removed issue-24: worktree, branch b24, folder (PR #124 merged)" "case 24 (merged before closed)"
 line 25 "kept issue-25: PR #225 is open" "case 25 (open first)"; there "$WD/issue-25/wt" "case 25"
+if [ "$GIT_BASH" = 0 ]; then
+  line 28 "removed issue-28: worktree, branch b28, folder (PR #128 merged)" "case 28"
+  gone "$WD/issue-28" "case 28"; there "$WORK/out28/marker" "case 28"
+fi
 if [ "$(id -u)" = 0 ]; then
   echo "SKIP case 16: root ignores folder modes"
 else
@@ -252,6 +354,35 @@ fi
 grep -q '^kept issue-27: interrupted$' <<<"$OUT" || fail "case 27: no interrupted line"
 there "$WD/issue-27" "case 27"; gone "$WD/issue-27/lock" "case 27"
 rm -f "$WORK/gh/term-issue-27" "$WORK/gh/termsent-issue-27" "$WORK/gh/termseen-issue-27"
+
+# ---------- Run W-sim: the Windows branches, with a fake uname and pwd (not on Git Bash) ----------
+if [ "$GIT_BASH" = 0 ]; then
+  WD="$WORK/link/chaos-quest/o-sim"; mkdir -p "$WD" "$WORK/mingw" "$WORK/cygwin" "$WORK/other" "$WORK/rea"
+  chmod 755 "$WD"
+  printf '#!/bin/sh\necho MINGW64_NT-10.0\n' > "$WORK/mingw/uname"
+  printf '#!/bin/sh\necho CYGWIN_NT-10.0\n' > "$WORK/cygwin/uname"
+  chmod +x "$WORK/mingw/uname" "$WORK/cygwin/uname"
+  export PWD_MARK="$WORK/pwd-W.used"
+  pwd() { if [ "${1:-}" = -W ]; then echo used >> "$PWD_MARK"; builtin pwd -P; else builtin pwd "$@"; fi; }
+  export -f pwd
+  mk 51; pr 51 MERGED "$(sha 51)"
+  # sim <uname folder> <USERPROFILE>
+  sim() { USERPROFILE="$2" RUN_BIN="$WORK/$1" runclean --work-dir "$WD"; }
+  sim mingw "$WORK/other"; refused 51 "not inside your user folder" "W-sim case 2 (another user folder)"
+  sim mingw ""; refused 51 "check USERPROFILE" "W-sim case 3 (no user folder)"
+  grep -qF "Set TMPDIR" "$WORK/err" && fail "W-sim case 3: stderr names TMPDIR"
+  sim mingw "$WORK/rea"; refused 51 "not inside your user folder" "W-sim case 5 (same start of the name)"
+  sim mingw "$WD"; refused 51 "not inside your user folder" "W-sim case 6 (the user folder itself)"
+  sim cygwin "$WORK/other"; refused 51 "not inside your user folder" "W-sim case 7 (CYGWIN)"
+  mk 54; pr 54 MERGED "$(sha 54)"; outside outS; ln -s "$WORK/outS" "$WD/issue-54/wt/ext-link"
+  rm -f "$PWD_MARK"
+  sim mingw "$WORK/real"
+  removed 51 "W-sim case 1"; [ -s "$PWD_MARK" ] || fail "W-sim case 1: pwd -W was not used"
+  line 54 "kept issue-54: the worktree holds a link" "W-sim case 4"
+  there "$WD/issue-54/wt" "W-sim case 4"; gone "$WD/issue-54/lock" "W-sim case 4"
+  there "$WORK/outS/marker" "W-sim case 4"
+  unset -f pwd
+fi
 WD="$WD_B"
 
 # ---------- Run C: usage errors (exit 2, nothing removed) ----------

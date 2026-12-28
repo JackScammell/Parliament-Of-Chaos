@@ -12,7 +12,10 @@
 #      that is not a whole number, or a --work-dir whose real path is not
 #      <real ${TMPDIR:-/tmp}>/chaos-quest/<name> (name matches ^[A-Za-z0-9._-]+$),
 #      or a <name> folder or chaos-quest folder that is not ours or is
-#      group/other writable
+#      group/other writable.
+#      On Git Bash the real path is the Windows form (C:/…), the test of the
+#      <real TMPDIR> part ignores letter case, and both folders must be inside
+#      the user folder (USERPROFILE)
 #  130  interrupted (INT, TERM or HUP): the lock of the current folder is
 #      released and the pass stops; later folders are not checked
 #
@@ -21,6 +24,7 @@
 #   2  not a private folder (not a directory, a link, not ours, group/other write)
 #   3  a lock younger than LOCK_MAX_MINUTES: "locked by a run"
 #   4  no wt folder, wt is a link, or wt is not a worktree of <repo_path>
+#      (asked from git on both sides)
 #   5  detached HEAD
 #   6  PR state: gh failed, no PR, or an open PR (merged first, then closed)
 #   7  uncommitted changes (files that .gitignore matches go with the worktree)
@@ -30,7 +34,7 @@
 #      Known limit: the upstream is the local tracking ref. No fetch with prune
 #      runs, so a remote branch deleted after the merge can hide a commit.
 #   9  lock taken by another run (checked before each removal)
-#  10  git worktree remove failed
+#  10  on Git Bash, the worktree holds a link; or git worktree remove failed
 #  11  folder moved (its real path changed before the folder removal; the
 #      worktree, and the branch unless it is kept, are already removed)
 #  12  folder remove failed (the worktree, and the branch unless it is kept,
@@ -53,6 +57,10 @@
 # Never runs git worktree remove --force. Runs git branch -D only for a merged
 # PR whose head equals the local branch tip. Never deletes a remote branch.
 # Needs bash 3.2+, git, gh.
+#
+# Known limit: Cygwin is not a target and was not run. pwd -W fails there, so rp
+# prints the pwd -P form (/cygdrive/c/…) on both sides of each compare; the
+# location test and the link test are on.
 
 # Must match commands/quest.md Step 5.4 and 5.8 (12 hours). Change all three together.
 LOCK_MAX_MINUTES=720
@@ -62,7 +70,9 @@ set -u
 REPO="" WORK="" SKIP=" " ONLY=" "
 usage() { echo "quest_cleanup.sh: $*" >&2; exit 2; }
 is_num() { case "$1" in ''|*[!0-9]*) return 1;; esac; return 0; }
-rp() { ( cd "$1" 2>/dev/null && pwd -P ); }
+# `pwd -W` is a builtin of the Git Bash (MSYS) shell that prints C:/… with long names; other
+# shells refuse it and `pwd -P` runs.
+rp() { ( cd -P "$1" 2>/dev/null && { pwd -W 2>/dev/null || pwd -P; } ); }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -76,13 +86,46 @@ done
 [ -n "$REPO" ] || usage "--repo-path is required"
 [ -n "$WORK" ] || usage "--work-dir is required"
 
+# Platform test: the form of safe_dir in src/trial/trial.sh. CYGWIN* is in the list so that a
+# Cygwin shell that runs Git for Windows gets the link test and the location test too.
+IS_WIN=0
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) IS_WIN=1;; esac
+
 WORK_REAL=$(rp "$WORK") || usage "--work-dir does not exist"
 TMP_REAL=$(rp "${TMPDIR:-/tmp}") || usage "TMPDIR does not exist"
 NAME=${WORK_REAL#"$TMP_REAL"/chaos-quest/}
+if [ "$IS_WIN" = 1 ]; then
+  # Windows paths have no letter case, and pwd -W keeps the typed case outside a mount point.
+  shopt -s nocasematch
+  case "$WORK_REAL" in
+    "$TMP_REAL"/chaos-quest/?*) NAME=${WORK_REAL:$(( ${#TMP_REAL} + 13 ))};;  # 13: the length of /chaos-quest/
+    *) NAME="$WORK_REAL";;
+  esac
+  shopt -u nocasematch
+fi
 if [ "$NAME" = "$WORK_REAL" ] || ! printf '%s' "$NAME" | grep -Eq '^[A-Za-z0-9._-]+$'; then
   usage "--work-dir must be under ${TMP_REAL}/chaos-quest/<name>"
 fi
 REPO_REAL=$(rp "$REPO") || usage "--repo-path does not exist"
+# Git Bash keeps no owners and no modes: there the owner and mode tests of is_private always
+# pass. So on Git Bash the real path of the work folder must also be inside the user folder
+# (in_home).
+WIN_HOME=""
+if [ "$IS_WIN" = 1 ] && [ -n "${USERPROFILE:-}" ]; then
+  WIN_HOME=$(rp "$USERPROFILE") || WIN_HOME=""
+  # A drive root is not a user folder.
+  case "$WIN_HOME" in /|//|?:/|/cygdrive/?) WIN_HOME="";; esac
+fi
+in_home() {
+  [ "$IS_WIN" = 1 ] || return 0
+  [ -n "$WIN_HOME" ] || return 1
+  local p r=1
+  p=$(rp "$1") || return 1
+  shopt -s nocasematch
+  case "$p" in "$WIN_HOME"/?*) r=0;; esac
+  shopt -u nocasematch
+  return "$r"
+}
 # The work folder and its parent must be ours and not group/other writable.
 # One test for every private folder (same find expression as commands/quest.md Step 5.3 and 5.8).
 is_private() {
@@ -90,6 +133,10 @@ is_private() {
     && [ -z "$(find "$1" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]
 }
 for d in "$WORK_REAL" "$TMP_REAL/chaos-quest"; do
+  if [ "$IS_WIN" = 1 ]; then
+    [ -n "$WIN_HOME" ] || usage "work folder cannot be checked, because your user folder was not found (check USERPROFILE): $d"
+    in_home "$d" || usage "work folder is not inside your user folder $WIN_HOME: $d. Set TMPDIR to a folder inside $WIN_HOME, then run again."
+  fi
   is_private "$d" || usage "work folder is not private: $d (run chmod 700 on it if it is yours)"
 done
 
@@ -133,17 +180,20 @@ while IFS= read -r DIR <&3; do
   fi
 
   # Rule 4: worktree (a link is refused: it could point at another worktree).
+  # Both sides of the compare come from git, so the path form is the same on every OS (#406).
   WT="$DIR/wt"
   [ -d "$WT" ] && [ ! -L "$WT" ] || { keep_unlock "no worktree"; continue; }
-  WT_REAL=$(rp "$WT")
+  TOP=$(git -C "$WT" rev-parse --show-toplevel --show-prefix 2>/dev/null) || TOP=""
+  # At the top of a worktree the prefix line is empty and $( ) drops it: one line is left.
+  case "$TOP" in *$'\n'*) TOP="";; esac
   found=0
-  while IFS= read -r line; do
-    case "$line" in
-      "worktree "*) p=$(rp "${line#worktree }"); [ -n "$p" ] && [ "$p" = "$WT_REAL" ] && found=1;;
-    esac
-  done <<EOF2
+  if [ -n "$TOP" ]; then
+    while IFS= read -r line; do
+      [ "$line" = "worktree $TOP" ] && { found=1; break; }
+    done <<EOF2
 $(git -C "$REPO_REAL" worktree list --porcelain 2>/dev/null)
 EOF2
+  fi
   [ "$found" = 1 ] || { keep_unlock "not a worktree of $REPO"; continue; }
 
   # Rule 5: branch.
@@ -193,7 +243,14 @@ EOF2
     keep "lock taken by another run"; continue
   fi
 
-  # Rule 10: remove the worktree.
+  # Rule 10: remove the worktree. On Git Bash git deletes the files behind a junction or a
+  # folder link (measured with Git for Windows 2.50.1), so a worktree that holds a link is kept.
+  if [ "$IS_WIN" = 1 ]; then
+    LINKS=$(find "$WT" -type l -print -quit 2>/dev/null) || LINKS="find failed"
+    if [ -n "$LINKS" ]; then
+      keep_unlock "the worktree holds a link (junction or symlink); remove the link, then run again"; continue
+    fi
+  fi
   if ! ERR=$(git -C "$REPO_REAL" worktree remove "$WT" 2>&1); then
     keep_unlock "git worktree remove failed: $(first_line "$ERR")"; continue
   fi
