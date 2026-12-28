@@ -1182,11 +1182,15 @@ const STAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/
 const TIMED_STAGES = ['plan', 'build', 'ship', 'bot', 'after']
 // shq: one shell word in single quotes. A quote inside the text is closed, escaped and opened again.
 function shq(s) { return `'${String(s).replace(/'/g, "'\\''")}'` }
+// An absolute path: POSIX (/…) or Windows with a drive letter (C:/… or C:\…). C:relative and \\server are not.
+function isAbsPath(s) { return typeof s === 'string' && (s.startsWith('/') || /^[A-Za-z]:[\\/]/.test(s)) }
 // The stage line (#142): the sentence that tells a stage agent to append the stage to the run log.
 // src/hooks/name_session.sh reads it (see its header comment). Empty when any value is not safe.
+// A folder with a drive letter is accepted and written with / only (#408). A POSIX folder stays as it is: \ is legal in its name.
 function stageLogLine(dir, stamp, stage) {
-  if (!TIMED_STAGES.includes(stage) || !/^\d{8}T\d{4}$/.test(String(stamp)) || typeof dir !== 'string' || !dir.startsWith('/')) return ''
-  return `Also run \`printf '%s\\n' ${shq(stage)} >> ${shq(`${dir}/run-${stamp}.log`)}\`.`
+  if (!TIMED_STAGES.includes(stage) || !/^\d{8}T\d{4}$/.test(String(stamp)) || !isAbsPath(dir)) return ''
+  const folder = /^[A-Za-z]:[\\/]/.test(dir) ? dir.replace(/\\/g, '/') : dir
+  return `Also run \`printf '%s\\n' ${shq(stage)} >> ${shq(`${folder}/run-${stamp}.log`)}\`.`
 }
 function secs(stamp) {
   const m = STAMP.exec(String(stamp))
