@@ -46,8 +46,8 @@ Checks (see --list-checks):
                              blocking-eligibility caps summary; and (#227) a
                              turn plan that matches the reviewer maxTurns
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables, reviewer Skill rule), 7, 9,
-                             10, 11, 12, 13, 15, 16, 18, 19, 20 and 22 are replayed against the
-                             committed probe corpus in
+                             10, 11, 12, 13, 15, 16, 18, 19, 20 and 22, and the `rel()` helper, are
+                             replayed against the committed probe corpus in
                              scripts/ci/fixtures/ (also available standalone as
                              --self-test). A detector with no committed negative
                              fixtures is a regression anecdote, not a test
@@ -199,7 +199,7 @@ import os
 import re
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 try:
     import yaml
@@ -904,10 +904,11 @@ def agent_role(name: str) -> str:
 
 
 def rel(root: Path, path: Path) -> str:
+    """Path under root, with forward slashes on every OS: callers compare it with such text."""
     try:
-        return str(path.relative_to(root))
+        return path.relative_to(root).as_posix()
     except ValueError:
-        return str(path)
+        return path.as_posix()
 
 
 # --------------------------------------------------------------------------
@@ -2008,6 +2009,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_quest_flag_step_probes(rep)
     _replay_changelog_probes(root, rep)
     _replay_doc_numbers_probes(rep)
+    _replay_rel_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -4203,6 +4205,15 @@ def _replay_doc_numbers_probes(rep: Report) -> None:
                 rep.error("check 23 probe", f"the {source} pattern of {path} is too loose: it matches {text!r}")
 
 
+def _replay_rel_probes(rep: Report) -> None:
+    """rel() gives forward slashes for a Windows path. PureWindowsPath acts the same on every OS."""
+    root = PureWindowsPath("C:/r")
+    for path, want in (("C:/r/a/b.md", "a/b.md"), ("D:/x/y.md", "D:/x/y.md")):  # in the root, outside it
+        got = rel(root, PureWindowsPath(path))
+        if got != want:
+            rep.error("rel probe", f"expected {want!r}, got {got!r}")
+
+
 # --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
@@ -4220,7 +4231,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables, reviewer Skill rule), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19, 20, 22 and 23 detectors replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables, reviewer Skill rule), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19, 20, 22 and 23 detectors and the `rel()` helper replayed against scripts/ci/fixtures/", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
