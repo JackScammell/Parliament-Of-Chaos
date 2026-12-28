@@ -49,7 +49,11 @@ The three `chaos` values must match (the mod's entry in `marketplace.json` shows
 - [ ] Push the release branch and open a PR. `main` is protected by a ruleset: direct pushes
       and force-pushes are rejected, and the required checks (install-smoke, conformance,
       hook-fixture, and trial-fixture once the owner has added it to the ruleset) must pass
-      before the PR can be merged. mod-check is a Gate job but is not a required check
+      before the PR can be merged. mod-check is a Gate job but is not a required check.
+      The check `conformance (repo shape, windows)` (job `conformance-windows`) is a Gate job
+      but is not a required check yet; the required check of the `conformance` job is named
+      `conformance (repo shape)`. A red `conformance-windows` job still makes the main Gate run
+      red, so fix it before you publish a tag
 - [ ] Merge the PR, then verify the merge landed:
   ```bash
   git log origin/main --oneline -1
