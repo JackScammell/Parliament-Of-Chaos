@@ -469,6 +469,8 @@ if on_git_bash; then
   # The folder run-x must exist, or the file test already refuses the path.
   printf 'ship\n' > "$TMP/other/real.log"; mkdir -p "$TMP/chaos-quest/run-x"
   refused23 "23d set: a traversal with backslashes is refused" c23d3 "$TMP/chaos-quest/run-x\\..\\..\\other\\real.log"
+  W23="$(cygpath -m "$S23")"
+  refused23 "23d set: another name of the stage file under /proc is refused" c23d6 "/proc/cygdrive/${W23%%:*}${W23#*:}/run-1.log"
 else na "23d set: a traversal with backslashes"; fi
 # TMPDIR must start with // here: only then does the text compare accept the path on Linux, so that
 # only the // test can refuse it.
