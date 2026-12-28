@@ -3,7 +3,8 @@
 
 Validates the repository's own invariants against its authoritative rule
 sources and exits non-zero with a per-violation report when the repo has
-drifted. Deterministic: filesystem reads only, no network, sorted output.
+drifted. Deterministic: filesystem reads and one read of the git index
+(exec-bits), no network, sorted output.
 
 Rule sources (read the docs, not this script, to amend policy):
   .claude/rules/agent-standards.md   — fleet frontmatter tables (the tables in
@@ -32,8 +33,10 @@ Checks (see --list-checks):
   3. manifest              — commands/manifest.yaml <-> commands/*.md
                              reconciliation (ghosts, missing, effort, owner)
   4. version-sync          — plugin.json / marketplace.json / CHANGELOG agree
-  5. hooks                 — hooks/hooks.json shape, script existence and exec
-                             bits, and the v1.25.1 duplicate-registration guard
+  5. hooks                 — hooks/hooks.json shape, script existence and the
+                             executable bit of the working-tree file (always true
+                             on Windows; exec-bits reads the git index), and the
+                             v1.25.1 duplicate-registration guard
   6. single-source-literals— circuit-breaker threshold and version floor only
                              stated in fan-out-policy.md (or cited from it).
                              A TWO-LITERAL spot-check, not prose-duplication
@@ -46,7 +49,7 @@ Checks (see --list-checks):
                              blocking-eligibility caps summary; and (#227) a
                              turn plan that matches the reviewer maxTurns
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables, reviewer Skill rule), 7, 9,
-                             10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 22 and 23, the `rel()` helper and
+                             10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 22, 23 and 25, the `rel()` helper and
                              the check 22 probe writer are tested with committed
                              probes, in scripts/ci/fixtures/ or in this file (also
                              available standalone as --self-test). A detector
@@ -184,11 +187,16 @@ Checks (see --list-checks):
  23. doc-numbers           — (#329) every place in DOC_NUMBERS shows the number of
                              commands/*.md files or the reviewer turn limit; a
                              pattern with no match is an error
+ 25. exec-bits             — (#432) every tracked *.sh under src/ and scripts/ has
+                             mode 100755 in the git index, except a sourced
+                             helper (a name that starts with _, or
+                             SOURCED_SH_EXCEPTIONS); a warning when the index
+                             cannot be read
 
 Exit code: 1 if any ERROR (or any WARN with --strict), else 0.
 Output: one line per violation, "SEVERITY path: message", then a summary.
 
-Dependencies: Python 3 stdlib + PyYAML only.
+Dependencies: Python 3 stdlib + PyYAML; git for exec-bits.
 """
 
 from __future__ import annotations
@@ -199,6 +207,9 @@ import json
 import math
 import os
 import re
+import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path, PureWindowsPath
@@ -505,6 +516,18 @@ LINT_EXCLUDE_DIRS = {".git", "node_modules", "worktrees", ".telemetry", ".projec
 HOOK_CMD_RE = re.compile(
     r'^"\$\{CLAUDE_PLUGIN_ROOT\}"/src/hooks/([A-Za-z0-9_.-]+)$'
 )
+
+# Check 25: the git index mode of shell scripts.
+GIT_TIMEOUT_S = 10
+GIT_ENV_DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE")
+INDEX_RECORD_RE = re.compile(rb"([0-7]{6}) [0-9a-f]+ ([0-3])\t(.+)", re.S)  # <mode> <object> <stage>\t<path>
+EXEC_MODE = "100755"
+CONFLICT = "conflict"  # stands for the mode of a path with a merge conflict
+EXEC_SCAN_DIRS = ("src", "scripts")
+# A *.sh file whose name starts with "_" is a sourced helper and needs no executable bit:
+# the same rule as the src/hooks/*.sh loop in scripts/ci/install_smoke.sh. List here only a
+# sourced file that does not follow that name rule.
+SOURCED_SH_EXCEPTIONS = frozenset({"scripts/ci/plugin_list_parse.sh"})
 
 SEMVER_HEADING_RE = re.compile(r"^## \[(\d+\.\d+\.\d+)\]", re.M)
 
@@ -2013,6 +2036,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_doc_numbers_probes(rep)
     _replay_rel_probes(rep)
     _replay_probe_writer_probes(rep)
+    _replay_exec_bits_probes(root, rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -4224,6 +4248,220 @@ def _replay_probe_writer_probes(rep: Report) -> None:
 
 
 # --------------------------------------------------------------------------
+# Check 25 — exec-bits (#432)
+# --------------------------------------------------------------------------
+# Windows has no executable bit in the file system, so os.access() and `[ -x ]` say
+# nothing there. The mode in the git index is the one that reaches macOS and Linux.
+
+def find_git(root: Path) -> tuple[str | None, str]:
+    """(path, "") or (None, reason). Only a git that lies outside root is used."""
+    found = shutil.which("git")
+    if found is None:
+        return None, "git was not found on PATH"
+    top, exe = root.resolve(), Path(found).resolve()
+    if exe == top or top in exe.parents:
+        return None, "git resolved to a file inside this folder"
+    return found, ""
+
+
+def _run_git(git: str, env: dict[str, str], *args: str, data: bytes = b"") -> subprocess.CompletedProcess:
+    """The only place in this file that starts a process."""
+    return subprocess.run(
+        [git, *args], input=data, capture_output=True, timeout=GIT_TIMEOUT_S, env=env
+    )
+
+
+def parse_index_records(raw: bytes) -> dict[str, str] | None:
+    """{path: mode} for the records of `git ls-files -s -z`; None on any other shape. The mode is
+    CONFLICT for a path with a merge conflict (stage 1 to 3)."""
+    *records, tail = raw.split(b"\0")
+    if tail:
+        return None
+    modes: dict[str, str] = {}
+    for record in records:
+        m = INDEX_RECORD_RE.fullmatch(record)
+        if not m:
+            return None
+        mode = m.group(1).decode("ascii") if m.group(2) == b"0" else CONFLICT
+        modes[m.group(3).decode("utf-8", "backslashreplace")] = mode
+    return modes
+
+
+def git_index_modes(root: Path, env: dict[str, str] | None = None) -> tuple[dict[str, str] | None, str]:
+    """({path: mode}, "") for EXEC_SCAN_DIRS, or (None, reason) when the index was not read."""
+    git, reason = find_git(root)
+    if git is None:
+        return None, reason
+    # GIT_INDEX_FILE stays: inside a git hook it names the index that is being committed.
+    env = {k: v for k, v in (os.environ if env is None else env).items() if k not in GIT_ENV_DROP}
+    try:
+        # A copy that lies inside another repository prints its folder here. It must not be
+        # checked against the index of the outer repository.
+        top = _run_git(git, env, "-C", str(root), "rev-parse", "--show-prefix")
+        if top.returncode != 0 or top.stdout.strip():
+            return None, "this folder is not the top of a git work tree"
+        listed = _run_git(
+            git, env, "--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", str(root),
+            "ls-files", "-s", "-z", "--", *EXEC_SCAN_DIRS,
+        )
+    except subprocess.TimeoutExpired:
+        return None, f"git timed out after {GIT_TIMEOUT_S} s"
+    except OSError:
+        return None, "git could not be started"
+    if listed.returncode != 0:
+        return None, f"git exited {listed.returncode}"
+    modes = parse_index_records(listed.stdout)
+    if modes is None:
+        return None, "git ls-files output could not be parsed"
+    if not modes:
+        return None, "no tracked file under src/ or scripts/"
+    return modes, ""
+
+
+def printable(path: str) -> str:
+    """The path with each control character as an escape, so that a file name stays on one line."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in path)
+
+
+def exec_bit_errors(modes: dict[str, str], hook_names: set[str]) -> list[tuple[str, str]]:
+    """Sorted (path, message), one for each path. A script that hooks.json starts has no exemption."""
+    bad = {
+        path for path, mode in modes.items()
+        if mode not in (EXEC_MODE, CONFLICT) and path.endswith(".sh")
+        and not path.rsplit("/", 1)[-1].startswith("_") and path not in SOURCED_SH_EXCEPTIONS
+    }
+    bad |= {p for p in (f"src/hooks/{name}" for name in hook_names) if modes.get(p, EXEC_MODE) not in (EXEC_MODE, CONFLICT)}
+    errors = []
+    for path in sorted(bad):
+        shown = printable(path)
+        if modes[path] == "100644":
+            fix = (
+                f"run git update-index --chmod=+x {shlex.quote(shown)} (a file that is only sourced: start its "
+                "name with _ or add it to SOURCED_SH_EXCEPTIONS in conformance.py)"
+            )
+        else:  # git refuses update-index --chmod for these
+            fix = "a shell script under src/ or scripts/ must be a regular file, not a symlink or a submodule entry"
+        errors.append((shown, f"git index mode is {modes[path]}, expected {EXEC_MODE}: {fix}"))
+    return errors
+
+
+def hook_script_names(root: Path) -> set[str]:
+    """The src/hooks/ scripts that hooks.json starts; empty when it has a bad shape (check 5 reports that)."""
+    try:
+        events = json.loads((root / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        commands = [h["command"] for matchers in events.values() for m in matchers for h in m.get("hooks", [])]
+        return {m.group(1) for m in map(HOOK_CMD_RE.match, commands) if m}
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return set()
+
+
+def check_exec_bits(root: Path, rep: Report, env: dict[str, str] | None = None) -> None:
+    modes, reason = git_index_modes(root, env)
+    if modes is None:
+        rep.warn(
+            "git index",
+            f"cannot read the git index of this folder ({reason}); the exec-bits check did not run. "
+            "Run conformance.py from the top of a git clone with git on PATH.",
+        )
+        return
+    hook_names = hook_script_names(root)
+    for path, message in exec_bit_errors(modes, hook_names):
+        rep.error(path, message)
+    for path in sorted(p for p, mode in modes.items() if mode == CONFLICT and p.endswith(".sh")):
+        rep.warn(printable(path), "has a merge conflict in the git index: resolve it, then run this check again")
+    for name in sorted(hook_names):
+        path = f"src/hooks/{name}"
+        if path not in modes and (root / path).is_file():
+            rep.warn(path, f"not in the git index yet: add it with git add --chmod=+x {path}")
+
+
+def _replay_exec_bits_probes(root: Path, rep: Report) -> None:
+    """Check 25: the pure functions, then a round trip with a real, new git repository. root is
+    here only for find_git: the probe starts the same git as the check."""
+    where = "exec-bits probe"
+    x, helper, sourced = "src/hooks/x.sh", "src/hooks/_x.sh", "scripts/ci/plugin_list_parse.sh"
+    for path, mode, hooks, want, says, never in (
+        (x, "100755", {"x.sh"}, 0, "", None),
+        (x, "100644", {"x.sh"}, 1, f"git update-index --chmod=+x {x}", None),  # both rules match: one error
+        (x, "120000", {"x.sh"}, 1, "must be a regular file, not a symlink or a submodule entry", "update-index"),
+        (helper, "100644", set(), 0, "", None),
+        (helper, "100644", {"_x.sh"}, 1, "", None),
+        (sourced, "100644", set(), 0, "", None),
+        ("scripts/ci/x.sh", "100644", set(), 1, "", None),
+        ("src/a b;c\n.sh", "100644", set(), 1, "--chmod=+x 'src/a b;c\\n.sh' (", "\n"),
+        (x, CONFLICT, {"x.sh"}, 0, "", None),
+    ):
+        got = exec_bit_errors({path: mode}, hooks)
+        if len(got) != want or any(says not in msg or (never and never in msg) for _, msg in got):
+            rep.error(where, f"drift on {path} at {mode} (hooks {sorted(hooks)}): expected {want} error(s), got {got}")
+    for name, raw, parsed in (
+        ("a space in the path", b"100755 ab12 0\tsrc/a b.sh\0", {"src/a b.sh": "100755"}),
+        ("a stage 2 record", b"100644 ab12 2\tsrc/a.sh\0", {"src/a.sh": CONFLICT}),
+        ("a record with no tab", b"100644 ab12 0 src/a.sh\0", None),
+        ("empty input", b"", {}),
+    ):
+        if parse_index_records(raw) != parsed:
+            rep.error(where, f"parse drift on {name}: expected {parsed}, got {parse_index_records(raw)}")
+
+    git, reason = find_git(root)
+    if git is None:
+        rep.warn(where, f"{reason}; the real-git probe did not run")
+        return
+
+    def expect(name: str, folder: Path, errors: int, warns: int, says: str = "") -> None:
+        sub = Report()
+        check_exec_bits(folder, sub, env)
+        if (sub.count("ERROR"), sub.count("WARN")) != (errors, warns) or any(says not in msg for _, _, msg in sub.rows):
+            rep.error(where, f"drift on {name}: expected {errors} error(s) and {warns} warning(s), got {sub.rows}")
+
+    with tempfile.TemporaryDirectory(prefix="conformance-c25-") as tmp:
+        repo, plain, config = Path(tmp, "repo"), Path(tmp, "plain"), Path(tmp, "gitconfig")
+        plain.mkdir()
+        config.write_bytes(b"")
+        # Neither the index of a running git hook nor the person's git config reaches the probe.
+        drop = GIT_ENV_DROP + ("GIT_INDEX_FILE",)
+        env = {k: v for k, v in os.environ.items() if k not in drop}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(config))
+
+        def run(*args: str) -> None:
+            _run_git(git, env, "-c", "core.fsmonitor=false", *args).check_returncode()
+
+        def add_without_bit(path: str) -> None:
+            file = repo / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"#!/bin/sh\n")
+            run("-C", str(repo), "add", path)
+            run("-C", str(repo), "update-index", "--chmod=-x", path)
+
+        try:
+            run("init", "-q", str(repo))
+            add_without_bit(x)
+            expect("a script without the bit", repo, 1, 0, "git index mode is 100644")
+            run("-C", str(repo), "update-index", "--chmod=+x", x)
+            expect("a script with the bit", repo, 0, 0)
+            conflict = Report()
+            blob = _run_git(git, env, "-C", str(repo), "rev-parse", f":{x}").stdout.decode("ascii").strip()
+            run("-C", str(repo), "update-index", "--force-remove", x)
+            stages = "".join(f"100644 {blob} {n}\t{x}\n" for n in (1, 2, 3)).encode("ascii")
+            _run_git(git, env, "-C", str(repo), "update-index", "--index-info", data=stages).check_returncode()
+            check_exec_bits(repo, conflict, env)
+            if [(s, w) for s, w, _ in conflict.rows] != [("WARN", x)] or "merge conflict" not in conflict.rows[0][2]:
+                rep.error(where, f"drift on a merge conflict: expected 1 warning, got {conflict.rows}")
+            run("-C", str(repo), "add", "--chmod=+x", x)
+            expect("a folder that is not a repository", plain, 0, 1, "cannot read the git index")
+            (repo / "hooks").mkdir()
+            command = '"${CLAUDE_PLUGIN_ROOT}"/src/hooks/y.sh'
+            hooks_json = {"hooks": {"Stop": [{"matcher": "no hooks key"}, {"hooks": [{"type": "command", "command": command}]}]}}
+            (repo / "hooks" / "hooks.json").write_bytes(json.dumps(hooks_json).encode("utf-8"))
+            (repo / "src/hooks/y.sh").write_bytes(b"#!/bin/sh\n")
+            expect("a hook script that is not added", repo, 0, 1, "not in the git index yet")
+            add_without_bit("sub/src/hooks/z.sh")
+            expect("a folder inside a repository", repo / "sub", 0, 1, "cannot read the git index")
+        except (OSError, subprocess.SubprocessError) as exc:
+            rep.error(where, f"a git step failed: {exc}")
+
+
+# --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
 
@@ -4240,7 +4478,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables, reviewer Skill rule), 7, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 22 and 23 detectors, the `rel()` helper and the check 22 probe writer tested with committed probes, in scripts/ci/fixtures/ or in this file", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables, reviewer Skill rule), 7, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 22, 23 and 25 detectors, the `rel()` helper and the check 22 probe writer tested with committed probes, in scripts/ci/fixtures/ or in this file", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
@@ -4256,6 +4494,7 @@ CHECKS = [
     ("quest-sync-only", "the quest command documents --sync-only and prints the PRs in conflict at the end of a run", check_quest_sync_only),
     ("changelog-entries", "changelog.d/ passes changelog.py check and CHANGELOG.md has nothing under Unreleased", check_changelog_entries),
     ("doc-numbers", "the docs show the right command count and reviewer turn limit (DOC_NUMBERS)", check_doc_numbers),
+    ("exec-bits", "every *.sh under src/ and scripts/ is 100755 in the git index, except sourced helpers", check_exec_bits),
 ]
 SELF_TEST_CHECKS = {"probe-corpus"}
 

@@ -35,10 +35,12 @@ The three `chaos` values must match (the mod's entry in `marketplace.json` shows
   ```
   Should return zero results.
 
-- [ ] All files in `src/hooks/` are executable:
+- [ ] Every hook script in `src/hooks/` has mode `100755` in the git index. A sourced helper
+  (a name that starts with `_`) shows `100644`, which is right:
   ```bash
-  ls -la src/hooks/*.sh
+  git ls-files -s -- src/hooks/
   ```
+  The `exec-bits` check of `conformance.py` tests the same rule on every Gate run.
 
 ## Commit and Push
 
