@@ -4,8 +4,38 @@
 # Read JSON payload from stdin
 HOOK_PAYLOAD="$(cat)"
 
-# Require jq for structured logging
+# hook_no_jq_notice: without jq, prints one fixed JSON line for a SessionStart with the
+# source "startup", and nothing for the other payloads (#401). Known limit: a payload with no
+# "tool_name" that holds both key texts in a nested object before the real event key also
+# prints the line. It reads the payload with bash patterns only. Do not use these patterns
+# for anything else: they are not a JSON parser. The install commands are also in
+# docs/hooks.md ("Hooks do nothing: jq is missing") and commands/env-doctor.md, and the
+# Windows one in docs/installation.md (#439); change every copy together.
+hook_no_jq_notice() {
+  local rest hint ev_re src_re
+  case "$HOOK_PAYLOAD" in *'"tool_name"'*) return 0 ;; esac
+  # Keep this test in front of the strip below: the strip is slow on a large payload
+  # (quadratic), and this test is not.
+  case "$HOOK_PAYLOAD" in *'"SessionStart"'*) ;; *) return 0 ;; esac
+  rest="${HOOK_PAYLOAD#*\"hook_event_name\"}"
+  [ "$rest" != "$HOOK_PAYLOAD" ] || return 0
+  ev_re='^[[:space:]]*:[[:space:]]*"SessionStart"'
+  src_re='"source"[[:space:]]*:[[:space:]]*"startup"'
+  [[ "$rest" =~ $ev_re ]] || return 0
+  [[ "$HOOK_PAYLOAD" =~ $src_re ]] || return 0
+  # This switch is separate from hook_on_msys (_paths.sh) on purpose: it has three
+  # branches, and it must work before any other file is sourced.
+  case "${OSTYPE:-}" in
+    msys* | cygwin*) hint='To fix it, run this command, then open a new terminal and start a new session: winget install --id jqlang.jq -e --source winget' ;;
+    darwin*) hint='To fix it, run this command, then start a new session: brew install jq' ;;
+    *) hint='To fix it, install jq with your package manager, then start a new session. Example: sudo apt-get install jq' ;;
+  esac
+  printf '%s\n' "{\"systemMessage\":\"Parliament of Chaos: jq (a JSON command-line tool) is not installed, so the plugin hooks do nothing: no telemetry, no session names, no Teams messages. $hint\"}"
+}
+
+# Require jq. Without it, say so one time at session start (#401), then do nothing.
 if ! command -v jq >/dev/null 2>&1; then
+  hook_no_jq_notice
   exit 0
 fi
 
