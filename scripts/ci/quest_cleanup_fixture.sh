@@ -196,7 +196,8 @@ if [ "$GIT_BASH" = 1 ]; then
   line 71 "kept issue-71: the worktree holds a link" "run W case 11"
   there "$WD/issue-71/wt" "run W case 11"; gone "$WD/issue-71/lock" "run W case 11"
   there "$WORK/outW/marker" "run W case 11"
-  drop_junction
+  rm "$JUNCTION"; JUNCTION=""  # the step that docs/quest.md gives
+  there "$WORK/outW/marker" "run W case 11 (link removed)"
   RUN_TMP="$W_DRV" runclean --work-dir "$W_DRV/chaos-quest/o-r"
   removed 71 "run W case 11 (second pass, no junction)"
   there "$WORK/outW/marker" "run W case 11 (second pass)"
@@ -243,6 +244,8 @@ mk 25; jq -n --arg h "$(sha 25)" '[{number:125,state:"MERGED",headRefOid:$h,isCr
 # Case 28: a link in the worktree does not stop the removal. The link rule is for Git Bash only.
 if [ "$GIT_BASH" = 0 ]; then
   mk 28; pr 28 MERGED "$(sha 28)"; outside out28; ln -s "$WORK/out28" "$WD/issue-28/wt/ext-link"
+else
+  echo "NOTE quest_cleanup: case 28 (a link does not stop the removal) skipped: Git Bash keeps such a worktree"
 fi
 
 runclean --work-dir "$WD"
@@ -319,6 +322,16 @@ runclean --work-dir "$WD" --skip 31
 line 31 "kept issue-31: in this run" "run B mixed"; there "$WD/issue-31/wt" "run B mixed"
 line 33 "removed issue-33: worktree, branch b33, folder (PR #133 merged)" "run B mixed"; gone "$WD/issue-33" "run B mixed"
 
+# Case 34: the git settings of wt name another worktree of the same repository. Keep wt.
+mk 34; pr 34 MERGED "$(sha 34)"
+G -C "$REPO" worktree add -q --detach "$WORK/other34" b34
+G -C "$REPO" config extensions.worktreeConfig true
+G -C "$WD/issue-34/wt" config --worktree core.worktree "$(G -C "$WORK/other34" rev-parse --show-toplevel)"
+runclean --work-dir "$WD" --only 34
+line 34 "kept issue-34: not a worktree of" "case 34"
+there "$WD/issue-34/wt" "case 34"; there "$WORK/other34/f.txt" "case 34"; branch_exists b34 || fail "case 34: branch gone"
+G -C "$REPO" config --unset extensions.worktreeConfig
+
 # ---------- Run D: races and failures that need a fake git or rm ----------
 WD_B="$WD"; WD="$WORK/link/chaos-quest/o-d"; mkdir -p "$WD"; chmod 755 "$WD"
 mk 19; pr 19 MERGED "$(sha 19)"; touch "$WORK/gh/steal2-issue-19"
@@ -372,7 +385,7 @@ if [ "$GIT_BASH" = 0 ]; then
   sim mingw ""; refused 51 "check USERPROFILE" "W-sim case 3 (no user folder)"
   grep -qF "Set TMPDIR" "$WORK/err" && fail "W-sim case 3: stderr names TMPDIR"
   sim mingw "$WORK/rea"; refused 51 "not inside your user folder" "W-sim case 5 (same start of the name)"
-  sim mingw "$WD"; refused 51 "not inside your user folder" "W-sim case 6 (the user folder itself)"
+  sim mingw "$WORK/link/chaos-quest"; refused 51 "not inside your user folder" "W-sim case 6 (the user folder itself)"
   sim cygwin "$WORK/other"; refused 51 "not inside your user folder" "W-sim case 7 (CYGWIN)"
   mk 54; pr 54 MERGED "$(sha 54)"; outside outS; ln -s "$WORK/outS" "$WD/issue-54/wt/ext-link"
   rm -f "$PWD_MARK"
@@ -382,6 +395,8 @@ if [ "$GIT_BASH" = 0 ]; then
   there "$WD/issue-54/wt" "W-sim case 4"; gone "$WD/issue-54/lock" "W-sim case 4"
   there "$WORK/outS/marker" "W-sim case 4"
   unset -f pwd
+else
+  echo "NOTE quest_cleanup: run W-sim (7 cases) skipped: run W tests the real Windows branches here"
 fi
 WD="$WD_B"
 

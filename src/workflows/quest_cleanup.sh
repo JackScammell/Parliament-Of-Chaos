@@ -58,6 +58,8 @@
 # PR whose head equals the local branch tip. Never deletes a remote branch.
 # Needs bash 3.2+, git, gh.
 #
+# Known limit: a link that is made between the link test and git worktree remove is not seen.
+#
 # Known limit: Cygwin is not a target and was not run. pwd -W fails there, so rp
 # prints the pwd -P form (/cygdrive/c/…) on both sides of each compare; the
 # location test and the link test are on.
@@ -186,6 +188,8 @@ while IFS= read -r DIR <&3; do
   TOP=$(git -C "$WT" rev-parse --show-toplevel --show-prefix 2>/dev/null) || TOP=""
   # At the top of a worktree the prefix line is empty and $( ) drops it: one line is left.
   case "$TOP" in *$'\n'*) TOP="";; esac
+  # The git settings of wt can name another worktree: rules 5 to 8 would then check that one.
+  [ -z "$TOP" ] || [ "$TOP" -ef "$WT" ] || TOP=""
   found=0
   if [ -n "$TOP" ]; then
     while IFS= read -r line; do
@@ -243,8 +247,9 @@ EOF2
     keep "lock taken by another run"; continue
   fi
 
-  # Rule 10: remove the worktree. On Git Bash git deletes the files behind a junction or a
-  # folder link (measured with Git for Windows 2.50.1), so a worktree that holds a link is kept.
+  # Rule 10: remove the worktree. On Git Bash git deletes the files behind a junction
+  # (measured with Git for Windows 2.50.1). A symlink was not measured and is treated the same
+  # way: a worktree that holds a link is kept.
   if [ "$IS_WIN" = 1 ]; then
     LINKS=$(find "$WT" -type l -print -quit 2>/dev/null) || LINKS="find failed"
     if [ -n "$LINKS" ]; then

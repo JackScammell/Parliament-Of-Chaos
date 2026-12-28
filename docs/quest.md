@@ -2161,25 +2161,25 @@ line for each folder: `removed issue-<n>: …` or `kept issue-<n>: <reason>`.
 | `The cleanup failed: quest_cleanup.sh: work folder cannot be checked, because your user folder was not found (check USERPROFILE): <d>` | Windows only. Set `USERPROFILE` to your user folder before you start Claude Code, then run again. |
 | `removed` line with `branch <b> kept (not merged locally)` or `branch <b> kept (branch -D failed)`, or a `kept` line with `worktree removed` and the same suffix | Check the branch. Run `git branch -D <b>` if it holds no work. |
 
-For the other cases (a kept folder, a quest with no PR, or a run where the
-cleanup is off), remove the worktree from your checkout:
-
 On Windows (Git Bash), first run `find "${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt" -type l`. When it prints a path, remove
 each link with `rm "<link>"` (no `-r`) before you run the commands below.
 `git worktree remove` deletes the files behind a junction or a folder link. When `find`
 prints an error, fix that error first.
+
+For the other cases (a kept folder, a quest with no PR, or a run where the
+cleanup is off), remove the worktree from your checkout:
 
 ```
 git worktree remove "${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt"
 git worktree prune
 ```
 
-A plan-base folder that the 12-hour sweep did not remove needs two commands:
-
 On Windows (Git Bash), first run `find "<work dir>/plan-base-<sha12>" -type l`. When it prints a path, remove
 each link with `rm "<link>"` (no `-r`) before you run the commands below.
 `git worktree remove` deletes the files behind a junction or a folder link. When `find`
 prints an error, fix that error first.
+
+A plan-base folder that the 12-hour sweep did not remove needs two commands:
 
 ```
 chmod -R u+w "<work dir>/plan-base-<sha12>"
