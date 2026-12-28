@@ -170,6 +170,8 @@ if [ "$SOURCE_IS_LOCAL" -eq 1 ]; then
   # RELEASE_INSTRUCTIONS gotcha: hook scripts must be executable.
   # Exemption: _-prefixed files (e.g. _common.sh) are SOURCED helpers, never
   # executed by the harness, so the executable bit is not required on them.
+  # On Git Bash this `[ -x ]` test is true for any file with a `#!` line; the exec-bits
+  # check of conformance.py (the git index mode) is the real check.
   for hook_script in "$SOURCE"/src/hooks/*.sh; do
     case "$(basename "$hook_script")" in _*) continue ;; esac
     [ -x "$hook_script" ] || fail "hook script not executable: $hook_script"
