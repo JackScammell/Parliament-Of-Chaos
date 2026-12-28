@@ -23,6 +23,8 @@
 #     failure into session noise
 #   - drive-letter project folders (#395): accepted on Git Bash, refused on other
 #     systems, for log_event.sh and log_debate_completion.sh
+#   - no jq (#401): one systemMessage line at a SessionStart with the source "startup",
+#     and nothing for the other payloads
 #
 # Also covers src/hooks/notify_teams.sh, with `curl` replaced by a stub on
 # PATH — this suite makes NO network calls of any kind, and must not start.
@@ -138,8 +140,9 @@ assert_output_bounded() {
 # Anything above zero — a debug echo, a stray `set -x`, a deprecation notice from
 # a dependency — is a regression, because a hook fires on every event and even a
 # few hundred bytes accumulates into the v2.1.247 session-overflow class over a
-# long session. assert_output_bounded (512) is reserved for the two cases where a
-# diagnostic is EXPECTED: the unwritable data dir and the failing webhook.
+# long session. assert_output_bounded (512) is reserved for the three cases where a
+# diagnostic is EXPECTED: the unwritable data dir, the failing webhook, and a session
+# start without jq (#401).
 assert_output_silent() {
   local label="$1" out_file="$2" n
   n="$(out_bytes "$out_file")"
@@ -579,6 +582,79 @@ paths_table() {
 paths_table msys 00011111100
 paths_table linux-gnu 11111111100
 
+# --- No jq (#401) -----------------------------------------------------------
+# Without jq the hooks do nothing, and log_event.sh says so one time: one systemMessage
+# line at a SessionStart with the source "startup". The hooks run with a PATH that holds
+# only the programs they start before the jq test: a new program there needs a wrapper here
+# too, and without it the silent-stderr check fails. The payloads are fixed text (#438).
+NOJQ="$BASE_TMP/nojq-bin"
+mkdir -p "$NOJQ"
+for tool in cat dirname; do
+  printf '#!/bin/bash\nexec "%s" "$@"\n' "$(command -v "$tool")" > "$NOJQ/$tool"
+  chmod +x "$NOJQ/$tool"
+done
+if PATH="$NOJQ" "$BASH" -c 'command -v jq' >/dev/null 2>&1; then
+  fail "no-jq: jq is still found, so the cases below prove nothing"
+else
+  pass "no-jq: jq is not on the PATH of these cases"
+fi
+
+# nojq_case <label> <payload> <end of the message, or "-" for no output> [OSTYPE] [script]
+nojq_case() {
+  local label="no-jq $1" payload="$2" want="$3" ostype="${4:-linux-gnu}" script="${5:-$LOG_EVENT}"
+  local dir out err rc n
+  dir="$BASE_TMP/NoJq-$1"
+  out="$dir.out"
+  err="$dir.err"
+  mkdir -p "$dir"
+  # A file, not a pipe: name_session.sh exits before it reads stdin (see nt_run).
+  printf '%s' "$payload" > "$dir.json"
+  set +e
+  PATH="$NOJQ" OSTYPE="$ostype" CLAUDE_PLUGIN_DATA="$dir" "$BASH" "$script" <"$dir.json" >"$out" 2>"$err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] || fail "$label: exited $rc, expected 0"
+  assert_output_silent "$label (stderr)" "$err" || true
+  n="$(find "$dir" -mindepth 1 | wc -l | tr -d ' ')"
+  [ "$n" -eq 0 ] || fail "$label: wrote $n file(s) or folder(s), expected none"
+  if [ "$want" = "-" ]; then
+    assert_output_silent "$label (stdout)" "$out" || true
+    return 0
+  fi
+  assert_output_bounded "$label" "$out" || true
+  n="$(wc -l < "$out" | tr -d ' ')"
+  if [ "$n" -eq 1 ] && jq -e --arg want "$want" 'keys == ["systemMessage"]
+       and (.systemMessage | test("jq") and test("install") and endswith($want))' "$out" >/dev/null 2>&1; then
+    pass "$label: one systemMessage line that ends with '$want'"
+  else
+    fail "$label: expected one systemMessage line that ends with '$want'. Got $n line(s): $(head -c 400 "$out")"
+  fi
+}
+
+nojq_start='{"session_id":"s","hook_event_name":"SessionStart","source":"startup"}'
+nojq_case "startup-msys" "$nojq_start" ': winget install --id jqlang.jq -e --source winget' msys
+nojq_case "startup-darwin" "$nojq_start" ': brew install jq' darwin20
+nojq_case "startup-linux" "$nojq_start" ': sudo apt-get install jq' linux-gnu
+nojq_case "startup-spaces" '{ "hook_event_name" : "SessionStart", "source" : "startup" }' ': sudo apt-get install jq'
+nojq_case "resume" '{"session_id":"s","hook_event_name":"SessionStart","source":"resume"}' -
+nojq_case "compact" '{"session_id":"s","hook_event_name":"SessionStart","source":"compact"}' -
+nojq_case "tool" '{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}' -
+# Keep tool_input BEFORE the real hook_event_name: only the tool_name guard then gives the
+# 0 bytes. With the real key first this case cannot fail.
+nojq_case "tool-nested-first" '{"session_id":"s","tool_name":"Bash","tool_input":{"hook_event_name":"SessionStart","source":"startup"},"hook_event_name":"PostToolUse"}' -
+# Keep the real key first here: the event is read at the FIRST hook_event_name key.
+nojq_case "prompt-nested-last" '{"hook_event_name":"UserPromptSubmit","session_id":"s","extra":{"hook_event_name":"SessionStart","source":"startup"}}' -
+nojq_case "prompt-text" '{"session_id":"s","prompt":"\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"","hook_event_name":"UserPromptSubmit"}' -
+nojq_case "debate-stop" '{"session_id":"s","hook_event_name":"Stop"}' - linux-gnu "$REPO_ROOT/src/hooks/log_debate_completion.sh"
+# A closed stdout must not fail the hook.
+if printf '%s' "$nojq_start" | PATH="$NOJQ" "$BASH" "$LOG_EVENT" >&- 2>/dev/null; then
+  pass "no-jq closed stdout: exits 0"
+else
+  fail "no-jq closed stdout: exited non-zero, expected 0"
+fi
+# One line for a session start, not two: the other SessionStart hook stays silent.
+nojq_case "name-session" "$nojq_start" - linux-gnu "$REPO_ROOT/src/hooks/name_session.sh"
+
 # --- Allowlist rejection: unknown event writes nothing, exits 0 -------------
 reject_dir="$BASE_TMP/RejectUnknown"
 mkdir -p "$reject_dir"
@@ -848,7 +924,7 @@ STUB
   fi
 
   # 5. QUIET, curl FAILS. The other half of the split: a failing webhook must
-  #    never fail the session. Deliberately degraded, so this is one of only two
+  #    never fail the session. Deliberately degraded, so this is one of only three
   #    cases assert_output_bounded (rather than _silent) applies to — a single
   #    line of diagnostic about a failed webhook would be defensible here, though
   #    the current script emits none.
@@ -893,11 +969,11 @@ if [ "$SKIPPED" -gt 0 ]; then
   echo "hook-fixture: PASSED WITH SKIPS — $SKIPPED case group(s) NOT run: $SKIP_LABELS" \
        "(see the SKIP line(s) above for why). Everything that ran passed:" \
        "${#EVENTS[@]} events, allowlist rejection, rotation, permissions, output silence on" \
-       "healthy paths, drive-letter project folders, session names. This is NOT full coverage; CI (ubuntu-latest, non-root, no .env)" \
+       "healthy paths, drive-letter project folders, the no-jq line, session names. This is NOT full coverage; CI (ubuntu-latest, non-root, no .env)" \
        "runs every case group."
   exit 0
 fi
 echo "hook-fixture: PASSED (${#EVENTS[@]} events, allowlist rejection, rotation, permissions," \
      "silent output on healthy paths and <= ${MAX_HOOK_OUTPUT_BYTES}B on degraded ones," \
-     "unwritable-dir degradation, drive-letter project folders, notify_teams via stubbed curl incl. curl invocation shape," \
+     "unwritable-dir degradation, drive-letter project folders, the no-jq line, notify_teams via stubbed curl incl. curl invocation shape," \
      "session names via session_name_fixture.sh; 0 skipped)"

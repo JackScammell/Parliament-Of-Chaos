@@ -4,6 +4,8 @@ set -euo pipefail
 # Unified event logger for Parliament of Chaos hook events
 # Replaces individual logging scripts with a single dispatcher
 # Writes JSONL entries to ${CLAUDE_PLUGIN_DATA}/agent-logs/activity.jsonl
+# Prints nothing, with one exception: without jq, _common.sh prints one systemMessage
+# line at a SessionStart with the source startup (#401).
 
 # shellcheck source=_common.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_common.sh"
