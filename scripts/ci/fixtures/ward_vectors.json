@@ -29,6 +29,18 @@
    "expected": "Windows path <path>\\x.txt here"
   },
   {
+   "input": "Path C:\\\\Users\\\\carol\\\\x.txt here",
+   "expected": "Path <path>\\\\x.txt here"
+  },
+  {
+   "input": "c:\\users\\carol\\x.txt",
+   "expected": "<path>\\x.txt"
+  },
+  {
+   "input": "C:/Users/carol/x.txt",
+   "expected": "<path>/x.txt"
+  },
+  {
    "input": "An aws key AKIAABCDEFGHIJKLMNOP is used",
    "expected": "An aws key <secret> is used"
   },

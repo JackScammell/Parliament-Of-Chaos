@@ -485,7 +485,7 @@ function argsBlock(text) {
 // scrubPaths: the local path rules alone (user folders, /private, /tmp, /var/folders).
 function scrubPaths(s) {
   return String(s || '')
-    .replace(/(\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s/\\]+/g, '<path>')
+    .replace(/(\/Users\/|\/home\/|[A-Za-z]:[\\/]+[Uu][Ss][Ee][Rr][Ss][\\/]+)[^\s/\\]+/g, '<path>')
     .replace(/(?<![A-Za-z0-9._-])(\/private\/|\/tmp\/|\/var\/folders\/)\S*/g, '<path>')
 }
 // keepAssign (#154, Known limits text): leave NAME=value alone, so max_fix_rounds=2 stays readable. Assignments whose name looks like a secret are still removed.
