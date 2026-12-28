@@ -279,6 +279,7 @@ bad_line_case() {
 # with_port_dir <dir> <cmd...>: runs <cmd> with the reservation folder <dir>, so cases 1-4 never touch the shared folder.
 with_port_dir() { local PORT_DIR="$1" PORT_OK=0; shift; port_dir_ok "$PORT_DIR" && PORT_OK=1; "$@"; }
 # with_trial <script> <cmd...>: runs <cmd> against another copy of trial.sh (#453).
+# The functions that <cmd> calls see this local TRIAL (bash looks up variables in the caller), so tr_run starts the copy.
 with_trial() { local TRIAL="$1"; shift; "$@"; }
 png() { # file [tEXt text]
   python3 - "$@" <<'PY'
