@@ -46,7 +46,7 @@ Checks (see --list-checks):
                              blocking-eligibility caps summary; and (#227) a
                              turn plan that matches the reviewer maxTurns
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables, reviewer Skill rule), 7, 9,
-                             10, 11, 12, 13, 15, 16, 18, 19, 20, 22 and 23, the `rel()` helper and
+                             10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 22 and 23, the `rel()` helper and
                              the check 22 probe writer are tested with committed
                              probes, in scripts/ci/fixtures/ or in this file (also
                              available standalone as --self-test). A detector
@@ -4240,7 +4240,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables, reviewer Skill rule), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19, 20, 22 and 23 detectors, the `rel()` helper and the check 22 probe writer tested with committed probes, in scripts/ci/fixtures/ or in this file", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables, reviewer Skill rule), 7, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 22 and 23 detectors, the `rel()` helper and the check 22 probe writer tested with committed probes, in scripts/ci/fixtures/ or in this file", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
@@ -4268,8 +4268,8 @@ def main() -> int:
         "--self-test",
         action="store_true",
         help=(
-            "run only the probe-corpus check: replay the committed defective and "
-            "control probes in scripts/ci/fixtures/ against the live detectors. "
+            "run only the probe-corpus check: test the live detectors with the "
+            "committed probes, in scripts/ci/fixtures/ or in this file. "
             "Also runs as part of a normal invocation"
         ),
     )
