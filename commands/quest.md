@@ -703,8 +703,8 @@ Build review or Bot already have a plan. Skip the step when:
       no Unicode format characters, no line breaks; a link becomes its text, a
       bare URL or an autolink becomes `[link]`);
    2. also remove e-mail addresses and local user paths (absolute paths, and
-      paths that start with `~`, `$HOME` or `%USERPROFILE%`). An absolute path
-      can have any of these forms: `/Users/<name>/…`, `/home/<name>/…`,
+      paths that start with `~`, `$HOME` or `%USERPROFILE%`). Remove every
+      absolute path, for example: `/Users/<name>/…`, `/home/<name>/…`,
       `C:\Users\<name>\…` (any drive letter, upper or lower case, also with
       each backslash doubled as in JSON), `C:/Users/<name>/…`,
       `/c/Users/<name>/…`, `/mnt/c/Users/<name>/…` and
