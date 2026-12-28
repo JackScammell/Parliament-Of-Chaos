@@ -19,3 +19,22 @@ hook_abs_path() {
   case "${1:-}" in [A-Za-z]:[\\/]*) return 0 ;; esac
   return 1
 }
+
+# hook_dir_under <dir> <root>: 0 when <dir> is <root> or a folder below it. It compares
+# file identity (-ef), not text, so two spellings of one folder are equal. Both
+# arguments must be real paths (the output of pwd -P). It tests <dir> itself first, then
+# each parent, 32 steps at most, and stops at "/", at an empty text and before any path
+# that starts with "//" (a network path: a file test there can wait on the network).
+# The caller must not run a file test on a "//" path either: stage_file_ok refuses one
+# first.
+hook_dir_under() {
+  local d="${1:-}" root="${2:-}" n=0
+  [ -n "$root" ] || return 1
+  while [ "$n" -lt 32 ]; do
+    case "$d" in "" | / | //*) return 1 ;; esac
+    [ "$d" -ef "$root" ] && return 0
+    case "$d" in */*) d="${d%/*}" ;; *) return 1 ;; esac
+    n=$((n + 1))
+  done
+  return 1
+}

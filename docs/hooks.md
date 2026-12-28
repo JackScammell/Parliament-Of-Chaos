@@ -454,7 +454,7 @@ Hook scripts live in `src/hooks/` (so they survive plugin cache refreshes). As o
 | `name_session.sh` | `src/hooks/` | Session names: the terminal tab name, and the `--set` and `--clear` calls of `/chaos:quest` (see "Session names") |
 | `name_session_tool.sh` | `src/hooks/` | The `PostToolUse` entry for session names: exits at once when no quest is running |
 | `_session_dir.sh` | `src/hooks/` | Sourced by both session-name scripts: the one rule for the state folder (not executable) |
-| `_paths.sh` | `src/hooks/` | Sourced by `_common.sh`, `_session_dir.sh` and `name_session.sh`: the test for an absolute path, also a drive-letter path on Git Bash (not executable) |
+| `_paths.sh` | `src/hooks/` | Sourced by `_common.sh`, `_session_dir.sh` and `name_session.sh`: the test for an absolute path, also a drive-letter path on Git Bash, and the same-folder test for the stage file (`hook_dir_under`) (not executable) |
 | `log_debate_completion.sh` | `src/hooks/` | Debate completion logging — wired as `deliberation-conductor`'s agent-level Stop hook |
 
 The plugin hooks need `jq` to do their work; see "Hooks do nothing: jq is missing" under Troubleshooting.
@@ -526,7 +526,8 @@ State is in `<base>/session-name/`, where `<base>` is `CLAUDE_PLUGIN_DATA`, else
 - Zellij renames the focused tab. Stage changes during a quest do not call Zellij. A name that starts with `-` gets `· ` in front of it, because `zellij action rename-tab` is not confirmed to accept `--`.
 - The cmux workspace is not renamed, only the tab.
 - A name from a `/chaos:` command changes as soon as the next prompt gives a new name, also a long answer to a question of the command.
-- The Bash tool and the hook can see different `TMPDIR` values. Then the stage file check refuses the file and the stage stays at the start stage.
+- The Bash tool and the hook can see different `TMPDIR` values. On Git Bash two spellings of one folder (`/tmp/...` and `/c/Users/...`) are accepted. When the two values name different folders, the stage file check refuses the file and the stage stays at the start stage.
+- A stage file path with `..`, or that starts with `//`, or on Git Bash with a backslash or `/proc/`, is refused.
 - The stage file check refuses a run log, its folder or the `${TMPDIR:-/tmp}/chaos-quest` folder when another user owns it. Then the stage stays at the start stage, with no message. On a shared `/tmp` only the owner of that folder sees the stage; a per-user `TMPDIR` removes the limit.
 - The ownership check covers the file, its own folder and the root, not the folders between them, and it does not check the folder mode.
 - While a quest runs, each `Bash` call in each session that shares the data folder reads its payload and runs one `jq` (12 hours at most).

@@ -172,17 +172,27 @@ stage_rank() {
 }
 
 # stage_file_ok <path>: a regular file (no symlink) named run-*.log whose real
-# folder is under the real ${TMPDIR:-/tmp}/chaos-quest/. The file, its own folder
-# and the root must be owned by the current user (no spoofing on a shared /tmp).
+# folder is under the real ${TMPDIR:-/tmp}/chaos-quest/. The path must be absolute,
+# hold no ".." and not start with "//" (a network path: no file test is run on one),
+# and on Git Bash hold no backslash and no /proc/ (it gives other names for the same
+# files and shares). The folders are compared as text; on Git Bash,
+# when the texts differ, also by file identity (hook_dir_under), because one folder
+# has two spellings there (#397). The file, its own folder and the root must be owned
+# by the current user (no spoofing on a shared /tmp; on Windows this test is always
+# true, #421).
 stage_file_ok() {
   local p="$1" root dir
-  case "$p" in /*) ;; *) return 1 ;; esac
+  case "$p" in *..*) return 1 ;; esac
+  case "$p" in //*) return 1 ;; esac
+  if hook_on_msys; then case "$p" in *\\* | */[Pp][Rr][Oo][Cc]/*) return 1 ;; esac; fi
+  hook_abs_path "$p" || return 1
   case "${p##*/}" in run-*.log) ;; *) return 1 ;; esac
   [ -f "$p" ] && [ ! -L "$p" ] && [ -O "$p" ] || return 1
   root="$(cd "${TMPDIR:-/tmp}/chaos-quest" 2>/dev/null && pwd -P)" || return 1
   dir="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || return 1
   [ -O "$dir" ] && [ -O "$root" ] || return 1
   case "$dir/" in "$root"/*) return 0 ;; esac
+  if hook_on_msys && hook_dir_under "$dir" "$root"; then return 0; fi
   return 1
 }
 

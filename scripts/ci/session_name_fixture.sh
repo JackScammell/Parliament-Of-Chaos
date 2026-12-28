@@ -425,6 +425,79 @@ check "22f no _paths.sh: the state folder does not change" bash -c '[ "$(ls -A "
 cd "$OLD22" || exit 2
 on_git_bash || check "22 only one case is N/A on this OS" test "$NA" -eq 1
 
+# 23. Stage file paths (#397). $DRV is the current folder for the drive-letter path (see drive_form).
+OLD23="$PWD"; cd "$DRV" || exit 2
+D23="$TMP/data23"; mkdir -p "$D23"; S23="$TMP/chaos-quest/c23"; mkdir -p "$S23"; : > "$S23/run-1.log"
+# refused23 <label> <sid> <stage path> [VAR=value ...]: --set is silent and writes no relay file.
+refused23() {
+  local label="$1" sid="$2" p="$3"; shift 3
+  ENVX=("$@"); runc --set --data-dir "$D23" "$sid" "a $SEP b" plan --hold --stage-file "$p"; ENVX=()
+  silent "$label: silent"
+  check "$label" test ! -e "$D23/session-name/$sid.relay.json"
+}
+# 23a. The Bash tool and the hook spell one temp folder in two ways.
+if on_git_bash; then
+  Q23="$(mktemp -d /tmp/chaos-q.XXXXXX)"; trap 'rm -rf "$TMP" "$Q23"' EXIT
+  QM23="$(cygpath -m "$Q23")"; QC23="/$(printf '%s' "${QM23%%:*}" | tr 'A-Z' 'a-z')${QM23#*:}"
+  mkdir -p "$QC23/chaos-quest/c23"; F23="$QC23/chaos-quest/c23/run-1.log"; : > "$F23"
+  ENVX=(TMPDIR="$QC23"); runc --set --data-dir "$D23" c23a "proj $SEP quest #1" plan --hold --stage-file "$F23"; ENVX=()
+  printf 'ship\n' >> "$F23"
+  run "$TOOL" "$(payload_raw PostToolUse c23a "$R")" CLAUDE_PLUGIN_DATA="$D23" TMPDIR="$Q23"
+  named "23a tool: a stage file under the other spelling of the temp folder is read" "proj $SEP quest #1 $SEP ship"
+  rm -rf "$Q23"
+else na "23a tool: two spellings of one temp folder"; fi
+# 23b. A drive-letter stage path under the temp root.
+ENVX=(OSTYPE=msys); runc --set --data-dir "$D23" c23b "a $SEP b" plan --hold --stage-file "$(drive_form "$S23/run-1.log")"; ENVX=()
+check "23b set: a drive-letter stage path is accepted" test -f "$D23/session-name/c23b.relay.json"
+# 23c. A stored stage file outside the root is not read. OSTYPE=msys reaches the folder walk on every OS.
+printf 'ship\n' > "$TMP/other/run-x.log"; mkdir -p "$D23/session-name"
+relay23() { # <sid> <stage path>; the path comes on stdin, because Git Bash rewrites an argument (#438)
+  printf '%s' "$2" | jq -R '{name: "x", stage: "plan", start: "plan", hold: true, stage_files: [.], sent: ""}' > "$D23/session-name/$1.relay.json"
+}
+relay23 c23c "$TMP/other/run-x.log"
+run "$TOOL" "$(payload_raw PostToolUse c23c "$R")" CLAUDE_PLUGIN_DATA="$D23"
+named "23c tool: a stage file outside the root is not read" "x $SEP plan"
+relay23 c23c "$TMP/other/run-x.log"
+run "$TOOL" "$(payload_raw PostToolUse c23c "$R")" CLAUDE_PLUGIN_DATA="$D23" OSTYPE=msys
+named "23c tool: a stage file outside the root is not read (OSTYPE=msys)" "x $SEP plan"
+# 23d. Refused texts. On Linux and macOS a backslash is a legal character of a file name.
+: > "$S23/run-x\\..\\y.log"
+refused23 "23d set: a stage path with .. is refused" c23d1 "$S23/run-x\\..\\y.log"
+mkdir -p "$S23/run-a"; : > "$S23/run-a\\b.log"
+refused23 "23d set: a stage path with a backslash is refused on Git Bash" c23d2 "$S23/run-a\\b.log" OSTYPE=msys
+if on_git_bash; then
+  # The folder run-x must exist, or the file test already refuses the path.
+  printf 'ship\n' > "$TMP/other/real.log"; mkdir -p "$TMP/chaos-quest/run-x"
+  refused23 "23d set: a traversal with backslashes is refused" c23d3 "$TMP/chaos-quest/run-x\\..\\..\\other\\real.log"
+  W23="$(cygpath -m "$S23")"
+  refused23 "23d set: another name of the stage file under /proc is refused" c23d6 "/proc/cygdrive/${W23%%:*}${W23#*:}/run-1.log"
+else na "23d set: a traversal with backslashes"; fi
+# TMPDIR must start with // here: only then does the text compare accept the path on Linux, so that
+# only the // test can refuse it.
+refused23 "23d set: a stage path that starts with // is refused" c23d4 "/$S23/run-1.log" TMPDIR="/$TMP"
+refused23 "23d set: a network stage path is refused" c23d5 "//nosuchserver/share/run-x.log"
+# 23e. hook_dir_under alone. It wants real paths.
+# shellcheck source=../../src/hooks/_paths.sh
+. "$REPO_ROOT/src/hooks/_paths.sh"
+T23="$(cd "$TMP" && pwd -P)"; CQ23="$T23/chaos-quest"; mkdir -p "$T23/chaos-quest2"
+if on_git_bash; then ALT23="$T23/CHAOS-QUEST/C23"; else ln -s "$CQ23" "$T23/cq-link"; ALT23="$T23/cq-link/c23"; fi
+under23() { # <label> <want> <dir>
+  local got=0
+  hook_dir_under "$3" "$CQ23" 2>/dev/null || got=$?
+  check "23e hook_dir_under: $1 gives $2 (got $got)" test "$got" -eq "$2"
+}
+under23 "the root itself" 0 "$CQ23"
+under23 "a folder below the root" 0 "$CQ23/c23"
+under23 "a second spelling" 0 "$ALT23"
+under23 "a folder outside the root" 1 "$T23/other"
+under23 "a sibling with the same start" 1 "$T23/chaos-quest2"
+under23 "/" 1 /
+under23 "an empty text" 1 ""
+under23 "a relative path" 1 rel
+under23 "a network path" 1 //nosuchserver/share/x
+cd "$OLD23" || exit 2
+on_git_bash || check "23 three cases are N/A on this OS" test "$NA" -eq 3
+
 echo
 if [ "$FAILS" -gt 0 ]; then
   echo "session-name-fixture: FAILED ($FAILS failed, $PASS passed, $SKIPS skipped; $NA case(s) not applicable on this OS)" >&2
