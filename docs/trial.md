@@ -547,7 +547,7 @@ web address, so the app path of `trial.mode: full` takes a lock. The lock is the
   takes away the old `app` record at once, so the age rule covers the guard and the seed.
 - The gate rule: taking, taking over, renewing and freeing the lock all happen while the process holds the gate file `chaos-trial.lock.gate`
   (the shell makes it with `noclobber`, so one process at a time holds it; `mkdir` is not safe for this on Ubuntu 26.04), and the lock and its owner are tested again inside it. A new
-  `up` or `wait-lock` removes a stale lock this way, and `wait-lock` renews its own stale lock. A gate file older than 2 minutes is removed.
+  `up` or `wait-lock` removes a stale lock this way, and `wait-lock` renews its own stale lock. A gate file older than 2 minutes is removed, and so is an empty gate folder that an unreleased version left.
 - Limits of the gate rule: a process paused inside the gate for more than 2 minutes can lose it. After a crash inside the gate,
   several trials can remove the old gate at the same moment, and one of them can remove a new gate. In these two rare cases,
   two trials can both take the lock. For up to about 2 minutes after such a crash, `up` can end `lock-busy` and `down` can leave
