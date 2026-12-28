@@ -159,6 +159,7 @@ for cwd_, tree, want in (("/src", "/", True), ("C:\\src", "C:/", True), ("C:", "
                          ("\\\\server\\share\\src", "//server/share", True), ("\\\\server\\share", "//server/share/", True),
                          ("\\\\server\\share", "//server/share", True), ("\\\\server\\share2", "//server/share/", False),
                          ("/work/demo/../other", "/work/demo", False), ("/work/demo/" + "a" * 5000, "/work/demo", False),
+                         ("C:\\work\\demo\\.. \\o", "C:/work/demo", False), ("C:\\work\\demo\0-old", "C:/work/demo", False),
                          ("C:\\work\\demo\\" + "a" * 5000, "C:/work/demo", False)):
     check("in_scope %.40r in %r" % (cwd_, tree), lore.in_scope(cwd_, [tree]) is want)
 # Each cwd value and each worktree line is normalised once, also with more worktrees than the cwd cache holds.

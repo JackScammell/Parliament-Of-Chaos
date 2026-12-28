@@ -13,7 +13,7 @@ change, memory text or a `ward` issue. A person chooses what to act on.
 
 A script reads the session records on this computer, keeps only the person's
 turns that look like a correction, removes secrets, web addresses (URLs),
-e-mail addresses and home-folder paths, and limits how much text you see.
+e-mail addresses and the common forms of home-folder paths, and limits how much text you see.
 Before the report is kept, the script checks that it holds no copied text and
 no personal data shape.
 

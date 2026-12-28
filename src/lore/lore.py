@@ -292,10 +292,11 @@ MAX_CWD = 4096
 
 
 def _nt_norm(p):
-    """The compare key of a Windows path: one slash form, lower case. None when a part is "..".
+    """The compare key of a Windows path: one slash form, lower case. None when a part is ".."
+    (also with spaces after it) or the text holds a NUL, where normpath can cut the path.
     ntpath on every host, on purpose (see tree_kind). Known limit: two folders that differ only
     in case count as one, also in a folder with per-folder case sensitivity."""
-    if ".." in re.split(r"[\\/]", p):
+    if "\0" in p or any(x.rstrip(" ") == ".." for x in re.split(r"[\\/]", p)):
         return None
     return ntpath.normcase(ntpath.normpath(p))
 
