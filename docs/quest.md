@@ -2131,6 +2131,7 @@ GitHub (for a closed PR that was not merged: a HEAD that is not the PR head), an
 It runs `git branch -D` only for a merged PR whose head equals the local branch
 tip. It never deletes a remote branch. Only `wt` is checked: mutation worktrees
 (`mut-r<seq>`) in the folder are removed without checks. Files that `.gitignore` matches are removed with the worktree.
+On Windows the script keeps a worktree that holds a junction or a symlink, because git would delete the files behind it.
 The rules and the output format are in the header of the script. It prints one
 line for each folder: `removed issue-<n>: …` or `kept issue-<n>: <reason>`.
 
@@ -2151,11 +2152,20 @@ line for each folder: `removed issue-<n>: …` or `kept issue-<n>: <reason>`.
 | `interrupted` | The pass got INT, TERM or HUP (exit 130). The lock is released. Run again. If the next run prints `no worktree` for the same issue, remove the folder by hand (manual step below). |
 | `lock taken by another run` | Run again later. |
 | `worktree [and branch] removed, lock taken by another run` | Wait for that run, then remove the folder by hand. |
+| `the worktree holds a link (junction or symlink); remove the link, then run again` | Windows only. Git would delete the files behind the link. List the links with `find "<work dir>/issue-<n>/wt" -type l`. Remove each one with `rm "<link>"` (no `-r`): this removes the link and not the files behind it. Then run again. Do not run `git worktree remove` on the folder while it holds a link: the manual step below is not safe for it. When the next run prints `uncommitted changes` because git tracks a link that you removed, run `git -C "<work dir>/issue-<n>/wt" status --porcelain --untracked-files=all`. Only when each line is a deleted link that you removed, and the `find` command prints nothing, use the manual step below with `git worktree remove --force`: it discards every other change in the folder. |
+| `the worktree could not be searched for links` | Windows only. Run `find "<work dir>/issue-<n>/wt" -type l`, fix the error that it prints, then run again. |
 | `git worktree remove failed: …` | Read the error, then remove the worktree by hand. |
 | `worktree [and branch] removed, folder remove failed: …` | Remove the folder by hand. |
 | `worktree [and branch] removed, folder moved` | The issue folder changed place during the run. Check it, then remove it by hand. |
 | `The cleanup failed: quest_cleanup.sh: work folder is not private: <d>` | Check the folder, then run `chmod 700 <d>`. |
+| `The cleanup failed: quest_cleanup.sh: work folder is not inside your user folder <home>: <d>` | Windows only. Set `TMPDIR` to a folder inside `<home>` before you start Claude Code, then run again. |
+| `The cleanup failed: quest_cleanup.sh: work folder cannot be checked, because your user folder was not found (check USERPROFILE): <d>` | Windows only. Set `USERPROFILE` to your user folder before you start Claude Code, then run again. |
 | `removed` line with `branch <b> kept (not merged locally)` or `branch <b> kept (branch -D failed)`, or a `kept` line with `worktree removed` and the same suffix | Check the branch. Run `git branch -D <b>` if it holds no work. |
+
+On Windows (Git Bash), first run `find "${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt" -type l`. When it prints a path, remove
+each link with `rm "<link>"` (no `-r`) before you run the commands below.
+`git worktree remove` deletes the files behind a junction or a folder link. When `find`
+prints an error, fix that error first.
 
 For the other cases (a kept folder, a quest with no PR, or a run where the
 cleanup is off), remove the worktree from your checkout:
@@ -2164,6 +2174,11 @@ cleanup is off), remove the worktree from your checkout:
 git worktree remove "${TMPDIR:-/tmp}/chaos-quest/<owner>-<repo>/issue-<n>/wt"
 git worktree prune
 ```
+
+On Windows (Git Bash), first run `find "<work dir>/plan-base-<sha12>" -type l`. When it prints a path, remove
+each link with `rm "<link>"` (no `-r`) before you run the commands below.
+`git worktree remove` deletes the files behind a junction or a folder link. When `find`
+prints an error, fix that error first.
 
 A plan-base folder that the 12-hour sweep did not remove needs two commands:
 
