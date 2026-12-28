@@ -98,7 +98,9 @@ rev. No plan → use the issue only; the report says so.
 ### Step 5 — Run
 
 The run folder is `${TMPDIR:-/tmp}/chaos-trial/<owner>-<repo>/<branch-or-pr>/`
-(the trial folder). Make the folder with
+(the trial folder). Use the branch name only when it matches the `safeRef` rule in
+`commands/quest.md` (step 4). For any other name use `head-<first 12 characters of the HEAD SHA>`
+and never put the name in a command. Make the folder with
 `( umask 077; mkdir -p "<trial folder>" )`. Stop with "refused: the trial folder is not yours" when a part
 exists and is not owned by you, or another user can write to it.
 `trial.sh` and `pictures.sh` refuse such a folder too (`unsafe-trial-dir`).
