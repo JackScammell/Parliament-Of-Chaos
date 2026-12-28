@@ -46,11 +46,12 @@ Checks (see --list-checks):
                              blocking-eligibility caps summary; and (#227) a
                              turn plan that matches the reviewer maxTurns
   8. probe-corpus          — the detectors behind checks 0, 1 (pin tables, reviewer Skill rule), 7, 9,
-                             10, 11, 12, 13, 15, 16, 18, 19, 20 and 22, and the `rel()` helper, are
-                             replayed against the committed probe corpus in
-                             scripts/ci/fixtures/ (also available standalone as
-                             --self-test). A detector with no committed negative
-                             fixtures is a regression anecdote, not a test
+                             10, 11, 12, 13, 15, 16, 18, 19, 20, 22 and 23, the `rel()` helper and
+                             the check 22 probe writer are tested with committed
+                             probes, in scripts/ci/fixtures/ or in this file (also
+                             available standalone as --self-test). A detector
+                             with no committed negative fixtures is a regression
+                             anecdote, not a test
   9. marketplace-entries   — an entry named `chaos` exists (found by name, as
                              check 4 and install_smoke.sh find it; its position
                              is not asserted); every other marketplace entry (a
@@ -193,6 +194,7 @@ Dependencies: Python 3 stdlib + PyYAML only.
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import math
 import os
@@ -2010,6 +2012,7 @@ def check_probe_corpus(root: Path, rep: Report) -> None:
     _replay_changelog_probes(root, rep)
     _replay_doc_numbers_probes(rep)
     _replay_rel_probes(rep)
+    _replay_probe_writer_probes(rep)
     # --- verdict probes -------------------------------------------------
     vp = root / VERDICT_PROBES
     p = str(VERDICT_PROBES)
@@ -4081,10 +4084,10 @@ def _replay_changelog_probes(root: Path, rep: Report) -> None:
         with tempfile.TemporaryDirectory(prefix="conformance-c22-") as tmp:
             t = Path(tmp)
             (t / "changelog.d").mkdir()
-            (t / "CHANGELOG.md").write_text(cl, encoding="utf-8")
-            (t / "changelog.d" / "README.md").write_text(readme, encoding="utf-8")
+            (t / "CHANGELOG.md").write_bytes(cl.encode("utf-8"))
+            (t / "changelog.d" / "README.md").write_bytes(readme.encode("utf-8"))
             for fname, text in files.items():
-                (t / "changelog.d" / fname).write_text(text, encoding="utf-8")
+                (t / "changelog.d" / fname).write_bytes(text.encode("utf-8"))
             got = len(changelog_entries_errors(tool, t))
             if got != want:
                 rep.error("check 22 probe", f"changelog-entries drift on {name}: expected {want} error(s), got {got}")
@@ -4103,7 +4106,7 @@ def _replay_changelog_probes(root: Path, rep: Report) -> None:
         with tempfile.TemporaryDirectory(prefix="conformance-c6-") as tmp:
             t = Path(tmp)
             (t / "changelog.d").mkdir()
-            (t / "changelog.d" / fname).write_text(floor, encoding="utf-8")
+            (t / "changelog.d" / fname).write_bytes(floor.encode("utf-8"))
             sub = Report()
             check_single_source(t, sub)
             if sub.count("WARN") != want:
@@ -4214,6 +4217,12 @@ def _replay_rel_probes(rep: Report) -> None:
             rep.error("rel probe", f"expected {want!r}, got {got!r}")
 
 
+def _replay_probe_writer_probes(rep: Report) -> None:
+    """#431: on Windows, text mode writes CRLF, and changelog.py refuses it. A source test also fails on Linux."""
+    if ".write_text(" in inspect.getsource(_replay_changelog_probes):
+        rep.error("check 22 probe", "the probe writes a file in text mode (.write_text); use write_bytes")
+
+
 # --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
@@ -4231,7 +4240,7 @@ CHECKS = [
     # over-read as "nothing in the repo is duplicated" — it never meant that.
     ("single-source-literals", "two owned literals from fan-out-policy.md are not restated uncited", check_single_source),
     ("reviewer-verdicts", "grumpy reviewers name all four verdict tokens in their own instruction", check_reviewer_verdicts),
-    ("probe-corpus", "checks 0, 1 (pin tables, reviewer Skill rule), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19, 20, 22 and 23 detectors and the `rel()` helper replayed against scripts/ci/fixtures/", check_probe_corpus),
+    ("probe-corpus", "checks 0, 1 (pin tables, reviewer Skill rule), 7, 9, 10, 11, 12, 13, 15, 16, 18, 19, 20, 22 and 23 detectors, the `rel()` helper and the check 22 probe writer tested with committed probes, in scripts/ci/fixtures/ or in this file", check_probe_corpus),
     ("marketplace-entries", "a chaos entry exists; each mod entry's source carries a matching plugin.json", check_marketplace_entries),
     ("mod-policy-literals", "the mod's FLOOR/CORE_FLOOR/ORCHESTRATORS/VERDICTS match the rule files", check_mod_policy_literals),
     ("model-prices", "the documented cost-rates.json model_prices example parses and prices every agent model", check_model_prices),
