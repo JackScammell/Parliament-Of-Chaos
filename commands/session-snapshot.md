@@ -75,7 +75,7 @@ Remove old snapshots. `--keep N` retains the N most recent. `--older-than Nd` re
   "created_at": "2026-04-17T14:22:05Z",
   "parliament_version": "1.13.0",
   "model": "claude-opus-4-7",
-  "cwd": "/Users/jack/Parliament-Of-Chaos",
+  "cwd": "/Users/<name>/Parliament-Of-Chaos",
   "git": { "head": "acc5249", "dirty": false },
   "transcript_summary": "...",
   "active_debate": {
@@ -90,6 +90,8 @@ Remove old snapshots. `--keep N` retains the N most recent. `--older-than Nd` re
   "seed": 1729183325
 }
 ```
+
+On Windows `cwd` is a Windows path such as `C:\Users\<name>\Parliament-Of-Chaos`, written in JSON as `C:\\Users\\<name>\\Parliament-Of-Chaos`.
 
 ## Process
 
