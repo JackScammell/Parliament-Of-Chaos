@@ -5,7 +5,8 @@
 # Two worktrees of one repository (one is the main checkout) run src/trial/trial.sh in mode full at
 # the same time. The test covers each lock rule: no lock at prepare, the lock taken by up, kept through
 # up, freed only by the owner's down, a stale lock, wait-lock (timeout, two waiters, up after wait-lock),
-# the lock path, mode checks, a checks-only runner in a full-mode repository, and forced orders of steps (#335).
+# the lock path, mode checks, a checks-only runner in a full-mode repository, an old gate file or gate folder,
+# a race for a free lock, and forced orders of steps (#335).
 # Uses only a local sleep process as the "app". Needs bash and git (2.31 or later).
 # ============================================================================
 set -uo pipefail
@@ -38,8 +39,9 @@ mk() { # name workdir [mode]: a trial folder with a full-mode trial.args and one
   printf '%s\n' "workdir=$2" "mode=${3:-full}" "start=sleep 600" "ready=true" "check=true" "watchdog_seconds=600" > "$WORK/$1/trial.args"
 }
 mk ta "$MAIN"; mk tb "$WTB"; mk tc "$WTB"
+CLEAN_PATH="/usr/bin:/bin:/usr/sbin:/usr/local/bin:$(dirname "$(command -v git)")"
 # t <folder> <extra env...> -- <subcommand>: runs trial.sh in a clean environment from a folder outside the repository.
-t() { local d="$1"; shift; (cd "$WORK" && env -i HOME="$WORK/home" PATH="/usr/bin:/bin:/usr/sbin:/usr/local/bin:$(dirname "$(command -v git)")" "$@" bash "$TRIAL" "${SUB:?}" "$WORK/$d" 2>&1); }
+t() { local d="$1"; shift; (cd "$WORK" && env -i HOME="$WORK/home" PATH="$CLEAN_PATH" "$@" bash "$TRIAL" "${SUB:?}" "$WORK/$d" 2>&1); }
 run() { SUB="$1" t "$2" "${@:3}"; }
 last() { printf '%s\n' "$1" | tail -n 1; }
 owner() { cat "$LOCK/owner" 2>/dev/null; }
@@ -147,11 +149,46 @@ mkdir "$LOCK" && printf '%s\n' "$WORK/other" > "$LOCK/owner"; touch -t 202001010
 o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate file: a new one blocks the removal" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
 # The same with a mkdir that also succeeds when the path exists, as the mkdir of uutils coreutils can do in a race (#335).
 mkdir -p "$WORK/bin"; printf '%s\n' '#!/bin/bash' '/bin/mkdir "$@" 2>/dev/null || [ -e "${@: -1}" ]' > "$WORK/bin/mkdir"; chmod +x "$WORK/bin/mkdir"
-o="$(run wait-lock tb "PATH=$WORK/bin:/usr/bin:/bin:/usr/sbin:/usr/local/bin:$(dirname "$(command -v git)")" TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"
+o="$(run wait-lock tb "PATH=$WORK/bin:$CLEAN_PATH" TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"
 is "gate file: it holds when mkdir reports a false success" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
 touch -t 202001010000 "$LOCK.gate"
 o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate file: an old one is removed" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
 run down tb >/dev/null
+rm -rf "$LOCK" "$LOCK.gate"
+# A gate folder, left by unreleased code between #337 and #341: an old one (over 2 minutes) is removed.
+mkdir "$LOCK.gate"; touch -t 202001010000 "$LOCK.gate"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate folder: an old one is removed" "TRIAL wait-lock pass lock-taken" "$(last "$o")"
+[ ! -e "$LOCK.gate" ] && ok || bad "gate folder: it is still there"
+run down tb >/dev/null
+rm -rf "$LOCK" "$LOCK.gate"
+# Two trials race for a free lock with a mkdir that reports a false success (#335). The stub holds the first one at the
+# lock folder until the second one arrives or 3 seconds pass: a gate that lets both in gives two winners every time.
+mkdir -p "$WORK/race" "$WORK/racebin"
+cat > "$WORK/racebin/mkdir" <<'STUB'
+#!/bin/bash
+last="${@: -1}"
+case "$last" in */chaos-trial.lock)
+  : > "$RACE/at.$$"; i=0
+  while set -- "$RACE"/at.*; [ "$#" -lt 2 ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+  /bin/mkdir "$last" 2>/dev/null || [ -e "$last" ]; exit ;;
+esac
+/bin/mkdir "$@" 2>/dev/null || [ -e "$last" ]
+STUB
+chmod +x "$WORK/racebin/mkdir"
+race() { run wait-lock "$1" "RACE=$WORK/race" "PATH=$WORK/racebin:$CLEAN_PATH" TRIAL_LOCK_WAIT_SECONDS=8 TRIAL_LOCK_POLL_SECONDS=1 > "$WORK/race.$1"; }
+( race tb ) & PIDS="$PIDS $!"; RB=$!
+( race tc ) & PIDS="$PIDS $!"; RC=$!
+wait "$RB" "$RC"
+n=0; WIN=none; LOSE=tb
+for d in tb tc; do [ "$(last "$(cat "$WORK/race.$d")")" = "TRIAL wait-lock pass lock-taken" ] && { n=$((n + 1)); WIN="$d"; }; done
+[ "$WIN" = tb ] && LOSE=tc
+is "race for a free lock, false mkdir: exactly one wins" "1" "$n"
+is "race for a free lock, false mkdir: the owner is the winner" "$WORK/$WIN" "$(owner)"
+is "race for a free lock, false mkdir: the other waits until its limit" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$(cat "$WORK/race.$LOSE")")"
+# Count only files that exist: with no match, the pattern itself stays as one word.
+n=0; for f in "$WORK"/race/at.*; do [ -e "$f" ] && n=$((n + 1)); done
+is "race for a free lock, false mkdir: one trial reached the lock folder" "1" "$n"
+run down tb >/dev/null; run down tc >/dev/null
 rm -rf "$LOCK" "$LOCK.gate"
 
 # 12d: an owner whose app still runs keeps the lock past max_minutes (age counts only with no process to watch)
@@ -204,7 +241,7 @@ fi
 exec /bin/rm "$@"
 STUB
 chmod +x "$WORK/stub/rm"
-held() { local h="$1"; shift; mkdir -p "$WORK/$h"; run "$@" "HOLD=$WORK/$h" "PATH=$WORK/stub:/usr/bin:/bin:/usr/sbin:/usr/local/bin:$(dirname "$(command -v git)")"; }
+held() { local h="$1"; shift; mkdir -p "$WORK/$h"; run "$@" "HOLD=$WORK/$h" "PATH=$WORK/stub:$CLEAN_PATH"; }
 at_rm() { local i=0; while [ ! -e "$WORK/$1/at-rm" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$WORK/$1/at-rm" ] && ok || bad "$1: the stub rm was not reached"; }
 dead_owner() { rm -rf "$LOCK" "$LOCK.gate"; mkdir "$LOCK"; printf '%s\n' "$WORK/ta" > "$LOCK/owner"; printf '99999999\tgone\n' > "$LOCK/app"; }
 
