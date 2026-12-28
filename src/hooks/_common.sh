@@ -7,7 +7,8 @@ HOOK_PAYLOAD="$(cat)"
 # hook_no_jq_notice: without jq, prints one fixed JSON line for a SessionStart with the
 # source "startup", and nothing for the other payloads (#401). Known limit: a payload with no
 # "tool_name" that holds both key texts in a nested object before the real event key also
-# prints the line. It reads the payload with bash patterns only. Do not use these patterns
+# prints the line, and so does a resumed session whose payload also holds "source":"startup"
+# in a nested object. It reads the payload with bash patterns only. Do not use these patterns
 # for anything else: they are not a JSON parser. The install commands are also in
 # docs/hooks.md ("Hooks do nothing: jq is missing") and commands/env-doctor.md, and the
 # Windows one in docs/installation.md (#439); change every copy together.
@@ -35,7 +36,7 @@ hook_no_jq_notice() {
 
 # Require jq. Without it, say so one time at session start (#401), then do nothing.
 if ! command -v jq >/dev/null 2>&1; then
-  hook_no_jq_notice || true
+  hook_no_jq_notice || true   # a closed stdout must not fail the hook
   exit 0
 fi
 

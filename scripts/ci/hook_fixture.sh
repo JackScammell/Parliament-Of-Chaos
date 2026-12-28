@@ -585,7 +585,8 @@ paths_table linux-gnu 11111111100
 # --- No jq (#401) -----------------------------------------------------------
 # Without jq the hooks do nothing, and log_event.sh says so one time: one systemMessage
 # line at a SessionStart with the source "startup". The hooks run with a PATH that holds
-# only the programs they start before the jq test. The payloads are fixed text (#438).
+# only the programs they start before the jq test: a new program there needs a wrapper here
+# too, and without it the silent-stderr check fails. The payloads are fixed text (#438).
 NOJQ="$BASE_TMP/nojq-bin"
 mkdir -p "$NOJQ"
 for tool in cat dirname; do
