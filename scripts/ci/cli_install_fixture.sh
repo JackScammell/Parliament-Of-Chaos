@@ -22,6 +22,18 @@
 #   assert-ok        the locked claude reports the pin        -> pass
 #   assert-version   the locked claude reports another version -> FAIL
 #   assert-shadow    another claude comes first on PATH       -> FAIL
+#   assert-other-form         RUNNER_TEMP has another text for the locked folder -> pass (#428)
+#   assert-shadow-other-form  the same, but another claude comes first on PATH   -> FAIL
+#   assert-no-install         RUNNER_TEMP holds no locked install                -> FAIL
+#   assert-function           claude is an exported shell function               -> FAIL
+#   assert-relative           claude is found through `.` on PATH                -> FAIL
+#   assert-newline-dir        its folder name is the locked one plus a newline   -> FAIL
+#   assert-link-file          a link to the locked claude, in another folder     -> FAIL
+#   assert-link-dotdot        `..` after a link: only the text names the locked  -> FAIL
+#                             folder, the system runs another claude
+#   assert-windows-form       RUNNER_TEMP is a Windows path (C:\...)             -> pass
+# The two link cases need a real symlink, assert-newline-dir a folder name with a newline and
+# assert-windows-form cygpath (Git Bash). Without it, a case prints a NOTE and is not counted.
 # ============================================================================
 set -uo pipefail
 
@@ -115,11 +127,11 @@ expect_install() {
   fi
 }
 
-# expect_assert <case> <dir> <path-prefix> <want-exit> <want-text>
+# expect_assert <case> <dir> <path-prefix> <want-exit> <want-text> [<RUNNER_TEMP>]
 expect_assert() {
-  local name="$1" dir="$2" prefix="$3" want="$4" text="$5" out rc
+  local name="$1" dir="$2" prefix="$3" want="$4" text="$5" rt="${6:-$2/runner}" out rc
   CASES=$((CASES + 1))
-  out="$(PATH="$prefix:$PATH" RUNNER_TEMP="$dir/runner" \
+  out="$(PATH="$prefix:$PATH" RUNNER_TEMP="$rt" \
     bash "$dir/ci/cli_locked_install.sh" assert "$PIN" 2>&1)"
   rc=$?
   if [ "$rc" -eq "$want" ] && [[ "$out" == *"$text"* ]]; then
@@ -179,6 +191,68 @@ make_claude "$d/runner/claude-cli/node_modules/.bin" "0.0.1"
 expect_assert assert-version "$d" "$d/runner/claude-cli/node_modules/.bin" 1 "is not the pin $PIN"
 make_claude "$d/other" "$PIN"
 expect_assert assert-shadow "$d" "$d/other:$d/runner/claude-cli/node_modules/.bin" 1 "not the locked install"
+
+# #428: assert compares the real folders, not the text of the two paths.
+d="$(new_case assert-form)"
+make_claude "$d/runner/claude-cli/node_modules/.bin" "$PIN"
+make_claude "$d/other" "$PIN"
+expect_assert assert-other-form "$d" "$d/runner/claude-cli/node_modules/.bin" 0 "$PIN (Claude Code)" "$d/./runner"
+expect_assert assert-shadow-other-form "$d" "$d/other:$d/runner/claude-cli/node_modules/.bin" 1 "not the locked install" "$d/./runner"
+mkdir -p "$d/empty"
+expect_assert assert-no-install "$d" "$d/other" 1 "not the locked install" "$d/empty"
+# pushd, not a subshell: expect_assert counts in CASES and FAILURES.
+pushd "$d/runner/claude-cli/node_modules/.bin" >/dev/null || exit 2
+expect_assert assert-relative "$d" "." 1 "not the locked install"
+popd >/dev/null || exit 2
+
+d="$(new_case assert-function)"
+make_claude "$d/runner/claude-cli/node_modules/.bin" "$PIN"
+claude() { echo "$PIN (Claude Code)"; }
+export -f claude
+expect_assert assert-function "$d" "$d/runner/claude-cli/node_modules/.bin" 1 "not the locked install"
+unset -f claude
+
+# $(...) drops a newline at the end, so the two folder names must not become equal.
+d="$(new_case assert-newline-dir)"
+make_claude "$d/runner/claude-cli/node_modules/.bin" "$PIN"
+if mkdir "$d/runner/claude-cli/node_modules/.bin"$'\n' 2>/dev/null; then
+  make_claude "$d/runner/claude-cli/node_modules/.bin"$'\n' "$PIN"
+  expect_assert assert-newline-dir "$d" "$d/runner/claude-cli/node_modules/.bin"$'\n' 1 "not the locked install"
+else
+  echo "  NOTE: assert-newline-dir skipped (no newline in a folder name)"
+fi
+
+d="$(new_case assert-link-file)"
+make_claude "$d/runner/claude-cli/node_modules/.bin" "$PIN"
+mkdir -p "$d/link"
+ln -s "$d/runner/claude-cli/node_modules/.bin/claude" "$d/link/claude" 2>/dev/null
+if [ -L "$d/link/claude" ]; then
+  expect_assert assert-link-file "$d" "$d/link:$d/runner/claude-cli/node_modules/.bin" 1 "not the locked install"
+else
+  echo "  NOTE: assert-link-file skipped (no symlink)"
+fi
+
+# The system follows the link first, so <...>/hop/../.bin is $d/evil/.bin. A path read as
+# text gives the locked .bin, but the claude that runs is the other one.
+d="$(new_case assert-link-dotdot)"
+make_claude "$d/runner/claude-cli/node_modules/.bin" "$PIN"
+make_claude "$d/evil/.bin" "$PIN"
+mkdir -p "$d/evil/sub"
+ln -s "$d/evil/sub" "$d/runner/claude-cli/node_modules/hop" 2>/dev/null
+if [ -L "$d/runner/claude-cli/node_modules/hop" ]; then
+  expect_assert assert-link-dotdot "$d" "$d/runner/claude-cli/node_modules/hop/../.bin" 1 "not the locked install"
+else
+  echo "  NOTE: assert-link-dotdot skipped (no symlink)"
+fi
+
+# The case of #428. Only the fixture uses cygpath; the script under test does not.
+if command -v cygpath >/dev/null 2>&1; then
+  d="$(new_case assert-windows-form)"
+  make_claude "$d/runner/claude-cli/node_modules/.bin" "$PIN"
+  expect_assert assert-windows-form "$d" "$d/runner/claude-cli/node_modules/.bin" 0 "$PIN (Claude Code)" "$(cygpath -w "$d/runner")"
+else
+  echo "  NOTE: assert-windows-form skipped (no cygpath)"
+fi
 
 echo "cli install fixture: $CASES case(s), $FAILURES failure(s)"
 [ "$FAILURES" -eq 0 ]
