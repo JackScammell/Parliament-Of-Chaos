@@ -1,8 +1,8 @@
 # The Gate — Parliament of Chaos release-blocking CI (v1.26.0; extended in v1.29.0)
 #
-# Seven jobs, all dependency-light. A PR, main or manual run runs six of them in parallel, and a
+# Eight jobs, all dependency-light. A PR, main or manual run runs seven of them in parallel, and a
 # tag run runs only release-version; target end-to-end < 3 min, except trial-fixture when it runs
-# the two-copy trial test (about 4 min). Each
+# the two-copy trial test (about 4 min) and conformance-windows (about (MEASURED) min). Each
 # CLI job installs exactly one CLI from npm, which dominates its run time; mod-check then
 # adds the chaos smoke test, `plugin validate` and all mod tests, which take seconds:
 #   install-smoke        : headless plugin install on a throwaway CLAUDE_CONFIG_DIR, on the
@@ -30,7 +30,9 @@
 #                          on main (#224)
 #   conformance          : repo-shape checks (scripts/ci/conformance.py) and the quest
 #                          workflow-script harness (scripts/ci/quest_fixture.sh)
-#                          (python3 + pyyaml, node, jq)
+#                          (python3 + pyyaml, node, jq, git)
+#   conformance-windows  : scripts/ci/conformance.py on windows-latest, after a test that the
+#                          checkout has LF files (python + pyyaml, git). Not a required check yet
 #
 # A tag run runs only release-version; every other job has `github.ref_type != 'tag'`
 # (conformance check gate-trial-split). Before you publish a tag, wait for a main Gate run
@@ -569,6 +571,7 @@ jobs:
           fi
           echo "tag v${TAG_VERSION} == plugin.json ${MANIFEST_VERSION}"
 
+  # conformance-windows mirrors the checkout and the last step of this job: change both together.
   conformance:
     name: conformance (repo shape)
     if: github.ref_type != 'tag'
@@ -603,3 +606,61 @@ jobs:
           # that without it the single-source lint (check 6) is structurally
           # always-green — decorative, not enforcing.
           python3 scripts/ci/conformance.py --strict
+
+  # #433: the first Windows job of the Gate. It runs conformance.py only: the quest harness
+  # (scripts/ci/quest_fixture.sh) stays on Ubuntu until the Windows fixture issues are closed
+  # (#464, group 6). Not a required check yet (RELEASE_INSTRUCTIONS.md). The checkout step and
+  # the missing-file guard of the last step mirror the conformance job (`python` here,
+  # `python3` there): change both together.
+  conformance-windows:
+    name: conformance (repo shape, windows)
+    if: github.ref_type != 'tag'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2 — SHA-pinned (security review)
+        with:
+          persist-credentials: false
+
+      # #394: .gitattributes must give LF files on a default Windows checkout. No
+      # `git config core.autocrlf false` in this job: that would hide a missing .gitattributes.
+      # A file with the attribute -text keeps its bytes and is not counted.
+      - name: LF checkout
+        run: |
+          eol="$(git ls-files --eol)" || { echo "::error::git ls-files --eol failed"; exit 1; }
+          [ -n "$eol" ] || { echo "::error::git ls-files --eol listed no files"; exit 1; }
+          bad="$(printf '%s\n' "$eol" | awk '$2 ~ /^w\/(crlf|mixed)$/ && $3 != "attr/-text"')"
+          if [ -n "$bad" ]; then
+            echo "::error::$(printf '%s\n' "$bad" | wc -l | tr -d ' ') file(s) are checked out with CRLF line ends. .gitattributes must give LF on every OS (#394). On your own machine, see the section 'Windows: Repair an Old Clone' in CONTRIBUTING.md."
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+          echo "LF checkout: $(printf '%s\n' "$eol" | wc -l | tr -d ' ') files, none with CRLF"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 — SHA-pinned (security review)
+        with:
+          python-version: '3.12'
+
+      # Pinned with a hash: this wheel is imported by the check. --only-binary: pip runs no
+      # build script.
+      - name: Ensure PyYAML
+        run: |
+          python -m pip install --quiet --require-hashes --only-binary :all: -r scripts/ci/requirements-conformance-windows.txt
+          python -c "import yaml; print('pyyaml', yaml.__version__)"
+
+      - name: Run conformance checks
+        env:
+          # An error line with a character outside cp1252 must print, not stop Python.
+          # PYTHONUTF8 is not set: it would hide an open() call with no encoding.
+          PYTHONIOENCODING: utf-8
+        run: |
+          if [ ! -f scripts/ci/conformance.py ]; then
+            echo "::error::scripts/ci/conformance.py is missing — the Gate must not pass without it"
+            exit 1
+          fi
+          python scripts/ci/conformance.py --strict
