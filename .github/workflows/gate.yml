@@ -2,7 +2,7 @@
 #
 # Eight jobs, all dependency-light. A PR, main or manual run runs seven of them in parallel, and a
 # tag run runs only release-version; target end-to-end < 3 min, except trial-fixture when it runs
-# the two-copy trial test (about 4 min) and conformance-windows (about (MEASURED) min). Each
+# the two-copy trial test (about 4 min). conformance-windows takes about 0.5 min. Each
 # CLI job installs exactly one CLI from npm, which dominates its run time; mod-check then
 # adds the chaos smoke test, `plugin validate` and all mod tests, which take seconds:
 #   install-smoke        : headless plugin install on a throwaway CLAUDE_CONFIG_DIR, on the
@@ -616,7 +616,7 @@ jobs:
     name: conformance (repo shape, windows)
     if: github.ref_type != 'tag'
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 2 # measured: 21 s, 22 s
     permissions:
       contents: read
     defaults:
