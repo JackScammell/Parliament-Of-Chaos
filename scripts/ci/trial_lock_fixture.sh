@@ -161,8 +161,13 @@ o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=5 TRIAL_LOCK_POLL_SECONDS=1)"; is 
 [ ! -e "$LOCK.gate" ] && ok || bad "gate folder: it is still there"
 run down tb >/dev/null
 rm -rf "$LOCK" "$LOCK.gate"
+# An old gate folder that holds a file stays: the clean-up must never be rm -rf.
+mkdir "$LOCK.gate"; echo keep > "$LOCK.gate/data"; touch -t 202001010000 "$LOCK.gate"
+o="$(run wait-lock tb TRIAL_LOCK_WAIT_SECONDS=2 TRIAL_LOCK_POLL_SECONDS=1)"; is "gate folder: one with a file blocks the lock" "TRIAL wait-lock fail lock-wait-timeout" "$(last "$o")"
+is "gate folder: the file in it stays" "keep" "$(cat "$LOCK.gate/data" 2>/dev/null)"
+rm -rf "$LOCK" "$LOCK.gate"
 # Two trials race for a free lock with a mkdir that reports a false success (#335). The stub holds the first one at the
-# lock folder until the second one arrives or 3 seconds pass: a gate that lets both in gives two winners every time.
+# lock folder until the second one arrives or 3 seconds pass: a gate that lets both in then gives two winners.
 mkdir -p "$WORK/race" "$WORK/racebin"
 cat > "$WORK/racebin/mkdir" <<'STUB'
 #!/bin/bash
