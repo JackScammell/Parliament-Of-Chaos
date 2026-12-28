@@ -39,6 +39,21 @@ Thank you for your interest in contributing to Parliament of Chaos! This documen
    git checkout -b feature/your-feature-name
    ```
 
+### Windows: Repair an Old Clone
+
+Only for a clone that was made on Windows before `.gitattributes` was added. Such a clone keeps its
+CRLF files. The safest repair is a new clone. To repair the old one:
+
+1. **Save your work first.** The commands in step 3 remove every change in a tracked file that is
+   not committed, staged or not. Commit it, or run `git stash -u`.
+2. Get the version with `.gitattributes` into your branch.
+3. From the root of the repository, run these commands. They write each file again with LF:
+
+   ```bash
+   git rm --cached -r -q .
+   git reset --hard
+   ```
+
 ---
 
 ## Development Setup

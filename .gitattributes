@@ -1,0 +1,2 @@
+# LF in the working tree on every OS (#394). Git still finds binary files itself.
+* text=auto eol=lf
