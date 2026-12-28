@@ -1,0 +1,6 @@
+# PyYAML for the conformance-windows job (#433). The hash is of the cp312 win_amd64 wheel.
+# To update: python -m pip download pyyaml==<version> --only-binary :all: --no-deps
+#   --platform win_amd64 --python-version 3.12 -d <tmp>; then python -m pip hash <tmp>/<wheel>.
+# The Python minor version is in the job in gate.yml: change both in one commit.
+pyyaml==6.0.5 \
+    --hash=sha256:f570b8a68c24563f835c398a63114daabc93edac6d96500018bf944ebe6b3e17
