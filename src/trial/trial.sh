@@ -674,7 +674,10 @@ lock_gate() { # <tries>, one second apart: 0 when this process holds the gate
   while ! (set -C; : > "$LOCK.gate") 2>/dev/null; do
     # Known race: find and rm are two steps, so a second process can remove a new gate as the old one (see the limits of the gate rule in docs/trial.md).
     # The new gate comes one try (or one poll) later, which makes this rare.
-    [ -n "$(find "$LOCK.gate" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rm -f "$LOCK.gate" 2>/dev/null
+    # An old gate can also be an empty folder: unreleased code between #337 and #341 made one. rm -f cannot remove a folder.
+    if [ -n "$(find "$LOCK.gate" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
+      rm -f "$LOCK.gate" 2>/dev/null || rmdir "$LOCK.gate" 2>/dev/null
+    fi
     n=$((n + 1)); [ "$n" -ge "$1" ] && return 1
     sleep 1
   done
