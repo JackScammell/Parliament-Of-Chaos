@@ -70,7 +70,7 @@ Other hooks are still validated — one bad entry does not short-circuit the res
 ### External tools
 
 - `git` — required for almost everything
-- `jq` — required by hook scripts for structured logging
+- `jq` — the plugin hooks need it to do their work (telemetry, session names, Teams messages); when it is missing, report it with the install command for the OS (`winget install --id jqlang.jq -e --source winget`, `brew install jq`, `sudo apt-get install jq`). Report only: this command never runs an install command.
 - `bash` / `zsh` — shell availability
 - Project-specific tools inferred from `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`
 

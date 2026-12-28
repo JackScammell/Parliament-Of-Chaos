@@ -457,6 +457,8 @@ Hook scripts live in `src/hooks/` (so they survive plugin cache refreshes). As o
 | `_paths.sh` | `src/hooks/` | Sourced by `_common.sh`, `_session_dir.sh` and `name_session.sh`: the test for an absolute path, also a drive-letter path on Git Bash (not executable) |
 | `log_debate_completion.sh` | `src/hooks/` | Debate completion logging — wired as `deliberation-conductor`'s agent-level Stop hook |
 
+The plugin hooks need `jq` to do their work; see "Hooks do nothing: jq is missing" under Troubleshooting.
+
 Before v1.9.0 these were separate scripts (`log_agent_activity.sh`, `handle_stop_failure.sh`, `handle_post_compact.sh`, `handle_instructions_loaded.sh`). They have been removed; add a new logged event by adding a case to `log_event.sh`.
 
 One record type does not come from a hook: after a run, `/chaos:quest` appends `agent-fallback` records (type `agent_fallback`, with an empty `session` field). See docs/quest.md, "Reviewer fallback".
@@ -646,6 +648,27 @@ Never commit webhook URLs or API keys:
 3. Ensure the script is executable (`chmod +x script.sh`)
 4. Use the debug hook to confirm events are triggering
 
+### Hooks do nothing: jq is missing
+
+The plugin hooks need `jq`, a JSON command-line tool. Without it they exit at once (no telemetry, no session names, no Teams messages) and say so one time at the start of a new session, not on resume.
+
+Install `jq`, then start a new session:
+
+- Windows (then open a new terminal):
+  ```
+  winget install --id jqlang.jq -e --source winget
+  ```
+- macOS:
+  ```
+  brew install jq
+  ```
+- Debian and Ubuntu (on other systems, use the package manager):
+  ```
+  sudo apt-get install jq
+  ```
+
+Run `/chaos:env-doctor` to check.
+
 ### Script Errors
 
 1. Check the debug log at `.claude/hooks/hook_debug.log`
@@ -653,7 +676,7 @@ Never commit webhook URLs or API keys:
    ```bash
    echo '{"hook_event_name":"Test"}' | ./your_hook.sh
    ```
-3. Verify required commands are installed (`jq`, `curl`, etc.)
+3. Verify required commands are installed (`jq`, `curl`, etc.) (for the plugin's own hooks, see "Hooks do nothing: jq is missing" above)
 
 ### Webhook Not Receiving Messages
 
