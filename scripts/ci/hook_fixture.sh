@@ -645,6 +645,12 @@ nojq_case "tool-nested-first" '{"session_id":"s","tool_name":"Bash","tool_input"
 nojq_case "prompt-nested-last" '{"hook_event_name":"UserPromptSubmit","session_id":"s","extra":{"hook_event_name":"SessionStart","source":"startup"}}' -
 nojq_case "prompt-text" '{"session_id":"s","prompt":"\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"","hook_event_name":"UserPromptSubmit"}' -
 nojq_case "debate-stop" '{"session_id":"s","hook_event_name":"Stop"}' - linux-gnu "$REPO_ROOT/src/hooks/log_debate_completion.sh"
+# A closed stdout must not fail the hook.
+if printf '%s' "$nojq_start" | PATH="$NOJQ" "$BASH" "$LOG_EVENT" >&- 2>/dev/null; then
+  pass "no-jq closed stdout: exits 0"
+else
+  fail "no-jq closed stdout: exited non-zero, expected 0"
+fi
 # One line for a session start, not two: the other SessionStart hook stays silent.
 nojq_case "name-session" "$nojq_start" - linux-gnu "$REPO_ROOT/src/hooks/name_session.sh"
 

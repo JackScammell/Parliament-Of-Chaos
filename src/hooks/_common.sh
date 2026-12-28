@@ -35,7 +35,7 @@ hook_no_jq_notice() {
 
 # Require jq. Without it, say so one time at session start (#401), then do nothing.
 if ! command -v jq >/dev/null 2>&1; then
-  hook_no_jq_notice
+  hook_no_jq_notice || true
   exit 0
 fi
 
