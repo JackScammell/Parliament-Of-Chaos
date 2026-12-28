@@ -34,7 +34,8 @@
 #      Known limit: the upstream is the local tracking ref. No fetch with prune
 #      runs, so a remote branch deleted after the merge can hide a commit.
 #   9  lock taken by another run (checked before each removal)
-#  10  on Git Bash, the worktree holds a link; or git worktree remove failed
+#  10  on Git Bash, the worktree holds a link or cannot be searched for links; or
+#      git worktree remove failed
 #  11  folder moved (its real path changed before the folder removal; the
 #      worktree, and the branch unless it is kept, are already removed)
 #  12  folder remove failed (the worktree, and the branch unless it is kept,
@@ -251,10 +252,11 @@ EOF2
   # (measured with Git for Windows 2.50.1). A symlink was not measured and is treated the same
   # way: a worktree that holds a link is kept.
   if [ "$IS_WIN" = 1 ]; then
-    LINKS=$(find "$WT" -type l -print -quit 2>/dev/null) || LINKS="find failed"
+    LINKS=$(find "$WT" -type l -print -quit 2>/dev/null); FOUND=$?
     if [ -n "$LINKS" ]; then
       keep_unlock "the worktree holds a link (junction or symlink); remove the link, then run again"; continue
     fi
+    [ "$FOUND" = 0 ] || { keep_unlock "the worktree could not be searched for links"; continue; }
   fi
   if ! ERR=$(git -C "$REPO_REAL" worktree remove "$WT" 2>&1); then
     keep_unlock "git worktree remove failed: $(first_line "$ERR")"; continue

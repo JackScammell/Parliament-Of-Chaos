@@ -394,9 +394,16 @@ if [ "$GIT_BASH" = 0 ]; then
   line 54 "kept issue-54: the worktree holds a link" "W-sim case 4"
   there "$WD/issue-54/wt" "W-sim case 4"; gone "$WD/issue-54/lock" "W-sim case 4"
   there "$WORK/outS/marker" "W-sim case 4"
+  # Case 8: the search for links fails and finds none.
+  mk 58; pr 58 MERGED "$(sha 58)"; mkdir -p "$WORK/nofind"; cp "$WORK/mingw/uname" "$WORK/nofind/"
+  printf '#!/bin/sh\ncase "$*" in *"-type l"*) exit 1;; esac\nexec "%s" "$@"\n' "$(command -v find)" > "$WORK/nofind/find"
+  chmod +x "$WORK/nofind/find"
+  sim nofind "$WORK/real"
+  line 58 "kept issue-58: the worktree could not be searched for links" "W-sim case 8"
+  there "$WD/issue-58/wt" "W-sim case 8"; gone "$WD/issue-58/lock" "W-sim case 8"
   unset -f pwd
 else
-  echo "NOTE quest_cleanup: run W-sim (7 cases) skipped: run W tests the real Windows branches here"
+  echo "NOTE quest_cleanup: run W-sim (8 cases) skipped: run W tests the real Windows branches here"
 fi
 WD="$WD_B"
 
