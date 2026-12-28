@@ -8,7 +8,7 @@ argument-hint: "<subject> [--since YYYY-MM-DD] [--limit N]"
 
 Give a short summary of past Claude Code sessions of this repository on one
 subject. A script reads the session records on this computer, removes secrets, web
-addresses (URLs), e-mail addresses and home-folder paths, and limits how much text you see. You paraphrase it. The
+addresses (URLs), e-mail addresses and the common forms of home-folder paths, and limits how much text you see. You paraphrase it. The
 person can open the original with `claude --resume <session id>`.
 
 > **Legend lore changes nothing.** It writes no file, keeps no marker, makes no

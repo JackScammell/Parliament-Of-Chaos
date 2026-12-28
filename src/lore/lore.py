@@ -30,8 +30,10 @@ Standard library only, Python 3.8 or later.
 
 import argparse
 import calendar
+import functools
 import importlib.util
 import json
+import ntpath
 import os
 import re
 import stat
@@ -286,8 +288,59 @@ def raw_turn_of(rec):
     return ("person" if t == "user" else "agent", raw)
 
 
+MAX_CWD = 4096
+
+
+def _nt_norm(p):
+    """The compare key of a Windows path: one slash form, lower case. None when a part is ".."
+    (also with spaces after it) or the text holds a NUL, where normpath can cut the path.
+    ntpath on every host, on purpose (see tree_kind). Known limit: two folders that differ only
+    in case count as one, also in a folder with per-folder case sensitivity."""
+    if "\0" in p or any(x.rstrip(" ") == ".." for x in re.split(r"[\\/]", p)):
+        return None
+    return ntpath.normcase(ntpath.normpath(p))
+
+
+@functools.lru_cache(maxsize=64)
+def _nt_key(cwd):
+    """_nt_norm of one cwd value. This cache holds cwd values only, never worktree lines."""
+    return _nt_norm(cwd)
+
+
+# One entry per worktree line; the worktrees file bounds it for this one-shot process.
+@functools.lru_cache(maxsize=None)
+def _tree_key(w):
+    """(kind, key, prefix) of one worktree line. A key ends with a separator only for a drive
+    root (c:\\); a prefix always ends with one separator."""
+    if tree_kind(w) == "nt":
+        key = _nt_norm(w)
+        if key is None:
+            return "nt", None, None
+        if key.endswith("\\") and re.fullmatch(r"[a-z]:\\", key) is None:
+            key = key[:-1]      # a share root written with a slash at the end
+        return "nt", key, key if key.endswith("\\") else key + "\\"
+    return "posix", w, w.rstrip("/") + "/"
+
+
 def in_scope(cwd, trees):
-    return any(cwd == w or cwd.startswith(w.rstrip(os.sep) + os.sep) for w in trees)
+    if len(cwd) > MAX_CWD:
+        return False
+    c_nt = c_px = False     # False: not computed yet. Each is computed at most once per call.
+    for w in trees:
+        kind, key, prefix = _tree_key(w)
+        if key is None:
+            continue
+        if kind == "nt":
+            if c_nt is False:
+                c_nt = _nt_key(cwd)
+            c = c_nt
+        else:
+            if c_px is False:
+                c_px = None if ".." in cwd.split("/") else cwd
+            c = c_px
+        if c is not None and (c == key or c.startswith(prefix)):
+            return True
+    return False
 
 
 def folder_prefix(path):
@@ -414,9 +467,10 @@ def keep_top(found, limit):
 
 def session_files(root, trees):
     """Yield (file name, path) of the top-level session files of the folders of these worktrees."""
-    prefixes = tuple(folder_prefix(w) for w in trees)
+    prefixes = tuple(folder_prefix(w) for w in trees if tree_kind(w) != "nt")
+    low = tuple(folder_prefix(w).lower() for w in trees if tree_kind(w) == "nt")
     try:
-        folders = sorted(d for d in os.listdir(str(root)) if d.startswith(prefixes))
+        folders = sorted(d for d in os.listdir(str(root)) if d.startswith(prefixes) or d.lower().startswith(low))
     except OSError:
         return
     for d in folders:
