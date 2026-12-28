@@ -118,6 +118,61 @@ for cmd in (["search", "--subject", "widget cache"], ["corrections", "--until", 
 for line, kind in (("C:/a", "nt"), ("c:\\a", "nt"), ("//server/share", "nt"), ("\\\\server\\share", "nt"),
                    ("/a", "posix"), ("a/b", None), ("C:rel", None), ("", None)):
     check("tree_kind %r" % line, lore.tree_kind(line) == kind)
+# Session folders written with backslashes (#447). The worktree is C:/work/demo; each row has its own session.
+W = lambda c: "%s-%s-4%s-8%s-%s" % (c * 8, c * 4, c * 3, c * 3, c * 12)
+def put_cwd(root_dir, folder, c, cwd, text):
+    put(root_dir, folder, W(c) + ".jsonl", [rec("2026-12-01T09:00:00Z", "ok", role="assistant", cwd=cwd, sessionId=W(c)),
+                                            rec("2026-12-01T09:00:01Z", "no, the widget cache " + text, cwd=cwd, sessionId=W(c))])
+def search_in(trees_file, proj_):
+    code, so, se = run("search", "--subject", "widget cache", "--worktrees", trees_file, "--since", "2026-11-01", "--root", proj_, "--out", out)
+    o = json.load(open(out)) if code == 0 else {"sessions": [], "skipped": {}}
+    return sorted(s["id"] for s in o["sessions"]), o, json.dumps(o)
+proj = home("p2c")
+put_cwd(proj, "C--work-demo", "1", "C:\\work\\demo", "row one, C:\\Users\\someone\\x and a@example.test")
+put_cwd(proj, "C--work-demo", "2", "C:/work/demo/src", "row two")
+put_cwd(proj, "C--work-demo", "3", "c:\\WORK\\demo\\src", "row three")
+put_cwd(proj, "C--work-demo-old", "5", "C:\\work\\demo-old", "sibling-text")
+put_cwd(proj, "C--work-demo", "6", "C:\\work\\demo\\..\\other", "dotdot-text")
+ids, o, blob = search_in(wt_drive, proj)
+check("backslash cwd, subfolder and other case are in scope; sibling and .. are not", ids == [W("1"), W("2"), W("3")], o)
+check("sibling folder and .. counted out of scope", o["skipped"].get("out_of_scope") == 2, o)
+check("no text of a sibling folder or of a .. record", "sibling-text" not in blob and "dotdot-text" not in blob, blob)
+check("a kept backslash record is redacted", "row one" in blob and "someone" not in blob and "a@example.test" not in blob, blob)
+code, so, se = run("corrections", "--worktrees", wt_drive, "--since", "2026-11-01", "--until", "2026-12-02", "--root", proj, "--out", out)
+o = json.load(open(out)) if code == 0 else {"items": []}
+texts = [i["text"] for i in o["items"]]
+check("corrections: the cue of a backslash record is found", any("row one" in t for t in texts), (se, o))
+check("corrections: no text of a sibling folder or of a .. record", code == 0 and not any("sibling-text" in t or "dotdot-text" in t for t in texts), (se, o))
+proj = home("p2d")
+put_cwd(proj, "c--work-demo", "4", "c:\\work\\demo", "row four")
+ids, o, blob = search_in(wt_drive, proj)
+check("a project folder name with a lower-case drive letter is read", ids == [W("4")], o)
+proj = home("p2e")
+put_cwd(proj, "-work-demo", "7", "/work/demo", "posix")
+put_cwd(proj, "C--work-demo", "8", "C:\\work\\demo", "drive")
+put_cwd(proj, "-work-demo-old", "9", "/work/demo-old", "sibling-text")
+wt_both = os.path.join(work, "wt-both.txt")
+open(wt_both, "w").write("/work/demo\nC:/work/demo\n")
+ids, o, blob = search_in(wt_both, proj)
+check("one file with both kinds of worktree finds both sessions", ids == [W("7"), W("8")] and "sibling-text" not in blob, o)
+for cwd_, tree, want in (("/src", "/", True), ("C:\\src", "C:/", True), ("C:", "C:/", False),
+                         ("\\\\server\\share\\src", "//server/share", True), ("\\\\server\\share", "//server/share/", True),
+                         ("\\\\server\\share", "//server/share", True), ("\\\\server\\share2", "//server/share/", False),
+                         ("/work/demo/../other", "/work/demo", False), ("/work/demo/" + "a" * 5000, "/work/demo", False),
+                         ("C:\\work\\demo\\" + "a" * 5000, "C:/work/demo", False)):
+    check("in_scope %.40r in %r" % (cwd_, tree), lore.in_scope(cwd_, [tree]) is want)
+# Each cwd value and each worktree line is normalised once, also with more worktrees than the cwd cache holds.
+lore.in_scope("C:\\work\\demo\\x8", ["C:/work/demo"])
+misses = lore._nt_key.cache_info().misses
+for _ in range(3):
+    lore.in_scope("C:\\work\\demo\\x9", ["C:/work/demo"])
+check("one cwd is normalised once", lore._nt_key.cache_info().misses == misses + 1, lore._nt_key.cache_info())
+many_trees = ["C:/w/t%d" % i for i in range(70)]
+lore.in_scope("C:\\zz\\q", many_trees)
+misses = lore._nt_key.cache_info().misses
+lore.in_scope("C:\\zz\\q", many_trees)
+check("70 worktrees: a second call normalises nothing", lore._nt_key.cache_info().misses == misses and lore._tree_key.cache_info().currsize >= 70,
+      (lore._nt_key.cache_info(), lore._tree_key.cache_info()))
 print("NOTE lore: the drive-path block ran")
 
 # 4 Bad files: FIFO, symlink, long line, bad JSON, non-UTF-8. Skipped and counted, exit 0, no hang.
