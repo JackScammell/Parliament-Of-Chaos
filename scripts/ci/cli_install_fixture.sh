@@ -26,6 +26,8 @@
 #   assert-shadow-other-form  the same, but another claude comes first on PATH   -> FAIL
 #   assert-no-install         RUNNER_TEMP holds no locked install                -> FAIL
 #   assert-function           claude is an exported shell function               -> FAIL
+#   assert-function-no-install  the same, and no locked install: both folder names are empty -> FAIL
+#   assert-pwd-function       pwd is an exported function, another claude comes first -> FAIL
 #   assert-relative           claude is found through `.` on PATH                -> FAIL
 #   assert-newline-dir        its folder name is the locked one plus a newline   -> FAIL
 #   assert-link-file          a link to the locked claude, in another folder     -> FAIL
@@ -129,7 +131,7 @@ expect_install() {
 
 # expect_assert <case> <dir> <path-prefix> <want-exit> <want-text> [<RUNNER_TEMP>]
 expect_assert() {
-  local name="$1" dir="$2" prefix="$3" want="$4" text="$5" rt="${6:-$2/runner}" out rc
+  local name="$1" dir="$2" prefix="$3" want="$4" text="$5" rt="${6-$2/runner}" out rc
   CASES=$((CASES + 1))
   out="$(PATH="$prefix:$PATH" RUNNER_TEMP="$rt" \
     bash "$dir/ci/cli_locked_install.sh" assert "$PIN" 2>&1)"
@@ -210,7 +212,17 @@ make_claude "$d/runner/claude-cli/node_modules/.bin" "$PIN"
 claude() { echo "$PIN (Claude Code)"; }
 export -f claude
 expect_assert assert-function "$d" "$d/runner/claude-cli/node_modules/.bin" 1 "not the locked install"
+mkdir -p "$d/empty"
+expect_assert assert-function-no-install "$d" "$d/runner/claude-cli/node_modules/.bin" 1 "not the locked install" "$d/empty"
 unset -f claude
+
+d="$(new_case assert-pwd-function)"
+make_claude "$d/runner/claude-cli/node_modules/.bin" "$PIN"
+make_claude "$d/other" "$PIN"
+pwd() { echo /same; }
+export -f pwd
+expect_assert assert-pwd-function "$d" "$d/other:$d/runner/claude-cli/node_modules/.bin" 1 "not the locked install"
+unset -f pwd
 
 # $(...) drops a newline at the end, so the two folder names must not become equal.
 d="$(new_case assert-newline-dir)"

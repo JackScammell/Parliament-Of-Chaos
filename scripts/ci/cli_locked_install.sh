@@ -108,6 +108,8 @@ case "$MODE" in
     # GITHUB_PATH entries come first on PATH, so `claude` must be the locked
     # install; this proves that no other `claude` on PATH stands in for it.
     WANT_BIN="$CLI_DIR/node_modules/.bin/claude"
+    # An exported function with one of these names would run in place of the builtin below.
+    unset -f command cd pwd printf || true
     FOUND_BIN="$(command -v claude || true)"
     # #428: compare the real folders, not the text: on a Windows runner RUNNER_TEMP is
     # C:\... and bash prints /c/... for the same folder. The file name must be `claude`
