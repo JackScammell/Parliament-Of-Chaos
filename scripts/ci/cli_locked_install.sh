@@ -108,8 +108,24 @@ case "$MODE" in
     # GITHUB_PATH entries come first on PATH, so `claude` must be the locked
     # install; this proves that no other `claude` on PATH stands in for it.
     WANT_BIN="$CLI_DIR/node_modules/.bin/claude"
+    # An exported function with one of these names would run in place of the builtin below.
+    unset -f command cd pwd printf || true
     FOUND_BIN="$(command -v claude || true)"
-    if [ "$FOUND_BIN" != "$WANT_BIN" ]; then
+    # #428: compare the real folders, not the text: on a Windows runner RUNNER_TEMP is
+    # C:\... and bash prints /c/... for the same folder. The file name must be `claude`
+    # in that folder; the file itself is never followed, so a link to the locked file
+    # from another folder does not pass. No cygpath: a tool from PATH is not trusted here.
+    # /*/claude: an absolute path with a named folder. `/claude` would give an empty
+    # folder name, and `cd ""` stays in the current folder.
+    # cd -P: read `..` after a link as the system does when it runs the file, not as text.
+    # printf x: an end mark, because $(...) drops a newline at the end of a folder name.
+    unset CDPATH
+    WANT_DIR="$(cd -P -- "$CLI_DIR/node_modules/.bin" 2>/dev/null && pwd -P && printf x)" || WANT_DIR=""
+    FOUND_DIR=""
+    case "$FOUND_BIN" in
+      /*/claude) FOUND_DIR="$(cd -P -- "${FOUND_BIN%/*}" 2>/dev/null && pwd -P && printf x)" || FOUND_DIR="" ;;
+    esac
+    if [ -z "$WANT_DIR" ] || [ -z "$FOUND_DIR" ] || [ "$FOUND_DIR" != "$WANT_DIR" ]; then
       echo "::error::claude on PATH is '${FOUND_BIN:-none}', not the locked install $WANT_BIN"
       exit 1
     fi
