@@ -495,6 +495,23 @@ under23 "/" 1 /
 under23 "an empty text" 1 ""
 under23 "a relative path" 1 rel
 under23 "a network path" 1 //nosuchserver/share/x
+# 23f. stage_file_ok uses hook_dir_under. pwd -P resolves a symlink on both sides, so a symlinked temp
+# root gives equal texts. It keeps a leading //, and there / and // are the same folder, so with
+# TMPDIR=//... the texts differ and only the call of hook_dir_under accepts the file.
+if on_git_bash; then na "23f set: a temp root that starts with // (a network path here; 23a tests the call)"
+else
+  ENVX=(OSTYPE=msys TMPDIR="/$T23"); runc --set --data-dir "$D23" c23f "a $SEP b" plan --hold --stage-file "$T23/chaos-quest/c23/run-1.log"; ENVX=()
+  check "23f set: a stage file under a second spelling of the temp root is accepted" test -f "$D23/session-name/c23f.relay.json"
+fi
+# 23g. A symlinked folder in the root that points outside it. Without the right to make symlinks, ln -s
+# on Git Bash makes a copy or fails.
+L23="$TMP/chaos-quest/link23"; ln -s "$TMP/other" "$L23" 2>/dev/null
+if [ -L "$L23" ]; then
+  check "23g the stage file is there through the link" test -f "$L23/run-x.log"
+  refused23 "23g set: a stage file through a symlinked folder that points outside the root is refused" c23g1 "$L23/run-x.log"
+  refused23 "23g set: the same with OSTYPE=msys" c23g2 "$L23/run-x.log" OSTYPE=msys
+else na "23g set: a symlinked folder (ln -s makes no symlink here)"; fi
+rm -rf "$L23"
 cd "$OLD23" || exit 2
 on_git_bash || check "23 three cases are N/A on this OS" test "$NA" -eq 3
 
